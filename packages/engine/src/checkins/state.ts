@@ -5,6 +5,7 @@ import {
   passGoogleRead,
   passNamedReads,
 } from "../connections/google-models.ts";
+import { readMeta, writeMeta } from "../schema.ts";
 import type { Payload, Projector, StoredEvent } from "../types.ts";
 import type { BotCheckIns, PersonShown } from "../wire/frames.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
@@ -24,7 +25,7 @@ export type CheckInTarget = "new-task" | "one-task";
 export const REMOVED_KEEP_MS = 60 * 60 * 1000;
 /** A bot holds at most this many check-ins it scheduled itself. */
 export const MAX_BOT_CHECKINS = 10;
-export type PauseReason = "person" | "imported" | "bot-removed";
+export type PauseReason = "person" | "imported" | "bot-removed" | "team" | "team-lost";
 /**
  * `skipped-no-subscription`: its bot came here from a machine with no subscription chosen here.
  * `skipped-away`: the machine its bot works on wasn't connected when it came due.
@@ -181,7 +182,7 @@ export const toCheckIn = (row: Row): CheckIn => ({
   target: String(row.target) as CheckInTarget,
   taskId: orNull(row.task_id, String),
   enabled: row.enabled === 1,
-  pausedReason: orNull(row.paused_reason, String) as PauseReason | null,
+  pausedReason: orNull(row.team_hold ?? row.paused_reason, String) as PauseReason | null,
   nextRunAt: orNull(row.next_run_at, Number),
   lastRunAt: orNull(row.last_run_at, Number),
   lastStatus: orNull(row.last_status, String) as RunStatus | null,
@@ -228,6 +229,16 @@ export const toRun = (row: Row): CheckInRun => ({
 });
 
 export interface CheckInView {
+  /** Engine-only. Undefined for an ordinary chat, null for one detached from its team. */
+  teamDestination(taskId: string): string | null | undefined;
+  /** The chat's team as it is, also where it no longer matches the chat. Engine-only too. */
+  destinationNow(taskId: string): string | undefined;
+  /** What was scheduled. Never included in the check-in sent to a client. */
+  scheduledTeam(id: string, taskId?: string): string | undefined;
+  /** The upgrade proved the original chat, but could not prove its team was unchanged. */
+  confirmableTeam(id: string): { taskId: string; revision: number } | undefined;
+  /** A removed team still has a row until the next cleanup, even after Undo expires. */
+  teamRemovedAt(taskId: string): number | undefined;
   checkIn(id: string): CheckIn | undefined;
   /** Who made or last changed the routine, as recorded; nulls where nothing was (`turns/speaker.ts`). */
   checkInSpeaker(id: string): Speaker;
@@ -284,6 +295,77 @@ export interface KeptUndo {
 /** Whose a routine is (`checkInFrom`), for SQL. */
 const ROUTINE_FROM = `iif(check_ins.person_id = '${SEVERAL}', check_ins.kept_for, check_ins.person_id)`;
 
+// A routine's replacement task can still have work queued after Undo expires. Keep only
+// the link to that task, never the routine's contents or the team's roster.
+const REPLACEMENT = "team-routine-replacement:";
+// Only an allocation from a null destination writes this proof. Editing a
+// routine cannot name another chat. All later ordinary tasks of that same
+// routine therefore replace an ordinary task, even after archive or deletion.
+const FIRST_TASK = "routine-first-task:";
+
+function wasTeamChat(db: DatabaseSync, taskId: string): boolean {
+  return (
+    db.prepare("SELECT 1 FROM bot_team_chats WHERE task_id = ?").get(taskId) !== undefined ||
+    db
+      .prepare(
+        `SELECT 1 FROM receipts WHERE kind = 'botTeam.chat' AND status = 'accepted'
+           AND json_extract(made_json, '$[0]') = ? LIMIT 1`,
+      )
+      .get(taskId) !== undefined
+  );
+}
+
+// A legacy bot routine may have switched to new tasks after it queued a run
+// in a replacement. The task it kept is still distinct from those fresh tasks.
+function keptReplacement(db: DatabaseSync, row: Row, taskId: string): boolean {
+  return (
+    row.task_id === taskId &&
+    (row.team_target === "unconfirmed" ||
+      (row.started_by_task != null && wasTeamChat(db, String(row.started_by_task))))
+  );
+}
+
+/** Already purged before upgrade. Both kinds of bot run inherit the scheduling task.
+ * Only a one-task run writes its destination back in checkin.ran. Look up that exact
+ * command through its message, so a later switch to fresh tasks cannot inherit a hold. */
+function replacedTeamChat(db: DatabaseSync, id: string, taskId: string): boolean {
+  const kept = db
+    .prepare(
+      `SELECT 1 FROM events sent JOIN events ran ON ran.command_id = sent.command_id
+       WHERE sent.task_id = ? AND sent.kind = 'message.sent' AND ran.kind = 'checkin.ran'
+         AND json_extract(ran.payload_json, '$.run.checkInId') = ?
+         AND json_extract(ran.payload_json, '$.fields.taskId') = sent.task_id
+         AND json_extract(ran.payload_json, '$.run.turnId') =
+             json_extract(sent.payload_json, '$.startsTurn') LIMIT 1`,
+    )
+    .get(taskId, id);
+  if (!kept) return false;
+  const origin = db.prepare("SELECT started_by_task FROM tasks WHERE id = ?").get(taskId);
+  if (origin?.started_by_task != null) return wasTeamChat(db, String(origin.started_by_task));
+
+  // A person's brief has no started_by_task. Its creation or an earlier run (even
+  // a missed one) can still tie this same routine to a team chat.
+  return (
+    db
+      .prepare(
+        `SELECT 1 FROM events e JOIN receipts r
+           ON json_extract(r.made_json, '$[0]') = coalesce(
+             json_extract(e.payload_json, '$.checkIn.taskId'),
+             json_extract(e.payload_json, '$.run.taskId'))
+         WHERE e.task_id IS NULL AND e.kind IN ('checkin.created', 'checkin.ran')
+           AND coalesce(json_extract(e.payload_json, '$.checkIn.id'),
+                        json_extract(e.payload_json, '$.run.checkInId')) = :id
+           AND r.kind = 'botTeam.chat' AND r.status = 'accepted'
+         UNION ALL
+         SELECT 1 FROM receipts r CROSS JOIN messages m
+         WHERE r.kind = 'botTeam.chat' AND r.status = 'accepted'
+           AND m.task_id = json_extract(r.made_json, '$[0]') AND m.check_in_id = :id
+         LIMIT 1`,
+      )
+      .get({ id }) !== undefined
+  );
+}
+
 export function checkInView(db: DatabaseSync): CheckInView {
   const one = <T>(as: (row: Row) => T, sql: string, value: string): T | undefined => {
     const row = db.prepare(sql).get(value);
@@ -309,6 +391,46 @@ export function checkInView(db: DatabaseSync): CheckInView {
       : said;
   };
   return {
+    teamDestination: (taskId) =>
+      one(
+        (row) => (row.removed_at === null && row.matches === 1 ? String(row.destination) : null),
+        "SELECT * FROM team_routine_chats WHERE task_id = ?",
+        taskId,
+      ),
+    destinationNow: (taskId) =>
+      one(
+        (row) => String(row.destination),
+        "SELECT destination FROM team_routine_chats WHERE task_id = ?",
+        taskId,
+      ),
+    confirmableTeam: (id) =>
+      one(
+        (row) => ({ taskId: String(row.task_id), revision: Number(row.revision) }),
+        `SELECT i.task_id, t.revision FROM check_ins i JOIN bot_team_chats c ON c.task_id = i.task_id
+         JOIN bot_teams t ON t.id = c.team_id AND t.removed_at IS NULL
+         WHERE i.id = ? AND i.team_target = 'unconfirmed' AND i.team_hold = 'team-lost'
+           AND i.paused_reason IS NULL AND i.enabled = 0 AND i.removed_at IS NULL
+           AND i.team_confirm_chat = json_array(c.task_id, c.team_id)`,
+        id,
+      ),
+    scheduledTeam(id, taskId) {
+      const row = db
+        .prepare("SELECT team_target, task_id, started_by_task FROM check_ins WHERE id = ?")
+        .get(id);
+      if (row?.team_target != null) return String(row.team_target);
+      if (taskId === undefined) return undefined;
+      if (wasTeamChat(db, taskId)) return "unconfirmed";
+      if (!row && readMeta(db, REPLACEMENT + id) === taskId) return "unconfirmed";
+      if (readMeta(db, FIRST_TASK + id) !== undefined) return undefined;
+      const replaced = row ? keptReplacement(db, row, taskId) : replacedTeamChat(db, id, taskId);
+      return replaced ? "unconfirmed" : undefined;
+    },
+    teamRemovedAt: (taskId) =>
+      one(
+        (row) => Number(row.removed_at),
+        "SELECT removed_at FROM team_routine_chats WHERE task_id = ? AND removed_at IS NOT NULL",
+        taskId,
+      ),
     checkInSpeaker: speaker,
     checkInFrom(id) {
       const { person, of } = speaker(id);
@@ -467,6 +589,7 @@ const COLUMNS: Record<string, { column: string; json?: boolean; flag?: boolean }
   taskId: { column: "task_id" },
   enabled: { column: "enabled", flag: true },
   pausedReason: { column: "paused_reason" },
+  teamHold: { column: "team_hold" },
   nextRunAt: { column: "next_run_at" },
   lastRunAt: { column: "last_run_at" },
   lastStatus: { column: "last_status" },
@@ -549,10 +672,24 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       made.askedFor === false ? 0 : 1,
       keptFor(event.payload.speaker),
     );
+    if (made.target === "one-task" && made.taskId != null) {
+      db.prepare(
+        `UPDATE check_ins SET team_target = (
+           SELECT destination FROM team_routine_chats WHERE task_id = ?
+         ) WHERE id = ?`,
+      ).run(made.taskId, made.id);
+    }
     passGoogleRead(db, made.startedByTask, made.id);
   },
   "checkin.changed"(db, event) {
     const fields = event.payload.fields as Payload;
+    if (event.payload.teamConfirmed === true) {
+      // The decision checked this destination in the same transaction. Keep the
+      // roster, roles and goal out of the event sent to clients.
+      db.prepare(`UPDATE check_ins SET team_confirm_chat = NULL, team_target = (
+        SELECT destination FROM team_routine_chats WHERE task_id = check_ins.task_id
+      ) WHERE id = ?`).run(idOf(event));
+    }
     setFields(db, idOf(event), fields);
     // Turned on again, or with something else to do or another time, it is to be judged anew.
     if (fields.enabled === true || "text" in fields || "schedule" in fields)
@@ -625,6 +762,21 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
   /** Gone for good, with its runs: deleted more than an hour before. */
   "checkin.purged"(db, event) {
     const id = idOf(event);
+    const row = db
+      .prepare(
+        `SELECT team_target, task_id, started_by_task FROM check_ins
+         WHERE id = ? AND removed_at IS NOT NULL`,
+      )
+      .get(id);
+    if (row?.task_id != null) {
+      const taskId = String(row.task_id);
+      if (
+        keptReplacement(db, row, taskId) &&
+        !wasTeamChat(db, taskId) &&
+        (row.team_target === "unconfirmed" || readMeta(db, FIRST_TASK + id) === undefined)
+      )
+        writeMeta(db, REPLACEMENT + id, taskId);
+    }
     db.prepare("DELETE FROM check_in_runs WHERE check_in_id = ?").run(id);
     db.prepare("DELETE FROM check_ins WHERE id = ? AND removed_at IS NOT NULL").run(id);
     forgetCount(db, id);
@@ -646,6 +798,20 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       run.reason,
     );
     const last = { lastRunAt: event.occurredAt, lastStatus: run.status, lastError: run.reason };
-    setFields(db, run.checkInId, { ...last, ...(event.payload.fields as Payload) });
+    const fields = event.payload.fields as Payload;
+    // A bot can schedule fresh tasks from a team chat. If the person later switches to
+    // one task, its first saved destination inherits the scheduling chat as its origin.
+    // Keep proof of how the routine first got its destination, even after purge.
+    if (run.taskId !== null && fields.taskId === run.taskId) {
+      const first = db
+        .prepare(
+          `SELECT started_by_task FROM check_ins WHERE id = ? AND target = 'one-task'
+         AND task_id IS NULL AND team_target IS NULL AND made_by = 'bot'`,
+        )
+        .get(run.checkInId);
+      if (first?.started_by_task != null && wasTeamChat(db, String(first.started_by_task)))
+        writeMeta(db, FIRST_TASK + run.checkInId, run.taskId);
+    }
+    setFields(db, run.checkInId, { ...last, ...fields });
   },
 };

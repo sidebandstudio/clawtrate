@@ -3,20 +3,75 @@
 // the desktop app keeps them in, on a folder of the test's own; the engine's answers are a stand-in.
 import {
   initialState,
+  type AttachmentInfo,
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
 } from "@clawtrate/core";
-import { readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import type * as Sync from "node:fs";
+import type * as Files from "node:fs/promises";
 import { join } from "node:path";
 import { createElement, type ComponentProps } from "react";
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { answerWaitingFiles, WindowFiles } from "../../../apps/desktop/src/host/waiting-files.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import type { AttachFiles, Composer } from "../src/Composer.tsx";
 import { act, create, setUpRailWorld, textOf, waitUntil } from "./rail-harness.ts";
+
+/**
+ * Told after each change to the folder of files or the storage (`wrote`): the app can end there. A
+ * disk with no room (`full`) takes half of a file. A `blocked` folder can't be listed.
+ */
+const disk = vi.hoisted(() => ({ wrote: () => {}, full: false, blocked: false }));
+const isKept = (path: unknown) => String(path).includes("waiting-files");
+vi.mock("node:fs", async (importOriginal) => {
+  const real = await importOriginal<typeof Sync>();
+  const told =
+    <A extends unknown[], R>(change: (...given: A) => R) =>
+    (...given: A): R => {
+      const made = change(...given);
+      if (isKept(given[0])) disk.wrote();
+      return made;
+    };
+  const readdirSync = ((...given: unknown[]) => {
+    if (disk.blocked && isKept(given[0]))
+      throw Object.assign(new Error("EMFILE"), { code: "EMFILE" });
+    return (real.readdirSync as (...given: unknown[]) => unknown)(...given);
+  }) as typeof real.readdirSync;
+  return { ...real, readdirSync, rmSync: told(real.rmSync), renameSync: told(real.renameSync) };
+});
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof Files>();
+  const after = async <T>(done: Promise<T>) => {
+    const made = await done;
+    disk.wrote();
+    return made;
+  };
+  return {
+    ...real,
+    rename: (...given: Parameters<typeof real.rename>) => after(real.rename(...given)),
+    open: async (...given: Parameters<typeof real.open>) => {
+      const file = await after(real.open(...given));
+      const [write, sync, close] = [file.writeFile, file.sync, file.close].map((each) =>
+        (each as (...given: unknown[]) => Promise<void>).bind(file),
+      );
+      file.writeFile = async (all) => {
+        const data = all as string | Buffer;
+        const half = data.length >> 1;
+        await after(write!(data.slice(0, half)));
+        if (disk.full && typeof data !== "string")
+          throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+        await after(write!(data.slice(half)));
+      };
+      file.sync = () => after(sync!());
+      file.close = () => after(close!());
+      return file;
+    },
+  };
+});
 
 setUpRailWorld();
 /** The browser's storage: what outlives the app with the folder of files. */
@@ -30,13 +85,19 @@ beforeEach(() => {
     },
     key: (at: number) => [...kept.keys()][at] ?? null,
     getItem: (name: string) => kept.get(name) ?? null,
-    setItem: (name: string, value: string) => void kept.set(name, value),
-    removeItem: (name: string) => void kept.delete(name),
+    setItem(name: string, value: string) {
+      kept.set(name, value);
+      disk.wrote();
+    },
+    removeItem(name: string) {
+      if (kept.delete(name)) disk.wrote();
+    },
   });
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   kept.clear();
+  Object.assign(disk, { wrote: () => {}, full: false, blocked: false });
 });
 
 const none = () => {};
@@ -72,6 +133,16 @@ function locksOfAPage() {
 
 const items = [{ id: "m1", messageId: "m1", role: "user", timestamp: 1, blocks: [] }];
 const QUIET = { items, runs: [], outbox: [], questions: [], pendingCards: [] } as object;
+/** The same with a message that waits for the bot. */
+const WAITS = {
+  ...QUIET,
+  outbox: [
+    {
+      ...{ id: "m2", text: "And west", mode: "queue", status: "queued", runId: "r2" },
+      ...{ messageSeq: null, leftAt: 1, createdAt: 1, error: null, attachments: [] },
+    },
+  ],
+} as object;
 /** A chat whose bot asks something, a secret or not. */
 function asking(secret: boolean): object {
   const event = (sequence: number, kind: string, payload: object) =>
@@ -98,16 +169,16 @@ function asking(secret: boolean): object {
 }
 
 /** The app as it starts on `dir`, null for a disk that takes no file, with the storage as it is. */
-async function start(engine: string, dir: string | null) {
+async function start(engine: string, dir: string | null, platform = globalThis.navigator.platform) {
   vi.resetModules();
-  const { platform, userAgent, language, languages } = globalThis.navigator;
+  const { userAgent, language, languages } = globalThis.navigator;
   const locks = locksOfAPage();
   vi.stubGlobal("navigator", { platform, userAgent, language, languages, locks });
   const { BridgeProvider } = await import("../src/bridge.tsx");
   const { Composer: Box } = await import("../src/Composer.tsx");
   const { forgetBot, forgetComputer } = await import("../src/bots/forget-typed.ts");
   const { forgetWords, readDraft } = await import("../src/kept-drafts.ts");
-  const { followHeldFiles } = await import("../src/kept-files.ts");
+  const { followHeldFiles, keptFilesOf } = await import("../src/kept-files.ts");
   const { ThreadLinksContext } = await import("../src/ThreadLink.tsx");
   const { useUnsentHere } = await import("../src/unsent-here.ts");
   const files = new WindowFiles();
@@ -120,6 +191,10 @@ async function start(engine: string, dir: string | null) {
     answer: async (): Promise<unknown> => ({ messageId: "m2" }),
     /** What it says became of one that an app which ended had on its way. */
     found: "not-sent",
+    /** And of one that Edit was taking out of its chat. */
+    edited: "sent",
+    /** The files of the box, as this start has them. */
+    files: () => keptFilesOf(`engine:${engine}`, "t1"),
     /** Whether the app is told what the disk has. */
     diskAnswers: true,
     forget: {
@@ -127,6 +202,8 @@ async function start(engine: string, dir: string | null) {
       bot: () => forgetBot(engine, "ada", ["t1"]),
       computer: () => forgetComputer(engine),
     },
+    /** What Edit gives back of the message that waits. */
+    back: { text: "", attachments: [] as AttachmentInfo[] },
     chat,
     quit,
   };
@@ -139,12 +216,17 @@ async function start(engine: string, dir: string | null) {
         return { tasks: [], more: false };
       case "readComposerMenu":
         return [];
+      case "takeBackMessage":
+        if (!command.look) app.edited = "taken-back";
+        return app.back;
       case "findSent":
-        return { found: app.found };
+        return { found: command.edit === undefined ? app.found : app.edited, reason: "" };
       case "releaseAttachments":
         return files.release(command.attachmentIds);
       case "sendMessage": {
-        const ids = command.attachmentIds ?? [];
+        // The engine has those that Edit gave back.
+        const given = app.back.attachments.map(({ id }) => id);
+        const ids = (command.attachmentIds ?? []).filter((id) => !given.includes(id));
         files.bring(ids, 1);
         const bytes = files.get(ids).map(({ content }) => Buffer.from(content, "base64"));
         sent.push({ text: command.text, files: bytes.map(String) });
@@ -208,6 +290,11 @@ async function start(engine: string, dir: string | null) {
     const loses = () => Number(textOf(tree.root.findAll(({ type }) => type === "output")[0]!));
     return {
       chips,
+      busy: () =>
+        tree.root.findAll(
+          ({ type, props }) =>
+            type === "li" && props.className === "chip" && props["aria-busy"] === true,
+        ).length,
       words: () => readDraft(`engine:${engine}|${key}`),
       has: (words: string) =>
         JSON.stringify((tree as unknown as { toJSON(): unknown }).toJSON()).includes(words),
@@ -242,8 +329,21 @@ async function start(engine: string, dir: string | null) {
         await act(async () => field().onKeyDown({ ...at, key: "Enter", nativeEvent: {} }));
         await settled();
       },
+      /** Takes the message that waits out of its chat, into the box. */
+      async edit() {
+        const [button] = tree.root.findAll(
+          (each) => each.type === "button" && textOf(each) === "Edit",
+        );
+        await act(async () => (button!.props as unknown as { onClick(): void }).onClick());
+        await settled();
+      },
       async takeOff(name: string) {
-        const [button] = tree.root.findAllByProps({ "aria-label": `Remove ${name}` });
+        const label = `Remove ${name}`;
+        // When it was changed can follow its place.
+        const [button] = tree.root.findAll(({ type, props }) => {
+          const says = String(props["aria-label"]);
+          return type === "button" && (says === label || says.startsWith(`${label} · `));
+        });
         await act(() => (button!.props as unknown as { onClick(): void }).onClick());
         await settled();
       },
@@ -267,6 +367,7 @@ async function start(engine: string, dir: string | null) {
 }
 
 const LOST = "Wasn't kept. Add it again.";
+const DAY_MS = 24 * 60 * 60_000;
 const FILES = [
   ["a picture pasted", "image.png", "image/png"],
   ["a file from the disk", "plan.txt", "text/plain"],
@@ -338,6 +439,126 @@ it.each(FILES)(
     await last.quit();
   },
 );
+
+it("#6448: a file saved just before the app closes returns even if the box never heard back", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const first = await start(engine, dir);
+  const at = await first.chat();
+  const { store } = WindowFiles.prototype;
+  const saved = Promise.withResolvers<void>();
+  const spy = vi.spyOn(WindowFiles.prototype, "store").mockImplementationOnce(async function (
+    this: WindowFiles,
+    ids,
+  ) {
+    await store.call(this, ids);
+    saved.resolve();
+    return new Promise<never>(none);
+  });
+  onTestFinished(() => spy.mockRestore());
+  await at.add("map.txt", "South entrance", "text/plain", false);
+  await saved.promise;
+  expect(inFolder(dir)).toHaveLength(1);
+  expect(at.loses()).toBe(1);
+  expect(at.busy()).toBe(1);
+  await first.quit();
+
+  const next = await start(engine, dir);
+  expect((await next.chat("t2")).chips()).toEqual([]);
+  const back = await next.chat();
+  expect(back.chips()).toHaveLength(1);
+  expect(back.chips()[0]).toContain("map.txt");
+  expect(back.busy()).toBe(0);
+  expect(next.sent).toEqual([]);
+  await back.press();
+  expect(next.sent).toEqual([{ text: "", files: ["South entrance"] }]);
+  await next.quit();
+  const last = await start(engine, dir);
+  expect((await last.chat()).chips()).toEqual([]);
+  await last.quit();
+});
+
+it("#6448: when the disk request fails the file warns until it is saved and sends once", async () => {
+  const minute = minutes();
+  const app = await start(engineId(), folder());
+  const at = await app.chat();
+  const spy = vi.spyOn(WindowFiles.prototype, "store").mockRejectedValue(new Error("Unavailable"));
+  onTestFinished(() => spy.mockRestore());
+  await at.add("plan.txt", "Rows one to four", "text/plain", false);
+  expect(at.busy()).toBe(0);
+  expect(at.loses()).toBe(1);
+  expect(at.chips()[0]).toContain(CLOSES);
+  spy.mockRestore();
+  await minute();
+  await waitUntil(() => at.loses() === 0, "the file on disk");
+  expect(at.chips()[0]).not.toContain(CLOSES);
+  expect(at.busy()).toBe(0);
+  expect(app.sent).toEqual([]);
+  await at.press();
+  expect(app.sent).toEqual([{ text: "", files: ["Rows one to four"] }]);
+  await app.quit();
+});
+
+it("#6448: a file saved by a later try as the app closes is in its box again, and can be sent", async () => {
+  const [engine, dir, minute] = [engineId(), folder(), minutes()];
+  const first = await start(engine, dir);
+  const at = await first.chat();
+  const { store } = WindowFiles.prototype;
+  const disk = refusing("full");
+  await at.add("map.txt", "South entrance", "text/plain", false);
+  await waitUntil(() => at.chips()[0]?.includes(CLOSES) === true, "that the disk is full");
+  // There is room now. The app closes after the write and before the box hears of it.
+  const saved = Promise.withResolvers<void>();
+  disk.takes(async function (this: WindowFiles, ids) {
+    await store.call(this, ids);
+    saved.resolve();
+    return new Promise<never>(none);
+  });
+  await minute();
+  await saved.promise;
+  expect(inFolder(dir)).toHaveLength(1);
+  await first.quit();
+
+  for (const last of [false, true]) {
+    const next = await start(engine, dir);
+    const back = await next.chat();
+    expect(back.chips()).toHaveLength(1);
+    expect(back.chips()[0]).toContain("map.txt");
+    expect(back.chips()[0]).not.toContain(LOST);
+    if (last) {
+      await back.press();
+      expect(next.sent).toEqual([{ text: "", files: ["South entrance"] }]);
+      expect(inFolder(dir)).toEqual([]);
+    }
+    await next.quit();
+  }
+});
+
+it("#6484: after a restart, Remove takes off the file that had its place in the box before", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const first = await start(engine, dir);
+  const at = await first.chat();
+  await at.add("map.txt", "East gate open.");
+  // The other gate's map waits with a message, and is as long.
+  const west = { id: "west", fileName: "map.txt", mimeType: "text/plain", sizeBytes: 15 };
+  first.back = { text: "And west", attachments: [west] };
+  await at.ask(WAITS);
+  await at.edit();
+  await at.ask(QUIET);
+  const list = (part: string): string[] =>
+    JSON.parse(kept.get(`clawtrate.draft-${part}-files.engine:${engine}|t1`) ?? "[]").map(
+      ({ id }: AttachmentInfo) => id,
+    );
+  expect([list("held").length, list("engine")]).toEqual([1, ["west"]]);
+  await first.quit();
+
+  const next = await start(engine, dir);
+  const back = await next.chat();
+  expect(back.chips()).toHaveLength(2);
+  await back.takeOff("map.txt, 1 of 2");
+  expect([list("held"), list("engine")]).toEqual([[], ["west"]]);
+  expect(inFolder(dir)).toEqual([]);
+  await next.quit();
+});
 
 it("#6428: a file that came back with its message is there after another restart, however soon that was", async () => {
   const [engine, dir] = [engineId(), folder()];
@@ -556,7 +777,7 @@ it("#6134: a file that is gone from the disk says so on its chip, and its words 
   await later.quit();
 });
 
-it("#6134: at a start only a file that nothing names goes, and none when what names them is lost", async () => {
+it("#6134 #6448: a file stays on disk when its draft reference is lost, even after a week", async () => {
   const [engine, dir] = [engineId(), folder()];
   const first = await start(engine, dir);
   const at = await first.chat();
@@ -577,11 +798,18 @@ it("#6134: at a start only a file that nothing names goes, and none when what na
   await (await start(engine, dir)).quit();
   expect(inFolder(dir)).toHaveLength(1);
 
-  // Now nothing names it.
+  // A different draft is still readable, but it cannot tell us whether this copy is needed.
   kept.clear();
   kept.set("clawtrate.draft.engine:other|t1", "And the ferns");
   await (await start(engine, dir)).quit();
-  expect(inFolder(dir)).toEqual([]);
+  const [copy] = inFolder(dir);
+  const [now, week] = [Date.now(), 7 * DAY_MS];
+  utimesSync(join(dir, copy!), new Date(now), new Date(now - week + 60_000));
+  await (await start(engine, dir)).quit();
+  expect(inFolder(dir)).toEqual([copy]);
+  utimesSync(join(dir, copy!), new Date(now), new Date(now - week - 60_000));
+  await (await start(engine, dir)).quit();
+  expect(inFolder(dir)).toEqual([copy]);
 });
 
 const CLOSES = "Won't be kept if Clawtrate closes.";
@@ -598,22 +826,24 @@ function refusing(why: "full" | "other") {
     .spyOn(WindowFiles.prototype, "store")
     .mockImplementation(async (ids) => ({ there: [], full: why === "full" ? [...ids] : [] }));
   onTestFinished(() => spy.mockRestore());
-  return { takes: () => void spy.mockImplementation(store) };
+  return { takes: (how: typeof store = store) => void spy.mockImplementation(how) };
 }
 
-for (const [why, note] of [
-  ["full", `${CLOSES} This computer is full.`],
-  ["other", CLOSES],
+for (const [why, platform, note] of [
+  ["full", "MacIntel", `${CLOSES} This Mac is full.`],
+  ["full", "Win32", `${CLOSES} This PC is full.`],
+  ["full", "Linux x86_64", `${CLOSES} This computer is full.`],
+  ["other", "MacIntel", CLOSES],
 ] as const)
   it.each(FILES)(
-    `#6134: %s that can't be kept says so on its chip and can be sent (${why}), and no more once it is`,
+    `#6449 #6134: %s that can't be kept says so on its chip and can be sent (${why}, ${platform}), and no more once it is`,
     async (_, name, type) => {
       const minute = minutes();
-      const app = await start(engineId(), folder());
+      const app = await start(engineId(), folder(), platform);
       const at = await app.chat();
       const disk = refusing(why);
       await at.add(name, "Rows one to four", type, false);
-      await waitUntil(() => at.chips()[0]?.includes(note) === true, "why it isn't kept");
+      await waitUntil(() => at.chips()[0]?.includes(CLOSES) === true, "why it isn't kept");
       expect(at.chips()[0]).toBe(`${name}${note}`);
       expect(at.loses()).toBe(1);
       // Still so a minute later, and then there is room.
@@ -670,4 +900,154 @@ it("#6134: a file says nothing of it while it is being written", async () => {
   expect(at.chips()[0]).toContain("plan.txt");
   expect(at.chips()[0]).not.toContain(CLOSES);
   await app.quit();
+});
+
+/** Numbers from 0 up to 1 that are the same for each run of a seed. */
+function seeded(seed: number) {
+  let at = seed;
+  return () => {
+    at = (at + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(at ^ (at >>> 15), 1 | at);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
+/** The ids of the whole files in what a folder holds, by either of their names. */
+function wholeIn(files: ReadonlyMap<string, Buffer>): string[] {
+  return [...files].flatMap(([name, all]) => {
+    const line = all.subarray(0, all.indexOf("\n") + 1);
+    const id = name.replace(/\.part$/, "");
+    if (line.length === 0) return [];
+    const { info } = JSON.parse(line.toString()) as { info: AttachmentInfo };
+    return all.length === line.length + info.sizeBytes ? [id] : [];
+  });
+}
+const NAME = "map.txt";
+
+describe("#6448 #6484: wherever the app ends while files are added, saved again, edited or sent", () => {
+  it.each([1, 2, 3, 4, 5, 6])(
+    "two starts later each saved file is in its box, in its place (seed %i)",
+    async (seed) => {
+      const random = seeded(seed);
+      const [engine, dir, minute] = [engineId(), folder(), minutes()];
+      const app = await start(engine, dir);
+      const at = await app.chat();
+      /** The ids of those that were taken off, or that the engine has with their message. */
+      const gone = new Set<string>();
+      /** The files as the box last showed them. */
+      let order: string[] = [];
+      const ends = new Map<string, () => Promise<string[]>>();
+      let step = "";
+      const steps: Record<string, number> = {};
+
+      disk.wrote = () => {
+        const storage = [...kept];
+        const files = new Map(inFolder(dir).map((name) => [name, readFileSync(join(dir, name))]));
+        const [was, lost, found, edited] = [order, new Set(gone), app.found, app.edited];
+        const whole = wholeIn(files).filter((id) => !lost.has(id));
+        // One that Edit took out of its chat is the engine's, and has no copy here.
+        if (edited === "taken-back" && !lost.has("west")) whole.push("west");
+        const [taken, blocked, old] = [random(), random() < 0.5, random() < 0.5];
+        const key = JSON.stringify([storage, [...files.keys()], [...files.values()].map(String)]);
+        if (ends.has(key)) return;
+        const name = `${step} ${(steps[step] = (steps[step] ?? 0) + 1)}`;
+        ends.set(key, async () => {
+          const problems: string[] = [];
+          const now = folder();
+          mkdirSync(now, { recursive: true });
+          for (const [file, bytes] of files) {
+            writeFileSync(join(now, file), bytes);
+            const written = new Date(Date.now() - (old ? 10 * DAY_MS : 0));
+            utimesSync(join(now, file), written, written);
+          }
+          kept.clear();
+          for (const [each, value] of storage) kept.set(each, value);
+          for (const which of ["first", "second"]) {
+            disk.blocked = blocked && which === "first";
+            const next = await start(engine, now);
+            Object.assign(next, { found, edited });
+            const back = await next.chat();
+            const shown = next.files();
+            const there = shown.flatMap(({ info, missing }) => (info && !missing ? [info.id] : []));
+            const says = (what: string) =>
+              problems.push(`${name}, ${which} start: ${what} [${there}] of [${was}]`);
+            if (whole.some((id) => !there.includes(id))) says(`a file is lost (${whole})`);
+            if (new Set(there).size !== there.length) says("a file is there twice");
+            if (found === "sent" && there.length > 0) says("a file that was sent is back");
+            const places = there.filter((id) => was.includes(id)).map((id) => was.indexOf(id));
+            if (places.some((place, i) => place < (places[i - 1] ?? 0))) says("another order");
+            if (which === "second" && back.chips().length > 0) {
+              const off = Math.floor(taken * shown.length);
+              const id = shown[off]!.info!.id;
+              const label = shown.length > 1 ? `${NAME}, ${off + 1} of ${shown.length}` : NAME;
+              await back.takeOff(label);
+              const left = next.files().map(({ info }) => info!.id);
+              if (
+                left.join() !==
+                shown.flatMap(({ info }) => (info!.id === id ? [] : info!.id)).join()
+              )
+                says(`Remove at ${off + 1} left [${left}]`);
+              const kepts = whole.filter((each) => each !== id && each !== "west");
+              if (kepts.some((each) => !inFolder(now).includes(each)))
+                says("Remove deleted another file");
+            }
+            await next.quit();
+          }
+          return problems;
+        });
+      };
+
+      const does = {
+        add: async () => {
+          step = "attach";
+          await at.add(NAME, `Gate ${Math.floor(random() * 90) + 10} open`);
+        },
+        retry: async () => {
+          step = "retry";
+          disk.full = true;
+          await at.add(NAME, `Gate ${Math.floor(random() * 90) + 10} open`, "text/plain", false);
+          disk.full = false;
+          await minute();
+          await waitUntil(() => at.loses() === 0, "it on the disk");
+        },
+        edit: async () => {
+          step = "edit";
+          const west = { id: "west", fileName: NAME, mimeType: "text/plain", sizeBytes: 12 };
+          app.back = { text: "And west", attachments: [west] };
+          await at.ask(WAITS);
+          await at.edit();
+          await at.ask(QUIET);
+        },
+      };
+      const todo = [does.add, does.retry, does.edit].map((run) => ({ run, at: random() }));
+      for (const { run } of todo.toSorted((a, b) => a.at - b.at)) {
+        await run();
+        order = app.files().map(({ info }) => info!.id);
+      }
+      step = "remove";
+      const off = Math.floor(random() * 3);
+      gone.add(app.files()[off]!.info!.id);
+      await at.takeOff(`${NAME}, ${off + 1} of 3`);
+      step = "send";
+      app.answer = async () => {
+        app.found = "sent";
+        for (const { info } of sending) gone.add(info!.id);
+        return { messageId: "m3" };
+      };
+      const sending = app.files();
+      await at.press();
+      await waitUntil(() => at.chips().length === 0, "the message gone");
+      disk.wrote = () => {};
+      await app.quit();
+
+      expect(Object.keys(steps)).toEqual(
+        expect.arrayContaining(["attach", "retry", "edit", "send"]),
+      );
+      const problems: string[] = [];
+      for (const end of ends.values()) problems.push(...(await end()));
+      expect(problems).toEqual([]);
+      expect(ends.size).toBeGreaterThan(30);
+    },
+    60_000,
+  );
 });

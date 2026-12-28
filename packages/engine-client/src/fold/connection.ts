@@ -126,6 +126,7 @@ export function welcomed(
       },
     }),
     queueSends: frame.queueSends === true,
+    sendsAsRun: frame.sendsAsRun === true,
     handTo: operate && frame.handTo !== undefined,
     library: frame.library === true,
     libraryOwn: frame.libraryOwn === true,

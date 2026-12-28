@@ -74,6 +74,7 @@ const PARTS = [
   "-chips",
   "-tasks",
   "-files",
+  "-file-order",
   "-engine-files",
   "-held-files",
 ] as const;

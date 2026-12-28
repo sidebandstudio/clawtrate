@@ -131,7 +131,7 @@
       - button "Send to Otto instead"
   - list:
     - listitem:
-      - text: disk-usage.csv 1 KB
+      - text: disk-usage.csv 18 B
       - button "Remove disk-usage.csv"
   - button "Attach files"
   - textbox "Message Otto": How much room is left on the build server's data disk? Check before tonight's backup.

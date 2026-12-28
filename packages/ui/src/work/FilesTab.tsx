@@ -5,6 +5,7 @@
 import {
   commandsSince,
   fileMarks,
+  type Bot,
   type ClawtrateBridge,
   type FileMark,
   type TaskFile,
@@ -40,6 +41,7 @@ import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder, taskFileKey, uncheckedSentence } from "./files-format.ts";
 import { choose, type FileRequest, type StepRef } from "./links.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
+import { senderName } from "./file-sender.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
 import { Reader } from "./Reader.tsx";
 import {
@@ -203,6 +205,7 @@ export function FilesTab({
   bridge,
   botId,
   bot,
+  bots,
   taskKey,
   transcript,
   visible,
@@ -225,6 +228,8 @@ export function FilesTab({
   bridge: ClawtrateBridge;
   botId: string;
   bot: string;
+  /** The bots listed now, to name the one that sent a file. */
+  bots: readonly Bot[];
   taskKey: string;
   transcript: Transcript | undefined;
   visible: boolean;
@@ -782,6 +787,7 @@ export function FilesTab({
           bridge={bridge}
           request={level.request}
           bot={bot}
+          sender={senderName(level.request.sender, bot, bots)}
           backLabel={backLabel(stack)}
           onBack={back}
           onShowInChat={onShowArtifact}

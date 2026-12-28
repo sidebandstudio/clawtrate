@@ -195,9 +195,9 @@ test.describe("approvals", () => {
       ]);
 
       await approval.getByRole("button", { name: "Always allow" }).click();
-      const line = transcript(page).getByRole("status").filter({ hasText: "Always allowed." });
+      const line = transcript(page).getByRole("status").filter({ hasText: "was allowed to" });
       await expect(line).toHaveText(
-        `Always allowed. Curlew runs ${SPRINKLER.command} without asking. Rules`,
+        `Curlew was allowed to run ${SPRINKLER.command} without asking. Rules`,
       );
       await expect(said(page, "The sprinkler ran.")).toHaveCount(1);
       // The agent was answered with its allow-once option; the engine keeps the action.
@@ -226,6 +226,10 @@ test.describe("approvals", () => {
       await expect.poll(allowedOf).toBeUndefined();
       await send(page, "A standing approval, please");
       await expect(transcript(page).getByTestId("approval-card")).toHaveCount(2);
+      // The line above the new card still says only what was allowed then (#6487).
+      await expect(line).toHaveText(
+        `Curlew was allowed to run ${SPRINKLER.command} without asking. Rules`,
+      );
     } finally {
       viewer.close();
     }

@@ -88,7 +88,7 @@
       - text: seeds.txt 2 KB
       - button "Remove seeds.txt"
     - listitem:
-      - text: beds.txt 1 KB
+      - text: beds.txt 512 B
       - button "Remove beds.txt"
   - button "Attach files"
   - textbox "Message Otto": Then send me a summary.

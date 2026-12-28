@@ -74,6 +74,7 @@ import {
   type KnownAgent,
   type ShellAgent,
 } from "../src/wire/frames.ts";
+import { streamsRefused } from "./install-streams.ts";
 import { answered, installTries, type Asked, type Hop } from "./install-tries.ts";
 
 /** What this proof knows of one agent whose installer the engine runs; each path is from the home. */
@@ -359,6 +360,8 @@ interface Started {
   command: string;
   args: readonly string[];
   stdio: SpawnOptions["stdio"];
+  /** As it started, why its streams aren't an installer's. */
+  refused: string | undefined;
   env: SpawnOptions["env"];
   child: ChildProcess;
 }
@@ -366,8 +369,10 @@ interface Started {
 /** Node's own `spawn`, with each start the engine made kept: the engine's own record of it. */
 const keeping = (started: Started[]): typeof spawn =>
   ((command: string, args: readonly string[], options: SpawnOptions) => {
+    const { stdio, env } = options;
+    const refused = streamsRefused(stdio);
     const child = spawn(command, [...args], options);
-    started.push({ command, args: [...args], stdio: options.stdio, env: options.env, child });
+    started.push({ command, args: [...args], stdio, refused, env, child });
     return child;
   }) as unknown as typeof spawn;
 
@@ -1168,10 +1173,14 @@ async function installing(home: string): Promise<void> {
       `the install of ${agent} was given other variables: ${names.filter((name) => given[name] !== wanted[name]).join(", ")}`,
     );
     const terminal = await run(BASH, ["-c", ": < /dev/tty"]);
+    hold(terminal.code !== 0, `the installer of ${agent} had a terminal`);
+    const { child, refused } = launch!;
     hold(
-      JSON.stringify(launch!.stdio) === JSON.stringify(["ignore", "ignore", "ignore"]) &&
-        terminal.code !== 0,
-      `the installer of ${agent} had a terminal, or a stream of the engine's`,
+      refused === undefined &&
+        child.stdin === null &&
+        child.stdout === null &&
+        child.stderr === null,
+      `the installer of ${agent} was given ${refused ?? "a pipe to the engine"}: ${JSON.stringify(launch!.stdio)}`,
     );
     const version = await programRuns(person, agent);
     hold(version !== undefined, `the installed ${agent} does not run`);
@@ -1182,7 +1191,7 @@ async function installing(home: string): Promise<void> {
         .map(([name, value]) => `${name}=${value}`)
         .join(
           " ",
-        )} and no terminal; the row showed installing, its look now finds the program, with no sign-in, and the program runs (${version})`,
+        )}, no input, a private file for its output and no terminal; the row showed installing, its look now finds the program, with no sign-in, and the program runs (${version})`,
     );
     const apps = applications();
     hold(apps === appsBefore, `the install of ${agent} changed Applications, now ${apps}`);

@@ -23,7 +23,16 @@ import {
   NAME_PLACEHOLDER,
 } from "../src/bots/work.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
-import { LEARN_TEXT, MOVED_ON_TEXT, NOTE_CLOSE, SKILL_TEXT } from "../src/situation.ts";
+import {
+  COPY_TEXT,
+  FIGURES_TEXT,
+  LEARN_TEXT,
+  MOVED_ON_TEXT,
+  NAMED_FILE_TEXT,
+  NOTE_CLOSE,
+  SKILL_TEXT,
+  TRASH_TEXT,
+} from "../src/situation.ts";
 import type { TurnContext } from "../src/wire/frames.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -703,6 +712,44 @@ describe("previewing a task's next turn", () => {
     expect(again.agent.opened[0]?.resumeSessionId).toBe("conversation-1");
     expect(again.agent.started[0]?.context).toBe(context.note);
     expect(again.agent.opened[0]?.instructions).toBe(textOf(context));
+  });
+
+  it("#6662: Claude Code gets the exact-copy reminder without arithmetic instructions on start and resume", async () => {
+    const { home, engine, agent, peer, taskId } = await setUp(true, "claude");
+    await turn(peer, taskId, "Hello");
+    await engine.close();
+    const again = await engineOn(home, true, [say("Noted."), say("Noted.")]);
+    await turn(again.peer, taskId, "Still there?");
+    await turn(again.peer, taskId, "And now?");
+    expect(again.agent.opened[0]?.resumeSessionId).toBe("conversation-1");
+    for (const text of [agent.opened[0]!.instructions, again.agent.started[0]!.context!]) {
+      expect(text).not.toContain(FIGURES_TEXT);
+      expect(text.split("\n")).toContain(COPY_TEXT);
+      expect(text).toContain(NAMED_FILE_TEXT);
+      expect(text).toContain(TRASH_TEXT);
+    }
+    expect(agent.started[0]?.context).not.toContain(COPY_TEXT);
+    expect(again.agent.opened[0]?.instructions).not.toContain(COPY_TEXT);
+    expect(again.agent.started[1]?.context).not.toContain(COPY_TEXT);
+  });
+
+  it("#6570: a resumed chat gets the file and calculation instructions only in its first ordinary note", async () => {
+    const { home, engine, peer, botId, taskId } = await setUp(true);
+    await turn(peer, taskId, "Hello");
+    await engine.close();
+    const again = await engineOn(home, true, [say("Noted."), say("Noted.")]);
+    const preview = (await read(again.peer, { botId, taskId })) as TurnContext;
+    await turn(again.peer, taskId, "Still there?");
+    await turn(again.peer, taskId, "And now?");
+    const opened = again.agent.opened[0]!;
+    expect(opened.resumeSessionId).toBe("conversation-1");
+    expect(opened.instructions).toBe(textOf(preview));
+    expect(again.agent.started[0]?.context).toBe(preview.note);
+    for (const rule of [NAMED_FILE_TEXT, TRASH_TEXT, FIGURES_TEXT]) {
+      expect(opened.instructions).not.toContain(rule);
+      expect(preview.note.split(rule)).toHaveLength(2);
+      expect(again.agent.started[1]?.context).not.toContain(rule);
+    }
   });
 
   it("#4730: a conversation from before is told in its next turn's note, once, to say when longer work has moved on", async () => {

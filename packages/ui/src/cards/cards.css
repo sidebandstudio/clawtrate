@@ -636,6 +636,41 @@
   margin-top: 2px;
 }
 
+/* Keep the shortcut outside the disclosure. If the two don't fit, give the action its own line. */
+.peer-send:has(> .button) {
+  flex-flow: row wrap;
+  justify-content: center;
+  gap: 4px 8px;
+}
+
+.peer-send > .peer-line {
+  margin-top: 0;
+}
+
+.peer-send:has(> .button) > .peer-line {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.peer-send > .button {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Give the name its space before the excerpt. Only an overlong name is cut. */
+.peer-send > [data-state="sent"] > summary:has(.peer-line-first) {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, max-content) minmax(0, 1fr) auto auto;
+}
+
+.peer-send > [data-state="sent"] .peer-line-who {
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .peer-line > summary {
   position: relative;
   display: flex;
@@ -1685,6 +1720,7 @@
 
 [data-input="touch"] .messaged > summary,
 [data-input="touch"] .peer-line > summary,
+[data-input="touch"] .peer-send > .button,
 [data-input="touch"] .card.request[data-resolved] > summary,
 [data-input="touch"] .card .request-full > summary {
   min-height: var(--tap-min);

@@ -222,8 +222,8 @@ export function contentPhase(
       json?.status === "too-deep",
     table,
     layout: json?.status === "formatted" ? json.preview : null,
-    // An Office file whose bytes are no zip, or a damaged picture of a previewed
-    // kind, says so in its own words instead of blaming its kind.
+    // An Office file whose bytes are no zip, a PDF whose bytes don't start as one, or a damaged
+    // picture of a previewed kind, says so in its own words instead of blaming its kind.
     ...(body === "none"
       ? unreadableWhy(file.name, type, kindOf(file.name, type), kindOf(file.name, null))
       : body === "code"
@@ -260,6 +260,7 @@ export function undrawnPhase(now: ArtifactPhase): ArtifactPhase {
     table: null,
     layout: null,
     ...(now.body === "picture" ? { why: ARTIFACT_WORDS.pictureNotDrawn } : {}),
+    ...(now.body === "pdf" ? { why: ARTIFACT_WORDS.pdfNotShown } : {}),
   };
 }
 
@@ -279,6 +280,7 @@ function unreadableWhy(
     if (candidate === "sheet") return { why: XLSX_WORDS.unreadable };
   }
   if (isPreviewedPicture(name, mimeType)) return { why: ARTIFACT_WORDS.pictureNotDrawn };
+  if (kind === "pdf") return { why: ARTIFACT_WORDS.pdfNotShown };
   return {};
 }
 
@@ -287,6 +289,22 @@ function unreadableWhy(
  * drawn again before its file was read hasn't used it (#4223).
  */
 const placed = new WeakSet<ArtifactRequest>();
+
+/**
+ * An Office file's phase once read off the page's thread, as `readDocxPhase` says; null for a file
+ * of another kind. A file opened from Files is read the same way (`WorkspaceKind.tsx`).
+ */
+export const readOffice = (
+  phase: Extract<ArtifactPhase, { status: "content" }>,
+  current: () => boolean,
+): ReturnType<typeof readDocxPhase> | null =>
+  phase.body === "docx"
+    ? readDocxPhase(phase, readDocxOffThread, current)
+    : phase.body === "xlsx"
+      ? readXlsxPhase(phase, readXlsxOffThread, current)
+      : phase.body === "pptx"
+        ? readPptxPhase(phase, readPptxOffThread, current)
+        : null;
 
 /**
  * Read the file through the host, with the stamp of the gateway that drew its row: the host
@@ -322,18 +340,13 @@ export async function readArtifact(
     const data = await collectBytes(bridge, read.transfer, read.bytes);
     if (!(data instanceof Uint8Array)) return { status: "failed", message: data.message };
     const phase = contentPhase(file, read.mimeType || null, data);
-    return phase.status === "content" && phase.body === "docx"
-      ? readDocxPhase(phase, readDocxOffThread, current)
-      : phase.status === "content" && phase.body === "xlsx"
-        ? readXlsxPhase(phase, readXlsxOffThread, current)
-        : phase.status === "content" && phase.body === "pptx"
-          ? readPptxPhase(phase, readPptxOffThread, current)
-          : phase.status === "content" &&
-              phase.body === "markdown" &&
-              !phase.sourceOnly &&
-              phase.preview !== null
-            ? readMarkdownPhase(phase, parseOffThread, current)
-            : phase;
+    if (phase.status !== "content") return phase;
+    return (
+      readOffice(phase, current) ??
+      (phase.body === "markdown" && !phase.sourceOnly && phase.preview !== null
+        ? readMarkdownPhase(phase, parseOffThread, current)
+        : phase)
+    );
   } catch (error) {
     return { status: "failed", message: error instanceof Error ? error.message : String(error) };
   }
@@ -343,6 +356,7 @@ export function ArtifactReader({
   bridge,
   request,
   bot,
+  sender,
   backLabel,
   onBack,
   onShowInChat,
@@ -362,7 +376,10 @@ export function ArtifactReader({
   stepper?: { place: ReaderPlace; onStep: (step: Step) => void } | null;
   bridge: ClawtrateBridge;
   request: ArtifactRequest;
+  /** The conversation's bot: who a question about the file goes to. */
   bot: string;
+  /** Who sent the file, for its facts; null when that isn't known. */
+  sender: string | null;
   backLabel: string;
   onBack: () => void;
   onShowInChat: (rowId: string) => void;
@@ -742,6 +759,7 @@ export function ArtifactReader({
           <ArtifactView
             file={file}
             bot={bot}
+            sender={sender}
             sentAt={request.sentAt}
             phase={phase}
             view={view}
@@ -801,6 +819,7 @@ export function ArtifactView({
   composerSlot,
   file,
   bot,
+  sender,
   sentAt,
   phase,
   view,
@@ -842,6 +861,7 @@ export function ArtifactView({
   composerSlot?: (node: HTMLElement | null) => void;
   file: ChatFile;
   bot: string;
+  sender: string | null;
   sentAt: number | null;
   phase: ArtifactPhase;
   view: "preview" | "source";
@@ -958,7 +978,7 @@ export function ArtifactView({
       bot={bot}
       title={name}
       pill={{
-        facts: factRows(factsOf(file, phase), sentAt, undefined, bot),
+        facts: factRows(factsOf(file, phase), sentAt, undefined, sender),
         onShowInChat,
         steps: reading.steps,
       }}
@@ -998,7 +1018,7 @@ export function ArtifactView({
           </div>
           {/* Its facts, one press away: what it is, its size, who sent it and when. */}
           <InfoCard id={factsId} block>
-            <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} bot={bot} />
+            <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} sender={sender} />
           </InfoCard>
           {!alone && (
             <div className="reader-source-row">
@@ -1199,7 +1219,7 @@ function factRows(
   file: ChatFile,
   sentAt: number | null,
   from?: string,
-  bot?: string,
+  sender?: string | null,
 ): Array<[string, string]> {
   const rows: Array<[string, string]> = [
     ["Name", file.name],
@@ -1211,8 +1231,8 @@ function factRows(
     ],
     ["Size", file.sizeBytes === null ? "Not reported" : formatSize(file.sizeBytes)],
   ];
-  if (bot !== undefined)
-    rows.push(["Sent", sentAt === null ? `By ${bot}` : `By ${bot}, ${stampTime(sentAt)}`]);
+  if (sender)
+    rows.push(["Sent", sentAt === null ? `By ${sender}` : `By ${sender}, ${stampTime(sentAt)}`]);
   else if (sentAt !== null) rows.push(["Sent", stampTime(sentAt)]);
   return rows;
 }
@@ -1221,15 +1241,15 @@ function ArtifactFacts({
   file,
   sentAt,
   from,
-  bot,
+  sender,
 }: {
   file: ChatFile;
   sentAt: number | null;
   from?: string;
   /** Who sent it, beside when: in the head's "i". */
-  bot?: string;
+  sender?: string | null;
 }) {
-  const rows = factRows(file, sentAt, from, bot);
+  const rows = factRows(file, sentAt, from, sender);
   return (
     <dl className="facts reader-facts">
       {rows.map(([label, value]) => (

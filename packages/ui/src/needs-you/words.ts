@@ -94,10 +94,12 @@ export const ROW_CHARS = 100;
 const SETTLED_ROW_CHARS = 40;
 
 /**
- * What it asks, in words: a question's own (an engine from before `inWords` sends its Markdown), the
- * file a change names, or an approval's call without the agent program's name for its tool.
+ * What it asks, in words: a question's own (an engine from before `inWords` sends its Markdown), what
+ * a command changes or only reads, the file a change names, or an approval's call without the agent
+ * program's name for its tool.
  */
-function asksWords({ kind, prompt, inWords, action }: TaskAsking, settled: boolean): string {
+function asksWords({ kind, prompt, inWords, action, title }: TaskAsking, settled: boolean): string {
+  if (title) return title;
   if (kind === "question") return inWords ? prompt : questionStart(prompt);
   const web = webAsk(action, prompt);
   if (web) return web.short(settled ? SETTLED_ROW_CHARS : ROW_CHARS);

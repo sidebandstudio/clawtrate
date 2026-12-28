@@ -520,6 +520,8 @@ export type ScriptEngine = {
 };
 
 export type ScriptEngineOptions = {
+  /** A check's own steps for a turn, or undefined to play the usual script. */
+  answer?: (turn: TurnInput) => ScriptStep[] | undefined;
   /** Its agent steers a running turn with a message sent into it. */
   canSteer?: boolean;
   /** How its agent names a task; without it, it has none and names nothing. */
@@ -551,7 +553,7 @@ export async function startScriptEngine(options: ScriptEngineOptions = {}): Prom
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push(turn);
-          script.push(scriptOf(turn, asks) ?? scriptFor(turn.text));
+          script.push(options.answer?.(turn) ?? scriptOf(turn, asks) ?? scriptFor(turn.text));
           return session.startTurn(turn);
         },
         async steerTurn(steer) {

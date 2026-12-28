@@ -393,7 +393,7 @@ export async function startAccountsEngine(
         page.evaluate(() => (window as unknown as { openedPages: string[] }).openedPages),
 
       /** The desktop app on this engine, as its owner; the host's startup link. */
-      async openAsOwner(page: Page) {
+      async openAsOwner(page: Page, { ownMac = false } = {}) {
         const runtime = (await startHostRuntime({
           kind: "web",
           displayName: "Clawtrate Web",
@@ -403,7 +403,10 @@ export async function startAccountsEngine(
         ownerHost = runtime;
         stops.unshift(() => runtime.stop());
         owned.push(runtime);
-        return serve(page, runtime);
+        return serve(
+          page,
+          ownMac ? { ...runtime, info: { ...runtime.info, kind: "desktop" as const } } : runtime,
+        );
       },
       /** The owner's host, once `openAsOwner` started it. */
       ownerHost: () => ownerHost!,
