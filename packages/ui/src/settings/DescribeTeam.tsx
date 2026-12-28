@@ -40,6 +40,9 @@ export function DescribeTeam({
   asked,
   onClose,
   onAsk,
+  onFresh,
+  opening,
+  problem,
 }: {
   /** The bots that can propose a team. */
   bots: readonly Bot[];
@@ -47,20 +50,23 @@ export function DescribeTeam({
   asked: string;
   onClose: () => void;
   /** Opens that bot's chat with the description, empty where none was given. */
+  onFresh: ((bot: Bot, goal: string) => void) | null;
+  opening: boolean;
+  problem: string | null;
   onAsk: (botId: string, goal: string) => void;
 }) {
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
-  const [chosen, setChosen] = useState(asked);
+  const [chosen, setChosen] = useState(() => bots.find((each) => each.id === asked));
   const [goal, setGoal] = useState("");
-  const bot = bots.find((each) => each.id === chosen) ?? bots[0]!;
+  const bot = bots.find((each) => each.id === chosen?.id && each.createdAt === chosen?.createdAt);
   return (
     <Dialog kind="copy" labelledBy={`${id}-title`} onClose={onClose} testId="describe-team-sheet">
       <form
         className="b-sheet sp-team-sheet sp-describe-sheet"
         onSubmit={(event) => {
           event.preventDefault();
-          onAsk(bot.id, goal.trim());
+          if (bot && !opening) onAsk(bot.id, goal.trim());
         }}
       >
         <header className="b-head">
@@ -79,13 +85,15 @@ export function DescribeTeam({
           </button>
         </header>
         <div className="b-body sp-team-describe">
-          <SettingsRow icon={<Avatar bot={bot} />} title={W.ask} line={W.askLine}>
+          <SettingsRow icon={bot && <Avatar bot={bot} />} title={W.ask} line={W.askLine}>
             <Select
               label={W.ask}
               labelShown={false}
-              value={bot.id}
+              value={bot?.id ?? ""}
+              none="Choose a bot"
+              disabled={opening || bots.length === 0}
               choices={bots.map((each) => ({ value: each.id, label: each.name }))}
-              onChoose={setChosen}
+              onChoose={(value) => setChosen(bots.find((each) => each.id === value))}
               testId="describe-team-bot"
             />
           </SettingsRow>
@@ -95,6 +103,7 @@ export function DescribeTeam({
               ref={field}
               className="input b-job"
               data-b-focus=""
+              disabled={opening}
               rows={4}
               value={goal}
               maxLength={MAX_CHARS}
@@ -106,6 +115,7 @@ export function DescribeTeam({
             {W.examples.map(([name, words]) => (
               <button
                 key={name}
+                disabled={opening}
                 type="button"
                 className="button"
                 data-size="sm"
@@ -118,13 +128,45 @@ export function DescribeTeam({
               </button>
             ))}
           </div>
+          {!bot ? (
+            <p role="alert">
+              {bots.length
+                ? "That bot is no longer available. Choose another bot."
+                : "No bot here can start a chat. Check the computer and your access."}
+            </p>
+          ) : problem ? (
+            <p role="alert">{problem}</p>
+          ) : (
+            onFresh && (
+              <p>
+                After a bot reads Google in a chat, ask for a team in a new chat. Nothing is sent
+                until you send it.
+              </p>
+            )
+          )}
         </div>
         <footer className="b-foot">
           <div className="b-actions">
             <button type="button" className="button" onClick={onClose}>
               {W.cancel}
             </button>
-            <button type="submit" className="button" data-variant="primary">
+            {onFresh && (
+              <button
+                type="button"
+                className="button"
+                data-testid="describe-new-chat"
+                disabled={!bot || opening}
+                onClick={() => bot && onFresh(bot, goal.trim())}
+              >
+                {opening ? "Opening…" : "Open a new chat"}
+              </button>
+            )}
+            <button
+              type="submit"
+              className="button"
+              data-variant="primary"
+              disabled={!bot || opening}
+            >
               {W.open}
             </button>
           </div>

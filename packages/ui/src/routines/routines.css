@@ -224,6 +224,35 @@
   color: var(--text-muted);
 }
 
+/* Held for its bot team's chat: its words, then the next step under them. */
+.r-recovery {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.r-recovery p {
+  margin: 0;
+}
+
+.r-recovery [role="status"] p:first-child {
+  color: var(--warn);
+}
+
+.r-recovery p + p {
+  margin-top: var(--space-1);
+}
+
+.r-recovery [data-tone="danger"] {
+  color: var(--danger);
+}
+
+.r-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .r-unread {
   display: flex;
   flex-wrap: wrap;
@@ -1024,6 +1053,15 @@
   color: var(--warn);
 }
 
+/* Its button goes under its words where both don't fit on a line. */
+.r-held {
+  flex-wrap: wrap;
+}
+
+.r-held > span {
+  flex: 1 1 220px;
+}
+
 .r-schedule .r-tz-line {
   margin-top: var(--space-4);
 }
@@ -1385,6 +1423,14 @@
 
 .r-event [data-tone="danger"] {
   color: var(--danger);
+}
+
+.r-event [data-tone="warn"] {
+  color: var(--warn);
+}
+
+.r-event[data-past="true"] .r-event-text small {
+  white-space: normal;
 }
 
 .r-free {

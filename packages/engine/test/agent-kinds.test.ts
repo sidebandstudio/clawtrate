@@ -557,6 +557,8 @@ describe("migration 35", () => {
         used_account: 0,
         read_unproven: 0,
         files_before: null,
+        ran_model: null,
+        ran_effort: null,
       })),
     );
     // Migration 38 gives each item its times, none for one from before; 40 each message its reply,

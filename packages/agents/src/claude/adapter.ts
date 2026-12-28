@@ -184,8 +184,15 @@ export class ClaudeAdapter implements AgentAdapter {
     this.#seen = { path: executable, stamp, version };
   }
 
-  /** Asks `executable` its version now; none when it says none, or its file changed meanwhile. */
-  async #readVersion(executable: string, input: ProgramInput): Promise<string | undefined> {
+  /**
+   * Asks `executable` its version now; none when it says none, or its file changed meanwhile. Rejects
+   * once `signal` aborts.
+   */
+  async #readVersion(
+    executable: string,
+    input: ProgramInput,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
     const cut = new AbortController();
     const stop = (): void => cut.abort();
     void (this.#options.clock ?? SYSTEM_CLOCK).sleep(VERSION_READ_MS).then(stop);
@@ -198,7 +205,9 @@ export class ClaudeAdapter implements AgentAdapter {
       stdin: "",
     };
     const start = this.#options.startProgram ?? spawnProgram;
-    const said = await runProgram(start, call, "Claude Code", cut.signal).catch(() => undefined);
+    const ends = signal ? AbortSignal.any([cut.signal, signal]) : cut.signal;
+    const said = await runProgram(start, call, "Claude Code", ends).catch(() => undefined);
+    signal?.throwIfAborted();
     const version = said?.code === 0 ? versionIn(said.stdout) : undefined;
     this.#keepVersion(executable, stamp, version);
     return stamp !== undefined && stamp === stampOf(executable) ? version : undefined;
@@ -253,7 +262,8 @@ export class ClaudeAdapter implements AgentAdapter {
     // Of the program itself for each start, and never as last known: it updates itself. Asked once,
     // whatever of it a start goes by.
     let asked: Promise<string | undefined> | undefined;
-    const version = () => (asked ??= readVersion());
+    // Only this read ends with the opening: the session's own reads come after it has opened.
+    const version = () => (asked ??= this.#readVersion(executable, input, input.signal));
     const goodVersion = async () => notTooOld(await version());
     if (input.answersOnly === true) {
       input.beforeActing?.();

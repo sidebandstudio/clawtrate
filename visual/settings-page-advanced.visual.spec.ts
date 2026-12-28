@@ -1,5 +1,5 @@
 // Settings › Advanced on the engine: Inside a run with Show thinking and Show commands, then About
-// Clawtrate with the credits, at 1440 (dark and light) and at phone width.
+// Clawtrate with help and credits, at 1440 (dark and light) and at phone width.
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -42,7 +42,7 @@ for (const [size, theme] of [
       await expect(run.getByRole("switch")).toHaveCount(2);
       await expect(run.locator(".sp-icon svg")).toHaveCount(2);
       await expect(about.getByTestId("credits-open")).toHaveText("Credits and licenses");
-      await expect(about.locator(".sp-icon svg")).toHaveCount(1);
+      await expect(about.locator(".sp-icon svg")).toHaveCount(2);
       await picture(page, `settings-page-advanced-${theme}-${size.name}.png`);
       // A press still turns a switch, and only that one.
       const thinking = run.getByRole("switch", { name: "Show thinking" });
@@ -58,6 +58,25 @@ for (const [size, theme] of [
 
 test.describe("settings page advanced, opened", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  test("#6651: Search and Search settings focus the guide without leaving Clawtrate", async ({
+    page,
+  }) => {
+    await openFixture(page, ENGINE, "dark");
+    const here = page.url();
+    const settings = settingsPage(page);
+    await page.keyboard.press("ControlOrMeta+K");
+    for (const term of ["docs", "help"]) {
+      if (term === "help") await settings.getByRole("button", { name: "Search settings" }).click();
+      await page.getByRole("combobox", { name: "Search", exact: true }).fill(term);
+      await page.getByRole("option", { name: "Setting Clawtrate Help", exact: true }).click();
+      const guide = settings.getByRole("link", { name: "Read the guide" });
+      await expect(guide).toBeFocused();
+      await expect(guide).toHaveAttribute("href", "https://clawtrate.dev/docs/");
+      expect(page.url()).toBe(here);
+      expect(page.context().pages()).toEqual([page]);
+    }
+  });
 
   test("#4658: Advanced's opened \"i\" stands clear of its card's edges, with no line above it", async ({
     page,

@@ -292,6 +292,8 @@ export async function startAccountsEngine(
       ...(chat && { chat }),
       ...(update && { update }),
       ...(mac && { computerHost: mac }),
+      // As a background engine on a Mac: a paired app may allow its use too.
+      ...(mac?.installation && { control: { platform: "darwin" as const } }),
       computer: { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },
       setUp: {
         start: startHere,
@@ -391,7 +393,7 @@ export async function startAccountsEngine(
         page.evaluate(() => (window as unknown as { openedPages: string[] }).openedPages),
 
       /** The desktop app on this engine, as its owner; the host's startup link. */
-      async openAsOwner(page: Page) {
+      async openAsOwner(page: Page, { ownMac = false } = {}) {
         const runtime = (await startHostRuntime({
           kind: "web",
           displayName: "Clawtrate Web",
@@ -401,7 +403,10 @@ export async function startAccountsEngine(
         ownerHost = runtime;
         stops.unshift(() => runtime.stop());
         owned.push(runtime);
-        return serve(page, runtime);
+        return serve(
+          page,
+          ownMac ? { ...runtime, info: { ...runtime.info, kind: "desktop" as const } } : runtime,
+        );
       },
       /** The owner's host, once `openAsOwner` started it. */
       ownerHost: () => ownerHost!,
@@ -468,9 +473,9 @@ export async function startAccountsEngine(
         const { code } = (await owner.call("device.code.create", {})) as { code: string };
         const joined = await computers.connect(engineLink(`127.0.0.1:${engine.port}`, code));
         if (joined.kind !== "connected") throw new Error(`pairing ended ${joined.kind}`);
-        await serve(page, computers);
+        const url = await serve(page, computers);
         const call = (kind: string) => computers.devicesOn()!.client.call(kind, {});
-        return { frames, call };
+        return { url, frames, call };
       },
 
       close,

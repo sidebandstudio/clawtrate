@@ -72,6 +72,7 @@ import { History } from "./History.tsx";
 import { RunNow } from "./RunNow.tsx";
 import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
+import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
 import { runTask, useRunRefresh } from "./runHistory.ts";
 import { OldRuns } from "./OldRuns.tsx";
@@ -91,6 +92,7 @@ import {
   zoneCity,
 } from "./schedule.ts";
 import {
+  deleteGuard,
   folderWaitWords,
   nextRunWords,
   nextRunZoneWords,
@@ -98,6 +100,8 @@ import {
   ROUTINE_SAID,
   ROUTINES_EMPTY,
   scheduleLine,
+  teamHold,
+  teamHoldWords,
   UNDO,
   waitingSince,
   zoneOf,
@@ -304,6 +308,7 @@ function Page({
   on,
   oneTask,
   folderWait,
+  held,
   unread,
   oldRuns,
   runsRef,
@@ -321,6 +326,8 @@ function Page({
   oneTask: ReactNode;
   /** While it waits for its bot's folder: what that says, with the way to the bot's chat. */
   folderWait: ReactNode;
+  /** While the engine holds it for its bot team's chat: why, with the way to that chat. */
+  held: ReactNode;
   /** That nobody opened its last runs, with what to do about it (`UnreadRunsLine`). */
   unread: ReactNode;
   /** What settles the chats of its old runs, and the heading it hands focus to (`OldRuns`). */
@@ -366,7 +373,7 @@ function Page({
   const nextZone = routine.schedule.kind === "at" ? null : nextRunZoneWords(routine, now, on);
   return (
     <>
-      {folderWait ?? (
+      {folderWait ?? held ?? (
         <p className="r-state" role="status" data-testid="routine-state">
           {routine.runningAt !== null ? (
             <>
@@ -598,8 +605,10 @@ function RunView({
       : `${gateway}:${routine.id}:${run.runId ?? run.runAt}:${run.turn}:${taskStatus}`,
     readIt,
   );
-  const mark = runTask(useClawtrateState(), run)?.unreadMarker ?? null;
-  const read = useReadRun(key === null ? null : { key, mark }, first, readIt, connected, reading);
+  const task = runTask(useClawtrateState(), run);
+  const chatState =
+    key === null ? null : { key, mark: task?.unreadMarker ?? null, unread: !!task?.unread };
+  const read = useReadRun(chatState, first, readIt, connected, reading);
   const waiting = read.status === "ready" && read.value.status === "kept" && read.value.waiting;
   const chat = key !== null && (
     <OpenChat waiting={!!waiting} onClick={() => onOpenTask(routine.botId, key)} />
@@ -936,14 +945,19 @@ export function RoutinesView({
     const now = latest.current.nav;
     if (now.routine === id) onNav({ ...now, routine: null, run: null });
   };
-  /** A delete with no confirmation, on an engine that keeps the routine for Undo. */
+  /**
+   * A delete with no confirmation, on an engine that keeps the routine for Undo. One changed since
+   * the row showed it is kept, and asked about again as it is now.
+   */
   const removeNow = async (routine: Routine) => {
     let result: RoutineRemove;
     const shown = shownStamp(state.connection);
+    const guard = deleteGuard(state.connection, routine);
     try {
       result = await bridge.invoke({
         type: "removeRoutine",
         id: routine.id,
+        ...guard,
         listedOn: store.listedOn,
         stamp: await screenStamp(bridge, shown),
       });
@@ -952,6 +966,8 @@ export function RoutinesView({
       return notices.tell({ tone: "danger", text: `Couldn't delete “${routine.name}”: ${why}` });
     }
     if (!mounted.current) return;
+    if (result.status === "conflict")
+      return setDeleting({ routine: result.current, changed: true });
     if (result.status !== "removed")
       return notices.tell({
         tone: "danger",
@@ -1024,7 +1040,7 @@ export function RoutinesView({
       mounted.current = false;
     };
   }, []);
-  const [deleting, setDeleting] = useState<Routine | null>(null);
+  const [deleting, setDeleting] = useState<{ routine: Routine; changed: boolean } | null>(null);
   const [menu, setMenu] = useState<{
     routine: Routine;
     x: number;
@@ -1038,7 +1054,7 @@ export function RoutinesView({
   const remove = (routine: Routine) => {
     if (!admin) return;
     if (deletesAtOnce(state.connection)) void removeNow(routine);
-    else setDeleting(routine);
+    else setDeleting({ routine, changed: false });
   };
   // A row pressed opens the editor; as it closes, focus goes back to that row, wherever its
   // routine is listed now (a new time moves it to another day).
@@ -1085,6 +1101,14 @@ export function RoutinesView({
   }
   const live = shown && !deleted ? shown.routine : null;
   const waits = live && shown ? waitingSince(live, shown.bot, now) : null;
+  const hold = shown && teamHold(shown.routine);
+  // The chat to check, only while it is among the chats this person has here.
+  const heldChat =
+    live && hold === "team"
+      ? state.tasksByBot[live.botId]?.find((each) => each.key === live.sharedSessionKey)
+      : undefined;
+  const team = useTeamCheck(state, live, now);
+  const said = live && heldNotes(live, team.check, actions.notes[live.id], actions.runs[live.id]);
   const openMain = (botId: string) =>
     onOpenTask(botId, botMainConversationKey(botId, state.tasksByBot[botId]));
   // The list is complete for a bot's usual zone only when nothing of the engine's is left out.
@@ -1257,6 +1281,7 @@ export function RoutinesView({
             routine={live}
             actions={actions}
             narrow={narrow}
+            held={team.owns}
             onEdit={() => edit({ mode: "edit", routine: live })}
             onDelete={() => remove(live)}
             removesNow={deletesAtOnce(state.connection)}
@@ -1307,8 +1332,8 @@ export function RoutinesView({
                 connected={state.connection.status === "connected"}
                 reading={{
                   ...reading,
-                  read: (key) => {
-                    reading.read(key);
+                  read: (key, mark, through) => {
+                    reading.read(key, mark, through);
                     unread.opened(run.jobId);
                   },
                 }}
@@ -1328,8 +1353,8 @@ export function RoutinesView({
             )
           ) : (
             <>
-              {live && <SwitchNoteLine note={actions.notes[live.id]} />}
-              {live && <RunNoteLine note={actions.runs[live.id]} paused={!live.enabled} />}
+              {live && <SwitchNoteLine note={said?.note} />}
+              {live && <RunNoteLine note={said?.run} paused={!live.enabled} />}
               {live && <RunAtLimit key={live.id} routine={live} actions={actions} />}
               <Page
                 routine={shown.routine}
@@ -1374,8 +1399,30 @@ export function RoutinesView({
                     </div>
                   ) : null
                 }
+                held={
+                  live && team.owns ? (
+                    <TeamRecovery
+                      key={`held:${live.id}`}
+                      {...{ state, routine: live, team, actions, now, onOpenTask }}
+                      heading={headingRef}
+                    />
+                  ) : hold ? (
+                    <div
+                      className="r-state r-run-status r-held"
+                      role="status"
+                      data-testid="routine-state"
+                    >
+                      <span>{teamHoldWords(shown.routine, hold)}</span>
+                      {heldChat && (
+                        <OpenChat onClick={() => onOpenTask(heldChat.botId, heldChat.key)} />
+                      )}
+                    </div>
+                  ) : null
+                }
                 oneTask={
-                  shown.routine.target === "other" && (
+                  // One that is held runs nowhere: the line above has its chat.
+                  shown.routine.target === "other" &&
+                  !hold && (
                     <OneTask
                       routine={shown.routine}
                       tasks={state.tasksByBot[shown.routine.botId] ?? []}
@@ -1476,11 +1523,13 @@ export function RoutinesView({
               <Calendar
                 gateway={gateway}
                 routines={listed}
+                botId={nav.bot}
                 bots={bots}
                 days={SPAN_DAYS[mode]}
                 onDays={(days) => onNav({ ...nav, mode: SPAN_MODE[days] })}
                 now={now}
                 onOpen={openRoutine}
+                onOpenRun={(run) => onNav({ ...nav, routine: run.jobId, run })}
                 onAdd={admin ? onDay : null}
               />
             ) : (
@@ -1495,6 +1544,7 @@ export function RoutinesView({
                     admin={admin}
                     actions={actions}
                     onOpen={openRoutine}
+                    onDetails={(id) => onNav({ ...nav, routine: id, run: null })}
                     onOpenTask={onOpenTask}
                     onOpenBot={openMain}
                     unreadLine={(routine) => (
@@ -1607,18 +1657,18 @@ export function RoutinesView({
       )}
       {deleting && (
         <DeleteRoutine
-          routine={deleting}
+          routine={deleting.routine}
+          changed={deleting.changed}
           listedOn={store.listedOn}
           shown={shownStamp(state.connection)}
           onCancel={() => setDeleting(null)}
-          onDeleted={(restorable, change) => {
+          onDeleted={(gone, restorable, change) => {
             const shown = shownStamp(state.connection);
             // A reply that comes back once this view is gone (closed, covered, another machine)
             // is said, focused and followed nowhere.
             if (!mounted.current) return;
             haptic("confirm");
             // Undo only where the engine keeps it to put back.
-            const gone = deleting;
             if (restorable)
               notices.tell({
                 tone: "info",
@@ -1644,6 +1694,7 @@ function PageActions({
   routine,
   actions,
   narrow,
+  held,
   onEdit,
   onDelete,
   removesNow,
@@ -1651,6 +1702,8 @@ function PageActions({
   routine: Routine;
   actions: RoutineActions;
   narrow: boolean;
+  /** Its page has Resume and Run once now itself, once they work (`TeamRecovery`). */
+  held: boolean;
   onEdit: () => void;
   onDelete: () => void;
   /** Delete goes at once, with Undo after (`ConnectionState.routineRestore`). */
@@ -1661,7 +1714,7 @@ function PageActions({
   const pending = routine.id in actions.pending;
   return (
     <div className="r-actions" data-testid="routine-actions">
-      {!routine.cantReword && (
+      {!routine.cantReword && !held && (
         <button
           type="button"
           className="button"
@@ -1674,15 +1727,17 @@ function PageActions({
       )}
       {!narrow && (
         <>
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            disabled={pending}
-            onClick={() => void actions.setEnabled(routine, !routine.enabled)}
-          >
-            {routine.enabled ? "Pause" : "Resume"}
-          </button>
+          {!held && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              disabled={pending}
+              onClick={() => void actions.setEnabled(routine, !routine.enabled)}
+            >
+              {routine.enabled ? "Pause" : "Resume"}
+            </button>
+          )}
           <button type="button" className="button" data-size="sm" onClick={onEdit}>
             Edit
           </button>
@@ -1712,7 +1767,7 @@ function PageActions({
             actions,
             { edit: onEdit, remove: onDelete, removesNow },
             () => setMore(null),
-            narrow ? ["pause", "edit", "delete"] : ["delete"],
+            narrow ? [...(held ? [] : ["pause" as const]), "edit", "delete"] : ["delete"],
           )}
           onClose={(refocus) => {
             if (refocus) more.focus();

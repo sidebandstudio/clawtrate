@@ -495,8 +495,44 @@ export const replyTurnText = "The reply above answers what you asked. Carry on w
 /** What a turn says after the word of a run that didn't finish. */
 export const unfinishedTurnText = "Finish this task with what you have, and say what is missing.";
 
+/** An application mark in the request is literal data. Keep the spelling recoverable. */
+function requestWords(text: string): string {
+  if (guardMarks(text) === text) return text;
+  const json = JSON.stringify(text);
+  const guarded = guardMarks(json);
+  const literal = json.replace(/./g, (char: string, at: number) =>
+    char === guarded[at] ? char : "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
+  return `The request is quoted as a JSON string.\n${literal}`;
+}
+
+/** The current request has its own limit. Only history can be shortened.
+ * File names are also attached to the turn, so their list here is optional. */
+function requestBrief(intro: string, entry: HandoffEntry, zone: string) {
+  const body = requestWords(entry.text);
+  const header = `[${named(entry.who)}, ${stamp(entry.at, zone)}]`;
+  const frame = (words: string) =>
+    [HISTORY_OPEN, intro, header + "\n" + words, HISTORY_CLOSE].join("\n\n");
+  let handoff = frame(body);
+  if (handoff.length > HANDOFF_MAX_CHARS) {
+    // A character can take two UTF-16 units. Keep the whole request together
+    // in the turn's own message when it cannot fit inside the context.
+    const { open, close } = mark("bot-message");
+    return {
+      handoff: frame("The request follows in the bot message."),
+      text: [open, body, close, briefTurnText].join("\n\n"),
+    };
+  }
+  if (entry.files.length) {
+    const files = entry.files.map((file) => JSON.stringify(named(file))).join(", ");
+    const listed = frame(`${body}\nFiles: ${guardMarks(files)}`);
+    if (listed.length <= HANDOFF_MAX_CHARS) handoff = listed;
+  }
+  return { handoff, text: briefTurnText };
+}
+
 /**
- * A brief from another bot, as the turn whose message it is gives it: through `buildHandoff`, with
+ * A brief from another bot, as the turn whose message it is gives it, with
  * its own intro and none of the sending bot's conversation. Either the message that opens a task
  * that bot started (the task's `startedBy`), or its reply that came back to the task whose call
  * started its own (the message's `fromTask`), or the engine's word that none came, or on a T3 Code
@@ -555,19 +591,19 @@ export function briefHandoff(
             fromTask,
             input.readTask,
           );
+  const entry = {
+    id: message.id,
+    who: message.unfinished === undefined ? botWho(name) : aboutBot(botWho(name)),
+    text: message.text,
+    at: message.createdAt,
+    files: [...message.files, ...(message.file === null ? [] : [message.file])].map(
+      (file) => file.name,
+    ),
+  };
+  if (!reply && message.unfinished === undefined) return requestBrief(intro, entry, input.timeZone);
   const handoff = buildHandoff({
     intro,
-    entries: [
-      {
-        id: message.id,
-        who: message.unfinished === undefined ? botWho(name) : aboutBot(botWho(name)),
-        text: message.text,
-        at: message.createdAt,
-        files: [...message.files, ...(message.file === null ? [] : [message.file])].map(
-          (file) => file.name,
-        ),
-      },
-    ],
+    entries: [entry],
     earlier: false,
     files: [],
     moreFiles: false,
@@ -576,7 +612,7 @@ export function briefHandoff(
   });
   if (handoff === undefined) return undefined;
   if (message.unfinished !== undefined) return { handoff, text: unfinishedTurnText };
-  return { handoff, text: reply ? replyTurnText : briefTurnText };
+  return { handoff, text: replyTurnText };
 }
 
 /**

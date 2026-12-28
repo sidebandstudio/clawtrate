@@ -128,7 +128,7 @@ const untoldKey = (one: Posted) => `untold:${one.message ?? one.asked?.nonce}`;
 /** Discord writes the person's name there. No post of the app's notifies anyone. */
 const named = (user: string) => `<@${user}>`;
 /** Discord's ids say when each was made. */
-const madeAt = (id: string): number => Number(BigInt(id) >> 22n) + 1_420_070_400_000;
+export const madeAt = (id: string): number => Number(BigInt(id) >> 22n) + 1_420_070_400_000;
 /** What Discord's clock and this one may be apart. */
 const APART_MS = 5_000;
 /** Whether a message is older than this link, so that a card on it belongs to one before. */

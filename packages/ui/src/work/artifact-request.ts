@@ -1,5 +1,6 @@
 import type { ChatFile } from "@clawtrate/core";
 import type { ShownStamp } from "../stamp.ts";
+import type { FileSender } from "./file-sender.ts";
 
 /** What "Open in the Work pane" on a handed-over file asks the pane to show. */
 export type ArtifactRequest = {
@@ -8,6 +9,11 @@ export type ArtifactRequest = {
   file: ChatFile;
   /** When its message was sent, when the conversation knows. */
   sentAt: number | null;
+  /**
+   * Who sent it, where its message says: absent on a file the task's own bot handed over, null when
+   * the record names no one.
+   */
+  sender?: FileSender | null | undefined;
   /** The gateway that drew the row: the file is read only while the host still has it. */
   shown: ShownStamp;
   /** The row's element, for "Show in chat". */

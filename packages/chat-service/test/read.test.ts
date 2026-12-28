@@ -10,7 +10,7 @@ import {
 } from "@clawtrate/core";
 import { MINUTE } from "../src/room.ts";
 import { BOT, engineKey, type StandInEngine, type Written } from "./stand-ins.ts";
-import { ANA, createWorld, FACE, TEAM, type World } from "./world.ts";
+import { ANA, createWorld, declined, FACE, TEAM, type World } from "./world.ts";
 
 let world: World;
 beforeEach(async () => {
@@ -137,8 +137,11 @@ describe("turning it on", () => {
     const no = await begin();
     const state = no.there!.searchParams.get("state")!;
     const query = new URLSearchParams({ error: "access_denied", state });
-    await world.get(`/slack/return?${query}`, { cookie: no.cookie });
-    const denied = { kind: "finish", request: no.request, code: "any" };
+    const refusal = await world.get(`/slack/return?${query}`, { cookie: no.cookie });
+    const denied = { kind: "finish", ...(await declined(refusal)) };
+    expect(denied.request).toBe(no.request);
+    expect(await engine.call(denied)).toMatchObject(refused("refused"));
+    expect(await reads(engine)).toMatchObject(OFF);
     expect(await engine.call(denied)).toMatchObject(refused("expired"));
 
     const late = await begin();

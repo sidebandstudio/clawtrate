@@ -26,6 +26,7 @@ import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
+import { scheduledTeamOf } from "./checkins/team-target.ts";
 import { passGoogleRead, passNamedReads } from "./connections/google-models.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
 import { broughtIn, HEARD_SERVICE, othersFiles, type Outside } from "./chat/tables.ts";
@@ -47,8 +48,11 @@ import {
 import { askingFrom, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
+import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
+  heldRun,
+  heldTo,
   isChatNote,
   latestAttempt,
   queueTurn,
@@ -358,6 +362,7 @@ const toMessage = (
   ...(row.call_id == null ? {} : { call: { id: String(row.call_id) } }),
   ...(row.heard_up_to == null ? {} : { heardUpTo: Number(row.heard_up_to) }),
   ...(row.progress === 1 ? { progress: true as const } : {}),
+  ...(row.role === "bot" && row.source != null && { importedReply: true as const }),
   ...(row.brief_json == null ? {} : { brief: JSON.parse(String(row.brief_json)) as Brief }),
   ...(row.via == null ? {} : { via: row.via as ChatService }),
 });
@@ -600,13 +605,18 @@ const SQL_UNTOLD_LINES = `SELECT id FROM messages AS line
 /**
  * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
  * email's card, by its request's id, which name the account the card itself doesn't. `modelsThere`:
- * what the programs on other computers list, as those said last.
+ * what the programs on other computers list, as those said last. `pendingDrafts`: as `pendingMail`,
+ * of a draft's card.
  */
 export function stateView(
   db: DatabaseSync,
   botsRoot?: string,
   pendingMail: ReadonlyMap<string, { turnId: string; connectionId: string }> = new Map(),
   modelsThere: ModelsThere = () => undefined,
+  pendingDrafts: ReadonlyMap<
+    string,
+    { turnId: string; botId: string; connectionId: string }
+  > = new Map(),
 ): StateView {
   const turns = turnView(db);
   return {
@@ -805,6 +815,12 @@ export function stateView(
     },
     askingFrom: (taskId, takes) => askingFrom(db, taskId, takes),
     unreadOf: (person) => unreadOf(db, person),
+    newsAfter: (taskId, sequence) =>
+      stmt(
+        db,
+        `SELECT 1 FROM events WHERE task_id = ? AND sequence > ?
+           AND kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed') LIMIT 1`,
+      ).get(taskId, sequence) !== undefined,
     atRest: (taskIds, now) => atRest(db, taskIds, now),
     reactionsOn: (messageIds) =>
       new Map(
@@ -878,6 +894,21 @@ export function stateView(
         .all(taskId)
         .map((row) => String(row.id)),
     ...turns,
+    detachedWrite(messageId) {
+      const kept = readMeta(db, DETACHED_WRITE + messageId);
+      if (kept === undefined) return undefined;
+      return JSON.parse(kept) as { id: string | null; taskId: string };
+    },
+    detachedTeam(taskId, messageId) {
+      const kept = readMeta(db, DETACHED_TEAM + taskId);
+      if (kept === undefined) return undefined;
+      const { message, id, chat } = JSON.parse(kept) as {
+        message: string;
+        id: string | null;
+        chat: string;
+      };
+      return message === messageId ? { id, taskId: chat } : undefined;
+    },
     waitingMail: (connectionId) =>
       [...pendingMail].flatMap(([id, mail]) => {
         if (mail.connectionId !== connectionId) return [];
@@ -885,6 +916,13 @@ export function stateView(
         return request?.status === "open" && request.action?.mail?.state === "waiting"
           ? [request]
           : [];
+      }),
+    draftsWithoutAccess: () =>
+      [...pendingDrafts].flatMap(([id, { turnId, botId, connectionId }]) => {
+        const request = turns.request(turnId, id);
+        if (request?.status !== "open") return [];
+        const use = connectionView(db).grantUse(connectionId, botId, "draft", true);
+        return use === "allow" ? [] : [request];
       }),
     unansweredMail: () =>
       db
@@ -903,6 +941,8 @@ export function stateView(
         .all()
         .map((row) => String(row.task_id)),
     ...retryView(db),
+    heldTo: (turnId) => heldTo(db, turnId),
+    heldRun: (taskId, commandId) => heldRun(db, taskId, commandId),
     ...runLimitView(db),
     ...weekLimitView(db),
     ...botView(db, botsRoot),
@@ -976,6 +1016,51 @@ function handOff(db: DatabaseSync, event: StoredEvent, to: KeptHandedTo): void {
        bot_id, turn_id, reply_back)
      VALUES (?, ?, NULL, ?, 'person', ?, ?, 2)`,
   ).run(to.taskId, event.taskId, text(event, "messageId"), to.botId, String(first.id));
+}
+
+const DETACHED_WRITE = "detached-write:";
+const DETACHED_TEAM = "detached-team:";
+
+/**
+ * A helper keeps its first message and any retry of it when the task that asked goes
+ * away. Before losing the handoff and its source turn, keep just the ids that bind
+ * that message to a team routine. Later messages in the same task are independent.
+ */
+function keepTeamOrigins(db: DatabaseSync, tasks: string, id: string): void {
+  const helpers = db.prepare(
+    `SELECT h.task_id, h.turn_id, t.message_id FROM handoffs h
+     JOIN turns t ON t.id = h.turn_id AND t.task_id = h.task_id
+     WHERE h.source_task_id IN (${tasks}) AND h.source_turn_id IS NOT NULL`,
+  );
+  let state: StateView | undefined;
+  for (const row of helpers.all(id)) {
+    state ??= stateView(db);
+    const source = scheduledTeamOf(state, String(row.turn_id));
+    if (!source) continue;
+    const kept = { message: row.message_id, id: source.id, chat: source.taskId };
+    writeMeta(db, DETACHED_TEAM + row.task_id, JSON.stringify(kept));
+  }
+  // A task can receive several follow-ups, even from different turns of the same
+  // sender. Only a message_task receipt identifies which turn sent each one.
+  const writes = db.prepare(
+    `SELECT id FROM messages WHERE from_task IN (${tasks}) AND task_id NOT IN (${tasks})
+       AND role = 'person' AND from_bot IS NOT NULL AND check_in_id IS NULL`,
+  );
+  for (const row of writes.all(id, id)) {
+    state ??= stateView(db);
+    const message = state.message(String(row.id));
+    const sender = message && writtenFrom(state, message);
+    if (!sender) continue;
+    const source = scheduledTeamOf(state, sender.id);
+    if (source) writeMeta(db, DETACHED_WRITE + row.id, JSON.stringify(source));
+  }
+  db.prepare(
+    `DELETE FROM meta WHERE key IN (
+       SELECT ? || id FROM messages WHERE task_id IN (${tasks}) AND from_task IS NOT NULL)`,
+  ).run(DETACHED_WRITE, id);
+  db.prepare(
+    `DELETE FROM meta WHERE key IN (SELECT ? || id FROM tasks WHERE id IN (${tasks}))`,
+  ).run(DETACHED_TEAM, id);
 }
 
 /** Built-in projectors, one an event kind. */
@@ -1164,6 +1249,10 @@ export const PROJECTORS: Record<string, Projector> = {
       kind,
       (db: DatabaseSync, event: StoredEvent) => {
         TURN_PROJECTORS[kind]?.(db, event);
+        if (kind === "turn.cancelled" && event.payload.answerKept !== true) {
+          const key = DETACHED_WRITE + text(event, "messageId");
+          db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+        }
         // An answer given by what the person allowed for good: nobody was there.
         const nobody = (event.payload.answer as Payload | undefined)?.standing === true;
         if (
@@ -1185,6 +1274,14 @@ export const PROJECTORS: Record<string, Projector> = {
   ...CHANGE_PROJECTORS,
   ...DELETED_PROJECTORS,
   ...BOT_PROJECTORS,
+  "task.deleted"(db, event) {
+    keepTeamOrigins(db, "?", String(event.taskId));
+    TASK_PROJECTORS["task.deleted"]!(db, event);
+  },
+  "bot.purged"(db, event) {
+    keepTeamOrigins(db, "SELECT id FROM tasks WHERE bot_id = ?", String(event.payload.botId));
+    BOT_PROJECTORS["bot.purged"]!(db, event);
+  },
   ...MAKE_PROJECTORS,
   ...LEARNED_PROJECTORS,
   ...PROPOSE_PROJECTORS,

@@ -30,6 +30,7 @@ import {
   forBot,
   MAX_NAME_CHARS,
   mineOver,
+  mineSince,
   openingDraft,
   problems,
   SCHEDULE_KINDS,
@@ -196,8 +197,8 @@ export function Editor({
   /** The gateway said it has no such routine. */
   const [gone, setGone] = useState(false);
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
-  // The draft as the person had it when they chose to see the other version.
-  // With the fields it was edited from, so only what the person changed is restored.
+  // The draft as the person had it when they chose to see the other version, kept through later
+  // ones. With the fields it was edited from, so only what the person changed is restored.
   const [mine, setMine] = useState<{ draft: Draft; base: RoutineFields } | null>(null);
   const [gateway, setGateway] = useState(connection.gatewayId);
   // The host's target as the editor opened: a Connect, Disconnect or switch since refuses a save.
@@ -254,7 +255,8 @@ export function Editor({
   useLayoutEffect(() => {
     if (deleted) attempt.current += 1;
   }, [deleted]);
-  // Changed elsewhere: by the gateway's event while open, or found just before saving.
+  // Changed elsewhere: by the gateway's event while open, or found just before saving. On an engine
+  // that keeps guards, any change since counts, even one whose fields came back as they were.
   const changed =
     save.status === "conflict"
       ? live && (live.updatedAt ?? 0) > (save.current.updatedAt ?? 0)
@@ -265,6 +267,7 @@ export function Editor({
           !busy &&
           (accepted.textCut !== live.textCut ||
             accepted.payload !== live.payload ||
+            (connection.routineGuards === true && accepted.change !== live.change) ||
             changedFields(fieldsOf(accepted), fieldsOf(live)).length > 0)
         ? live
         : null;
@@ -413,7 +416,8 @@ export function Editor({
   };
 
   const showTheirs = (current: Routine) => {
-    setMine({ draft, base: original ?? fieldsOfDraft(draft) });
+    const shown = { draft, base: original ?? fieldsOfDraft(draft) };
+    setMine(mine ? mineSince(mine, shown) : shown);
     setDraft(draftOf(current, now));
     setOriginal(fieldsOf(current));
     setAccepted(current);

@@ -103,6 +103,7 @@ export function BotSettings({
   accounts,
   bots,
   tasks,
+  task = null,
   transcripts,
   connection,
   visible,
@@ -120,6 +121,7 @@ export function BotSettings({
   accounts: AccountsState;
   bots: readonly Bot[];
   tasks: readonly Task[];
+  task?: Task | null;
   transcripts: Record<string, Transcript>;
   connection: ConnectionState;
   visible: boolean;
@@ -719,6 +721,7 @@ export function BotSettings({
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         <BotRules
           bot={bot}
+          task={task}
           name={name}
           agent={provider}
           decides={decidesThere(state, bot)}

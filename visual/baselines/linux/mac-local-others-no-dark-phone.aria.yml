@@ -1,0 +1,23 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - group "You":
+      - paragraph: Write a note in TextEdit.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "More for your message"
+    - status: Access to this Mac wasn't allowed. To change that, Rae can ask Otto again here, or you can start a new chat.
+    - group "Otto, thinking.": Thinking
+    - status
+  - region "Whose chat this is":
+    - text: This is Rae's chat. Only Rae can write here.
+    - button "Stop Otto"
+    - button "New chat"
+  - status: Otto is working
+- status

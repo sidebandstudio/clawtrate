@@ -5,6 +5,7 @@
 import {
   commandsSince,
   fileMarks,
+  type Bot,
   type ClawtrateBridge,
   type FileMark,
   type TaskFile,
@@ -40,6 +41,7 @@ import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder, taskFileKey, uncheckedSentence } from "./files-format.ts";
 import { choose, type FileRequest, type StepRef } from "./links.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
+import { senderName } from "./file-sender.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
 import { Reader } from "./Reader.tsx";
 import {
@@ -51,7 +53,7 @@ import {
   steppedRequest,
   type ReaderPlace,
 } from "./reader-steps.ts";
-import { comparableName } from "./artifact.ts";
+import { comparisonKind } from "./artifact.ts";
 import { isGone, useGoneChanges } from "./cited-place.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
 import {
@@ -152,11 +154,12 @@ export function shownLevels(
   return kept.length > 0 ? kept : [{ kind: "task" }];
 }
 
-/** The other text files handed over in this task, to compare the open one with (F-638). */
+/** The other files handed over in this task, to compare the open one with (F-638). */
 export function filesToCompare(
   transcript: Transcript,
   rows: readonly SentRow[],
   request: Pick<ArtifactRequest, "taskKey" | "file">,
+  kind: "table" | "text",
 ) {
   if (transcript.sessionKey !== request.taskKey) return [];
   // Keep the whole loaded conversation, even past the Sent in chat limit. Its older rows
@@ -167,7 +170,7 @@ export function filesToCompare(
   return files.filter(({ file }) => {
     if (seen.has(file.artifactId)) return false;
     seen.add(file.artifactId);
-    return opens(file) && !isGone(file) && comparableName(file.name, file.mimeType);
+    return opens(file) && !isGone(file) && comparisonKind(file.name, file.mimeType) === kind;
   });
 }
 
@@ -202,6 +205,7 @@ export function FilesTab({
   bridge,
   botId,
   bot,
+  bots,
   taskKey,
   transcript,
   visible,
@@ -224,6 +228,8 @@ export function FilesTab({
   bridge: ClawtrateBridge;
   botId: string;
   bot: string;
+  /** The bots listed now, to name the one that sent a file. */
+  bots: readonly Bot[];
   taskKey: string;
   transcript: Transcript | undefined;
   visible: boolean;
@@ -431,9 +437,9 @@ export function FilesTab({
         ? sentPlace(sent.rows, level.request.file)
         : placeOf(transcript, level.request)
       : null;
-  const others =
+  const others = (kind: "table" | "text") =>
     level.kind === "artifact" && level.request.taskKey === taskKey && transcript
-      ? filesToCompare(transcript, sent.rows, level.request)
+      ? filesToCompare(transcript, sent.rows, level.request, kind)
       : [];
   const stepFocus = useRef<Step | null>(null);
   const lostStepFocus = useRef(false);
@@ -781,6 +787,7 @@ export function FilesTab({
           bridge={bridge}
           request={level.request}
           bot={bot}
+          sender={senderName(level.request.sender, bot, bots)}
           backLabel={backLabel(stack)}
           onBack={back}
           onShowInChat={onShowArtifact}

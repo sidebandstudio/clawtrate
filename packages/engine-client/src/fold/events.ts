@@ -545,6 +545,7 @@ export const PROJECT: Record<string, Projector> = {
         ...(each.from != null && { from: each.from as NonNullable<Message["from"]> }),
         ...(each.writerUnknown === true && { writerUnknown: true as const }),
         ...(each.broughtOver === true && { broughtOver: true as const }),
+        ...(each.role === "bot" && { importedReply: true as const }),
         createdAt: Number(each.at),
         ordinal: Number(each.ordinal),
       };
@@ -871,8 +872,15 @@ export const PROJECT: Record<string, Projector> = {
       messages: change(
         ended.messages,
         (message) =>
-          message.turnId === turnId && message.role === "bot" && message.status === "streaming",
-        (message) => ({ ...message, status: "whole" }),
+          message.turnId === turnId &&
+          ((message.role === "bot" && message.status === "streaming") ||
+            (message.answers?.turnId === turnId &&
+              message.answers.requestId === payload.answeredRequest &&
+              typeof payload.replyId === "string")),
+        (message) =>
+          message.answers && typeof payload.replyId === "string"
+            ? { ...message, answers: { ...message.answers, replyId: payload.replyId } }
+            : { ...message, status: "whole" },
       ),
     };
   },
@@ -1158,6 +1166,11 @@ export const PROJECT: Record<string, Projector> = {
     } else if (action?.mail !== undefined) {
       // What became of an email a bot asked to send, as the engine recorded it.
       next = editRequest(record, payload, (request) => ({ ...request, action }));
+    } else if (action?.accessEnded === true) {
+      // The bot's access ended under the card of a draft, which closed it.
+      next = editRequest(record, payload, (request) =>
+        request.status === "open" ? { ...request, action } : request,
+      );
     } else if (payload.stopAsking === "changed") {
       // The setting it asks about was changed elsewhere, which closed it.
       next = editRequest(record, payload, (request) => ({ ...request, stopAsking: "changed" }));
@@ -1185,6 +1198,9 @@ export const PROJECT: Record<string, Projector> = {
       status: "answered",
       answer: event.payload.answer,
       answeredAt: event.occurredAt,
+      ...(event.payload.answeredBy != null && {
+        answeredBy: event.payload.answeredBy as NonNullable<AgentRequest["answeredBy"]>,
+      }),
     })),
   "request.closed": (record, event) =>
     editRequest(record, event.payload, (request) =>

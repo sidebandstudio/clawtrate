@@ -33,7 +33,6 @@ import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type { OpenTarget } from "../src/components/MessagedCard.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
-import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 
@@ -123,11 +122,6 @@ vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
-}));
-// The chat's read of its task has tests of its own (engine-task-read.test.ts).
-vi.mock("../src/gateway-read.ts", async (load) => ({
-  ...(await load<typeof GatewayReadModule>()),
-  useGatewayRead: () => {},
 }));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
@@ -1321,6 +1315,7 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
 
   it("a chat under the one it opened marks nothing read until it shows again", async () => {
     const { client, task: shown } = await chatOn(SENT);
+    client.transcript(shown.key, (now) => ({ ...now, loadedAt: AT }));
     const drawn = await draw(client, shown, OTTO, { covered: true });
     await settle(() => all(drawn, "messaged-card").length === 2);
     expect(drawn.reads).toBe(0);

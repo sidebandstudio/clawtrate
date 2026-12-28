@@ -49,11 +49,11 @@ import {
   ACCESS_WORDS,
   accountState,
   allowedFor,
+  canSend,
   googleOff,
   googleOffWords,
   holds,
   renewFor,
-  mayAsk,
   renewLine,
   sendOf,
 } from "./words.ts";
@@ -331,6 +331,7 @@ export function AbilityRows({
   const off = googleOff(account, offer) || !onModel;
   const shown = shownGroups(account, offer);
   const asks = sendOf(account, bot.id) === "ask";
+  const sends = canSend(account, bot, send?.canAsk === true);
   return (
     <>
       {ABILITY_ORDER.map((ability) => {
@@ -376,7 +377,11 @@ export function AbilityRows({
                 onToggle={() => onToggle(ability, on)}
               />
             )}
-            {why && <InfoCard id={why}>{ACCESS_WORDS.whyNote}</InfoCard>}
+            {why && (
+              <InfoCard id={why}>
+                {sends ? `${ACCESS_WORDS.whyNote} ${ACCESS_WORDS.whySends}` : ACCESS_WORDS.whyNote}
+              </InfoCard>
+            )}
           </div>
         );
       })}
@@ -431,8 +436,7 @@ export function AccessEnd({
           <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
         )
       )}
-      {((send && bot.google?.access === undefined && mayAsk(account, send.canAsk)) ||
-        sendOf(account, bot.id) === "ask") && (
+      {canSend(account, bot, send?.canAsk === true) && (
         <p className="cx-line cx-lock">
           <LockIcon />
           {ACCESS_WORDS.approveLine}

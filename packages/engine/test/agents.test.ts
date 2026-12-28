@@ -4,6 +4,7 @@
 import { EventEmitter } from "node:events";
 import {
   chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
   openSync,
@@ -15,6 +16,7 @@ import {
   statSync,
   symlinkSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -45,13 +47,17 @@ import {
   installLaunch,
   installLockFile,
   LOCK_BUSY,
+  outputOf,
   ownRuntime,
   startRecord,
+  stepSaid,
   type InstallerGet,
   type InstallerResponse,
 } from "../src/agents/install.ts";
 import {
   createAgentWork,
+  INSTALL_SLOW_MS,
+  INSTALL_STEP_MS,
   setUpStarter,
   type StartAwayProgram,
   type StartSetUpProgram,
@@ -255,7 +261,12 @@ function codexChecks() {
 
 /** Stands in for the installer's and the sign-in's start; each child ends when the test says. */
 function setUpStand() {
-  type Child = SetUpChild & { exit(code: number | null): void; ends: number };
+  type Child = SetUpChild & {
+    exit(code: number | null): void;
+    /** Prints a line, as an installer does. */
+    print(line: string): void;
+    ends: number;
+  };
   const launches: ProgramLaunch[] = [];
   const children: Child[] = [];
   /** Linux's lock: how each try of it ends, free unless a test says else, and the waits for it. */
@@ -266,7 +277,7 @@ function setUpStand() {
     stalled: [] as Child[],
     waits: [] as (Child & { launch: ProgramLaunch })[],
   };
-  const start = (launch: ProgramLaunch) => {
+  const start = (launch: ProgramLaunch, output?: number) => {
     const { command, args } = launch;
     const onlyLock = args.slice(-2).join(" ") === "-c exit 0";
     const waits = args[0] === "-w";
@@ -276,6 +287,7 @@ function setUpStand() {
     const child = {
       exited,
       exit: (code: number | null) => ended({ code, signal: null, started: true }),
+      print: (line: string) => void writeSync(output!, `${line}\n`),
       ends: 0,
       end: async () => {
         child.ends += 1;
@@ -2261,6 +2273,37 @@ describe("a sign-in", () => {
     },
   );
 
+  it("#6507: a named subscription's row says when its own last finished look ended, never its agent's", async () => {
+    const e = setUpWork();
+    placeProgram(e.folder, "claude");
+    const { id, home } = e.addSubscription("claude");
+    const row = () => e.work.signInOf({ id, agent: "claude", isDefault: false })!;
+    const look = (subscription: string) => e.call("agents.look", { subscription, fresh: true });
+    await look("claude");
+    expect(row()).not.toHaveProperty("lookedAt");
+    e.clock.advance(1_000);
+    e.claude.state.signed = "yes";
+    await look(id);
+    const first = row().lookedAt!;
+    expect(first).toBeGreaterThanOrEqual(1_000);
+    expect(row().state).toBe("ready");
+    // A later look that says the same is newer evidence; one of the agent's own is none.
+    e.clock.advance(1_000);
+    await look("claude");
+    expect(row().lookedAt).toBe(first);
+    await look(id);
+    expect(row().lookedAt).toBeGreaterThan(first);
+    // The agent's own has its time on its agent's row alone.
+    expect(e.work.signInOf({ id: "claude", agent: "claude", isDefault: true })).not.toHaveProperty(
+      "lookedAt",
+    );
+    // Another folder at its path: what the one before was found to be says nothing of it.
+    renameSync(home, join(tempDir("before-"), "home"));
+    mkdirSync(home);
+    await look(id);
+    expect(row()).not.toHaveProperty("lookedAt");
+  });
+
   it("#5858: a sign-in that ended with no one signed in still says so, after one look from after its end", async () => {
     for (const [away, lastSignIn] of [
       [false, "not-finished"],
@@ -3129,6 +3172,182 @@ describe("an install's start on record", () => {
     expect(stand.children[0]!.ends).toBe(0);
     expect(records("claude").names()).toHaveLength(1);
     expect(attempts()).toHaveLength(1);
+  });
+});
+
+describe("what an install says while it runs", () => {
+  /** Codex's install begun with the stand-in installer, whose row is read a second later. */
+  const begun = async (options: Parameters<typeof setUpWork>[0] = {}) => {
+    const work = setUpWork(options);
+    const pressed = work.call("agent.install", { agent: "codex" });
+    await until(() => expect(work.stand.children).toHaveLength(1));
+    const child = work.stand.children[0]!;
+    const shows = () => {
+      const { installing, installStep, installSize, installSlow } = work.entry("codex");
+      return { installing, installStep, installSize, installSlow };
+    };
+    const print = (line: string) => {
+      child.print(line);
+      work.clock.advance(INSTALL_STEP_MS);
+      return shows();
+    };
+    return { ...work, pressed, child, shows, print };
+  };
+  const running = (
+    installStep?: string,
+    installSize?: string,
+    installSlow?: true,
+  ): Record<string, unknown> => ({ installing: true, installStep, installSize, installSlow });
+
+  it("#6602: a quick install says each step as it comes, and nothing once it is over", async () => {
+    const work = setUpWork();
+    const { folder, stand, fetcher, clock, call, entry } = work;
+    const fetched = gate();
+    fetcher.answer = () => ({
+      ...answer(200),
+      body: (async function* () {
+        await fetched.promise;
+        yield SCRIPT;
+      })(),
+    });
+    const seen: string[] = [];
+    work.work.subscribe(() => {
+      const { installStep, installSlow } = entry("codex");
+      const now = `${installStep}${installSlow ? " slow" : ""}`;
+      if (seen.at(-1) !== now) seen.push(now);
+    });
+    const pressed = call("agent.install", { agent: "codex" });
+    await until(() => expect(entry("codex").installStep).toBe("fetch"));
+    expect(entry("codex").installing).toBe(false);
+    fetched.open();
+    await until(() => expect(stand.children).toHaveLength(1));
+    const child = stand.children[0]!;
+    // Its installer has said nothing yet, so neither does the row.
+    expect(entry("codex")).toMatchObject({ installing: true });
+    expect(entry("codex")).not.toHaveProperty("installStep");
+    for (const line of ["==> Installing Codex CLI", "==> Downloading Codex CLI"]) child.print(line);
+    clock.advance(INSTALL_STEP_MS);
+    child.print("==> Installing standalone package to /srv/someone/private");
+    clock.advance(INSTALL_STEP_MS);
+    expect(JSON.stringify(entry("codex"))).not.toContain("someone");
+    placeProgram(folder, "codex");
+    child.exit(0);
+    expect(await pressed).toEqual({ value: { result: "installed" } });
+    expect(seen.filter((step) => step !== "undefined")).toEqual([
+      "fetch",
+      "download",
+      "place",
+      "check",
+    ]);
+    expect(entry("codex")).not.toHaveProperty("installStep");
+    expect(clock.armed()).toBe(0);
+  });
+
+  it("#6602: a download's size shows only when the installer gives it, and goes with that step", async () => {
+    const { print, child, pressed } = await begun();
+    expect(print("==> Downloading Codex CLI")).toEqual(running("download"));
+    expect(print("==> Downloading Codex CLI (187.5 MB)")).toEqual(running("download", "187.5 MB"));
+    expect(print("==> Installing standalone package to /x")).toEqual(running("place"));
+    child.exit(1);
+    await pressed;
+  });
+
+  it("#6602: an install says it is slow after thirty seconds, whatever its step, and not before", async () => {
+    const { clock, shows, print, child, pressed, entry } = await begun();
+    clock.advance(INSTALL_SLOW_MS - 1);
+    expect(shows()).toEqual(running());
+    clock.advance(1);
+    expect(shows()).toEqual(running(undefined, undefined, true));
+    expect(print("==> Downloading Codex CLI")).toEqual(running("download", undefined, true));
+    child.exit(1);
+    await pressed;
+    expect(entry("codex")).not.toHaveProperty("installSlow");
+    // The next one starts anew.
+    const again = await begun();
+    expect(again.shows()).toEqual(running());
+    again.child.exit(1);
+    await again.pressed;
+  });
+
+  it("#6602: an install that fails says the last step its installer named, and Try again starts one more", async () => {
+    const { child, pressed, call, stand, attempts } = await begun();
+    child.print("==> Downloading Codex CLI");
+    child.exit(1);
+    expect(await pressed).toEqual({
+      value: { result: "failed", reason: "installer-failed", during: "download" },
+    });
+    const again = call("agent.install", { agent: "codex" });
+    await until(() => expect(stand.children).toHaveLength(2));
+    expect(stand.launches).toHaveLength(2);
+    stand.children[1]!.exit(1);
+    // One that named none says none, never the step of the try before.
+    expect(await again).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+    expect(attempts()).toEqual([]);
+  });
+
+  it("#6602: Try again on a stalled install starts no second one while it runs, and a late end shows by itself", async () => {
+    const { folder, child, clock, pressed, call, stand, entry, print } = await begun();
+    print("==> Downloading Codex CLI");
+    clock.advance(INSTALL_LIMIT_MS);
+    expect(await pressed).toEqual({
+      value: { result: "failed", reason: "timed-out", during: "download" },
+    });
+    expect(await call("agent.install", { agent: "codex" })).toEqual({
+      value: { result: "failed", reason: "busy" },
+    });
+    expect(stand.launches).toHaveLength(1);
+    expect(child.ends).toBe(0);
+    // It still runs, so no row says that it was cut off.
+    expect(entry("codex").installUnfinished).toBe(false);
+    placeProgram(folder, "codex");
+    child.exit(0);
+    await until(() => expect(entry("codex").state).toBe("not-signed-in"));
+    expect(await call("agent.install", { agent: "codex" })).toEqual({
+      value: { result: "already" },
+    });
+    expect(stand.launches).toHaveLength(1);
+  });
+
+  it("#6602: a stalled install whose installer then fails says so by itself, and Try again starts one more", async () => {
+    const { child, clock, pressed, call, stand, entry } = await begun();
+    clock.advance(INSTALL_LIMIT_MS);
+    expect(await pressed).toEqual({ value: { result: "failed", reason: "timed-out" } });
+    expect(entry("codex").installUnfinished).toBe(false);
+    child.exit(1);
+    await until(() => expect(entry("codex").installUnfinished).toBe(true));
+    const again = call("agent.install", { agent: "codex" });
+    await until(() => expect(stand.children).toHaveLength(2));
+    stand.children[1]!.exit(1);
+    expect(await again).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+  });
+
+  it("#6602: what an installer prints has no name in its folder, and only a whole line's step and size leave it", async () => {
+    const script = join(tempDir("attempt-"), "install.sh");
+    writeFileSync(script, "");
+    const output = outputOf(script)!;
+    onTestFinished(() => closeSync(output));
+    expect(readdirSync(dirname(script))).toEqual(["install.sh"]);
+    const codex = INSTALLERS.codex!;
+    expect(stepSaid(output, codex)).toBeUndefined();
+    const child = setUpStarter()(
+      {
+        command: "/bin/sh",
+        args: ["-c", "echo someone private; echo '==> Downloading Codex CLI (2 GB)' >&2"],
+        cwd: dirname(script),
+        env: {},
+      },
+      output,
+    );
+    expect(await child.exited).toMatchObject({ code: 0 });
+    expect(stepSaid(output, codex)).toEqual({ step: "download", size: "2 GB" });
+    writeSync(output, "==> Installing standalone package");
+    expect(stepSaid(output, codex)).toEqual({ step: "download", size: "2 GB" });
+    writeSync(output, " to /x\n");
+    expect(stepSaid(output, codex)).toEqual({ step: "place" });
+    // An installer with no lines of its own names none, whatever it prints.
+    expect(stepSaid(output, INSTALLERS.opencode!)).toBeUndefined();
+    // A folder that can't take the file: the install goes on without steps.
+    expect(outputOf(join(dirname(script), "gone", "install.sh"))).toBeUndefined();
   });
 });
 

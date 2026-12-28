@@ -1,9 +1,20 @@
 import { gatewayStamp, type ClawtrateState, type Routine } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
-import { Modal, ScrollView, useWindowDimensions, View } from "react-native";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
+import {
+  AccessibilityInfo,
+  Modal,
+  type Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
 import { notSentDelete } from "../../../../packages/ui/src/routines/refusals.ts";
-import { deleteLastRunLine } from "../../../../packages/ui/src/routines/words.ts";
+import {
+  DELETE_CHANGED,
+  deleteGuard,
+  deleteLastRunLine,
+} from "../../../../packages/ui/src/routines/words.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
@@ -25,7 +36,8 @@ export function DeleteRoutineSheet({
   listedOn: number;
   now?: number;
   onCancel: () => void;
-  onDeleted: () => void;
+  /** The routine as it was deleted: a delete held to a version changed since asks again first. */
+  onDeleted: (routine: Routine) => void;
 }) {
   const { c } = useTheme();
   const sheet = useSheetAnimation();
@@ -34,6 +46,9 @@ export function DeleteRoutineSheet({
   const { send, redact } = useRuntime();
   const who = atStart(redact(machineName(state.connection)));
   const [stamp] = useState(() => gatewayStamp(state.connection));
+  // The version the question shows, and the one a press deletes.
+  const [asked, setAsked] = useState(routine);
+  const [askedAgain, setAskedAgain] = useState(false);
   const [status, setStatus] = useState<"idle" | "deleting" | "unknown" | "checking" | "present">(
     "idle",
   );
@@ -46,25 +61,38 @@ export function DeleteRoutineSheet({
       mounted.current = false;
     };
   }, []);
+  const cancelButton = useRef<ComponentRef<typeof Pressable>>(null);
+  useEffect(() => {
+    if (askedAgain && cancelButton.current)
+      AccessibilityInfo.sendAccessibilityEvent(cancelButton.current, "focus");
+  }, [askedAgain, asked]);
 
   const needsCheck = status === "unknown" || status === "checking";
-  const last = deleteLastRunLine(routine, now);
+  const last = deleteLastRunLine(asked, now);
 
   const remove = async () => {
     if (status === "deleting" || status === "checking") return;
+    const shownNow = asked;
     setStatus("deleting");
     setError(null);
     try {
       const result = await send({
         type: "removeRoutine",
-        id: routine.id,
+        id: shownNow.id,
+        ...deleteGuard(state.connection, shownNow),
         listedOn,
         stamp,
       });
       if (!mounted.current) return;
-      if (result.status === "removed") return onDeleted();
+      if (result.status === "removed") return onDeleted(shownNow);
       if (result.status === "unknown") return setStatus("unknown");
-      setError(result.status === "not-sent" ? notSentDelete(result.reason) : redact(result.error));
+      if (result.status === "conflict") {
+        setAsked(result.current);
+        setAskedAgain(true);
+      } else
+        setError(
+          result.status === "not-sent" ? notSentDelete(result.reason) : redact(result.error),
+        );
       setStatus("idle");
     } catch {
       if (mounted.current) setStatus("unknown");
@@ -76,9 +104,9 @@ export function DeleteRoutineSheet({
     setStatus("checking");
     setError(null);
     try {
-      const fresh = await send({ type: "readRoutine", id: routine.id });
+      const fresh = await send({ type: "readRoutine", id: asked.id });
       if (!mounted.current) return;
-      if (fresh === null) return onDeleted();
+      if (fresh === null) return onDeleted(asked);
       setStatus("present");
     } catch (failure) {
       if (!mounted.current) return;
@@ -116,7 +144,7 @@ export function DeleteRoutineSheet({
                     weight="strong"
                     testID="routine-delete-title"
                   >
-                    Delete {redact(routine.name)}?
+                    Delete {redact(asked.name)}?
                   </Txt>
                 </ClockRow>
               </ScreenScrollHeader>
@@ -138,9 +166,21 @@ export function DeleteRoutineSheet({
                     weight="strong"
                     testID="routine-delete-title"
                   >
-                    Delete {redact(routine.name)}?
+                    Delete {redact(asked.name)}?
                   </Txt>
                 </ClockRow>
+              )}
+              {askedAgain && !needsCheck && status !== "present" && (
+                <View
+                  testID="routine-delete-changed"
+                  style={{
+                    backgroundColor: c["warn-soft"],
+                    borderRadius: S["radius-md"],
+                    padding: S["space-3"],
+                  }}
+                >
+                  <Txt accessibilityRole="alert">{DELETE_CHANGED}</Txt>
+                </View>
               )}
               <Txt testID="routine-delete-body" color="text-muted">
                 It won&apos;t run again, and Clawtrate can&apos;t show its runs afterwards. {last}
@@ -215,6 +255,7 @@ export function DeleteRoutineSheet({
                   <>
                     <Button
                       testID="routine-delete-cancel"
+                      ref={cancelButton}
                       label="Cancel"
                       large={stack}
                       disabled={status === "deleting"}

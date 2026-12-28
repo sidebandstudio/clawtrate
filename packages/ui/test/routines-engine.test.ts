@@ -523,6 +523,25 @@ describe("the Routines page on the engine", () => {
     for (const html of [page, sent, gone]) expect(html).not.toMatch(/gateway/i);
   });
 
+  it("#6427: the editor says a routine changed elsewhere though its fields came back, on an engine that keeps guards", () => {
+    vi.stubGlobal("document", { activeElement: null });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const opened = { ...LISTED[0]!, change: "change-1" };
+    // Renamed and named back elsewhere: the same fields, a later change.
+    const now = { ...opened, change: "change-3" };
+    const drawn = (routineGuards: boolean) => {
+      const state = stateOf([now], { connection: { routineGuards } });
+      const target = { mode: "edit", routine: opened } as const;
+      return render(
+        state,
+        createElement(Editor, { state, target, onClose: () => {}, onSaved: () => {} }),
+      );
+    };
+    expect(drawn(true)).toContain('data-testid="editor-changed"');
+    // An engine that doesn't hold a write to its change compares the fields, as before.
+    expect(drawn(false)).not.toContain('data-testid="editor-changed"');
+  });
+
   it("says what the editor can't change of a schedule it can't edit", () => {
     // Every 90 seconds: no count of minutes or hours the editor offers.
     const odd = { ...LISTED[0]!, schedule: { ...LISTED[0]!.schedule, everyMs: 90_000 } };

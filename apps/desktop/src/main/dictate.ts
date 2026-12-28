@@ -43,6 +43,9 @@ export const inLanguage =
  * framework and look at the helper's file. Discard works meanwhile.
  */
 const CHECK_MS = 10_000;
+// The helper gets no more time to listen or recognize. Once stopped, its pipe may still
+// hold a complete answer. Bound the drain by its own LAST_LINE_SECONDS (speech-session.m).
+const LAST_LINE_MS = 500;
 const MAX_WORDS = 32_000;
 // A UTF-16 code unit may need six bytes as a JSON escape. Limit even an unfinished line.
 const MAX_LINE = MAX_WORDS * 6 + 64;
@@ -346,13 +349,18 @@ export function listen(
   let words: Extract<SpeechEvent, { kind: "words" }> | undefined;
   let level: Extract<SpeechEvent, { kind: "level" }> | undefined;
   let heard = false;
+  const stopHelper = () => {
+    const running = child;
+    child = undefined;
+    running?.stdin.end();
+    running?.kill();
+  };
   const end = (last?: Report) => {
     if (closed) return;
     closed = true;
     stopCheck?.();
     clearTimeout(timer);
-    child?.stdin.end();
-    child?.kill();
+    stopHelper();
     if (!last) return;
     if (words && last.kind !== "words") send(words);
     send(last);
@@ -398,7 +406,9 @@ export function listen(
       child = run("--listen");
       child.once("error", fail);
       child.once("close", fail);
-      child.stdin.on("error", fail);
+      child.stdin.on("error", () => {
+        if (child) fail();
+      });
       child.stdout.on("error", fail);
       child.stdout.once("end", fail);
       child.stdout.on("data", data);
@@ -419,7 +429,12 @@ export function listen(
     finish() {
       if (closed || timer) return;
       if (!ready) return end({ kind: "hidden" });
-      timer = setTimeout(fail, 1000);
+      timer = setTimeout(() => {
+        // Stop at one second even if the helper is stuck. Read through EOF or close:
+        // a final line already written can reach us after the timer runs.
+        timer = setTimeout(fail, LAST_LINE_MS);
+        stopHelper();
+      }, 1000);
       try {
         child!.stdin.write("stop\n");
       } catch {

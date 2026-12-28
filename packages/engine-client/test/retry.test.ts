@@ -7,6 +7,7 @@ import { realpathSync } from "node:fs";
 import {
   AttachmentStore,
   CHANGED_WHILE_CHOOSING,
+  initialState,
   parseBridgeCommand,
   sendAgainId,
   sendAgainPrefix,
@@ -20,7 +21,9 @@ import { readWhole } from "../src/commands/files.ts";
 import { NOT_TO_RETRY } from "../src/commands/retry.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { accountIdOf, createEngineSession, DEFAULT_MODEL } from "../src/index.ts";
+import { canRepeat } from "../src/requests.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { otherComputer, SIGNED_IN } from "./other-computer.ts";
 
 const NOTES = Buffer.from("Water the beds on Tuesday.\n");
 
@@ -43,8 +46,8 @@ const ANSWER: ScriptStep[] = [{ type: "say", pieces: ["Done."] }];
  * A task whose first message, carrying a file and a link to another task, gets the first turn of
  * `turns`; `start: false` makes the agent's program not start for it.
  */
-async function sent(turns: ScriptStep[][], start = true) {
-  const started = await engine(turns);
+async function sent(turns: ScriptStep[][], start = true, older = false) {
+  const started = await engine(turns, { remoteTurns: true, look: SIGNED_IN });
   const { address, agent } = started;
   if (!start) {
     const open = agent.openSession.bind(agent);
@@ -55,7 +58,11 @@ async function sent(turns: ScriptStep[][], start = true) {
       return Promise.reject(new Error("The program didn't start."));
     };
   }
-  const me = await peer(address);
+  const me = await peer(address, {
+    reshape(frame) {
+      if (older && frame.t === "welcome") delete frame.sendsAsRun;
+    },
+  });
   const botId = await bot(me);
   const store = new HostStore();
   const session: BridgeSession = createEngineSession(me.client, { attachments: store });
@@ -77,7 +84,7 @@ async function sent(turns: ScriptStep[][], start = true) {
     const found = me.client.record(key)?.turns.find((each) => each.messageId === messageId);
     return found?.status === "failed" && found;
   });
-  return { started, me, session, key, other, messageId, turn };
+  return { started, me, session, botId, key, other, messageId, turn };
 }
 
 const frames = (me: Peer, kind: string) =>
@@ -305,6 +312,8 @@ describe("Try again on a turn that failed, on the engine", () => {
     for (const each of [me, other]) {
       await until(each.client, () => runOf(each, key, messageId)?.sentAgain);
       expect(persons(each, key)).toHaveLength(2);
+      // The copy can come before its turn starts, and until then it waits in the outbox.
+      await answered(each, key);
       expect(each.client.state.transcripts[key]!.outbox).toEqual([]);
     }
   });
@@ -378,6 +387,71 @@ describe("Try again on a turn that failed, on the engine", () => {
     await until(next.client, () => runOf(next, key, copy)?.sentAgain);
     expect(persons(next, key).map(({ id }) => id)).toEqual([messageId, copy, last]);
     await answered(next, key);
+  });
+});
+
+describe("#6507: a message sent again only as its failed run ran", () => {
+  const CHANGED = /^This bot's setup changed since that run, so it wasn't tried again\./;
+  const again = async (s: Awaited<ReturnType<typeof sent>>, type: "sendAgain" | "retryNotRun") => {
+    const of = type === "sendAgain" ? { messageId: s.messageId } : { runId: s.turn.id };
+    const command = parseBridgeCommand({ ...{ type, key: s.key, asRun: s.turn.id }, ...of });
+    await s.session.apply(command);
+  };
+
+  it.each([
+    ["sendAgain", true],
+    ["retryNotRun", false],
+  ] as const)(
+    "#6507: %s says which run in every try, is refused whole once the bot has moved, and goes once when it is back",
+    async (type, start) => {
+      const s = await sent([...(start ? [FAIL] : []), ANSWER, ANSWER], start);
+      expect(s.me.client.state.connection.sendsAsRun).toBe(true);
+      const there = await otherComputer(s.started, s.me);
+      await there.move(s.botId);
+      await expect(again(s, type)).rejects.toThrow(CHANGED);
+      const tries = frames(s.me, "message.send").slice(1);
+      expect(tries.length).toBeGreaterThan(1);
+      for (const { payload } of tries) expect(payload).toMatchObject({ asRun: s.turn.id });
+      // The first one stays, never removed for a copy that didn't go.
+      expect(frames(s.me, "message.delete")).toEqual([]);
+      expect(persons(s.me, s.key).map(({ id }) => id)).toEqual([s.messageId]);
+      expect(s.me.client.record(s.key)!.turns).toHaveLength(1);
+
+      await there.back(s.botId, "codex");
+      await Promise.all([again(s, type), again(s, type)]);
+      await answered(s.me, s.key);
+      expect(persons(s.me, s.key)).toHaveLength(start ? 2 : 1);
+      expect(s.started.agent.started).toHaveLength(start ? 2 : 1);
+      expect(there.agent.started).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["sendAgain", true],
+    ["retryNotRun", false],
+  ] as const)(
+    "#6507: %s asked to hold to its run sends nothing to an engine that would ignore that",
+    async (type, start) => {
+      const s = await sent([...(start ? [FAIL] : []), ANSWER], start, true);
+      expect(s.me.client.state.connection.sendsAsRun).toBe(false);
+      await expect(again(s, type)).rejects.toThrow("Update the engine to try this again.");
+      expect(frames(s.me, "message.send")).toHaveLength(1);
+      expect(frames(s.me, "message.delete")).toEqual([]);
+      expect(s.me.client.state.transcripts[s.key]!.outbox).toEqual([]);
+    },
+  );
+
+  it("#6507: one whose answer was lost isn't repeated to an older engine after a reconnect", () => {
+    const { connection } = initialState;
+    const of = (payload: object) =>
+      ({ frame: { kind: "message.send", payload } }) as Parameters<typeof canRepeat>[0];
+    expect(canRepeat(of({ asRun: "r1" }), { ...connection, sendsAsRun: true })).toBe(true);
+    expect(canRepeat(of({ asRun: "r1" }), connection)).toBe(false);
+    const quotes = [{ messageId: "m1" }];
+    expect(canRepeat(of({ asRun: "r1", quotes }), { ...connection, replyQuotes: true })).toBe(
+      false,
+    );
+    expect(canRepeat(of({}), connection)).toBe(true);
   });
 });
 
