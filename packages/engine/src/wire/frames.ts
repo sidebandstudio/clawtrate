@@ -2944,6 +2944,11 @@ export interface MemoryEntry {
   /** When it was last saved, or, from "earlier", when its file last changed. */
   updatedAt: number;
   /**
+   * The app it was brought over from, on an item "earlier" that came with an import (#6692):
+   * `updatedAt` is then when it was brought over. Who wrote it there, and when, isn't known.
+   */
+  broughtFrom?: "openclaw" | "hermes";
+  /**
    * The item's own for as long as it lives, whatever it reads, and never another's (#6687): what an
    * edit and a removal hold it to. Missing only on one the engine hasn't taken in yet.
    */

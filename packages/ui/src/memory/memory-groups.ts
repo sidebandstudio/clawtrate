@@ -1,7 +1,13 @@
 // A bot's memory on the engine, in three groups, and the words for each item's source. Plain
 // functions with no React, so the iPhone's memory screen reads the same groups and words.
 
-import { engineRowTitle, type MemoryEntry, type MemoryFile } from "@clawtrate/core";
+import {
+  engineRowTitle,
+  type ImportProduct,
+  type MemoryEntry,
+  type MemoryFile,
+} from "@clawtrate/core";
+import { PRODUCT_NAMES } from "../engine-lines.ts";
 import { daysAgo, listDay, rowTime } from "../format.ts";
 
 export const ABOUT_YOU = "About you";
@@ -14,7 +20,11 @@ export const conversationLine = (bot: string) =>
 export const profileOffLine = (bot: string) =>
   `${bot} doesn't use your profile, so About you isn't shown here.`;
 export const NOTES = "Notes";
-export const notesLine = (bot: string) => `Files ${bot} wrote for itself.`;
+/** Under Notes: who wrote one that was brought over isn't known (#6692), so then it isn't said. */
+export const notesLine = (bot: string, notes: readonly MemoryFile[] = []) =>
+  notes.some((note) => note.broughtFrom !== undefined)
+    ? `Files in ${bot}'s memory.`
+    : `Files ${bot} wrote for itself.`;
 export const BACK_TO_MEMORY = "Back to memory";
 export const USES_PROFILE = "Uses your profile";
 /** What a forgotten item's Undo stands beside: "Forgot “…”", cut at 60 characters. */
@@ -65,15 +75,22 @@ export function readingStops({ personal, bot, tasks }: MemoryGroups): ReadonlySe
   ]);
 }
 
+const fromApp = (product: ImportProduct) => `From ${PRODUCT_NAMES[product]}`;
+
 /** A bot's name and a conversation's name, by id; null for one the app no longer has. */
 export type MemoryNames = {
   bot: (botId: string) => string | null;
   task: (taskId: string) => string | null;
 };
 
-/** "You", "Pip in Plan the week" or "Earlier", then when it last changed: "You · 5:36 PM". */
+/**
+ * "You", "Pip in Plan the week" or "Earlier", then when it last changed: "You · 5:36 PM". One brought
+ * over says from where and that the time is when it came: "From OpenClaw · Brought over 5:36 PM".
+ */
 export function memorySourceLine(entry: MemoryEntry, names: MemoryNames, now = Date.now()): string {
-  const { source } = entry;
+  const { source, broughtFrom } = entry;
+  if (broughtFrom !== undefined)
+    return `${fromApp(broughtFrom)} · Brought over ${rowTime(entry.updatedAt, now)}`;
   let who: string;
   if (source.by === "person") who = "You";
   else if (source.by === "earlier") who = "Earlier";
@@ -119,3 +136,16 @@ export const noteTitle = (path: string): string => noteName(path).split("/").at(
 /** A note's day in the list, with its year when that is another one. */
 export const noteTime = (at: number, now = Date.now()): string =>
   daysAgo(at, now) < 7 ? rowTime(at, now) : listDay(at, now);
+
+/**
+ * Of a note brought over, from where, and when it came or was changed since, as `time` says it; null
+ * for any other note.
+ */
+export function noteOrigin(note: MemoryFile, time: (at: number) => string): string | null {
+  const { broughtFrom, broughtAt, modifiedAt } = note;
+  if (broughtFrom === undefined) return null;
+  if (broughtAt !== undefined) return `${fromApp(broughtFrom)} · Brought over ${time(broughtAt)}`;
+  return modifiedAt === null
+    ? fromApp(broughtFrom)
+    : `${fromApp(broughtFrom)} · Changed ${time(modifiedAt)}`;
+}
