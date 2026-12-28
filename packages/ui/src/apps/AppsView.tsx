@@ -230,6 +230,37 @@ export function AppsView({
     </div>
   );
   const loading = state.apps === undefined;
+  const [hasRemoved, setHasRemoved] = useState(false);
+  const deletedButton = useRef<HTMLButtonElement>(null);
+  const { gatewayId, target } = stamp;
+  useEffect(() => {
+    if (nav.app || history || !state.apps || state.connection.status !== "connected") return;
+    let here = true;
+    bridge.invoke({ type: "listRemovedApps", stamp: { gatewayId, target } }).then(
+      (removed) => {
+        if (!here) return;
+        if (!removed.length && deletedButton.current === document.activeElement)
+          heading.current?.focus();
+        setHasRemoved(removed.length > 0);
+      },
+      () => {},
+    );
+    return () => void (here = false);
+  }, [bridge, gatewayId, target, nav.app, history, state.apps, state.connection.status]);
+  const recentlyDeleted = hasRemoved && (
+    <button
+      ref={deletedButton}
+      type="button"
+      className="button a-deleted"
+      data-variant="quiet"
+      onClick={() => {
+        runner.dismiss();
+        setHistory("Recently deleted");
+      }}
+    >
+      <TrashIcon /> Recently deleted
+    </button>
+  );
   const newApp = (
     <button
       type="button"
@@ -292,18 +323,6 @@ export function AppsView({
             Apps
           </h1>
           <span className="spacer" />
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Recently deleted"
-            title="Recently deleted"
-            onClick={() => {
-              runner.dismiss();
-              setHistory("Recently deleted");
-            }}
-          >
-            <TrashIcon />
-          </button>
           {makers.length > 0 && kept.length > 0 && newApp}
         </header>
         {strip}
@@ -321,6 +340,7 @@ export function AppsView({
                   <h2>{APPS_EMPTY.title}</h2>
                   <p>{APPS_EMPTY.body}</p>
                   {makers.length > 0 && newApp}
+                  {recentlyDeleted}
                 </>
               )}
             </div>
@@ -353,6 +373,7 @@ export function AppsView({
               onOpen={(each) => onNav({ app: each.id, chat: false })}
               onMenu={openMenu}
             />
+            {recentlyDeleted}
           </div>
         )}
       </>

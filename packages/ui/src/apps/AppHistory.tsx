@@ -14,6 +14,7 @@ import { clockTime, daysAgo, listDay } from "../format.ts";
 import { BackIcon, CloseIcon } from "../icons.tsx";
 import { browserDownload, hostSave } from "../work/download.ts";
 import { AppTile } from "./AppTile.tsx";
+import { activityValue, entryFacts } from "./words.ts";
 
 export type HistoryPage = "Designs" | "What changed" | "Export" | "Recently deleted";
 const who = (actor: AppActor) =>
@@ -46,6 +47,7 @@ export function AppHistory({
   const connected = useClawtrateSelector((state) => state.connection.status === "connected");
   const [data, setData] = useState<AppDetail | AppActivity | RemovedApp[] | null>(null);
   const [error, setError] = useState("");
+  const [refusal, setRefusal] = useState<{ change: number; message: string } | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [purge, setPurge] = useState<RemovedApp | null>(null);
@@ -56,6 +58,7 @@ export function AppHistory({
   useEffect(() => {
     setData(null);
     setPurge(null);
+    setRefusal(null);
     if (!connected) {
       setError("");
       setNotice("");
@@ -150,7 +153,7 @@ export function AppHistory({
             <AppTile icon={app.icon} tint={app.tint} />
             <div id={`removed-${app.id}`}>
               <strong>{app.name}</strong>
-              <span>Deleted for good on {listDay(app.purgedAt)}</span>
+              <span>Goes for good on {listDay(app.purgedAt)}</span>
             </div>
             {manages && !app.readOnly && (
               <div className="a-recover">
@@ -186,7 +189,7 @@ export function AppHistory({
       if (!changes.length) return <p className="a-access-line">No recent changes</p>;
       return (
         <>
-          {changes.map(({ change, at, by, op, title: entry, undoable }, i) => (
+          {changes.map(({ change, at, by, op, title: entry, fields, undoable }, i) => (
             <Fragment key={change}>
               {(!i || daysAgo(at, changes[i - 1]!.at) !== 0) && <h3>{listDay(at)}</h3>}
               <div className="a-event">
@@ -194,9 +197,26 @@ export function AppHistory({
                   <strong>
                     {verb[op]} {entry}
                   </strong>
+                  {op === "update"
+                    ? fields.map(({ type, label, before, value }, index) => (
+                        <div className="a-facts" key={index}>
+                          {label}
+                          <span className="visually-hidden"> from </span>{" "}
+                          {activityValue(type, before!)}
+                          <span aria-hidden="true"> → </span>
+                          <span className="visually-hidden"> to </span>
+                          {activityValue(type, value)}
+                        </div>
+                      ))
+                    : fields.length > 0 && <div className="a-facts">{entryFacts(fields)}</div>}
                   <span>
                     {who(by)} · {clockTime(at)}
                   </span>
+                  {refusal?.change === change && (
+                    <p className="form-error" role="alert">
+                      {refusal.message}
+                    </p>
+                  )}
                 </div>
                 {interactive && undoable && (
                   <button
@@ -207,6 +227,7 @@ export function AppHistory({
                     aria-describedby={`change-${change}`}
                     onClick={() =>
                       void run(async () => {
+                        setRefusal(null);
                         try {
                           await bridge.invoke({
                             type: "undoAppChange",
@@ -214,11 +235,22 @@ export function AppHistory({
                             change,
                             stamp,
                           });
-                          setNotice(`${undone[op]} ${entry}`);
-                        } finally {
-                          refresh();
-                          title.current?.focus();
+                        } catch (failure) {
+                          const message =
+                            failure instanceof Error ? failure.message : String(failure);
+                          setRefusal({ change, message });
+                          const latest = await bridge
+                            .invoke({ type: "readAppActivity", appId: appId!, stamp })
+                            .catch(() => null);
+                          if (latest?.changes.some((row) => row.change === change)) setData(latest);
+                          requestAnimationFrame(() =>
+                            document.getElementById(`change-${change}`)?.focus(),
+                          );
+                          return;
                         }
+                        setNotice(`${undone[op]} ${entry}`);
+                        refresh();
+                        title.current?.focus();
                       })
                     }
                   >

@@ -63,7 +63,6 @@
 - main "Apps":
   - button "Back to conversation"
   - heading "Apps" [level=1]
-  - button "Recently deleted"
   - button "New app"
   - list "Apps":
     - listitem:
@@ -81,6 +80,7 @@
     - listitem:
       - button "Watering the plants, Marlow, changed Tue": Watering the plants Marlow · Tue
       - button "More for Watering the plants"
+  - button "Recently deleted"
   - status
   - dialog "Recently deleted":
     - heading "Recently deleted" [level=2]

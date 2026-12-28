@@ -447,6 +447,11 @@
   text-overflow: ellipsis;
 }
 
+.a-view .a-deleted {
+  margin-top: var(--space-3);
+  color: var(--text-muted);
+}
+
 .a-history .b-body {
   overflow-wrap: anywhere;
 }
@@ -477,9 +482,17 @@
   display: grid;
   gap: 3px;
   flex: 1;
+  min-width: 0;
 }
 
-.a-event span:not(.app-tile) {
+.a-facts {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.a-event > div > span {
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
@@ -507,7 +520,7 @@
 }
 
 [data-input="touch"] .a-history button,
-[data-input="touch"] .a-view > .r-head > .icon-button {
+[data-input="touch"] .a-deleted {
   min-height: var(--tap-min);
   min-width: var(--tap-min);
 }

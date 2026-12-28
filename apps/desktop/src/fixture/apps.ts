@@ -409,7 +409,7 @@ function answer(
       const changes = app.changes
         .slice(start, end)
         .reverse()
-        .map(({ record, op, at }, i): AppChange => ({
+        .map(({ record, op, at, before }, i): AppChange => ({
           change: end - i,
           at,
           by: op === "remove" ? you : record.updatedBy,
@@ -417,6 +417,20 @@ function answer(
           recordId: record.id,
           collection: record.collection,
           title: String(record.values.exercise ?? record.values.name ?? "entry"),
+          fields: app.collections
+            .find((c) => c.key === record.collection)!
+            .fields.filter(({ key }) =>
+              op === "update"
+                ? before!.values[key] !== record.values[key]
+                : key !== "exercise" && key !== "name" && record.values[key] != null,
+            )
+            .slice(0, op === "update" ? undefined : 3)
+            .map(({ key, type, label }) => ({
+              label,
+              type,
+              value: record.values[key]!,
+              ...(op === "update" && { before: before!.values[key]! }),
+            })),
           undoable: !app.changes.slice(end - i).some((each) => each.record.id === record.id),
         }));
       return Promise.resolve({ changes, next: start ? start + 1 : null });

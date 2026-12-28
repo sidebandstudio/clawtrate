@@ -71,6 +71,7 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
               const { changes } = result as AppActivity;
               changes[0]!.op = "remove";
               changes[1]!.op = "update";
+              changes[1]!.fields = [{ type: "number", label: "Weight", before: 100, value: 102.5 }];
               changes[1]!.by = { kind: "bot", botId: "pip", name: "Pip" };
               changes[2]!.undoable = false;
             }
@@ -83,8 +84,11 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await history(page).getByText("Show earlier changes").click();
         const undo = history(page).getByRole("button", { name: "Undo" });
         await expect(undo).toHaveCount(99);
+        await expect(undo.nth(1)).toHaveAccessibleDescription(/Weight from 100 to 102.5/);
+        await expect(undo.first()).toHaveAccessibleDescription(/kg × [0-9]/);
         await undo.first().click();
-        await expect(history(page).getByRole("alert")).toContainText("That entry changed since.");
+        await expect(undo.first()).toHaveAccessibleDescription(/That entry changed since/);
+        await expect(history(page).getByRole("alert")).toBeInViewport();
         await expect(history(page).getByText("Show earlier changes")).toBeVisible();
         await shot(page, "refused");
         await close(page);
@@ -112,7 +116,8 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await expect(history(page).getByText("No recently deleted apps")).toBeVisible();
         await shot(page, "restored");
         await page.keyboard.press("Escape");
-        await expect(view(page).getByRole("button", { name: "Recently deleted" })).toBeFocused();
+        await expect(view(page).getByRole("button", { name: "Recently deleted" })).toHaveCount(0);
+        await expect(view(page).getByRole("heading", { name: "Apps" })).toBeFocused();
         await view(page)
           .getByRole("button", { name: /^Trips,/ })
           .click();
@@ -126,8 +131,11 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
       }) => {
         await start(page);
         await library(page);
+        await expect(view(page).getByRole("button", { name: "Recently deleted" })).toHaveCount(0);
         await open(page, "Delete…");
         await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+        await expect(view(page).getByRole("button", { name: "Recently deleted" })).toBeVisible();
+        await shot(page, "library");
         await deleted(page);
         const purge = history(page).getByRole("button", { name: "Delete for good…" });
         await expect(purge).toBeVisible();
@@ -144,6 +152,8 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await confirm.getByRole("button", { name: "Delete for good" }).click();
         await expect(history(page).getByText("No recently deleted apps")).toBeVisible();
         await shot(page, "purged");
+        await page.keyboard.press("Escape");
+        await expect(view(page).getByRole("button", { name: "Recently deleted" })).toHaveCount(0);
       });
       test("#6634: read access allows history without Undo or changing designs", async ({
         page,
