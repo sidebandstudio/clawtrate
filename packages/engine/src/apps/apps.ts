@@ -27,6 +27,7 @@ import {
   MAX_APP_RECORDS,
   MAX_APP_SOURCE_BYTES,
   MAX_APP_VERSIONS,
+  MAX_APP_WRITE_BYTES,
   MAX_APPS,
   type AppAccess,
   type AppCollection,
@@ -52,6 +53,8 @@ export const APP_NOT_HERE = "An app is made in a chat of the bot that makes it."
 export const APP_NOT_ITS_BOT = "Only the bot that made an app can propose a new version of it.";
 export const APP_READ_ONLY = "You can read this app's entries, and not change them.";
 export const APP_WRITE_BAD = `A write is a list of 1 to ${MAX_APP_OPS} changes, each an add, an update or a remove with the entry's id.`;
+export const APP_WRITE_LARGE =
+  "These changes are too large to save together. Save fewer entries at a time.";
 export const APP_UPDATE_BAD =
   "An update names the fields it sets, and in `was` the value it saw in each of them.";
 export const APP_NO_COLLECTION = "The app has no such collection.";
@@ -381,6 +384,8 @@ const RECORD_ID = /^[\w.:-]{1,64}$/;
 function write(state: StateView, app: KeptApp, ops: unknown, by: KeptActor, at: number): Decision {
   if (!Array.isArray(ops) || ops.length === 0 || ops.length > MAX_APP_OPS)
     return { refused: APP_WRITE_BAD };
+  if (Buffer.byteLength(JSON.stringify(ops)) > MAX_APP_WRITE_BYTES)
+    return { refused: APP_WRITE_LARGE };
   const now = new Map<string, KeptRecord | null>();
   const writes: Written[] = [];
   let count = app.recordCount;

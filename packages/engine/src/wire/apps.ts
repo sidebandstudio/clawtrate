@@ -14,6 +14,8 @@ export const MAX_APP_RECORD_BYTES = 16 * 1024;
 export const MAX_APP_RECORDS = 20_000;
 /** The most changes one write makes, all or none of them. */
 export const MAX_APP_OPS = 50;
+/** UTF-8 JSON of the operations, including defaults a writer saw in `was`. */
+export const MAX_APP_WRITE_BYTES = 3 * 1024 * 1024;
 export const MAX_APP_VERSIONS = 50;
 /** A version's source as its bot wrote it, in UTF-8. */
 export const MAX_APP_SOURCE_BYTES = 128 * 1024;

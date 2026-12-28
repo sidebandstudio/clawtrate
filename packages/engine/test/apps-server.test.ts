@@ -4,11 +4,12 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { APP_GONE, APP_NO_PAGE, PAGE_TYPE } from "../src/apps/apps.ts";
+import { APP_GONE, APP_NO_PAGE, APP_WRITE_LARGE, PAGE_TYPE } from "../src/apps/apps.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { HAS_APPS } from "../src/move.ts";
 import { createFileStore, taskFileReader } from "../src/tools/files.ts";
 import { createUploads } from "../src/tools/uploads.ts";
+import { MAX_APP_OPS, MAX_APP_WRITE_BYTES } from "../src/wire/frames.ts";
 import { commandScope, readScope } from "../src/wire/scopes.ts";
 import { appSetUp, JSX, type AppSetUp } from "./app-record.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
@@ -152,6 +153,41 @@ describe("apps on the wire", () => {
         expect(result).not.toHaveProperty("recordId");
       }
     }
+  });
+
+  it("#6634: a full 3 MiB write fits the socket and one byte more is refused to people and bots", async () => {
+    const s = await served();
+    const peer = await owner(s.port);
+    const fields = Array.from({ length: 8 }, (_, i) => ({
+      key: "n" + i,
+      label: "Note",
+      type: "text",
+      default: '"'.repeat(3800),
+    }));
+    const appId = s.make({ collections: [{ key: "notes", label: "Notes", one: "note", fields }] });
+    const ids = Array.from({ length: MAX_APP_OPS }, (_, i) => String(i).padStart(64, "0"));
+    s.ok("app.write", {
+      appId,
+      ops: ids.map((id) => ({ op: "add", collection: "notes", id, values: {} })),
+    });
+    const was = Object.fromEntries(fields.map((field) => [field.key, field.default]));
+    const values = Object.fromEntries(fields.map((field) => [field.key, ""]));
+    const ops = ids.map((id) => ({ op: "update", id, set: { ...values, n0: "" }, was }));
+    const size = () => Buffer.byteLength(JSON.stringify(ops));
+    const each = Math.floor((MAX_APP_WRITE_BYTES - size()) / ops.length);
+    for (const op of ops) op.set.n0 = "x".repeat(each);
+    const first = ops[0]!.set;
+    first.n0 += "x".repeat(MAX_APP_WRITE_BYTES - size());
+    first.n0 += "x";
+    expect(await command(peer, "app.write", { appId, ops })).toMatchObject({
+      ok: false,
+      reason: APP_WRITE_LARGE,
+    });
+    expect(s.send("app.write.bot", { botId: "pip", appId, ops }).error).toBe(APP_WRITE_LARGE);
+    first.n0 = first.n0.slice(1);
+    expect(size()).toBe(MAX_APP_WRITE_BYTES);
+    expect(await command(peer, "app.write", { appId, ops })).toMatchObject({ ok: true });
+    expect(s.get(appId).changed).toBe(2 * MAX_APP_OPS);
   });
 
   it("#6634: no client makes or revises one, or writes as a bot or the engine", async () => {
