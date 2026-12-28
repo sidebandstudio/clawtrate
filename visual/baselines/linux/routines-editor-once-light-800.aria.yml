@@ -152,6 +152,9 @@
       - text: Instructions
       - textbox "Instructions":
         - /placeholder: What should Otto do each time?
+      - text: Model
+      - paragraph: gpt-5.5
+      - button "Change model"
       - text: Repeats
       - 'button "Repeats: Once"': Once
       - text: Time New York

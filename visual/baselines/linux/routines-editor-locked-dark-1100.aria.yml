@@ -98,6 +98,9 @@
       - textbox "Instructions":
         - /placeholder: What should Otto do each time?
         - text: Renew the home server's certificate if it expires within 30 days.
+      - text: Model
+      - paragraph: gpt-5.5
+      - button "Change model"
       - text: Repeats
       - code: 0 9 1 * *
       - text: ", New York This schedule can't be changed in this editor. You can rename the routine and change its instruction here. To run it at other times, make a new routine and delete this one."

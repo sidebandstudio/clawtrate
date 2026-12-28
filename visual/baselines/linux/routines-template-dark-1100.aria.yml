@@ -154,6 +154,9 @@
       - textbox "Instructions":
         - /placeholder: What should Otto do each time?
         - text: Find this week's best writing on what I'm working on. List five pieces, with a line on why each is worth reading.
+      - text: Model
+      - paragraph: gpt-5.5
+      - button "Change model"
       - text: Repeats
       - 'button "Repeats: Weekly"': Weekly
       - text: Time New York

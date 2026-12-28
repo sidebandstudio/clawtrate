@@ -638,6 +638,15 @@
     background: var(--border);
   }
 
+  /* Its bot's model goes under the instructions, and the line between the columns beside it. */
+  .r-fields:has(> .r-model) {
+    grid-template-rows: auto 1fr auto;
+  }
+
+  .r-fields:has(> .r-model) > .r-timing {
+    grid-row-end: 4;
+  }
+
   .r-fields > .r-field {
     grid-template-rows: auto 1fr;
   }

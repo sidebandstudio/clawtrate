@@ -203,6 +203,27 @@ it("#6567: a routine names the bot's model, and today's where the agent picks", 
   expect(member.text()).toBe("ModelLoam");
 });
 
+it("#6567: on a computer whose models aren't known, a routine names no model as today's", async () => {
+  const picks = stateOf({ model: "default" });
+  const there = (models?: typeof MODELS) =>
+    mount(
+      {
+        ...picks,
+        workMachines: [
+          { id: "den", name: "Den", connected: true, ...(models === undefined ? {} : { models }) },
+        ],
+      } as ClawtrateState,
+      (state) =>
+        createElement(RoutineModel, {
+          ...{ state, taskKey: undefined },
+          bot: { ...ADA, worksOn: "den" },
+        }),
+    );
+  expect((await there()).text()).toBe("ModelCodex picksChange model");
+  const known = await there([model("default", "Codex picks", "Clay")]);
+  expect(known.text()).toBe("ModelCodex picks · Clay todayChange model");
+});
+
 it("#6567: Change model opens the bot's picker in the editor, says whose model it is, and writes the choice to the bot once", async () => {
   const view = await mount(stateOf({}), routine());
   await view.press(view.button(BOTS_MODEL_WORDS.change));

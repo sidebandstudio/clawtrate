@@ -27,11 +27,16 @@ export const BOTS_MODEL_WORDS = {
   failed: (bot: string, why: string) => `Couldn’t change ${bot}’s model: ${why}`,
 } as const;
 
-/** A model by its name, and the one it is today where the agent picks. */
-export const modelWords = (provider: string, model: string, row: CatalogModel | undefined) =>
+/** A model by its name, and the one it is today where the agent picks and that is known. */
+export const modelWords = (
+  provider: string,
+  model: string,
+  row: CatalogModel | undefined,
+  todayKnown = true,
+) =>
   [
     row?.name || (model === DEFAULT_MODEL ? `${providerName(provider)} picks` : model),
-    ...(row?.today ? [todayNote(row.today)] : []),
+    ...(todayKnown && row?.today ? [todayNote(row.today)] : []),
   ].join(" · ");
 
 /** What the engine has `bot` on, with the models offered to it; null until its subscription is read. */
@@ -43,7 +48,10 @@ export function botsModel({ accounts, workMachines }: ClawtrateState, bot: Bot) 
   const offered = withModelsOf(accounts, binding.account, there);
   // One that doesn't count where the bot runs now is none: it is to be chosen.
   const model = binding.modelChoice === "needed" ? null : binding.model;
-  return { binding, provider, offered, model, row: rowFor(offered, provider, model) };
+  // Until the machine it works on says its models, the ones offered are another's: what the agent
+  // picks there today isn't known.
+  const todayKnown = bot.worksOn === undefined || there !== undefined;
+  return { binding, provider, offered, model, row: rowFor(offered, provider, model), todayKnown };
 }
 
 /** In the routine editor: what the routine runs on, and its bot's own picker. */
@@ -74,7 +82,7 @@ export function RoutineModel({
   const task = state.tasksByBot[bot.id]?.find((each) => each.key === taskKey);
   // A task this device hasn't read may have a model of its own: nothing is said of it.
   if (on === null || (taskKey !== undefined && task === undefined)) return null;
-  const { binding, provider, offered, model, row } = on;
+  const { binding, provider, offered, model, row, todayKnown } = on;
   const own = task?.modelOverride;
   const kept = own === undefined ? undefined : (parseModelRef(own)?.model ?? own);
   const shown = kept ?? model;
@@ -96,13 +104,13 @@ export function RoutineModel({
     }
   };
   return (
-    <div className="r-field" data-testid="routine-model">
+    <div className="r-field r-model" data-testid="routine-model">
       <span className="r-label">Model</span>
       <div className="r-inline">
         <p className="r-locked">
           {shown === null
             ? BOTS_MODEL_WORDS.choose(bot.name)
-            : modelWords(provider, shown, rowFor(offered, provider, shown))}
+            : modelWords(provider, shown, rowFor(offered, provider, shown), todayKnown)}
         </p>
         {live && kept === undefined && !open && (
           <button type="button" className="button" data-size="sm" onClick={() => setOpen(true)}>

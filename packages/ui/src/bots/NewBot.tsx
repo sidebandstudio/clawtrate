@@ -1139,16 +1139,17 @@ export function NewBot({
       )}
     </>
   );
+  const firstModelSent = heldChoices?.model ?? firstModelId;
   /** Any other agent's: what the first bot runs on, in words. Its settings have the menu. */
   const firstModelWords = first &&
     connection.engine === true &&
     !firstOpenCode &&
     provider &&
-    firstModelId !== null && (
+    firstModelSent !== null && (
       <>
         <h4 className="b-group">Model</h4>
         <p className="b-model-plain" data-testid="model-plain">
-          {modelWords(provider, firstModelId, firstRow)}
+          {modelWords(provider, firstModelSent, rowFor(offered, provider, firstModelSent))}
         </p>
       </>
     );
