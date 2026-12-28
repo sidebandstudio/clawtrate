@@ -56,6 +56,7 @@ describe("the summary", () => {
             messagesNotReadYet: 0,
             eventsOverLimit: 0,
             workspacesNotFound: 0,
+            filesUnreadable: 0,
           },
         },
         {
@@ -74,6 +75,7 @@ describe("the summary", () => {
             messagesNotReadYet: 0,
             eventsOverLimit: 0,
             workspacesNotFound: 0,
+            filesUnreadable: 0,
           },
         },
       ],

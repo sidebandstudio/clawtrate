@@ -1025,3 +1025,18 @@ test("#6634: an app given a place of one size fills it with its own background a
   await app.locator("p").last().scrollIntoViewIfNeeded();
   await expect(app.locator("p").last()).toBeInViewport();
 });
+
+test("#6634: a field stays visible when the keyboard takes the bottom of an app", async ({
+  page,
+}) => {
+  const app = await mount(
+    page,
+    { html: '<div style="height:400px"></div><input><div style="height:300px"></div>' },
+    [],
+    { app: { connected: true }, fills: true },
+  );
+  const field = app.locator("input");
+  await field.click();
+  await page.locator("iframe").evaluate((frame) => (frame.style.height = "200px"));
+  await expect(field).toBeInViewport({ ratio: 1 });
+});

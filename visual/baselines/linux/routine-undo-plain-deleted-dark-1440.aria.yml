@@ -117,7 +117,7 @@
     - heading "Paused" [level=2]
     - list:
       - listitem:
-        - button "Inbox tidy-up, Pip, paused, Fridays":
+        - button "Inbox tidy-up, Pip, paused, Fridays at 4:00 PM":
           - time: 4:00 PM
           - text: Inbox tidy-up Pip · Fridays
         - switch "Inbox tidy-up, Pip, runs on schedule"

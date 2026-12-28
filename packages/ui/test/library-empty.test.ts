@@ -18,6 +18,7 @@ type Node = string | { props: Record<string, unknown>; children: Node[] | null }
 type Renderer = {
   root: { findByProps(props: Record<string, unknown>): { props: { onClick(): void } } };
   toJSON(): Node | Node[] | null;
+  update(element: unknown): void;
   unmount(): void;
 };
 // The renderer the phone app's tests use, taken from where it is installed.
@@ -94,8 +95,15 @@ const textOf = (node: Node | Node[] | null): string =>
         ? node.map(textOf).join("")
         : textOf(node.children);
 
-/** The Library of the task, each read of its list answered in turn. */
-async function library(transcript: Transcript, ...answers: Array<TaskFileList | Error>) {
+const library = (transcript: Transcript, ...answers: Array<TaskFileList | Error>) =>
+  libraryWhile(true, transcript, ...answers);
+
+/** The Library of the task, opened connected or not, each read of its list answered in turn. */
+async function libraryWhile(
+  connected: boolean,
+  transcript: Transcript,
+  ...answers: Array<TaskFileList | Error>
+) {
   const bridge = {
     getState: () => initialState,
     subscribe: () => () => {},
@@ -107,34 +115,35 @@ async function library(transcript: Transcript, ...answers: Array<TaskFileList | 
       return answer;
     },
   } as unknown as ClawtrateBridge;
+  const drawn = (online: boolean) =>
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(FilesTab, {
+        bridge,
+        botId: "otto",
+        bot: "Otto",
+        bots: [],
+        taskKey: KEY,
+        transcript,
+        visible: true,
+        online,
+        connectedAt: online ? NOW : null,
+        request: null,
+        drawer: false,
+        now: NOW,
+        announce: () => {},
+        onShowInChat: null,
+        onPathChange: () => {},
+      }),
+    });
   let view!: Renderer;
   await act(async () => {
-    view = create(
-      createElement(BridgeProvider, {
-        bridge,
-        children: createElement(FilesTab, {
-          bridge,
-          botId: "otto",
-          bot: "Otto",
-          bots: [],
-          taskKey: KEY,
-          transcript,
-          visible: true,
-          online: true,
-          connectedAt: NOW,
-          request: null,
-          drawer: false,
-          now: NOW,
-          announce: () => {},
-          onShowInChat: null,
-          onPathChange: () => {},
-        }),
-      }),
-    );
+    view = create(drawn(connected));
   });
   onTestFinished(() => act(() => view.unmount()));
   return {
     text: () => textOf(view.toJSON()),
+    connection: (online: boolean) => act(async () => view.update(drawn(online))),
     refresh: () =>
       act(async () =>
         view.root.findByProps({ "aria-label": "Refresh the file list" }).props.onClick(),
@@ -173,4 +182,50 @@ it("#6566: a Library that was never read says it couldn't load, not that there a
   expect(text()).toContain("Couldn't load this task's files");
   expect(text()).not.toContain("No files yet");
   expect(text()).not.toContain(EMPTY);
+});
+
+const AWAY =
+  "Files aren't available right nowClawtrate isn't connected, so it can't tell which files this task has. They show here once it connects.";
+
+it("#6606: opened offline before its list was ever read, the Library says it isn't available, then shows what the engine answers", async () => {
+  const listed = await libraryWhile(false, afterCommand(), listOf([changed]));
+  expect(listed.text()).toContain(AWAY);
+  expect(listed.text()).not.toContain("No files yet");
+  await listed.connection(true);
+  expect(listed.text()).toContain("totals.csv");
+  expect(listed.text()).not.toContain(AWAY);
+
+  const empty = await libraryWhile(false, afterCommand(), listOf([]));
+  expect(empty.text()).toContain(AWAY);
+  await empty.connection(true);
+  expect(empty.text()).toContain("No files yet");
+  expect(empty.text()).toContain(EMPTY);
+  expect(empty.text()).not.toContain(AWAY);
+
+  const failed = await libraryWhile(false, afterCommand(), new Error("No answer."));
+  await failed.connection(true);
+  expect(failed.text()).toContain("Couldn't load this task's files");
+  expect(failed.text()).not.toContain("No files yet");
+  expect(failed.text()).not.toContain(AWAY);
+});
+
+it("#6606: opened offline, the files sent in chat are still listed, with the task's own said to be unavailable", async () => {
+  const { text } = await libraryWhile(false, afterCommand(["report.csv"]));
+  expect(text()).toMatch(/report\.csv.*Files aren't available right now/);
+});
+
+it("#6606: the last list read stays when the connection goes and the next read fails, empty or not", async () => {
+  for (const [files, words] of [
+    [[changed], "totals.csv"],
+    [[], EMPTY],
+  ] as const) {
+    const view = await library(afterCommand(), listOf([...files]), new Error("No answer."));
+    await view.connection(false);
+    expect(view.text()).toContain("Last checked ");
+    expect(view.text()).toContain(words);
+    expect(view.text()).not.toContain(AWAY);
+    await view.connection(true);
+    expect(view.text()).toContain("Couldn't refresh. Showing the list from ");
+    expect(view.text()).toContain(words);
+  }
 });

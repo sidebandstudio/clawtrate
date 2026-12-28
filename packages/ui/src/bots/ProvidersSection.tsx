@@ -92,7 +92,7 @@ export function useProvidersSection({
   const bridge = useBridge();
   const now = useUsedUpClock(accounts.accounts);
   // Each time Providers is shown on the engine, each added subscription is looked at on its own
-  // folder, so its row says its own sign-in. No other screen asks for those looks. Once for each
+  // folder, so its row says its own sign-in. Only New bot asks for those looks too. Once for each
   // opening: asked when the connection is there, and only then counted, so an opening that began
   // while it was away asks once it is back; whatever the connection does after, nothing more.
   const looked = useRef(false);

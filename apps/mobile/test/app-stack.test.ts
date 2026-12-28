@@ -2,6 +2,7 @@ import {
   createStore,
   gatewayStamp,
   initialState,
+  type AppSummary,
   type Bot,
   type ClawtrateState,
   type Store,
@@ -16,6 +17,7 @@ import {
   type ReactNode,
 } from "react";
 import { selectionAsync } from "expo-haptics";
+import { Alert } from "react-native";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEVICE_SESSION_ENDED, type EngineSocket } from "@clawtrate/engine-client";
@@ -48,6 +50,8 @@ import type { BotTasks } from "../src/screens/BotTasks.tsx";
 import type { Search } from "../src/screens/Search.tsx";
 import type { NewTask } from "../src/screens/NewTask.tsx";
 import type { Routines } from "../src/screens/Routines.tsx";
+import type { Apps } from "../src/screens/Apps.tsx";
+import type { AppPage } from "../src/screens/AppPage.tsx";
 import type { ConversationList } from "../src/screens/ConversationList.tsx";
 import { front } from "./navigation-native.ts";
 
@@ -115,7 +119,9 @@ vi.mock("react-native", async () => ({
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
+    announceForAccessibility: () => {},
   },
+  Alert: { alert: vi.fn(), prompt: vi.fn() },
 }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaProvider: "SafeAreaProvider",
@@ -220,6 +226,7 @@ vi.mock("../src/screens/Home.tsx", () => ({
     onNewBot,
     onSearch,
     onRoutines,
+    apps,
     onNewTask,
     onProfile,
     onSettings,
@@ -243,6 +250,8 @@ vi.mock("../src/screens/Home.tsx", () => ({
         onNewBot,
         onSearch,
         onRoutines,
+        apps,
+        onPin: () => apps?.onOpen("workouts"),
         onSettings,
         onNew: () => onNewTask("spruce"),
         onProfile: () => onProfile("spruce"),
@@ -309,6 +318,7 @@ vi.mock("../src/screens/TaskInfo.tsx", () => ({ TaskInfo: "TaskInfo" }));
 vi.mock("../src/components/DeleteBotSheet.tsx", () => ({ DeleteBotSheet: "DeleteBotSheet" }));
 vi.mock("../src/screens/Chat.tsx", () => ({
   Chat: ({
+    edit,
     task,
     at,
     covered = false,
@@ -332,6 +342,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     return createElement(
       "Chat",
       {
+        edit,
         name: task.key,
         engineId: current.store.get().connection.gatewayId,
         rail,
@@ -390,11 +401,20 @@ vi.mock("../src/screens/ConversationList.tsx", () => ({
     }),
 }));
 vi.mock("../src/screens/NewTask.tsx", () => ({
-  NewTask: ({ bot, onBack, onCreated, onSwitch }: ComponentProps<typeof NewTask>) => {
+  NewTask: ({
+    bot,
+    edit,
+    starts,
+    onBack,
+    backLabel,
+    onCreated,
+    onSwitch,
+  }: ComponentProps<typeof NewTask>) => {
     const links = useContext(ThreadLinksContext);
     return createElement(
       "NewTask",
-      { botId: bot.id, onBack, onCreated, onSwitch, links },
+      { botId: bot.id, edit, starts, onBack, backLabel, onCreated, onSwitch, links },
+      useVerticalBar() && createElement(VerticalBar, { actions: [] }),
       createElement(NavBar, { title: "New task" }),
     );
   },
@@ -420,6 +440,41 @@ vi.mock("../src/screens/Search.tsx", () => ({
     });
   },
 }));
+vi.mock("../src/screens/Apps.tsx", () => ({
+  Apps: ({ pane, openId, actions, onBack, onOpen, onNew }: ComponentProps<typeof Apps>) =>
+    createElement("Apps", {
+      pane,
+      openId,
+      deleted: actions.deleted,
+      onBack,
+      onNew,
+      onPress: () => onOpen("workouts"),
+      onOther: () => onOpen("books"),
+      onDelete: () => actions.remove(workouts),
+    }),
+}));
+vi.mock("../src/screens/AppPage.tsx", async () => {
+  const { VerticalBar } = await import("../src/components/VerticalBar.tsx");
+  return {
+    AppPage: ({
+      app,
+      pane,
+      onBack,
+      onEdit,
+      onAccess,
+      barActions,
+    }: ComponentProps<typeof AppPage>) => {
+      // The page's own state, as its WebView holds what is half typed.
+      const [page] = useState(() => ({}));
+      return createElement(
+        "AppPage",
+        { id: app.id, page, pane, onBack, onPress: onEdit, onAccess },
+        barActions && createElement(VerticalBar, { actions: barActions }),
+      );
+    },
+  };
+});
+vi.mock("../src/screens/AppAccess.tsx", () => ({ AppAccess: "AppAccess" }));
 vi.mock("../src/screens/Routines.tsx", async () => {
   const { VerticalBar } = await import("../src/components/VerticalBar.tsx");
   return {
@@ -468,6 +523,22 @@ const first: Task = {
   unread: true,
 };
 const second = { ...first, key: "agent:spruce:second" };
+const workouts: AppSummary = {
+  id: "workouts",
+  botId: bot.id,
+  name: "Workouts",
+  icon: "dumbbell",
+  tint: "green",
+  saved: true,
+  taskId: second.key,
+  pinnedAt: 1,
+  openedAt: null,
+  version: 1,
+  proposed: null,
+  changed: 0,
+  updatedAt: 1,
+};
+const books: AppSummary = { ...workouts, id: "books", name: "Books", taskId: null, pinnedAt: null };
 const mainKey = "agent:spruce:main";
 const trees: ReactTestRenderer[] = [];
 
@@ -573,7 +644,8 @@ afterEach(async () => {
   native.launchTap = null;
 });
 
-async function engineHome() {
+/** Home on an engine; with `apps`, on one that keeps them. */
+async function engineHome(apps?: AppSummary[]) {
   client.store.set({
     ...initialState,
     connection: {
@@ -582,10 +654,12 @@ async function engineHome() {
       status: "connected",
       gatewayId: "garden",
       canOperate: true,
+      ...(apps && { apps: true, canManage: true }),
     },
     discovery: { ...initialState.discovery, status: "ready" },
     bots: [bot],
     tasksByBot: { [bot.id]: [{ ...first, status: "waiting", waitingFor: "question" }, second] },
+    ...(apps && { apps }),
   });
   return draw();
 }
@@ -1949,4 +2023,231 @@ it("#3396: on the open Duo a routine's page holds the vertical bar, with the lis
   expect(shown(root, "Routines").props).toMatchObject({ pane: "detail", id: "tidy" });
   // One bar, filled by the routine's page.
   expect(ids()).toEqual([["conversation-list-toggle", "section-bots", "section-routines"]]);
+});
+
+const openDuo = { ...duo, nativeBar: true, verticalBarEdge: "right" } as const;
+const foldedDuo = { ...openDuo, sizeClass: "compact", width: 466 } as const;
+const bar = (root: ReactTestInstance) =>
+  host(root, "Bar").flatMap((each) => (each.props as BarProps).items);
+const pressBar = (root: ReactTestInstance, id: string) =>
+  act(async () => (host(root, "Bar")[0]!.props as BarProps).onItemPress({ nativeEvent: { id } }));
+
+it("#6634: Home opens the apps and an app, and each Back returns the way it came", async () => {
+  const { root } = await engineHome([workouts, books]);
+  const home = shown(root, "Home").props.apps;
+  await act(async () => home.onAll());
+  await press(shown(root, "Apps"), "onOther");
+  expect(shown(root, "AppPage").props.id).toBe("books");
+  await back(root);
+  expect(shown(root, "Apps")).toBeDefined();
+  await back(root);
+  // A pinned app is one tap from Home, and Back from it is Home.
+  await press(shown(root, "Home"), "onPin");
+  expect(shown(root, "AppPage").props.id).toBe("workouts");
+  await back(root);
+  await press(shown(root, "Home"), "onRoutines");
+  expect(shown(root, "Routines").props).toMatchObject({ bot: null, id: null });
+});
+
+it("#6634: an engine that keeps no apps shows no way to them", async () => {
+  native.shape = openDuo;
+  const { root } = await engineHome();
+  expect(host(root, "Home")[0]!.props.apps).toBeUndefined();
+  expect(bar(root).map((item) => item.id)).toEqual(["section-bots", "section-routines"]);
+});
+
+it("#6634: Edit tags the original chat or a new task with the app", async () => {
+  const { root } = await engineHome([workouts, books]);
+  await press(shown(root, "Home"), "onPin");
+  const { page } = shown(root, "AppPage").props;
+  await press(shown(root, "AppPage"));
+  expect(shown(root, "Chat").props).toMatchObject({ name: second.key, edit: { id: "workouts" } });
+  await back(root);
+  expect(shown(root, "AppPage").props.page).toBe(page);
+  await back(root);
+  await act(async () => shown(root, "Home").props.apps.onOpen("books"));
+  await press(shown(root, "AppPage"));
+  expect(shown(root, "NewTask").props).toMatchObject({
+    botId: "spruce",
+    edit: { id: "books" },
+    starts: undefined,
+  });
+});
+
+it("#6634: New app asks a bot in a new task", async () => {
+  const { root } = await engineHome([]);
+  await act(async () => shown(root, "Home").props.apps.onAll());
+  await press(shown(root, "Apps"), "onNew");
+  expect(shown(root, "NewTask").props).toMatchObject({
+    botId: "spruce",
+    starts: "Make me an app: ",
+  });
+});
+
+it("#6634: the open Duo has Apps beside Bots, its list on the left and the app on the right", async () => {
+  native.shape = openDuo;
+  const { root } = await engineHome([workouts, books]);
+  expect(bar(root).filter((item) => item.group === "bottom")).toMatchObject([
+    { id: "section-bots", title: "Bots", selected: true },
+    { id: "section-apps", title: "Apps", selected: false },
+  ]);
+  await pressBar(root, "section-apps");
+  const list = () => host(front(root, "left"), "Apps")[0]!;
+  expect(list().props).toMatchObject({ pane: "list", openId: null });
+  expect(host(front(root), "EmptyPane")[0]!.props.body).toBe("Pick an app");
+  await press(list());
+  expect(shown(root, "AppPage").props).toMatchObject({ id: "workouts", pane: "detail" });
+  // The list is beside it: no Back of its own.
+  expect(shown(root, "AppPage").props.onBack).toBeUndefined();
+  expect(list().props.openId).toBe("workouts");
+  expect(bar(root).map((item) => item.id)).toEqual([
+    "conversation-list-toggle",
+    "section-bots",
+    "section-apps",
+  ]);
+  await press(list(), "onOther");
+  expect(host(root, "AppPage").map((each) => each.props.id)).toEqual(["books"]);
+  await pressBar(root, "section-bots");
+  expect(bar(root).find((item) => item.selected)?.id).toBe("section-bots");
+  expect(host(root, "AppPage")).toHaveLength(0);
+});
+
+it("#6634: New app stays beside Apps across a fold and Back from its chat restores the open app", async () => {
+  native.shape = openDuo;
+  const renderer = await engineHome([workouts]);
+  const { root } = renderer;
+  const list = () => host(front(root, "left"), "Apps")[0]!;
+  await pressBar(root, "section-apps");
+  await press(list());
+  const { page } = shown(root, "AppPage").props;
+  await press(list(), "onNew");
+  const request = shown(root, "NewTask");
+  expect(
+    bar(root)
+      .filter((item) => item.selected)
+      .map((item) => item.id),
+  ).toEqual(["section-apps"]);
+  await press(list(), "onNew");
+  expect(shown(root, "NewTask")).toBe(request);
+  for (const shape of [foldedDuo, openDuo]) {
+    native.shape = shape;
+    await act(async () => renderer.update(createElement(App, {})));
+    expect(shown(root, "NewTask")).toBe(request);
+  }
+  expect(list()).toBeDefined();
+  await act(async () => request.props.onCreated(second.key));
+  expect(shown(root, "Chat").props).toMatchObject({
+    name: second.key,
+    backLabel: "Back to Apps",
+    onToggleSidebar: undefined,
+  });
+  expect(list()).toBeDefined();
+  await back(root);
+  expect(shown(root, "AppPage").props.page).toBe(page);
+});
+
+it("#6634: Back from New app on the Duo restores the empty Apps pane", async () => {
+  native.shape = openDuo;
+  const { root } = await engineHome([workouts]);
+  await pressBar(root, "section-apps");
+  await press(host(front(root, "left"), "Apps")[0]!, "onNew");
+  await back(root);
+  expect(host(front(root, "left"), "Apps")).toHaveLength(1);
+  expect(shown(root, "EmptyPane").props.body).toBe("Pick an app");
+});
+
+it.each(["workouts", "books"])(
+  "#6634: editing %s stays beside Apps even after removing the tag",
+  async (id) => {
+    native.shape = openDuo;
+    const { root } = await engineHome([workouts, books]);
+    await pressBar(root, "section-apps");
+    await press(host(front(root, "left"), "Apps")[0]!, id === "books" ? "onOther" : "onPress");
+    const page = shown(root, "AppPage");
+    await press(page);
+    const edit = shown(root, id === "books" ? "NewTask" : "Chat");
+    expect(edit.props.edit.id).toBe(id);
+    await act(async () => edit.props.edit.remove());
+    expect(host(front(root, "left"), "Apps")).toHaveLength(1);
+    expect(edit.props.backLabel).toBe("Back to Apps");
+    if (id === "books") await press(host(front(root, "left"), "Apps")[0]!, "onOther");
+    else await back(root);
+    expect(shown(root, "AppPage")).toBe(page);
+  },
+);
+
+it("#6634: with apps, the open Duo's Routines is on Home, and Bots leads back from it", async () => {
+  native.shape = openDuo;
+  const { root } = await engineHome([workouts]);
+  await press(host(root, "Home")[0]!, "onRoutines");
+  const list = () => host(front(root, "left"), "Routines")[0]!;
+  expect(list().props).toMatchObject({ pane: "list", bot: null });
+  expect(bar(root).find((item) => item.selected)?.id).toBe("section-bots");
+  await press(list());
+  expect(shown(root, "Routines").props).toMatchObject({ pane: "detail", id: "tidy" });
+  await pressBar(root, "section-bots");
+  expect(host(front(root, "left"), "Home")).toHaveLength(1);
+  await press(host(root, "Home")[0]!, "onRoutines");
+  await press(list(), "onBack");
+  expect(host(front(root, "left"), "Home")).toHaveLength(1);
+});
+
+it("#6634: folding and unfolding keeps the same page of the open app, opened either way up", async () => {
+  native.shape = openDuo;
+  const renderer = await engineHome([workouts]);
+  const { root } = renderer;
+  const to = async (shape: WindowShape) => {
+    native.shape = shape;
+    await act(async () => renderer.update(createElement(App, {})));
+  };
+  await pressBar(root, "section-apps");
+  await press(host(front(root, "left"), "Apps")[0]!);
+  const { page } = shown(root, "AppPage").props;
+  await to(foldedDuo);
+  expect(shown(root, "AppPage").props).toMatchObject({ id: "workouts", page });
+  await to(duo);
+  expect(host(front(root, "left"), "Apps")[0]!.props.openId).toBe("workouts");
+  expect(shown(root, "AppPage").props).toMatchObject({ page, pane: "detail" });
+  await to({ ...openDuo, verticalBarEdge: "left" });
+  expect(shown(root, "AppPage").props.page).toBe(page);
+  await to(foldedDuo);
+  await back(root);
+  await back(root);
+  await press(shown(root, "Home"), "onPin");
+  const pinned = shown(root, "AppPage").props.page;
+  await to(openDuo);
+  expect(shown(root, "AppPage").props).toMatchObject({ page: pinned, pane: "detail" });
+  expect(host(front(root, "left"), "Apps")[0]!.props.openId).toBe("workouts");
+});
+
+it("#6634: an app removed elsewhere leaves the screen, and its list stays", async () => {
+  const renderer = await engineHome([workouts, books]);
+  const { root } = renderer;
+  await act(async () => shown(root, "Home").props.apps.onAll());
+  await press(shown(root, "Apps"));
+  await press(shown(root, "AppPage"), "onAccess");
+  expect(shown(root, "AppAccess").props.app).toBe(workouts);
+  client.store.set({ ...client.store.get(), apps: [books] });
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(host(root, "AppAccess")).toHaveLength(0);
+  expect(shown(root, "Apps")).toBeDefined();
+});
+
+it("#6634: Delete says what goes and for how long, then the list offers Undo", async () => {
+  const { root } = await engineHome([workouts]);
+  native.send.mockResolvedValueOnce({ recordCount: 42 } as never);
+  await act(async () => shown(root, "Home").props.apps.onAll());
+  await press(shown(root, "Apps"), "onDelete");
+  const [title, body, buttons] = vi.mocked(Alert.alert).mock.lastCall!;
+  expect(title).toBe("Delete Workouts?");
+  expect(body).toBe("It and its 42 entries are kept for 30 days, then go for good.");
+  expect(native.send).toHaveBeenCalledTimes(1);
+  await act(async () => buttons!.find((each) => each.text === "Delete")!.onPress!());
+  expect(native.send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "removeApp", appId: "workouts" }),
+  );
+  expect(shown(root, "Apps").props.deleted).toBe(workouts);
+  await back(root);
+  await act(async () => shown(root, "Home").props.apps.onAll());
+  expect(shown(root, "Apps").props.deleted).toBeNull();
 });

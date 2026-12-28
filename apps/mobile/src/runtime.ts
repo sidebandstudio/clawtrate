@@ -21,6 +21,7 @@ import { createArrangements, type Arrangements } from "./arrangements.ts";
 import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
+import { createOpenApps, type OpenApps } from "./open-apps.ts";
 import { engineClient, noEngine, type PhoneClient } from "./engine.ts";
 import { engineCodes, forgetEngine, type EngineJoin, type SetupCodes } from "./engine-join.ts";
 import {
@@ -106,6 +107,8 @@ export type Runtime = {
   saves: SwitchSaves;
   /** Unsent drafts, per task on each gateway, kept across launches (`drafts.ts`). */
   drafts: Drafts;
+  /** The apps open here, and what waits in them (`open-apps.ts`). */
+  openApps: OpenApps;
   /** The system's pickers for "+" (`host/pickers.ts`). */
   pickers: Pickers;
   prepareScan: IosHost["prepareScan"];
@@ -332,6 +335,7 @@ function createRuntime(
         })
         .then(() => {
           void drafts.forget().catch(() => {});
+          void openApps.forget().catch(() => {});
           attached.forget();
         });
     await drop();
@@ -356,6 +360,7 @@ function createRuntime(
           if (machines.get().includes(shown)) machines.set([...machines.get()]);
         });
       void drafts.forget().catch(() => {});
+      void openApps.forget().catch(() => {});
       attached.forget();
       forgetKept(client.state.connection.gatewayId ?? joined.engineId ?? null);
     });
@@ -429,6 +434,7 @@ function createRuntime(
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
     return result;
   };
+  const openApps = createOpenApps(joined ? ios.keychain : NOTHING_KEPT, client, send, scope);
   const questions = createQuestionDrafts(client.store);
 
   const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
@@ -543,6 +549,7 @@ function createRuntime(
     previews,
     saves: createSwitchSaves(send, secrets.redact),
     drafts,
+    openApps,
     pickers,
     prepareScan,
     taps,

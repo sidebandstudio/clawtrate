@@ -72,6 +72,7 @@ export function AppLookSheet({
             data-variant="quiet"
             aria-label="Close"
             title="Close (Esc)"
+            disabled={saving}
             onClick={onClose}
           >
             <CloseIcon />

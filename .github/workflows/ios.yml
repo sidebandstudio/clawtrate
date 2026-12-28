@@ -35,6 +35,7 @@ on:
       - "!packages/engine/test/older-clients-prepare.sh"
       - "!packages/engine/test/older-releases.json"
       # Vitest loads the whole Simulator folder, whose files import these, for any check.
+      - "tools/sample-apps.ts"
       - "tools/scripted-files.ts"
       - "tools/brand/src/png.ts"
   schedule:

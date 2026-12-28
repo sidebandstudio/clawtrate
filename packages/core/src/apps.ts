@@ -169,6 +169,9 @@ export interface AppDetail extends AppSummary {
 /** A removed app, until it is put back or deleted for good. */
 export interface RemovedApp extends AppSummary {
   removedAt: number;
+  purgedAt: number;
+  readOnly?: true;
+  recordCount: number;
 }
 
 /** One change of its records, for its activity. */
@@ -181,6 +184,8 @@ export interface AppChange {
   collection: string;
   /** The record in a few words, as it was then. */
   title: string;
+  /** The other leading values, or each changed field with its previous value. */
+  fields: { label: string; type: AppFieldType; value: AppValue; before?: AppValue }[];
   undoable: boolean;
 }
 
@@ -214,6 +219,16 @@ export interface AppRecordsPage {
   next: string | null;
   /** The change these are as of. */
   changed: number;
+}
+
+export interface AppExport extends AppRecordsPage {
+  /** Only on the first page. */
+  app?: Pick<AppSummary, "name" | "icon" | "tint" | "version"> & {
+    collections: AppCollection[];
+    source: string;
+    kind: "jsx" | "html";
+    values?: PageValues;
+  };
 }
 
 /**
@@ -256,6 +271,22 @@ export function pageValuesOf(pairs: unknown): PageValues | null {
     values.push([pair[0], pair[1]]);
   }
   return values;
+}
+
+/** A frame reports its whole storage. Only its edits belong on top of another frame's changes. */
+export function pageValueChanges(initial: PageValues) {
+  let before = new Map(initial);
+  return (current: PageValues, pairs: unknown): PageValues | null => {
+    const checked = pageValuesOf(pairs);
+    if (!checked) return null;
+    const next = new Map(checked);
+    const merged = new Map(current);
+    for (const key of before.keys()) if (!next.has(key)) merged.delete(key);
+    for (const [key, value] of next) if (before.get(key) !== value) merged.set(key, value);
+    const values = pageValuesOf([...merged]);
+    if (values) before = next;
+    return values;
+  };
 }
 
 const KEY = /^[a-z][a-zA-Z0-9]{0,39}$/;

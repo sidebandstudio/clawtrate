@@ -15,6 +15,7 @@ import { readMeta, transaction, writeMeta } from "../schema.ts";
 import { TASK_DECIDERS } from "../tasks/commands.ts";
 import { SEVERAL } from "../turns/speaker.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
   CHAT_CHANGED,
   CHAT_WRITTEN_IN,
@@ -228,6 +229,15 @@ export interface ImportedBot {
 
 export type LeftItem = { code: string; where: string; count?: number };
 
+/** The id of a commit of an import's own work: what it did is found in the log by it. */
+export const importCommandId = (importId: string, key: string): string =>
+  `${REPORT_ID_PREFIX}import:${importId}:${key}`;
+
+/**
+ * An import as recorded. Of `bots`, the first `progress.bots.done` are finished. Once it ended
+ * without being done, one after those with a `botId` may be missing something, and one with none
+ * was not brought over.
+ */
 export interface ImportRow {
   id: string;
   home: string;
@@ -259,6 +269,10 @@ export type ChatEntry =
 export interface ImportView {
   importRow(id: string): ImportRow | undefined;
   runningImport(): ImportRow | undefined;
+  /** What the running import of a process that ended had brought over, read back from its commits. */
+  importLeftBy(row: ImportRow): Pick<ImportRow, "progress" | "bots">;
+  /** Of this preview page's bots already here, which the last import to touch them didn't finish. */
+  unfinishedBots(product: Product, ids: readonly string[]): Set<string>;
   /**
    * The bot brought over from `source` while it holds it: a removed bot's source is free once its
    * bot work has settled, so a bot still being removed or put back holds it.
@@ -287,9 +301,13 @@ export interface ImportView {
    * source, pin, archive, model, effort, speed and files, sent or not. Whether it was read is not.
    */
   taskLook(taskId: string): string | undefined;
+  /** How a task an import makes under `title` looks when made. */
+  madeLook(title: string): string;
   /** Each of `sources` the task already has, with the turn its message belongs to or starts. */
   knownMessages(taskId: string, sources: readonly string[]): Map<string, string | undefined>;
   lastOrdinal(taskId: string): number;
+  /** The ordinal of the last message an import wrote in the task. */
+  lastImported(taskId: string): number;
   firstTurn(taskId: string): string | undefined;
   /** The work item `id` of the turn, and whether it has its result. */
   itemOf(turnId: string, id: string): { done: boolean } | undefined;
@@ -324,10 +342,137 @@ const RUNNING = "SELECT * FROM imports WHERE status = 'running' ORDER BY rowid L
 /** Whether the row of `bots` holds its source: it is not removed, or its bot work is waiting. */
 const HOLDS_SOURCE = `(bots.status <> 'removed' OR ${botWorkWaitingSql("bots.id")})`;
 
+/** How a task looks (`taskLook`), of these values and the files `which` selects. */
+const lookOf = (values: string, which: string): string =>
+  `json_array(${values},
+     (SELECT json_group_array(id) FROM (SELECT id FROM files WHERE ${which} ORDER BY id)))`;
+
+/**
+ * What the commits of the running import `row` say it brought over. A bot it finished is as its
+ * `import.landed` has it; an import begun by an engine that kept none has those its last counts
+ * give. Any other bot it wrote for has what was committed of it, with the reasons its last counts
+ * give; the files copied into it are not counted, as the log doesn't say which were new.
+ */
+function leftBy(
+  db: DatabaseSync,
+  view: ImportView,
+  row: ImportRow,
+): Pick<ImportRow, "progress" | "bots"> {
+  const from = importCommandId(row.id, "");
+  // Every id that starts with `from`: ";" comes right after ":".
+  const until = `${from.slice(0, -1)};`;
+  const mine = "command_id >= ? AND command_id < ?";
+  const landings = db
+    .prepare(
+      `SELECT sequence, payload_json FROM events
+       WHERE ${mine} AND kind = 'import.landed' ORDER BY sequence`,
+    )
+    .all(from, until);
+  const saved = row.bots.slice(0, row.progress.bots.done);
+  const landed =
+    landings.length >= saved.length
+      ? landings.map((each) => (JSON.parse(String(each.payload_json)) as { bot: ImportedBot }).bot)
+      : saved;
+  const finished = new Set(landed.map((bot) => bot.source));
+
+  const parts = new Map<string, ImportedBot>();
+  const partOf = (botId: string): ImportedBot | undefined => {
+    const bot = db.prepare("SELECT source, status FROM bots WHERE id = ?").get(botId);
+    if (bot?.source == null || finished.has(String(bot.source))) return undefined;
+    let part = parts.get(botId);
+    if (part === undefined) {
+      const source = String(bot.source);
+      const { left = {}, items } = row.bots.find((each) => each.source === source) ?? {};
+      const here = bot.status === "removed" ? null : botId;
+      part = { source, botId: here, came: {}, left, ...(items && { items }) };
+      parts.set(botId, part);
+    }
+    return part;
+  };
+  const count = (counts: Counts, code: string, by: number) => {
+    if (by > 0) counts[code] = (counts[code] ?? 0) + by;
+  };
+  const events = db
+    .prepare(
+      `SELECT kind, task_id, CASE kind WHEN 'import.messages' THEN '{}' ELSE payload_json END AS payload,
+         json_array_length(payload_json, '$.messages') AS messages,
+         json_array_length(payload_json, '$.items') AS items,
+         (SELECT bot_id FROM tasks WHERE id = task_id) AS bot_id
+       FROM events WHERE ${mine} AND sequence > ? ORDER BY sequence`,
+    )
+    .iterate(from, until, Number(landings.at(-1)?.sequence ?? 0));
+  const titles = new Map<string, string>();
+  for (const event of events) {
+    const payload = JSON.parse(String(event.payload)) as Payload;
+    const taskId = String(event.task_id);
+    const checkIn = payload.checkIn as { botId: string } | undefined;
+    const part = partOf(String(event.bot_id ?? payload.botId ?? checkIn?.botId));
+    if (part === undefined) continue;
+    switch (event.kind) {
+      case "import.bot":
+        part.made = true;
+        break;
+      case "import.files": {
+        const names = Object.keys(payload.files as Record<string, string>);
+        count(part.came, "skills", names.filter((name) => name.startsWith("skills/")).length);
+        break;
+      }
+      case "checkin.created":
+        count(part.came, "schedules", 1);
+        break;
+      case "task.created":
+        titles.set(taskId, String(payload.title));
+        break;
+      case "import.main":
+      case "import.task":
+        count(part.came, "chats", 1);
+        // Undo of a chat made for a bot already here, as `copyChat` keeps it.
+        if (event.kind === "import.task" && part.made !== true)
+          (part.added ??= {})[taskId] = {
+            ordinal: view.lastImported(taskId),
+            look: view.madeLook(titles.get(taskId) ?? ""),
+          };
+        break;
+      case "import.messages":
+        count(part.came, "messages", Number(event.messages ?? 0));
+        count(part.came, "workItems", Number(event.items ?? 0));
+    }
+  }
+
+  const under = [...parts.values()];
+  const known = new Set([...finished, ...under.map((bot) => bot.source)]);
+  const chosen = db
+    .prepare(
+      `SELECT json_extract(payload_json, '$.bots') AS bots FROM effects
+       WHERE kind = 'import.run' AND status IN ('pending', 'running')
+         AND json_extract(payload_json, '$.importId') = ?`,
+    )
+    .get(row.id)?.bots;
+  const sources = chosen == null ? [] : (JSON.parse(String(chosen)) as string[]);
+  const bots = [...landed, ...under, ...notReached(sources, known)];
+  const { chats, messages } = row.progress;
+  const came = (code: string) => bots.reduce((total, bot) => total + (bot.came[code] ?? 0), 0);
+  const copied = Math.max(chats.done, came("chats"));
+  return {
+    bots,
+    progress: {
+      bots: { done: landed.length, total: bots.length },
+      chats: { done: copied, total: Math.max(chats.total, copied) },
+      messages: { done: Math.max(messages.done, came("messages")) },
+    },
+  };
+}
+
+/** The bots chosen for an import that ended before it began them: `sources` but for the `known`. */
+export const notReached = (sources: readonly string[], known: ReadonlySet<string>): ImportedBot[] =>
+  sources
+    .filter((source) => !known.has(source))
+    .map((source) => ({ source, botId: null, came: {}, left: {} }));
+
 export function importView(db: DatabaseSync): ImportView {
   const one = (sql: string, ...values: (string | number)[]): Row | undefined =>
     db.prepare(sql).get(...values);
-  return {
+  const view: ImportView = {
     importRow(id) {
       const row = one("SELECT * FROM imports WHERE id = ?", id);
       return row === undefined ? undefined : toImport(row);
@@ -335,6 +480,23 @@ export function importView(db: DatabaseSync): ImportView {
     runningImport() {
       const row = one(RUNNING);
       return row === undefined ? undefined : toImport(row);
+    },
+    importLeftBy: (row) => leftBy(db, view, row),
+    unfinishedBots(product, ids) {
+      const waiting = new Set(ids);
+      const unfinished = new Set<string>();
+      if (!waiting.size) return unfinished;
+      const rows = db.prepare("SELECT * FROM imports WHERE product = ? ORDER BY rowid DESC");
+      for (const row of rows.iterate(product)) {
+        const { status, progress, bots } = toImport(row);
+        bots.forEach(({ botId }, at) => {
+          // Neither an unstarted bot nor a previous holder of its source counts.
+          if (botId === null || !waiting.delete(botId)) return;
+          if (status !== "done" && at >= progress.bots.done) unfinished.add(botId);
+        });
+        if (!waiting.size) break;
+      }
+      return unfinished;
     },
     botOfSource: (source) =>
       one(`SELECT id FROM bots WHERE source = ? AND ${HOLDS_SOURCE}`, source)?.id as string,
@@ -375,13 +537,18 @@ export function importView(db: DatabaseSync): ImportView {
       ) !== undefined,
     taskLook: (taskId) =>
       one(
-        `SELECT json_array(title, title_source, pinned, archived_at, model, effort, fast,
-           (SELECT json_group_array(id) FROM (SELECT id FROM files WHERE task_id = ? ORDER BY id)))
-           AS look
-         FROM tasks WHERE id = ?`,
+        `SELECT ${lookOf(
+          "title, title_source, pinned, archived_at, model, effort, fast",
+          "task_id = ?",
+        )} AS look FROM tasks WHERE id = ?`,
         taskId,
         taskId,
       )?.look as string | undefined,
+    madeLook: (title) =>
+      one(
+        `SELECT ${lookOf("?1, iif(?1 = '', NULL, 'person'), 0, NULL, NULL, NULL, NULL", "0")} AS look`,
+        title,
+      )?.look as string,
     importedFiles(botId) {
       const rows = db.prepare("SELECT name, hash FROM imported_files WHERE bot_id = ?").all(botId);
       return Object.fromEntries(rows.map((row) => [String(row.name), String(row.hash)]));
@@ -400,6 +567,13 @@ export function importView(db: DatabaseSync): ImportView {
     },
     lastOrdinal: (taskId) =>
       Number(one("SELECT MAX(ordinal) AS last FROM messages WHERE task_id = ?", taskId)?.last ?? 0),
+    lastImported: (taskId) =>
+      Number(
+        one(
+          "SELECT MAX(ordinal) AS last FROM messages WHERE task_id = ? AND source IS NOT NULL",
+          taskId,
+        )?.last ?? 0,
+      ),
     firstTurn: (taskId) =>
       one("SELECT id FROM turns WHERE task_id = ? ORDER BY rowid LIMIT 1", taskId)?.id as string,
     itemOf(turnId, id) {
@@ -407,6 +581,7 @@ export function importView(db: DatabaseSync): ImportView {
       return row === undefined ? undefined : { done: row.detail_json !== "null" };
     },
   };
+  return view;
 }
 
 /** The running import as the shell carries it, or nothing when none is running. */
@@ -826,6 +1001,13 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "import.counted", payload: command.payload }], effects: [] };
   },
 
+  /** A bot the import finished, kept as it landed: the start after a restart reads it back. */
+  "import.land"(state, command) {
+    const importId = textOf(command.payload, "importId");
+    if (state.importRow(importId)?.status !== "running") return NOTHING;
+    return { events: [{ kind: "import.landed", payload: command.payload }], effects: [] };
+  },
+
   /** The import's report. Never refused, so the work is never run again. */
   "import.end"(state, command) {
     const importId = textOf(command.payload, "importId");
@@ -837,7 +1019,7 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.check"(state) {
     const row = state.runningImport();
     if (row === undefined) return NOTHING;
-    const payload = { importId: row.id, status: "stopped", progress: row.progress, bots: row.bots };
+    const payload = { importId: row.id, status: "stopped", ...state.importLeftBy(row) };
     return { events: [{ kind: "import.ended", payload }], effects: [] };
   },
 };
@@ -863,6 +1045,8 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
       String(event.payload.importId),
     );
   },
+  /** Kept in the log alone, a bot at a time: `import.check` reads it there. */
+  "import.landed"() {},
   "import.ended"(db, event) {
     const { importId, status, failure } = event.payload;
     db.prepare(
