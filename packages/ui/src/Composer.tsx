@@ -2136,7 +2136,9 @@ export function Composer({
   // keeps every message back is why Send waits.
   const secretTo = secretAnswerTo(draftKey);
   const secretAsks = transcript?.questions.some(
-    ({ id, status }) => id === secretTo && status === "pending",
+    // On the engine only the run that asked takes it.
+    ({ id, status, runId: by }) =>
+      id === secretTo && status === "pending" && (!engine || by === runId),
   );
   // Nothing asks for a secret any more: the message set aside for one is back, but never into it.
   const comesBack = transcript !== undefined && secret === null && secretTo === null;

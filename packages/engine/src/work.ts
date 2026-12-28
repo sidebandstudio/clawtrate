@@ -1713,7 +1713,8 @@ export function startWork(options: WorkOptions): Work {
         case "respond": {
           const response = responseOf(input);
           if (!held.requests.get(response.requestId)?.()) throw new Said(REFUSED);
-          return session.respond(response);
+          const given = await session.respond(response);
+          return given && { given };
         }
         case "close":
           dropIncoming(held);
