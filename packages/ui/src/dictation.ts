@@ -371,7 +371,7 @@ export function createDictation(
 /** One number, time or code, or a part of one, as it is said: "95", ".95", "5:45", "A-38". */
 const FIGURE = /^[.,:/_-]?[\p{Lu}\p{N}]+(?:[.,:/_-][\p{Lu}\p{N}]+)*$/u;
 /** What the words after it go straight on from: an open bracket or quote, a hash, a code's dash. */
-const OPENS = /(?:[([{“‘]|(?<![\p{L}\p{N}])#|[\p{L}\p{N}][/_-])$/u;
+const OPENS = /(?:[([{]|(?<![\p{L}\p{N}])[“‘#]|[\p{L}\p{N}][/_-])$/u;
 /** Whether `words` go straight on from the end of `before`: also a price from its sign, but not "40€". */
 const goesOnFrom = (before: string, words: string) =>
   OPENS.test(before) || (/(?<!\p{N})[$€£]$/u.test(before) && /^[.,]?\p{N}/u.test(words));
@@ -389,9 +389,11 @@ const STARTS_WITH_NEGATIVE = new RegExp(`^${MINUS}[.,]?\\p{N}`, "u");
 /**
  * What a dash goes on from, as in a range or a code: a word or number, also with what closes it, as in
  * "12€", "5%", `12"`, "11.", "C#", "(a)" and `"yes"`. After anything else, as in "x=-5", it is a minus.
+ * The same quote opens in one language and closes in another, as in »12« and «12»: one that closes
+ * comes right after what it holds.
  */
 const BEFORE_DASH =
-  /(?:[\p{L}\p{N}\p{Pe}\p{Pf}]|\p{N}[.'"′″]|\p{N}\s?[\p{Sc}%‰°]|\p{L}#|(?<![\p{L}\p{N}])(["'`])[\p{L}\p{N}][^"'`]*\1)$/u;
+  /(?:[\p{L}\p{N}\p{Pe}]|[\p{L}\p{N}\p{Pe}\p{Sc}%‰°.!?…][\p{Pi}\p{Pf}]|\p{N}[.'"′″]|\p{N}\s?[\p{Sc}%‰°]|\p{L}#|(?<![\p{L}\p{N}])(["'`])[\p{L}\p{N}][^"'`]*\1)$/u;
 const ENDS_IN_SEPARATOR = new RegExp(`(?<=[\\p{L}\\p{N}])${SEPARATORS}\\s*$`, "u");
 const ENDS_IN_WORD = /[\p{L}\p{N}]$/u;
 const STARTS_WITH_WORD = /^[\p{L}\p{N}]/u;

@@ -734,6 +734,11 @@ describe("where the words go", () => {
       "7",
       'Use {"a":"7"} now',
     ],
+    ["a negative number in »these«", "Set »[-5]« now", "7", "Set »7« now"],
+    ["a negative number in ”these”", "Set ”[-5]” now", "7", "Set ”7” now"],
+    ["a negative number in ’these’", "Set x=’[-5]’ now", "7", "Set x=’7’ now"],
+    ["a negative number in «these»", "Set «[-5]» now", "7", "Set «7» now"],
+    ["a negative number in „these“", "Set „[-5]“ now", "7", "Set „7“ now"],
     ["a negative price after its sign", "Pay $[-5] now", "7", "Pay $7 now"],
     ["a negative name after an equals sign", "Set x2=[-y] now", "7", "Set x2=7 now"],
     ["only the minus after an equals sign", "Set x=[-]5 now", "7", "Set x=7 5 now"],
@@ -745,6 +750,11 @@ describe("where the words go", () => {
     ["the end of a range of days with its period", "Book 11[.-14] now", "15", "Book 11.-15 now"],
     ["what follows a parenthesis", "Use (a)[-5] now", "7", "Use (a)-7 now"],
     ["what follows a quoted word", 'Use "yes"[-5] now', "7", 'Use "yes"-7 now'],
+    ["the end of a range after “these”", "Rows “12”[-14] now", "15", "Rows “12”-15 now"],
+    ["the end of a range after ”these”", "Rows ”12”[-14] now", "15", "Rows ”12”-15 now"],
+    ["the end of a range after «these»", "Rows «12»[-14] now", "15", "Rows «12»-15 now"],
+    ["the end of a range after »these«", "Rows »12«[-14] now", "15", "Rows »12«-15 now"],
+    ["the end of a range after „these“", "Rows „12“[-14] now", "15", "Rows „12“-15 now"],
     ["the end of a code after C#", "Use C#[-5] now", "7", "Use C#-7 now"],
   ])("#6739: over %s, with the spaces there were", (_, marked, words, expected) => {
     const [start, end] = [marked.indexOf("["), marked.indexOf("]") - 1];
