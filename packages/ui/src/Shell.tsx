@@ -1787,6 +1787,8 @@ export function Shell({
       else if ((closing || searchOpen) && !opening.card) chatAsked.current = true;
       if (opening.card) arriveAtCard(opening.taskKey, opening.requestId);
       forgetLastRead(chatOn(scopeHere, opening.taskKey));
+      // Already open, the chat may still wait for earlier messages to go back to where it was left.
+      returnTo(opening.taskKey, null);
       selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
       openDetail();
       // Closing Search can focus the heading before the notification gives the chat the keyboard.
