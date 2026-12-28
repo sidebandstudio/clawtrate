@@ -65,6 +65,19 @@ function Surface({ app, trial, height, onHeight }: SurfaceProps) {
   }, [running, engine, app.id]);
   return (
     <div className="app-surface" data-testid="app-surface" style={height ? {} : FILLS}>
+      {running && failed && (
+        <div className="app-surface-bar">
+          <p role="status">The new version didn’t load. You’re using the previous version.</p>
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => setAttempt((count) => count + 1)}
+          >
+            Try again
+          </button>
+        </div>
+      )}
       {running ? (
         <Running
           key={`${running.key}:${shown.n}`}
@@ -137,6 +150,7 @@ function Running({
     <>
       <div className="interactive-content app-surface-page" style={height ? { height } : undefined}>
         <PageSurface
+          key={state.valuesVersion}
           title={name}
           source={source}
           app={session}
