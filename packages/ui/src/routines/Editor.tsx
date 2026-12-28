@@ -7,6 +7,7 @@
 import {
   changedFields,
   fieldsOf,
+  filesUnread,
   listedBots,
   randomId,
   type ClawtrateState,
@@ -39,6 +40,7 @@ import {
   nextRunLine,
   WEEK_DAYS,
   whenWords,
+  withFiles,
   withKind,
   zoneOf,
   DAY_NAMES,
@@ -55,12 +57,14 @@ import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
 import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
-import { draftFiles, Files, filesProblem, useNamedFiles } from "./Files.tsx";
+import { draftFiles, Files, filesProblem, UnreadFiles, useNamedFiles } from "./Files.tsx";
+import { useRoutineFiles } from "./useRoutineFiles.ts";
 import { ROUTINE_FILES } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
-  | { mode: "new"; botId: string | null; from?: Draft }
+  /** `copyOf`: the routine it copies, whose files are read before it can be made. */
+  | { mode: "new"; botId: string | null; from?: Draft; copyOf?: Routine }
   | { mode: "edit"; routine: Routine };
 
 /** How long Save waits before saying the answer hasn't come; a later answer still counts. */
@@ -310,7 +314,16 @@ export function Editor({
   const canFile = admin && connection.routineFiles === true && !theirs;
   // A bot team's routine takes none: one it has can only be removed.
   const noFiles = kept !== undefined && inTeamChat(state, kept);
-  const fileChat = canFile && !noFiles ? (chat?.key ?? null) : null;
+  const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
+  const making = mode.mode === "new" || deleted;
+  // The files the routine has, or the one this copies: the state says only their ids. Until they are
+  // read none is added or removed, and a save leaves them as they are.
+  const copied = mode.mode === "new" ? mode.copyOf : undefined;
+  const source =
+    kept ?? (copied && (store.routines.find((each) => each.id === copied.id) ?? copied));
+  const own = useRoutineFiles(source, connection);
+  const unread = filesUnread(draft) || (!making && original !== null && filesUnread(original));
+  const fileChat = canFile && !noFiles && !unread ? (chat?.key ?? null) : null;
   // The one chat its runs go to can have a model of its own.
   const runsIn = state.tasksByBot[draft.botId]?.find((each) => each.key === kept?.sharedSessionKey);
   const named = useNamedFiles(
@@ -336,10 +349,15 @@ export function Editor({
   const pressedOn = JSON.stringify([mode.mode, id, fileChat, gateway, connection.connectedAt]);
   const [adding, setAdding] = useState(false);
   const problemsAt = (at: number, asNew: boolean): Problems => {
-    const file = filesProblem(files, asNew);
+    const file =
+      unread && asNew
+        ? ROUTINE_FILES.readFirst
+        : unread && draft.files !== undefined
+          ? ROUTINE_FILES.readBefore
+          : filesProblem(files, asNew);
     return { ...problems(draft, at, engine), ...(file === undefined ? {} : { files: file }) };
   };
-  const errors: Problems = checkedAt === null ? {} : problemsAt(checkedAt, mode.mode === "new");
+  const errors: Problems = checkedAt === null ? {} : problemsAt(checkedAt, making);
   // Why its bot can't run with a file is said with the files as it is chosen, and only there.
   const filesError =
     errors.files === undefined
@@ -349,7 +367,6 @@ export function Editor({
       : errors.files === held
         ? undefined
         : errors.files;
-  const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
   const saving = !deleted && save.status === "saving";
   const busy = saving || (!deleted && save.status === "unknown");
   // A new routine opened for a bot that leaves the gateway's list closes; one opened with no
@@ -579,7 +596,7 @@ export function Editor({
 
   // What was typed is never dropped by a stray Escape: a changed draft asks first, also while its
   // computer is away.
-  const [opening] = useState(left?.opening ?? draft);
+  const [opening, setOpening] = useState(left?.opening ?? draft);
   // Where the editor goes once the person discards: closed, or the routine's page.
   const [asking, setAsking] = useState<(() => void) | null>(null);
   /** The field the keyboard was in as the question came. */
@@ -1029,6 +1046,28 @@ export function Editor({
     if (noteKeys) bodyRef.current?.scrollTo({ top: 0 });
   }, [noteKeys]);
 
+  // Read: they are the draft's as it opened, whatever else of it was edited since. A routine changed
+  // elsewhere has other files, which come with that version once the person takes it.
+  const ownFiles = own.status === "ready" ? own.files : own.status === "none" && source ? [] : null;
+  const sameVersion = mode.mode === "new" || accepted?.change === source?.change;
+  if (unread && ownFiles !== null && sameVersion && !busy) {
+    if (filesUnread(draft)) setDraft(withFiles(draft, ownFiles));
+    if (filesUnread(opening)) setOpening(withFiles(opening, ownFiles));
+    if (original !== null && filesUnread(original)) setOriginal(withFiles(original, ownFiles));
+  }
+  // Opened to choose a file that is gone: the keyboard goes to that once it is listed.
+  const findLost = Boolean(kept?.lostFiles);
+  const unmoved = useRef<(() => boolean) | null>(null);
+  useEffect(() => {
+    if (!findLost) return;
+    if (unread) {
+      unmoved.current ??= focusUnmoved();
+      return;
+    }
+    if (unmoved.current?.())
+      bodyRef.current?.querySelector<HTMLElement>(".r-files [data-b-focus]")?.focus();
+    unmoved.current = null;
+  }, [findLost, unread]);
   useEffect(() => {
     if (!unsaved) return;
     onUnsaved?.(true);
@@ -1116,7 +1155,9 @@ export function Editor({
                   className="input"
                   id="e-name"
                   data-field="name"
-                  data-b-focus={theirs || files.files.some((each) => each.lost) ? undefined : ""}
+                  data-b-focus={
+                    theirs || findLost || files.files.some((each) => each.lost) ? undefined : ""
+                  }
                   maxLength={MAX_NAME_CHARS}
                   autoComplete="off"
                   placeholder="Morning briefing"
@@ -1170,7 +1211,25 @@ export function Editor({
                 </p>
               )}
             </Field>
-            {(fileChat !== null || files.files.length > 0) && (
+            {unread && (
+              <UnreadFiles
+                read={own}
+                error={filesError}
+                onRetry={(retry) => {
+                  focusField("files");
+                  retry();
+                }}
+                onLeaveOut={
+                  making
+                    ? () => {
+                        focusField("files");
+                        setDraft(withFiles(draft, []));
+                      }
+                    : undefined
+                }
+              />
+            )}
+            {!unread && (fileChat !== null || files.files.length > 0) && (
               <Files
                 draft={draft}
                 found={named.found}
@@ -1265,7 +1324,7 @@ export function Editor({
                   type="button"
                   className="button r-primary"
                   data-variant="primary"
-                  disabled={saving || adding}
+                  disabled={saving || adding || (unread && own.status === "loading")}
                   onClick={() => {
                     if (named.settled && held === undefined) return submit();
                     // What stopped it may be over by now: that is asked once more.

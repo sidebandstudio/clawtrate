@@ -67,6 +67,8 @@ const routine = (botId: string): NewRoutine => ({
   delivery: "none",
 });
 
+const PLAN = "Plan for the garden.pdf";
+
 const listed = (me: Peer) => me.client.state.routines.routines;
 const listedOn = (me: Peer) => me.client.state.routines.listedOn;
 const writes = (me: Peer) =>
@@ -785,6 +787,97 @@ describe("routines on the engine", () => {
     const swapped = await save(named, { files: [second] });
     expect(swapped.files).toMatchObject([{ from: second.id }]);
     expect(await save(swapped, { files: [] })).not.toHaveProperty("files");
+  });
+
+  it("#6698: a routine's files are read one routine at a time, by id, also after a restart", async () => {
+    const first = await engine([]);
+    const store = new HostStore();
+    const me = await peer(first.address, { policy: { attachments: store } });
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Stock" });
+    const add = (text: string) =>
+      me.apply({
+        type: "addRoutineFile",
+        ...{ key, stamp: stamp(me.client) },
+        attachmentId: store.add({ fileName: PLAN, mimeType: "text/plain" }, text.length, () =>
+          Buffer.from(text).toString("base64"),
+        ).id,
+      });
+    const files = [await add("first"), await add("other")];
+    const create = (input: NewRoutine, draft: string) =>
+      me.apply({ type: "createRoutine", input, key: draft, stamp: stamp(me.client) });
+    const made = await create({ ...routine(botId), files }, "draft-two");
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+
+    // The state, which every window's snapshot carries, has their ids and no name.
+    expect(listed(me)[0]?.fileIds).toHaveLength(2);
+    expect(listed(me)[0]).not.toHaveProperty("files");
+    const shared = JSON.stringify(me.client.state);
+    for (const said of [PLAN, ...files.map((file) => file.id)]) expect(shared).not.toContain(said);
+    const read = (from: Peer) => from.apply({ type: "readRoutine", id, stamp: stamp(from.client) });
+    const rows = (await read(me))?.files ?? [];
+    expect(rows).toMatchObject(files.map((file) => ({ from: file.id, name: PLAN, size: 5 })));
+    expect(new Set(rows.map((file) => file.id)).size).toBe(2);
+    expect(listed(me)).toMatchObject([{ id, fileIds: rows.map((file) => file.id) }]);
+    const bots = await me.apply({ type: "readBotRoutines", botId });
+    expect(JSON.stringify(bots)).not.toContain(PLAN);
+
+    // One of the two is taken out, by its id: opening it again shows what it has now.
+    const { files: _, ...said } = fieldsOf(made.routine);
+    const saved = await me.apply({
+      type: "updateRoutine",
+      ...{ id, original: { ...said, files: rows }, edit: { ...said, files: [rows[1]!] } },
+      ...{ expected: { ...said, files: rows, updatedAt: null }, stamp: stamp(me.client) },
+    });
+    expect(saved.status).toBe("saved");
+    expect((await read(me))?.files).toEqual([rows[1]]);
+    expect(listed(me)).toMatchObject([{ id, fileIds: [rows[1]!.id] }]);
+
+    // Another start of the same engine names the same file.
+    await first.close();
+    const again = await engine([], { home: first.home });
+    const after = await peer(again.address);
+    await until(after.client, (state) => state.routines.status === "loaded");
+    expect(listed(after)).toMatchObject([{ id, fileIds: [rows[1]!.id] }]);
+    expect((await read(after))?.files).toEqual([rows[1]]);
+  });
+
+  it("#6698: an app that read only the ids of a routine's files never drops or doubts them", async () => {
+    const { address } = await engine([]);
+    const store = new HostStore();
+    const me = await peer(address, { policy: { attachments: store } });
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Stock" });
+    const file = await me.apply({
+      type: "addRoutineFile",
+      ...{ key, stamp: stamp(me.client) },
+      attachmentId: store.add({ fileName: PLAN, mimeType: "text/plain" }, 5, () =>
+        Buffer.from("first").toString("base64"),
+      ).id,
+    });
+    const send = (input: NewRoutine) =>
+      me.apply({ type: "createRoutine", input, key: randomUUID(), stamp: stamp(me.client) });
+    const made = await send({ ...routine(botId), files: [file] });
+    if (made.status !== "saved") throw new Error("not saved");
+    // As an editor that opens from the list and shows no files saves it.
+    const original = fieldsOf(listed(me)[0]!);
+    const edit = { ...original, name: "Stock" };
+    const expected = { ...original, updatedAt: null };
+    const about = { id: made.routine.id, original, edit, expected, stamp: stamp(me.client) };
+    const saved = await me.apply({ type: "updateRoutine", ...about });
+    if (saved.status !== "saved") throw new Error(saved.status);
+    expect(saved.routine).toMatchObject({ name: "Stock", files: made.routine.files });
+    // Its answer lost, the same save is found as it was sent.
+    expect(await me.apply({ type: "checkRoutineUpdate", ...about })).toMatchObject({
+      status: "matches",
+    });
+    // A copy made from it would start without the file, so none is made.
+    const before = writes(me).length;
+    expect(await send({ ...edit, botId })).toMatchObject({ status: "refused" });
+    expect(writes(me)).toHaveLength(before);
   });
 
   it("#6571: an engine that keeps no files is sent none, and no routine is made without them", async () => {

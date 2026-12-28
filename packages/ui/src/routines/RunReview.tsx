@@ -1,18 +1,24 @@
 // What a missed run's line shows before Run now: the routine as the engine has it at this moment,
 // its whole instruction and where it runs. The line can be older than an edit. Each read comes with
 // the engine's guard for exactly what it gave, and a run is only ever started with that guard.
-import { isRoutineRunGuard, type ConnectionState, type Routine, type Task } from "@clawtrate/core";
+import {
+  isRoutineRunGuard,
+  type ConnectionState,
+  type Routine,
+  type RoutineWhole,
+  type Task,
+} from "@clawtrate/core";
 import { type FocusEvent, type ReactNode, useLayoutEffect, useRef } from "react";
 import { useBridge } from "../bridge.tsx";
 import { useKeyedRead } from "./read.ts";
-import { ROUTINE_FILES, RUN_REVIEW as W } from "./words.ts";
+import { fileLabel, ROUTINE_FILES, RUN_REVIEW as W } from "./words.ts";
 
 export type RunReview =
   | { status: "checking" }
   | { status: "failed"; error: string }
   /** It can't be run from here, and why. Nothing of the routine is shown with it. */
   | { status: "blocked"; why: string }
-  | { status: "ready"; routine: Routine; runGuard: string };
+  | { status: "ready"; routine: RoutineWhole; runGuard: string };
 
 /**
  * Reads the routine for its review, and again whenever the connection or the routine as listed is
@@ -35,7 +41,8 @@ export function useRunReview(
     JSON.stringify([
       ...[gatewayId, target, connectedAt, clientId, deviceId, hello, listedOn],
       ...[listed.id, listed.botId, listed.change, listed.name, listed.text, listed.enabled],
-      ...[listed.target, listed.sharedSessionKey, listed.deliver, listed.files],
+      ...[listed.target, listed.sharedSessionKey, listed.deliver],
+      ...[listed.fileIds, listed.lostFiles],
     ]);
   const [read, again] = useKeyedRead(
     key || null,
@@ -170,6 +177,7 @@ export function RunReviewCard({
       </div>
     );
   const { routine } = review;
+  const { files } = routine;
   return (
     <div {...keeps} role="group" aria-label={W.label(routine.name)} data-status="ready">
       <p className="run-review-name" data-testid="run-review-name">
@@ -178,9 +186,9 @@ export function RunReviewCard({
       <p className="run-review-text" data-testid="run-review-text">
         {routine.text}
       </p>
-      {routine.files && (
+      {files && (
         <p data-testid="run-review-files">
-          {W.files(routine.files.map((file) => file.name).join(", "))}
+          {W.files(files.map((file) => fileLabel(file, files)).join(", "))}
         </p>
       )}
       <p data-testid="run-review-where">{runsIn(routine, tasks, taskKey, bot)}</p>

@@ -38,6 +38,8 @@ import {
   sha256Hex,
   utf8Bytes,
   utf8Length,
+  withoutRoutineFiles,
+  withRoutineFiles,
   type GatewayStamp,
 } from "@clawtrate/core";
 import type {
@@ -52,6 +54,7 @@ import type {
   RoutineFilesNamed,
   RoutineRun,
   RoutineSchedule,
+  RoutineWhole,
   RoutinesState,
   RunConversation,
 } from "@clawtrate/core";
@@ -147,7 +150,9 @@ const schedule = (over: Partial<RoutineSchedule>): RoutineSchedule => ({
   ...over,
 });
 
-const base = (over: Partial<Routine> & Pick<Routine, "id" | "botId" | "name">): Routine => ({
+const base = (
+  over: Partial<RoutineWhole> & Pick<Routine, "id" | "botId" | "name">,
+): RoutineWhole => ({
   enabled: true,
   schedule: schedule({}),
   payload: "agentTurn",
@@ -307,7 +312,8 @@ export function fixtureRoutineList(now: number, params: RoutineParams): Routine[
       name: "Morning digest",
       schedule: schedule({ expr: "0 8 * * 1-5", tz: NY }),
       text: "Summarise the notes I added yesterday, and list anything I need to answer today.",
-      ...(params.files ? { files: [digestFile(params.files === "lost")] } : {}),
+      ...(params.files ? { fileIds: [digestFile(false).id] } : {}),
+      ...(params.files === "lost" ? { lostFiles: 1 } : {}),
       nextRunAt: nextWeekday8(now),
       lastRunAt: lastDigest,
       // As long as its run took (`run`).
@@ -563,11 +569,18 @@ function conversation(ran: RoutineRun | undefined, text: string | undefined): Ru
 }
 
 // As `cron.update`'s patch: only the fields edited from the original, so another edit stays.
-const applied = (routine: Routine, original: RoutineFields, edit: RoutineFields): Routine => ({
-  ...routine,
-  ...Object.fromEntries(changedFields(original, edit).map((key) => [key, edit[key]])),
-  updatedAt: Date.now(),
-});
+const applied = (
+  routine: RoutineWhole,
+  original: RoutineFields,
+  edit: RoutineFields,
+): RoutineWhole => {
+  const changed = changedFields(original, edit);
+  return {
+    ...withRoutineFiles(routine, changed.includes("files") ? edit.files : routine.files),
+    ...Object.fromEntries(changed.filter((key) => key !== "files").map((key) => [key, edit[key]])),
+    updatedAt: Date.now(),
+  };
+};
 
 const createdId = (key: string) => `routine-${key}`;
 
@@ -580,13 +593,14 @@ export function outsideList(now: number, params: RoutineParams) {
 }
 
 // As for the engine's reviewed run, bind the work, its destination and its last run that wasn't skipped.
-function runGuard(row: Routine) {
+function runGuard(row: RoutineWhole) {
   if (row.textCut || row.cantReword || utf8Length(row.text) > MAX_ENGINE_ROUTINE_TEXT_BYTES)
     return undefined;
   const work = [
     ...[row.id, row.botId, row.name, row.text, row.schedule, row.payload],
     ...[row.target, row.sharedSessionKey, row.delivery, row.deliveryChannel],
     ...[row.purpose, row.reads, row.deliver, row.madeBy],
+    row.files?.map((file) => [file.id, file.lost]),
     row.lastStatus === "skipped" ? null : row.lastRunAt,
   ];
   return sha256Hex(utf8Bytes(JSON.stringify(work)));
@@ -601,7 +615,11 @@ export function routineCommands(
   attached?: (id: string) => OutgoingAttachmentInfo,
 ) {
   /** Creates in doubt whose write has not landed yet, by draft key. */
-  const drafts = new Map<string, Routine>();
+  const drafts = new Map<string, RoutineWhole>();
+  /** The files each routine keeps: the state says only their ids. */
+  const files = new Map<string, RoutineFile[]>(
+    params.files ? [[DIGEST, [digestFile(params.files === "lost")]]] : [],
+  );
   /**
    * Each routine's recorded runs, newest first, as first read. A run record is
    * a fact: a later edit or Run now adds to it and never rebuilds it from the
@@ -617,7 +635,7 @@ export function routineCommands(
   /** Manual runs started here: the `<n>` of the gateway's `manual:<id>:<ms>:<n>`. */
   let manualRuns = 0;
   let changes = 0;
-  const revised = (routine: Routine) =>
+  const revised = (routine: RoutineWhole): RoutineWhole =>
     routine.purpose === "brief" ? { ...routine, change: `revision-${++changes}` } : routine;
   /** Each id's removals: a removed routine's run never lands on one made again with its id. */
   const removals = new Map<string, number>();
@@ -673,19 +691,29 @@ export function routineCommands(
       return Promise.resolve(value());
     };
     // What the gateway keeps now: a deleted routine is not found.
-    const kept = (id: string) => get().routines.routines.find((each) => each.id === id);
+    const kept = (id: string): RoutineWhole | undefined => {
+      const routine = get().routines.routines.find((each) => each.id === id);
+      return routine && withRoutineFiles(routine, files.get(id));
+    };
+    /** The routine for the state, its files kept here. */
+    const stored = (next: RoutineWhole): Routine => {
+      files.set(next.id, next.files ?? []);
+      return withoutRoutineFiles(next);
+    };
     const put = (change: (routines: Routine[]) => Routine[]) =>
       set({ ...get(), routines: { ...get().routines, routines: change(get().routines.routines) } });
     // A late answer changes only a routine the gateway still has, never brings back a deleted one.
-    const replace = (next: Routine) =>
-      put((all) => all.map((each) => (each.id === next.id ? next : each)));
+    const replace = (next: RoutineWhole) =>
+      put((all) => all.map((each) => (each.id === next.id ? stored(next) : each)));
     // A create with a draft key the gateway already has updates that routine, as `cron.add` does.
-    const created = (next: Routine) =>
+    const created = (next: RoutineWhole) => {
+      const row = stored(next);
       put((all) =>
         all.some((each) => each.id === next.id)
-          ? all.map((each) => (each.id === next.id ? next : each))
-          : [...all, next],
+          ? all.map((each) => (each.id === next.id ? row : each))
+          : [...all, row],
       );
+    };
     const admin = () => get().connection.canManage;
     // A write names the gateway its draft came from, as the engine refuses one
     // that does not (routines.ts `blocked`): a save before the identity is read,
@@ -706,11 +734,10 @@ export function routineCommands(
         if (!bound(command.stamp))
           return Promise.resolve({ status: "not-sent", reason: "gateway" });
         const input: NewRoutine = command.input;
-        const made = base({
-          ...input,
-          id: createdId(command.key),
-          nextRunAt: now + DAY,
-        });
+        const made = withRoutineFiles(
+          base({ ...input, id: createdId(command.key), nextRunAt: now + DAY }),
+          input.files,
+        );
         const end = outcome();
         if (end === "refused")
           return later(400, () => ({

@@ -19,8 +19,11 @@ import {
   ROUTINE_FAILURES,
   sameStamp,
   savedAs,
+  filesUnread,
   utf8Length,
   withFilesOf,
+  withoutRoutineFiles,
+  withRoutineFiles,
   type BriefDelivery,
   type BriefRead,
   type GatewayStamp,
@@ -29,6 +32,7 @@ import {
   type RoutineFields,
   type RoutineFile,
   type RoutineFilesNamed,
+  type RoutineWhole,
   type RoutineHistoryRun,
   type RoutineRun,
   type RoutineRunNow,
@@ -210,7 +214,11 @@ function dueOf(run: CheckInRun | undefined): number | undefined {
  * The routine with when its last run was due: that run's slot, only for the run its last status is
  * of, and only a time. Unchanged for any other.
  */
-export function withDue(routine: Routine, status: string, run: CheckInRun | undefined): Routine {
+export function withDue(
+  routine: RoutineWhole,
+  status: string,
+  run: CheckInRun | undefined,
+): RoutineWhole {
   const due = dueOf(run);
   if (
     run?.status !== status ||
@@ -287,12 +295,12 @@ const pauseOf = ({ pausedReason }: CheckIn): Pick<Routine, "pausedReason"> =>
     : {};
 
 /** A check-in as a routine, with the turn its last run started. */
-export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
+export function routineOf(checkIn: CheckIn, last: Turn = null): RoutineWhole {
   const cut = checkIn.text.length > MAX_ENGINE_ROUTINE_TEXT_BYTES;
   const failed = last !== null && last.state === "failed";
   const { state } = turnOf(last);
   const own = checkIn.target === "new-task";
-  return {
+  const routine: Routine = {
     id: checkIn.id,
     ...(checkIn.changeId === undefined ? {} : { change: checkIn.changeId }),
     botId: checkIn.botId,
@@ -322,7 +330,6 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     ...(checkIn.unconfirmedTeam === true && { unconfirmedTeam: true as const }),
     ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
     ...briefFieldsOf(checkIn),
-    ...(checkIn.files === undefined ? {} : { files: checkIn.files }),
     ...(checkIn.cantReword === true && { cantReword: true as const }),
     ...(checkIn.cantReword === true && checkIn.whose && { whose: checkIn.whose }),
     runningAt: null,
@@ -330,6 +337,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     gated: false,
     updatedAt: null,
   };
+  return withRoutineFiles(routine, checkIn.files);
 }
 
 /** A decision in the lead's own task takes precedence over any of its helpers. */
@@ -446,14 +454,14 @@ async function runMade(
 }
 
 /** A skipped slot can hide the run still waiting for an answer, even beyond the first page. */
-async function wholeOne(client: EngineClient, id: string): Promise<Routine | null> {
+async function wholeOne(client: EngineClient, id: string): Promise<RoutineWhole | null> {
   const checkIn = await readOne(client, id);
   if (checkIn === null) return null;
   return withLast(checkIn, client.read.bind(client));
 }
 
 /** Keep a review's follow-up read on the same connection as its instructions. */
-async function withLast(checkIn: CheckIn, read: EngineClient["readNow"]): Promise<Routine> {
+async function withLast(checkIn: CheckIn, read: EngineClient["readNow"]): Promise<RoutineWhole> {
   const { id } = checkIn;
   // A run missed or not started names when it was due, from the run itself.
   if (checkIn.lastStatus === "skipped-missed" || checkIn.lastStatus === "failed") {
@@ -518,7 +526,7 @@ function lister(client: EngineClient) {
           status: "loaded",
           error: null,
           schedulerOn: true,
-          routines,
+          routines: routines.map(withoutRoutineFiles),
           omitted,
           revision: state.routines.revision + 1,
           listedOn: on,
@@ -539,7 +547,9 @@ function lister(client: EngineClient) {
     if (running.length === 0) return;
     const fresh = await Promise.all(running.map((each) => wholeOne(client, each.id)));
     if (listedOn(client) !== on) return;
-    const byId = new Map(fresh.filter((each) => each !== null).map((each) => [each.id, each]));
+    const byId = new Map(
+      fresh.filter((each) => each !== null).map((each) => [each.id, withoutRoutineFiles(each)]),
+    );
     client.store.update((state) => ({
       ...state,
       routines: {
@@ -660,6 +670,11 @@ function briefing(client: EngineClient): EngineClient {
 /** Files go only to an engine that keeps them: any other would save the routine without them. */
 const keepsFiles = (client: EngineClient) => client.state.connection.routineFiles === true;
 const NO_ROUTINE_FILES = { status: "not-sent", reason: "changed" } as const;
+/** A copy of a routine whose files weren't read: it would be made without them, and say nothing. */
+const FILES_NOT_READ = {
+  status: "refused",
+  error: "The files of the routine it copies couldn't be read, so nothing was made.",
+} as const;
 
 /** The routine as written, once the list is read again. */
 async function saved(client: EngineClient, id: string) {
@@ -758,7 +773,8 @@ export const ROUTINE_COMMANDS = {
     await refresh(client);
   },
   async readBotRoutines(command, { client }) {
-    return readAll(client, command.botId);
+    const { routines, omitted } = await readAll(client, command.botId);
+    return { routines: routines.map(withoutRoutineFiles), omitted };
   },
   async readRoutine(command, { client }): Promise<RoutineDetail | null> {
     if (command.review) return reviewRoutine(client, command.id, command.stamp);
@@ -915,6 +931,7 @@ export const ROUTINE_COMMANDS = {
   async createRoutine(command, { client }) {
     const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;
+    if (filesUnread(command.input)) return FILES_NOT_READ;
     const withFiles = (command.input.files?.length ?? 0) > 0;
     if (withFiles && !keepsFiles(client)) return NO_ROUTINE_FILES;
     let made: string;
