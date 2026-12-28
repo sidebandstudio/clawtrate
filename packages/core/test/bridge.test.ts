@@ -621,6 +621,26 @@ describe("parseBridgeCommand for routines", () => {
     for (const wrong of [{ id: "" }, { listedOn: undefined }, { stamp: undefined }])
       expect(() => parseBridgeCommand({ ...keep, ...wrong })).toThrow();
   });
+
+  it("#6427: an edit keeps the version it is held to, and never makes one up", () => {
+    const fields = {
+      name: "Morning check",
+      text: "Look at the garden beds.",
+      schedule: { kind: "every", everyMs: 3_600_000, expr: null, tz: null, at: null, name: null },
+      target: "isolated",
+      delivery: "none",
+    };
+    const stamp = { gatewayId: "gw-1", target: 1 };
+    const update = { type: "updateRoutine", id: "daily", original: fields, edit: fields, stamp };
+    const held = { ...fields, updatedAt: null, change: "change-1" };
+    expect(parseBridgeCommand({ ...update, expected: held })).toMatchObject({ expected: held });
+    const before = parseBridgeCommand({ ...update, expected: { ...fields, updatedAt: null } });
+    expect(before).toMatchObject({ expected: { updatedAt: null } });
+    expect((before as { expected: object }).expected).not.toHaveProperty("change");
+    expect(() => parseBridgeCommand({ ...update, expected: { ...held, change: "" } })).toThrow(
+      "invalid routine change",
+    );
+  });
 });
 
 describe("parseBridgeCommand for a reaction", () => {

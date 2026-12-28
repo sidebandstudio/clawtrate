@@ -728,6 +728,21 @@ describe("bot.make.undo", () => {
         value: {},
       });
     });
+    await used("Corrected", (id) => {
+      writeFileSync(join(e.root, id, "MEMORY.md"), "- See [the plan](https://example.com/plan).\n");
+      const place = { record: e.record, botsRoot: e.root };
+      const [item] = listMemory(place, id).items;
+      const text = "See [the plan](https://example.com/plan-2).";
+      const about = { botId: id, id: item!.id, revision: item!.revision, text };
+      expect(botCallers(place)["bot.memory.edit"]?.(about)).toMatchObject({ value: {} });
+    });
+    await used("Forgotten", (id) => {
+      writeFileSync(join(e.root, id, "MEMORY.md"), "- Likes tea.\n");
+      const place = { record: e.record, botsRoot: e.root };
+      const [item] = listMemory(place, id).items;
+      const about = { botId: id, id: item!.id, revision: item!.revision };
+      expect(botCallers(place)["bot.memory.remove"]?.(about)).toHaveProperty("value.undo");
+    });
     // A check-in or a task a client makes for it, and a client's change to one of its tasks.
     await used("Checked", (id) =>
       e.commit("checkin.create", {
@@ -762,6 +777,20 @@ describe("bot.make.undo", () => {
     e.commit("bot.remove", { botId: removed.id });
     await e.finish();
     expect(e.undo(removed.makeId)).toMatchObject({ status: "refused", error: NOTHING_TO_UNDO });
+  });
+
+  it("#6382: a memory of a new bot saved as it was leaves the bot's Undo", async () => {
+    const e = await engine();
+    const made = await e.make("ada", "Scout");
+    const text = "See [the plan](https://example.com/plan).";
+    writeFileSync(join(e.root, made.id, "MEMORY.md"), `- ${text}\n`);
+    const place = { record: e.record, botsRoot: e.root };
+    const [item] = listMemory(place, made.id).items;
+    const about = { botId: made.id, id: item!.id, revision: item!.revision };
+    const calls = botCallers(place);
+    expect(calls["bot.memory.edit"]?.({ ...about, text })).toEqual({ value: {} });
+    expect(calls["bot.memory.item"]?.({ ...about, text: item!.text })).toEqual({ value: {} });
+    expect(e.undo(made.makeId)).toMatchObject({ status: "accepted" });
   });
 
   it("leaves the line and the bot as they were when its removal fails, and can be asked again", async () => {

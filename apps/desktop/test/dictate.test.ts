@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { BrowserWindow, IpcRenderer, PowerMonitor } from "electron";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDictation } from "../../../packages/ui/src/dictation.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { SPEECH_FILE } from "../packaging/speech.ts";
 import { sandboxSpeech } from "../src/setup/dictate.ts";
@@ -325,6 +326,42 @@ describe("the Mac's speech helper", () => {
     vi.advanceTimersByTime(1);
     child.say({ final: "Late." });
     expect(sent).toEqual([{ kind: "ready" }, result, expect.objectContaining({ kind: "failed" })]);
+    expect(child.kill).toHaveBeenCalledTimes(1);
+  });
+
+  it("#6486: Done stops the helper at one second and reads a final already in the pipe", () => {
+    vi.useFakeTimers();
+    const { child, sent, session } = listening();
+    child.kill.mockImplementation(() => true);
+    child.say(ready);
+    child.say({ words: "Draft" });
+    session.finish();
+    vi.advanceTimersByTime(990);
+    child.stdout.pause();
+    child.say({ final: "Draft complete." });
+    vi.advanceTimersByTime(10);
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(child.stdin.writableEnded).toBe(true);
+    child.stdin.emit("error", new Error("closed"));
+    child.stdout.read();
+    child.emit("close", 0);
+    expect(sent).toEqual([{ kind: "ready" }, { ...result, text: "Draft complete.", final: true }]);
+    expect(child.kill).toHaveBeenCalledTimes(1);
+  });
+
+  it("#6486: a pipe that never closes gives up once and later words stay out", () => {
+    vi.useFakeTimers();
+    const { child, sent, session } = listening();
+    child.kill.mockImplementation(() => true);
+    child.say(ready);
+    child.say({ words: "Draft" });
+    session.finish();
+    vi.advanceTimersByTime(1_499);
+    expect(sent).toEqual([{ kind: "ready" }]);
+    vi.advanceTimersByTime(1);
+    child.say({ final: "Too late." });
+    child.emit("close", 0);
+    expect(sent).toEqual([{ kind: "ready" }, result, problem]);
     expect(child.kill).toHaveBeenCalledTimes(1);
   });
 
@@ -754,6 +791,64 @@ describe("the Dictate window", () => {
           : [{ kind: "hidden" }],
       );
     }
+  });
+
+  function finishing(delay = 40) {
+    vi.useFakeTimers();
+    const { speech, helpers, event } = windowCheck();
+    const put: string[] = [];
+    const box = createDictation(speech, vi.fn(), (words) => put.push(words));
+    box.start();
+    const child = helpers[0]!;
+    child.say(ready);
+    child.say({ words: "Draft" });
+    box.done();
+    vi.advanceTimersByTime(990);
+    const reply = event.reply;
+    event.reply = (...args) => {
+      setTimeout(() => reply(...args), delay);
+      return true;
+    };
+    return { box, child, put };
+  }
+
+  it.each([
+    ["settled words", { final: "Draft complete." }, "Draft complete.", null],
+    ["a failure", { failed: "Unconfirmed." }, "Draft revised", { kind: "unconfirmed" }],
+  ] as const)("#6486: Done waits for %s on the way to the window", (_, last, text, line) => {
+    const { box, child, put } = finishing();
+    child.say({ words: "Draft revised" });
+    child.say(last);
+    vi.advanceTimersByTime(10);
+    expect(put).toEqual([]);
+    vi.advanceTimersByTime(30);
+    expect(put).toEqual([text]);
+    expect(box.view()).toEqual({ phase: "off", line });
+    child.say({ final: "Too late." });
+    vi.advanceTimersByTime(2_000);
+    expect(put).toEqual([text]);
+  });
+
+  it("#6486: a final that misses the window’s deadline cannot replace the draft", () => {
+    const { box, child, put } = finishing(1_020);
+    child.say({ final: "Draft complete." });
+    vi.advanceTimersByTime(1_010);
+    expect(put).toEqual(["Draft"]);
+    expect(box.view()).toEqual({ phase: "off", line: { kind: "unconfirmed" } });
+    box.clearLine();
+    vi.advanceTimersByTime(10);
+    expect(box.view()).toEqual({ phase: "off", line: null });
+    expect(put).toEqual(["Draft"]);
+  });
+
+  it("#6486: leaving takes the last words once even with a final on the way", () => {
+    const { box, child, put } = finishing();
+    child.say({ final: "Draft complete." });
+    vi.advanceTimersByTime(11);
+    expect(box.leave()).toBe("Draft");
+    vi.advanceTimersByTime(50);
+    expect(put).toEqual([]);
+    expect(box.view()).toEqual({ phase: "off", line: null });
   });
 
   it("#3636: a helper crash keeps the last revision and a fresh press starts cleanly", () => {

@@ -1202,9 +1202,11 @@ function RepeatHere({
       reason =
         result.status === "not-sent"
           ? notSentNote(result.reason)
-          : "error" in result && result.error
-            ? result.error
-            : null;
+          : result.status === "conflict"
+            ? CHANGED_SINCE
+            : "error" in result && result.error
+              ? result.error
+              : null;
     } catch (error) {
       reason = errorText(error) || null;
     }

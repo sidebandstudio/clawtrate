@@ -563,3 +563,21 @@
     text-align: center;
   }
 }
+
+.reader-compare .artifact-table {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.reader-compare .artifact-table :is(th, td) {
+  padding-inline: 8px;
+}
+
+/* The heading row stays at the top, so a long name must not cover the rows under it. */
+.reader-compare .compare-key {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}

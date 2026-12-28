@@ -107,6 +107,13 @@ describe("a followed task an import writes into", () => {
     const startLine = { kind: "fresh-start", product: "openclaw", at: expect.any(Number) };
     expect(line?.line).toEqual(startLine);
     const items = transcriptOf(taskId, folded, null).items;
+    const answers = items.filter((item) => item.role === "assistant");
+    expect(answers).toHaveLength(3);
+    for (const item of answers) {
+      expect(item.answerToSave).toBeUndefined();
+      const save = { messageId: item.id, saved: true };
+      expect(record.saveAnswer(null, new Set(["codex"]), save, 6000)).toHaveProperty("refused");
+    }
     expect(items.find((item) => item.id === line?.id)).toMatchObject({
       role: "system",
       blocks: [],

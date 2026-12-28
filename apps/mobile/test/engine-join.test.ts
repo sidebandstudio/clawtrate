@@ -26,6 +26,7 @@ import {
   connected,
   engine as scriptedEngine,
   peer,
+  type Peer,
 } from "../../../packages/engine-client/test/engine.ts";
 import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
@@ -67,6 +68,8 @@ import { READS_KEY } from "../src/reads.ts";
 
 /** A dotted address from its parts: test spellings, never a real computer's. */
 const dotted = (...parts: (string | number)[]) => parts.join(".");
+
+const GARDEN = { host: "Garden Mac", os: "macOS 26.1", arch: "arm64" };
 
 /** What the app did through its host: each socket it opened, and the session it keeps. */
 const host = vi.hoisted(() => ({
@@ -433,6 +436,20 @@ describe("an engine's link", () => {
     const secrets = createSecrets();
     secrets.learn(ENGINE_CODE, CODE);
     expect(secrets.redact(`refused ${CODE}`)).toBe("refused •••");
+  });
+
+  it("#2074: scrubs the code it read in whatever case it shows", () => {
+    const secrets = createSecrets();
+    const { setup } = codes({ learn: (code) => secrets.learn(ENGINE_CODE, code) });
+    const typed = "abcdEFGHijklMNOPqrst";
+    setup.inspect(pairLink("127.0.0.1:4410", typed));
+    for (const shown of [typed, CODE, CODE.toLowerCase()]) {
+      expect(secrets.redact(`refused ${shown}, then ${shown}.`)).toBe("refused •••, then •••.");
+      expect(secrets.excerpt(`… sent ${shown} …`)).toBe("… sent ••• …");
+      // Shortened around an ellipsis, and cut by an excerpt's edges.
+      expect(secrets.redact(`sent ${shown.slice(0, 6)}…${shown.slice(-4)}.`)).toBe("sent •••.");
+      expect(secrets.excerpt(`${shown.slice(8)} or ${shown.slice(0, 8)}`)).toBe("••• or •••");
+    }
   });
 
   it("gives the engine its model's name, and iPhone for a model it doesn't know", () => {
@@ -926,20 +943,23 @@ describe("joining an engine by its link", () => {
       settings(),
     );
     const pair = async (phone: Runtime) => {
-      const { address } = await scriptedEngine([
+      const { address } = await scriptedEngine(
         [
-          {
-            type: "ask",
-            id: "water",
-            kind: "approval",
-            prompt: "Water it?",
-            options: [
-              { id: "approved", label: "Allow" },
-              { id: "denied", label: "Deny" },
-            ],
-          },
+          [
+            {
+              type: "ask",
+              id: "water",
+              kind: "approval",
+              prompt: "Water it?",
+              options: [
+                { id: "approved", label: "Allow" },
+                { id: "denied", label: "Deny" },
+              ],
+            },
+          ],
         ],
-      ]);
+        { computer: GARDEN },
+      );
       const owner = await peer(address);
       const botId = await bot(owner);
       const host = new URL(address).host;
@@ -1010,8 +1030,10 @@ describe("joining an engine by its link", () => {
         const key = phone.drafts.place(phone.client.state.connection, "same-task").key;
         expect(phone.drafts.get(key)).toBe(`draft ${index}`);
       }
+      expect(keptMachine(READS_STORE, sessionScope(saved[0]!))).toBe("Garden Mac");
       await first.owner.client.call("device.revoke", { deviceId: saved[0]!.id });
       await vi.waitFor(() => expect(ios.engineSessions.read()).toEqual([saved[1]]));
+      await vi.waitFor(() => expect(keptMachine(READS_STORE, sessionScope(saved[0]!))).toBeNull());
       expect(app.shownRuntime.get()).toBe(phones[1]);
       expect(phones[1]!.client.state.connection.status).toBe("connected");
       await phones[1]!.engineSession!.forget();
@@ -1025,6 +1047,112 @@ describe("joining an engine by its link", () => {
       vi.resetModules();
     }
   });
+
+  it.each([
+    ["another", 0],
+    ["the active", 1],
+  ])(
+    "#2074: keeps listing %s machine whose ended session the Keychain kept, until Forget deletes it",
+    async (_, at) => {
+      vi.resetModules();
+      const ios = (await import("../src/host/index.ts")).createIosHost();
+      const before = ios.engineSessions;
+      let kept: string | null = null;
+      let refused = 0;
+      let refuses = false;
+      const write = async (value: string | null) => {
+        if (refuses) {
+          refused += 1;
+          throw new Error("The Keychain refused the write.");
+        }
+        kept = value;
+      };
+      ios.engineSessions = createEngineSessions(
+        {
+          getItem: () => kept,
+          setItemAsync: (_, value) => write(value),
+          deleteItemAsync: () => write(null),
+        },
+        7,
+        ios.secrets.learn,
+        settings(),
+      );
+      let app = await import("../src/runtime.ts");
+      let phone = app.startRuntime();
+      try {
+        const owners: Peer[] = [];
+        for (let made = 0; made < 2; made += 1) {
+          const { address } = await scriptedEngine([], { computer: GARDEN });
+          const owner = await peer(address);
+          await connected(owner.client);
+          const host = new URL(address).host;
+          const { code } = (await owner.client.call("device.code.create", { host })) as {
+            code: string;
+          };
+          expect(await redeem(phone.setupCodes!, pairLink(host, code))).toBe("paired");
+          phone = app.shownRuntime.get();
+          await whenState(phone.client.store, (state) => state.connection.status === "connected");
+          owners.push(owner);
+        }
+        const listed = phone.machines!.get();
+        const gone = listed[at]!;
+        const other = listed[1 - at]!;
+        expect(phone).toBe(listed[1]);
+        let drawn: string | undefined;
+        phone.machines!.subscribe(() => (drawn = gone.client.state.connection.error?.code));
+        const saved = ios.engineSessions.read();
+        expect(saved).toHaveLength(2);
+
+        refuses = true;
+        await owners[at]!.client.call("device.revoke", { deviceId: saved[at]!.id });
+        await whenState(
+          gone.client.store,
+          (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+        );
+        await vi.waitFor(() => expect(refused).toBe(1));
+        // The list says so again, so its rows are drawn with the session ended.
+        await vi.waitFor(() => expect(drawn).toBe(DEVICE_SESSION_ENDED));
+        await expect(gone.engineSession!.forget()).rejects.toThrow(
+          "The Keychain refused the write.",
+        );
+        expect(refused).toBeGreaterThan(1);
+        // Still listed, so Forget can be tried again, beside the one that still answers.
+        expect(phone.machines!.get()).toEqual(listed);
+        expect(ios.engineSessions.read()).toEqual(saved);
+        expect(other.client.state.connection.status).toBe("connected");
+
+        // A relaunch still calls it by its name, not its address.
+        for (const each of listed) each.client.stop();
+        refused = 0;
+        vi.resetModules();
+        app = await import("../src/runtime.ts");
+        phone = app.startRuntime();
+        const again = phone.machines!.get()[at]!;
+        const left = phone.machines!.get()[1 - at]!;
+        await whenState(
+          again.client.store,
+          (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+        );
+        expect(again.engineSession).toMatchObject({ computer: "Garden Mac", named: true });
+
+        await vi.waitFor(() => expect(refused).toBe(1));
+        refuses = false;
+        await again.engineSession!.forget();
+        expect(ios.engineSessions.read()).toEqual([saved[1 - at]]);
+        expect(keptMachine(READS_STORE, sessionScope(saved[at]!))).toBeNull();
+        expect(phone.machines!.get()).toEqual([left]);
+        expect(app.shownRuntime.get()).toBe(left);
+      } finally {
+        for (const each of app.shownRuntime.get().machines?.get() ?? []) each.client.stop();
+        phone.client.stop();
+        ios.engineSessions = before;
+        host.keychain.clear();
+        host.settings.clear();
+        host.opened = [];
+        vi.resetModules();
+      }
+    },
+  );
 
   it("revokes the session a second link replaces, and keeps the new one", async () => {
     const first = codes();
