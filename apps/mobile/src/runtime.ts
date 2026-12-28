@@ -343,12 +343,12 @@ function createRuntime(
       if (ended || client.state.connection.error?.code !== DEVICE_SESSION_ENDED) return;
       ended = true;
       dials(0);
-      keepMachine(READS_STORE, scope!, null);
       // A session the Keychain kept stays listed: its ended screen's Forget deletes it again, and
-      // says so if that fails too.
+      // says so if that fails too. Its name stays until then, for a relaunch to call it by.
       void ios.engineSessions
         .forget(joined)
         .then(() => {
+          keepMachine(READS_STORE, scope!, null);
           if (machines.get().length > 1) removeMachine(ios, shown);
         })
         .catch(() => {

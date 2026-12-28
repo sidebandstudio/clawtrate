@@ -69,6 +69,8 @@ import { READS_KEY } from "../src/reads.ts";
 /** A dotted address from its parts: test spellings, never a real computer's. */
 const dotted = (...parts: (string | number)[]) => parts.join(".");
 
+const GARDEN = { host: "Garden Mac", os: "macOS 26.1", arch: "arm64" };
+
 /** What the app did through its host: each socket it opened, and the session it keeps. */
 const host = vi.hoisted(() => ({
   opened: [] as string[],
@@ -941,20 +943,23 @@ describe("joining an engine by its link", () => {
       settings(),
     );
     const pair = async (phone: Runtime) => {
-      const { address } = await scriptedEngine([
+      const { address } = await scriptedEngine(
         [
-          {
-            type: "ask",
-            id: "water",
-            kind: "approval",
-            prompt: "Water it?",
-            options: [
-              { id: "approved", label: "Allow" },
-              { id: "denied", label: "Deny" },
-            ],
-          },
+          [
+            {
+              type: "ask",
+              id: "water",
+              kind: "approval",
+              prompt: "Water it?",
+              options: [
+                { id: "approved", label: "Allow" },
+                { id: "denied", label: "Deny" },
+              ],
+            },
+          ],
         ],
-      ]);
+        { computer: GARDEN },
+      );
       const owner = await peer(address);
       const botId = await bot(owner);
       const host = new URL(address).host;
@@ -1025,8 +1030,10 @@ describe("joining an engine by its link", () => {
         const key = phone.drafts.place(phone.client.state.connection, "same-task").key;
         expect(phone.drafts.get(key)).toBe(`draft ${index}`);
       }
+      expect(keptMachine(READS_STORE, sessionScope(saved[0]!))).toBe("Garden Mac");
       await first.owner.client.call("device.revoke", { deviceId: saved[0]!.id });
       await vi.waitFor(() => expect(ios.engineSessions.read()).toEqual([saved[1]]));
+      await vi.waitFor(() => expect(keptMachine(READS_STORE, sessionScope(saved[0]!))).toBeNull());
       expect(app.shownRuntime.get()).toBe(phones[1]);
       expect(phones[1]!.client.state.connection.status).toBe("connected");
       await phones[1]!.engineSession!.forget();
@@ -1070,12 +1077,12 @@ describe("joining an engine by its link", () => {
         ios.secrets.learn,
         settings(),
       );
-      const app = await import("../src/runtime.ts");
+      let app = await import("../src/runtime.ts");
       let phone = app.startRuntime();
       try {
         const owners: Peer[] = [];
         for (let made = 0; made < 2; made += 1) {
-          const { address } = await scriptedEngine([]);
+          const { address } = await scriptedEngine([], { computer: GARDEN });
           const owner = await peer(address);
           await connected(owner.client);
           const host = new URL(address).host;
@@ -1114,11 +1121,27 @@ describe("joining an engine by its link", () => {
         expect(ios.engineSessions.read()).toEqual(saved);
         expect(other.client.state.connection.status).toBe("connected");
 
+        // A relaunch still calls it by its name, not its address.
+        for (const each of listed) each.client.stop();
+        refused = 0;
+        vi.resetModules();
+        app = await import("../src/runtime.ts");
+        phone = app.startRuntime();
+        const again = phone.machines!.get()[at]!;
+        const left = phone.machines!.get()[1 - at]!;
+        await whenState(
+          again.client.store,
+          (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+        );
+        expect(again.engineSession).toMatchObject({ computer: "Garden Mac", named: true });
+
+        await vi.waitFor(() => expect(refused).toBe(1));
         refuses = false;
-        await gone.engineSession!.forget();
+        await again.engineSession!.forget();
         expect(ios.engineSessions.read()).toEqual([saved[1 - at]]);
-        expect(phone.machines!.get()).toEqual([other]);
-        expect(app.shownRuntime.get()).toBe(other);
+        expect(keptMachine(READS_STORE, sessionScope(saved[at]!))).toBeNull();
+        expect(phone.machines!.get()).toEqual([left]);
+        expect(app.shownRuntime.get()).toBe(left);
       } finally {
         for (const each of app.shownRuntime.get().machines?.get() ?? []) each.client.stop();
         phone.client.stop();
