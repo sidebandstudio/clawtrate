@@ -1912,11 +1912,11 @@ export function Shell({
     enterPage();
     setRoutines(nav);
   };
-  const openApps = (nav: AppsNav) => {
+  function openApps(nav: AppsNav) {
     enterPage();
     setRoutinesAlone(null);
     setApps(nav);
-  };
+  }
   // From its card in a chat. Beside the app already, that chat stays.
   const openAppNow = useRef<(app: string) => void>(() => {});
   useLayoutEffect(() => {
