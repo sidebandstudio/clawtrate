@@ -4,6 +4,9 @@
 // file or works out a variable. Where what it goes to isn't written out, the words say what is known
 // and send the person to the command.
 import { shownExactly } from "./approvals.ts";
+import { jsonTextLength } from "./bounds.ts";
+import { pastFolder } from "./past-folder.ts";
+import { MAX_ASKING_CALL_CHARS } from "./state-bounds.ts";
 import { cutEnd, cutMiddle } from "./web-address.ts";
 
 /** A word of a command, without its quotes. `plain` when the shell would change nothing in it. */
@@ -591,24 +594,11 @@ export function commandTitle(command: string, kept: Kept = {}): Title | null {
     effects.some((effect) => effect.does === kind),
   );
   if (does === undefined) return readingTitle(command, kept);
+  const unclear: Title = { ...UNCLEAR[does], unclear: true };
   const words = wordsFor(effects.filter((effect) => effect.does === does));
-  if (words === null) return { ...UNCLEAR[does], unclear: true };
+  if (words === null) return unclear;
   const also = more || effects.some((effect) => effect.does !== does);
   const says = also ? `${words}, and run more commands` : words;
-  return { asks: `${says}?`, says };
-}
-
-/** A `cd` to a folder that is written out, up to the command after it. */
-const TO_FOLDER =
-  /^\s*cd[ \t]+(?:--[ \t]+)?(?:"(?:[^"`$\\]|\\.|\$(?!\())*"|'[^']*'|\\.|[^\s;&|<>()"'`\\])+[ \t]*(?:&&|;|\r?\n)\s*/u;
-
-/** A command from what it does on: without the change of folder before it, where more follows. */
-export function pastFolder(command: string): string {
-  let rest = command;
-  for (let found = TO_FOLDER.exec(rest); found; found = TO_FOLDER.exec(rest)) {
-    const after = rest.slice(found[0].length);
-    if (after.trim() === "") break;
-    rest = after;
-  }
-  return rest;
+  // The task list would cut a longer one, and what else it does stands at its end.
+  return jsonTextLength(`${says}?`) > MAX_ASKING_CALL_CHARS ? unclear : { asks: `${says}?`, says };
 }

@@ -1,7 +1,15 @@
 // What a command deletes, moves or writes over, read from its text alone (#6585). Every command here
 // is only a text: none of them is run.
 import { describe, expect, it } from "vitest";
-import { commandTitle, lineOf, pastFolder, readableOf, type ActionCall } from "../src/index.ts";
+import {
+  commandTitle,
+  jsonTextLength,
+  lineOf,
+  pastFolder,
+  readableOf,
+  type ActionCall,
+} from "../src/index.ts";
+import { MAX_ASKING_CALL_CHARS } from "../src/state-bounds.ts";
 
 const asks = (command: string) => commandTitle(command)?.asks ?? null;
 const DELETES = "This deletes files. Check the command.";
@@ -158,6 +166,20 @@ describe("#6585: a command is named by what it does to files", () => {
 
   it("#6585: a text that is only looked for isn't taken for what a command does", () =>
     expect(asks("grep -rn 'rm -rf' src")).toBe("Run grep src?"));
+
+  it("#6585: no title is longer than the task list keeps, so none loses its end there", () => {
+    for (const char of ['"', "a", "\u0301", "\u{1f469}\u200d", "\u540d", "\u202e"]) {
+      const name = char.repeat(200);
+      const said = { reason: name, botReason: true, folder: "." } as const;
+      const long = [`rm -r '${name}'; ls | sh`, `mv '${name}' '${name}b'; ls | sh`];
+      for (const command of [...long, `echo > '${name}'; ls | sh`, `cat '/${name}' b`, "cat b"])
+        expect(jsonTextLength(commandTitle(command, said)!.asks)).toBeLessThanOrEqual(
+          MAX_ASKING_CALL_CHARS,
+        );
+    }
+    const quotes = '"'.repeat(60);
+    expect(asks(`mv '${quotes}' '${quotes}b'; ls | sh`)).toBe(MOVES);
+  });
 
   it("#6585: reads a very long or deeply nested command without failing", () => {
     expect(asks(`rm -r notes ${"$(".repeat(5000)}`)).toBe(DELETES);

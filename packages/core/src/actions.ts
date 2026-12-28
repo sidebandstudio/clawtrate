@@ -36,7 +36,7 @@ import {
   whatOffers,
   type VerbForms,
 } from "./action-words.ts";
-import { pastFolder } from "./command-title.ts";
+import { pastFolder } from "./past-folder.ts";
 import { cutMiddle } from "./web-address.ts";
 import { firstWaits, insideWords } from "./who-answers.ts";
 
