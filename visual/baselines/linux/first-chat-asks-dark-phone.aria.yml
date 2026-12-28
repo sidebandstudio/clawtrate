@@ -1,0 +1,15 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto. Show details.": Otto
+  - button "Show work panel"
+  - heading "Otto" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Otto anything. Bigger work can go in its own task.
+  - paragraph: Otto can answer by itself and read most files on the computer it runs on. It asks before it changes files or runs a command.
+  - button "Fill in an example"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- status

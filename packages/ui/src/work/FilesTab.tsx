@@ -218,6 +218,7 @@ export function FilesTab({
   announce,
   onShowInChat,
   onShowArtifact = () => {},
+  onShowRequest,
   onPathChange,
   wide = false,
   onWide = () => {},
@@ -245,6 +246,8 @@ export function FilesTab({
   onShowInChat: ((step: StepRef, from: { path: string }) => void) | null;
   /** "Show in chat" on a handed-over file: its row in the conversation. */
   onShowArtifact?: ((rowId: string) => void) | undefined;
+  /** "Show request" on a file's change: the request before that change. */
+  onShowRequest?: ((itemId: string) => void) | undefined;
   /** The file open in the reader, or null: so a step's "Back to <file>" knows. */
   onPathChange: (path: string | null) => void;
   /** The pane has the whole window (the view of a handed-over file or a PDF asks for it). */
@@ -774,6 +777,7 @@ export function FilesTab({
           backLabel={backLabel(stack)}
           onBack={back}
           onShowInChat={onShowInChat && ((step) => onShowInChat(step, { path: level.path }))}
+          onShowRequest={onShowRequest}
           announce={announce}
           headingRef={headingRef}
           wide={wide}

@@ -3,6 +3,7 @@
 // the desktop app keeps them in, on a folder of the test's own; the engine's answers are a stand-in.
 import {
   initialState,
+  sendAgainId,
   type AttachmentInfo,
   type BridgeCommand,
   type ClawtrateBridge,
@@ -176,6 +177,10 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
   vi.stubGlobal("navigator", { platform, userAgent, language, languages, locks });
   const { BridgeProvider } = await import("../src/bridge.tsx");
   const { Composer: Box } = await import("../src/Composer.tsx");
+  const { ClosedChat } = await import("../src/ClosedChat.tsx");
+  const { sayWhy, whyBack } = await import("../src/draft-why.ts");
+  const { takeBackBeforeSettling } = await import("../src/settle-waiting.ts");
+  const { beforeAgain } = await import("../src/edit-waiting.ts");
   const { forgetBot, forgetComputer } = await import("../src/bots/forget-typed.ts");
   const { forgetWords, readDraft } = await import("../src/kept-drafts.ts");
   const { followHeldFiles, keptFilesOf } = await import("../src/kept-files.ts");
@@ -205,14 +210,34 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
       bot: () => forgetBot(engine, "ada", ["t1"]),
       computer: () => forgetComputer(engine),
     },
-    /** What Edit gives back of the message that waits. */
-    back: { text: "", attachments: [] as AttachmentInfo[] },
+    /** What Edit gives back of the message that waits, and the id it was sent under. */
+    back: { text: "", attachments: [] as AttachmentInfo[] } as {
+      text: string;
+      attachments: AttachmentInfo[];
+      sendId?: string;
+    },
+    /** Whether the answer to Edit never comes. */
+    loses: false,
+    /** Every command the app was given, in order. */
+    commands: [] as BridgeCommand[],
+    /** Whether what is said of a message that came back is kept with its draft, as its chat does. */
+    keepsWhy: false,
+    why: (key = "t1") => whyBack(`engine:${engine}|${key}`),
     chat,
+    editClosed,
+    /** What Try again on the message `id` does before it sends it again. */
+    beforeAgain: async (id: string): Promise<void> =>
+      beforeAgain(bridge, `engine:${engine}|t1`, "t1", id),
+    settle: (): Promise<void> =>
+      takeBackBeforeSettling(bridge, "t1", { gatewayId: engine, target: 1 }, waitingNow()),
     quit,
     /** What the engine's list says of the chat, open or not. */
     lists: (more: object) => Object.assign(state.tasksByBot.ada![0]!, more),
   };
+  const waitingNow = (): { count: number; last: string | null } =>
+    app.edited === "taken-back" ? { count: 0, last: null } : { count: 1, last: "m2" };
   const invoke = async (command: BridgeCommand): Promise<unknown> => {
+    app.commands.push(command);
     if (command.type === "storeAttachments" && !app.diskAnswers) return new Promise(none);
     const waiting = answerWaitingFiles(command, files, () => false);
     if (waiting) return waiting.answer;
@@ -221,8 +246,11 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
         return { tasks: [], more: false };
       case "readComposerMenu":
         return [];
+      case "waitingToSettle":
+        return waitingNow();
       case "takeBackMessage":
         if (!command.look) app.edited = "taken-back";
+        if (!command.look && app.loses) return new Promise(none);
         return app.back;
       case "findSent":
         return { found: command.edit === undefined ? app.found : app.edited, reason: "" };
@@ -291,7 +319,10 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
               ...{ canAnswer: true, newTasks: true, notesHost: {}, quoteWrap: {}, notices: [] },
               ...{ limits: null, focusRef: { current: null }, attachFiles, onAnnounce: none },
               onLateFiles: ({ text }: { text: string }) => void said.push(text),
-              ...{ onReview: none, onNotice: none, onDismissNotice: none, onClearNotices: none },
+              ...{ onReview: none, onDismissNotice: none, onClearNotices: none },
+              onNotice: ({ back, ...notice }: Parameters<typeof sayWhy>[1] & { back?: true }) => {
+                if (back && app.keepsWhy) sayWhy(`engine:${engine}|${key}`, notice);
+              },
             } as unknown as ComponentProps<typeof Composer>),
           ],
         }),
@@ -402,6 +433,29 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
         await act(() => tree.unmount());
       },
     };
+  }
+  /** Edit on the message that waits in a chat whose bot takes none of this person's messages now. */
+  async function editClosed() {
+    const place = { gatewayId: engine, taskKey: "t1", sessionId: undefined };
+    const messages = (WAITS as { outbox: object[] }).outbox;
+    const waiting = { messages, scope: `engine:${engine}`, place, offline: false, takesBack: true };
+    let tree!: ReturnType<typeof create>;
+    await act(
+      () =>
+        void (tree = create(
+          createElement(BridgeProvider, {
+            bridge,
+            children: createElement(ClosedChat, {
+              ...{ bot: "Ada", stop: null, onAnnounce: none },
+              waiting,
+            } as unknown as ComponentProps<typeof ClosedChat>),
+          }),
+        )),
+    );
+    const [button] = tree.root.findAll((each) => each.type === "button" && textOf(each) === "Edit");
+    await act(async () => (button!.props as unknown as { onClick(): void }).onClick());
+    await settled();
+    await act(() => tree.unmount());
   }
   /** The app is gone at once: its page says and writes nothing any more. */
   async function quit() {
@@ -1050,6 +1104,378 @@ it("#6134: a file added beside a secret says that it isn't kept", async () => {
   await waitUntil(() => at.chips()[0]?.includes(CLOSES) === true, "that it isn't kept");
   expect(at.chips()[0]).toBe(`plan.txt${CLOSES}`);
   await app.quit();
+});
+
+it.each([
+  ["with nothing typed", "read", false],
+  ["with nothing typed", "moved before it was read", true],
+  ["with its answer typed", "read", false],
+  ["with its answer typed", "moved before it was read", true],
+] as const)(
+  "#6804: the name of a file added beside a secret %s, and %s, is never kept, and ordinary files around it are",
+  async (typed, _, moved) => {
+    const [engine, dir] = [engineId(), folder()];
+    const ANSWER = "made-up-answer";
+    const PRIVATE = /made-up/;
+    // All that is ever kept, not only what is there at the end.
+    const ever: string[] = [];
+    const look = () => {
+      ever.push(JSON.stringify([...kept]));
+      for (const name of inFolder(dir))
+        try {
+          ever.push(name, readFileSync(join(dir, name)).toString());
+        } catch {
+          // Renamed since it was listed: the next look reads it.
+        }
+    };
+    disk.wrote = look;
+    const app = await start(engine, dir);
+    const at = await app.chat();
+    await at.add("beds.txt", "Rows five to nine");
+    await at.ask(asking(true));
+    if (typed === "with its answer typed") await at.type(ANSWER);
+    const read = vi.spyOn(File.prototype, "arrayBuffer");
+    if (moved) read.mockRejectedValueOnce(new Error("moved"));
+    await at.add("made-up-door.txt", "made-up-gate-key", "text/plain", false);
+    read.mockRestore();
+    const order = ["beds.txt", "made-up-door.txt", "plan.txt"];
+    const named = (chips: string[]) =>
+      chips.map((chip) => order.find((name) => chip.includes(name)));
+    expect(named(at.chips())).toEqual(order.slice(0, 2));
+    // Answered from another device. What was typed for it is cleared, and an ordinary message begun.
+    await at.ask(QUIET);
+    await at.type("");
+    await at.type("Water the beds");
+    await at.close();
+    const again = await app.chat();
+    expect(named(again.chips())).toEqual(order.slice(0, 2));
+    expect(inFolder(dir)).toHaveLength(1);
+    // One added now is written and named, by the same writer.
+    await again.add("plan.txt", "Rows one to four", "text/plain", false);
+    await waitUntil(() => inFolder(dir).length === 2, "the ordinary files on the disk");
+    await settled();
+    expect(named(again.chips())).toEqual(order);
+    look();
+    expect(ever.join()).toContain("Water the beds");
+    expect(ever.join()).toContain("plan.txt");
+    expect(ever.join()).toContain("Rows one to four");
+    expect(ever.join()).not.toMatch(PRIVATE);
+    expect(app.sent).toEqual([]);
+    await app.quit();
+
+    const later = await start(engine, dir);
+    const back = await later.chat();
+    expect(back.words()).toBe("Water the beds");
+    // In the order they were added, the one between them gone.
+    expect(named(back.chips())).toEqual(["beds.txt", "plan.txt"]);
+    expect(back.has("made-up")).toBe(false);
+    await back.press();
+    expect(later.sent).toEqual([
+      { text: "Water the beds", files: ["Rows five to nine", "Rows one to four"] },
+    ]);
+    look();
+    expect(ever.join()).not.toMatch(PRIVATE);
+    await later.quit();
+  },
+);
+
+describe("#6804: a file added beside a secret, left in a message that is sent", () => {
+  const PRIVATE = /made-up/;
+  const ORDER = ["beds.txt", "made-up-door.txt", "plan.txt"];
+  const AFTER = ["beds.txt", "Private file", "plan.txt"];
+  const shown = (chips: string[]) =>
+    chips.map((chip) => [...ORDER, "Private file"].find((name) => chip.includes(name)));
+  /** All that this device ever kept: the storage, and the names and bytes in the folder. */
+  function everKept(dir: string) {
+    const ever: string[] = [];
+    disk.wrote = () => {
+      ever.push(JSON.stringify([...kept]));
+      for (const name of inFolder(dir))
+        try {
+          ever.push(name, readFileSync(join(dir, name)).toString());
+        } catch {
+          // Renamed since it was listed: the next look reads it.
+        }
+    };
+    return () => {
+      disk.wrote();
+      return ever.join("\n");
+    };
+  }
+  /** The box with an ordinary file on each side of it, its secret answered elsewhere. */
+  async function begun(app: Awaited<ReturnType<typeof start>>) {
+    const at = await app.chat();
+    await at.add("beds.txt", "Rows five to nine");
+    await at.ask(asking(true));
+    await at.type("made-up-answer");
+    await at.add("made-up-door.txt", "made-up-gate-key", "text/plain", false);
+    await at.ask(QUIET);
+    await at.type("");
+    await at.type("Water the beds");
+    await at.add("plan.txt", "Rows one to four", "text/plain", false);
+    await settled();
+    expect(shown(at.chips())).toEqual(ORDER);
+    return at;
+  }
+  /** What the engine gives back of it: its own ids, and every name as it was sent. */
+  const onEngine = ORDER.map((fileName, at) => ({
+    ...{ id: `engine-${at}`, fileName, mimeType: "text/plain", sizeBytes: 16 },
+  }));
+  const sends = (app: Awaited<ReturnType<typeof start>>) =>
+    app.commands.flatMap((command) => (command.type === "sendMessage" ? [command] : []));
+  const WHOLE = {
+    text: "Water the beds",
+    files: ["Rows five to nine", "made-up-gate-key", "Rows one to four"],
+  };
+
+  it.each([
+    ["in its box", false, false],
+    ["in its box, after a restart", true, false],
+    ["in its box, on an engine that doesn't say what sent it", false, true],
+    ["in a closed chat", false, false],
+    ["in a closed chat, after a restart", true, false],
+    ["by Stop and settle", false, false],
+    ["by Stop and settle, after a restart", true, false],
+    ["by Stop and settle, on an engine that doesn't say what sent it", true, true],
+  ] as const)(
+    "is delivered whole, and taken back %s its name is never kept here",
+    async (where, restarts, older) => {
+      const [engine, dir] = [engineId(), folder()];
+      const ever = everKept(dir);
+      let app = await start(engine, dir);
+      let at = await begun(app);
+      await at.press();
+      // The engine is given it as it is: that is what Send is for.
+      expect(app.sent).toEqual([WHOLE]);
+      const { sendId } = sends(app)[0]!;
+      expect(ever()).not.toMatch(PRIVATE);
+      if (restarts) {
+        await app.quit();
+        app = await start(engine, dir);
+        at = await app.chat();
+      }
+      app.back = { text: WHOLE.text, attachments: onEngine, ...(!older && { sendId: sendId! }) };
+      if (where.startsWith("in its box")) {
+        await at.ask(WAITS);
+        await at.edit();
+      } else {
+        await at.close();
+        await (where.startsWith("in a closed") ? app.editClosed() : app.settle());
+        at = await app.chat();
+      }
+      // In this window it still has its name.
+      expect(at.words().trim()).toBe(WHOLE.text);
+      expect(shown(at.chips())).toEqual(ORDER);
+      expect(ever()).not.toMatch(PRIVATE);
+      await app.quit();
+
+      const later = await start(engine, dir);
+      const back = await later.chat();
+      // The engine has it with the draft, so it isn't lost: only its name is.
+      expect(shown(back.chips())).toEqual(AFTER);
+      later.back = app.back;
+      await back.press();
+      expect(sends(later).map(({ attachmentIds }) => attachmentIds)).toEqual([
+        onEngine.map(({ id }) => id),
+      ]);
+      expect(ever()).not.toMatch(PRIVATE);
+      expect(ever()).toContain("beds.txt");
+      expect(ever()).toContain("plan.txt");
+      await later.quit();
+    },
+  );
+
+  it("is back unnamed when the app ends before Edit's answer comes, and the ordinary files as they were", async () => {
+    const [engine, dir] = [engineId(), folder()];
+    const ever = everKept(dir);
+    const app = await start(engine, dir);
+    const at = await begun(app);
+    await at.press();
+    const { sendId } = sends(app)[0]!;
+    app.back = { text: WHOLE.text, attachments: onEngine, sendId: sendId! };
+    await at.ask(WAITS);
+    app.loses = true;
+    await at.edit();
+    await app.quit();
+
+    const later = await start(engine, dir);
+    later.edited = "taken-back";
+    const back = await later.chat();
+    expect(back.words()).toBe(WHOLE.text);
+    expect(shown(back.chips())).toEqual(AFTER);
+    expect(ever()).not.toMatch(PRIVATE);
+    await later.quit();
+    const last = await start(engine, dir);
+    expect(shown((await last.chat()).chips())).toEqual(AFTER);
+    expect(ever()).not.toMatch(PRIVATE);
+    await last.quit();
+  });
+
+  it("is unnamed in a message on its way as the app ended, which says that one of its files is gone", async () => {
+    const [engine, dir] = [engineId(), folder()];
+    const ever = everKept(dir);
+    const app = await start(engine, dir);
+    const at = await begun(app);
+    app.answer = () => new Promise(none);
+    await at.press();
+    await app.quit();
+    const later = await start(engine, dir);
+    const back = await later.chat();
+    expect(back.words()).toBe(WHOLE.text);
+    expect(shown(back.chips())).toEqual(AFTER);
+    expect(back.chips().map((chip) => chip.includes(LOST))).toEqual([false, true, false]);
+    expect(ever()).not.toMatch(PRIVATE);
+    await later.quit();
+  });
+
+  it("stays sent when the answer doesn't name the message, and is still known to Edit", async () => {
+    const [engine, dir] = [engineId(), folder()];
+    const ever = everKept(dir);
+    const app = await start(engine, dir);
+    const at = await begun(app);
+    app.answer = async () => null;
+    await at.press();
+    expect(app.sent).toEqual([WHOLE]);
+    expect([at.words(), at.chips()]).toEqual(["", []]);
+    app.back = {
+      ...{ text: WHOLE.text, attachments: onEngine, sendId: sends(app)[0]!.sendId! },
+    };
+    await at.ask(WAITS);
+    await at.edit();
+    expect(shown(at.chips())).toEqual(ORDER);
+    expect(ever()).not.toMatch(PRIVATE);
+    await app.quit();
+  });
+
+  it.each([
+    ["as its answer named it", "m1"],
+    ["though its answer didn't", null],
+  ])(
+    "is unnamed each time a failed message is tried again and taken back, %s",
+    async (_, messageId) => {
+      const [engine, dir] = [engineId(), folder()];
+      const ever = everKept(dir);
+      const first = await start(engine, dir);
+      const at = await begun(first);
+      first.answer = async () => messageId && { messageId };
+      await at.press();
+      const { sendId } = sends(first)[0]!;
+      await at.close();
+      await first.quit();
+      // m1 failed, and stays in its chat: each try is a new message, with copies of its files.
+      for (const [attempt, id] of ["m2", "m3", "m4"].entries()) {
+        const app = await start(engine, dir);
+        const attachments = onEngine.map((file) => ({ ...file, id: `${id}-${file.id}` }));
+        app.back = { text: WHOLE.text, attachments, sendId: sendId! };
+        await app.beforeAgain("m1");
+        app.back.sendId = sendAgainId("m1", attempt + 1);
+        const waits = { ...(WAITS as { outbox: object[] }).outbox[0], id };
+        const box = await app.chat("t1", { ...WAITS, outbox: [waits] } as object);
+        await box.edit();
+        expect(box.words().trim()).toBe(WHOLE.text);
+        expect(shown(box.chips())).toEqual(ORDER);
+        expect(ever()).not.toMatch(PRIVATE);
+        const saved = kept.get(`clawtrate.draft-engine-files.engine:${engine}|t1`)!;
+        expect(JSON.parse(saved).map((file: AttachmentInfo) => [file.id, file.fileName])).toEqual(
+          attachments.map((file, place) => [file.id, AFTER[place]]),
+        );
+        // Not sent: the box is emptied, and the failed message tried again.
+        await box.ask(QUIET);
+        for (const name of ORDER) await box.takeOff(name);
+        await box.type("");
+        await app.quit();
+      }
+      expect(ever()).not.toMatch(PRIVATE);
+    },
+  );
+
+  it("is unnamed in a message that Stop and settle leaves beside a draft for another bot", async () => {
+    const [engine, dir] = [engineId(), folder()];
+    const ever = everKept(dir);
+    const app = await start(engine, dir);
+    const at = await begun(app);
+    await at.press();
+    app.back = {
+      ...{ text: WHOLE.text, attachments: onEngine, sendId: sends(app)[0]!.sendId! },
+    };
+    await at.close();
+    await app.quit();
+    const juniper = { botId: "juniper", name: "Juniper", insert: "@Juniper" };
+    kept.set(`clawtrate.draft-hand-to.engine:${engine}|t1`, JSON.stringify(juniper));
+    const later = await start(engine, dir);
+    later.back = app.back;
+    await later.settle();
+    const waits = [...kept].flatMap(([name, value]) =>
+      name.startsWith("clawtrate.draft-sending.") ? [JSON.parse(value)] : [],
+    );
+    expect(waits.map(({ files }) => files.map(({ name }: { name: string }) => name))).toEqual([
+      AFTER,
+    ]);
+    expect(ever()).not.toMatch(PRIVATE);
+    // The copy says which it is by now, so nothing else has to.
+    expect([...kept.keys()].join()).not.toContain("draft-private-files");
+    await later.quit();
+  });
+
+  it("stays with its draft, unnamed, when the engine refuses the message and keeps its files", async () => {
+    const [engine, dir] = [engineId(), folder()];
+    const ever = everKept(dir);
+    const app = await start(engine, dir);
+    const at = await begun(app);
+    const ids = app.files().map(({ info }) => info!.id);
+    const files = {
+      kept: ids.map((id, place) => ({ id, file: onEngine[place] })),
+      missing: [],
+    };
+    app.answer = () => Promise.reject(Object.assign(new Error("Not now."), { files }));
+    await at.press();
+    expect(shown(at.chips())).toEqual(ORDER);
+    expect([...kept.keys()].join()).not.toContain("draft-private-files");
+    await app.quit();
+    const later = await start(engine, dir);
+    expect(shown((await later.chat()).chips())).toEqual(AFTER);
+    expect(ever()).not.toMatch(PRIVATE);
+    await later.quit();
+  });
+
+  it.each([
+    ["back in its box", ""],
+    ["while it waits for its box", "To another bot"],
+  ])("is named by no reason that is kept when the engine refuses it, %s", async (_, typed) => {
+    const [engine, dir] = [engineId(), folder()];
+    const ever = everKept(dir);
+    const app = await start(engine, dir);
+    app.keepsWhy = true;
+    const at = await begun(app);
+    const refused = Promise.withResolvers<never>();
+    app.answer = () => refused.promise;
+    await at.press();
+    // Another question is open by then, so the message waits beside the box.
+    if (typed) {
+      await at.ask(asking(false));
+      await at.type(typed);
+    }
+    const reason = "made-up-door.txt is too large. Files can be up to 32 MB.";
+    await act(async () => refused.reject(new Error(reason)));
+    await settled();
+    // This window says it in full.
+    if (typed) expect(ever()).toContain("draft-sending");
+    else {
+      expect(app.why().map((each) => each.reason)).toEqual([reason]);
+      expect(shown(at.chips())).toEqual(ORDER);
+    }
+    expect(ever()).not.toMatch(PRIVATE);
+    await app.quit();
+
+    const later = await start(engine, dir);
+    later.keepsWhy = true;
+    const back = await later.chat();
+    expect(back.words()).toContain(WHOLE.text);
+    expect(later.why()).toMatchObject([{ title: "Couldn't send this message." }]);
+    expect(JSON.stringify(later.why())).not.toMatch(PRIVATE);
+    expect(ever()).not.toMatch(PRIVATE);
+    await later.quit();
+  });
 });
 
 it("#6134: a file on the disk that nothing can name for the next start says that it isn't kept", async () => {
