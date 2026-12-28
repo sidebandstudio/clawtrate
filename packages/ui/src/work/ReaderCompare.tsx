@@ -78,6 +78,35 @@ export function comparisonHeadings(first: Side, second: Side) {
   return [`− ${minus}`, `+ ${plus}`] as const;
 }
 
+const choiceFacts = ({ file, sentAt }: Handed, format = stampTime) =>
+  [
+    sentAt === null ? null : format(sentAt),
+    file.sizeBytes === null ? null : formatSize(file.sizeBytes),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+/**
+ * The words of each choice (#6555). Choices that would read the same show the second they were
+ * sent; those the seconds don't tell apart also show their place among them, in the task's order.
+ */
+function choiceWords(others: readonly Handed[], labelOf: (choice: Handed) => string) {
+  const words = new Map(
+    others.map((each) => [each, { name: visibleText(labelOf(each)), facts: choiceFacts(each) }]),
+  );
+  const alike = () =>
+    [
+      ...Map.groupBy(others, (each) => {
+        const { name, facts } = words.get(each)!;
+        return `${name}\n${facts}`.normalize();
+      }).values(),
+    ].filter((group) => group.length > 1);
+  for (const each of alike().flat()) words.get(each)!.facts = choiceFacts(each, exactDate);
+  for (const group of alike())
+    group.forEach((each, i) => (words.get(each)!.name += ` · ${i + 1} of ${group.length}`));
+  return words;
+}
+
 type Stage =
   | { kind: "choose" }
   | { kind: "reading"; with: Handed }
@@ -241,17 +270,15 @@ export function ReaderCompare({
           );
       }
     }
-    const renderChoice = (choice: Handed) => {
-      const label = labels.get(choice) ?? choice.file.name;
-      return (
-        <Choice
-          key={choice.file.artifactId}
-          choice={choice}
-          label={label}
-          onChoose={() => choose(choice, label)}
-        />
-      );
-    };
+    const labelOf = (choice: Handed) => labels.get(choice) ?? choice.file.name;
+    const words = choiceWords(others, labelOf);
+    const renderChoice = (choice: Handed) => (
+      <Choice
+        key={choice.file.artifactId}
+        {...words.get(choice)!}
+        onChoose={() => choose(choice, labelOf(choice))}
+      />
+    );
     return (
       <div className="reader-compare" ref={rootRef} tabIndex={-1} data-testid="compare-choose">
         <p className="compare-title" id="compare-choose-title">
@@ -342,25 +369,12 @@ export function ReaderCompare({
   );
 }
 
-function Choice({
-  choice,
-  label,
-  onChoose,
-}: {
-  choice: Handed;
-  label: string;
-  onChoose: () => void;
-}) {
-  const { file, sentAt } = choice;
-  const facts = [
-    sentAt === null ? null : stampTime(sentAt),
-    file.sizeBytes === null ? null : formatSize(file.sizeBytes),
-  ].filter(Boolean);
+function Choice({ name, facts, onChoose }: { name: string; facts: string; onChoose: () => void }) {
   return (
     <li>
       <button type="button" className="compare-choice" onClick={onChoose}>
-        <span className="compare-choice-name">{visibleText(label)}</span>
-        <span className="compare-choice-facts">{facts.join(" · ")}</span>
+        <span className="compare-choice-name">{name}</span>
+        <span className="compare-choice-facts">{facts}</span>
       </button>
     </li>
   );
