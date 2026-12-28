@@ -150,6 +150,21 @@ describe("F-197: occurrences", () => {
     expect(frequent(routine())).toBe(false);
     expect(occurrences(routine({ enabled: false }), ...week)).toEqual([]);
   });
+  it("#6513: leave out a skipped time that comes after the next run", () => {
+    const skipAt = zonedTime(2026, 11, 20, 8, 0, NY);
+    const daily = { schedule: schedule({ expr: "0 8 * * *", tz: NY }), skipAt };
+    const steps = { schedule: schedule({ kind: "every", everyMs: 86_400_000 }), skipAt };
+    for (const over of [daily, steps]) {
+      const skipped = routine(over);
+      const days = [19, 20, 21].map((day) => zonedTime(2026, 11, day, 0, 0, NY));
+      expect(occurrences(skipped, days[0]!, days[2]! + 86_400_000)).toEqual([
+        skipped.nextRunAt,
+        zonedTime(2026, 11, 21, 8, 0, NY),
+      ]);
+      expect(hasOccurrence(skipped, days[1]!, days[2]!)).toBe(false);
+      expect(hasOccurrence(skipped, days[1]!, days[2]! + 86_400_000)).toBe(true);
+    }
+  });
   // The expected instants are what OpenClaw 2026.10.6's own scheduler
   // (`computeNextRunAtMs`, croner) returned for these schedules, one after another.
   const iso = (times: number[]) => times.map((ms) => new Date(ms).toISOString());
