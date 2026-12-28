@@ -15,7 +15,7 @@ import {
   SIZES,
 } from "./fixture.ts";
 
-type FixtureWindow = Window & {
+type FixtureWindow = {
   clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
 };
 
@@ -469,7 +469,7 @@ test.describe("apps, desktop", () => {
     const sheet = page.getByTestId("new-app-sheet");
     await sheet.getByRole("textbox").fill("My lifts");
     await page.evaluate(() => {
-      const fixture = (window as FixtureWindow).clawtrateFixture;
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
       const invoke = fixture.invoke.bind(fixture);
       fixture.invoke = (command) =>
         command.type === "createTask" ? new Promise(() => {}) : invoke(command);
@@ -494,7 +494,7 @@ test.describe("apps, desktop", () => {
     await openFixture(page, "scene=main&apps=proposed");
     await row(page, "Workouts").click();
     await page.evaluate(() => {
-      const fixture = (window as FixtureWindow).clawtrateFixture;
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
       const invoke = fixture.invoke.bind(fixture);
       fixture.invoke = (command) =>
         command.type === "useAppVersion"
@@ -524,13 +524,20 @@ test.describe("apps, desktop", () => {
     await card.getByRole("button", { name: "Open in Apps" }).click();
     await edit(page).click();
     await expect(card).toBeVisible();
-    await expect(card).toHaveText("Workouts");
+    await expect(card).toHaveText("Workouts", { useInnerText: true });
     await expect(card.locator("iframe")).not.toBeVisible();
     await expect(view(page).locator("iframe")).toBeVisible();
+    await page.setViewportSize({ width: 800, height: 800 });
+    await expect(weight).toHaveValue("87,5");
+    await weight.fill("92,5");
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await expect(card.locator("iframe")).toBeHidden();
+    await page.setViewportSize({ width: 800, height: 800 });
+    await expect(weight).toHaveValue("92,5");
     await page.locator(".icon-button[aria-label='Close chat']").click();
     await view(page).getByRole("button", { name: "Back to apps" }).click();
     await view(page).getByRole("button", { name: "Back to conversation" }).click();
-    await expect(weight).toHaveValue("87,5");
+    await expect(weight).toHaveValue("92,5");
   });
 
   test("#6634: at twice the text size nothing leaves the pane", async ({ page }) => {

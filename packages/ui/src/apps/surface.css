@@ -107,6 +107,8 @@
   flex: none;
 }
 .app-card[data-beside] {
+  --app-tile: 20px;
+  font-size: var(--text-sm);
   width: fit-content;
   max-width: 100%;
   color: var(--text-muted);

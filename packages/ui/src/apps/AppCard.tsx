@@ -77,10 +77,12 @@ function LiveCard({ app }: { app: AppSummary }) {
       <div className="app-card-head">
         <AppTile icon={app.icon} tint={app.tint} />
         <span className="app-card-name">{app.name}</span>
-        <span className="app-card-note" role="status">
-          {note ?? (app.saved && !openApp ? "In Apps" : null)}
-        </span>
-        {!app.saved && mayKeep && (
+        {!beside && (
+          <span className="app-card-note" role="status">
+            {note ?? (app.saved && !openApp ? "In Apps" : null)}
+          </span>
+        )}
+        {!beside && !app.saved && mayKeep && (
           <button
             type="button"
             className="button"
