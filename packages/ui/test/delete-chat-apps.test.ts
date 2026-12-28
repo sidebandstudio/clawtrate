@@ -14,6 +14,7 @@ import {
   taskBlock,
   textOf,
   waitUntil,
+  type Instance,
 } from "./rail-harness.ts";
 
 vi.mock("react-dom", async (original) => ({
@@ -78,7 +79,17 @@ async function chats(theirs = false) {
   await until(me.client, ({ apps, tasksByBot }) => apps && tasksByBot[botId]);
   const listed = me.client.state.tasksByBot[botId]!;
   const marked = listed.map((task) => ({ ...task, cantWrite: true as const }));
-  const tree = await drawRail(me, theirs ? { tasksByBot: { [botId]: marked } } : {});
+  // What a freshly opened question puts the focus on, each time it does.
+  const focused: string[] = [];
+  const createNodeMock = ({ props }: Instance) =>
+    props.role === "dialog"
+      ? {
+          querySelector: (selector: string) =>
+            selector.includes("cancel") ? { focus: () => focused.push("Cancel") } : null,
+        }
+      : null;
+  const props = theirs ? { tasksByBot: { [botId]: marked } } : {};
+  const tree = await drawRail(me, props, { createNodeMock });
   await pressBot(tree, botId);
 
   const rect = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
@@ -95,19 +106,42 @@ async function chats(theirs = false) {
   // Four rows stand under a bot, and its main chat is one of them.
   await press("Show 1 more");
   /** What the question says of the chat, one line each. */
-  const question = async (key: string) => {
+  const ask = async (key: string, item = "Delete…") => {
     const row = () =>
       taskBlock(tree)?.findAllByProps({ "data-testid": "task", "data-key": key })[0];
     await waitUntil(() => row() !== undefined, "the chat's row");
     await act(async () => (row()!.props.onContextMenu as (event: unknown) => void)(at));
-    await press("Delete…");
-    const title = () => tree.root.findAllByProps({ id: "rail-dialog-title" })[0];
+    await press(item);
+  };
+  /** The question that stands, by its title. */
+  const title = () => {
+    const [heading] = tree.root.findAllByProps({ id: "rail-dialog-title" });
+    return heading && textOf(heading);
+  };
+  const question = async (key: string) => {
+    await ask(key);
     await waitUntil(() => title() !== undefined, "the question");
     const dialog = tree.root.findAll(({ props }) => props.role === "dialog")[0]!;
     return dialog.findAll(({ type }) => type === "p").map(textOf);
   };
   const close = () => act(async () => tree.unmount());
-  return { me, one, two, saved, none, lone, kept, question, press, close };
+  const names = { one: "Delete “One”?", two: "Delete “Two”?" };
+  return {
+    me,
+    one,
+    two,
+    saved,
+    none,
+    lone,
+    kept,
+    ask,
+    title,
+    names,
+    focused,
+    question,
+    press,
+    close,
+  };
 }
 
 it("#6634: Delete on a chat names the apps nobody saved, which then go with it, and no saved one", async () => {
@@ -148,5 +182,50 @@ it("#6634: an engine that says nothing of apps leaves the question as it was", a
       ? Promise.reject(new Error("unknown read"))
       : apply(command)) as typeof apply;
   expect(await s.question(s.one)).toHaveLength(1);
+  await s.close();
+});
+
+for (const [order, first, second] of [
+  ["in the order they were asked", "one", "two"],
+  ["the later one first", "two", "one"],
+] as const)
+  it(`#6634: of two Deletes pressed while the engine is slow, only the later chat is asked about, with answers ${order}`, async () => {
+    const s = await chats();
+    const apply = s.me.apply.bind(s.me);
+    const held = new Map<string, () => void>();
+    const deleted: string[] = [];
+    s.me.apply = (async (command: Parameters<typeof apply>[0]) => {
+      if (command.type === "deleteTask") deleted.push(command.key);
+      if (command.type === "waitingToSettle")
+        await new Promise<void>((go) => held.set(command.key, go));
+      return apply(command);
+    }) as typeof apply;
+    await s.ask(s.one);
+    await s.ask(s.two);
+    await waitUntil(() => held.size === 2, "both to be asked");
+    // Each answer, and all the sidebar then does with it.
+    const answer = (key: string) =>
+      act(async () => {
+        held.get(key)!();
+        await new Promise((done) => setTimeout(done, 50));
+      });
+    await answer(s[first]);
+    expect(s.title()).toBe(first === "two" ? s.names.two : undefined);
+    await answer(s[second]);
+    expect(s.title()).toBe(s.names.two);
+    expect(s.focused).toEqual(["Cancel"]);
+    await s.press("Delete");
+    await waitUntil(() => deleted.length > 0, "the delete");
+    expect(deleted).toEqual([s.two]);
+    await s.close();
+  });
+
+it("#6634: a question that takes another's place starts with its own focus, on Cancel", async () => {
+  const s = await chats();
+  await s.question(s.one);
+  expect(s.focused).toEqual(["Cancel"]);
+  await s.ask(s.two);
+  await waitUntil(() => s.title() === s.names.two, "the second question");
+  expect(s.focused).toEqual(["Cancel", "Cancel"]);
   await s.close();
 });

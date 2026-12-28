@@ -1595,7 +1595,19 @@ export const Rail = memo(function Rail({
   const runner = useActionRunner(setAnnouncement);
   // A chat link's own notices, so neither takes the other's place.
   const linkNotices = useActionRunner(setAnnouncement);
-  const [dialog, setDialog] = useState<DialogSpec | null>(null);
+  const [dialog, putDialog] = useState<(DialogSpec & { nth: number }) | null>(null);
+  /**
+   * The question asked last. One that waits for the engine before it opens takes its number as it is
+   * asked, and opens only while no other was asked since: the one a person presses in is the one
+   * they asked for. Each number is a dialog of its own, so a new question starts with its own focus.
+   */
+  const asking = useRef(0);
+  const setDialog = (spec: DialogSpec | null, nth?: number) =>
+    putDialog(spec && { ...spec, nth: nth ?? (asking.current += 1) });
+  // One asked on another engine never opens on this one.
+  useEffect(() => {
+    asking.current += 1;
+  }, [botHomeId]);
   if (dialog?.botId && !bots.some((each) => each.id === dialog.botId)) setDialog(null);
   const menuBotId =
     menu && (menu.kind === "bot" || menu.kind === "move" || menu.kind === "task")
@@ -1812,37 +1824,42 @@ export const Rail = memo(function Rail({
       });
       await afterRemoval(bot, task, remaining, next);
     };
-    const askStop = async () => {
+    // Asked again after a failure, it stays the dialog it was, which then says what failed.
+    const askStop = async (nth = (asking.current += 1)) => {
       const stamp = await screenStamp(bridge, shown);
       const waiting = connection.engine
         ? await bridge.invoke({ type: "waitingToSettle", key: task.key, stamp })
         : { count: 0, last: null };
+      if (asking.current !== nth) return;
       const apart = draftGoesElsewhere(stamp, task.key);
       const question = stopAndSettleQuestion(title, bot.name, waiting.count, apart);
-      setDialog({
-        botId: bot.id,
-        title: question.title,
-        body: question.body.map((line) => <p key={line}>{line}</p>),
-        confirm: { label: question.confirm },
-        onConfirm: async () => {
-          try {
-            await takeBackBeforeSettling(bridge, task.key, stamp, waiting);
-            await act(true);
-          } catch (failure) {
-            // A row started or went elsewhere, or a new one arrived before the archive.
-            // Ask again about what still waits. A retry never takes a draft back twice.
-            await askStop();
-            throw failure;
-          }
+      setDialog(
+        {
+          botId: bot.id,
+          title: question.title,
+          body: question.body.map((line) => <p key={line}>{line}</p>),
+          confirm: { label: question.confirm },
+          onConfirm: async () => {
+            try {
+              await takeBackBeforeSettling(bridge, task.key, stamp, waiting);
+              await act(true);
+            } catch (failure) {
+              // A row started or went elsewhere, or a new one arrived before the archive.
+              // Ask again about what still waits. A retry never takes a draft back twice.
+              await askStop(nth);
+              throw failure;
+            }
+          },
+          returnTo: trigger,
         },
-        returnTo: trigger,
-      });
+        nth,
+      );
     };
     // Nothing failed: the ordinary notice, which is its own status, says why and goes by itself.
     const busy = () => runner.show({ tone: "info", text: SETTLE_BUSY });
     if (isActive(task)) {
       if (fromCircle) busy();
-      else void runner.run(TASK_FAILED.archive(title), askStop);
+      else void runner.run(TASK_FAILED.archive(title), () => askStop());
       return;
     }
     // The task may have started working since its row was drawn: the engine sends nothing then,
@@ -1889,6 +1906,7 @@ export const Rail = memo(function Rail({
     // Where the row was read; a menu that holds its task passes the stamp it opened with.
     shown: ShownStamp = listedOn(),
   ) => {
+    const nth = (asking.current += 1);
     const title = titleIn(bot.id, task);
     const tasks = tasksByBot[bot.id] ?? [];
     const remaining = tasks.filter((other) => other.key !== task.key);
@@ -1903,30 +1921,34 @@ export const Rail = memo(function Rail({
       await unsavedApps(task.key, shown),
       task.cantWrite === true,
     );
-    setDialog({
-      botId: bot.id,
-      title: question.title,
-      body: question.body.map((line) => <p key={line}>{line}</p>),
-      confirm: { label: question.confirm, tone: "danger" },
-      onConfirm: async () => {
-        await bridge.invoke({
-          type: "deleteTask",
-          key: task.key,
-          stamp: await screenStamp(bridge, shown),
-        });
-        // Its passages quoted with "Ask about this" go with it, and what was typed in it.
-        dropQuotes(shown.gatewayId, task.key);
-        forgetWords(shown.gatewayId, task.key);
-        taskDeleted(shown.gatewayId, task.key);
-        setAnnouncement(TASK_SAID.deleted(title));
-        if (listed) await afterRemoval(bot, task as Task, remaining, next);
-        else {
-          goneFromArchive(task);
-          setFocusTask({ key: null, bot: bot.id });
-        }
+    if (asking.current !== nth) return;
+    setDialog(
+      {
+        botId: bot.id,
+        title: question.title,
+        body: question.body.map((line) => <p key={line}>{line}</p>),
+        confirm: { label: question.confirm, tone: "danger" },
+        onConfirm: async () => {
+          await bridge.invoke({
+            type: "deleteTask",
+            key: task.key,
+            stamp: await screenStamp(bridge, shown),
+          });
+          // Its passages quoted with "Ask about this" go with it, and what was typed in it.
+          dropQuotes(shown.gatewayId, task.key);
+          forgetWords(shown.gatewayId, task.key);
+          taskDeleted(shown.gatewayId, task.key);
+          setAnnouncement(TASK_SAID.deleted(title));
+          if (listed) await afterRemoval(bot, task as Task, remaining, next);
+          else {
+            goneFromArchive(task);
+            setFocusTask({ key: null, bot: bot.id });
+          }
+        },
+        returnTo: trigger,
       },
-      returnTo: trigger,
-    });
+      nth,
+    );
   };
 
   /** Reopen a settled task (the engine's restore): `open` opens its conversation too. */
@@ -4035,7 +4057,7 @@ export const Rail = memo(function Rail({
           trigger={menu.trigger}
         />
       )}
-      {dialog && <RailDialog spec={dialog} onClose={() => setDialog(null)} />}
+      {dialog && <RailDialog key={dialog.nth} spec={dialog} onClose={() => setDialog(null)} />}
       {/* A menu covers the row it belongs to, so its title's tooltip would only get in the way. */}
       {tip && !menu && (
         <div
