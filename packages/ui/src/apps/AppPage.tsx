@@ -1,5 +1,5 @@
 import type { AppSummary, GatewayStamp } from "@clawtrate/core";
-import { useEffect, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useBridge } from "../bridge.tsx";
 import { ChatIcon, MoreIcon, PinIcon } from "../icons.tsx";
 import { AppSurface } from "./AppSurface.tsx";
@@ -13,6 +13,9 @@ export function AppPage({
   back,
   heading,
   chat,
+  preview,
+  connected,
+  onEndPreview,
   interactive,
   manages,
   narrow,
@@ -30,6 +33,9 @@ export function AppPage({
   heading: RefObject<HTMLHeadingElement | null>;
   /** Whether its bot's chat is shown with it. */
   chat: boolean;
+  preview: number | null;
+  connected: boolean;
+  onEndPreview: () => void;
   interactive: boolean;
   manages: boolean;
   narrow: boolean;
@@ -56,18 +62,32 @@ export function AppPage({
   const [trying, setTrying] = useState<number | null>(null);
   const [refused, setRefused] = useState<number | null>(null);
   const proposed = app.proposed === refused ? null : app.proposed;
-  const trial = trying !== null && trying === proposed ? trying : undefined;
+  const historical = preview !== null && preview !== app.version;
+  const more = useRef<HTMLButtonElement>(null);
+  const backFromTrial = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (historical) {
+      setTrying(null);
+      backFromTrial.current?.focus();
+    } else if (preview !== null) {
+      onEndPreview();
+      more.current?.focus();
+    }
+  }, [preview, historical]);
+  const trial = preview ?? (trying !== null && trying === proposed ? trying : undefined);
+  const design = historical ? "this design" : "the new design";
   const settle = (use: boolean) =>
-    void run(use ? "use the new design" : "discard the new design", async () => {
+    void run(use ? `use ${design}` : "discard the new design", async () => {
       try {
         await bridge.invoke({
           type: use ? "useAppVersion" : "setAsideAppVersion",
           appId: id,
-          n: proposed!,
+          n: preview ?? proposed!,
           stamp,
         });
       } catch (failure) {
         if (
+          !historical &&
           failure instanceof Error &&
           failure.message.endsWith("That version isn't waiting for an answer.")
         ) {
@@ -76,8 +96,11 @@ export function AppPage({
         }
         throw failure;
       }
-      heading.current?.focus();
-      announce(use ? "Using the new design" : "Discarded the new design");
+      if (historical) {
+        onEndPreview();
+        more.current?.focus();
+      } else heading.current?.focus();
+      announce(use ? `Using ${design}` : "Discarded the new design");
     });
 
   return (
@@ -115,30 +138,43 @@ export function AppPage({
             <PinIcon />
           </button>
         )}
-        {(manages || (interactive && narrow)) && (
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`More for ${app.name}`}
-            title="More"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={(event) => onMenu(event.currentTarget)}
-          >
-            <MoreIcon />
-          </button>
-        )}
+
+        <button
+          type="button"
+          className="icon-button"
+          ref={more}
+          aria-label={`More for ${app.name}`}
+          title="More"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={(event) => onMenu(event.currentTarget)}
+        >
+          <MoreIcon />
+        </button>
       </header>
       {notice}
-      {proposed !== null && (
+      {(historical || proposed !== null) && (
         <div className="a-offer" data-trial={trial !== undefined || undefined}>
-          <p role="status">{trial === undefined ? APP_WORDS.proposed : APP_WORDS.previewing}</p>
+          <p role="status">
+            {historical
+              ? "Previewing a copy. Using this design keeps all your entries."
+              : trial === undefined
+                ? APP_WORDS.proposed
+                : APP_WORDS.previewing}
+          </p>
           <div>
             <button
               type="button"
               className="button"
               data-size="sm"
-              onClick={() => setTrying(trial === undefined ? proposed : null)}
+              ref={backFromTrial}
+              onClick={() => {
+                if (historical) {
+                  onEndPreview();
+                  more.current?.focus();
+                }
+                setTrying(trial === undefined ? proposed : null);
+              }}
             >
               {trial === undefined ? APP_WORDS.preview : APP_WORDS.stopPreview}
             </button>
@@ -149,19 +185,23 @@ export function AppPage({
                   className="button"
                   data-size="sm"
                   data-variant="primary"
+                  disabled={!connected}
                   onClick={() => settle(true)}
                 >
-                  {APP_WORDS.use}
+                  {historical ? "Use this design" : APP_WORDS.use}
                 </button>
-                <button
-                  type="button"
-                  className="button"
-                  data-size="sm"
-                  data-variant="quiet"
-                  onClick={() => settle(false)}
-                >
-                  {APP_WORDS.discard}
-                </button>
+                {!historical && (
+                  <button
+                    type="button"
+                    className="button"
+                    data-size="sm"
+                    data-variant="quiet"
+                    disabled={!connected}
+                    onClick={() => settle(false)}
+                  >
+                    {APP_WORDS.discard}
+                  </button>
+                )}
               </>
             )}
           </div>

@@ -17,6 +17,9 @@ import {
   BackIcon,
   ChatIcon,
   EditIcon,
+  DownloadIcon,
+  HistoryIcon,
+  PaletteIcon,
   MoreIcon,
   PeopleIcon,
   PinIcon,
@@ -27,6 +30,7 @@ import { Menu, type MenuEntry } from "../Menu.tsx";
 import { RailDialog, RailNoticeLine, useActionRunner, type DialogSpec } from "../RailActions.tsx";
 import { startsChats } from "../whose.ts";
 import { AppAccessSheet } from "./AppAccessSheet.tsx";
+import { AppHistory, type HistoryPage } from "./AppHistory.tsx";
 import { AppLookSheet } from "./AppLookSheet.tsx";
 import { AppPage } from "./AppPage.tsx";
 import { AppTile } from "./AppTile.tsx";
@@ -82,6 +86,8 @@ export function AppsView({
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   const [access, setAccess] = useState<string | null>(null);
   const [look, setLook] = useState<string | null>(null);
+  const [history, setHistory] = useState<HistoryPage | null>(null);
+  const [preview, setPreview] = useState<number | null>(null);
   const [making, setMaking] = useState(false);
   // What was typed for a new app stays when its sheet is closed.
   const [asked, setAsked] = useState("");
@@ -106,6 +112,12 @@ export function AppsView({
     was.current = nav.app;
     ((nav.app === null && (row as HTMLElement | null)) || heading.current)?.focus();
   }, [nav.app]);
+
+  useEffect(() => {
+    setHistory(null);
+    setPreview(null);
+    if (nav.app && !app) heading.current?.focus();
+  }, [nav.app, app?.id]);
 
   const pin = (each: AppSummary) =>
     void runner.run(`${each.pinnedAt === null ? "pin" : "unpin"} ${each.name}`, async () => {
@@ -164,6 +176,13 @@ export function AppsView({
     return [
       ...(interactive && (!open || narrow)
         ? [item(each.pinnedAt === null ? "Pin" : "Unpin", <PinIcon />, () => pin(each))]
+        : []),
+      ...(open
+        ? [
+            item("Designs…", <PaletteIcon />, () => setHistory("Designs")),
+            item("What changed…", <HistoryIcon />, () => setHistory("What changed")),
+            item("Export…", <DownloadIcon />, () => setHistory("Export")),
+          ]
         : []),
       ...(manages ? [item(`${APP_WORDS.rename}…`, <EditIcon />, () => setLook(each.id))] : []),
       ...(open ? [] : [item(APP_WORDS.openChat, <ChatIcon />, () => onChat(each, false))]),
@@ -233,6 +252,9 @@ export function AppsView({
         back={backButton}
         heading={heading}
         chat={nav.chat}
+        preview={preview}
+        connected={state.connection.status === "connected"}
+        onEndPreview={() => setPreview(null)}
         interactive={interactive}
         manages={manages}
         narrow={narrow}
@@ -270,6 +292,18 @@ export function AppsView({
             Apps
           </h1>
           <span className="spacer" />
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Recently deleted"
+            title="Recently deleted"
+            onClick={() => {
+              runner.dismiss();
+              setHistory("Recently deleted");
+            }}
+          >
+            <TrashIcon />
+          </button>
           {makers.length > 0 && kept.length > 0 && newApp}
         </header>
         {strip}
@@ -347,6 +381,22 @@ export function AppsView({
             if (refocus) menu.trigger.focus();
             setMenu(null);
           }}
+        />
+      )}
+      {history && (history === "Recently deleted" ? nav.app === null : app) && (
+        <AppHistory
+          page={history}
+          appId={nav.app}
+          version={app?.version}
+          stamp={stamp}
+          interactive={interactive}
+          manages={manages}
+          phone={phone}
+          onPreview={(n) => {
+            setHistory(null);
+            setPreview(n);
+          }}
+          onClose={() => setHistory(null)}
         />
       )}
       {dialog && <RailDialog spec={dialog} onClose={() => setDialog(null)} />}

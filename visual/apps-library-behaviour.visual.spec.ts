@@ -369,7 +369,9 @@ test.describe("apps, desktop", () => {
     await expect(sheet.getByRole("button", { name: /^Bot/ })).toHaveCount(0);
   });
 
-  test("#6634: a member gets More only when Pin needs the menu", async ({ page }) => {
+  test("#6634: a member can see history and export, and Pin joins them on a phone", async ({
+    page,
+  }) => {
     await openFixture(page, "scene=main&apps=some");
     await setState(page, (state) => ({
       ...state,
@@ -378,16 +380,19 @@ test.describe("apps, desktop", () => {
     await row(page, "Workouts").click();
     const button = view(page).getByRole("button", { name: "More for Workouts" });
     await expect(view(page).getByRole("button", { name: "Pin", exact: true })).toBeVisible();
-    await expect(button).toHaveCount(0);
+    const reads = ["Designs…", "What changed…", "Export…"];
+    await button.click();
+    await expect(page.getByRole("menuitem")).toHaveText(reads);
+    await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 390, height: 844 });
     await button.click();
-    await expect(page.getByRole("menuitem")).toHaveText(["Unpin"]);
+    await expect(page.getByRole("menuitem")).toHaveText(["Unpin", ...reads]);
   });
 
   test("#6634: a device that only reads opens an app and changes nothing", async ({ page }) => {
     await openFixture(page, "scene=main&apps=proposed&access=read");
     await row(page, "Workouts").click();
-    await expect(view(page).getByRole("button")).toHaveText(["", "Preview"]);
+    await expect(view(page).getByRole("button")).toHaveText(["", "", "Preview"]);
     await expect(edit(page)).toHaveCount(0);
     await row(page, "Apps").click();
     await expect(page.getByTestId("new-app")).toHaveCount(0);
