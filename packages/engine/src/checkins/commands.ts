@@ -284,6 +284,8 @@ function run(
   let turnId: string | null = null;
   const last = state.lastSentRun(checkIn.id);
   const lastTurn = last?.turnId == null ? undefined : state.turn(last.turnId);
+  // A run by hand holds up no planned one: in one chat that waits behind it, else both work.
+  const holdsUp = next === undefined || state.lastPlannedRun(checkIn.id)?.id === last?.id;
   // In one chat it can be queued behind the run that gave way to it, which may ask for an approval.
   const ahead = lastTurn?.status === "queued" ? state.runningTurn(lastTurn.taskId) : lastTurn;
   const open =
@@ -317,7 +319,11 @@ function run(
     // Nothing is made for it: it would only wait for the machine, and never runs elsewhere.
     status = "skipped-away";
     reason = away;
-  } else if (!givesWay && (lastTurn?.status === "queued" || lastTurn?.status === "running")) {
+  } else if (
+    holdsUp &&
+    !givesWay &&
+    (lastTurn?.status === "queued" || lastTurn?.status === "running")
+  ) {
     status = "skipped-busy";
     reason =
       open.length > 0 ? "the last run is waiting for you." : "Its last run has not finished.";
@@ -1004,8 +1010,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
       return { events: [...events, { kind: "checkin.ran", payload }], effects };
     }
     // One a bot made fires no sooner than the bot's minimum after its last fire, whatever its
-    // schedule or a change of the clock says.
-    const last = checkIn.madeBy === "bot" ? state.lastSentRun(checkIn.id) : undefined;
+    // schedule or a change of the clock says. A person's Run now is none of the bot's.
+    const last = checkIn.madeBy === "bot" ? state.lastPlannedRun(checkIn.id) : undefined;
     const tooSoon = last !== undefined && isTooSoonAfter(command.at, last.firedAt);
     const next = afterFiring(checkIn, command.at);
     const machine = text(command.payload, "away");

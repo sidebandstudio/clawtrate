@@ -10,6 +10,7 @@ import type { Payload, Projector, StoredEvent } from "../types.ts";
 import type { BotCheckIns, PersonShown } from "../wire/frames.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
 import { countFrom, forgetCount } from "./unread.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 import { chainFrom, chainText } from "../tasks/chain.ts";
 import {
   allowedNow,
@@ -262,6 +263,8 @@ export interface CheckInView {
   checkInOfSource(sourceId: string): CheckIn | undefined;
   /** The check-in's latest run that sent its text. */
   lastSentRun(checkInId: string): CheckInRun | undefined;
+  /** The latest of those that its schedule started, never a person's Run now. */
+  lastPlannedRun(checkInId: string): CheckInRun | undefined;
   /** The check-in's latest run with a task. */
   lastRunWithTask(checkInId: string): CheckInRun | undefined;
   /** Whether the check-in has a run for that slot. */
@@ -368,6 +371,13 @@ function replacedTeamChat(db: DatabaseSync, id: string, taskId: string): boolean
   );
 }
 
+/**
+ * Whether a person's Run now started the run: it was due as it was sent, and the scheduler decided
+ * no such slot, by the id it commits one under (`fireCommandId`). Receipts are never pruned.
+ */
+const BY_HAND = `(slot = fired_at AND NOT EXISTS (SELECT 1 FROM receipts WHERE command_id =
+  '${REPORT_ID_PREFIX}checkin:' || check_in_runs.check_in_id || ':' || check_in_runs.slot))`;
+
 export function checkInView(db: DatabaseSync): CheckInView {
   const one = <T>(as: (row: Row) => T, sql: string, value: string): T | undefined => {
     const row = db.prepare(sql).get(value);
@@ -469,6 +479,7 @@ export function checkInView(db: DatabaseSync): CheckInView {
         sourceId,
       ),
     lastSentRun: latest("status = 'sent'"),
+    lastPlannedRun: latest(`status = 'sent' AND NOT ${BY_HAND}`),
     lastRunWithTask: latest("task_id IS NOT NULL"),
     ranAt: (checkInId, slot) =>
       db

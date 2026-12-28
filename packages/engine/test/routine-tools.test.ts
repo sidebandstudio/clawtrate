@@ -910,8 +910,11 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
 
   it("#4168: a person's routine its own run reschedules keeps the ten-minute minimum, and the person still sets it to run every minute", async () => {
     const e = await engine();
-    const id = e.routine();
-    const run = await runNow(e, id);
+    const daily = { ...DAILY_8, expression: "1 13 * * *" };
+    const id = e.routine({ schedule: daily });
+    const slot = NOON + 60_000;
+    e.clock.jump(61_000);
+    const run = await nextTask(e, () => e.commit("checkin.fire", { checkInId: id, slot }));
     const fromRun = await e.callIn(run);
     const at = (time: string) => ({
       routine_id: id,
@@ -922,23 +925,24 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
     expect(await fromRun("change_routine_schedule", at("13:05"))).toEqual({
       text:
         'That would run "Morning tide" at 2026-12-21 13:05 (Europe/Berlin), less than 10 minutes ' +
-        `after its last run at ${BERLIN_1300}. A routine you change runs no sooner than 10 minutes ` +
-        "after its last run. The person can set a sooner time on the Routines page.",
+        "after its last planned run at 2026-12-21 13:01 (Europe/Berlin). A routine you change " +
+        "runs no sooner than 10 minutes after its last planned run. The person can set a sooner " +
+        "time on the Routines page.",
       error: true,
     });
-    expect(e.checkIn(id)?.schedule).toEqual(DAILY_8);
+    expect(e.checkIn(id)?.schedule).toEqual(daily);
     expect(e.lines()).toEqual([]);
     // From any task of the bot's, the same.
-    expect((await e.call("change_routine_schedule", at("13:09"))).error).toBe(true);
-    expect((await fromRun("change_routine_schedule", at("13:10"))).error).toBe(false);
-    expect(e.checkIn(id)?.nextRunAt).toBe(NOON + 10 * 60_000);
+    expect((await e.call("change_routine_schedule", at("13:10"))).error).toBe(true);
+    expect((await fromRun("change_routine_schedule", at("13:11"))).error).toBe(false);
+    expect(e.checkIn(id)?.nextRunAt).toBe(slot + 10 * 60_000);
 
     // The person's own setting is not held to it: every minute, from now.
     const every = { kind: "every", ms: 60_000, anchor: NOON };
     expect(e.commit("checkin.update", { checkInId: id, schedule: every }).receipt.status).toBe(
       "accepted",
     );
-    expect(e.checkIn(id)).toMatchObject({ schedule: every, nextRunAt: NOON + 60_000 });
+    expect(e.checkIn(id)).toMatchObject({ schedule: every, nextRunAt: slot + 60_000 });
   });
 
   it("#4168: a check-in the bot schedules in a routine's run first runs no sooner than ten minutes after that run", async () => {
@@ -1143,7 +1147,7 @@ describe("a bot's changes to its routines, with nothing missed (#4242)", () => {
     expect(e.checkIn(id)).toMatchObject({ enabled: true, schedule: every, nextRunAt: next });
   });
 
-  it("#4242: a routine the bot scheduled, paused and resumed, still never runs within ten minutes of its last run", async () => {
+  it("#4242: a routine the bot scheduled, paused and resumed, still never runs within ten minutes of its last planned run", async () => {
     const e = await engine();
     await e.call("schedule_check_in", {
       text: "Look.",
@@ -1160,11 +1164,18 @@ describe("a bot's changes to its routines, with nothing missed (#4242)", () => {
     expect((await e.call("resume_routine", { routine_id: id })).error).toBe(false);
     const slot = NOON + 10 * 60_000;
     expect(e.checkIn(id)?.nextRunAt).toBe(slot);
-    e.clock.jump(5 * 60_000);
+    // The person's own run a few minutes before doesn't hold up the planned one, which is late.
+    e.clock.jump(9 * 60_000);
     e.commit("checkin.fire", { checkInId: id, slot });
+    expect(e.checkIn(id)?.lastStatus).toBe("sent");
+    // That one does count: the next comes six minutes after it.
+    const next = slot + 10 * 60_000;
+    expect(e.checkIn(id)?.nextRunAt).toBe(next);
+    e.clock.jump(6 * 60_000);
+    e.commit("checkin.fire", { checkInId: id, slot: next });
     expect(e.checkIn(id)).toMatchObject({
       lastStatus: "skipped-too-soon",
-      nextRunAt: slot + 10 * 60_000,
+      nextRunAt: next + 10 * 60_000,
     });
   });
 

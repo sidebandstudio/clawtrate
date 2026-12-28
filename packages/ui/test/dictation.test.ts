@@ -663,6 +663,200 @@ describe("where the words go", () => {
     });
   });
 
+  // `[` and `]` stand around what is selected, `|` where the caret is.
+  it.each([
+    ["the cents", "It costs 12.[75] each", "95", "It costs 12.95 each"],
+    ["the minutes", "Meet at 5:[30]", "45", "Meet at 5:45"],
+    ["the hour", "Meet at [5]:30", "6", "Meet at 6:30"],
+    ["the end of a code", "Order A-[12].", "38", "Order A-38."],
+    ["the start of a code", "Order [A]-12.", "B", "Order B-12."],
+    ["digits inside a number", "Room 1[2]3", "4", "Room 143"],
+    ["the cents with their dot", "Pay 12[.75] now", ".95", "Pay 12.95 now"],
+    ["thousands", "Pay 1,[250] now", "400", "Pay 1,400 now"],
+    [
+      "a word in parentheses",
+      "Pots (blue) and ([grey]) lids",
+      "green",
+      "Pots (blue) and (green) lids",
+    ],
+    ["a quoted word", "Say “[grey]” here", "blue", "Say “blue” here"],
+    ["a word between two others", "Keep the [old] copy", "previous", "Keep the previous copy"],
+    ["a word with the space after it", "Keep the [old ]copy", "previous", "Keep the previous copy"],
+    [
+      "a word with the space before it",
+      "Keep the[ old] copy",
+      "previous",
+      "Keep the previous copy",
+    ],
+    ["a number with the space before it", "Room[ 12] now", "38", "Room 38 now"],
+    ["punctuation between two words", "Wait[,] please", "and", "Wait and please"],
+    // A separator that was selected too still stands between the two parts, whether it was said or not.
+    ["the cents with their dot, said without it", "Pay 12[.75] now", "50", "Pay 12.50 now"],
+    ["the minutes with their colon", "Meet at 5[:30]", "45", "Meet at 5:45"],
+    ["the minutes with their colon, said too", "Meet at 5[:30]", ":45", "Meet at 5:45"],
+    ["the end of a range with its dash", "Rows 12[-14] now", "15", "Rows 12-15 now"],
+    ["the end of a range with its dash, said too", "Rows 12[-14] now", "-15", "Rows 12-15 now"],
+    ["the end of a range with a long dash", "Rows 12[–14] now", "15", "Rows 12–15 now"],
+    ["the amount with its dot", "Pay [12.]75 now", "50", "Pay 50.75 now"],
+    ["the amount with its dot, said too", "Pay [12.]75 now", "50.", "Pay 50.75 now"],
+    ["the hour with its colon", "Meet at [5:]30", "6", "Meet at 6:30"],
+    ["the start of a range with its dash", "Rows [12-]14", "11", "Rows 11-14"],
+    ["the start of a code with its dash", "Order [A-]12", "B", "Order B-12"],
+    ["thousands with both commas", "Pay 1[,250,]000 now", "400", "Pay 1,400,000 now"],
+    ["the next number of a list", "Rows 12[, 14] now", "15", "Rows 12, 15 now"],
+    ["the first number of a list", "Rows [12, ]14 now", "11", "Rows 11, 14 now"],
+    ["the end of a price range", "Pay 12€[-14€] now", "15", "Pay 12€-15 now"],
+    ["only the dot, with another separator", "Pay 12[.]75 now", ",", "Pay 12,75 now"],
+    ["only the dot, with a number", "Pay 12[.]75 now", "50", "Pay 12.50.75 now"],
+    ["the start of a range, said with a period", "Rows [12-]14 now", "11.", "Rows 11.-14 now"],
+    ["only a minus sign", "Set it to [-]5 now", "7", "Set it to 7 5 now"],
+    ["a sign that isn't a separator", "Take 12[%] now", "50", "Take 12 50 now"],
+    ["the cents with a word", "Pay 12[.75] now", "euros", "Pay 12 euros now"],
+    ["a whole number with its sign", "Set it to [-5] now", "7", "Set it to 7 now"],
+    ["the cents of a price with no whole part", "Pay $[.75] now", "50", "Pay $.50 now"],
+    ["a whole price after its sign", "Pay $[12.75] now", "50", "Pay $50 now"],
+    ["punctuation after a price", "It costs 40€[,] month", "per", "It costs 40€ per month"],
+    ["punctuation after C#", "Use C#[,] Java", "not", "Use C# not Java"],
+    // A minus selected with its number goes with it. Only a dash between two parts stays.
+    ["a negative number after an equals sign", "Set x=[-5] now", "7", "Set x=7 now"],
+    ["a negative number in straight quotes", 'Set "[-5]" now', "7", 'Set "7" now'],
+    ["a negative number in backticks", "Set `[-5]` now", "7", "Set `7` now"],
+    ["a negative number after a comma", "Go to (3,[-5]) now", "7", "Go to (3,7) now"],
+    ["a negative number with the comma before it", "Go to (3[,-5]) now", "7", "Go to (3,7) now"],
+    ["a negative number with its comma and space", "Go to (3[, -5]) now", "7", "Go to (3, 7) now"],
+    ["negative cents with the comma before them", "Go to (3[,-.5]) now", "7", "Go to (3,7) now"],
+    ["a negative number with a real minus sign", "Set x=[−5] now", "7", "Set x=7 now"],
+    ["a negative number, said with its sign", "Set x=[-5] now", "-7", "Set x=-7 now"],
+    ["a negative number, said in words", "Set x=[-5] now", "minus seven", "Set x=minus seven now"],
+    [
+      "a negative number after another quoted one",
+      'Use {"a":"[-5]"} now',
+      "7",
+      'Use {"a":"7"} now',
+    ],
+    ["a negative number in »these«", "Set »[-5]« now", "7", "Set »7« now"],
+    ["a negative number in ”these”", "Set ”[-5]” now", "7", "Set ”7” now"],
+    ["a negative number in ’these’", "Set x=’[-5]’ now", "7", "Set x=’7’ now"],
+    ["a negative number in «these»", "Set «[-5]» now", "7", "Set «7» now"],
+    ["a negative number in „these“", "Set „[-5]“ now", "7", "Set „7“ now"],
+    ["a negative number in quotes right after text", "把温度设为“[-5]”", "7", "把温度设为“7”"],
+    ["a negative number in ”these” right after text", "把温度设为”[-5]”", "7", "把温度设为”7”"],
+    ["a negative number in »these« right after text", "把温度设为»[-5]«", "7", "把温度设为»7«"],
+    ["a negative number after other quotes", "说“12”，设为“[-5]”", "7", "说“12”，设为“7”"],
+    ["a negative number after an apostrophe", "Don’t set x=’[-5]’ now", "7", "Don’t set x=’7’ now"],
+    ["a negative number in quotes after a letter", 'Set f"[-5]" now', "7", 'Set f"7" now'],
+    ["a negative price after its sign", "Pay $[-5] now", "7", "Pay $7 now"],
+    ["a negative name after an equals sign", "Set x2=[-y] now", "7", "Set x2=7 now"],
+    ["only the minus after an equals sign", "Set x=[-]5 now", "7", "Set x=7 5 now"],
+    ["cents after an equals sign", "Set x=[.75] now", "50", "Set x=.50 now"],
+    ["the end of a range in percent", "Take 5%[-10%] now", "15", "Take 5%-15 now"],
+    ["the end of a price range with spaces", "Pay 12 €[-14 €] now", "15", "Pay 12 €-15 now"],
+    ["the end of a range in inches", 'Cut 12"[-14"] now', "15", 'Cut 12"-15 now'],
+    ["the end of a range of days", "Book 11.[-14] now", "15", "Book 11.-15 now"],
+    ["the end of a range of days with its period", "Book 11[.-14] now", "15", "Book 11.-15 now"],
+    ["what follows a parenthesis", "Use (a)[-5] now", "7", "Use (a)-7 now"],
+    ["what follows a quoted word", 'Use "yes"[-5] now', "7", 'Use "yes"-7 now'],
+    ["the end of a range after “these”", "Rows “12”[-14] now", "15", "Rows “12”-15 now"],
+    ["the end of a range after ”these”", "Rows ”12”[-14] now", "15", "Rows ”12”-15 now"],
+    ["the end of a range after «these»", "Rows «12»[-14] now", "15", "Rows «12»-15 now"],
+    ["the end of a range after »these«", "Rows »12«[-14] now", "15", "Rows »12«-15 now"],
+    ["the end of a range after „these“", "Rows „12“[-14] now", "15", "Rows „12“-15 now"],
+    ["the end of a range after « these »", "Rows « 12 »[-14] now", "15", "Rows « 12 »-15 now"],
+    ["the end of a range after quotes in text", "第“12”[-14]行", "15", "第“12”-15行"],
+    ["the end of a range in inches with ”", "Cut 12”[-14”] now", "15", "Cut 12”-15 now"],
+    [
+      "the end of a range after quotes with an apostrophe",
+      "It’s ’12’[-14] now",
+      "15",
+      "It’s ’12’-15 now",
+    ],
+    ["the end of a code after C#", "Use C#[-5] now", "7", "Use C#-7 now"],
+  ])("#6739: over %s, with the spaces there were", (_, marked, words, expected) => {
+    const [start, end] = [marked.indexOf("["), marked.indexOf("]") - 1];
+    const placed = placeWords(marked.replace(/[[\]]/g, ""), start, end, words);
+    expect(placed.text).toBe(expected);
+    expect(placed.text.slice(0, placed.caret)).toMatch(new RegExp(`${words}$`));
+  });
+
+  it.each([
+    ["cents after the dot", "It costs 12.|", "95", "It costs 12.95"],
+    ["minutes after the colon", "Meet at 5:|", "45", "Meet at 5:45"],
+    ["the rest of a code", "Order A-|", "38", "Order A-38"],
+    ["a digit inside a number", "Room 1|3", "2", "Room 123"],
+    ["an hour before the colon", "Meet at |:30", "5", "Meet at 5:30"],
+    ["the middle of a code", "Order A-|-7", "38", "Order A-38-7"],
+    ["a price after its sign", "Pay $|", "40", "Pay $40"],
+    ["a word in empty parentheses", "Pots (|)", "blue", "Pots (blue)"],
+    // Not inside one: the words are their own.
+    ["a number after a number", "Rows 12|", "95", "Rows 12 95"],
+    ["what a number counts", "Put 7|", "jars", "Put 7 jars"],
+    ["a number after a label", "Total:|", "95", "Total: 95"],
+    ["a sentence after one that ends in a number", "Put 12.|", "Then wait", "Put 12. Then wait"],
+    ["a word before a number", "Put |12", "about", "Put about 12"],
+    ["a word after a price", "It costs 40€|", "per month", "It costs 40€ per month"],
+    ["a word after C#", "Use C#|", "not Java", "Use C# not Java"],
+    ["a number after a price", "It costs 40€|", "50", "It costs 40€ 50"],
+    ["a price after a sign with letters", "Pay US$|", "40", "Pay US$40"],
+    ["a word in empty quotes right after text", "他说“|”", "你好", "他说“你好”"],
+    ["a word after „these“", "Say „blau“|", "now", "Say „blau“ now"],
+    ["a word after a trailing apostrophe", "The boys’|", "room", "The boys’ room"],
+    ["a number after its hash", "Order #|", "38", "Order #38"],
+  ])("#6739: at the caret, %s", (_, marked, words, expected) => {
+    const at = marked.indexOf("|");
+    expect(placeWords(marked.replace("|", ""), at, at, words)).toEqual({
+      text: expected,
+      caret: expected.indexOf(words) + words.length,
+    });
+  });
+
+  // A quote that opens, one that closes, an inch and an apostrophe can be the same sign. `[` and `]`
+  // stand around what is selected, `|` where the caret is.
+  it.each([
+    // An inch: what follows goes on from it.
+    ["an inch “, a range", "Ein 27“[-32“] Monitor", "34", "Ein 27“-34 Monitor"],
+    ["an inch “, a word", "Ein 27“|", "Monitor", "Ein 27“ Monitor"],
+    ["an inch “ in „these“", "„Ein 27“[-32“] Monitor“", "34", "„Ein 27“-34 Monitor“"],
+    ["an inch ”, a range", "A 27”[-32”] screen", "34", "A 27”-34 screen"],
+    ['an inch ", a range', 'A 27"[-32"] screen', "34", 'A 27"-34 screen'],
+    ["a foot ', a range", "A 5'[-6'] wall", "7", "A 5'-7 wall"],
+    // One that closes, with the one that opened it out of sight.
+    ["a closing “ alone, a word", "blau“|", "Monitor", "blau“ Monitor"],
+    ["a closing “ alone, a range", "Zeile 12b“[-14] jetzt", "15", "Zeile 12b“-15 jetzt"],
+    ["a closing “ before other quotes", "blau“| und „rot“", "Monitor", "blau“ Monitor und „rot“"],
+    ['a closing " before other quotes', 'yes"[-5] and "no"', "7", 'yes"-7 and "no"'],
+    // One that opens, right after a letter or a digit.
+    ["an opening “ after a digit", "第3“[-5]”", "7", "第3“7”"],
+    ["an opening “ after a digit, empty", "第3“|”", "你好", "第3“你好”"],
+    ["an opening “ after a letter", "Set x“[-5]” now", "7", "Set x“7” now"],
+    ["an opening ‘ after a digit", "第3‘[-5]’", "7", "第3‘7’"],
+    ["an opening « after a letter", "Set x«[-5]» now", "7", "Set x«7» now"],
+    ["an opening “ after text, not closed", "他说“|", "你好", "他说“你好"],
+    ["an opening ' after a letter", "Set f'[-5]' now", "7", "Set f'7' now"],
+    // An apostrophe opens nothing.
+    ["a possessive and a comma", "For the users', set x='[-5]'", "7", "For the users', set x='7'"],
+    [
+      "a possessive ’ and a comma",
+      "For the users’, set x=’[-5]’",
+      "7",
+      "For the users’, set x=’7’",
+    ],
+    ["a possessive and a semicolon", "The users'; x='[-5]'", "7", "The users'; x='7'"],
+    ["a possessive in parentheses", "(the users') x='[-5]'", "7", "(the users') x='7'"],
+    [
+      "a possessive and a full stop",
+      "It is the users'. Set '[-5]'",
+      "7",
+      "It is the users'. Set '7'",
+    ],
+    ["a possessive before a range", "The users' '12'[-14] now", "15", "The users' '12'-15 now"],
+    ["a year without its century", "In the '90s, x='[-5]'", "7", "In the '90s, x='7'"],
+    ["an apostrophe the caret is after", "Don’|t", "7", "Don’ 7 t"],
+  ])("#6739: %s", (_, marked, words, expected) => {
+    const start = marked.search(/[[|]/);
+    const end = marked.includes("[") ? marked.indexOf("]") - 1 : start;
+    expect(placeWords(marked.replace(/[[\]|]/g, ""), start, end, words).text).toBe(expected);
+  });
+
   it("#3471: nowhere when there are none", () => {
     expect(placeWords("Draft", 2, 2, "")).toEqual({ text: "Draft", caret: 2 });
   });

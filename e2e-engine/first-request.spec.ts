@@ -997,6 +997,9 @@ test("#3931: a Create accepted before sign-out holds its subscription and its la
     await expect(page.getByTestId("transcript").locator('.msg[data-role="user"]')).toHaveText([
       ASKED,
     ]);
+    // The chat shows the request before it leaves this window. Wait for the engine's
+    // answer before closing it to count the stored messages and turns.
+    await expect.poll(() => answers.accepted).toEqual([ASKED]);
     expect(answers.asks).toEqual([ASKED]);
     expect(answers.ids).toHaveLength(1);
     expect(await madeOnClaude(engine, "Tamsin")).toBe(botId);
@@ -1699,11 +1702,13 @@ test("#4436: a first request kept after its bot is asked to set up goes for good
 async function holdFirstAnswer(page: Page, { refuseAsk = false } = {}) {
   const ids: { name: string; id: string | undefined }[] = [];
   const asks: string[] = [];
+  const accepted: string[] = [];
   let release: (() => void) | undefined;
   let changes: (() => void)[] | null = null;
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws: WebSocketRoute) => {
     const server = ws.connectToServer();
     const creates = new Set<string>();
+    const sending = new Map<string, string>();
     ws.onMessage((message) => {
       const sent = JSON.parse(String(message)) as BridgeClientMessage;
       if (sent.command.type === "createBot") {
@@ -1712,6 +1717,7 @@ async function holdFirstAnswer(page: Page, { refuseAsk = false } = {}) {
       }
       if (sent.command.type === "sendSetupMessage") {
         asks.push(sent.command.text);
+        sending.set(sent.id, sent.command.text);
         if (refuseAsk && asks.length === 1) {
           const refused: BridgeServerMessage = {
             type: "result",
@@ -1726,6 +1732,10 @@ async function holdFirstAnswer(page: Page, { refuseAsk = false } = {}) {
     });
     server.onMessage((message) => {
       const answered = JSON.parse(String(message)) as BridgeServerMessage;
+      if (answered.type === "result" && answered.ok) {
+        const text = sending.get(answered.id);
+        if (text !== undefined) accepted.push(text);
+      }
       if (answered.type === "result" && creates.has(answered.id) && release === undefined) {
         release = () => ws.send(message);
         return;
@@ -1737,6 +1747,7 @@ async function holdFirstAnswer(page: Page, { refuseAsk = false } = {}) {
   return {
     ids,
     asks,
+    accepted,
     held: () => release !== undefined,
     release: () => release!(),
     holdList: () => void (changes = []),

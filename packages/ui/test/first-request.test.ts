@@ -19,8 +19,22 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
-  askBecame,
   askLabel,
+  choiceGoneWords,
+  CREATE,
+  CREATE_AND_ASK,
+  createCommand,
+  createOutcome,
+  createRefusedWords,
+  FILL_EXAMPLE,
+  FIRST_REQUEST_EXAMPLE,
+  firstDraft,
+  requestLine,
+  unconfirmedWords,
+  type CreateChoices,
+} from "../src/bots/first-request.ts";
+import {
+  askBecame,
   askTaken,
   attemptAfter,
   attemptDone,
@@ -37,18 +51,9 @@ import {
   holdCreate,
   openedDraft,
   choiceGoneAway,
-  choiceGoneWords,
   choicesUsable,
-  CREATE,
-  CREATE_AND_ASK,
-  createCommand,
-  createOutcome,
-  createRefusedWords,
   draftHere,
   draftTaken,
-  FILL_EXAMPLE,
-  FIRST_REQUEST_EXAMPLE,
-  firstDraft,
   firstRequestAsk,
   heldAskFor,
   isSuggested,
@@ -66,12 +71,11 @@ import {
   type NotMade,
   listedSince,
   placeOnce,
-  requestLine,
-  unconfirmedWords,
   unsentDraft,
-  type CreateChoices,
-} from "../src/bots/first-request.ts";
-import { sendSetup, type SetupAsk } from "../src/bots/setup-ask.ts";
+} from "../src/bots/first-request-window.ts";
+import { requestIdOf } from "../src/bots/request-kept.ts";
+import type { SetupAsk } from "../src/bots/setup-ask.ts";
+import { sendSetup } from "../src/bots/send-setup.ts";
 import { recall, remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
 
@@ -355,10 +359,12 @@ describe("New bot's first request", () => {
       text: "Plan my week.",
       stamp: STAMP,
       state: "send",
-      id: `${pressed.id}:ask`,
+      id: requestIdOf(pressed.id),
       request: true,
     });
-    expect(unsentDraft("ada", lost.request, ` ${edit}\n`)).toEqual({ botId: "ada", text: edit });
+    expect(unsentDraft("ada", lost.request, ` ${edit}\n`)).toEqual({
+      ...{ botId: "ada", text: edit, id: expect.any(String) },
+    });
     // No edit, or none that changes what goes: nothing waits.
     expect(unsentDraft("ada", "Plan my week.", "Plan my week.")).toBeUndefined();
     expect(unsentDraft("ada", "Plan my week.", "\n Plan my week.  ")).toBeUndefined();
@@ -372,7 +378,7 @@ describe("New bot's first request", () => {
       text: edit,
       stamp: STAMP,
       state: "send",
-      id: `${pressed.id}:ask`,
+      id: requestIdOf(pressed.id),
       request: true,
     });
     expect(unsentDraft("ada", again.request, edit)).toBeUndefined();
@@ -383,8 +389,7 @@ describe("New bot's first request", () => {
     const pressed = attemptFor(null, "", ["otto"], ON, CHOSE);
     expect(firstRequestAsk("ada", pressed.request, STAMP, pressed)).toBeUndefined();
     expect(unsentDraft("ada", pressed.request, "\nPlan my week. ")).toEqual({
-      botId: "ada",
-      text: "Plan my week.",
+      ...{ botId: "ada", text: "Plan my week.", id: expect.any(String) },
     });
     // A Create whose answer was lost, and words typed while it waited: the try that goes by
     // itself sends nothing still, and the words wait.
@@ -392,8 +397,7 @@ describe("New bot's first request", () => {
     expect(lost.request).toBe("");
     expect(firstRequestAsk("ada", lost.request, STAMP, lost)).toBeUndefined();
     expect(unsentDraft("ada", lost.request, "Plan my month.")).toEqual({
-      botId: "ada",
-      text: "Plan my month.",
+      ...{ botId: "ada", text: "Plan my month.", id: expect.any(String) },
     });
     // An empty field leaves nothing to wait.
     expect(unsentDraft("ada", "", "")).toBeUndefined();
@@ -495,6 +499,26 @@ describe("New bot's first request", () => {
     expect(unsent.unconfirmed).toBe(false);
     expect(attemptFor(unsent, "", [], "elsewhere", shown).choices).toEqual(shown);
     attemptDone(unsent);
+  });
+
+  it("#6638: a Create that never went keeps its id for its own form alone, and one whose answer was lost always", () => {
+    const press = (standing: ReturnType<typeof keptAttempt>, form: string) =>
+      attemptFor(standing, "", [], ON, CHOSE, false, undefined, form);
+    const made = { botId: "ada", missing: [] };
+    const went = press(null, "moss");
+    const unsent = attemptAfter(went, new Error("Not connected to the engine."))!;
+    expect(press({ ...unsent, made }, "moss")).toEqual({ ...unsent, made });
+    const other = press({ ...unsent, made }, "fern");
+    expect(other).toEqual({ ...went, id: other.id, form: "fern" });
+    expect(other.id).not.toBe(went.id);
+    expect(keptAttempt(ON)).toEqual(other);
+    const lost = attemptAfter(other, new Error("The engine didn't confirm it."))!;
+    expect(press({ ...lost, made }, "fern")).toEqual({ ...lost, made });
+    expect(press({ ...lost, made }, "moss")).toMatchObject({
+      id: lost.id,
+      unconfirmed: true,
+      made,
+    });
   });
 
   it("#3734: a Create belongs to the engine it was sent to: another engine never tries it", () => {
@@ -646,7 +670,7 @@ describe("New bot's first request", () => {
     expect(openedDraft()).toBe(own);
     remember("new-bot", null);
     expect(openedDraft()).toBeNull();
-    expect(openedDraft([], ON)).toBeNull();
+    expect(openedDraft(ON)).toBeNull();
   });
 
   it("#5686: a Create from a suggestion names its card on every try, and any other names none", () => {

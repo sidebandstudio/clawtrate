@@ -96,7 +96,7 @@ export function Dialog({
     const dialog = ref.current;
     const fallback = fallbackFocus?.current;
     if (!dialog) return;
-    if (!waitsNow.current) show(dialog);
+    if (!waitsNow.current && kind !== "page") show(dialog);
     const giveBack = () => {
       // Its control going dropped focus to the page. Anywhere else, something put it there since
       // (#531): it stays.
@@ -115,13 +115,18 @@ export function Dialog({
       giveBack();
       requestAnimationFrame(giveBack);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- As above.
   }, [opener, fallbackFocus]);
-  // As it goes from the page, not after it: nothing is drawn between it and the one under it.
+  // As it goes from the page, not after it: nothing is drawn between it and the one under it. A
+  // page has the whole window: what is under it isn't drawn for a moment first (#6639).
   useLayoutEffect(() => {
     const dialog = ref.current;
+    if (dialog && kind === "page" && !waitsNow.current) show(dialog);
     return () => {
       if (dialog) leave(dialog);
     };
+    // Its kind stays what it was opened as.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Out of sight while it waits, and back where it was after; on its first render the effect above
   // has done what is needed.
