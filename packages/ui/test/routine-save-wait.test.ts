@@ -1,0 +1,220 @@
+// Create pressed while the chat's files are still looked at (#6571): the press stands for the draft
+// it was made on. Leaving, editing or another connection ends it, and only a new press saves.
+import {
+  initialState,
+  type Bot,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type RoutineFilesNamed,
+  type Task,
+} from "@clawtrate/core";
+import { createRequire } from "node:module";
+import { createElement, type ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type * as AvatarParts from "../src/Avatar.tsx";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { Editor } from "../src/routines/Editor.tsx";
+import { newDraft } from "../src/routines/draft.ts";
+
+// The dialog's own focus and layer need a page; what the editor puts in it doesn't.
+vi.mock("../src/bots/Dialog.tsx", () => ({
+  Dialog: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("../src/Avatar.tsx", async (actual) => ({
+  ...(await actual<typeof AvatarParts>()),
+  Avatar: () => null,
+}));
+
+type Instance = {
+  type: unknown;
+  children: (Instance | string)[];
+  props: Record<string, unknown>;
+  findAll(match: (each: Instance) => boolean): Instance[];
+};
+type Renderer = { root: Instance; update(element: unknown): void; unmount(): void };
+const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown): Renderer;
+  act(work: () => Promise<void> | void): Promise<void>;
+};
+
+const NOTHING: RoutineFilesNamed = { uses: [], choose: [] };
+const bot = { id: "otto", name: "Otto", isDefault: true, permissions: "full" } as unknown as Bot;
+const main = { key: "chat-1", botId: "otto", title: "Otto", isMain: true } as unknown as Task;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  const nothing = () => null;
+  const listens = { addEventListener: nothing, removeEventListener: nothing };
+  vi.stubGlobal("document", {
+    ...{ activeElement: null, body: {}, getElementById: nothing, querySelector: nothing },
+    ...listens,
+  });
+  vi.stubGlobal("window", { ...listens, matchMedia: () => ({ matches: false, ...listens }) });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+function stateOf(over: Partial<ClawtrateState["connection"]> = {}): ClawtrateState {
+  return {
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      ...{ status: "connected", canOperate: true, canManage: true, engine: true },
+      ...{ routineFiles: true, gatewayId: "engine-1", connectedAt: 1, scopes: ["owner"] },
+      ...over,
+    },
+    bots: [bot],
+    tasksByBot: { otto: [main] },
+    routines: { ...initialState.routines, status: "loaded", schedulerOn: true },
+  } as ClawtrateState;
+}
+
+/** The editor with a draft the person edited, whose files are looked at until `answer`. */
+async function opened(saved?: object) {
+  const looks: ((found: RoutineFilesNamed) => void)[] = [];
+  const created = vi.fn();
+  const closed = vi.fn();
+  const invoke = (command: { type: string; input?: unknown }) => {
+    if (command.type === "readRoutineFiles")
+      return new Promise((resolve) => looks.push(resolve as never));
+    if (command.type === "createRoutine") {
+      created(command.input);
+      if (saved !== undefined) return Promise.resolve(saved);
+    }
+    return new Promise(() => {});
+  };
+  let state = stateOf();
+  const bridge = {
+    info: { platform: "darwin" },
+    getState: () => state,
+    subscribe: () => () => {},
+    send: invoke,
+    invoke,
+  } as unknown as ClawtrateBridge;
+  const from = { ...newDraft("otto", [], 0), name: "Stock", text: "Count the delivery." };
+  const element = () =>
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(Editor, {
+        ...{ state, target: { mode: "new", botId: "otto", from }, onClose: closed },
+        onSaved: () => {},
+      }),
+    });
+  let made!: Renderer;
+  await act(() => {
+    made = create(element());
+  });
+  const words = (each: Instance | string): string =>
+    typeof each === "string" ? each : each.children.map(words).join("");
+  const button = (label: string) => {
+    const found = made.root.findAll((each) => each.type === "button" && words(each) === label);
+    expect(found, label).toHaveLength(1);
+    return found[0]!;
+  };
+  const press = (label: string) => act(() => (button(label).props.onClick as () => void)());
+  const type = (id: string, value: string) =>
+    act(() => {
+      const [field] = made.root.findAll(
+        (each) => typeof each.type === "string" && each.props.id === id,
+      );
+      (field!.props.onChange as (event: unknown) => void)({ target: { value } });
+    });
+  /** The person stops typing, and the look at the chat's files begins. */
+  const pause = () => act(() => void vi.advanceTimersByTime(400));
+  const answer = (found = NOTHING) =>
+    act(async () => {
+      looks.at(-1)!(found);
+      await Promise.resolve();
+    });
+  await type("e-name", "Daily stock");
+  await pause();
+  expect(looks).toHaveLength(1);
+  return {
+    ...{ press, type, pause, answer, created, closed, looks },
+    reconnect: (over: Partial<ClawtrateState["connection"]>) =>
+      act(() => {
+        state = stateOf(over);
+        made.update(element());
+      }),
+  };
+}
+
+it("#6571: Create waits for a slow look at the chat's files, and saves once when it finds nothing", async () => {
+  const e = await opened();
+  await e.press("Create routine");
+  expect(e.created).not.toHaveBeenCalled();
+  await e.answer();
+  expect(e.created).toHaveBeenCalledTimes(1);
+  expect(e.created.mock.calls[0]![0]).toMatchObject({ name: "Daily stock" });
+});
+
+it("#6571: a look that ends while Discard changes? is open saves nothing, nor does Keep editing", async () => {
+  const e = await opened();
+  await e.press("Create routine");
+  await e.press("Cancel");
+  await e.answer();
+  expect(e.created).not.toHaveBeenCalled();
+  await e.press("Keep editing");
+  await e.pause();
+  expect(e.created).not.toHaveBeenCalled();
+  await e.press("Create routine");
+  expect(e.created).toHaveBeenCalledTimes(1);
+});
+
+it.each(["e-name", "e-text"])(
+  "#6571: an edit of %s after Create ends that press, and only a new one saves the words as they are",
+  async (id) => {
+    const e = await opened();
+    await e.press("Create routine");
+    await e.type(id, "Something else");
+    await e.pause();
+    await e.answer();
+    expect(e.created).not.toHaveBeenCalled();
+    await e.press("Create routine");
+    expect(e.created).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(e.created.mock.calls[0]![0])).toContain("Something else");
+  },
+);
+
+it("#6571: a press made before a reconnect saves nothing on the new connection by itself", async () => {
+  const e = await opened();
+  await e.press("Create routine");
+  await e.reconnect({ status: "reconnecting" });
+  await e.reconnect({ connectedAt: 2 });
+  // The chat is looked at again there, and that look ends too.
+  await e.pause();
+  expect(e.looks).toHaveLength(2);
+  await e.answer();
+  expect(e.created).not.toHaveBeenCalled();
+  await e.press("Create routine");
+  expect(e.created).toHaveBeenCalledTimes(1);
+});
+
+it("#6571: a save refused for a file that left the chat looks again, and only a new press saves", async () => {
+  const reason = "Delivery.xlsx isn't in this chat any more. Choose it again or remove it.";
+  const e = await opened({ status: "refused", error: reason });
+  const file = {
+    id: "f-1",
+    name: "Delivery.xlsx",
+    type: "",
+    size: 5,
+    at: 1,
+    by: "person",
+  } as const;
+  await e.answer({ uses: [file], choose: [] });
+  await e.press("Create routine");
+  expect(e.created.mock.calls[0]![0]).toMatchObject({ files: [{ id: "f-1" }] });
+  await e.pause();
+  expect(e.looks).toHaveLength(2);
+  await e.answer();
+  expect(e.created).toHaveBeenCalledTimes(1);
+  await e.press("Create routine");
+  expect(e.created).toHaveBeenCalledTimes(2);
+  expect(e.created.mock.calls[1]![0]).not.toHaveProperty("files");
+});

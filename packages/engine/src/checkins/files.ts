@@ -155,9 +155,10 @@ export function namedFiles<T extends { name: string }>(
 
 /**
  * The files `ids` give a routine of the bot's, or why they are refused: each one it has already
- * (`current`), one of another routine of the bot's, or one of a chat of the bot's, sent there or put
- * there and not sent. With a team, the chat or the routine must be the sender's own. A chat from
- * Slack or Discord gives none, as no routine runs there. `drops` lets go of what was put for this.
+ * (`current`), one of another routine of the bot's, one sent in a chat of the bot's, or one put there
+ * for a routine (`forRoutine`). One that waits for a message, or went back to a draft with one taken
+ * back since it was chosen, stays there: it is named, to be chosen again. With a team, the chat or the routine must be the sender's own. A chat from
+ * Slack or Discord gives none, as no routine runs there. `drops` lets go of what was put for this alone.
  */
 export function chosenFiles(
   state: StateView,
@@ -198,6 +199,7 @@ export function chosenFiles(
         (writesIn(state, writer, stored.taskId) &&
           (!waits || waitsFor(state, stored.person, { ...writer, member })));
       if (task?.botId === botId && theirs && state.chatService(task.id) === undefined) {
+        if (waits && !stored.forRoutine) return { refused: goneBack(stored.name) };
         size = stored.size;
         if (waits)
           drops.push({ kind: "file.dropped", taskId: stored.taskId, payload: { fileId: id } });
@@ -211,6 +213,9 @@ export function chosenFiles(
     return { refused: `A routine's files are at most ${MAX_TASK_FILE_BYTES / 1024 / 1024} MB.` };
   return { files, drops };
 }
+
+const goneBack = (name: string): string =>
+  `${shownName(name)} isn't in this chat any more. Choose it again or remove it.`;
 
 /** Whether the files chosen are the ones the routine has, in the same order. */
 export const sameFiles = (current: readonly RoutineFile[] = [], chosen: readonly Chosen[]) =>

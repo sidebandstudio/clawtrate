@@ -122,6 +122,9 @@ function Field({
   );
 }
 
+/** A Save that waits for the look at the chat's files: the files and draft it was pressed on, and where. */
+type Pressed = { shown: string; draft: Draft; on: string };
+
 export function Editor({
   state,
   target,
@@ -254,8 +257,9 @@ export function Editor({
   const files = draftFiles(draft, named.found);
   const filesShown = JSON.stringify([files, named.failed]);
   // Save pressed before the chat was looked at: with nothing new found it goes on, else the person
-  // sees the files first.
-  const [pressed, setPressed] = useState<{ shown: string } | "look" | null>(null);
+  // sees the files first. It stands for this very draft, here and now (`endsPress`).
+  const [pressed, setPressed] = useState<Pressed | "look" | null>(null);
+  const pressedOn = JSON.stringify([mode.mode, id, fileChat, gateway, connection.connectedAt]);
   const [adding, setAdding] = useState(false);
   const problemsAt = (at: number, asNew: boolean): Problems => {
     const file = filesProblem(files, asNew);
@@ -362,7 +366,11 @@ export function Editor({
                 check: { status: "idle" },
               },
         );
-      else setSave(result);
+      else {
+        setSave(result);
+        // It may be for a file that left the chat since: what the words name is looked at again.
+        if (result.status === "refused") named.again();
+      }
     };
     const timer = setTimeout(() => {
       if (id === attempt.current)
@@ -399,8 +407,20 @@ export function Editor({
       .finally(() => clearTimeout(timer));
   };
 
+  // An edit, a file on its way, a change from elsewhere or another connection: only a new press saves.
+  const endsPress =
+    pressed !== null &&
+    pressed !== "look" &&
+    (pressed.draft !== draft ||
+      pressed.on !== pressedOn ||
+      !admin ||
+      adding ||
+      deleted ||
+      !!changed);
   useEffect(() => {
-    if (pressed === null || pressed === "look" || !named.settled) return;
+    if (pressed === null || pressed === "look") return;
+    if (endsPress) return setPressed(null);
+    if (!named.settled) return;
     if (pressed.shown === filesShown) submit();
     else {
       setPressed("look");
@@ -408,7 +428,7 @@ export function Editor({
     }
     // `submit` is made each render, and reads this one's draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pressed, named.settled, filesShown]);
+  }, [pressed, endsPress, named.settled, filesShown]);
 
   /** Reads only: does the gateway show what this save asked for? */
   const check = async () => {
@@ -877,6 +897,7 @@ export function Editor({
   // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
   const leave = (then: () => void) => {
     if (saving) return;
+    setPressed(null);
     if (asking) setAsking(null);
     else if (dirty && admin && !deleted) setAsking(() => then);
     else then();
@@ -1073,7 +1094,11 @@ export function Editor({
                   className="button r-primary"
                   data-variant="primary"
                   disabled={saving || adding}
-                  onClick={() => (named.settled ? submit() : setPressed({ shown: filesShown }))}
+                  onClick={() =>
+                    named.settled
+                      ? submit()
+                      : setPressed({ shown: filesShown, draft, on: pressedOn })
+                  }
                 >
                   {saving ? "Saving…" : mode.mode === "new" ? "Create routine" : "Save changes"}
                 </button>

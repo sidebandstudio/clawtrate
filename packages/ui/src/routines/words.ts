@@ -32,6 +32,14 @@ export const ROUTINE_FILES = {
   one: (file: RoutineChatFile, at: string, size: string) =>
     `${file.by === "bot" ? "From the bot" : "From you"}, ${at}, ${size}`,
   none: "Don't use one",
+  /** Files of one name past the newest the engine lists. */
+  older: (count: number) =>
+    count === 1
+      ? "1 older file with this name isn't shown."
+      : `${count} older files with this name aren't shown.`,
+  /** Names past the most the engine lists. */
+  more: (count: number) =>
+    `The instructions name ${count} more ${count === 1 ? "file" : "files"} than can be shown. Name fewer.`,
   /** `chat`: the open chat's title, or null for the bot's own chat. */
   from: (chat: string | null, bot: string) =>
     `Named in the instructions, from ${chat === null ? `your chat with ${bot}` : `“${chat}”`}.`,

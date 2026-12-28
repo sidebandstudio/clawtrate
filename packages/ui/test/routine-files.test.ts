@@ -63,3 +63,20 @@ it("#6571: a saved copy is the file it was made from, never one that only shares
   expect(sameRoutineFiles([file("kept", "Delivery.xlsx", { from: "b" })], [chosen])).toBe(false);
   expect(sameRoutineFiles([chosen], undefined)).toBe(false);
 });
+
+it("#6571: a name or a file past what the engine lists is said, and a save waits for fewer names", () => {
+  const uses = Array.from({ length: 11 }, (_, n) => chatFile(`f${n}`, `f${n}.csv`));
+  const over = draftFiles(draft(), { uses, choose: [] });
+  expect(over.files).toHaveLength(11);
+  expect(filesProblem(over, true)).toBe("A routine keeps at most 10 files. Remove 1.");
+  // Several names to choose among count once each is chosen.
+  const names = Array.from({ length: 11 }, (_, n) => `p${n}.pdf`);
+  const choose = names.map((name) => ({ name, files: [chatFile(`${name}1`, name)] }));
+  const chosen = draft({ files: names.map((name) => file(`${name}1`, name)) });
+  expect(filesProblem(draftFiles(chosen, { uses: [], choose }), true)).toContain("at most 10");
+  const cut = draftFiles(draft(), { uses: [], choose: [], more: 3 });
+  expect(filesProblem(cut, true)).toBe(
+    "The instructions name 3 more files than can be shown. Name fewer.",
+  );
+  expect(ROUTINE_FILES.older(5)).toBe("5 older files with this name aren't shown.");
+});

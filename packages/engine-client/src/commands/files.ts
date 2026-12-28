@@ -106,8 +106,13 @@ function dropLost(client: EngineClient, uploadId: string, engineId: string | nul
   check();
 }
 
-/** One file put in the task, in order from its first byte: the engine's id for it. */
-async function put(client: EngineClient, taskId: string, file: OutgoingAttachment) {
+/** One file put in the task, in order from its first byte: the engine's id for it. `routine`: for a routine's save. */
+async function put(
+  client: EngineClient,
+  taskId: string,
+  file: OutgoingAttachment,
+  routine = false,
+) {
   const { fileName: name, mimeType: type, content } = file;
   const engineId = client.state.connection.gatewayId;
   try {
@@ -116,6 +121,7 @@ async function put(client: EngineClient, taskId: string, file: OutgoingAttachmen
       name,
       size: sizeOf(content),
       type,
+      ...(routine && { routine }),
     });
     const { uploadId } = begun as { uploadId: string };
     for (let at = 0; at < content.length; at += PIECE_CHARS) {
@@ -146,7 +152,7 @@ export async function putForRoutine(
   if (store.missing([attachmentId]).length > 0) throw new Error(FILE_NOT_KEPT);
   const file = store.get([attachmentId])[0]!;
   try {
-    const id = await put(client, taskId, file);
+    const id = await put(client, taskId, file, true);
     return { id, name: file.fileName, type: file.mimeType, size: sizeOf(file.content) };
   } finally {
     store.release([attachmentId]);

@@ -2597,6 +2597,7 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // The files each run of a routine is given, by the hash of their bytes: they stay when the chat
     // they came from is deleted. `lost_at`: when their bytes were found gone. `from_id`: the file
     // each was copied from, null for one that came with its routine. No routine from before has one.
+    // `for_routine`: a file put for a routine's save alone, which no message is to carry.
     sql: `
       CREATE TABLE check_in_files (
         id TEXT PRIMARY KEY,
@@ -2611,6 +2612,7 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       );
       CREATE INDEX check_in_files_by_check_in ON check_in_files (check_in_id, ordinal);
       CREATE INDEX check_in_files_by_hash ON check_in_files (hash);
+      ALTER TABLE files ADD COLUMN for_routine INTEGER;
     `,
   },
 ];

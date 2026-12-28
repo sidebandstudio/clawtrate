@@ -834,14 +834,19 @@ export interface ChatFile {
 
 /** `checkin.files` gives at most this many files of one name, the newest. */
 export const SAME_NAME_MAX = 20;
+/** `checkin.files` gives at most this many names, and this many files to choose among in all. */
+export const NAMED_FILES_MAX = 50;
+export const FILES_TO_CHOOSE_MAX = 200;
 
 /**
  * What `checkin.files` answers of a chat and a routine's words: the files the words name, `uses`,
- * and those they can't tell apart, `choose`: the files of one name that differ.
+ * and those they can't tell apart, `choose`: the files of one name that differ. What is past the
+ * most it gives is counted, never left out in silence: `more` names, and `more` older files of one.
  */
 export interface FilesForRoutine {
   uses: ChatFile[];
-  choose: { name: string; files: ChatFile[] }[];
+  choose: { name: string; files: ChatFile[]; more?: number }[];
+  more?: number;
 }
 
 /** `task.exchange` answers at most this many messages a page, and this many when none is asked. */

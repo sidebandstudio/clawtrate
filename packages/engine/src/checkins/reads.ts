@@ -8,7 +8,8 @@ import {
   MAX_MESSAGE_COMMAND_ID_CHARS,
   type ChatFile,
   type FilesForRoutine,
-  MAX_MESSAGE_FILES,
+  FILES_TO_CHOOSE_MAX,
+  NAMED_FILES_MAX,
   SAME_NAME_MAX,
 } from "../wire/frames.ts";
 import { CHECKIN_TEXT_MAX_BYTES } from "./commands.ts";
@@ -140,13 +141,18 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const service = db.prepare("SELECT 1 FROM messages WHERE task_id = ? AND via IS NOT NULL");
     const files = service.get(taskId) === undefined ? chatFiles(db, taskId) : [];
     const { uses, choose } = namedFiles(words, files);
-    const value: FilesForRoutine = {
-      uses: uses.slice(0, MAX_MESSAGE_FILES).map(inChat),
-      choose: choose.slice(0, MAX_MESSAGE_FILES).map((each) => ({
-        name: each.name,
-        files: each.files.slice(0, SAME_NAME_MAX).map(inChat),
-      })),
-    };
+    const value: FilesForRoutine = { uses: uses.slice(0, NAMED_FILES_MAX).map(inChat), choose: [] };
+    let room = FILES_TO_CHOOSE_MAX;
+    for (const { name, files: same } of choose.slice(0, NAMED_FILES_MAX - value.uses.length)) {
+      const shown = same.slice(0, Math.min(SAME_NAME_MAX, room)).map(inChat);
+      // One alone would look like the only file of its name.
+      if (shown.length < 2) break;
+      room -= shown.length;
+      const more = same.length - shown.length;
+      value.choose.push({ name, files: shown, ...(more > 0 && { more }) });
+    }
+    const more = uses.length + choose.length - value.uses.length - value.choose.length;
+    if (more > 0) value.more = more;
     return { value };
   },
 

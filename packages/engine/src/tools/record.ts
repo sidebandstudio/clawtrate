@@ -156,7 +156,8 @@ export { MAX_BOT_CHECKINS };
 
 /** What the bot is told where its words name a file the chat has two of. */
 const whichFile = ({ name, files }: SameName<KnownFile>, zone: string): string =>
-  `This chat has ${files.length} different files named ${JSON.stringify(shownName(name))}: ` +
+  `This chat has ${files.length} different files named ${JSON.stringify(shownName(name))}` +
+  `${files.length > SAME_NAME_MAX ? `, the newest ${SAME_NAME_MAX} of them` : ""}: ` +
   files
     .slice(0, SAME_NAME_MAX)
     .map(

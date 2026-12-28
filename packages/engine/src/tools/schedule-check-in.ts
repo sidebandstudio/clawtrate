@@ -92,12 +92,16 @@ function checkInOf(
 
 const TOOL = "check-in";
 
-/** What makes two asks for a check-in the same: its message, schedule, place to run and name. */
+/**
+ * What makes two asks for a check-in the same: its message, schedule, place to run, name, and the
+ * files it is given by id, in their order. None said and an empty list are the same ask.
+ */
 function sameAsk({ text, schedule, target, name, files }: Payload): unknown {
   const body = String(text).trim();
   // As the record keeps it, with no time an `every` counts from: that is the time it was made.
   const kept = parseSchedule({ anchor: 0, ...(schedule as Payload) });
-  return [body, kept, target, ownCheckInName(name, body).trim(), ...(files ? [files] : [])];
+  const given = Array.isArray(files) && files.length > 0 ? [files] : [];
+  return [body, kept, target, ownCheckInName(name, body).trim(), ...given];
 }
 
 /**

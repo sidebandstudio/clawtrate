@@ -108,11 +108,13 @@ export type RoutineChatFile = Omit<RoutineFile, "lost" | "from"> & {
 
 /**
  * The files of a chat an instruction names: `uses`, each the only one of its name, and `choose`, the
- * files of one name that differ, which only the person can tell apart.
+ * files of one name that differ, which only the person can tell apart. `more` counts what is past the
+ * most the engine lists: names, and older files of one name.
  */
 export type RoutineFilesNamed = {
   uses: RoutineChatFile[];
-  choose: { name: string; files: RoutineChatFile[] }[];
+  choose: { name: string; files: RoutineChatFile[]; more?: number }[];
+  more?: number;
 };
 
 export type RoutineSchedule = {

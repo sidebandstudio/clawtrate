@@ -9,7 +9,7 @@ import {
   type RoutineFile,
   type RoutineFilesNamed,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { sizeWords } from "../bots/file-words.ts";
 import { FileIcon, PlusIcon } from "../icons.tsx";
@@ -33,6 +33,7 @@ const asFile = ({ id, name, type, size }: RoutineChatFile): RoutineFile => ({
 /**
  * What an instruction names in the chat `chat`, read once the person stops typing; the last answer
  * stays until the next. `settled`: the answer is for these words. Nothing is read with no `chat`.
+ * `again` reads it once more, as after a save the engine refused for a file no longer there.
  */
 export function useNamedFiles(chat: string | null, text: string, stamp: GatewayStamp) {
   const bridge = useBridge();
@@ -40,13 +41,15 @@ export function useNamedFiles(chat: string | null, text: string, stamp: GatewayS
   const [answer, setAnswer] = useState<{
     chat: string;
     text: string;
+    look: number;
     found: RoutineFilesNamed | null;
   } | null>(null);
+  const [look, setLook] = useState(0);
   useEffect(() => {
     if (chat === null || asked === null) return;
     let live = true;
     const settle = (found: RoutineFilesNamed | null) => {
-      if (live) setAnswer({ chat, text: asked, found });
+      if (live) setAnswer({ chat, text: asked, look, found });
     };
     const timer = setTimeout(
       () =>
@@ -62,12 +65,13 @@ export function useNamedFiles(chat: string | null, text: string, stamp: GatewayS
     };
     // `stamp` is made each render; the editor closes when what it names changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat, asked, bridge]);
+  }, [chat, asked, look, bridge]);
   const current = asked !== null && answer?.chat === chat ? answer : null;
   return {
     found: current?.found ?? NONE,
     failed: current !== null && current.found === null,
-    settled: asked === null || current?.text === asked,
+    settled: asked === null || (current?.text === asked && current.look === look),
+    again: useCallback(() => setLook((each) => each + 1), []),
   };
 }
 
@@ -83,20 +87,22 @@ export function draftFiles(draft: Pick<Draft, "files" | "without">, found: Routi
   return {
     files: [...own, ...found.uses.filter(open).map(asFile)],
     choose: found.choose.filter(open),
+    more: found.more ?? 0,
   };
 }
 
 /** What of the files stops a save, before any request; `asNew`: it makes a routine. */
 export function filesProblem(
-  { files, choose }: ReturnType<typeof draftFiles>,
+  { files, choose, more }: ReturnType<typeof draftFiles>,
   asNew: boolean,
 ): string | undefined {
   if (choose[0]) return `Choose which ${choose[0].name} to use.`;
   // A new routine never starts out missing a file; one that is already made may be kept so.
   const lost = asNew ? files.find((file) => file.lost) : undefined;
   if (lost) return `Choose ${lost.name} again, or remove it.`;
+  if (more > 0) return ROUTINE_FILES.more(more);
   return files.length > MAX_ROUTINE_FILES
-    ? `A routine keeps at most ${MAX_ROUTINE_FILES} files.`
+    ? `A routine keeps at most ${MAX_ROUTINE_FILES} files. Remove ${files.length - MAX_ROUTINE_FILES}.`
     : undefined;
 }
 
@@ -266,7 +272,7 @@ export function Files({
           </ul>
         )}
         {!readOnly &&
-          choose.map(({ name, files: same }) => (
+          choose.map(({ name, files: same, more }) => (
             <div
               key={nameKey(name)}
               className="r-file-choice"
@@ -287,6 +293,7 @@ export function Files({
                   {ROUTINE_FILES.one(file, when(file.at, now, viewerZone()), sizeWords(file.size))}
                 </button>
               ))}
+              {more !== undefined && <p className="r-hint">{ROUTINE_FILES.older(more)}</p>}
               <button
                 type="button"
                 className="button"

@@ -20,7 +20,7 @@ import type { ListedRun } from "../src/checkins/state.ts";
 import { startEngine, type CheckIn } from "../src/index.ts";
 import { ROUTINE_FILES_MIGRATION } from "../src/schema.ts";
 import type { FilesForRoutine } from "../src/wire/frames.ts";
-import { BEFORE_ROUTINE_FILES } from "./helpers.ts";
+import { BEFORE_ROUTINE_FILES, recordPath, testRecord as open } from "./helpers.ts";
 import { keepFolderHelper, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 keepFolderHelper();
@@ -135,9 +135,11 @@ async function twoChats() {
     const made = await ask(peer, "command", "task.create", { botId: fernId });
     expect(made.ok).toBe(true);
   });
-  const put = async (taskId: string, text: string, to = peer, name = NAME) => {
+  const put = async (taskId: string, text: string, to = peer, name = NAME, routine = false) => {
     const bytes = Buffer.from(text);
-    const begun = await done(to, "call", "file.put.begin", { taskId, name, size: bytes.length });
+    const begun = await done(to, "call", "file.put.begin", {
+      ...{ taskId, name, size: bytes.length, ...(routine && { routine }) },
+    });
     const { uploadId } = begun.value as Frame;
     const piece = { uploadId, offset: 0, bytes: bytes.toString("base64") };
     await done(to, "call", "file.put.piece", piece);
@@ -251,7 +253,7 @@ describe("a routine's own files", () => {
     await done(peer, "command", "checkin.update", { checkInId: id, name: "Stock" });
     expect((await routine(peer, id)).files).toMatchObject([{ id: kept, lost: true }]);
 
-    const fileId = await e.put(e.b.taskId, "third sheet");
+    const fileId = await e.put(e.b.taskId, "third sheet", peer, NAME, true);
     await done(peer, "command", "checkin.update", { checkInId: id, files: [fileId] });
     const files = (await routine(peer, id)).files!;
     expect(files).toEqual([
@@ -350,6 +352,78 @@ describe("a routine's own files", () => {
     e.clock.advance(HOUR);
     await vi.waitFor(() => expect(nova.turns).toHaveLength(turns + 1));
     expect(given(nova.turns.at(-1)!)).toEqual([[NAME, SECOND]]);
+  });
+
+  it("#6571: a file that went back to a draft stays there, and no routine is saved with it", async () => {
+    const e = await twoChats();
+    const { taskId } = e.a;
+    const id = await create(e.first.peer, { botId: e.novaId, files: [e.a.fileId] });
+    const kept = (await routine(e.first.peer, id)).files;
+    await e.first.started.close();
+    const { started, peer } = await e.start(true);
+    // One run is under way, so the next message waits with its file, which a routine may be given.
+    await done(peer, "command", "message.send", { taskId, text: "Wait." });
+    const fileId = await e.put(taskId, "draft sheet", peer);
+    const sent = await done(peer, "command", "message.send", {
+      taskId,
+      text: "Mine.",
+      files: [fileId],
+    });
+    const { choose } = await read<FilesForRoutine>(peer, "checkin.files", { taskId, text: TEXT });
+    expect(choose[0]!.files.map((file) => file.id)).toEqual([fileId, e.a.fileId]);
+
+    // Another device takes the message back before the save.
+    const other = await owner(started.port);
+    await done(other, "command", "queued.take-back", { messageId: (sent.made as string[])[0] });
+    const words = { botId: e.novaId, name: "Stock", text: TEXT, schedule: HOURLY };
+    const saves: [string, Frame][] = [
+      ["checkin.create", { ...words, files: [fileId] }],
+      ["checkin.update", { checkInId: id, files: [fileId] }],
+      [
+        "checkin.update",
+        { checkInId: id, name: "Other", files: [...kept!.map((f) => f.id), fileId] },
+      ],
+    ];
+    for (const [kind, payload] of saves)
+      expect(await ask(peer, "command", kind, payload), kind).toMatchObject({
+        ...{
+          ok: false,
+          reason: `${NAME} isn't in this chat any more. Choose it again or remove it.`,
+        },
+      });
+    expect(await routine(peer, id)).toMatchObject({ name: "Daily stock", files: kept });
+    const { checkIns } = await read<{ checkIns: CheckIn[] }>(peer, "checkins.list", {});
+    expect(checkIns.map((each) => each.id)).toEqual([id]);
+    const gone = await read<FilesForRoutine>(peer, "checkin.files", { taskId, text: TEXT });
+    expect(gone).toMatchObject({ uses: [{ id: e.a.fileId }], choose: [] });
+    await started.close();
+
+    // The draft still has it after a restart: the same id, the same bytes.
+    const { peer: again, nova } = await e.start();
+    await done(again, "command", "message.send", { taskId, text: "Mine.", files: [fileId] });
+    await vi.waitFor(() => expect(nova.turns.flatMap(given)).toContainEqual([NAME, "draft sheet"]));
+    expect((await routine(again, id)).files).toEqual(kept);
+  });
+
+  it("#6571: only a file added for a routine goes with its save, not one that waits for a message", async () => {
+    const e = await twoChats();
+    const { peer, nova } = e.first;
+    const { taskId } = e.b;
+    const waiting = await e.put(taskId, "for a message");
+    const added = await e.put(taskId, "for the routine", peer, NAME, true);
+    const words = { botId: e.novaId, name: "Stock", text: TEXT, schedule: HOURLY };
+    expect(
+      await ask(peer, "command", "checkin.create", { ...words, files: [added, waiting] }),
+    ).toMatchObject({ ok: false });
+    // Refused whole: the one added is still there for the next save.
+    const id = await create(peer, { botId: e.novaId, files: [added] });
+    const turns = nova.turns.length;
+    e.clock.advance(HOUR);
+    await vi.waitFor(() => expect(nova.turns).toHaveLength(turns + 1));
+    expect(given(nova.turns.at(-1)!)).toEqual([[NAME, "for the routine"]]);
+    expect((await routine(peer, id)).files).toMatchObject([{ from: added }]);
+    await done(peer, "command", "message.send", { taskId, text: "And.", files: [waiting] });
+    await vi.waitFor(() => expect(given(nova.turns.at(-1)!)).toEqual([[NAME, "for a message"]]));
   });
 
   it("#6571: Run now finds a file gone and names it, and the next time says nothing more", async () => {
@@ -470,6 +544,56 @@ describe("a routine's own files", () => {
     await vi.waitFor(() => expect(nova.turns).toHaveLength(turns + 1));
     expect(nova.turns.at(-1)!.files ?? []).toEqual([]);
   });
+});
+
+it("#6571: every file the words name is given, and what is past the most is counted", () => {
+  const path = recordPath();
+  const record = open(path);
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  const { made } = record.commit({
+    ...{ id: "task", kind: "task.create", payload: { botId: "bot-1" }, at: 1 },
+  }).receipt;
+  const taskId = made[0]!;
+  db.prepare(
+    `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+     VALUES ('m', ?, 'person', 'Here.', 'sent', 1, 99)`,
+  ).run(taskId);
+  const add = db.prepare(
+    `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
+     VALUES (?, ?, 'm', ?, 'text/plain', 1, ?, 1)`,
+  );
+  /** `each` different files of every name from `from` to `to`. */
+  const files = (kind: string, from: number, to: number, each = 1) => {
+    for (let n = from; n < to; n += 1)
+      for (let k = 0; k < each; k += 1)
+        add.run(`${kind}${n}-${k}`, taskId, `${kind}${n}.csv`, `${n}${k}`);
+  };
+  const names = (kind: string, count: number) =>
+    Array.from({ length: count }, (_, n) => `${kind}${n}.csv`).join(" ");
+  const named = (text: string) => {
+    const answer = record.readers()["checkin.files"]!({ taskId, text });
+    if ("refused" in answer) throw new Error(answer.refused);
+    return answer.value as FilesForRoutine;
+  };
+  files("a", 0, 11);
+  files("b", 0, 11, 2);
+  const eleven = named(`${names("a", 11)} ${names("b", 11)}`);
+  expect(eleven.uses.map(({ name }) => name)).toEqual(names("a", 11).split(" "));
+  expect(eleven.choose.map(({ name }) => name)).toEqual(names("b", 11).split(" "));
+  expect(eleven).not.toHaveProperty("more");
+
+  // Bounded, and never silently: names left out, and older files of a name.
+  files("a", 11, 70);
+  files("c", 0, 12, 25);
+  const many = named(names("a", 70));
+  expect(many.uses).toHaveLength(50);
+  expect(many.more).toBe(20);
+  const groups = named(names("c", 12));
+  expect(groups.choose.flatMap((group) => group.files).length).toBeLessThanOrEqual(200);
+  expect(groups.choose[0]).toMatchObject({ more: 5 });
+  expect(groups.choose.length + (groups.more ?? 0)).toBe(12);
+  expect(groups.choose.every((group) => group.files.length > 1)).toBe(true);
 });
 
 it("#6571: a file is named by its whole name alone, the longer of two first", () => {

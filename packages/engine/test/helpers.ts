@@ -11,7 +11,8 @@ import { ENGINE_ID, MIGRATIONS, migrateTo, openDatabase } from "../src/schema.ts
 import type { Scope } from "../src/wire/frames.ts";
 
 /** Routines kept no files before `ROUTINE_FILES_MIGRATION`. */
-export const BEFORE_ROUTINE_FILES = "DROP TABLE check_in_files;";
+export const BEFORE_ROUTINE_FILES =
+  "DROP TABLE check_in_files; ALTER TABLE files DROP COLUMN for_routine;";
 /** Before team chat receipts could be found by task id. */
 export const BEFORE_TEAM_CHAT_RECEIPT = `${BEFORE_ROUTINE_FILES} DROP INDEX receipts_by_team_chat;`;
 /** Before a routine kept its original team destination. */
