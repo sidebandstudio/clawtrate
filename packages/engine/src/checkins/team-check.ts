@@ -86,7 +86,11 @@ export function teamCheck(
   const routine = state.checkIn(checkInId);
   if (routine === undefined) return undefined;
   const { enabled, pausedReason, taskId } = routine;
-  if (enabled || (pausedReason !== "team" && pausedReason !== "team-lost")) return null;
+  if (
+    enabled ||
+    (!routine.unconfirmedTeam && pausedReason !== "team" && pausedReason !== "team-lost")
+  )
+    return null;
 
   const held = teamHold(state, routine, at);
   const text = state.scheduledTeam(checkInId);

@@ -152,7 +152,7 @@ async function shown(
   const buttons = (id: string) =>
     all(id).flatMap((each) => each.findAll(({ type }) => type === "button"));
   return {
-    ...{ sent, chats, focused, draw },
+    ...{ sent, chats, focused, draw, all },
     words: () =>
       all("routine-state").map((each) => each.findAll(({ type }) => type === "p").map(textOf))[0],
     /** The section's buttons in order, the primary one marked. */
@@ -432,4 +432,51 @@ it("#6496: Keep using this team shows the reviewed chat and lead, then asks agai
   expect(view.steps()).toEqual(["* Keep using this team"]);
   await view.press("Keep using this team");
   expect(view.writes()[1]).toMatchObject({ type: "confirmRoutineTeam", proof: "second" });
+});
+
+const { pausedReason: _hold, lastFailure: _failure, lastDueAt: _due, ...plain } = held;
+const paused = { ...plain, lastRunAt: null, lastStatus: null, lastError: null };
+const needsReview = { ...paused, unconfirmedTeam: true as const };
+const unknown = "The original team chat couldn't be confirmed, so nothing was sent.";
+const lost: Checked = { ...team, chat: null, hold: { kind: "team-lost", reason: unknown } };
+
+it("#6775: keeping a personally paused routine's team confirms only the chat and says it stays paused", async () => {
+  const confirmation = { chat: "Garden", lead: "Otto", proof: "reviewed" };
+  const view = await shown(
+    { ...lost, confirmation },
+    {
+      state: stateOf(needsReview),
+      answer: (command) =>
+        command.type === "confirmRoutineTeam" ? { status: "saved", routine: paused } : undefined,
+    },
+  );
+  expect(view.words()?.join(" ")).toContain(
+    "Keeping this team leaves the routine paused. It posts in Garden, and Otto leads.",
+  );
+  expect(view.text()).not.toContain("Make a new routine");
+  expect(view.steps()).toEqual(["* Keep using this team"]);
+  expect(view.header()).toEqual(["Edit", ""]);
+  await view.press("Keep using this team");
+  await view.become(stateOf(paused));
+  expect(view.writes()).toMatchObject([
+    { type: "confirmRoutineTeam", id: "r1", proof: "reviewed" },
+  ]);
+  const notice = view.all("routine-notice-band")[0]!;
+  expect(drawnText(notice)).toContain("Team confirmed. The routine is still paused.");
+  const dismiss = notice.findAllByProps({ "aria-label": "Dismiss notice" })[0]!;
+  await act(async () => (dismiss.props.onClick as () => void)());
+  expect(view.all("routine-notice-band")).toHaveLength(0);
+  expect(view.text()).toContain("Paused. It won't run until resumed.");
+  expect(view.header()).toEqual(["Run once now", "Resume", "Edit", ""]);
+});
+
+it("#6775: only a team check without confirmation advises a new routine on the page", async () => {
+  for (const item of [needsReview, { ...held, pausedReason: "team-lost" as const }]) {
+    const view = await shown(lost, { state: stateOf(item), narrow: true });
+    expect(view.words()?.join(" ")).toContain(
+      `${unknown} Make a new routine in the team chat you want.`,
+    );
+    expect(view.steps()).toEqual([]);
+    expect(view.header()).toEqual([""]);
+  }
 });

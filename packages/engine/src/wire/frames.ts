@@ -1124,6 +1124,14 @@ export const WEEK_SKIPPED = "Its bot had used its tokens for the week.";
  * plan's name (`skipped-run-limit` too): "Claude Code was used up."
  */
 export const PLAN_SKIPPED = " was used up.";
+export const TEAM_UNCONFIRMED =
+  "The original team chat couldn't be confirmed, so nothing was sent.";
+/** An older engine put advice in the record before the person could review the team. */
+export const routineRunReason = (reason: string | null) =>
+  reason ===
+  "The original team chat couldn't be confirmed. Make a new routine in the team chat you want."
+    ? TEAM_UNCONFIRMED
+    : reason;
 /** Why a task archived since it was linked, or linked as it is, is not read. */
 export const LINK_ARCHIVED = "That thread is archived.";
 /** Why a task the person linked, deleted since or whose bot is removed, is not read or linked. */

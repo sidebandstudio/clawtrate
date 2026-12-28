@@ -25,7 +25,10 @@ export function notSentDelete(reason: NotSentReason): string {
  * A pause's or resume's outcome, under its row; null once saved. One sent and never settled is
  * "Not confirmed", never "Couldn't": it may have landed.
  */
-export function switchNote(word: "pause" | "resume", result: RoutineWrite): string | null {
+export function switchNote(
+  word: "pause" | "resume" | "confirm the team",
+  result: RoutineWrite,
+): string | null {
   switch (result.status) {
     case "saved":
       return null;

@@ -591,3 +591,9 @@ it("#6674: the approval keeps how much of the chat goes with a bot’s message",
     expect(kept.plugin.toBot).toEqual(toBot);
   }
 });
+
+it("#6775: the routine sent to the screen keeps a personal pause and its team check", () => {
+  const routine = { enabled: false, unconfirmedTeam: true };
+  const kept = enforce(STATE, { routines: { routines: [routine] } }) as ClawtrateState;
+  expect(kept.routines.routines).toEqual([routine]);
+});

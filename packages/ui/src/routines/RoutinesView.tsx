@@ -1422,7 +1422,8 @@ export function RoutinesView({
                 oneTask={
                   // One that is held runs nowhere: the line above has its chat.
                   shown.routine.target === "other" &&
-                  !hold && (
+                  !hold &&
+                  !shown.routine.unconfirmedTeam && (
                     <OneTask
                       routine={shown.routine}
                       tasks={state.tasksByBot[shown.routine.botId] ?? []}

@@ -53,3 +53,14 @@ describe("a routine held for its bot team's chat", () => {
     expect(of({ pausedReason: "imported" }).pausedReason).toBe("imported");
   });
 });
+
+it("#6775: a personal pause carries the team check separately and older run notes give no replacement advice", () => {
+  const old =
+    "The original team chat couldn't be confirmed. Make a new routine in the team chat you want.";
+  const reason = "The original team chat couldn't be confirmed, so nothing was sent.";
+  const routine = of({ pausedReason: "person", unconfirmedTeam: true, lastError: old });
+  expect(routine).toMatchObject({ enabled: false, unconfirmedTeam: true, lastError: reason });
+  expect(routine).not.toHaveProperty("pausedReason");
+  expect(of({ pausedReason: "person" })).not.toHaveProperty("unconfirmedTeam");
+  expect(runOf({ status: "failed", reason: old, turn: null } as never).error).toBe(reason);
+});

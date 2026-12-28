@@ -108,7 +108,7 @@ export function useRoutineActions(
       putPending(routine.id, enabled);
       if (!undoing) haptic("align");
       putNote(routine.id, null);
-      const word = enabled ? "resume" : "pause";
+      const word = confirmation !== undefined ? "confirm the team" : enabled ? "resume" : "pause";
       // An Undo can come from Calendar or History, where no row shows a note: it says so in the
       // notice. A switch's own failure stays under its row.
       const failed = (text: string | null) =>
@@ -138,7 +138,12 @@ export function useRoutineActions(
               });
         if (result.status !== "saved") failed(switchNote(word, result));
         else if (confirmation !== undefined)
-          tell({ tone: "info", text: ROUTINE_SAID.resumed(routine.name) });
+          tell({
+            tone: "info",
+            text: result.routine.enabled
+              ? ROUTINE_SAID.resumed(routine.name)
+              : "Team confirmed. The routine is still paused.",
+          });
         else if (undoing) {
           // Put back: the trackpad says so only once the engine has.
           haptic("return");

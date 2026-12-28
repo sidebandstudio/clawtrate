@@ -2497,6 +2497,7 @@ const routine = object<Routine>()({
   waitingSessionKey: ID,
   madeBy: ENUM,
   pausedReason: ENUM,
+  unconfirmedTeam: FLAG,
   importedFrom: ENUM,
   purpose: ENUM,
   reads: list(BRIEF_READS.length, object<BriefRead>()({ kind: ENUM })),

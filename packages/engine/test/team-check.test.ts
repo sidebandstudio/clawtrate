@@ -77,6 +77,7 @@ function team(
   const turns = () => record.snapshot(taskId).turns;
   return {
     ...{ db, send, ok, teamId, taskId, second, checkInId, routine, turns },
+    tick: () => createCheckInScheduler({ record, clock }).tick(),
     update: (patch: Frame) => ok("botTeam.update", { teamId, revision: 1, ...patch }),
     pass: (ms: number) => (at += ms),
     /** Its next run comes, and the engine looks: `sent` is how many runs that starts. */
@@ -260,8 +261,7 @@ it("#6496: an upgraded routine whose chat had already been swapped names no chat
   expect(answer).toMatchObject({
     value: {
       ...{ hold: "team-lost", changes: [], chat: null },
-      reason:
-        "The original team chat couldn't be confirmed. Make a new routine in the team chat you want.",
+      reason: "The original team chat couldn't be confirmed, so nothing was sent.",
     },
   });
 });
@@ -681,15 +681,150 @@ it.each(["role", "member", "lead", "access", "deleted", "archived"])(
   },
 );
 
-it("#6496: deliberate pauses and expired one-offs do not offer a team confirmation", async () => {
-  const paused = team();
-  paused.ok("checkin.disable", { checkInId: paused.checkInId });
-  paused.update({ goal: "Review" });
-  paused.restart(true);
-  expect(await paused.check()).toMatchObject({ value: null });
+function pausedBeforeUpdate() {
+  const p = team();
+  p.db.exec("UPDATE bots SET subscription = 'codex'");
+  const first = p.routine().nextRunAt!;
+  p.ok("checkin.disable", { checkInId: p.checkInId });
+  p.ok("checkin.schedule", {
+    botId: lead.botId,
+    taskId: p.taskId,
+    name: "Active",
+    text: "Check again.",
+    target: "one-task",
+    schedule: { kind: "every", ms: HOUR, anchor: NOON },
+  });
+  const active = String(p.db.prepare("SELECT id FROM check_ins WHERE enabled = 1").get()!.id);
+  p.update({ goal: "Review" });
+  // Reopen the schema 123 record with both routines in the same chat.
+  p.start(true);
+  p.pass(HOUR);
+  expect(p.tick()).toBe(0);
+  expect(
+    p.db.prepare("SELECT id, team_hold FROM check_ins WHERE team_hold IS NOT NULL").all(),
+  ).toEqual([{ id: active, team_hold: "team-lost" }]);
+  return { p, active, first };
+}
+
+const personal = { enabled: false, pausedReason: "person", nextRunAt: null };
+
+it("#6775: confirming a personal pause survives restart and Resume sends once to the original chat at the next planned time", async () => {
+  const { p, active, first } = pausedBeforeUpdate();
+  const checkInId = p.checkInId;
+  const starts = () => p.db.prepare("SELECT task_id FROM turns").all();
+  expect(await p.check("me", "checkin.get")).toMatchObject({
+    value: { ...personal, unconfirmedTeam: true },
+  });
+  for (const kind of ["checkin.enable", "checkin.run"])
+    expect(p.send(kind, { checkInId }).status).toBe("refused");
+  const proof = await review(p);
+  expect(await p.check("me", undefined, undefined, proof)).toMatchObject({ ok: true });
+  expect(p.routine()).toMatchObject(personal);
+  expect(await p.check()).toMatchObject({ value: null });
+  expect(starts()).toEqual([]);
+  p.start();
+  p.pass(2 * HOUR);
+  expect(p.tick()).toBe(0);
+  expect(p.routine()).toMatchObject(personal);
+  expect(starts()).toEqual([]);
+  p.ok("checkin.enable", { checkInId });
+  const next = first + 3 * HOUR;
+  expect(p.routine().nextRunAt).toBe(next);
+  expect(p.tick()).toBe(0);
+  expect(starts()).toEqual([]);
+  expect(p.due(1)).toBe(next);
+  expect(p.tick()).toBe(0);
+  const turnId = p.turns()[0]!.id;
+  p.ok("turn.begin", { turnId, subscriptionId: "codex", folder: "folder" });
+  p.ok("turn.hand", { turnId });
+  expect(p.turns()).toMatchObject([{ id: turnId, handed: true }]);
+  expect(starts()).toEqual([{ task_id: p.taskId }]);
+  expect(
+    p.db.prepare("SELECT check_in_id, slot FROM check_in_runs WHERE status = 'sent'").all(),
+  ).toEqual([{ check_in_id: checkInId, slot: next }]);
+  expect(await p.check("me", undefined, active)).toMatchObject({
+    value: { confirmation: { proof: expect.any(String) } },
+  });
+});
+
+it("#6775: Run now works after confirming the team without resuming a personal pause", async () => {
+  const { p } = pausedBeforeUpdate();
+  const proof = await review(p);
+  expect(await p.check("me", undefined, undefined, proof)).toMatchObject({ ok: true });
+  p.ok("checkin.run", { checkInId: p.checkInId });
+  expect(p.turns()).toHaveLength(1);
+  expect(p.routine()).toMatchObject(personal);
+});
+
+const unsent = "The original team chat couldn't be confirmed, so nothing was sent.";
+
+it("#6775: new and previously recorded runs explain that nothing was sent without advising replacement", async () => {
+  const p = upgraded();
+  const history = async () => {
+    for (const kind of ["checkin.runs", "checkins.runs"])
+      expect(await p.check("me", kind)).toMatchObject({ value: { runs: [{ reason: unsent }] } });
+    expect(await p.check("me", "checkin.get")).toMatchObject({ value: { lastError: unsent } });
+  };
+  await history();
+  const old =
+    "The original team chat couldn't be confirmed. Make a new routine in the team chat you want.";
+  p.db.prepare("UPDATE check_in_runs SET reason = ?").run(old);
+  p.db.prepare("UPDATE check_ins SET last_error = ?").run(old);
+  await history();
+});
+
+it("#6775: an unchanged team after upgrade needs no confirmation for a personal pause", async () => {
+  const p = team();
+  p.ok("checkin.disable", { checkInId: p.checkInId });
+  p.start(true);
+  expect(await p.check()).toMatchObject({ value: null });
+  expect((await p.check("me", "checkin.get")).value).not.toHaveProperty("unconfirmedTeam");
+  p.ok("checkin.enable", { checkInId: p.checkInId });
+  expect(p.routine().enabled).toBe(true);
+});
+
+it("#6496: expired one-offs do not offer a team confirmation", async () => {
   const once = team({ kind: "once", at: NOON + HOUR });
   once.update({ goal: "Review" });
   once.restart(true);
   once.due();
   expect((await once.check()).value).not.toHaveProperty("confirmation");
+});
+
+it.each(["deleted", "replaced", "unknown", "different member"])(
+  "#6775: a personal pause with a %s original destination explains the block without offering another chat",
+  async (why) => {
+    const p = team();
+    const checkInId = p.checkInId;
+    p.ok("checkin.disable", { checkInId });
+    if (why === "deleted") p.ok("task.delete", { taskId: p.taskId });
+    if (why === "replaced") p.db.prepare("UPDATE check_ins SET task_id = ?").run(p.second);
+    if (why === "different member") p.update({ members: [lead, other] });
+    if (why === "unknown") {
+      p.update({ goal: "Review" });
+      p.db.exec("DELETE FROM events WHERE kind = 'checkin.created'");
+    }
+    p.start(true);
+    const answer = await p.check();
+    expect(answer.value).toMatchObject({ hold: "team-lost", reason: unsent, chat: null });
+    expect(answer.value).not.toHaveProperty("confirmation");
+    expect(await p.check("me", undefined, undefined, "unreviewed")).toMatchObject({ ok: false });
+    expect(p.routine()).toMatchObject(personal);
+    expect(p.db.prepare("SELECT id FROM turns").all()).toEqual([]);
+  },
+);
+
+it("#6775: pausing after the update before the first due time never releases a queued run when the team is kept", async () => {
+  const p = team();
+  const checkInId = p.checkInId;
+  p.ok("checkin.run", { checkInId });
+  p.update({ goal: "Review" });
+  p.start(true);
+  expect(await p.check()).toMatchObject({ value: null });
+  p.ok("checkin.disable", { checkInId });
+  const proof = await review(p);
+  expect(await p.check("me", undefined, undefined, proof)).toMatchObject({ ok: true });
+  p.start();
+  expect(p.turns()).toMatchObject([{ status: "failed", handed: false }]);
+  expect(p.routine()).toMatchObject(personal);
 });
