@@ -166,6 +166,10 @@ async function world(agent: Agent, signedOut?: string) {
         ),
       /** The one checked this moment. */
       shown: checked,
+      checkedIds: () =>
+        accounts()
+          .filter(({ id }) => radio(id)?.props["aria-checked"] === true)
+          .map(({ id }) => id),
       off: () => button("Create")?.props.disabled ?? button("Create bot")?.props.disabled,
       checked: async () => {
         await waitUntil(() => checked() !== undefined, "a subscription checked");
@@ -467,11 +471,12 @@ it("#6729: first setup starts on it too", async () => {
 
 it("#6729: the default of an agent the last bot isn't on doesn't move Add a bot to that agent", async () => {
   const at = await world("claude");
-  await bot(at.me);
+  const last = await bot(at.me);
+  await until(at.me.client, () => at.bindingOf(last)?.account === "codex:codex");
   await at.startOn(WORK);
   const form = await at.open();
   await fill(form);
-  await expect(form.checked()).rejects.toThrow("Timed out");
+  expect(form.checkedIds()).toEqual(["codex:codex"]);
 });
 
 it("#6729: with its agent's own signed out, only a subscription whose own look found it signed in can be chosen", () => {
