@@ -250,7 +250,7 @@ export type RoutineRun = {
   totalTokens: number | null;
   /** The session the gateway used for this run, when it reports one. */
   sessionKey: string | null;
-  /** Started with `cron.run` (Run now and the like), told by the id the gateway gave it: `isManualRunId`. */
+  /** Run now started it, or tried to: the engine says so, or the id a gateway gave it (`isManualRunId`). */
   manual: boolean;
   /**
    * On the engine: how the turn this run started went, while that turn is kept. A failed one is

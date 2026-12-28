@@ -109,6 +109,8 @@ test("#6634: a saved app shares entries with its chat and keeps them through a r
       appId: state.apps![0]!.id,
       stamp,
     }));
+    await expect(page.getByTestId("composer").getByText("App unavailable")).toBeVisible();
+    await expect(field).toBeFocused();
     await field.press("Enter");
     await expect(page.getByText("That app is no longer available.", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Remove app", exact: true }).click();
