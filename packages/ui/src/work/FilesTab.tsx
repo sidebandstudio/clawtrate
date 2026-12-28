@@ -974,12 +974,11 @@ function TaskLevel({
   const pathOf = (file: TaskFile) => file.path;
 
   // Pins: a listed file the task changed or read by its path in the workspace, one sent in chat as
-  // that file in this task. A file still being written, or gone, has none.
+  // that file in this task. A file still being written has none. One that is gone keeps the pin it
+  // has, by its name, until the person unpins it: the same file back at its place is pinned again.
   const listed = new Set(all);
   const taskPin = (file: TaskFile) =>
-    list && pins.available && !file.missing && listed.has(file)
-      ? taskFilePin(file, list, taskKey)
-      : null;
+    list && pins.available && listed.has(file) ? taskFilePin(file, list, taskKey) : null;
   // A document's pin is kept under its first format's key and holds while any format's is pinned.
   const sentPin = (entry: SentEntry): { key: string; also: string[] } | null => {
     if (!pins.available) return null;
@@ -1030,17 +1029,6 @@ function TaskLevel({
   const shown = pinned.length + changed.length + read.length + sentRows.length;
   const narrowed = narrowing(filter);
 
-  // A pinned file that is gone loses its pin without a word.
-  const { rankOf: pinRank, drop } = pins;
-  useEffect(() => {
-    if (!list) return;
-    const gone = list.files
-      .filter((file) => file.missing)
-      .map((file) => taskFilePin(file, list, taskKey))
-      .filter((key): key is string => key !== null && pinRank(key) !== undefined);
-    if (gone.length) drop(gone);
-  }, [list, taskKey, pinRank, drop]);
-
   // A press pins or unpins; focus stays on that row's pin, and a pin brings the list to its top.
   const listRef = useRef<HTMLDivElement>(null);
   const pressed = useRef<{ key: string; at: number; pinning: boolean } | null>(null);
@@ -1088,6 +1076,7 @@ function TaskLevel({
     occurrences.set(key, count + 1);
     return `${count}:${key}`;
   };
+  const away = pinned.filter((each) => each.file?.missing === true);
   // Pinned files first, then what the bot handed over in this task (F-635).
   const pinnedGroup = pinned.length > 0 && (
     <>
@@ -1118,6 +1107,20 @@ function TaskLevel({
           ),
         )}
       </ul>
+      {away.length > 0 && (
+        <div className="files-alert" data-tone="quiet" data-testid="library-pins-missing">
+          <span className="library-pin-note">
+            {away.length === 1
+              ? `${away[0]!.name} isn't there now. It stays pinned until you unpin it.`
+              : `${away.length} pinned files aren't there now. They stay pinned until you unpin them.`}
+          </span>
+          {online && !error && (
+            <button type="button" className="button" onClick={files.refresh} disabled={loading}>
+              Check again
+            </button>
+          )}
+        </div>
+      )}
     </>
   );
   // Keep the same rows mounted while the task list loads or fails. The sent group goes
@@ -1139,7 +1142,8 @@ function TaskLevel({
       />
     </Fragment>
   );
-  const pinFor = (file: TaskFile) => rowPin(taskPin(file));
+  // Only unpinned rows use pinFor. A missing file can lose an existing pin but cannot gain one.
+  const pinFor = (file: TaskFile) => (file.missing ? undefined : rowPin(taskPin(file)));
   const commands =
     list && transcript && commandsSince(transcript, list.checkedAt)
       ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
@@ -1245,7 +1249,7 @@ function TaskLevel({
           <span className="empty-mark">
             <PinIcon />
           </span>
-          <h3>No pinned files</h3>
+          <h3>{unchecked ? "No pins among the files checked" : "No pinned files"}</h3>
           <button type="button" className="button" onClick={() => onFilter(NO_FILTER)}>
             Show all files
           </button>
