@@ -3195,6 +3195,12 @@ export interface SubscriptionSignIn {
   lastSignIn: SignInEnd | null;
   /** With `lastSignIn`, that sign-in's own mark, as its start gave it (#4119). */
   lastSignInId?: string | null;
+  /**
+   * On a named one only: when the look that found `state` ended, by the engine's clock. Absent until
+   * one of its own has finished; a default one's is on its agent's row. It moving alone sends no
+   * shell, as there.
+   */
+  lookedAt?: number;
 }
 
 /**

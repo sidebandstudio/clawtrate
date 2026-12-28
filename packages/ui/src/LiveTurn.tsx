@@ -19,6 +19,8 @@ import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AgentUpdate, FirstRun } from "./setup/FirstRun.tsx";
 import {
   canCheck,
+  canRetry,
+  canStop,
   checkRunPlan,
   closeCheck,
   noteSignIn,
@@ -646,7 +648,7 @@ function RunEndingCard({
       activeCheck.current = null;
     };
   }, [check]);
-  const source = { connection, accounts, engineAgents: programs.engineAgents };
+  const source = { connection, accounts, bots, engineAgents: programs.engineAgents };
   if (
     check &&
     (check.plan.runId !== run.id ||
@@ -1083,7 +1085,7 @@ function RunEndingCard({
         look.lookedAt > run.endedAt
       : status === "ready";
     const canRepair =
-      connection.canManage && runsComputer(connection) && (missing || (!!plan && !behind));
+      connection.canManage && runsComputer(connection) && (missing || plan !== null);
     const checkAgain = () => {
       activeCheck.current = null;
       if (plan)
@@ -1093,6 +1095,10 @@ function RunEndingCard({
           (command) => bridge.invoke(command),
           setCheck,
         );
+    };
+    // The bot can have moved since this was drawn: the press goes by the record as it is now.
+    const retryHere = () => {
+      if (!plan || canRetry(bridge.getState(), plan, check)) tryAgain();
     };
     const retries = ready || there !== undefined;
     return (
@@ -1122,7 +1128,7 @@ function RunEndingCard({
                 data-variant="primary"
                 disabled={retries && (retrying || behind)}
                 onClick={
-                  retries ? () => tryAgain() : missing ? () => requestAgentsPage(agent) : checkAgain
+                  retries ? retryHere : missing ? () => requestAgentsPage(agent) : checkAgain
                 }
               >
                 {retries ? "Try again" : missing ? FR.setUp : FR.signIn}
@@ -1147,7 +1153,7 @@ function RunEndingCard({
               checkAgain,
               current: () =>
                 activeCheck.current?.plan === check.plan && canCheck(bridge.getState(), check.plan),
-              canStop: () => canCheck(bridge.getState(), check.plan),
+              canStop: () => canStop(bridge.getState(), check.plan),
               note: (answer) => setCheck((was) => noteSignIn(was, check, answer)),
             }}
             onStart={() => {}}

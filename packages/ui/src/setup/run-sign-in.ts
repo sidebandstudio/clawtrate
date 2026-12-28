@@ -10,7 +10,7 @@ import type {
 } from "@clawtrate/core";
 import { runsComputer } from "../access.ts";
 
-type Source = Pick<ClawtrateState, "connection" | "accounts"> & {
+type Source = Pick<ClawtrateState, "connection" | "accounts" | "bots"> & {
   engineAgents?: EngineAgent[] | undefined;
 };
 
@@ -32,7 +32,10 @@ export type RunCheck = {
   closed?: true;
 };
 
-/** A binding alone cannot say what failed. A different binding cannot retry on that plan. */
+/**
+ * A binding alone cannot say what failed. A different binding cannot retry on that plan, and nor can
+ * a bot that works on another computer now: its agent's plan there is not the one that failed here.
+ */
 export function planForRun(
   source: Source,
   botId: string,
@@ -40,10 +43,12 @@ export function planForRun(
   endedAt: number | null,
   subscription: string | undefined,
 ): RunPlan | null {
-  const { connection, accounts, engineAgents } = source;
+  const { connection, accounts, bots, engineAgents } = source;
   const { gatewayId, target, hello } = connection;
   if (!subscription || !gatewayId || endedAt === null || connection.status !== "connected")
     return null;
+  const bot = bots.find((each) => each.id === botId);
+  if (!bot || bot.worksOn !== undefined) return null;
   const binding = accounts.bindings.find((each) => each.botId === botId);
   const agent = engineAgents?.find((row) => row.agent === binding?.provider)?.agent;
   if (!agent || binding?.account !== `${agent}:${subscription}`) return null;
@@ -58,18 +63,44 @@ export function planForRun(
   return { gatewayId, target, hello, botId, runId, agent, subscription, profileId, endedAt };
 }
 
-export function canCheck(source: Source, plan: RunPlan): boolean {
-  const { connection } = source;
+/** Whether the bot would still run on `plan`, on the connection it was read on. */
+function stillRunsOn(source: Source, plan: RunPlan): boolean {
   const now = planForRun(source, plan.botId, plan.runId, plan.endedAt, plan.subscription);
   return (
-    connection.engine === true &&
-    connection.canManage &&
-    runsComputer(connection) &&
     now?.profileId === plan.profileId &&
     now.agent === plan.agent &&
     now.gatewayId === plan.gatewayId &&
     now.target === plan.target &&
     now.hello === plan.hello
+  );
+}
+
+export function canCheck(source: Source, plan: RunPlan): boolean {
+  const { connection } = source;
+  return (
+    connection.engine === true &&
+    connection.canManage &&
+    runsComputer(connection) &&
+    stillRunsOn(source, plan)
+  );
+}
+
+/**
+ * Whether the stop of a sign-in started for `plan` may be asked for: never of another computer. Also
+ * once its bot has moved, and while the connection is away, when it goes on the next one.
+ */
+export const canStop = ({ connection }: Pick<Source, "connection">, plan: RunPlan): boolean =>
+  connection.gatewayId === null || connection.gatewayId === plan.gatewayId;
+
+/** Whether Try again would send to `plan`, found signed in since the run ended. No rights of its own. */
+export function canRetry(source: Source, plan: RunPlan, check: RunCheck | null): boolean {
+  const row = source.engineAgents?.find((each) => each.agent === plan.agent);
+  const account = source.accounts.accounts.find((each) => each.id === plan.profileId);
+  return (
+    !!row &&
+    !!account &&
+    stillRunsOn(source, plan) &&
+    signInState(plan, row, account, check) === "ready"
   );
 }
 
@@ -133,11 +164,17 @@ export function noteSignIn(
   return current.attempt === attempt ? current : { ...current, attempt };
 }
 
-/** A named subscription has its own look and its own sign-in end. Never borrow either. */
+/**
+ * A named subscription has its own look and its own sign-in end. Never borrow either. With no check
+ * from here, as for a person who may not start one, its own look after the run ended says it.
+ */
 export function signInState(
   plan: RunPlan,
   row: Pick<EngineAgent, "agent" | "state" | "lookedAt" | "checkFailed">,
-  account: Pick<GatewayAccount, "id" | "ownSignIn" | "ownLastSignInId" | "ownLastSignIn">,
+  account: Pick<
+    GatewayAccount,
+    "id" | "ownSignIn" | "ownLastSignInId" | "ownLastSignIn" | "ownLookedAt"
+  >,
   check: RunCheck | null,
 ) {
   if (row.agent !== plan.agent || account.id !== plan.profileId) return "unchecked";
@@ -158,7 +195,10 @@ export function signInState(
       row.lookedAt > plan.endedAt
       ? row.state
       : "unchecked";
-  if (!check) return "unchecked";
+  if (!check)
+    return account.ownLookedAt !== undefined && account.ownLookedAt > plan.endedAt
+      ? (account.ownSignIn ?? "unchecked")
+      : "unchecked";
   if (
     check.attempt !== undefined &&
     account.ownLastSignInId === check.attempt &&

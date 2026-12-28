@@ -1278,6 +1278,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       lastSignIn,
       // Its mark, with the end it is of: none without one, as for a folder no longer there.
       ...(lastSignIn === null ? {} : { lastSignInId: lastSignIns.get(key)?.id ?? null }),
+      ...(subscription.isDefault || seen === undefined ? {} : { lookedAt: seen.lookedAt }),
     };
   };
 

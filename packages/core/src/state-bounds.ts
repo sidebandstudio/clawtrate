@@ -2180,6 +2180,7 @@ const account = object<GatewayAccount>()({
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
+  ownLookedAt: NUMBER,
   subscription: ID,
   models: list(MAX_ACCOUNT_MODELS, catalogModel),
   noGoogle: FLAG,

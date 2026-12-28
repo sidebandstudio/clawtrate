@@ -1213,10 +1213,14 @@ describe("a bot whose subscription is used up", () => {
     };
     const [, juniper, marlow] = BOTS as [Bot, Bot, Bot];
     const plain = folded();
-    const signedOutRun = { message: "", kind: "not-signed-in" };
+    const signedOutRun = { message: "", kind: "not-signed-in", subscription: "codex" };
     const missingRun = { message: "", kind: "not-found" };
     expect(all(marlow, signedOutRun, plain)).toEqual(["Sign in", "Get help"]);
     expect(all(marlow, signedOutRun, plain, false)).toEqual(["Get help"]);
+    // A run that doesn't say which plan it was on, or whose bot has another now: none is guessed.
+    const unnamed = { ...signedOutRun, subscription: undefined };
+    expect(all(marlow, unnamed, plain)).toEqual(["Get help"]);
+    expect(all(marlow, { ...signedOutRun, subscription: "side" }, plain)).toEqual(["Get help"]);
     expect(all(marlow, missingRun, plain)).toEqual(["Set up", "Get help"]);
     const limit = failed("usage-limit", UNTIL).error;
     const spent = recordWith({ work: UNTIL });

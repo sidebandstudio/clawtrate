@@ -2261,6 +2261,37 @@ describe("a sign-in", () => {
     },
   );
 
+  it("#6507: a named subscription's row says when its own last finished look ended, never its agent's", async () => {
+    const e = setUpWork();
+    placeProgram(e.folder, "claude");
+    const { id, home } = e.addSubscription("claude");
+    const row = () => e.work.signInOf({ id, agent: "claude", isDefault: false })!;
+    const look = (subscription: string) => e.call("agents.look", { subscription, fresh: true });
+    await look("claude");
+    expect(row()).not.toHaveProperty("lookedAt");
+    e.clock.advance(1_000);
+    e.claude.state.signed = "yes";
+    await look(id);
+    const first = row().lookedAt!;
+    expect(first).toBeGreaterThanOrEqual(1_000);
+    expect(row().state).toBe("ready");
+    // A later look that says the same is newer evidence; one of the agent's own is none.
+    e.clock.advance(1_000);
+    await look("claude");
+    expect(row().lookedAt).toBe(first);
+    await look(id);
+    expect(row().lookedAt).toBeGreaterThan(first);
+    // The agent's own has its time on its agent's row alone.
+    expect(e.work.signInOf({ id: "claude", agent: "claude", isDefault: true })).not.toHaveProperty(
+      "lookedAt",
+    );
+    // Another folder at its path: what the one before was found to be says nothing of it.
+    renameSync(home, join(tempDir("before-"), "home"));
+    mkdirSync(home);
+    await look(id);
+    expect(row()).not.toHaveProperty("lookedAt");
+  });
+
   it("#5858: a sign-in that ended with no one signed in still says so, after one look from after its end", async () => {
     for (const [away, lastSignIn] of [
       [false, "not-finished"],

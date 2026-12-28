@@ -1864,7 +1864,10 @@ export function FirstRun({
     const row = agents[0]!;
     const name = providerName(account, accounts);
     const named = account.subscription !== row.agent;
-    const showStep = status === "not-signed-in" && startsSignIn(row) && !isOff(row);
+    const signedOut = status === "not-signed-in" && !isOff(row);
+    // The agent's own steps also say how, where the engine can't start it. Signing in inside the
+    // agent itself is never a named plan's way: that one only says it is signed out.
+    const showStep = signedOut && (!named || startsSignIn(row));
     return (
       <Dialog kind="page" labelledBy="run-plan-title" onClose={onClose} testId="run-sign-in">
         <div className="fr-page">
@@ -1891,7 +1894,9 @@ export function FirstRun({
                   ? W.checking(name)
                   : status === "ready"
                     ? W.ready
-                    : W.unchecked(name)}
+                    : signedOut
+                      ? W.notSignedIn
+                      : W.unchecked(name)}
               </p>
               {status !== "looking" && status !== "ready" && (
                 <Button primary onClick={repair.checkAgain}>

@@ -4,6 +4,8 @@ import type { ClawtrateState } from "@clawtrate/core";
 import { pageOf, requestAgentsPage, setAgentsPageHandler } from "../src/setup/agents-page.ts";
 import {
   canCheck,
+  canRetry,
+  canStop,
   checkRunPlan,
   closeCheck,
   noteSignIn,
@@ -23,6 +25,7 @@ function card(subscription = "codex") {
   };
   const state = {
     engineAgents: [row],
+    bots: [{ id: "bot" }],
     connection: {
       engine: true,
       gatewayId: "one",
@@ -212,4 +215,50 @@ it("#6507: Already after Back needs this opening's answer and the same account's
   );
   assert.equal(signInState(at.plan, at.row, at.account, already), "ready");
   assert.equal(at.commands.length, 2);
+});
+
+it("#6507: a bot moved to another computer has no plan to check or retry, whenever it moves", async () => {
+  const at = card();
+  const row = { ...at.row, lookedAt: 101 };
+  at.state.engineAgents = [row] as never;
+  assert.equal(canRetry(at.state, at.plan, at.read()), true);
+  const move = (worksOn?: string) => {
+    at.state.bots = [{ id: "bot", ...(worksOn && { worksOn }) }] as never;
+  };
+  // While the check is out: its answer is of a computer the bot has left.
+  const late = Promise.withResolvers<void>();
+  const pending = at.press(late.promise);
+  move("other");
+  late.resolve();
+  await pending;
+  assert.equal(at.read()?.phase, "failed");
+  // After it: the same agent, plan and binding there are not the ones that were checked.
+  assert.equal(planForRun(at.state, "bot", "run", 100, "codex"), null);
+  assert.equal(canCheck(at.state, at.plan), false);
+  assert.equal(canRetry(at.state, at.plan, null), false);
+  // What was started here can still be stopped, also from the next connection to this computer.
+  assert.equal(canStop(at.state, at.plan), true);
+  Object.assign(at.state.connection, { status: "disconnected", hello: 2 });
+  assert.equal(canStop(at.state, at.plan), true);
+  at.state.connection.gatewayId = "two";
+  assert.equal(canStop(at.state, at.plan), false);
+  Object.assign(at.state.connection, { status: "connected", hello: 1, gatewayId: "one" });
+  move();
+  assert.equal(canRetry(at.state, at.plan, null), true);
+  at.state.bots = [];
+  assert.equal(canRetry(at.state, at.plan, null), false);
+});
+
+it("#6507: a named plan's own look after the failure restores retry with no check from here", () => {
+  const at = card("work");
+  const seen = (change: object, row: object = at.row) =>
+    signInState(at.plan, row as never, { ...at.account, ...change }, null);
+  assert.equal(seen({ ownLookedAt: 101 }), "ready");
+  assert.equal(seen({ ownLookedAt: 101, ownSignIn: "not-signed-in" }), "not-signed-in");
+  // From before the failure, at it, or with no time: it says nothing of it.
+  for (const ownLookedAt of [99, 100, undefined]) assert.equal(seen({ ownLookedAt }), "unchecked");
+  // Nor does a sign-in that ended with no time, the agent's own later look, or another plan's.
+  assert.equal(seen({ ownLastSignIn: "finished", ownLastSignInId: "one" }), "unchecked");
+  assert.equal(seen({}, { ...at.row, lookedAt: 101 }), "unchecked");
+  assert.equal(seen({ ownLookedAt: 101, id: "codex:other" }), "unchecked");
 });
