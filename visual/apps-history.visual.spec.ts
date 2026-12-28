@@ -3,6 +3,10 @@ import type { AppActivity, BridgeCommand, RemovedApp } from "../packages/core/sr
 import { rail, sent, setState, surface, view } from "./apps-helpers.ts";
 import { contextFor, expect, openFixture, picture, SIZES, THEMES } from "./fixture.ts";
 
+type FixtureWindow = {
+  clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+};
+
 const history = (page: Page) => page.getByTestId("app-history");
 const open = async (page: Page, item: string) => {
   await view(page).getByRole("button", { name: "More for Workouts" }).click();
@@ -64,11 +68,7 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         expect(await sent(page, "useAppVersion")).toHaveLength(0);
         await expect(view(page).getByRole("button", { name: "More for Workouts" })).toBeFocused();
         await page.evaluate(() => {
-          const fixture = (
-            window as unknown as {
-              clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
-            }
-          ).clawtrateFixture;
+          const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
           const invoke = fixture.invoke.bind(fixture);
           fixture.invoke = async (command) => {
             if (command.type === "undoAppChange")
@@ -105,6 +105,36 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await shot(page, "export");
         await close(page);
       });
+      test("#6634: What changed shows both long values before Undo", async ({ page }) => {
+        if (size.phone) await page.setViewportSize({ width: 360, height: size.height });
+        await start(page);
+        await work(page);
+        await page.evaluate(() => {
+          const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) => {
+            const result = await invoke(command);
+            if (command.type !== "readAppActivity") return result;
+            const change = (result as AppActivity).changes[0]!;
+            change.op = "update";
+            change.fields = [
+              {
+                label: "Note",
+                type: "text",
+                before: "Keep the weight steady and take two minutes to rest between sets.",
+                value: "SquatTrainingBlock".repeat(5),
+              },
+            ];
+            return { changes: [change], next: null };
+          };
+        });
+        await open(page, "What changed…");
+        const facts = history(page).getByText(/SquatTrainingBlock/);
+        await expect(facts).toContainText("Keep the weight steady");
+        expect(await facts.evaluate((row) => row.scrollWidth <= row.clientWidth)).toBe(true);
+        await expect(history(page).getByRole("button", { name: "Undo" })).toBeInViewport();
+        await shot(page, "long");
+      });
       test("#6634: Export counts unsaved changes and still offers the saved entries", async ({
         page,
       }) => {
@@ -113,11 +143,11 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await expect(surface(page).getByRole("group", { name: "1 entry not saved" })).toBeVisible();
         await open(page, "Export…");
         await expect(history(page)).toContainText(
-          "1 change on this device isn’t saved yet, so it won’t be in the file.",
+          "1 change on this device isn’t saved yet, so it may be missing from the file.",
         );
         await shot(page, "export-unsaved");
         await history(page).getByText("Save CSV").click();
-        await expect(history(page)).toContainText("Downloaded Workouts - sets.csv");
+        await expect(history(page)).toContainText("Requested download of Workouts - sets.csv");
         await close(page);
         await setState(page, (s) => ({
           ...s,
@@ -126,7 +156,7 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await surface(page).frameLocator("iframe").getByRole("button", { name: "Log set" }).click();
         await open(page, "Export…");
         await expect(history(page)).toContainText(
-          "2 changes on this device aren’t saved yet, so they won’t be in the file.",
+          "2 changes on this device aren’t saved yet, so they may be missing from the file.",
         );
         await setState(page, (s) => ({
           ...s,
@@ -207,11 +237,7 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await expect(view(page).getByRole("button", { name: "Recently deleted" })).toBeVisible();
         await shot(page, "last");
         await page.evaluate(() => {
-          const fixture = (
-            window as unknown as {
-              clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
-            }
-          ).clawtrateFixture;
+          const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
           const invoke = fixture.invoke.bind(fixture);
           fixture.invoke = async (command) => {
             const answer = await invoke(command);
@@ -253,11 +279,7 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await start(page);
         await work(page);
         await page.evaluate(() => {
-          const fixture = (
-            window as unknown as {
-              clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
-            }
-          ).clawtrateFixture;
+          const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
           const invoke = fixture.invoke.bind(fixture);
           let reads = 0;
           fixture.invoke = (command) => {
@@ -294,3 +316,129 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await shot(page, "gone");
       });
     });
+
+test.describe("app history reads", () => {
+  test.use(contextFor(SIZES[0]!));
+
+  test("#6634: Export counts stored changes even when the app fails to load", async ({ page }) => {
+    await openFixture(page, "apps=refused");
+    await page.evaluate(() => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command) => {
+        if (command.type !== "readAppSource") return invoke(command);
+        fixture.invoke = invoke;
+        throw new Error("Unavailable");
+      };
+    });
+    await rail(page).getByRole("button", { name: "Workouts", exact: true }).click();
+    await expect(surface(page).getByText("The app didn’t load.")).toBeVisible();
+    await open(page, "Export…");
+    await expect(history(page).getByText("Save CSV")).toBeEnabled();
+    await expect(history(page)).toContainText("1 change on this device");
+    await page.keyboard.press("Escape");
+    await surface(page).getByText("Try again").click();
+    await surface(page).getByRole("button", { name: "Discard" }).click();
+    await open(page, "Export…");
+    await expect(history(page).getByText("Save CSV")).toBeEnabled();
+    await expect(history(page)).not.toContainText("on this device");
+  });
+
+  test("#6634: earlier changes can be retried and a fresh list clears the error", async ({
+    page,
+  }) => {
+    await openFixture(page, "apps=some");
+    await work(page);
+    await page.evaluate(() => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      let earlier = 0;
+      fixture.invoke = async (command) => {
+        if (command.type === "readAppActivity" && command.before && ++earlier !== 2)
+          throw new Error("Unavailable");
+        return invoke(command);
+      };
+    });
+    await open(page, "What changed…");
+    const more = history(page).getByText("Show earlier changes");
+    const alert = history(page).getByRole("alert");
+    const undo = history(page).getByRole("button", { name: "Undo" });
+    await more.click();
+    await expect(alert).toBeVisible();
+    await expect(undo).toHaveCount(50);
+    await expect(history(page).getByText("Try again")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(undo).toHaveCount(100);
+    await expect(alert).toHaveCount(0);
+    await more.click();
+    await expect(alert).toBeVisible();
+    await setState(page, (s) => ({
+      ...s,
+      apps: s.apps!.map((app) => (app.id === "app-workouts" ? { ...app, version: 1 } : app)),
+    }));
+    await expect(undo).toHaveCount(50);
+    await expect(alert).toHaveCount(0);
+  });
+
+  test("#6634: Export warns about a write still awaiting its answer", async ({ page }) => {
+    await openFixture(page, "apps=some");
+    await work(page);
+    await page.evaluate(() => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command) => {
+        if (command.type === "writeApp")
+          await new Promise<void>((resolve) =>
+            window.addEventListener("save-entry", () => resolve(), { once: true }),
+          );
+        return invoke(command);
+      };
+    });
+    await surface(page).frameLocator("iframe").getByRole("button", { name: "Log set" }).click();
+    await open(page, "Export…");
+    await expect(history(page)).toContainText("1 change on this device");
+    await expect(history(page).getByText("Save JSON")).toBeEnabled();
+    await page.evaluate(() => window.dispatchEvent(new Event("save-entry")));
+    await expect(history(page)).not.toContainText("on this device");
+  });
+
+  test("#6634: a version change clears the error when the list loads", async ({ page }) => {
+    await openFixture(page, "apps=some");
+    await work(page);
+    await page.evaluate(() => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command) => {
+        if (command.type !== "readAppActivity") return invoke(command);
+        fixture.invoke = invoke;
+        throw new Error("Unavailable");
+      };
+    });
+    await open(page, "What changed…");
+    await expect(history(page).getByText("Try again")).toBeVisible();
+    await setState(page, (s) => ({
+      ...s,
+      apps: s.apps!.map((app) => (app.id === "app-workouts" ? { ...app, version: 1 } : app)),
+    }));
+    await expect(history(page).getByText("Show earlier changes")).toBeVisible();
+    await expect(history(page).getByRole("alert")).toHaveCount(0);
+  });
+
+  test("#6634: Recently deleted stays reachable after a failed lookup", async ({ page }) => {
+    await openFixture(page, "apps=some");
+    await page.evaluate(() => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      let reads = 0;
+      fixture.invoke = async (command) => {
+        if (command.type === "listRemovedApps" && ++reads <= 2) throw new Error("Unavailable");
+        return invoke(command);
+      };
+    });
+    await library(page);
+    await expect(view(page).getByRole("button", { name: "Recently deleted" })).toBeVisible();
+    await deleted(page);
+    await history(page).getByText("Try again").click();
+    await expect(history(page).getByText("No recently deleted apps")).toBeVisible();
+  });
+});

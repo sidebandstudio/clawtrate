@@ -29,6 +29,7 @@ import {
   downloadMark,
   HANDED_SAVE_STALLED,
   MARK_TIMEOUT_MS,
+  MAX_REMEMBERED_BYTES,
   safeFileName,
   untilStopped,
   writeExactly,
@@ -258,6 +259,29 @@ describe("saving a file the Work pane holds", () => {
       name: "usage.png",
     });
     expect(new Uint8Array(readFileSync(target))).toEqual(bytes);
+  });
+
+  it("#6634: a large export fails verification if another writer appends during readback", async () => {
+    const target = join(folder(), "sets.csv");
+    const disk = {
+      ...real,
+      open,
+      async stat(path: string) {
+        const info = await stat(path);
+        if (path === target && info.size === MAX_REMEMBERED_BYTES + 1)
+          writeFileSync(path, "extra", { flag: "a" });
+        return info;
+      },
+    };
+    const pieces = (async function* () {
+      const chunk = new Uint8Array(1024 * 1024);
+      for (let i = 0; i < MAX_REMEMBERED_BYTES; i += chunk.length) yield chunk;
+      yield Uint8Array.of(1);
+    })();
+    expect(await writePieces(disk, target, null, pieces, noMark)).toMatchObject({
+      status: "failed",
+      target: "unknown",
+    });
   });
 
   it("#6117: an export replaces the old file once another program lets go, without writing it twice", async () => {

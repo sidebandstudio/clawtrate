@@ -154,7 +154,10 @@ export function useShelf(chat: {
     // and a reply chosen meanwhile stays the reply.
     if (mounted.current) latest.current.onEdited(latest.current.replying === null ? quote : null);
     copies.keep(key, back.attachments);
-    const put = returnedDraft({ text: drafts.get(key), chip: drafts.chip(key) }, [{ words, chip }]);
+    const put = returnedDraft(
+      { text: drafts.get(key), chip: drafts.chip(key), app: drafts.app(key) },
+      [{ words, chip, app: back.app ?? null }],
+    );
     // A message this composer didn't send keeps the tasks it links, which the engine took off its
     // words.
     const linked = pressed?.taskKeys ?? back.links;
@@ -163,6 +166,8 @@ export function useShelf(chat: {
       put.text,
       put.chip,
       linked && [...new Set([...linked, ...drafts.taskKeys(key)])],
+      undefined,
+      put.app ?? null,
     );
   };
 
