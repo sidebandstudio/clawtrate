@@ -996,6 +996,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       notifier,
       clock,
       connected: deviceConnected,
+      widgets: (state) => state.shellWidgets(),
       standing: (scopes, id) => standing(scopes, id),
       ...push,
     });

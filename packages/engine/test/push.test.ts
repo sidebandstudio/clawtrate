@@ -50,6 +50,7 @@ import {
   connect,
   freePort,
   manualClock,
+  markOwn,
   owner,
   SECRET,
   serve,
@@ -977,6 +978,63 @@ const parsed = (sender: StandInSender) =>
   sender.bodies.map((body) => JSON.parse(body) as Record<string, string>);
 
 describe("notifications to a closed device", () => {
+  it("#7457: a bot's update_widget reaches only the original owner's phone as a sealed layout", async () => {
+    const sender = await standInSender();
+    const design = { name: "Next", sizes: { small: { type: "text", text: "{next}" } } };
+    const input = { design, values: { next: "Plant seeds" } };
+    const update = { widget: "", values: { next: "Water" } };
+    const { engine, me, clock } = await engineWith(
+      [
+        [
+          [{ type: "tool", id: "make", tool: "make_widget", input }],
+          [{ type: "tool", id: "change", tool: "update_widget", input: update }],
+        ],
+      ],
+      { pushUrl: sender.url },
+    );
+    const { taskId, botId } = await botAndTask(me);
+    const mine = await pairDevice(engine.port, me);
+    await markOwn(me, mine.peer, mine.id);
+    const other = await pairDevice(engine.port, me);
+    const own = phoneKey();
+    for (const phone of [mine, other]) {
+      const address = phone === mine ? "mine" : "other";
+      const key = phone === mine ? own.key : phoneKey().key;
+      expect(
+        await ask(phone.peer, "call", "device.push.set", {
+          address,
+          key,
+          widgets: address + "-widgets",
+        }),
+      ).toEqual({ value: null });
+    }
+    await message(me, taskId);
+    await sender.received(1);
+    const open = (index: number) => {
+      const body = parsed(sender)[index]!;
+      expect(body).toEqual({ address: "mine-widgets", sealed: expect.any(String) });
+      return JSON.parse(own.open(body.sealed!)).widgets;
+    };
+    update.widget = open(0)[0].id;
+    await message(me, taskId);
+    clock.advance(60_000);
+    await sender.received(2);
+    expect(open(1)).toMatchObject([
+      {
+        id: update.widget,
+        botId,
+        taskId,
+        widget: { name: "Next", moments: [{ sizes: { small: { text: "Water" } } }] },
+      },
+    ]);
+    await command(me, "widget.remove", { widgetId: update.widget });
+    await markOwn(me, mine.peer, mine.id, false);
+    clock.advance(60_000);
+    await settle();
+    expect(sender.bodies).toHaveLength(2);
+    expect(sender.bodies.join("")).not.toContain("Water");
+  });
+
   it("#7457: an old sender pauses new pushes for this phone until it registers again", async () => {
     const sender = await standInSender();
     const record = testRecord(undefined, {
@@ -988,7 +1046,8 @@ describe("notifications to a closed device", () => {
     const clock = manualClock();
     const { port } = await serve(record, { clock, push: { url: sender.url, widgets: () => [] } });
     const me = await owner(port);
-    const { peer } = await pairDevice(port, me);
+    const { peer, id } = await pairDevice(port, me);
+    await markOwn(me, peer, id);
     const registration = {
       address: ADDRESS,
       widgets: "widgets",

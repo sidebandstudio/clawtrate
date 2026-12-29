@@ -39,7 +39,7 @@ export function widgetPushes(options: {
   clock: DevicesClock;
   connected(id: string): boolean;
   standing(scopes: readonly Scope[], id: string): Standing | undefined;
-  widgets?: WidgetsFor;
+  widgets: WidgetsFor;
   log?: (line: string) => void;
 }) {
   const { record, devices, notifier, clock, connected, standing, widgets, log } = options;
@@ -73,14 +73,12 @@ export function widgetPushes(options: {
 
   const refresh = (phone: Phone) => {
     const { id, choices, key } = phone;
-    if (!widgets || !choices?.widgets || !key) return;
+    if (!choices?.widgets || !key || !devices.ownerApproval(id)()) return;
     const pending = cooling.get(id);
     if (pending) {
       pending.changed = true;
       return;
     }
-    const role = standing(phone.scopes, id);
-    if (role === "removed" || role === "unclaimed" || role === "unassigned") return;
     const cancel = clock.after(60_000, () => {
       const changed = cooling.get(id)?.changed;
       cooling.delete(id);

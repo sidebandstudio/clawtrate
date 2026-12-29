@@ -18,6 +18,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   connect as connectPeer,
+  markOwn,
   owner,
   SECRET,
   serve,
@@ -137,7 +138,7 @@ async function pair(port: number, me: Peer) {
   phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code: value.code, name: "Phone" } });
   const welcome = await phone.next();
   expect(welcome).toMatchObject({ t: "welcome", pushWidgets: true });
-  return { phone, token: (welcome.device as { token: string }).token };
+  return { phone, ...(welcome.device as { id: string; token: string }) };
 }
 
 describe("the engine through the push sender", () => {
@@ -182,7 +183,8 @@ describe("the engine through the push sender", () => {
     let kept = [item("a", "Private"), item("b", "Also private")];
     const server = await serve(record, { clock, push: { url, widgets: () => kept } });
     const me = await owner(server.port);
-    const { phone } = await pair(server.port, me);
+    const { phone, id } = await pair(server.port, me);
+    await markOwn(me, phone, id);
     const own = createECDH("prime256v1");
     own.generateKeys();
     const auth = randomBytes(16);
