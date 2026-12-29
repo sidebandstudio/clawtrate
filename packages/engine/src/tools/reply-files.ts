@@ -10,6 +10,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { readBotBytes } from "../bots/index.ts";
+import { replyDocument } from "../reply-markup.ts";
 import type { EngineRecord } from "../record.ts";
 import type { CommitResult, Payload } from "../types.ts";
 import { MAX_SENT_FILE_BYTES } from "../wire/frames.ts";
@@ -22,6 +23,7 @@ export const MAX_LINKED_FILES = 8;
 /** The parser supplies the address and the exact span to replace, even with code in the label.
  * Collect the whole reply before handing anything over. Code samples have no destinations. */
 function destinations(text: string) {
+  if (replyDocument(text)) return [];
   const links: { start: number; end: number; href: string }[] = [];
   try {
     fromMarkdown(text, {
@@ -31,6 +33,11 @@ function destinations(text: string) {
         {
           exit: {
             resourceDestination(token) {
+              // Image descriptions become plain alternative text, even when they contain links.
+              if (
+                this.stack.some((parent, i) => i < this.stack.length - 1 && parent.type === "image")
+              )
+                return;
               const node = this.stack.at(-1);
               if (node?.type === "link" || node?.type === "image")
                 links.push({ start: token.start.offset, end: token.end.offset, href: node.url });

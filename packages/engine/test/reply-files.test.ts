@@ -150,6 +150,21 @@ describe("files a bot's reply links in its own folder", () => {
     expect(messages[1]?.text).toBe(examples + "\n\n[Read `" + sample + "`](" + url + ' "open")');
   });
 
+  async function staysAsWritten(source: string) {
+    const e = await engine(() => source);
+    const { messages } = await e.run();
+    expect(messages.some((message) => message.file)).toBe(false);
+    expect(messages[1]?.text).toBe(source);
+  }
+
+  it("#7320: a complete HTML example stays intact and hands over no file", async () => {
+    await staysAsWritten("<!doctype html>\n<html>\n\n[Proposal](drafts/essay.pdf)\n\n</html>");
+  });
+
+  it("#7320: a link in a picture description stays text and hands over no file", async () => {
+    await staysAsWritten("![See [Proposal](drafts/essay.pdf)](https://example.com/view.png)");
+  });
+
   it("#7322: a relative or sandbox link decodes the name once before handing over the file", async () => {
     const e = await engine((folder) => {
       for (const name of ["R&D.txt", "R%26D.txt", "fig#2.txt"])

@@ -1,4 +1,5 @@
 import { MAX_DRAWN_PAGE_BYTES, MAX_MARKDOWN_NESTING } from "@clawtrate/core";
+import { replyDocument } from "@clawtrate/engine/reply-markup";
 import type { Root, RootContent, PhrasingContent } from "mdast";
 
 export type ReplyPage = {
@@ -43,12 +44,9 @@ function decorations(children: PhrasingContent[]): PhrasingContent[] {
 export function replyMarkup() {
   return (tree: Root, file: { value: string | Uint8Array }) => {
     const source = String(file.value);
-    const whole = /^\s*(?:<!doctype\s+html\s*>\s*)?<(html|svg)\b/i.exec(source);
-    if (
-      whole &&
-      /<\/(html|svg)>\s*$/i.exec(source)?.[1]?.toLowerCase() === whole[1]!.toLowerCase()
-    ) {
-      tree.children = [{ type: "code", lang: whole[1]!.toLowerCase(), value: source }];
+    const whole = replyDocument(source);
+    if (whole) {
+      tree.children = [{ type: "code", lang: whole, value: source }];
       return;
     }
     const visit = (parent: Root | RootContent) => {

@@ -28,6 +28,7 @@
     "./version": "./src/version.ts",
     "./mark-words": "./src/devices/mark-words.ts",
     "./paired-words": "./src/devices/paired-words.ts",
+    "./reply-markup": "./src/reply-markup.ts",
     "./question-words": "./src/question-words.ts",
     "./memory-items": "./src/memory/items.ts",
     "./skill-file": "./src/bots/skill-file.ts",
