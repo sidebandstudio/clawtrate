@@ -31,6 +31,7 @@ import type { OpenApp } from "../open-apps.ts";
 import { APPS_WORDS as W } from "../presentation/apps.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
+import { useInFront } from "./motion.ts";
 import { pageColours, PageSlot, PageWebView } from "./PageWebView.tsx";
 import { useScreenInsets } from "./ScreenFrame.tsx";
 import { Button, Txt } from "./ui.tsx";
@@ -251,9 +252,10 @@ function Page({
   const waiting = !connected && why === null;
   const notSaved = unsaved > 0 ? W.unsaved(unsaved, waiting) : null;
   const said = trouble ?? notSaved ?? why;
+  const showingConflict = useInFront(onScreen && show !== null && why === PAGE_CHANGED && !unsaved);
   useEffect(() => {
-    if (onScreen && show !== null && why === PAGE_CHANGED && !unsaved) session.conflictShown();
-  }, [onScreen, show, why, unsaved, session]);
+    if (showingConflict) session.conflictShown();
+  }, [showingConflict, session]);
   useEffect(() => {
     if (show !== null && said !== null) AccessibilityInfo.announceForAccessibility(said);
   }, [said, show]);

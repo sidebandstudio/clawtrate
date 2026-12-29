@@ -138,10 +138,25 @@ vi.mock("../src/components/ScreenFrame.tsx", () => ({
   ClockRow: "ClockRow",
 }));
 vi.mock("../src/components/ui.tsx", () => ({ Button: "Button", Txt: "Txt", SHEET_TURNS: [] }));
-const memory = vi.hoisted(() => ({ warn: null as (() => void) | null }));
+const memory = vi.hoisted(() => ({
+  state: "active",
+  change: null as ((state: string) => void) | null,
+  warn: null as (() => void) | null,
+}));
 vi.mock("react-native", () => ({
   AppState: {
-    addEventListener: (_: string, warn: () => void) => {
+    get currentState() {
+      return memory.state;
+    },
+    addEventListener: (type: string, warn: () => void) => {
+      if (type === "change") {
+        memory.change = warn;
+        return {
+          remove: () => {
+            memory.change = null;
+          },
+        };
+      }
       memory.warn = warn;
       return {
         remove: () => {
@@ -749,6 +764,29 @@ it.each([null, { error: true }, { kept: [["name", "Changed"]] }])(
     expect(views()).toHaveLength(0);
   },
 );
+
+it("#7032: a conflict while the phone is in the background waits for the app to come forward", async () => {
+  const { open, say, drawn } = await recentApps("saved");
+  await say({ ready: true });
+  await say({ opened: true });
+  await say({ started: true });
+  memory.state = "background";
+  onTestFinished(() => {
+    memory.state = "active";
+  });
+  send.mockImplementationOnce(async () => ({ outcome: "refused", why: PAGE_CHANGED }));
+  await say({ kept: [["name", "Pearl"]] });
+  await open(null);
+  await act(async () => memory.warn?.());
+  await open("saved");
+  expect(JSON.stringify(drawn.toJSON())).toContain(PAGE_CHANGED);
+  memory.state = "active";
+  await act(async () => memory.change?.("active"));
+  await open(null);
+  await act(async () => memory.warn?.());
+  await open("saved");
+  expect(JSON.stringify(drawn.toJSON())).not.toContain(PAGE_CHANGED);
+});
 
 it("#7032: a parked page keeps a conflict warning until the person opens it", async () => {
   const { open, say, drawn } = await recentApps("saved");

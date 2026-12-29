@@ -1,7 +1,7 @@
 import { PAGE_CHANGED, PAGE_UPDATE, type AppSession, type AppSummary } from "@clawtrate/core";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
-import { useOnScreen } from "../work/PageFrame.tsx";
+import { watchShown } from "../appearance/on-screen.ts";
 import { PageSurface } from "../work/InteractivePage.tsx";
 import { pageResult } from "../work/page-values.ts";
 import { drawApp, openAlready, openApp, type OpenApp } from "./open-apps.ts";
@@ -146,10 +146,13 @@ function Running({
     onUnsaved?.(pending);
     return () => onUnsaved?.(0);
   }, [onUnsaved, pending]);
-  const [visible, watch] = useOnScreen<HTMLParagraphElement>();
+  const warning = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (visible && why === PAGE_CHANGED && !unsaved) session.conflictShown();
-  }, [visible, why, unsaved, session]);
+    if (warning.current && why === PAGE_CHANGED)
+      return watchShown(warning.current, (visible) => {
+        if (visible) session.conflictShown();
+      });
+  }, [why, unsaved, session]);
   const waiting = !connected && why === null;
   const count = unsaved === 1 ? "1 entry" : `${unsaved} entries`;
   const line = waiting ? `${count} waiting` : `${count} not saved`;
@@ -211,7 +214,7 @@ function Running({
         </div>
       ) : why ? (
         <div className="app-surface-bar">
-          <p ref={watch} role="status">
+          <p ref={warning} role="status">
             {why}
           </p>
         </div>
