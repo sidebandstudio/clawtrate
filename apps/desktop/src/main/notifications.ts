@@ -623,9 +623,11 @@ export function startNotifications(options: {
     homeId && options.homes
       ? (options.homes.homeClients().get(homeId)?.state.bots ?? [])
       : options.current().bots;
-  // Switches from before creation times belong to the bots present at the first read,
-  // unless they are newer than the file. Keep the original cutoff across unrelated writes
-  // while a computer is away. A switch from before separate homes covered every home.
+  // On the first list only, allow a day between the bot computer's clock and this file's.
+  // Keep the original file time across unrelated writes while a computer is away.
+  const tooNewForSwitch = (made: number) =>
+    savedAt !== undefined && made > savedAt + 24 * 60 * 60_000;
+  // A switch from before separate homes covered every home.
   const undated = (key: string) => !key.includes("@");
   const hasUndated = (ids: string[], pauses: OffForAWhile) =>
     ids.some(undated) || pauses.bots.some(({ id }) => undated(id));
@@ -646,7 +648,7 @@ export function startNotifications(options: {
         const slot = botKey(id, target);
         if (made === undefined) return [slot];
         matched = true;
-        return savedAt !== undefined && made > savedAt ? [] : [slot + "@" + made];
+        return tooNewForSwitch(made) ? [] : [slot + "@" + made];
       });
       if (!matched || keys.length > 1 + spare) return [key];
       spare += 1 - keys.length;
@@ -672,7 +674,7 @@ export function startNotifications(options: {
     // At the file limit a shared switch may not fit once per home. Still honour its cutoff.
     if (id === saved) {
       const made = bots.find((bot) => bot.id === id)?.createdAt;
-      return made !== undefined && savedAt !== undefined && made > savedAt ? [] : [id];
+      return made !== undefined && tooNewForSwitch(made) ? [] : [id];
     }
     return switchId(id, bots) === saved ? [id] : [];
   };

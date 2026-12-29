@@ -409,7 +409,38 @@ it("#7391: a new bot starts with notifications on even if its old id was muted",
   expect((await reopened.notifications.setBot("marlow", true, home)).off).toEqual([]);
 });
 
-it("#7391: the first list after an update keeps old mutes and pauses only for bots already made", async () => {
+it("#7391: an older mute and pause survive a bot computer five minutes ahead", async () => {
+  const home = "a".repeat(32);
+  const createdAt = CLOCK + 5 * 60_000;
+  const until = CLOCK + 60 * 60_000;
+  const read = state([]);
+  const listed = {
+    ...read,
+    botHomeId: home,
+    bots: read.bots.map((bot) => ({ ...bot, createdAt })),
+  };
+  const client = { state: listed, handlingEvent: () => false };
+  const homes = { homeClients: () => new Map([[home, client]]), useBotHome: () => true };
+  const app = await host({
+    homes,
+    read: async (modified) => {
+      modified?.(CLOCK);
+      return fileOf([home + ":marlow"], {
+        forAWhile: { device: null, tasks: [], bots: [{ id: home + ":pip", until }] },
+      });
+    },
+  });
+  app.notifications.update(listed, false);
+  await app.notifications.setEnabled(false);
+  const again = await host({ homes, file: app.written.at(-1)! });
+  again.notifications.update(listed, false);
+  expect(again.notifications.offIn(home)).toEqual([
+    { id: "marlow", until: null },
+    { id: "pip", until },
+  ]);
+});
+
+it("#7391: the one-day allowance for older mutes and pauses stays fixed while a computer is away", async () => {
   const path = join(tempDir("clawtrate-notify-"), "notifications.json");
   const home = "a".repeat(32);
   const other = "b".repeat(32);
@@ -432,7 +463,8 @@ it("#7391: the first list after an update keeps old mutes and pauses only for bo
     const read = state([]);
     return { ...read, botHomeId: id, bots: read.bots.map((bot) => ({ ...bot, createdAt })) };
   };
-  const here = { state: listed(home, saved), handlingEvent: () => false };
+  const cutoff = saved + 24 * 60 * 60_000;
+  const here = { state: listed(home, cutoff), handlingEvent: () => false };
   const clients = new Map([[home, here]]);
   const homes = { homeClients: () => clients, useBotHome: () => true };
   const app = await host({ homes, read: file.read });
@@ -444,13 +476,13 @@ it("#7391: the first list after an update keeps old mutes and pauses only for bo
   // A write for one computer must not move the cutoff for a computer still away.
   await app.notifications.setEnabled(false);
   const kept = app.written.at(-1)!;
-  expect(readOff(kept)).toContain(home + ":marlow@" + saved);
+  expect(readOff(kept)).toContain(home + ":marlow@" + cutoff);
   expect(readNotificationFile(kept).forAWhile?.bots).toContainEqual({
-    id: home + ":pip@" + saved,
+    id: home + ":pip@" + cutoff,
     until,
   });
 
-  const there = { state: listed(other, saved + 1), handlingEvent: () => false };
+  const there = { state: listed(other, cutoff + 1), handlingEvent: () => false };
   clients.set(other, there);
   const again = await host({
     homes,
@@ -462,7 +494,7 @@ it("#7391: the first list after an update keeps old mutes and pauses only for bo
   again.notifications.update(here.state, false);
   expect(again.notifications.offIn(home)).toEqual(app.notifications.offIn(home));
   expect(again.notifications.offIn(other)).toEqual([]);
-  here.state = listed(home, saved + 1);
+  here.state = listed(home, cutoff + 1);
   again.notifications.update(here.state, false);
   expect(again.notifications.offIn(home)).toEqual([]);
 });
