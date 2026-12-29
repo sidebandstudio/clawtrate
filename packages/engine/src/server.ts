@@ -637,6 +637,7 @@ interface Connection {
   botTeams: boolean;
   /** And the apps, which it asked for too. */
   apps: boolean;
+  widgets: boolean;
   /** After a whole shell it is sent only the tasks that changed: it asked for that (`follow`). */
   changes: boolean;
   /** Each task it holds as text, while it is sent only what changed; none before the first shell. */
@@ -1176,7 +1177,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    */
   const shellFrame = (
     connection: Connection,
-    shell = record.shell(clock.now(), tools?.computer !== undefined, connection.apps),
+    shell = record.shell(
+      clock.now(),
+      tools?.computer !== undefined,
+      connection.apps,
+      connection.widgets,
+    ),
   ): ShellFrame => {
     if (isUnclaimed(connection))
       return {
@@ -1184,7 +1190,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // Settings can be opened there too: it offers nothing of the engine's to change.
         ...{ cantMakeBots: true, cantRunComputer: true, ownersAlone: true },
       };
-    const { connections: accounts, bots: all, tasks, botTeams, apps, ...shared } = shell;
+    const { connections: accounts, bots: all, tasks, botTeams, apps, widgets, ...shared } = shell;
     const managing = seesMachines(connection);
     // Every bot of this shell goes by one answer of each program here, read once.
     const canAsk = managing ? options.canAsk?.() : undefined;
@@ -1261,6 +1267,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(seesAccounts(connection) && accounts && { connections: accounts }),
         ...(connection.botTeams && { botTeams }),
         ...(connection.apps && { apps }),
+        ...(connection.widgets && { widgets }),
         // Each subscription with its own sign-in, from the looks of it alone.
         // How much of each is used isn't a Member's to see.
         subscriptions: shell.subscriptions.map(({ home, ...each }) => ({
@@ -2213,6 +2220,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       seesWork(connection),
       connection.botTeams,
       connection.apps,
+      connection.widgets,
       seesTunnel(connection),
       lan !== undefined && seesLan(connection),
       seesMachines(connection),
@@ -2360,6 +2368,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           clock.now(),
           tools?.computer !== undefined,
           followers.some((each) => each.apps),
+          followers.some((each) => each.widgets),
         );
         for (const connection of followers) texts.push(nextShell(connection, shell));
       } catch {
@@ -3450,6 +3459,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (frame.stream === "shell") {
       connection.shell = true;
       connection.botTeams = frame.botTeams === true;
+      connection.widgets = frame.widgets === true;
       connection.apps = APPS_OFF === undefined && frame.apps === true;
       connection.changes = frame.changes === true;
       connection.rows = undefined;
@@ -3799,6 +3809,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...{ id: each.id, name: each.name, connected: each.connected },
         ...{ createdAt: each.createdAt, lastSeenAt: each.lastSeenAt },
         settingsOnly: devices.person(each.id) !== null,
+        ...(devices.phone(each.id) && { iphone: true as const }),
       })),
     computer: () => names.own() ?? "the computer your bots live on",
     machines: () =>
@@ -3940,6 +3951,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(given.includes("operate") && { handTo: {} }),
       botTeams: { proposals: true, open: true },
       ...(APPS_OFF === undefined && { apps: true as const }),
+      widgets: true as const,
       shellChanges: true,
       // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.
       // One moved here keeps its weekly limit, and arrives with all that limits it.
@@ -4332,6 +4344,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       shell: false,
       botTeams: false,
       apps: false,
+      widgets: false,
       changes: false,
       rows: undefined,
       nth: 0,

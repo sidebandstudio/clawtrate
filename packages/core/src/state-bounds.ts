@@ -552,6 +552,7 @@ export const MAX_STEER_ALIAS_COUNT = 16;
 export const MAX_QUEUE_ALIAS_COUNT = 16;
 /** Bots listed, and tasks listed across bots. */
 export const MAX_BOTS = 32;
+export const MAX_WIDGETS_CHARS = 4 * 1024 * 1024;
 /** Google accounts the owner's Settings lists. */
 export const MAX_GOOGLE_ACCOUNTS = 32;
 /** Slack and Discord links Settings lists, everyone's together. */
@@ -1732,6 +1733,7 @@ const connection = object<ConnectionState>()({
   pushKinds: FLAG,
   pushBotCode: FLAG,
   apps: FLAG,
+  widgets: FLAG,
   engineStartId: ID,
   botTeams: FLAG,
   botTeamProposals: FLAG,
@@ -2913,6 +2915,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       ),
     }),
   ),
+  widgets: json(MAX_WIDGETS_CHARS),
   apps: list(
     MAX_APPS,
     object<AppSummary>()({

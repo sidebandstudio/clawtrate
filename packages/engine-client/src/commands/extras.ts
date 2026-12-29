@@ -43,6 +43,11 @@ const waitingSearches = (viewer: Viewer): Set<Waiting> => {
 };
 
 export const EXTRA_COMMANDS = {
+  async removeWidget({ widgetId, stamp }, { client }) {
+    heldTo(client, stamp);
+    if (!client.state.connection.widgets) throw new NotAvailable();
+    await client.command("widget.remove", { widgetId });
+  },
   async stopMac(command, { client }) {
     heldTo(client, command.stamp);
     // The task need not be open here: the engine stops only the bot that still has the Mac.

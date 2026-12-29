@@ -5,6 +5,7 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import { shellWidgets } from "./widgets.ts";
 import { shellApps } from "./apps/apps.ts";
 import { readApp, type AppReadFor } from "./apps/reads.ts";
 import type { GivenReference } from "./bots/references.ts";
@@ -367,7 +368,7 @@ export class EngineRecord {
   }
 
   /** `at`, the time now, leaves out a usage limit whose reset has passed. */
-  shell(at = Date.now(), computer = false, apps = false): Shell {
+  shell(at = Date.now(), computer = false, apps = false, widgets = false): Shell {
     return transaction(
       this.#db,
       () => ({
@@ -396,6 +397,7 @@ export class EngineRecord {
         ),
         botTeams: shellBotTeams(this.#db),
         ...(apps && { apps: shellApps(this.#db) }),
+        ...(widgets && { widgets: shellWidgets(this.#db) }),
         ...shellImport(this.#db),
         connections: shellConnections(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
