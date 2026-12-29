@@ -468,6 +468,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     const otherWays = (page: Page, agent: string) =>
       agentRow(page, agent).locator("details", { hasText: "Other ways" });
 
+    test("#7222: an unfinished check after installation offers Check again before sign-in", async ({
+      page,
+    }) => {
+      const claude = row("claude", "not-found");
+      await firstRun(page, [claude, row("codex", "not-found")]);
+      const codex = agentRow(page, "codex");
+      await codex.getByRole("button", { name: "Set up" }).click();
+      await agents(page, [claude, row("codex", "not-found", { installStep: "check" })]);
+      await agents(page, [
+        claude,
+        row("codex", "unchecked", {
+          checkFailed: "timed-out",
+          canInstall: false,
+          canSignIn: false,
+        }),
+      ]);
+      await release(page, "installAgent", { result: "installed" });
+      await expect(codex).toContainText("Couldn't check Codex.");
+      await expect(codex.getByRole("button")).toHaveText(["Check again"]);
+      await picture(page, "install-unchecked", size.name);
+      await codex.getByRole("button", { name: "Check again" }).click();
+      await agents(page, [claude, row("codex", "not-signed-in")]);
+      await expect(codex.getByRole("button", { name: "Sign in" })).toBeVisible();
+      expect(await calls(page)).toEqual([
+        { type: "installAgent", agent: "codex" },
+        { type: "refreshAccounts", fresh: true },
+      ]);
+    });
+
     test("Try again is the one button, and the maker's command waits under Other ways", async ({
       page,
     }) => {
