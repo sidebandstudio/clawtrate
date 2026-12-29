@@ -11,6 +11,7 @@ import {
   joinParts,
   readBotFile,
 } from "./bots/index.ts";
+import { asksEveryCommand } from "./bots/ask-words.ts";
 import { workRules } from "./chat/work.ts";
 import type { EngineRecord } from "./record.ts";
 import { readTask } from "./tools/read-task.ts";
@@ -114,14 +115,17 @@ export interface SituationFacts extends Told {
   readonly saying?: string;
 }
 
+const asksFirstText = (commands: string) =>
+  "In asks-first mode you don't need to ask before reading anything, outside your folder too. " +
+  `Before you change anything or run ${commands}, the person is asked first. ${OWN_SETTINGS_RULE}`;
+
 /**
  * What a bot in `ask` is told of its mode: each program's sandbox in it lets the bot read, only a
  * change or a command is put to the person, and a change to its own settings files is refused.
  */
-export const ASKS_FIRST_TEXT =
-  "In asks-first mode you don't need to ask before reading anything, outside your folder too. " +
-  "Before you change anything or run a command that changes something, the person is asked " +
-  `first. ${OWN_SETTINGS_RULE}`;
+export const ASKS_FIRST_TEXT = asksFirstText("a command that changes something");
+/** The same on an agent that asks before every command (`asksEveryCommand`). */
+export const ASKS_EVERY_COMMAND_TEXT = asksFirstText("any command");
 
 /** And, on Codex, of a call of the engine's tools it says was declined: its reply has no reason. */
 export const CODEX_DECLINED_TEXT =
@@ -401,7 +405,7 @@ export function buildSituation(facts: SituationFacts): string {
       "person: it gives the date and time and what has changed. Use it silently.",
   );
   if (facts.permissions === "ask") {
-    lines.push(ASKS_FIRST_TEXT);
+    lines.push(asksEveryCommand(facts.agent) ? ASKS_EVERY_COMMAND_TEXT : ASKS_FIRST_TEXT);
     if (facts.agent === "codex") lines.push(CODEX_DECLINED_TEXT);
   }
   if (facts.askFirst !== undefined) lines.push(askFirstText(facts.askFirst));
