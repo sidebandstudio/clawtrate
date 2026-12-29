@@ -8,7 +8,8 @@
 // and the copy it made may be put back; once it is, never.
 //
 // Who puts a copy back:
-// - the new version itself, when its own start fails in a way it catches before it commits;
+// - the new version itself, when its own start fails in a way it catches before it commits,
+//   or its update program finishes an interrupted switch before starting the older version;
 // - the version an update came from, at its own start, when it finds the record too new for it,
 //   unmarked, with the switch that named it (`SWITCH_FILE`) and the copy that switch's new version
 //   made (`ATTEMPT_FILE`);
@@ -538,6 +539,11 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const { version, now } = options;
   const reads = options.reads ?? SCHEMA_VERSION;
   const recordPath = join(home, RECORD);
+  // A service start launched through the previous current link can arrive just after the
+  // updater lets go of the home. It must not migrate the record we just put back.
+  const back = options.root === undefined ? undefined : readBack(home);
+  if (back?.to === version && back.migrates !== false && linksAgree(options.root, back.from))
+    throw new Error("The engine has returned to its previous version.");
   const found = readAttempt(home);
   let mine = found?.version === version && found.to === reads ? found : undefined;
   // A start after one that held the record closed is a deliberate restart: it tries again. Its note
@@ -714,7 +720,13 @@ function peekRecord(path: string): { schema: number; opened: number } | undefine
  * `NewerVersionError`. Otherwise refused as before (`RecordTooNewError`). The record is looked at
  * under its exclusive lock, its write-ahead file included, and again as anything moves.
  */
-export function backFromNewer(home: string, options: StartOpen, _lock: HomeLock): "restored" {
+export function backFromNewer(
+  home: string,
+  options: StartOpen,
+  _lock: HomeLock,
+  // An update puts the copy back before the links move. Keep its switch through that step.
+  returning?: PendingSwitch,
+): "restored" {
   const { version, now } = options;
   const reads = options.reads ?? SCHEMA_VERSION;
   const recordPath = join(home, RECORD);
@@ -727,7 +739,7 @@ export function backFromNewer(home: string, options: StartOpen, _lock: HomeLock)
   } finally {
     db.close();
   }
-  const pending = readSwitch(home);
+  const pending = returning ?? readSwitch(home);
   const made = readAttempt(home);
   const switched =
     pending === undefined || (pending.from === version && pending.to === made?.version);
@@ -743,7 +755,7 @@ export function backFromNewer(home: string, options: StartOpen, _lock: HomeLock)
   ) {
     restoreOwn(home, made, schema, now);
     clearAttempt(home);
-    if (pending !== undefined) retireSwitch(home, pending);
+    if (pending !== undefined && returning === undefined) retireSwitch(home, pending);
     return "restored";
   }
   // The switch, or, retired by `to` at its commit, the update's own note of sending it back.
