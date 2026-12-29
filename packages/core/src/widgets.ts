@@ -270,6 +270,8 @@ export type ShownBlock =
       card?: true;
       /** The rows of a list: they take more room when there is some. */
       list?: true;
+      /** Every row is a row that starts with a time or a short word: those share a column's width. */
+      leads?: true;
     }
   | { type: "grid"; columns: number; items: ShownBlock[]; gap: WidgetGap }
   | { type: "space" }
@@ -557,7 +559,14 @@ function show(
               tone: "quiet",
               lines: 2,
             };
-      return { type: "column", items: shown, gap: gap("small"), align: "start", list: true };
+      return {
+        type: "column",
+        items: shown,
+        gap: gap("small"),
+        align: "start",
+        list: true,
+        ...(shown.every(leads) && { leads: true as const }),
+      };
     }
     case "time":
       return {
@@ -655,6 +664,12 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
     }),
     moments,
   };
+}
+
+function leads(row: ShownBlock): boolean {
+  if (row.type !== "row" || row.card || row.items.length < 2) return false;
+  const first = row.items[0]!;
+  return first.type === "time" || (first.type === "text" && Array.from(first.text).length <= 8);
 }
 
 function smaller(block: ShownBlock): ShownBlock {
