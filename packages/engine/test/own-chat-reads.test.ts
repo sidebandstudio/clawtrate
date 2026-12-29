@@ -9,9 +9,7 @@ it("#7447: what a run looks up about its chat never goes through the runs and me
   testRecord(path).close();
   const db = new DatabaseSync(path);
   onTestFinished(() => db.close());
-  db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
-    VALUES ('bot-1', 'Bot', 'null', 'codex', 'full', 0, 'ready');
-    INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence)
+  db.exec(`INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence)
     VALUES ('chat', 'bot-1', 'Chat', 'idle', 0, 0, 0), ('other', 'bot-1', 'Other', 'idle', 0, 0, 0);
     INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, handed_to_json)
     VALUES ('asked', 'chat', 'person', 'Plums', 'complete', 0, 0, NULL),
