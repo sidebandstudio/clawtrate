@@ -671,10 +671,17 @@ export class SlackRoom extends InstallationRoom {
     // the sign would never end. The sign itself waits for nothing, a reset's for the lines it takes away.
     const show = async () => {
       // A deleted reset ends no question, so the line of one that waits there stays. Which it is may
-      // come only after the sign.
+      // come only after the sign. Of one that waits itself that sign is all there is until its person
+      // reads so (`showHeld`), which takes it away.
       const replaces = async (result: Delivered) => {
         if (reset && result !== "taken-back")
-          await this.#clearLine(link, thread, undefined, "question");
+          await this.#clearLine(
+            link,
+            thread,
+            undefined,
+            "question",
+            result === "held" && what.eventId,
+          );
       };
       const quick = await soon;
       if (quick !== null) await replaces(quick);
@@ -806,6 +813,8 @@ export class SlackRoom extends InstallationRoom {
     thread: string,
     eventId?: string,
     only?: "question" | "working",
+    /** The question whose own working line stays. */
+    but: string | false = false,
   ): Promise<void> {
     const prefix = `waiting:${link.linkId}:${thread}`;
     const calls = [];
@@ -813,6 +822,7 @@ export class SlackRoom extends InstallationRoom {
       if (line.says === "working") {
         if (
           !name.startsWith(`${prefix}:`) ||
+          name === `${prefix}:${but}` ||
           (eventId !== undefined && name !== `${prefix}:${eventId}`)
         )
           continue;
