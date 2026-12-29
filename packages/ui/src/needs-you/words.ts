@@ -9,6 +9,7 @@ import {
   placeAsk,
   toolUse,
   webAsk,
+  type ApprovalCard,
   type TaskAsking,
   type TaskServiceWait,
 } from "@clawtrate/core";
@@ -18,6 +19,7 @@ import { macBlockedWords, macBlockOf } from "../cards/mac-blocked-words.ts";
 import { macControlTitle } from "../cards/mac-control-words.ts";
 import { stopAskingTitle } from "../cards/stop-asking-words.ts";
 import { SERVICE_NAMES } from "../connections/service-words.ts";
+import { atStart } from "../format.ts";
 
 export const NEEDS_YOU = "Needs you";
 /** A row whose request was answered or closed, here or on another device. */
@@ -52,6 +54,19 @@ export const aboutItsMac = (of: { action?: { computer?: string }; setting?: stri
  */
 export const macAsk = (words: string, on: string | undefined): string =>
   on === undefined ? words : words.replace(/this Mac(?!.*this Mac)/su, () => itsOwn(on));
+
+/** What a card for a bot's Mac was allowed for, once answered. `allow-once` there lasts for the task. */
+export function macAllowedLine(
+  card: Pick<ApprovalCard, "action" | "allowedDecisions" | "decision">,
+  bot: string,
+  machine: string,
+): string {
+  const use = card.action?.macLevel === "view" ? "see" : "use";
+  const forTask = card.decision === "allow-once" && card.allowedDecisions.includes("allow-always");
+  const long =
+    card.decision === "allow-always" ? "in every task" : forTask ? "for this task" : "for this run";
+  return `${atStart(bot)} was allowed in Clawtrate to ${use} ${machine} ${long}.`;
+}
 
 /**
  * What a yes to a bot's Mac lets it do there: see the screen, and on View and control click and type

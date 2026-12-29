@@ -681,6 +681,8 @@ export interface MessageQuote {
   from: string;
   /** The selection continued past the words kept here. */
   cut: boolean;
+  /** `at` counts the tags the reply shows as text; without it they are left out of the count. */
+  tags?: true;
 }
 
 /** A reply's reference to the message it answers, kept with the reply. */
@@ -2534,6 +2536,12 @@ export interface AgentRequest {
    */
   secret?: true;
   /**
+   * A question whose agent's program takes one of `options` alone: an answer in words is refused,
+   * and an app offers no field for one. None where the program takes words, where nobody knows, and
+   * from an older engine or computer.
+   */
+  optionsOnly?: true;
+  /**
    * What became of the answer to a `secret` question, whose words the record never has: `sending`
    * until its bot's program was handed it (`given`). `unsure` when the engine can't tell, and
    * `not-given` when the program never got it: open again if the engine ended first, else closed.
@@ -3028,6 +3036,11 @@ export interface MemoryEntry {
   /** When it was last saved, or, from "earlier", when its file last changed. */
   updatedAt: number;
   /**
+   * The app it was brought over from, on an item "earlier" that came with an import (#6692):
+   * `updatedAt` is then when it was brought over. Who wrote it there, and when, isn't known.
+   */
+  broughtFrom?: "openclaw" | "hermes";
+  /**
    * The item's own for as long as it lives, whatever it reads, and never another's (#6687): what an
    * edit and a removal hold it to. Missing only on one the engine hasn't taken in yet.
    */
@@ -3322,6 +3335,12 @@ export interface ShellBot {
    * undoes that change: a client then reads them again. There once it has gone up.
    */
   instructionsRev?: number;
+  /**
+   * How many of its tasks, archived ones too, have a model or an effort of their own (`effort`: one
+   * of them an effort alone); present only when at least one. A move to another agent puts them all
+   * back to the bot's. An engine from before it leaves them, and says none.
+   */
+  ownModels?: { chats: number; effort?: true };
   /** How many archived tasks this bot has; present only when at least one. */
   archivedTasks?: number;
   /**
@@ -5135,6 +5154,8 @@ export type ConnectionRefusal =
   | "nothing-granted";
 export type RefusalKind =
   | "active-run"
+  // A delete whose `seen` is older than a message there: nothing was deleted, and its app asks again.
+  | "new-messages"
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"
@@ -5172,6 +5193,8 @@ export type ServerFrame =
        */
       google?: GoogleOffer;
       replyQuotes?: true;
+      /** A quote may say `tags`: an app counts the old way for an engine without it. */
+      quoteTags?: true;
       /** `agent.sign-in.away` accepts an app's `attempt`, which alone names it for its starter's stop. */
       signInAttempts?: true;
       /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */

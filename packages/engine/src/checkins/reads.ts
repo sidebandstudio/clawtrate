@@ -21,6 +21,7 @@ import { chatFiles, heldFiles, namedFiles, type KnownFile } from "./files.ts";
 import {
   BY_HAND,
   REMOVED_KEEP_MS,
+  toCheckIn,
   toRun,
   wholeCheckIn,
   type CheckIn,
@@ -58,10 +59,15 @@ const listed = (checkIn: CheckIn): ShownCheckIn => {
 
 const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
 
+// Both lists need only the warning. The files themselves go with checkin.get.
+const LIST_COLUMNS = `check_ins.*, EXISTS (
+  SELECT 1 FROM check_in_files WHERE check_in_id = check_ins.id AND lost_at IS NOT NULL
+) AS lost_file`;
+
 /** A check-in's row as a list gives it, its text cut to a preview. */
-const inList = (db: DatabaseSync, row: Record<string, unknown>): ListedCheckIn => {
-  const { text: whole, files, ...rest } = listed(wholeCheckIn(db)(row));
-  const lost = files?.some((file) => file.lost) ? { lostFile: true as const } : {};
+const inList = (row: Record<string, unknown>): ListedCheckIn => {
+  const { text: whole, ...rest } = listed(toCheckIn(row));
+  const lost = row.lost_file === 1 ? { lostFile: true as const } : {};
   return { ...rest, ...lost, preview: cutAtWord(oneLine(whole), PREVIEW_MAX_CHARS) };
 };
 
@@ -277,7 +283,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const deleting = botId !== null && payload.forDelete === true;
     const rows = db
       .prepare(
-        `SELECT * FROM check_ins WHERE removed_at IS NULL AND (:bot IS NULL OR bot_id = :bot${deleting ? ` OR (${HELPER_ROUTINES})` : ""})
+        `SELECT ${LIST_COLUMNS} FROM check_ins WHERE removed_at IS NULL AND (:bot IS NULL OR bot_id = :bot${deleting ? ` OR (${HELPER_ROUTINES})` : ""})
            AND (? IS NULL OR created_at > ? OR (created_at = ? AND id > ?))
          ORDER BY created_at, id LIMIT ?`,
       )
@@ -285,8 +291,8 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     // Page over candidates even when every team on this page was already blocked.
     const page = rows.slice(0, pages.limit);
     const checkIns = page
-      .filter((row) => !deleting || row.bot_id === botId || !teamHold(state, wholeCheckIn(db)(row)))
-      .map((row) => inList(db, row));
+      .filter((row) => !deleting || row.bot_id === botId || !teamHold(state, toCheckIn(row)))
+      .map(inList);
     const last = page.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
     return { value: { checkIns, next: more ? { at: last.created_at, id: last.id } : null } };
@@ -311,7 +317,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     if ((since as number) < prunedThrough(db)) return { refused: "That is no longer kept." };
     const rows = db
       .prepare(
-        `SELECT check_ins.*, came.sequence AS came_at FROM (
+        `SELECT ${LIST_COLUMNS}, came.sequence AS came_at FROM (
            SELECT MAX(sequence) AS sequence, CASE kind
                WHEN 'checkin.created' THEN json_extract(payload_json, '$.checkIn.id')
                ELSE json_extract(payload_json, '$.checkInId') END AS id
@@ -323,7 +329,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
          ORDER BY came.sequence`,
       )
       .all(since as number, botId, after.at, after.at, after.id);
-    const joined = rows.map((row) => ({ at: Number(row.came_at), checkIn: inList(db, row) }));
+    const joined = rows.map((row) => ({ at: Number(row.came_at), checkIn: inList(row) }));
     return { value: { head, joined } };
   },
 

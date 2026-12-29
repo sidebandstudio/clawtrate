@@ -11,6 +11,7 @@ import {
   MAX_SSH_NAME_CHARS,
 } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
+import { composing } from "../held-keys.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { botsInApp } from "../background-engine.ts";
 import { BackgroundEngineCard } from "../BackgroundEngine.tsx";
@@ -291,6 +292,7 @@ export function AddMachine({
           data-b-focus
           onChange={(event) => onName(event.target.value)}
           onKeyDown={(event) => {
+            if (composing(event)) return;
             // The press that opened this form, still held, starts no setup (#5578).
             if (event.key === "Enter" && !event.repeat) onAdd();
           }}

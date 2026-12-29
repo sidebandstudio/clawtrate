@@ -23,6 +23,7 @@ import {
   newestOnly,
   LEFT_LINE,
   leadLine,
+  listUnread,
   resultView,
   sharedLine,
   undoable,
@@ -345,6 +346,27 @@ describe("Delete bot…: the result", () => {
       "What became of Pip's folder is the gateway's to say.",
     );
     expect(resultView("Pip", answered())!.title).toBe("Pip was deleted");
+  });
+
+  it("#7070: on the engine, a lost answer names the computer and never a gateway", () => {
+    for (const listed of [false, null, true]) {
+      const lost = resultView(
+        "Pip",
+        { kind: "unconfirmed", message: "it didn't answer in time", deleteFiles: false, listed },
+        "this Mac",
+      )!;
+      const said = [lost.title, ...lost.lines.map((line) => line.text)];
+      expect(said.join(" ")).not.toMatch(/gateway/i);
+      if (listed === false)
+        expect(said).toEqual([
+          "Pip is no longer listed on this Mac",
+          "This Mac didn't confirm the delete: it didn't answer in time",
+          "Pip is no longer listed on this Mac.",
+          "Clawtrate doesn't know what became of Pip's folder.",
+        ]);
+    }
+    expect(listUnread("this Mac")).toBe("Couldn't read the bot list on this Mac");
+    expect(listUnread()).toBe("Couldn't read the gateway's bot list");
   });
 
   it("F-050: a lost answer offers Check again, which only reads; nothing offers to send again", () => {
