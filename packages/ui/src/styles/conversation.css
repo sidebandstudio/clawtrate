@@ -1650,14 +1650,14 @@ button.status-line[data-tool]:hover > .status-meter {
   flex: none;
 }
 
-/* A thread's row held over the field: the field shows it takes it. */
+/* Another chat held over the conversation: the field shows it takes it. */
 .composer-box[data-drop="thread"] {
   box-shadow:
     inset 0 0 0 2px var(--accent-line),
     0 0 0 3px var(--accent-soft);
 }
 
-/* A file held over the conversation: one target over all of it, ringed as the field is (Conversation.tsx). */
+/* A file or another chat held over the conversation: one target over all of it, ringed as the field is (Conversation.tsx). */
 .file-drop {
   position: absolute;
   inset: 8px;

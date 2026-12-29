@@ -1439,7 +1439,7 @@ Saved apps run their original source on later engines. Keep the exports of `claw
 - `Trend` takes `points` as pairs of label and number, oldest first, and an optional `unit`. It shows a dash for no points and the latest figure otherwise. With two or more it also marks the points and labels the ends.
 - `today()` gives the device's local day as YYYY-MM-DD. A whole number shifts it by that many calendar days, so `today(-1)` gives yesterday even across a clock change. Call it during render. A JSX app renders again when the local day changes, including before the first tap after waking. `dayText(day)` formats that day in the device's locale.
 
-A client can name the app a message is about with `app` on `message.send`. The engine checks that the task's bot can read it and keeps its id on the message. Before naming the app in the prompt it checks access again, including the rules for Google accounts.
+A client can name the app a message is about with `app` on `message.send`. The engine checks that the task's bot can read it and keeps its id on the message. Before naming the app in the prompt it checks access again, including the rules for Google accounts. If the app disappears while the message waits, including for a limit to reset, the engine stops the send. The person can send the words without the app.
 
 ### Progress notes
 
