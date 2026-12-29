@@ -3261,9 +3261,22 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+/* The chat it was saved in, in the middle of its line and no taller than it. */
+.memory-item .memory-chat {
+  display: inline;
+  min-height: 0;
+  font-size: inherit;
+  text-align: start;
+}
+
 .memory-item label {
   display: grid;
   gap: var(--space-2);
+}
+
+/* Scrolled into view with why it wasn't saved, they stay whole and clear of the pane's edge. */
+.memory-item > .b-actions {
+  scroll-margin-block: 12px;
 }
 
 /* As tall as its text, from two lines to ten; a longer one scrolls. */
