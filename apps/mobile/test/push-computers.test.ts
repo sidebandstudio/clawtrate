@@ -160,3 +160,92 @@ describe("#5925: notifications on an iPhone paired with two computers", () => {
     expect(home.asked).toHaveLength(4);
   });
 });
+
+it("#108: registers each activity token separately and gives its turn address only to a supporting engine", async () => {
+  const registrations: Record<string, string>[] = [];
+  vi.stubGlobal("fetch", async (_url: string, request: RequestInit) => {
+    const registration = JSON.parse(String(request.body));
+    registrations.push(registration);
+    return Response.json({ address: registration.for ?? "alerts" });
+  });
+  const store = createStore({
+    connection: { gatewayId: "garden", status: "connected" },
+    bots: [],
+  } as unknown as ClawtrateState);
+  const call = vi.fn(async (_kind: string, _payload: Record<string, unknown>) => null);
+  const addListener = vi.fn<NonNullable<PushHost["widgets"]>["addListener"]>(() => ({
+    remove: vi.fn(),
+  }));
+  const widgetPush = vi.fn(async () => {});
+  const host: PushHost = {
+    sender: "https://push.example.invalid",
+    system: {
+      permission: async () => "granted",
+      ask: async () => "granted",
+      registration: async (apnsToken = "a1") => ({ apnsToken, environment: "development" }),
+    },
+    keychain: { get: async () => null, set: async () => {}, delete: async () => {} },
+    briefs: {
+      key: async () => KEY,
+      names: async () => {},
+      forgetNames: async () => {},
+      forget: async () => {},
+    },
+    widgets: { addListener, widgetPush, widgetToken: async () => "b2" },
+  };
+  const push = createPush(
+    host,
+    { call, store, onShell: () => () => {} },
+    { get: () => "on", set: () => {} },
+    "garden",
+  );
+  const emit = addListener.mock.calls[0]![1];
+  emit({ apnsToken: "c3" });
+  push.connected();
+  await vi.waitFor(() =>
+    expect(call).toHaveBeenCalledWith("device.push.set", { address: "alerts", key: KEY }),
+  );
+  expect(registrations).toHaveLength(1);
+  Object.assign(store.get().connection, { pushWidgets: true });
+  host.system.permission = async () => "denied";
+  push.connected();
+  await vi.waitFor(() =>
+    expect(call).toHaveBeenCalledWith("device.push.set", { key: KEY, widgets: "widgets" }),
+  );
+  expect(registrations).toHaveLength(2);
+  host.system.permission = async () => "granted";
+  Object.assign(store.get().connection, { pushActivities: true });
+  push.connected();
+  await vi.waitFor(() =>
+    expect(call).toHaveBeenCalledWith("device.push.set", {
+      address: "alerts",
+      key: KEY,
+      widgets: "widgets",
+      activityStart: "activity-start",
+    }),
+  );
+  expect(widgetPush).toHaveBeenLastCalledWith(
+    "garden",
+    JSON.stringify({ sender: host.sender, address: "widgets" }),
+  );
+  emit({ engineId: "other", turnId: "wrong", apnsToken: "de" });
+  emit({ engineId: "garden", turnId: "one", apnsToken: "d4" });
+  await vi.waitFor(() =>
+    expect(call).toHaveBeenCalledWith("device.activity.set", {
+      turnId: "one",
+      address: "activity",
+    }),
+  );
+  expect(registrations).toEqual([
+    { apnsToken: "a1", environment: "development" },
+    { apnsToken: "b2", environment: "development", for: "widgets" },
+    { apnsToken: "c3", environment: "development", for: "activity-start" },
+    { apnsToken: "d4", environment: "development", for: "activity" },
+  ]);
+  push.showWords!.set(false);
+  await vi.waitFor(() => expect(widgetPush).toHaveBeenLastCalledWith("garden", null));
+  expect(call).toHaveBeenLastCalledWith("device.push.set", {
+    address: "alerts",
+    activityStart: "activity-start",
+  });
+});

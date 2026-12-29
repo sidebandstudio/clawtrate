@@ -13,7 +13,6 @@ const { withEntitlementsPlist, withInfoPlist, withXcodeProject } = plugins;
  */
 export const BRIEFS_FLAG = "EXPO_PUBLIC_CLAWTRATE_BRIEFS";
 export const EXTENSION = "ClawtrateNotifications";
-const SOURCES = ["NotificationService.swift", "Brief.swift", "BriefKeychain.swift"];
 
 const plist = (entries) =>
   [
@@ -39,22 +38,44 @@ export default function withBriefs(config) {
     config.modResults["keychain-access-groups"] = [`$(AppIdentifierPrefix)${app}`, group];
     return config;
   });
+  return withExtension(
+    config,
+    EXTENSION,
+    "notifications",
+    "16.4",
+    {
+      "NotificationService.swift": "./briefs/NotificationService.swift",
+      "Brief.swift": "./briefs/Brief.swift",
+      "BriefKeychain.swift": "../modules/clawtrate-briefs/ios/BriefKeychain.swift",
+    },
+    `<key>NSExtensionPointIdentifier</key><string>com.apple.usernotifications.service</string>
+    <key>NSExtensionPrincipalClass</key><string>$(PRODUCT_MODULE_NAME).NotificationService</string>`,
+  );
+}
+
+export function withExtension(config, name, suffix, minimum, files, extension, fonts = []) {
+  const app = config.ios.bundleIdentifier;
+  const group = `$(AppIdentifierPrefix)${app}.briefs`;
   return withXcodeProject(config, (config) => {
     const project = config.modResults;
-    const folder = join(config.modRequest.platformProjectRoot, EXTENSION);
+    const folder = join(config.modRequest.platformProjectRoot, name);
     mkdirSync(folder, { recursive: true });
-    const here = new URL("./briefs/", import.meta.url);
-    copyFileSync(new URL("NotificationService.swift", here), join(folder, SOURCES[0]));
-    copyFileSync(new URL("Brief.swift", here), join(folder, SOURCES[1]));
-    copyFileSync(
-      new URL("../../modules/clawtrate-briefs/ios/BriefKeychain.swift", here),
-      join(folder, SOURCES[2]),
-    );
+    for (const [file, path] of Object.entries(files))
+      copyFileSync(new URL(path, import.meta.url), join(folder, file));
+    const sources = Object.keys(files);
+    for (const font of fonts)
+      copyFileSync(
+        new URL(
+          `../node_modules/@expo-google-fonts/figtree/${font.slice(8, -4)}/${font}`,
+          import.meta.url,
+        ),
+        join(folder, font),
+      );
     writeFileSync(
       join(folder, "Info.plist"),
       plist(`<dict>
   <key>CFBundleDevelopmentRegion</key><string>$(DEVELOPMENT_LANGUAGE)</string>
-  <key>CFBundleDisplayName</key><string>${EXTENSION}</string>
+  <key>CFBundleDisplayName</key><string>${name}</string>
   <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
   <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
@@ -63,42 +84,42 @@ export default function withBriefs(config) {
   <key>CFBundleShortVersionString</key><string>${config.version}</string>
   <key>CFBundleVersion</key><string>${config.ios.buildNumber ?? "1"}</string>
   <key>ClawtrateBriefsGroup</key><string>${group}</string>
-  <key>NSExtension</key>
+  ${fonts.length ? `<key>UIAppFonts</key><array>${fonts.map((font) => `<string>${font}</string>`).join("")}</array>\n  ` : ""}<key>NSExtension</key>
   <dict>
-    <key>NSExtensionPointIdentifier</key><string>com.apple.usernotifications.service</string>
-    <key>NSExtensionPrincipalClass</key><string>$(PRODUCT_MODULE_NAME).NotificationService</string>
+    ${extension}
   </dict>
 </dict>`),
     );
     writeFileSync(
-      join(folder, `${EXTENSION}.entitlements`),
+      join(folder, `${name}.entitlements`),
       plist(`<dict>
   <key>keychain-access-groups</key>
-  <array><string>${group}</string></array>
+  <array><string>${group}</string></array>${suffix === "widgets" ? "\n  <key>aps-environment</key><string>development</string>" : ""}
 </dict>`),
     );
-    if (project.pbxTargetByName(`"${EXTENSION}"`)) return config;
+    if (project.pbxTargetByName(`"${name}"`)) return config;
     // The xcode package can't add a target dependency to a project that has none yet.
     const objects = project.hash.project.objects;
     objects.PBXTargetDependency ??= {};
     objects.PBXContainerItemProxy ??= {};
-    const files = project.addPbxGroup(
-      [...SOURCES, "Info.plist", `${EXTENSION}.entitlements`],
-      EXTENSION,
-      EXTENSION,
+    const groupFiles = project.addPbxGroup(
+      [...sources, ...fonts, ...(name === EXTENSION ? ["Info.plist"] : []), `${name}.entitlements`],
+      name,
+      name,
     );
     const main = project.getFirstProject().firstProject.mainGroup;
-    project.getPBXGroupByKey(main).children.push({ value: files.uuid, comment: EXTENSION });
-    const target = project.addTarget(EXTENSION, "app_extension", EXTENSION, `${app}.notifications`);
-    project.addBuildPhase(SOURCES, "PBXSourcesBuildPhase", "Sources", target.uuid);
-    project.addBuildPhase([], "PBXResourcesBuildPhase", "Resources", target.uuid);
+    project.getPBXGroupByKey(main).children.push({ value: groupFiles.uuid, comment: name });
+    const target = project.addTarget(name, "app_extension", name, `${app}.${suffix}`);
+    project.addBuildPhase(sources, "PBXSourcesBuildPhase", "Sources", target.uuid);
+    project.addBuildPhase(fonts, "PBXResourcesBuildPhase", "Resources", target.uuid);
     project.addBuildPhase([], "PBXFrameworksBuildPhase", "Frameworks", target.uuid);
     for (const each of Object.values(project.pbxXCBuildConfigurationSection())) {
-      if (each.buildSettings?.PRODUCT_NAME !== `"${EXTENSION}"`) continue;
+      if (each.buildSettings?.PRODUCT_NAME !== `"${name}"`) continue;
       Object.assign(each.buildSettings, {
-        CODE_SIGN_ENTITLEMENTS: `${EXTENSION}/${EXTENSION}.entitlements`,
-        INFOPLIST_FILE: `${EXTENSION}/Info.plist`,
-        IPHONEOS_DEPLOYMENT_TARGET: "16.4",
+        CODE_SIGN_ENTITLEMENTS: `${name}/${name}.entitlements`,
+        INFOPLIST_FILE: `${name}/Info.plist`,
+        IPHONEOS_DEPLOYMENT_TARGET: minimum,
+        ...(name !== EXTENSION && { PRODUCT_MODULE_NAME: `${name}Extension` }),
         SWIFT_VERSION: "5.0",
         TARGETED_DEVICE_FAMILY: "1",
       });

@@ -1,7 +1,6 @@
 import SwiftUI
 
-enum RunState: String, Codable {
-  case working, needsYou, done, stopped, failed
+extension RunState {
 
   var label: String {
     switch self {

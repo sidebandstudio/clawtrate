@@ -34,7 +34,11 @@ public final class ClawtrateBriefsModule: Module {
     }
 
     AsyncFunction("forget") { () -> Void in
-      BriefKeychain.delete(nil)
+      BriefKeychain.delete("key")
+      BriefKeychain.delete("names")
+      for account in BriefKeychain.accounts() where account.hasPrefix("names.") {
+        BriefKeychain.delete(account)
+      }
     }
   }
 

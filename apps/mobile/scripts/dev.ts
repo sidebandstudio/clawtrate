@@ -68,7 +68,9 @@ export function nativeKey(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   const hash = createHash("sha256");
-  hash.update(`${developerDir}\0${env.EXPO_PUBLIC_CLAWTRATE_BRIEFS ?? ""}\0`);
+  hash.update(
+    `${developerDir}\0${env.EXPO_PUBLIC_CLAWTRATE_BRIEFS ?? ""}\0${env.EXPO_PUBLIC_CLAWTRATE_WIDGETS ?? ""}\0`,
+  );
   const inputs = ["app.json", "package.json", "config", "modules", "assets/icon.png"].map((path) =>
     join(repo, "apps/mobile", path),
   );

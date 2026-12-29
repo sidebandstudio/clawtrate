@@ -41,6 +41,7 @@ import {
   isActive,
   LIVE_UPDATES_NOT_STARTED,
   makeBotMainChat,
+  widgetsByRun,
   type ActionCall,
   type Bot,
   type ClawtrateState,
@@ -193,6 +194,7 @@ import {
 } from "../presentation/chat-menu.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
+import { WidgetCard } from "../components/WidgetCard.tsx";
 import { MemoryReceipt } from "../components/MemoryReceipt.tsx";
 import {
   RunRecord,
@@ -2490,6 +2492,8 @@ export function Chat({
     drawn.keep(activeKeys);
     messaged.view.keep(activeKeys);
   }
+  const widgetRuns = state.widgets?.length ? transcript?.runs : undefined;
+  const widgets = useMemo(() => widgetRuns && widgetsByRun(widgetRuns), [widgetRuns]);
   const renderRowRef = useRef<(row: ConversationRow, index: number) => ReactNode>(() => null);
   renderRowRef.current = (row: ConversationRow, index: number): ReactNode => {
     const key = rowKey(row);
@@ -2697,6 +2701,12 @@ export function Chat({
             ),
           )
         )}
+        {row.kind === "activity" &&
+          widgets
+            ?.get(row.id)
+            ?.map((name) => (
+              <WidgetCard key={name} name={name} botId={task.botId} readOnly={!may.writes} />
+            ))}
         {parentId && count > 0 && (
           <Button
             label={replyCount(count)}
@@ -2764,6 +2774,7 @@ export function Chat({
       state.bots,
       state.tasksByBot,
       transcript?.runs,
+      widgets,
       transcript?.sessionId,
     ],
     () => ({}),

@@ -5,6 +5,7 @@
 // build with neither asks for nothing and registers nothing.
 
 import type { KeyValueStore } from "@clawtrate/core";
+import type { Widgets } from "../widgets.ts";
 import type { SimulatorCheck } from "./dev-engine.ts";
 
 export const DEV_PUSH_URL = "CLAWTRATE_PUSH_URL";
@@ -18,7 +19,7 @@ export type PushSystem = {
   permission(): Promise<Permission>;
   /** The system's dialog, for alerts, sounds and the badge, and its answer. */
   ask(): Promise<Permission>;
-  registration(): Promise<ApnsRegistration>;
+  registration(token?: string): Promise<ApnsRegistration>;
 };
 
 /**
@@ -43,6 +44,7 @@ export type PushHost = {
   sender: string;
   system: PushSystem;
   briefs: Briefs | null;
+  widgets?: Pick<Widgets, "widgetPush" | "widgetToken" | "addListener">;
   /**
    * Where the phone keeps the address the sender answered: this device's Keychain alone, never
    * backed up or synced, so a phone restored from a backup can't take over this one's alerts.
