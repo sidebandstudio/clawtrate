@@ -329,7 +329,7 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       };
     }
     case "routine-changed": {
-      const { checkInId, name, change, until, kinds, undone } = line;
+      const { checkInId, changeId, name, change, until, kinds, undone } = line;
       const kept = until === undefined ? {} : { until };
       // Only kinds this build names: a newer engine's other kinds say the change as before.
       const named =
@@ -338,7 +338,17 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         ROUTINE_SCHEDULE_KINDS.includes(kinds.to)
           ? { kinds: { from: kinds.from, to: kinds.to } }
           : {};
-      return { kind: line.kind, checkInId, messageId, name, change, ...kept, ...named, undone };
+      return {
+        kind: line.kind,
+        checkInId,
+        changeId,
+        messageId,
+        name,
+        change,
+        ...kept,
+        ...named,
+        undone,
+      };
     }
     case "accounts-ended": {
       const { name, device, mark, works, answered } = line;

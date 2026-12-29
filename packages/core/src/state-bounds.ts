@@ -1205,6 +1205,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
   "routine-changed": object<Extract<EngineLine, { kind: "routine-changed" }>>()({
     kind: ENUM,
     checkInId: ID,
+    changeId: ID,
     messageId: ID,
     name: NAME,
     change: ENUM,
