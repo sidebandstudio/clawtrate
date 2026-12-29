@@ -1139,6 +1139,13 @@ describe("#4082: removing any computer", () => {
     expect(old).toContain("this old Mac is still on it.");
   });
 
+  it("#7443: a lost answer offers Try again without promising the program is there", () => {
+    const drawn = sheet({ state: "remove-failed", at: "no-answer" } as MachineResult);
+    expect(drawn).toContain("Couldn't confirm that homelab was removed.");
+    expect(drawn).toContain(">Try again<");
+    expect(drawn).not.toContain("Clawtrate stays on homelab");
+  });
+
   it("#7436: an installation that could not be matched offers only local removal", () => {
     const drawn = sheet({ state: "installation-unverified" });
     expect(drawn).toContain("the same installation");
