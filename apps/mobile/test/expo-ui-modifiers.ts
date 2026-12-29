@@ -17,6 +17,7 @@ export const background = modifier("background");
 export const bold = modifier("bold");
 export const buttonStyle = modifier("buttonStyle");
 export const contentShape = modifier("contentShape");
+export const controlSize = modifier("controlSize");
 export const disabled = modifier("disabled");
 export const environment = modifier("environment");
 export const font = modifier("font");
