@@ -798,6 +798,7 @@ export const RUN: Bound = flagged<Run>()({
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
   steers: list(MAX_STEERS_PER_RUN, ID),
   steerable: FLAG,
+  filesWait: FLAG,
   endReadWhole: FLAG,
   reasoningAnchor: ID,
   nextReasoning: NUMBER,
@@ -831,10 +832,13 @@ export const RUN: Bound = flagged<Run>()({
   turnLimit: NUMBER,
   retry: object<NonNullable<Run["retry"]>>()({ attempt: NUMBER, of: NUMBER, reason: NAME }),
 });
+/** The engine's id of a file, a UUID with its two quotes. */
+const FILE_ID = id(38);
 const attachmentInfo = object<OutgoingAttachmentInfo>()({
   fileName: text(MAX_FILE_NAME_CHARS),
   mimeType: text(MAX_FILE_NAME_CHARS),
   sizeBytes: NUMBER,
+  fileId: FILE_ID,
 });
 const replyQuote = object<ReplyQuote>()({
   messageId: ID,
@@ -843,6 +847,7 @@ const replyQuote = object<ReplyQuote>()({
   comment: text(MAX_QUOTE_CHARS * 6 + 2),
   cut: FLAG,
   from: NAME,
+  tags: FLAG,
 });
 const person = object<PersonShown>()({ name: NAME, owner: FLAG, you: FLAG, unknown: FLAG });
 /**
@@ -1095,6 +1100,7 @@ const sentAttachment = object<SentAttachment>()({
   fileName: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
+  fileId: FILE_ID,
 });
 const sentLink = object<SentThreadLink>()({ key: ID, title: NAME, state: ENUM });
 // Each id with its two quotes, as bounds count JSON characters.
@@ -1515,6 +1521,7 @@ const item = flagged<TranscriptItem>()({
   id: ID,
   role: ENUM,
   timestamp: NUMBER,
+  wentAt: NUMBER,
   blocks: list(MAX_BLOCKS_PER_ITEM, block, { pool: "blocks" }),
   model: NAME,
   pictures: list(MAX_PICTURES_PER_ITEM, picture, { pool: "pictures" }),
@@ -1586,6 +1593,7 @@ const item = flagged<TranscriptItem>()({
     answer: object<NonNullable<HandedTo["answer"]>>()({
       messageId: BRIEF_ID,
       at: NUMBER,
+      theirId: BRIEF_ID,
     }),
   }),
 });
@@ -1727,9 +1735,11 @@ const connection = object<ConnectionState>()({
   gatewayRequestedScopes: list(MAX_SCOPES, NAME),
   canOperate: FLAG,
   replyQuotes: FLAG,
+  quoteTags: FLAG,
   savedAnswers: NUMBER,
   signInAttempts: FLAG,
   pushKinds: FLAG,
+  pushOffUntil: FLAG,
   pushBotCode: FLAG,
   apps: FLAG,
   engineStartId: ID,
@@ -1766,6 +1776,7 @@ const connection = object<ConnectionState>()({
   canApprove: FLAG,
   canManage: FLAG,
   deviceId: ID,
+  pairingId: ID,
   pairing,
   error: connectionError,
   retryAt: NUMBER,
@@ -1946,6 +1957,7 @@ const bot = flagged<Bot>()({
     }),
     { pool: "jobsOn" },
   ),
+  ownModels: object<NonNullable<Bot["ownModels"]>>()({ chats: NUMBER, effort: FLAG }),
   archivedTasks: NUMBER,
   settledMac: list(
     MAX_ARCHIVED_LISTED,
@@ -2140,6 +2152,7 @@ const task = flagged<Task>()({
   // digest as `asking.requestId`.
   openRequests: list(MAX_OPEN_REQUEST_IDS, id(MAX_ASKING_ID_CHARS)),
   liveHiddenQuestion: FLAG,
+  liveApproval: FLAG,
   serviceWaits: list(
     MAX_SERVICE_WAITS,
     object<TaskServiceWait>()({
@@ -2573,12 +2586,18 @@ const routine = object<Routine>()({
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   waitsFor: ID,
+  waitsOn: ENUM,
+  waitsIn: NAME,
+  waitsDue: NUMBER,
+  waitsTurn: ID,
+  runsToCome: NUMBER,
   waitingSessionKey: ID,
   waitingOnHelper: FLAG,
   madeBy: ENUM,
   pausedReason: ENUM,
   unconfirmedTeam: FLAG,
   importedFrom: ENUM,
+  movedHere: FLAG,
   purpose: ENUM,
   reads: list(BRIEF_READS.length, object<BriefRead>()({ kind: ENUM })),
   deliver: object<BriefDelivery>()({ chat: FLAG, phone: FLAG }),
