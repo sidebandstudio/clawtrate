@@ -21,7 +21,8 @@ import {
 } from "./bots/runs-on-words.ts";
 import { canChangeBots } from "./bots/line-words.ts";
 import { modelsOf } from "./bots/words.ts";
-import { retryPlace, retryTarget } from "./bots/retry-target.ts";
+import { useRetryUpdate } from "./bots/retry-update.tsx";
+import { shouldRetryAsRun, retryPlace, retryTarget } from "./bots/retry-target.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
 import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
@@ -639,6 +640,7 @@ function RunEndingCard({
     }),
     shallowEqual,
   );
+  const update = useRetryUpdate(connection, programs.workMachines);
   // Another person's chat: nothing is sent again there, nor put away for everyone.
   const othersChat = useClawtrateSelector(
     (s) => s.tasksByBot[bot.id]?.find((task) => task.key === taskKey)?.cantWrite === true,
@@ -813,10 +815,8 @@ function RunEndingCard({
     // A run with no message of its own here (one a history window began inside) has nothing to send.
     // Only a run whose message never reached its agent offers to send it again.
     const again = restart === undefined || restart.sendAgain;
-    const messageId =
-      again && !elses && !runNow && !run.sentAgain && (!connection?.engine || retryOn)
-        ? persons
-        : null;
+    const available = again && !elses && !runNow && !run.sentAgain ? persons : null;
+    const messageId = connection?.engine && !retryOn ? null : available;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
     const sendAgain = (pastWeek = false) => {
       if (behind || !messageId) return;
@@ -855,6 +855,7 @@ function RunEndingCard({
             )}
             {again && runNow?.plain && <> {runNow.plain}</>}
           </p>
+          {available && update && <p>{update}</p>}
           {again && runNow?.under}
           {restart?.lines.map((line) => (
             <p key={line} data-testid="restart-line">
@@ -1120,19 +1121,12 @@ function RunEndingCard({
   // move, or not be told, so the engine checks. One that can't is sent nothing.
   const asRan =
     connection?.engine === true &&
-    (run.error?.kind === "not-found" ||
-      run.error?.kind === "not-signed-in" ||
-      run.error?.kind === "auth-required" ||
-      // Where computers are private, only the engine can identify the failed run's destination.
-      (programs.workMachines === undefined &&
-        connection.sendsAsRun === true &&
-        run.state === "failed" &&
-        run.error?.subscription !== undefined &&
-        binding !== undefined &&
-        binding.account === `${binding.provider}:${run.error.subscription}`));
+    shouldRetryAsRun(connection, bot, binding, programs.workMachines, run);
   // On the engine an immediate retry always names where it runs. One at a reset has its own check.
   const resend =
     connection?.engine && ((!asRan && !retryOn) || available?.kind === "text") ? null : available;
+  const retryUpdate =
+    available && (!resend || (!connection.sendsAsRun && !retryError)) ? update : null;
   const tryAgain = (pastWeek = false, omitApp?: string, destination = retryOn) => {
     if (!resend || behind) return;
     beforeRetry();
@@ -1264,6 +1258,7 @@ function RunEndingCard({
             Your next message uses {providerName(current, accounts.accounts)}.
           </p>
         )}
+        {retryUpdate && <p className="fr-line">{retryUpdate}</p>}
       </div>
     );
   }
@@ -1353,6 +1348,7 @@ function RunEndingCard({
             {!retries && askHelp}
           </div>
         )}
+        {retryUpdate && <p className="fr-line">{retryUpdate}</p>}
         {check && !check.closed && canRepair && plan && look && account && status && (
           <FirstRun
             agents={[look]}
@@ -1418,6 +1414,7 @@ function RunEndingCard({
         botName={bot.name}
         used={used}
         retryAfterMove={retryAfterMove}
+        retryUpdate={retryUpdate}
         binding={binding}
         model={parseModelRef(chatsModel)?.model ?? binding.model}
         accounts={accounts}
@@ -1709,6 +1706,7 @@ function RunEndingCard({
           Couldn't send it again: {retryError} {resend && !asRan && retryHere}
         </p>
       )}
+      {retryUpdate && <p className="turn-error-reason">{retryUpdate}</p>}
       {run.retryGatewayChanged && (
         <p className="turn-error-reason">
           {run.retryFiles === "gone"

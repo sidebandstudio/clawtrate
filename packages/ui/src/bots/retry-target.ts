@@ -3,6 +3,7 @@ import type {
   BotBinding,
   ConnectionState,
   RetryTarget,
+  Run,
   GatewayAccount,
   WorkMachine,
 } from "@clawtrate/core";
@@ -24,6 +25,33 @@ export function retryTarget(
   if (!binding.account.startsWith(prefix)) return;
   const subscription = binding.account.slice(prefix.length);
   return subscription ? { subscription, worksOn: bot.worksOn ?? null } : undefined;
+}
+
+/** Whether a retry must ask for the failed run's original plan and computer. */
+export function shouldRetryAsRun(
+  connection: ConnectionState,
+  bot: Pick<Bot, "worksOn">,
+  binding: BotBinding | undefined,
+  machines: readonly WorkMachine[] | undefined,
+  run: Run,
+): boolean {
+  const signIn =
+    run.error?.kind === "not-found" ||
+    run.error?.kind === "not-signed-in" ||
+    run.error?.kind === "auth-required";
+  // With a current engine other failures use retryOn. A Member isn't told of computers,
+  // so only the engine can compare them, including after a move the app hasn't heard of.
+  if (machines !== undefined && connection.retryTargets) return signIn;
+  if (machines === undefined && signIn) return true;
+  // The client also checks support before sending, including after a reconnect.
+  return (
+    (connection.sendsAsRun === true || signIn) &&
+    run.state === "failed" &&
+    run.error?.subscription !== undefined &&
+    binding !== undefined &&
+    binding.account === `${binding.provider}:${run.error.subscription}` &&
+    (machines === undefined || bot.worksOn === (run.failedOn ?? run.error.worksOn))
+  );
 }
 
 /** Name the current destination without promising a held message can go there. */
