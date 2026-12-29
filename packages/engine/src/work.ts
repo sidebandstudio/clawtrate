@@ -1714,7 +1714,7 @@ export function startWork(options: WorkOptions): Work {
           const response = responseOf(input);
           if (!held.requests.get(response.requestId)?.()) throw new Said(REFUSED);
           const given = await session.respond(response);
-          return given && { given };
+          return { given: given || [response.requestId] };
         }
         case "close":
           dropIncoming(held);

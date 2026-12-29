@@ -1,10 +1,11 @@
-import type { AppSession, AppSummary } from "@clawtrate/core";
+import type { AppCollection, AppSession, AppSummary } from "@clawtrate/core";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { PageSurface } from "../work/InteractivePage.tsx";
 import { pageResult } from "../work/page-values.ts";
 import { onEntryCopy } from "./entry-copy.ts";
 import { drawApp, openAlready, openApp, type OpenApp } from "./open-apps.ts";
+import { reviewLines } from "./words.ts";
 import "./surface.css";
 
 interface SurfaceProps {
@@ -90,6 +91,7 @@ function Surface({ app, trial, height, onHeight, onUnsaved, resting }: SurfacePr
           key={`${running.key}:${shown.n}`}
           name={app.name}
           source={running.sources.get(shown.n)!.source}
+          collections={running.sources.get(shown.n)!.collections}
           session={running.session}
           atRisk={running.atRisk}
           resting={resting}
@@ -129,6 +131,7 @@ function Failed({ onRetry }: { onRetry: () => void }) {
 function Running({
   name,
   source,
+  collections,
   session,
   atRisk,
   resting,
@@ -139,6 +142,7 @@ function Running({
 }: {
   name: string;
   source: string;
+  collections: AppCollection[];
   session: AppSession;
   atRisk: () => number;
   resting: boolean | undefined;
@@ -161,6 +165,8 @@ function Running({
   const waiting = !lost && !connected && why === null;
   const total = lost ? Math.max(lost, pending) : unsaved;
   const count = total === 1 ? "1 entry" : `${total} entries`;
+  const details =
+    state.review && (!waiting || unsaved > 1) ? reviewLines(collections, state.review.items) : [];
   const line = waiting ? `${count} waiting` : `${count} not saved`;
   if (status === "closed")
     return (
@@ -184,7 +190,13 @@ function Running({
         />
       </div>
       {total > 0 ? (
-        <div className="app-surface-bar" role="group" aria-label={line}>
+        <div
+          key={state.review?.id}
+          className="app-surface-bar"
+          data-review={details.length ? "" : undefined}
+          role="group"
+          aria-label={line}
+        >
           <p role={lost ? "alert" : "status"}>
             <b>{line}</b>
             {lost > 0 && (
@@ -196,7 +208,15 @@ function Running({
                     : "Quitting now will lose these entries."}
               </span>
             )}
+            {details.map((detail, index) => (
+              <span key={index}>{detail}</span>
+            ))}
             {(why || waiting) && <span>{why ?? "Saves when you’re back online"}</span>}
+            {why &&
+              status !== "failed" &&
+              state.review?.items.some(({ op }) => op.op === "remove") && (
+                <span>Discard this change, then check the entry before deleting it.</span>
+              )}
           </p>
           {unsaved > 0 && (
             <button
@@ -204,18 +224,22 @@ function Running({
               className="button"
               data-variant="quiet"
               data-size="sm"
-              onClick={() => session.discard()}
+              onClick={(event) => {
+                if (event.detail <= 1) session.discard(state);
+              }}
             >
               Discard
             </button>
           )}
-          {connected && unsaved > 0 && (
+          {connected && unsaved > 0 && (status === "failed" || state.review?.canRetry) && (
             <button
               type="button"
               className="button"
               data-variant="primary"
               data-size="sm"
-              onClick={() => session.retry()}
+              onClick={(event) => {
+                if (event.detail <= 1) session.retry(state);
+              }}
             >
               Try again
             </button>
@@ -226,7 +250,12 @@ function Running({
           <p role="status">
             <b>The entries didn’t load</b>
           </p>
-          <button type="button" className="button" data-size="sm" onClick={() => session.retry()}>
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => session.retry(state)}
+          >
             Try again
           </button>
         </div>
