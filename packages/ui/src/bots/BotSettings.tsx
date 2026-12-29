@@ -33,6 +33,7 @@ import { BotRules, RulesRow } from "./BotRules.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "./MacLevel.tsx";
 import { useMacChange } from "./mac-change.ts";
 import { RunLimit } from "./RunLimit.tsx";
+import { useSwitchChange } from "./switch-change.ts";
 import {
   allowedRemoved,
   askOffer,
@@ -1365,9 +1366,7 @@ function ProfileSwitch({
   admin: boolean;
   save: (on: boolean) => Promise<void>;
 }) {
-  // While a press goes, the switch shows what was chosen; then what the record has.
-  const [going, setGoing] = useState<boolean | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { going, error, press } = useSwitchChange(on, save);
   return (
     <FastSwitch
       id="bot-uses-profile"
@@ -1376,17 +1375,7 @@ function ProfileSwitch({
       on={going ?? on}
       line={error ?? usesProfileLine(name)}
       disabled={!admin || going !== null}
-      onSwitch={(next) => {
-        setError(null);
-        setGoing(next);
-        save(next).then(
-          () => setGoing(null),
-          (failure: unknown) => {
-            setGoing(null);
-            setError(failure instanceof Error ? failure.message : String(failure));
-          },
-        );
-      }}
+      onSwitch={press}
     />
   );
 }
