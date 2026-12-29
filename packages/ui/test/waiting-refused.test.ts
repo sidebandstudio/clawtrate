@@ -15,7 +15,7 @@ import { ShelfRow } from "../src/Composer.tsx";
 import { OutgoingBubble } from "../src/LiveTurn.tsx";
 import { MessageProvider, ThreadView } from "../src/Messages.tsx";
 import { PRESS_UNANSWERED } from "../src/press-unanswered.ts";
-import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
+import { act, create, drawnText, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
 setUpRailWorld();
 
@@ -80,7 +80,7 @@ async function drawn(
   return {
     sent,
     onNotice,
-    words: () => textOf(tree.root),
+    words: () => drawnText(tree.root),
     press: (name: string) =>
       act(async () => {
         const [button] = tree.root.findAll(
