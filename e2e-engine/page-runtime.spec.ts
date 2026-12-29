@@ -31,6 +31,8 @@ async function mount(
           document.body.dataset.controls = String(event.data.controls);
         if (event.data.error) document.body.dataset.error = event.data.error;
         if (event.data.log) document.body.dataset.log = event.data.log;
+        if (typeof event.data.editing === "boolean")
+          document.body.dataset.editing = String(event.data.editing);
         if (event.data.appWrite) {
           const said = document.body.dataset.said ?? "[]";
           document.body.dataset.said = JSON.stringify([...JSON.parse(said), event.data]);
@@ -789,6 +791,34 @@ export default function App() {
     <output>{error}</output>
   </main>;
 }`;
+
+test("#7032: leaving a field with unsaved text holds back a page refresh until cleared or saved", async ({
+  page,
+}) => {
+  const html = `<input aria-label="Note"><input type="checkbox"><button>Save</button><output></output>
+    <script>
+      const field = document.querySelector("input");
+      document.querySelector("button").onclick = () => localStorage.setItem("note",field.value);
+      document.querySelector("[type=checkbox]").onchange = () => {
+        setTimeout(() => document.querySelector("output").textContent = "Checked", 400);
+      };
+    </script>`;
+  const app = await mount(page, { html }, [], { app: { connected: true } });
+  const field = app.getByRole("textbox");
+  const host = page.locator("body");
+  await field.fill("Not added");
+  await app.getByRole("checkbox").check();
+  await expect(app.locator("output")).toHaveText("Checked");
+  await expect(host).toHaveAttribute("data-editing", "true");
+  await field.clear();
+  await field.blur();
+  await expect(host).toHaveAttribute("data-editing", "false");
+  await field.fill("Ready");
+  await expect(host).toHaveAttribute("data-editing", "true");
+  await app.getByRole("button").click();
+  await expect(host).toHaveAttribute("data-kept", '[["note","Ready"]]');
+  await expect(host).toHaveAttribute("data-editing", "false");
+});
 
 test("#6634: an app's page lists its records as they change, and a write resolves once it is in", async ({
   page,

@@ -96,16 +96,25 @@
   let idle;
   let editing = false;
   let pointerDown = false;
+  const typed = new Set();
 
   // Blur can be the start of a click. Wait for the worker to handle that click and flush storage.
-  function edit(type) {
+  function edit(type, target) {
+    if (
+      type === "input" &&
+      (target.localName === "textarea" || /^(text|number|search)$/.test(target.type))
+    )
+      typed.add(target);
+    if (type === "kept") typed.clear();
     if (type === "pointerdown") pointerDown = true;
     if (type === "pointerup" || type === "pointercancel") pointerDown = false;
     if (!editing) tell({ editing: true });
     editing = true;
     clearTimeout(idle);
     idle = setTimeout(() => {
+      for (const field of typed) if (!field.isConnected || !field.value) typed.delete(field);
       if (
+        typed.size ||
         pointerDown ||
         document.activeElement?.matches(
           "textarea,select,input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset])",
@@ -604,7 +613,7 @@
           )
         ) {
           if (type !== "focusin" && type !== "focusout") synced = false;
-          edit(type);
+          edit(type, target);
         }
         if (!id) return;
         const props = {};
@@ -926,7 +935,10 @@
       }
       if (msg.kept && !synced) {
         const kept = pageValuesOf(msg.kept);
-        if (kept) tell({ kept });
+        if (kept) {
+          tell({ kept });
+          if (typed.size) edit("kept");
+        }
       }
       if (asApp && Number.isSafeInteger(msg.appWrite?.n)) {
         const { n } = msg.appWrite;
