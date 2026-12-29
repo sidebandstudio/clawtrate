@@ -1389,6 +1389,10 @@ The engine reads the original reply, even in a settled task. The list shows the 
 
 A bot keeps up to 12 iPhone widgets. The tools carry words between chats, so they take only the original owner’s words. `widget_guide` gives it its own designs and values. `make_widget` and `update_widget` use `widget.make` and `widget.change`, which no client may send. New values replace the whole set, including later moments. A design change alone keeps the time of the last values. [`showWidget`](../packages/core/src/widgets.ts) checks both together before each write. The design and values stay in the widgets table, out of the events. It also keeps the checked layouts so the engine need not draw them on each shell. Together the summaries fit in 4 MiB, counting hidden widgets so Undo still fits.
 
+For a saved App, give either widget tool `app: { id, values }`. Each name in `app.values` asks about one collection. The [guide](../packages/engine/src/tools/widget-guide.ts) lists the questions. The engine keeps them beside the fixed values. Only the filled layouts and `appId` reach the phone. Tapping opens the App if available. Buttons still open the chat.
+
+A write or Undo refreshes that App’s widgets within a second, without running a bot. Only a changed layout or timeline records `widget.changed`. A removed App or lost read access leaves the last result in place. The engine checks again on restore, on access changes and at startup. Day and week questions use the engine’s local calendar. Each midnight the engine renews the next seven midnights on the phone’s timeline.
+
 A client whose welcome has `widgets` can follow the shell with `widgets: true`. Only the original owner, using their credential or a device marked as theirs, can see or remove widgets or read the inputs and results of widget tools. Their shell lists the widgets in creation order with their bot, original task and filled layouts (`WidgetSummary`). Removing a bot hides its widgets until Undo. Deleting the bot for good deletes them too. A person can delete one with `widget.remove` `{ widgetId }` (`manage`).
 
 ### Apps

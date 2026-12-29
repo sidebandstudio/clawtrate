@@ -1389,6 +1389,7 @@ describe("notifications to a closed device", () => {
         id: "one",
         botId: "bot-1",
         taskId: "task",
+        appId: "water",
         widget: {
           name,
           tint: "green" as const,

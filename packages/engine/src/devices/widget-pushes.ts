@@ -22,6 +22,7 @@ export type WidgetsFor = (
   id: string;
   botId: string;
   taskId: string;
+  appId?: string;
   widget: ShownWidget;
 }[];
 
@@ -148,7 +149,13 @@ export function widgetPushes(options: {
     cooling.set(id, entry);
     try {
       const kept = record.view((state) =>
-        widgets(state, id).map(({ id, botId, taskId, widget }) => ({ id, botId, taskId, widget })),
+        widgets(state, id).map(({ id, botId, taskId, appId, widget }) => ({
+          id,
+          botId,
+          taskId,
+          appId,
+          widget,
+        })),
       );
       const now = working(phone);
       heard.set(id, JSON.stringify(now));

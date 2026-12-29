@@ -2612,6 +2612,7 @@ export interface WidgetSummary {
   id: string;
   botId: string;
   taskId: string;
+  appId?: string;
   widget: ShownWidget;
   madeAt: number;
 }

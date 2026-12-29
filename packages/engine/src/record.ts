@@ -5,7 +5,7 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
-import { shellWidgets } from "./widgets.ts";
+import { followAppWidgets, shellWidgets } from "./widgets.ts";
 import { shellApps } from "./apps/apps.ts";
 import { readApp, type AppReadFor } from "./apps/reads.ts";
 import type { GivenReference } from "./bots/references.ts";
@@ -1026,6 +1026,7 @@ export class EngineRecord {
       },
       options,
     );
+    followAppWidgets(this, this.#db, options.now);
     return this.#worker;
   }
 
