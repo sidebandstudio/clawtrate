@@ -245,6 +245,7 @@ import {
 import { resolveSetupLaunch } from "../setup/sandbox.ts";
 import { desktopStartup, privateDataFolder } from "../setup/startup.ts";
 import { accountHome } from "../setup/world.ts";
+import { followUse } from "./window-used.ts";
 import { leaveConsole, leavesConsole } from "./windows-console.ts";
 
 // Started from a console on Windows, the app hands its launch to a copy the console can't close.
@@ -350,6 +351,8 @@ let putAway = false;
  * reads what it holds open. Set once the app has started.
  */
 let windowAway: ((on: boolean) => void) | undefined;
+/** The person did something in the window, or a link takes them somewhere in it. */
+let windowUsed: (() => void) | undefined;
 /** The notification Clawtrate was opened with, by its id: one an earlier launch left (macOS). */
 let openedWith: string | null = null;
 app.on("ready", (_event, launch) => {
@@ -384,6 +387,7 @@ let refreshMenuBar: (() => void) | undefined;
 
 // A link waits here until the window takes it; the window is told one is waiting.
 const links = new LinkInbox(() => {
+  windowUsed?.();
   if (window && !window.isDestroyed()) window.webContents.send("clawtrate:link");
 });
 /** The one link whose values no window gets: the browser's way back from Slack or Discord. */
@@ -889,6 +893,7 @@ onSessionEnd(app, () => void engineProcess?.pauseRuns(true));
  * top frame commits is followed, for the links it may take (`fromAppPage`).
  */
 app.on("web-contents-created", (_event, contents) => {
+  followUse(contents, () => windowUsed?.());
   contents.setWindowOpenHandler(({ url }) => {
     openExternally(url);
     return { action: "deny" };
@@ -2264,12 +2269,21 @@ async function startInterface(): Promise<void> {
       openWindow();
       if (window && !window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
     },
+    comeForward: openWindow,
+    unreached(homeId) {
+      if (window && !window.isDestroyed())
+        window.webContents.send("clawtrate:notifications:unreached", homeId);
+    },
     // Opened as the link from Slack or Discord opens it: the one thing left, else the list.
     showWaiting() {
       links.receive(OPEN_LINK);
       openWindow();
     },
   });
+  // A notification that waits for its computer moves nobody who has gone on to something else.
+  windowUsed = notifications.used;
+  app.on("browser-window-blur", () => notifications.inFront(false));
+  app.on("browser-window-focus", () => notifications.inFront(true));
   // What a bot the person asked from here changes of the app's own settings (#3873).
   carryAppSettings(engine!, [
     pageSettingsHere,
@@ -2283,10 +2297,14 @@ async function startInterface(): Promise<void> {
   // Only a state a gateway event made notifies; what a read brought is taken in silently.
   followEngine(notifications, client);
   // The engine still notifies with the window closed. No renderer can clear its call then.
-  app.on("window-all-closed", () => notifications.calling(null));
+  app.on("window-all-closed", () => {
+    notifications.calling(null);
+    notifications.inFront(false);
+  });
   windowAway = (on) => {
     if (on) {
       notifications.calling(null);
+      notifications.inFront(false);
       refreshMenuBar?.();
     }
     // Nobody reads the chat open in a window put away: a reply there is unread on every device.

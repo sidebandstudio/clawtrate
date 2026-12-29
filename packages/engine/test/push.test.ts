@@ -1946,6 +1946,44 @@ describe("notifications to a closed device", () => {
     expect(lines).toEqual([PUSH_FAILED_LINE]);
   });
 
+  for (const change of ["quiet hours start", "finished is switched off", "nothing changes"]) {
+    it(`#7118: after a 503 the sender checks again when ${change}`, async () => {
+      const sender = await standInSender();
+      const { engine, me, clock, lines } = await engineWith([[say("One")]], {
+        pushUrl: sender.url,
+      });
+      const { taskId } = await botAndTask(me);
+      const quiet = { from: { hour: 0, minute: 1 }, to: { hour: 1, minute: 0 }, timeZone: "UTC" };
+      const device = await closedDevice(engine.port, me, ADDRESS, { quiet });
+      if (change === "quiet hours start") clock.jump(60_000 - PUSH_RETRY_MS);
+
+      const timers = vi.spyOn(clock, "after");
+      sender.answerNext(503);
+      await message(me, taskId);
+      await sender.received(1);
+      // The sender has answered, but the engine may not have read the 503 yet.
+      await expect.poll(() => timers.mock.calls.map(([ms]) => ms)).toContain(PUSH_RETRY_MS);
+      if (change === "finished is switched off") {
+        const peer = await connect(engine.port);
+        peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: device.token });
+        await until(peer, ({ t }) => t === "welcome");
+        expect(
+          await ask(peer, "call", "device.push.set", {
+            address: ADDRESS,
+            quiet,
+            offKinds: ["finished"],
+          }),
+        ).toEqual({ value: null });
+        await closeDevice(me, { peer, id: device.id });
+      }
+      clock.advance(PUSH_RETRY_MS);
+      if (change === "nothing changes") await sender.received(2);
+      else await settle();
+      expect(sender.bodies).toHaveLength(change === "nothing changes" ? 2 : 1);
+      expect(lines).toEqual([]);
+    });
+  }
+
   it("sends no retry to a device revoked since the first attempt", async () => {
     const sender = await standInSender();
     const { engine, me, clock, lines } = await engineWith([[say("One")]], { pushUrl: sender.url });

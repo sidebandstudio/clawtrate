@@ -33,6 +33,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { composing } from "../held-keys.ts";
 import { appearanceStore, useAppearance } from "../appearance/store.ts";
 import { THEMES } from "../appearance/themes.ts";
 import { THEME_DOTS } from "../appearance/theme-choice.ts";
@@ -40,6 +41,7 @@ import { Avatar } from "../Avatar.tsx";
 import { isMembers, letsPhonesIn } from "../access.ts";
 import { notYetOf } from "../background-engine.ts";
 import { useBridge } from "../bridge.tsx";
+import { modalOver } from "../bots/on-top.ts";
 import { useSpokenReplies } from "../call-offered.ts";
 import { findHistory, searchEarlier } from "../find-history.ts";
 import { gatewayLabel, rowTime } from "../format.ts";
@@ -2258,11 +2260,12 @@ export function SearchPalette({
     const changeTheme = (event: globalThis.KeyboardEvent) => {
       if (
         event.defaultPrevented ||
-        event.isComposing ||
+        composing(event) ||
         event.altKey ||
         !event.shiftKey ||
         !(mac ? event.metaKey : event.ctrlKey) ||
-        event.key.toLowerCase() !== "y"
+        event.key.toLowerCase() !== "y" ||
+        modalOver() !== dialogRef.current
       )
         return;
       event.preventDefault();
@@ -2288,6 +2291,7 @@ export function SearchPalette({
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
     // The window's own shortcuts stay behind the palette while it is open.
     event.stopPropagation();
+    if (composing(event)) return;
     const command = mac ? event.metaKey : event.ctrlKey;
     if (command && event.key.toLowerCase() === "k") {
       event.preventDefault();
@@ -2295,7 +2299,7 @@ export function SearchPalette({
       return;
     }
     // An input method's keys, and Cancel's own, are left alone: only the field moves the list.
-    if (event.nativeEvent.isComposing || event.target !== fieldRef.current) return;
+    if (event.target !== fieldRef.current) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       move(index + 1);

@@ -241,6 +241,23 @@ it("#5864: one its engine refuses is back in the box, and kept nowhere else", as
   await at.close();
 });
 
+it("#6971: a message whose quote its engine refuses is back in the box, words, quote and comment", async () => {
+  const engine = engineId();
+  const reply = { messageId: "m1", at: 13, comment: "This one", tags: true as const };
+  const place = { gatewayId: engine, taskKey: "t1" };
+  addQuote(place, { title: "Ada", where: null, text: "beside", cut: false, reply });
+  const refused = "That passage doesn't match the reply.";
+  const at = await box(engine, () => Promise.reject(new Error(refused)));
+  await at.type("Water the beds");
+  await at.press();
+  expect(sends(at.sent)).toMatchObject([{ quotes: [{ ...reply, text: "beside" }] }]);
+  expect(at.words()).toBe("Water the beds");
+  expect(quotesAt(place)).toMatchObject([{ text: "beside", reply }]);
+  expect(sendings()).toEqual([]);
+  expect(JSON.stringify(at.said)).toContain(refused);
+  await at.close();
+});
+
 it("#5864: a storage with no room for the words twice keeps them once the box is empty", async () => {
   const engine = engineId();
   const at = await box(engine, () => new Promise(none));

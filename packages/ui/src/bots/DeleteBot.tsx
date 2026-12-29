@@ -261,6 +261,7 @@ export function DeleteBot({
         deleteFiles,
         reviewed: reviewOf(facts),
         typed: typed.trim(),
+        ...(facts.seen !== undefined && { seen: facts.seen }),
       })
       .then(
         (outcome) => {
