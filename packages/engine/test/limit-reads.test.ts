@@ -651,7 +651,9 @@ describe("a turn's end", () => {
 
   it("#5276: a usage limit of the account before doesn't mark the one signed in since", async () => {
     const e = setUp();
-    const { task, turn } = turns(e, e.record, ["used-up", "used-up", "used-up"]);
+    const { readLimits, task, turn } = turns(e, e.record, ["used-up", "used-up", "used-up"]);
+    // A reading with room would clear the mark before we change accounts.
+    readLimits.mockResolvedValue(used(100));
     const marked = () => e.record.view((state) => state.subscriptionState("claude")?.outAt != null);
     const taskId = await task();
     await turn(taskId);
