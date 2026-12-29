@@ -993,7 +993,7 @@ describe("a bot moved from the other computer's own engine", { timeout: 300_000 
   });
 
   it.each(["kept", "deleted", "deleted for good"])(
-    "#2531: moved again after its engine was killed part way, it comes whole and once, with what came first %s at home",
+    "#2531: after a crash before the drop is recorded, the move finishes once the unfinished copy is removed (initially %s)",
     async (first) => {
       const at = await withOwnEngine();
       const killed = await at.startOwn("ends-at-drop");
@@ -1008,14 +1008,25 @@ describe("a bot moved from the other computer's own engine", { timeout: 300_000 
       const botId = landing!.id;
       expect(readFileSync(join(at.placeOf(botId), "notes.txt"), "utf8")).toBe("Draft.");
       expect(existsSync(join(at.folder, "bots", from))).toBe(false);
-      if (first !== "kept") {
-        await at.me.done("bot.remove", { botId });
-        await waitFor(
-          "Pip to be deleted at home",
-          async () => (await at.pips()).every(({ status }) => status === "removed") || undefined,
-          at.saw,
-        );
+      // The folder moved, but the source never recorded the drop. A retry brings it back
+      // and leaves the unfinished copy alone until the person removes it (#7260).
+      const own = await at.startOwn();
+      if (first === "kept") {
+        await at.move(own, from);
+        expect(await at.ended(own)).toMatchObject({
+          state: "stopped",
+          moved: 0,
+          reason: expect.stringContaining("An unfinished copy of Pip"),
+        });
+        expect(readFileSync(join(at.folder, "bots", from, "notes.txt"), "utf8")).toBe("Draft.");
+        expect(await at.pips()).toMatchObject([{ id: botId, status: "ready" }]);
       }
+      await at.me.done("bot.remove", { botId });
+      await waitFor(
+        "Pip to be deleted at home",
+        async () => (await at.pips()).every(({ status }) => status === "removed") || undefined,
+        at.saw,
+      );
       if (first === "deleted for good") {
         await at.me.done("bot.purge", { botId });
         await waitFor(
@@ -1025,7 +1036,6 @@ describe("a bot moved from the other computer's own engine", { timeout: 300_000 
         );
       }
 
-      const own = await at.startOwn();
       await at.move(own, from);
       expect(await at.ended(own)).toMatchObject({ state: "moved", moved: 1 });
       await movedHome(at, from);
