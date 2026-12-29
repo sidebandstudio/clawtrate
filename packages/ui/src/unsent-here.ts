@@ -7,6 +7,7 @@
 // itself, as all added files do.
 
 import { useSyncExternalStore } from "react";
+import { atRisk, onEntryCopy } from "./apps/entry-copy.ts";
 import { onUnkept, unkeptDrafts } from "./kept-drafts.ts";
 import { heldQuoteCount, onQuotes, quotePlaces } from "./quotes.ts";
 import { followTyped } from "./typed-words.ts";
@@ -139,7 +140,7 @@ const holdsAny = () =>
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  const stops = [onQuotes(listener), onUnkept(listener)];
+  const stops = [onQuotes(listener), onUnkept(listener), onEntryCopy(listener)];
   return () => {
     listeners.delete(listener);
     for (const stop of stops) stop();
@@ -161,16 +162,23 @@ const HOUR_MS = 60 * 60_000;
  * in a field of the page `doc` that keeps them nowhere, in epoch ms; else false.
  */
 export function followUnsent(
-  tell: (unsent: boolean | number) => void,
+  tell: (unsent: boolean | number, entries: number) => void,
   doc: Document | undefined = globalThis.document,
 ): () => void {
   let told: boolean | number | undefined;
+  let entries = 0;
   const typed = doc && followTyped(doc, () => look());
   const look = () => {
     const unkept = [...unkeptDrafts()].flatMap(([key, at]) => (reachable(key) ? [at] : []));
     const since = Math.max(typed?.since() ?? 0, ...words.values(), ...unkept);
-    const unsent = holdsAny() || since === Infinity || (since > 0 && since - (since % HOUR_MS));
-    if (unsent !== told) tell((told = unsent));
+    const lost = atRisk();
+    const unsent =
+      lost > 0 || holdsAny() || since === Infinity || (since > 0 && since - (since % HOUR_MS));
+    if (unsent !== told || lost !== entries) {
+      entries = lost;
+      told = unsent;
+      tell(unsent, lost);
+    }
   };
   look();
   const stop = subscribe(look);

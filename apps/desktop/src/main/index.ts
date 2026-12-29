@@ -416,6 +416,7 @@ let committedPage: {
   computerKeys: boolean;
   /** What a restart would lose of it: no update installs by itself (`IdleFacts.unsent`). */
   unsent: boolean | number;
+  entries?: number;
 } | null = null;
 /**
  * Documents each web contents' top frame has committed: a page that reloaded or was replaced is a
@@ -2198,8 +2199,10 @@ async function startInterface(): Promise<void> {
   ipcMain.on("clawtrate:app-setting:answer", (event, id: unknown, answer: unknown) => {
     if (fromAppPage(event)) pageSettingsHere.answered(id, answer);
   });
-  ipcMain.on("clawtrate:unsent", (event, unsent: unknown) => {
+  ipcMain.on("clawtrate:unsent", (event, unsent: unknown, entries: unknown) => {
     if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;
+    committedPage.entries =
+      typeof entries === "number" && Number.isSafeInteger(entries) && entries > 0 ? entries : 0;
     committedPage.unsent = typeof unsent === "number" ? unsent : unsent === true;
   });
   // This only leaves a real key with the focused page. It cannot send input by itself.
@@ -2526,7 +2529,11 @@ function showQuit(question: QuitDialog, update: boolean): number | Promise<numbe
 }
 
 const askQuit = quitAsker({
-  now: () => ({ own: thisMac?.state ?? null, background: inBackground() }),
+  now: () => ({
+    own: thisMac?.state ?? null,
+    background: inBackground(),
+    entries: unsentHere() ? (committedPage?.entries ?? 0) : 0,
+  }),
   show: showQuit,
   caughtUp: () => {
     const background = inBackground();

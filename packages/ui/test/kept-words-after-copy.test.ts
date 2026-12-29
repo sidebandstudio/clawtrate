@@ -17,11 +17,29 @@ import {
 } from "../../../apps/desktop/src/main/unsent-words.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 
-afterEach(() => vi.unstubAllGlobals());
+const disk = vi.hoisted(() => ({ full: false }));
+vi.mock("node:fs", async (original) => {
+  const real = await original<typeof import("node:fs")>();
+  return {
+    ...real,
+    writeFileSync(...args: Parameters<typeof real.writeFileSync>) {
+      if (disk.full && typeof args[0] === "number")
+        throw Object.assign(new Error(), { code: "ENOSPC" });
+      real.writeFileSync(...args);
+    },
+  };
+});
+
+afterEach(() => {
+  disk.full = false;
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 /** A page's storage. `read`: the names looked at in it, and "every name" where it was gone through. */
 function storageOf(items: Iterable<readonly [string, string]> = []) {
   class Storage {
+    full = false;
     readonly items = new Map(items);
     readonly read: string[] = [];
     get length() {
@@ -34,6 +52,7 @@ function storageOf(items: Iterable<readonly [string, string]> = []) {
       return this.items.get(name) ?? null;
     }
     setItem(name: string, value: string) {
+      if (this.full && name.startsWith("clawtrate.app-writes.")) throw new Error("Full");
       this.items.set(name, value);
     }
     removeItem(name: string) {
@@ -51,6 +70,8 @@ async function launch(dir: string, store: Store = storageOf()) {
   vi.stubGlobal("localStorage", store);
   const modules = {
     ...(await import("../src/apps/open-apps.ts")),
+    ...(await import("../src/unsent-here.ts")),
+    ...(await import("../src/kept-drafts.ts")),
     ...(await import("../src/work/page-edits.ts")),
     ...(await import("../src/bots/bot-forms.ts")),
     ...(await import("../src/cards/kept-answers.ts")),
@@ -298,4 +319,119 @@ it("#6940: settings wait while an app is deleted and follow it back after Undo",
   await settled();
   expect(here.sent).toMatchObject([{ type: "setAppValues", values: kept }]);
   expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
+});
+
+it("#7301: the disk alone carries a waiting entry through two starts with the same full storage", async () => {
+  const dir = tempDir("app-writes-");
+  const here = tracker();
+  const first = await launch(dir);
+  first.store.full = true;
+  const sent: [boolean | number, number][] = [];
+  const stop = first.followUnsent((held, lost = 0) => sent.push([held, lost]));
+  (await here.open(first)).open(() => {}).receive({ appWrite: set });
+  expect(sent.at(-1)).toEqual([true, 1]);
+  await first.quit();
+  expect(sent.at(-1)).toEqual([false, 0]);
+  stop();
+  const full = storageOf(first.store.items);
+  full.full = true;
+  expect([...full.items.keys()].some((name) => name.startsWith("clawtrate.app-writes."))).toBe(
+    false,
+  );
+  const again = await launch(dir, full);
+  expect(again.pendingAppWrites("e1", "gym")).toBe(1);
+  expect(again.pendingAppWrites("e2", "gym")).toBe(0);
+  await again.quit();
+  const last = await launch(dir, storageOf(full.items));
+  const session = await here.open(last);
+  session.follow(gym("e1"));
+  await settled();
+  expect(here.sent).toMatchObject([{ type: "writeApp", ops: set.ops }]);
+  await last.quit();
+  expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
+});
+
+for (const room of ["disk", "browser"])
+  it(`#7301: Quit and updates wait until the ${room} has room, then the entry comes back once`, async () => {
+    const dir = tempDir("app-writes-");
+    const here = tracker();
+    const first = await launch(dir);
+    vi.useFakeTimers();
+    const sent: [boolean | number, number][] = [];
+    const stop = first.followUnsent((held, lost = 0) => sent.push([held, lost]));
+    const session = await here.open(first);
+    first.store.full = disk.full = true;
+    session.open(() => {}).receive({ appWrite: set });
+    await Promise.resolve();
+    expect(sent.at(-1)).toEqual([true, 1]);
+    if (room === "disk") disk.full = false;
+    else first.store.full = false;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sent.at(-1)).toEqual([false, 0]);
+    expect(here.sent).toEqual([]);
+    stop();
+    await first.quit();
+    vi.useRealTimers();
+    disk.full = false;
+    const again = await launch(dir, storageOf(first.store.items));
+    (await here.open(again)).follow(gym("e1"));
+    await settled();
+    expect(here.sent).toHaveLength(1);
+    expect(again.pendingAppWrites("e1", "gym")).toBe(0);
+  });
+
+for (const action of ["discard", "purge", "remove computer"])
+  it(`#7301: ${action} clears an entry held only by the disk`, async () => {
+    const dir = tempDir("app-writes-");
+    const first = await launch(dir);
+    first.store.full = true;
+    const session = await tracker().open(first);
+    session.open(() => {}).receive({ appWrite: set });
+    await Promise.resolve();
+    if (action === "discard") session.discard();
+    else first.forgetAppWrites("e1", action === "purge" ? "gym" : undefined);
+    await first.quit();
+    expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
+  });
+
+it("#7301: a retry that reached both stores before a restart still sends one entry", async () => {
+  const dir = tempDir("app-writes-");
+  const first = await launch(dir);
+  const here = tracker();
+  first.store.full = true;
+  (await here.open(first)).open(() => {}).receive({ appWrite: set });
+  await first.quit();
+  const copy = await unsentWords(dir, () => {}).copy();
+  const [name, value] = copy!.drafts.find(([key]) => key.startsWith("clawtrate.app-writes."))!;
+  const browser = storageOf(first.store.items);
+  browser.setItem(name, value);
+  const again = await launch(dir, browser);
+  expect(again.pendingAppWrites("e1", "gym")).toBe(1);
+  (await here.open(again)).follow(gym("e1"));
+  await settled();
+  expect(here.sent).toMatchObject([{ type: "writeApp", writeId: JSON.parse(value).id }]);
+  await again.quit();
+  expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
+});
+
+it("#7301: losing the file on a full disk warns again for the entry still waiting", async () => {
+  const dir = tempDir("app-writes-");
+  const first = await launch(dir);
+  vi.useFakeTimers();
+  first.store.full = true;
+  const session = await tracker().open(first);
+  const lost: number[] = [];
+  const stop = first.followUnsent((_, count) => lost.push(count));
+  note(first, "Shorter");
+  session.open(() => {}).receive({ appWrite: set });
+  await Promise.resolve();
+  expect(lost.at(-1)).toBe(0);
+  disk.full = true;
+  first.clearEdits("v1");
+  await Promise.resolve();
+  expect(lost.at(-1)).toBe(1);
+  disk.full = false;
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(lost.at(-1)).toBe(0);
+  stop();
 });

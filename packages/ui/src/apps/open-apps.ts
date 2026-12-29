@@ -11,6 +11,7 @@ import {
   type ClawtrateBridge,
 } from "@clawtrate/core";
 import { storage } from "../kept-drafts.ts";
+import { atRisk, dropEntry, extraEntries, extraEntry, keepEntry } from "./entry-copy.ts";
 
 /** How many stay open with no place that draws them. */
 const MOST_RESTING = 6;
@@ -23,6 +24,7 @@ export interface OpenApp {
   readonly keepsValues: boolean;
   readonly sources: Map<number, AppSource>;
   places: number;
+  atRisk(): number;
   stop(): void;
 }
 
@@ -31,14 +33,15 @@ const open = new Map<string, OpenApp>();
 let made = 0;
 
 // Each window only edits the writes it saw. A new entry in another tab has a key of its own.
-type Unsaved = { value: string; saved: string | null };
+type Unsaved = { value: string; saved: string };
 const unsaved = new Map<string, Map<string, Unsaved>>();
 function storeOf(id: string) {
   const prefix = `clawtrate.app-writes.${id}:`;
   let seen = new Map<string, string>();
   function stored(key: string) {
     const local = unsaved.get(id)?.get(key);
-    if (local?.saved === null) return local.value;
+    const extra = extraEntry(key);
+    if (extra !== undefined) return extra;
     const raw = storage().getItem(key);
     return local?.saved === raw ? local.value : raw;
   }
@@ -62,6 +65,8 @@ function storeOf(id: string) {
     },
     read(): string | null {
       seen = new Map();
+      for (const [key, entry] of extraEntries())
+        if (key.startsWith(prefix)) seen.set(key, entry.value);
       for (const [key, entry] of unsaved.get(id) ?? []) seen.set(key, entry.value);
       try {
         for (const key of seen.keys()) if (!stored(key)) seen.delete(key);
@@ -89,6 +94,7 @@ function storeOf(id: string) {
       const memory = new Map<string, Unsaved>();
       for (const key of seen.keys()) {
         if (next.has(key)) continue;
+        dropEntry(key);
         try {
           storage().removeItem(key);
         } catch {
@@ -101,9 +107,13 @@ function storeOf(id: string) {
         if (old === value && !local) continue;
         try {
           if (old && stored(key) !== old) next.set(key, old);
-          else storage().setItem(key, value);
+          else {
+            storage().setItem(key, value);
+            dropEntry(key, false);
+          }
         } catch {
-          memory.set(key, { value, saved: local ? local.saved : (old ?? null) });
+          if (!old || extraEntry(key) !== undefined) keepEntry(key, value);
+          else memory.set(key, { value, saved: local ? local.saved : old });
         }
       }
       seen = next;
@@ -205,6 +215,7 @@ async function readApp(
   const app: OpenApp = {
     ...{ key: String(++made), session, keepsValues: values !== undefined, places: 0 },
     sources: new Map([[n, source]]),
+    atRisk: () => (trial ? 0 : atRisk(`clawtrate.app-writes.${id}:`)),
     stop() {
       unfollow();
       session.close();

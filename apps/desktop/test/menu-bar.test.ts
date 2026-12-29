@@ -781,3 +781,15 @@ it("#4626: while a bot waits for the person, the Mac's menu says so and keeps St
     { label: "Stop computer use", click: stop },
   ]);
 });
+
+it("#7301: Quit asks about entries held only in memory, even with no bot running", () => {
+  expect(quitAsk(null, null, false, 1)?.dialog).toEqual({
+    message: "Quit and lose 1 unsaved app entry?",
+    buttons: ["Keep working", "Quit anyway", "Cancel"],
+  });
+  expect(quitAsk(engine({ Otto: ["running"] }), null, false, 2)?.dialog).toMatchObject({
+    message: "Otto is still working. Quit and stop it?",
+    detail: "Quitting now will lose 2 unsaved app entries.",
+  });
+  expect(quitAsk(null, null, false, 0)).toBeNull();
+});

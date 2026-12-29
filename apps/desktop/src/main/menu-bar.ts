@@ -108,13 +108,37 @@ const hasBots = (background: Background): boolean =>
 export type QuitDialog = { message: string; detail?: string; buttons: string[] };
 
 /** `stops`: the own bots it says the quit stops. `keeps`: its sentence of who keeps working, or "". */
-type QuitAsk = { dialog: QuitDialog; stops: string[]; keeps: string };
+type QuitAsk = { dialog: QuitDialog; stops: string[]; keeps: string; entries?: number };
+
+export function quitAsk(
+  own: Engine,
+  background: Background,
+  update = false,
+  entries = 0,
+): QuitAsk | null {
+  const ask = stoppingBots(own, background, update);
+  if (!entries) return ask;
+  const count = entries === 1 ? "1 unsaved app entry" : `${entries} unsaved app entries`;
+  if (!ask)
+    return {
+      dialog: {
+        message: `Quit and lose ${count}?`,
+        buttons: ["Keep working", "Quit anyway", "Cancel"],
+      },
+      stops: [],
+      keeps: "",
+      entries,
+    };
+  const loss = `Quitting now will lose ${count}.`;
+  ask.dialog.detail = [loss, ask.dialog.detail].filter(Boolean).join(" ");
+  return { ...ask, entries };
+}
 
 /**
  * What a quit asks: only about the app's own bots it stops, every time. With background bots it
  * adds what becomes of them. A restart for an update (`update`) comes back by itself, so it doesn't.
  */
-export function quitAsk(own: Engine, background: Background, update = false): QuitAsk | null {
+function stoppingBots(own: Engine, background: Background, update: boolean): QuitAsk | null {
   const stops = own ? stoppedBotIds(own) : [];
   const message = own && stopQuestion(own, stops);
   if (!message) return null;
@@ -164,7 +188,7 @@ export async function caughtUp(
  * asked for meanwhile is the same one.
  */
 export function quitAsker(app: {
-  now(): { own: Engine; background: Background };
+  now(): { own: Engine; background: Background; entries?: number };
   show(dialog: QuitDialog, update: boolean): number | Promise<number>;
   caughtUp(): Promise<void>;
   /** The held quit goes ahead: it asks here once more, and is told `stop`. */
@@ -180,11 +204,12 @@ export function quitAsker(app: {
     let answer = named(await shown);
     while (answer === "stop") {
       await app.caughtUp();
-      const { own, background } = app.now();
-      const next = quitAsk(own, background);
+      const { own, background, entries } = app.now();
+      const next = quitAsk(own, background, false, entries);
       if (
         next === null ||
-        (next.stops.every((id) => said.stops.includes(id)) &&
+        ((next.entries ?? 0) <= (said.entries ?? 0) &&
+          next.stops.every((id) => said.stops.includes(id)) &&
           (said.keeps === "" || next.keeps === said.keeps))
       )
         break;
@@ -199,8 +224,8 @@ export function quitAsker(app: {
   return (update = false): "keep" | "stop" | "cancel" | undefined => {
     if (agreed) return "stop";
     if (asking) return "cancel";
-    const { own, background } = app.now();
-    const ask = quitAsk(own, background, update);
+    const { own, background, entries } = app.now();
+    const ask = quitAsk(own, background, update, entries);
     if (ask === null) return undefined;
     asking = true;
     const shown = app.show(ask.dialog, update);
