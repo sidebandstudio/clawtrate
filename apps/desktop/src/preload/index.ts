@@ -106,6 +106,7 @@ export type DesktopHostApi = {
   }): Promise<HandedFilesSaveResult>;
   /** Open a picture's bytes in the system's default app for its type; the main process checks them. */
   openPicture(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
+  showPicture(id: string): Promise<boolean>;
   /**
    * A setup link the clipboard holds, as the main process writes it again, or the start alone of
    * one for a newer Clawtrate; null for anything else.
@@ -322,6 +323,7 @@ const api: DesktopHostApi = {
   saveWorkFile: (file) => ipcRenderer.invoke("clawtrate:saveWorkFile", file),
   saveHandedFiles: (files) => ipcRenderer.invoke("clawtrate:saveHandedFiles", files),
   openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),
+  showPicture: (id) => ipcRenderer.invoke("clawtrate:showPicture", id),
   pasteSetupLink: () => ipcRenderer.invoke("clawtrate:pasteSetupLink"),
   chooseFolder: () => ipcRenderer.invoke("clawtrate:chooseFolder"),
   gatewayWelcomeSeen: () => ipcRenderer.invoke("clawtrate:gatewayWelcomeSeen"),
