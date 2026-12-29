@@ -106,7 +106,6 @@ import { updatingHere, updatingStripWords } from "./bots/update-words.ts";
 import { ShortcutList } from "./Shortcuts.tsx";
 import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { useWindowShown } from "./usage/parts.tsx";
-import { useWindowInFront } from "./window-front.ts";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { leaveTaskModelRequest, setTaskModelOpener } from "./task-model-request.ts";
@@ -441,7 +440,6 @@ export function Shell({
     setConversationFailed(failed);
   }, []);
   const windowShown = useWindowShown() || info.kind === "web";
-  const inFront = useWindowInFront() || info.kind === "web";
   const opened = useRef<{
     key: string;
     marker: number | null;
@@ -1362,7 +1360,7 @@ export function Shell({
   // A selected chat may be behind Settings or a dialog. Reading, the Dock and notifications
   // all go by the conversation the person can actually see.
   const chatCovered = useChatCovered() || dialogShown || drawerOpen || wideShown;
-  const paneVisible = windowShown && inFront && !inert && !settingsShown && !chatCovered;
+  const paneVisible = windowShown && !inert && !settingsShown && !chatCovered;
   const showingBot = botOnScreen({
     botId: bot?.id ?? null,
     conversationVisible: !paneCovered && !conversationFailed,

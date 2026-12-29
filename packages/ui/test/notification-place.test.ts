@@ -278,44 +278,46 @@ it.each(["reply", "question"] as const)(
   },
 );
 
-it("#7243: giving the window focus still leaves a reply unread behind a dialog", async () => {
-  const events = new EventTarget();
-  const add = vi
-    .spyOn(window, "addEventListener")
-    .mockImplementation(events.addEventListener.bind(events));
-  const remove = vi
-    .spyOn(window, "removeEventListener")
-    .mockImplementation(events.removeEventListener.bind(events));
-  const covered = vi.spyOn(document.documentElement, "hasAttribute");
-  let focused = true;
-  Object.assign(document, { hasFocus: () => focused });
+it("#7243: a chat visible beside another app reads a reply without keyboard focus", async () => {
+  Object.assign(document, { hasFocus: () => false });
   onTestFinished(() => {
     Reflect.deleteProperty(document, "hasFocus");
-    add.mockRestore();
-    remove.mockRestore();
-    covered.mockRestore();
   });
-  const { reads, state, show, badge, chatOnScreen } = await reopened();
-  const row = { ...state.tasksByBot.otto![0]!, updatedAt: 2, readThrough: 2, unread: true };
-  const reply = { ...state, tasksByBot: { otto: [row] } };
+  const { reads, state, show, badge, chatOnScreen, showing } = await reopened();
   reads.length = 0;
-  focused = false;
-  await act(() => void events.dispatchEvent(new Event("blur")));
-  await show(reply);
-  expect(chatOnScreen).toHaveBeenLastCalledWith(null);
-  expect(reads).toEqual([]);
-  expect(badge()).toBe(1);
-  covered.mockImplementation((name) => name === "data-chat-covered");
-  focused = true;
-  await act(() => void events.dispatchEvent(new Event("focus")));
-  expect(reads).toEqual([]);
-  expect(badge()).toBe(1);
-  covered.mockReturnValue(false);
-  await show({ ...reply });
+  const row = { ...state.tasksByBot.otto![0]!, updatedAt: 2, readThrough: 2, unread: true };
+  await show({ ...state, tasksByBot: { otto: [row] } });
   expect(chatOnScreen).toHaveBeenLastCalledWith(KEY);
-  expect(reads).toHaveLength(1);
+  expect(showing).toHaveBeenLastCalledWith("otto");
+  expect(reads).toEqual([expect.objectContaining({ key: KEY, readThrough: 2 })]);
   expect(badge()).toBe(0);
 });
+
+it.each(["dialog", "hidden window"] as const)(
+  "#7243: a reply out of sight in a %s stays unread until the chat returns",
+  async (cover) => {
+    const { reads, state, show, badge, chatOnScreen } = await reopened();
+    const row = { ...state.tasksByBot.otto![0]!, updatedAt: 2, readThrough: 2, unread: true };
+    const reply = { ...state, tasksByBot: { otto: [row] } };
+    reads.length = 0;
+    const covered = vi.spyOn(document.documentElement, "hasAttribute");
+    try {
+      if (cover === "dialog") covered.mockImplementation((name) => name === "data-chat-covered");
+      else Object.assign(document, { visibilityState: "hidden" });
+      await show(reply);
+      expect(chatOnScreen).toHaveBeenLastCalledWith(null);
+      expect(reads).toEqual([]);
+      expect(badge()).toBe(1);
+    } finally {
+      covered.mockRestore();
+      Object.assign(document, { visibilityState: "visible" });
+    }
+    await show({ ...reply });
+    expect(chatOnScreen).toHaveBeenLastCalledWith(KEY);
+    expect(reads).toEqual([expect.objectContaining({ key: KEY, readThrough: 2 })]);
+    expect(badge()).toBe(0);
+  },
+);
 
 it("#6600: a reply's notification chosen in its open chat keeps the reply in view when the earlier messages come", async () => {
   const { chat, replies, chooses, earlierPage } = await reopened();
