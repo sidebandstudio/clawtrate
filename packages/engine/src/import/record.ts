@@ -5,16 +5,22 @@
 import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
-import { checkPicture } from "../bots/bot.ts";
-import { botWorkWaitingSql, createBot, pictureInput, WORKING } from "../bots/record.ts";
+import { checkLabel, checkPicture } from "../bots/bot.ts";
+import { botWorkWaitingSql, createBot, namedOther, pictureInput, WORKING } from "../bots/record.ts";
 import { importChoice, isHere } from "../bots/reviewed.ts";
 import { othersWrote } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
-import { landedWriter, ownersOwn, type KeptWriter, type Writer } from "../moved-writer.ts";
+import {
+  landedWriter,
+  ownersOwn,
+  PRODUCTS as PRODUCT_NAMES,
+  type KeptWriter,
+  type Writer,
+} from "../moved-writer.ts";
 import { readMeta, transaction, writeMeta } from "../schema.ts";
 import { TASK_DECIDERS } from "../tasks/commands.ts";
 import { SEVERAL } from "../turns/speaker.ts";
-import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
+import type { Decider, Decision, NewEvent, Payload, Projector, StateView } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
   CHAT_CHANGED,
@@ -54,6 +60,22 @@ export const isChosenPath = (path: unknown): path is string =>
   isAbsolute(path) &&
   resolve(path) === path &&
   !NOT_ONE_LINE.test(path);
+
+/**
+ * The label a bot comes over with while another bot has its name, so that they can be told apart:
+ * where it came from, then its own label. Undefined while no other bot has the name.
+ */
+export const labelBesideNamesake = (
+  state: StateView,
+  product: Product,
+  name: string,
+  label: string | undefined,
+): string | undefined =>
+  namedOther(state, name) === undefined
+    ? undefined
+    : checkLabel(
+        [`From ${PRODUCT_NAMES[product]}`, label].filter((each) => each !== undefined).join(" · "),
+      )!;
 
 /** The most bots one import may name. */
 export const MAX_IMPORT_BOTS = 500;
@@ -229,11 +251,27 @@ export interface ImportedBot {
   refused?: string;
 }
 
+/** An import that copied files into a bot; one still running has no end yet. */
+export interface BroughtFiles {
+  product: Product;
+  from: number;
+  to: number;
+}
+
+/** The import a file of the bot last written at `at` came with; undefined for any other time. */
+export const broughtAt = (imports: readonly BroughtFiles[], at: number): BroughtFiles | undefined =>
+  imports.find(({ from, to }) => from <= at && at <= to);
+
 export type LeftItem = { code: string; where: string; count?: number };
+
+const IMPORT_ID_PREFIX = `${REPORT_ID_PREFIX}import:`;
 
 /** The id of a commit of an import's own work: what it did is found in the log by it. */
 export const importCommandId = (importId: string, key: string): string =>
-  `${REPORT_ID_PREFIX}import:${importId}:${key}`;
+  `${IMPORT_ID_PREFIX}${importId}:${key}`;
+
+/** Whether a commit is one of an import's own work, by its command's id. */
+export const isOfImport = (commandId: string): boolean => commandId.startsWith(IMPORT_ID_PREFIX);
 
 /**
  * An import as recorded. Of `bots`, the first `progress.bots.done` are finished. Once it ended
@@ -294,6 +332,8 @@ export interface ImportView {
   broughtAt(taskId: string): number | undefined;
   /** Each file and skill brought into the bot, by name, with its hash as copied. */
   importedFiles(botId: string): Record<string, string>;
+  /** Each import that copied files into the bot there is now: from what, and the time it ran. */
+  broughtFiles(botId: string): BroughtFiles[];
   /** Whether the person is known to have written any of what was brought over into the task. */
   persons(taskId: string): boolean;
   /** Whether the person or the bot said anything in the task here, sent or still waiting. */
@@ -572,6 +612,24 @@ export function importView(db: DatabaseSync): ImportView {
       const rows = db.prepare("SELECT name, hash FROM imported_files WHERE bot_id = ?").all(botId);
       return Object.fromEntries(rows.map((row) => [String(row.name), String(row.hash)]));
     },
+    broughtFiles(botId) {
+      // A bot deleted before can have had this one's id: its imports ended before this one was made.
+      const rows = db
+        .prepare(
+          `SELECT product, started_at, ended_at FROM imports, json_each(counts_json, '$.bots') AS bot
+           WHERE json_extract(bot.value, '$.botId') = ?1
+             AND (json_extract(bot.value, '$.came.files') > 0
+               OR json_extract(bot.value, '$.came.filesUpdated') > 0)
+             AND (ended_at IS NULL OR ended_at >= (SELECT created_at FROM bots WHERE id = ?1))
+           ORDER BY started_at`,
+        )
+        .all(botId);
+      return rows.map((row) => ({
+        product: String(row.product) as Product,
+        from: Number(row.started_at),
+        to: row.ended_at === null ? Number.MAX_SAFE_INTEGER : Number(row.ended_at),
+      }));
+    },
     knownMessages(taskId, sources) {
       const known = new Map<string, string | undefined>();
       const find = db.prepare(
@@ -826,7 +884,13 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
       return { refused: NOT_OFFERED_LINE };
     }
     if (found !== undefined) return { ...NOTHING, made: [found] };
-    const { name, label, picture } = command.payload;
+    const { name, label, picture, product } = command.payload as {
+      name: string;
+      label?: string;
+      picture?: unknown;
+      /** Where an import brings it from; a moved bot has none, and keeps its label. */
+      product?: Product;
+    };
     // It was here as the import started, so nobody chose what a new one would run on.
     if (command.payload.wasHere === true) return { refused: REMOVED_SINCE };
     const { agent, reviewed } = importChoice(command.payload.agent);
@@ -835,7 +899,10 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     // A bot brought over works as it did, without asking first; a moved one comes with its own.
     const payload = {
       name,
-      label: label ?? null,
+      label:
+        (product === undefined ? undefined : labelBesideNamesake(state, product, name, label)) ??
+        label ??
+        null,
       job: "",
       agent,
       ...(reviewed && {
@@ -844,7 +911,7 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
       picture: picture ?? null,
       permissions: command.payload.permissions ?? reviewed?.permissions ?? "full",
     };
-    // A bot comes in with its name, even one another bot has.
+    // A bot comes in with its name, even one another bot has: its label tells them apart.
     const decided = createBot(state, { ...command, payload }, newId, true);
     if ("refused" in decided) return decided;
     const botId = decided.made?.[0] as string;

@@ -73,4 +73,22 @@ describe("bot.created, a read", () => {
     for (const id of ["", 7, undefined, "x".repeat(257)])
       expect(created(record, id)).toEqual({ refused: "Bad read." });
   });
+
+  it("#7012: once a Create's id is closed with a name no bot can have, the Create that still comes makes no bot beside the one made since", () => {
+    const record = testRecord();
+    const listed = () => record.view((state) => state.bots().map((bot) => bot.id));
+    const before = listed();
+    const closing = { name: " ", job: "", agent: "codex" };
+    const refused = send(record, "slow", "bot.create", closing);
+    expect(refused).toMatchObject({ status: "refused", made: [] });
+    expect(created(record, "slow")).toMatchObject({ value: { state: "refused" } });
+    const [other] = send(record, "again", "bot.create", ROBIN).made;
+    // The first one arrives after all, whatever it was to make.
+    for (const late of [ROBIN, { ...ROBIN, name: "Wren" }])
+      expect(send(record, "slow", "bot.create", late)).toEqual(refused);
+    expect(listed()).toEqual([...before, other]);
+    // One that came first keeps its bot, and closing its id says which.
+    expect(send(record, "again", "bot.create", closing).made[0]).toBe(other);
+    expect(listed()).toEqual([...before, other]);
+  });
 });
