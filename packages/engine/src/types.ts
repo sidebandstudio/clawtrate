@@ -224,6 +224,8 @@ export interface StateView
   chain(taskId: string): TaskChain;
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;
+  /** The bot's tasks with a model or an effort of their own, archived ones too. */
+  tasksOnTheirOwn(botId: string): string[];
   messages(taskId: string): Message[];
   /**
    * The task's messages from here on: in one holding a conversation brought over, only what came
@@ -409,6 +411,8 @@ export interface StateView
       moved?: KeptWriter;
     }
   >;
+  /** The message that sent `messageId` again, while it is there. */
+  sentAgain(messageId: string): string | undefined;
   /**
    * The product a chat was brought over from, and whether its bot goes on from what came over: it
    * does where the person is known to have written in it, but for a line that says otherwise.
@@ -847,7 +851,7 @@ export type Reader = (
   db: DatabaseSync,
   payload: Payload,
   state: StateView,
-) => { value: unknown } | { refused: string };
+) => { value: unknown } | { refused: string; oldest?: string };
 
 export type FollowResult =
   | { mode: "events"; events: StoredEvent[] }

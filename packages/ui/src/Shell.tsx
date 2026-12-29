@@ -108,6 +108,7 @@ import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
+import { setChatOpener, type ChatOpener } from "./memory/source-chat.ts";
 import { leaveTaskModelRequest, setTaskModelOpener } from "./task-model-request.ts";
 import { waitingLine, waitingMachine, workPlace } from "./bots/works-on-words.ts";
 import { NewBot } from "./bots/NewBot.tsx";
@@ -2252,6 +2253,46 @@ export function Shell({
       scopeHere,
       openBring,
     ],
+  );
+  // From a memory to the chat a bot saved it in (#6696), as Search opens a message.
+  const chatOpener = useRef<ChatOpener | null>(null);
+  const shownNow = JSON.stringify([
+    ...[taskKey, botHomeId, settingsShown, routinesOpen],
+    ...[state.connection.target, state.connection.gatewayId],
+  ]);
+  const shownLast = useRef(shownNow);
+  const chatAskedFrom = useRef<() => boolean>(() => false);
+  useLayoutEffect(() => {
+    shownLast.current = shownNow;
+    chatOpener.current = {
+      begin: () => {
+        chatAskedFrom.current = focusUnmoved();
+        const newest = choose();
+        return () => newest() && shownLast.current === shownNow;
+      },
+      open: ({ botId, key, messageId, said }) => {
+        // The keyboard goes to the chat, unless it went somewhere else meanwhile.
+        const follows = chatAskedFrom.current();
+        if (follows) (document.activeElement as HTMLElement | null)?.blur();
+        openFromSearch(
+          messageId === null
+            ? { kind: "task", botId, key, latest: true }
+            : { kind: "message", botId, key, messageId, said },
+          "",
+          follows,
+        );
+      },
+      done: briefShell.closeTask,
+    };
+  });
+  useEffect(
+    () =>
+      setChatOpener({
+        begin: () => chatOpener.current!.begin(),
+        open: (chat) => chatOpener.current!.open(chat),
+        done: (key) => chatOpener.current!.done(key),
+      }),
+    [],
   );
   const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
   const [commandsShown] = useShowCommands();

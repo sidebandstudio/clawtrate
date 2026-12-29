@@ -129,6 +129,7 @@ async function box(
 ) {
   storage.clear();
   const sent: BridgeCommand[] = [];
+  const queries: string[] = [];
   const notices: { title: string; reason: string | null }[] = [];
   let connected = true;
   let takenBack = "";
@@ -140,11 +141,21 @@ async function box(
   const bridge = {
     ...{ getState: () => state, subscribe: () => () => {} },
     info: { kind: "desktop", ...(askable && { engine: true }) },
-    speech: scriptedSpeech([{ after: 0, event: { kind: "ready" } }], {
-      onFinish: () => [{ after: 0, event: { kind: "words", text: KEY, final: true } }],
-    }),
+    speech: scriptedSpeech(
+      [
+        { after: 0, event: { kind: "ready" } },
+        { after: 0, event: { kind: "words", text: KEY, final: false } },
+      ],
+      {
+        onFinish: () => [{ after: 0, event: { kind: "words", text: KEY, final: true } }],
+      },
+    ),
     invoke: (command: BridgeCommand) => {
       const { type } = command;
+      if (type === "readComposerMenu") {
+        queries.push(command.query ?? "");
+        return Promise.resolve([]);
+      }
       if (type === "linkTasks")
         return Promise.resolve(linking).then(() =>
           command.keys.map((key) => ({ link: { gateway: "e1", key }, title: "" })),
@@ -269,6 +280,23 @@ async function box(
         connected = now;
         tree.update(draw(record));
       }),
+    queries,
+    props: () => found("composer-input")!.props,
+    heard: () => textOf(found("dictation-words")!),
+    echoes: () =>
+      tree.root.findAll(
+        (node) =>
+          typeof node.type === "string" &&
+          [textOf(node), node.props.title, node.props["aria-label"]].some(
+            (value) => typeof value === "string" && value.includes(KEY),
+          ),
+      ).length,
+    reveals: () => tree.root.findAllByProps({ "aria-label": "Show answer" }).length,
+    toggle: (name: string) =>
+      act(() => {
+        const button = tree.root.findAllByProps({ "aria-label": name })[0]!;
+        (button.props.onClick as () => void)();
+      }),
     value: () => field().value,
     type: (value: string) =>
       act(() => field().onChange({ target: { value, selectionStart: value.length } })),
@@ -303,6 +331,86 @@ async function box(
     end: () => act(() => tree.unmount()),
   };
 }
+
+it("#7038: the box offers to show a retained answer after its question closes, until cleared", async () => {
+  const record = asked(true);
+  const on = await box(record);
+  expect(on.reveals()).toBe(0);
+  await on.type(KEY);
+  expect(on.reveals()).toBe(1);
+  await on.show(applyEvents(record, [skipped]));
+  expect(on.canSend()).toBe(false);
+  await on.toggle("Show answer");
+  expect(on.value()).toBe(KEY);
+  expect(on.props().style).toBeUndefined();
+  await on.type("");
+  expect(on.reveals()).toBe(0);
+  await on.end();
+});
+
+it("#7038: secret answers stay masked through corrections, refusal, a new question and Undo", async () => {
+  const record = asked(true);
+  const on = await box(record);
+  const mask = { WebkitTextSecurity: "disc" };
+  expect(on.props()).toMatchObject({ style: mask, autoComplete: "off", spellCheck: false });
+  await on.type(KEY);
+  await on.toggle("Show answer");
+  const words = KEY + "\nnext line";
+  await on.typeOver(words);
+  expect(on.props().style).toBeUndefined();
+  expect(on.props().spellCheck).toBe(false);
+  await on.send();
+  expect(on.sent()).toMatchObject([{ type: "answerQuestion", answers: { answer: [words] } }]);
+  await on.refuse();
+  expect(on.value()).toBe(words);
+  expect(on.echoes()).toBe(0);
+  expect(on.props().style).toMatchObject(mask);
+  await on.toggle("Show answer");
+  await on.show(applyEvents(record, [skipped, again(true)]));
+  expect(on.props().style).toMatchObject(mask);
+  await on.show(applyEvents(record, [skipped, again(false)]));
+  expect(on.props().style).toMatchObject(mask);
+  await on.toggle("Show answer");
+  await on.clear();
+  expect(on.props().style).toBeUndefined();
+  expect(on.props().spellCheck).toBeUndefined();
+  await on.undo(words);
+  expect(on.props().style).toMatchObject(mask);
+  expect(on.echoes()).toBe(0);
+  await on.end();
+});
+
+it("#7038: the suggestion menu never gets secret words, even on Undo after the question closes", async () => {
+  for (const prefix of ["@", "/"]) {
+    const record = asked(true);
+    const on = await box(record);
+    await on.type(prefix + KEY);
+    await on.show(applyEvents(record, [skipped]));
+    await on.clear();
+    await on.undo(prefix + KEY);
+    expect(on.queries).toEqual([]);
+    await on.end();
+    const plain = await box(asked(false));
+    await plain.type(prefix + "example");
+    expect(plain.queries).toEqual(["example"]);
+    await plain.end();
+  }
+});
+
+it("#7038: Dictate hides the live secret even after its question closes and keeps ordinary words visible", async () => {
+  for (const secret of [false, true]) {
+    const record = asked(secret);
+    const on = await box(record);
+    await on.press("dictate");
+    await on.show(applyEvents(record, [skipped]));
+    expect(on.heard()).toBe(secret ? "" : KEY);
+    await on.press("dictation-done");
+    await settle();
+    expect(on.value()).toBe(KEY);
+    if (secret) expect(on.props().style).toMatchObject({ WebkitTextSecurity: "disc" });
+    await on.end();
+  }
+});
 
 it("#4124: a secret answer typed in the message box is never stored, nor when it is refused after its question went", async () => {
   for (const goes of [false, true]) {

@@ -14,14 +14,20 @@ import {
 } from "../wire/frames.ts";
 
 // Offsets count the displayed words, with one break between blocks. A link's
-// destination and Markdown delimiters cannot be quoted as the bot's words.
-function replyWords(markdown: string): string {
+// destination and Markdown delimiters cannot be quoted as the bot's words. A single
+// line break in a paragraph is a space in `words`, and a line in `lines` (#6474).
+function replyWords(markdown: string): { words: string; lines: string } {
   const root = fromMarkdown(markdown, {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
   });
   const stack: Nodes[] = [root];
   let words = "";
+  let lines = "";
+  const add = (text: string, drawn = text) => {
+    words += text;
+    lines += drawn;
+  };
   while (stack.length) {
     const node = stack.pop()!;
     switch (node.type) {
@@ -31,26 +37,44 @@ function replyWords(markdown: string): string {
       case "heading":
       case "tableCell":
       case "code":
-        if (words && !words.endsWith("\n")) words += "\n";
-        if (node.type === "code") words += node.value;
+        if (words && !words.endsWith("\n")) add("\n");
+        if (node.type === "code") add(node.value);
         break;
       case "break":
-        words += "\n";
+        add("\n");
         break;
       case "html":
-        if (/^<br\s*\/?>$/i.test(node.value)) words += "\n";
+        if (/^<br\s*\/?>$/i.test(node.value)) add("\n");
         break;
       case "text":
       case "inlineCode": {
-        const text = node.value.replace(/[ \t\r\n]+/g, " ");
-        words += !words || /[ \n]$/.test(words) ? text.replace(/^ /, "") : text;
+        const text =
+          !words || /[ \n]$/.test(words) ? node.value.replace(/^[ \t\r\n]+/, "") : node.value;
+        const flat = text.replace(/[ \t\r\n]+/g, " ");
+        add(
+          flat,
+          node.type === "text"
+            ? text.replace(/[ \t\r\n]+/g, (space) => (/[\r\n]/.test(space) ? "\n" : " "))
+            : flat,
+        );
         break;
       }
     }
     if ("children" in node)
       for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
   }
-  return words;
+  return { words, lines };
+}
+
+/**
+ * The reply's own words at `at`, where `passage` is them; null where it isn't. An app that draws a
+ * single line break in a paragraph as a line may send it so. It is recorded as the space every app
+ * looks for, or one from before would not find the passage again.
+ */
+function wordsAt({ words, lines }: ReturnType<typeof replyWords>, at: number, passage: string) {
+  for (let i = 0; i < passage.length; i++)
+    if (passage[i] !== words[at + i] && passage[i] !== lines[at + i]) return null;
+  return words.slice(at, at + passage.length);
 }
 
 export function messageQuotes(
@@ -62,7 +86,7 @@ export function messageQuotes(
   if (!Array.isArray(value) || value.length > MAX_MESSAGE_QUOTES) return QUOTE_TOO_MANY;
   const from = state.bot(task.botId)?.name ?? "Bot";
   const quotes: MessageQuote[] = [];
-  const replies = new Map<string, string>();
+  const replies = new Map<string, ReturnType<typeof replyWords>>();
   for (const entry of value as unknown[]) {
     if (!entry || typeof entry !== "object") return "That quote is incomplete.";
     const { messageId, at, text, comment, cut } = entry as Payload;
@@ -85,12 +109,12 @@ export function messageQuotes(
       shown = replyWords(source.text);
       replies.set(source.id, shown);
     }
-    if (!passage.trim() || !shown.startsWith(passage, at))
-      return "That passage doesn't match the reply.";
+    const words = passage.trim() ? wordsAt(shown, at, passage) : null;
+    if (words === null) return "That passage doesn't match the reply.";
     quotes.push({
       messageId: source.id,
       at,
-      text: passage,
+      text: words,
       comment,
       from,
       cut: cut === true || passage.length < text.length,

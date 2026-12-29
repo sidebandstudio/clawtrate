@@ -457,8 +457,11 @@ const unreadGroup = (product: ImportProduct) => ({
   line: `They stay as they are in ${PRODUCT_NAMES[product]}.`,
 });
 
-/** Codes that are changes made here, kept, a correction among them: never counted as left behind. */
-const KEPT = new Set(["filesKept", "schedulesRemoved", "memoryCorrected"]);
+/**
+ * Codes that are changes made here, kept, a correction and a bot deleted meanwhile among them: never
+ * counted as left behind.
+ */
+const KEPT = new Set(["filesKept", "schedulesRemoved", "memoryCorrected", "botRemoved"]);
 
 /** A bot's own notes and files that were there and didn't come: trying again may bring them. */
 export const notReadOf = (left: Readonly<Record<string, number>>): number =>
