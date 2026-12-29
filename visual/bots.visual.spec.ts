@@ -920,12 +920,20 @@ test("F-558: the sidebar, open conversation and open dialogs follow renamed, new
     });
   });
 
-  // The deleted bot leaves the sidebar, its open dialog closes and the conversation moves on.
+  // The deleted bot leaves the sidebar and its open dialog closes. The conversation says that it
+  // went, and shows another bot only once the person opens one (#7283).
   await expect(bot(page, "Otto Prime")).toHaveCount(0);
   await expect(page.getByTestId("rail-dialog")).toHaveCount(0);
+  const deleted = page.getByTestId("deleted-chat");
+  await expect(deleted.getByRole("status")).toHaveText(
+    "Otto Prime was deleted on another device, and this chat with it.",
+  );
+  await expect(page.locator(".title-pill-name")).toHaveCount(0);
+  await bot(page, "Juniper").click();
   await expect(page.locator(".title-pill-name")).toHaveText("Juniper");
+  await expect(deleted).toHaveCount(0);
 
-  // When every bot is gone, the conversation offers to set up the first one again.
+  // When every bot is gone it says so of the open one, and a bot can still be added.
   await page.evaluate(() => {
     const fixture = (
       window as unknown as {
@@ -936,5 +944,7 @@ test("F-558: the sidebar, open conversation and open dialogs follow renamed, new
     ).clawtrateFixture;
     fixture.setState((state) => ({ ...state, bots: [], tasksByBot: {} }));
   });
-  await expect(page.getByText("Set up your first bot")).toBeVisible();
+  await expect(deleted.getByRole("status")).toContainText("Juniper");
+  await expect(page.getByTestId("bot")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add a bot" })).toBeVisible();
 });

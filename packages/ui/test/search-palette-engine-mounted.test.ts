@@ -31,12 +31,15 @@ const { create, act } = createRequire(import.meta.url)(
 let bridge: ClawtrateBridge;
 vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
 const { SearchPalette } = await import("../src/search/SearchPalette.tsx");
+const { showLinkBox } = await import("../src/thread-links.ts");
 
-// The palette scrolls its active row into view by id: no page here, so nothing to scroll.
+// No rows to scroll here. The avatar's styles are present and the clock can watch visibility.
 const hadDocument = "document" in globalThis;
 beforeAll(() => {
   if (!hadDocument)
-    (globalThis as { document?: unknown }).document = { getElementById: () => null };
+    (globalThis as { document?: unknown }).document = Object.assign(new EventTarget(), {
+      getElementById: (id: string) => (id === "avatar-keyframes" ? {} : null),
+    });
 });
 afterAll(() => {
   if (!hadDocument) delete (globalThis as { document?: unknown }).document;
@@ -145,6 +148,7 @@ async function mount(me: Peer) {
   const asked: string[] = [];
   const replies: Promise<unknown>[] = [];
   let closed = 0;
+  let opened = 0;
   bridge = {
     info: { engine: true },
     invoke: (command: { type: string; query?: string }) => {
@@ -159,7 +163,7 @@ async function mount(me: Peer) {
     createElement(SearchPalette, {
       state: me.client.state as ClawtrateState,
       mac: true,
-      onOpen: () => {},
+      onOpen: () => (opened += 1),
       onClose: () => (closed += 1),
     });
   await act(async () => {
@@ -183,6 +187,16 @@ async function mount(me: Peer) {
       }
     },
     closes: () => closed,
+    opens: () => opened,
+    foot: () => texts(tree!.root.findAllByProps({ className: "s-foot" })[0]!).join(""),
+    /** Return in the field, with the Mac's command key when `command`. */
+    enter: (command: boolean) =>
+      act(async () => {
+        const [palette] = tree!.root.findAllByProps({ className: "s-palette" });
+        const at = { key: "Enter", metaKey: command, ctrlKey: false, shiftKey: false };
+        const quiet = { preventDefault() {}, stopPropagation() {}, nativeEvent: {} };
+        (palette!.props.onKeyDown as (event: unknown) => void)({ ...at, ...quiet, target: null });
+      }),
     /** Draws the palette with the client's state as it is now. */
     refresh: () => act(async () => tree!.update(view())),
     type: (text: string) =>
@@ -231,6 +245,52 @@ describe("the palette over the engine client's queue: a query no longer wanted (
       else expect(queries(at.me)).toEqual([]);
       at.viewer.dispose();
     });
+});
+
+describe("a chat found in Search", () => {
+  it("#7263: is linked in the chat behind with Command-Return, and opened like any result where no box takes it, as the foot says", async () => {
+    const at = await open();
+    const [first] = at.me.client.state.bots;
+    const { key } = await at.me.apply({ type: "newTask", botId: first!.id, label: "Pond notes" });
+    await until(at.me.client, (state) =>
+      Object.values(state.tasksByBot)
+        .flat()
+        .some((task) => task.key === key),
+    );
+    await at.refresh();
+    const linked: string[] = [];
+    let can = { shown: true, takes: true };
+    const showBox = () =>
+      showLinkBox({
+        ...{ bot: "Otto", shown: () => can.shown, takes: () => can.takes },
+        link: (markdown) => void linked.push(`${at.closes()} ${markdown}`),
+      });
+    await at.type("pond");
+    // No chat open; one whose box another page hides; and the found chat itself, or one it links.
+    for (const cannot of [null, { shown: false, takes: true }, { shown: true, takes: false }]) {
+      const end = cannot && showBox();
+      if (cannot) can = cannot;
+      await at.refresh();
+      expect(at.foot()).toBe("↑↓ Move · ↵ Open · Esc Close");
+      const before = at.opens();
+      await at.enter(true);
+      expect([at.opens() - before, linked, at.closes()]).toEqual([1, [], 0]);
+      end?.();
+    }
+    can = { shown: true, takes: true };
+    const end = showBox();
+    await at.refresh();
+    expect(at.foot()).toBe("↑↓ Move · ↵ Open · ⌘↵ Link in this chat · Esc Close");
+    const before = at.opens();
+    await at.enter(false);
+    expect([at.opens() - before, linked]).toEqual([1, []]);
+    await at.enter(true);
+    // Search is gone first, so the focus the box takes stays there.
+    expect(linked).toEqual([expect.stringMatching(new RegExp(`^1 .*/${key}\\)$`))]);
+    expect(at.opens() - before).toBe(1);
+    end();
+    at.viewer.dispose();
+  });
 });
 
 describe("the palette over the engine client's queue: its connection ends and comes back (F-033, #2570)", () => {

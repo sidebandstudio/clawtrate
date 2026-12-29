@@ -11,7 +11,9 @@ import {
   notRunCause,
   notRunRetryKey,
   notRunRetryRecorded,
+  personRowFrom,
   replyAwaited,
+  rowAt,
   repeatedNotRun,
   retryPlan,
   type NotRunCause,
@@ -1424,9 +1426,9 @@ function ownRow(run: Run, calls: ReadonlySet<string>, item: TranscriptItem): boo
  */
 export function callsWithoutRow(run: Run, items: readonly TranscriptItem[]): boolean {
   const calls = callIds(run);
-  const at = items.findIndex((item) => item.id === run.anchorItemId);
+  const at = rowAt(items, run.anchorItemId);
   if (calls.size === 0 || at === -1) return false;
-  const next = items.findIndex((item, i) => i > at && item.role === "user");
+  const next = personRowFrom(items, at + 1);
   return (
     !items
       .slice(at + 1, next === -1 ? undefined : next)
@@ -1491,7 +1493,7 @@ export function nextRunRow(
   run: Run,
   transcript: Pick<Transcript, "items" | "runs">,
 ): string | null {
-  const at = transcript.items.findIndex((item) => item.id === run.anchorItemId);
+  const at = rowAt(transcript.items, run.anchorItemId);
   if (at < 0) return null;
   const starts = new Set(
     transcript.runs.filter((each) => each !== run).map((each) => each.anchorItemId),

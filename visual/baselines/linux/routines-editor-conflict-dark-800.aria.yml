@@ -103,6 +103,9 @@
         - text: Morning digest, short
       - text: Bot
       - paragraph: Marlow
+      - text: Model
+      - paragraph: gpt-5.5
+      - button "Change model"
       - text: Instructions
       - textbox "Instructions":
         - /placeholder: What should Marlow do each time?

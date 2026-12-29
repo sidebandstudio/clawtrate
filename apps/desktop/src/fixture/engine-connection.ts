@@ -23,6 +23,7 @@ function welcome(engineId: string, tier: EngineTier): Welcome {
     t: "welcome",
     ...(tier === "owner" && { connections: true as const, unknownAccounts: true as const }),
     replyQuotes: true,
+    quoteTags: true,
     pushKinds: true,
     routineRestore: true,
     sendsAtReset: true,
