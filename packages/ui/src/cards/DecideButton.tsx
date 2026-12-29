@@ -32,8 +32,7 @@ export function DecideButton({ ref, onClick, ...props }: ComponentProps<"button"
         const element = own.current;
         // A key's press, or a screen reader's, has no count of clicks.
         const early =
-          element !== null &&
-          !(event.detail === 0 ? cardStands(element) : standsStill(element));
+          element !== null && !(event.detail === 0 ? cardStands(element) : standsStill(element));
         if (!early) onClick?.(event);
       }}
     />

@@ -116,7 +116,12 @@ export function MacBlockedCard({
             </DecideButton>
           )}
           {declines && (
-            <DecideButton type="button" className="button" {...off} onClick={() => void send("deny")}>
+            <DecideButton
+              type="button"
+              className="button"
+              {...off}
+              onClick={() => void send("deny")}
+            >
               Not now
             </DecideButton>
           )}

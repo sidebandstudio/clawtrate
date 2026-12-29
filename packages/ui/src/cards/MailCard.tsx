@@ -115,7 +115,12 @@ export function MailCardView({
               Send
             </DecideButton>
           )}
-          <DecideButton type="button" className="button" {...off} onClick={() => void decide("deny")}>
+          <DecideButton
+            type="button"
+            className="button"
+            {...off}
+            onClick={() => void decide("deny")}
+          >
             Don’t send
           </DecideButton>
         </div>

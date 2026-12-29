@@ -131,7 +131,12 @@ export function SaveDraftCardView({
             </DecideButton>
           )}
           {declines && (
-            <DecideButton type="button" className="button" {...off} onClick={() => void decide("deny")}>
+            <DecideButton
+              type="button"
+              className="button"
+              {...off}
+              onClick={() => void decide("deny")}
+            >
               Don't save
             </DecideButton>
           )}

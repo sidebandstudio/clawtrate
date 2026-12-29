@@ -204,13 +204,18 @@ it("#7286: an email's Send doesn't go out by a click that came as its card did",
           }),
         }),
       }),
-      { createNodeMock: ({ type }: { type: unknown }) => (type === "button" ? { ...on.button } : null) },
+      {
+        createNodeMock: ({ type }: { type: unknown }) =>
+          type === "button" ? { ...on.button } : null,
+      },
     );
   });
   trees.push(tree);
   const send = () =>
     act(async () => {
-      const button = tree.root.findAll((each) => each.type === "button" && textOf(each) === "Send")[0]!;
+      const button = tree.root.findAll(
+        (each) => each.type === "button" && textOf(each) === "Send",
+      )[0]!;
       (button.props.onClick as (event: object) => void)({ detail: 1 });
     });
   await send();
