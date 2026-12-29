@@ -254,7 +254,8 @@ function setting({
       const result = await tool.run(input as never, context());
       return typeof result === "string" ? result : result.text;
     } catch (error) {
-      if (error instanceof ToolRefusal) return { refused: error.message };
+      if (error instanceof ToolRefusal)
+        return { refused: error.message, forPerson: error.forPerson };
       throw error;
     }
   };
@@ -444,6 +445,26 @@ describe("#3873: a bot changes a setting from its chat", () => {
     );
     expect(s.lines()).toEqual([]);
     expect(s.startsOn()).toBe("codex");
+  });
+
+  it("#7307: an accepted change that reads differently afterwards doesn't say that nothing was changed", async () => {
+    const s = setting();
+    s.asked();
+    const entry = SETTINGS["new-bots-start"]!;
+    const { read } = entry;
+    // Once it is on Work, it reads as Home.
+    const reads = vi.spyOn(entry, "read").mockImplementation((state, of) => {
+      const now = read(state, of);
+      return now === s.work ? s.home : now;
+    });
+    onTestFinished(() => reads.mockRestore());
+    const accepted = "The change was accepted, but the setting reads differently now.";
+    expect(await s.run(s.work)).toEqual({
+      refused: `${accepted} Read it again before you tell the person or change it again.`,
+      forPerson: accepted,
+    });
+    expect(s.startsOn()).toBe(s.work);
+    expect(s.lines()).toHaveLength(1);
   });
 
   it("#3873: in a routine's run the change asks with one card, and Allow makes exactly that", async () => {

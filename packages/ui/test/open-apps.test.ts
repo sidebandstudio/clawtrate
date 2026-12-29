@@ -205,6 +205,8 @@ describe("the apps open in a window", () => {
     expect(sent.filter(({ type }) => type === "writeApp")).toEqual([]);
     expect(app.session.state).toMatchObject({ unsaved: 2, why: "Changed elsewhere." });
     app.session.discard();
+    expect(kept.size).toBe(1);
+    app.session.discard();
     expect(kept.size).toBe(0);
   });
 

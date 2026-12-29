@@ -94,6 +94,31 @@ describe("a subscription row's own state on the engine", () => {
     expect(rows[2]).not.toHaveProperty("ownLookedAt");
   });
 
+  it("#7464: signed in without a paid plan still means the program is installed", () => {
+    const signIn = {
+      state: "needs-plan",
+      signingIn: false,
+      lastSignIn: null,
+      namesNoPaidPlan: true,
+    } as const;
+    const shell = shellOf([{ ...own("claude"), ...signIn }, named("work", signIn)]);
+    shell.agents = [agentRow("claude", "needs-plan")];
+    const [agent, work] = foldAccounts(initialState, shell, READ, 10).accounts.accounts;
+    expect(agent).toMatchObject({ status: "ok", namesNoPaidPlan: true });
+    expect(work).toMatchObject({ ownSignIn: "needs-plan", namesNoPaidPlan: true });
+  });
+
+  it("#7464: a row says that no paid plan was named only where the engine does", () => {
+    const signIn = { state: "ready" as const, signingIn: false, lastSignIn: null };
+    const rows = fold([
+      { ...own("claude"), ...signIn, namesNoPaidPlan: true },
+      named("work", { ...signIn, namesNoPaidPlan: true }),
+      named("home", signIn),
+    ]);
+    expect(rows.map((each) => each.namesNoPaidPlan)).toEqual([true, true, undefined]);
+    expect(rows[2]).not.toHaveProperty("namesNoPaidPlan");
+  });
+
   it("a named one's unreachable sign-in carries its reason; a confirmed one none", () => {
     const signIn = { signingIn: false, lastSignIn: null };
     const rows = fold([

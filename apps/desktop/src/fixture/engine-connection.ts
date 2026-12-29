@@ -34,6 +34,9 @@ function welcome(engineId: string, tier: EngineTier): Welcome {
     routineGuards: true,
     pageRevisions: true,
     handTo: {},
+    sendsAsRun: true,
+    // Only whoever is shown the computers can name one for a retry.
+    ...((tier === "owner" || tier === "manage") && { retryTargets: true as const }),
     protocol: ENGINE_PROTOCOL,
     engineId,
     startId: "start-fixture-0001",

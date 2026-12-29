@@ -123,6 +123,7 @@ function program(
   const on = "on the bot's computer";
   const say: Partial<Record<AgentState, () => void>> = {
     ready: () => found.fine.push(`${name} is installed ${on} and signed in.`),
+    "needs-plan": () => found.wrong.push(`${name} is signed in ${on} but needs a paid plan.`),
     "not-found": () =>
       found.wrong.push(
         `${name} isn't installed ${on}. ` +
@@ -163,6 +164,7 @@ function elsewhere(answer: HelpAnswer, found: Found): void {
   }
   const state = computer.program;
   if (state === "ready") found.fine.push(`${name} is installed and signed in on ${on}.`);
+  else if (state === "needs-plan") found.wrong.push(`${name} needs a paid plan on ${on}.`);
   else if (state === "not-found")
     found.wrong.push(`${name} isn't installed on ${on}. Only the person can install it, there.`);
   else if (state === "not-signed-in")

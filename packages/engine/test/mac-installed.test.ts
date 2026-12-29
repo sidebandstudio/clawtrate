@@ -14,7 +14,7 @@ const signal = new AbortController().signal;
 
 // The only two executables are stand-ins in a new folder. The console returns a state and
 // the driver accepts one private session. Neither has a way to see or operate the desktop.
-function desktop(held?: HeldKeyboard, waits?: () => boolean) {
+function desktop(held?: HeldKeyboard) {
   const folder = tempDir("installed-computer-");
   const state = join(folder, "state");
   const log = join(folder, "commands");
@@ -50,10 +50,13 @@ if (role === "session") {
 process.stdin.on("data", data => {
   const command = String(data);
   if (/^[kp]/.test(command)) return console.log("clear");
+  const use = "0 0 0 0 0 0 " + (status() === "used" ? "0.100" : "60.000");
   if (command === "u") {
     if (status() === "used") record("used?");
-    return console.log("0 0 0 0 0 0 " + (status() === "used" ? "0.100" : "60.000"));
+    return console.log(use);
   }
+  if (command[0] === "w")
+    return console.log("501 1 1 0;1 0 0 9999 9999 1|" + ["", "1", "1 1"][command[1]] + "|" + use);
   if (command === "f") {
     record("front?");
     return console.log(status() === "front" ? "driver" : "other");
@@ -114,7 +117,7 @@ if (args[0] === "serve") {
   const stop = vi.fn();
   const show = vi.fn();
   const host = windowlessComputer(
-    (end) => installedComputer("test.desktop", folder, end, held, waits),
+    (end) => installedComputer("test.desktop", folder, end, held),
     show,
   );
   const begin = () => host.activity!({ kind: "bot", name: "Bo", stop });
@@ -148,26 +151,21 @@ describe.runIf(process.platform !== "win32")(
       expect(commands()).not.toContain("driver");
     });
 
-    it.each([
-      ["an engine that knows it", true, "person"],
-      ["an older engine", false, "confirmed"],
-    ] as const)(
-      "#4626: the signed helper says that the person uses the Mac, and the app holds the bot for %s",
-      async (_, knows, status) => {
-        const { host, commands, change, begin } = desktop(undefined, () => knows);
-        begin();
-        expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
-        change("used");
-        expect(await host.perform(key, signal)).toEqual({ status });
-        expect(commands().includes("used?")).toBe(knows);
-        expect(commands().includes("press_key")).toBe(!knows);
-        // A device in control is the person's own.
-        const control = host.controller!();
-        await control.perform(shot, signal);
-        expect(await control.perform(click, signal)).toEqual({ status: "confirmed" });
-        control.close();
-      },
-    );
+    // Whatever engine asks: an older one hears it in words of its own (`accept.ts`, #7296).
+    it("#4626: the signed helper says that the person uses the Mac, and the app holds the bot", async () => {
+      const { host, commands, change, begin } = desktop();
+      begin();
+      expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+      change("used");
+      expect(await host.perform(key, signal)).toEqual({ status: "person" });
+      expect(commands()).toContain("used?");
+      expect(commands()).not.toContain("press_key");
+      // A device in control is the person's own.
+      const control = host.controller!();
+      await control.perform(shot, signal);
+      expect(await control.perform(click, signal)).toEqual({ status: "confirmed" });
+      control.close();
+    });
 
     it("#4583: a bot's first picture gives a person writing in Clawtrate the keyboard back, once", async () => {
       const back = vi.fn();
