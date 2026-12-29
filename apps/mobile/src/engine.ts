@@ -139,6 +139,7 @@ export function engineClient(
   url: string,
   as: { credential: string } | { device: PairedDevice; engineId?: string | undefined },
   attachments: AttachmentStore,
+  showsWidgets = false,
 ): {
   client: PhoneClient;
   session: BridgeSession;
@@ -162,6 +163,7 @@ export function engineClient(
     showsFiles: true,
     // The approval card shows the whole draft a bot asks to save in Gmail.
     showsDrafts: true,
+    showsWidgets,
     // A computer's page shows the code that marks this iPhone as the owner's own (`own-mark.ts`).
     showsMarkCode: true,
     // A message pressed behind one still sending shows at once as waiting (#4719).

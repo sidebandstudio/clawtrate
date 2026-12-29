@@ -22,8 +22,8 @@ async function markPhone(me: Peer, address: string) {
   });
   await connected(phone.client);
   expect(phone.client.state.widgets).toBeUndefined();
-  const [device] = (await me.client.read("devices.list", {})) as { id: string }[];
-  const deviceId = device!.id;
+  const listed = (await me.client.read("devices.list", {})) as { id: string }[];
+  const deviceId = listed.at(-1)!.id;
   const { code: shown } = (await phone.client.call("device.owner.ask", {})) as { code: string };
   await me.client.call("device.owner.set", {
     deviceId,
@@ -147,12 +147,11 @@ it("#7457: old clients get no widgets, old engines get no new fields, and client
     },
   });
   await connected(older.client);
+  await markPhone(me, e.address);
   expect(older.client.state.connection.widgets).toBe(false);
   expect(older.sockets[0]?.sent.find((f) => f.t === "follow")).not.toHaveProperty("widgets");
   const { key } = await me.apply({ type: "createTask", botId, text: "Make it", label: null });
   const widget = await until(me.client, ({ widgets }) => widgets?.[0]);
-  await until(me.client, ({ transcripts }) => transcripts[key]?.items.length === 2);
-  expect(JSON.stringify(me.client.state.transcripts[key]?.items)).not.toContain("Add Widget");
   await until(legacy.client, ({ tasksByBot }) => tasksByBot[botId]?.length);
   expect(legacy.client.state.widgets).toBeUndefined();
   await expect(
@@ -182,9 +181,11 @@ it("#7457: a rejected design tells the bot which block to fix and an identical r
     ],
   ]);
   const me = await peer(e.address);
+  const botId = await bot(me);
+  await markPhone(me, e.address);
   const { key } = await me.apply({
     type: "createTask",
-    botId: await bot(me),
+    botId,
     text: "Count",
     label: null,
   });
@@ -193,4 +194,25 @@ it("#7457: a rejected design tells the bot which block to fix and an identical r
     "sizes.small.meter.value",
   );
   expect(me.client.state.widgets).toHaveLength(1);
+});
+
+it("#7457: a bot can make a widget only once an iPhone that shows them has connected, also after a restart", async () => {
+  const first = await engine([[make]]);
+  const me = await peer(first.address);
+  const botId = await bot(me);
+  const { code } = (await me.client.call("device.code.create", {})) as { code: string };
+  const older = await peer(first.address, { pair: { code, name: "iPhone" }, showsWidgets: false });
+  await connected(older.client);
+  const { key } = await me.apply({ type: "createTask", botId, text: "Next up", label: null });
+  const chat = () => me.client.state.transcripts[key];
+  await until(me.client, () => chat()?.items.length === 2);
+  expect(JSON.stringify(chat()!.items)).toContain("No iPhone that shows widgets is paired");
+  expect(me.client.state.widgets).toEqual([]);
+  await markPhone(me, first.address);
+  await first.close();
+  const second = await engine([[make]], { home: first.home });
+  const again = await peer(second.address);
+  await connected(again.client);
+  await again.apply({ type: "createTask", botId, text: "Next up", label: null });
+  await until(again.client, ({ widgets }) => widgets?.length === 1);
 });

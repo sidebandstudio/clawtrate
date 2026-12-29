@@ -281,6 +281,7 @@ function createRuntime(
           ? { credential: devEngine.credential }
           : { device: { id: joined!.id, token: joined!.token }, engineId: joined!.engineId },
         attachments,
+        ios.widgets !== undefined,
       )
     : { ...noEngine(), engine: null, dials: null };
   // Unsent drafts are kept in the Keychain only for an engine session this phone joined, each under
