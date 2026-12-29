@@ -66,6 +66,7 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
+import { requireKeptEdit } from "./edit-waiting.ts";
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
 import { useDraftsFull } from "./draft-copy.ts";
@@ -5123,7 +5124,10 @@ export function ShelfRow({
     let kept: KeptEdit | null = null;
     let back: TakenBack;
     try {
-      if (engine && keep) kept = keep(await bridge.invoke({ ...taking, look: true }));
+      if (engine) {
+        const copy = await bridge.invoke({ ...taking, look: true });
+        kept = requireKeptEdit(keep?.(copy));
+      }
       back = await bridge.invoke({ ...taking, ...(kept && { editId: kept.id }) });
     } catch (error) {
       // It may be out of the chat already: its copy stays, to be asked for.
