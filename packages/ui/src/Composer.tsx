@@ -4230,12 +4230,7 @@ export function Composer({
     typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
 
   return (
-    <footer
-      className="composer"
-      data-testid="composer"
-      data-keeps-words=""
-      data-draft={hasContent || listening || unsettled || undefined}
-    >
+    <footer className="composer" data-testid="composer" data-keeps-words="">
       {connected && quoteWrap && gatewayId && !reading && (
         <QuoteAction
           wrap={quoteWrap}

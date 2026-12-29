@@ -31,7 +31,6 @@ import {
   taskNotifies,
   waitingNotices,
   waitingWords,
-  type WaitingSummary,
   type ClockStyle,
   type ClockTime,
   type Notifier,
@@ -534,7 +533,7 @@ export function startNotifications(options: {
   /** The app started with no window: what ended while it was closed is said then too. */
   startedAway?: boolean;
   /** The person chose the one for several things that wait: bring the window forward, with them. */
-  showWaiting?(summary: WaitingSummary): void;
+  showWaiting?(): void;
 }) {
   let enabled = true;
   let off: string[] = [];
@@ -1125,15 +1124,15 @@ export function startNotifications(options: {
       const newest = failed.at(-1) ?? ran.at(-1);
       if (newest === undefined) return;
       // A brief alone says so itself, by its name.
-      if (ran.length > 1) showOwn(waitingWords(0, 1, routines), () => options.showWaiting?.(null));
-      else if (newest.brief && newest.notice.event === "finished") show(newest.notice);
+      if (ran.length === 1 && newest.brief && newest.notice.event === "finished")
+        show(newest.notice);
       else
         showOwn(waitingWords(0, 1, routines), () =>
           choose(targetOf(newest.notice), newest.notice.homeId),
         );
       return;
     }
-    // Count what waits on all the computers that answered, whichever the window shows.
+    // Count requests on the computers that answered.
     const said =
       more.length === 0 && ran.length === 0
         ? [only]
@@ -1149,9 +1148,7 @@ export function startNotifications(options: {
     }
     const end = showOwn(waitingWords(said.length, news.length, routines), () => {
       several = several.filter((each) => each.requests !== said);
-      const { homeId, gatewayId } = only;
-      const one = news.length === 1 && ran.every(({ notice }) => notice.homeId === homeId);
-      options.showWaiting?.(one ? { homeId, gatewayId } : null);
+      options.showWaiting?.();
     });
     if (end === null) return;
     several.push({ requests: said, routines: ran.length > 0, end });

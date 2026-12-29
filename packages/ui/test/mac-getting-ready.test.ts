@@ -477,18 +477,6 @@ describe("a bot that waits for a Mac that isn't ready", () => {
     const focused = page.activeElement as Instance;
     return focused.props["aria-label"] ?? words(focused);
   };
-  it("#6432: an arrival never looks outside its chat for a matching card id", () => {
-    const other = vi.spyOn(page, "getElementById");
-    const chat = { querySelector: vi.fn(() => null) };
-    try {
-      focusPending({ kind: "approval", id: "a:computer-1" }, chat as unknown as HTMLElement);
-      expect(other).not.toHaveBeenCalled();
-      expect(chat.querySelector).toHaveBeenCalledWith("#card-approval-a_computer-1");
-    } finally {
-      other.mockRestore();
-    }
-  });
-
   const lineOf = () =>
     words(tree!.root.findAll(({ props }) => String(props.className).includes("mac-away"))[0]);
   const about = () => words(tree!.root.findAll(({ props }) => props.role === "note")[0]);

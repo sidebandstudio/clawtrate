@@ -221,24 +221,6 @@ describe("links from the operating system", () => {
     expect(inbox.take()).toEqual({ id: 2, status: "invalid" });
   });
 
-  it("#6432: only a notification press can name a computer for the waiting list", () => {
-    const inbox = new LinkInbox(() => {});
-    inbox.receive("clawtrate://open?summary=studio");
-    expect(inbox.take()).toEqual({ id: 1, status: "invalid" });
-    const summary = { homeId: "studio", gatewayId: "studio-engine" };
-    inbox.summary(summary);
-    expect(inbox.waiting()).toBeNull();
-    expect(inbox.take()).toEqual({ id: 2, status: "waiting", summary });
-  });
-
-  it("#6432: a launch link can only show the list until the saved computers are known", () => {
-    const inbox = new LinkInbox(() => {});
-    inbox.receive("clawtrate://open");
-    expect(inbox.take(false)).toEqual({ id: 1, status: "waiting", listOnly: true });
-    inbox.receive("clawtrate://open");
-    expect(inbox.take(true)).toEqual({ id: 2, status: "waiting" });
-  });
-
   it("F-248: holds the latest link, validated, until the window takes it once", () => {
     let told = 0;
     const inbox = new LinkInbox(() => (told += 1));

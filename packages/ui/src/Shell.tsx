@@ -85,7 +85,6 @@ import { useShowCommands } from "./preferences.ts";
 import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import { useChatCovered } from "./open-over-window.ts";
-import type { NeedsYouRow } from "./needs-you/words.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
 import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
@@ -1868,12 +1867,10 @@ export function Shell({
   });
   useEffect(() => notifyHost?.onOpen((target) => openNotice.current(target)), [notifyHost]);
 
-  // A link may bring the window forward, but never take it away from work in progress.
-  const showWaiting = (only: NeedsYouRow | null): boolean => {
-    if (inert || settingsShown || shellDialogOpen || routineUnsaved || leavingLoses(document))
-      return false;
-    // Of several, a folded sidebar unfolds for the list, and the main pane narrows with it.
-    const unfolds = !only && railWidth === RAIL_PICTURES;
+  // Show the list. Only choosing a row opens its chat.
+  const showWaiting = (): boolean => {
+    if (inert || shellDialogOpen || leavingLoses(document)) return false;
+    const unfolds = railWidth === RAIL_PICTURES;
     const railNext = unfolds
       ? railWidthShown(
           railFoldToggled(railWidth, railKept, railBefore).kept ?? railDefault(shellWidth),
@@ -1884,23 +1881,10 @@ export function Shell({
       keepFocus.current = true;
       setPanel(false);
     } else setWorkWide(false);
-    if (only) {
-      const task = state.tasksByBot[only.botId]?.find((each) => each.key === only.taskKey);
-      if (!task) return false;
-      arriveAtCard(only.taskKey, only.asking.requestId, {
-        homeId: botHomeId,
-        gatewayId: state.connection.gatewayId,
-        botId: only.botId,
-        sessionId: task.sessionId,
-        kind: only.service ? "service" : only.asking.kind,
-        stands: only.service?.stands,
-      });
-      setNoticesChosen((count) => count + 1);
-      return true;
-    }
+    if (settingsShown) onCloseSettings?.();
     setRoutines(null);
     if (onePane) showList();
-    else if (railWidth === RAIL_PICTURES) foldKeys.current.fold();
+    else if (unfolds) foldKeys.current.fold();
     return true;
   };
 

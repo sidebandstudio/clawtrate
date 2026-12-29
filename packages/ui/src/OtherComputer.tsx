@@ -1313,10 +1313,11 @@ export function OtherComputerSheetProvider({
       if (event instanceof KeyboardEvent && MODIFIERS.has(event.key)) return;
       done(waitingId);
     };
-    const events = ["pointerdown", "keydown", "click", "input", "wheel"];
-    for (const event of events) window.addEventListener(event, acted, true);
+    window.addEventListener("pointerdown", acted, true);
+    window.addEventListener("keydown", acted, true);
     return () => {
-      for (const event of events) window.removeEventListener(event, acted, true);
+      window.removeEventListener("pointerdown", acted, true);
+      window.removeEventListener("keydown", acted, true);
     };
   }, [waitingId, done]);
   const enter = useCallback<ContextType<typeof LinkEnterer>>(

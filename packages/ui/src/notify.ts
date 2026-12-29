@@ -19,7 +19,6 @@ import {
   type ReadStamp,
   type Task,
   type TaskNotify,
-  type TaskServiceWait,
 } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { liveRead } from "./TaskModel.tsx";
@@ -387,22 +386,12 @@ export function noticeOpening(
 }
 
 /** The task whose waiting card a chosen notification brings into view, and on the engine that card's id. */
-type Destination = Pick<Task, "botId" | "sessionId"> & {
-  homeId: string | undefined;
-  gatewayId: string | null;
-  kind: "service" | "question" | "approval";
-  stands: TaskServiceWait["stands"] | undefined;
-};
-export type CardArrival = {
-  taskKey: string;
-  requestId?: string | undefined;
-  destination?: Destination | undefined;
-};
+export type CardArrival = { taskKey: string; requestId?: string };
 
 let cardArrival: CardArrival | null = null;
 
-export function arriveAtCard(taskKey: string, requestId?: string, destination?: Destination): void {
-  cardArrival = { taskKey, requestId, destination };
+export function arriveAtCard(taskKey: string, requestId?: string): void {
+  cardArrival = requestId === undefined ? { taskKey } : { taskKey, requestId };
 }
 
 /** What a chosen notification asked of `taskKey`'s waiting card: once, else null. */

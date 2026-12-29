@@ -66,10 +66,8 @@ export type ChatLinkDelivery =
    * way back.
    */
   | { id: number; status: "connections"; service: ChatServiceName | null; engine?: string }
-  | { id: number; status: "waiting"; listOnly?: true; summary?: WaitingSummary };
-
-/** Only a notification can name its one computer. A summary across computers has no destination. */
-export type WaitingSummary = { homeId: string; gatewayId: string } | null;
+  /** What waits for the person (`OPEN_LINK`): it names nothing, so the window's own list says what. */
+  | { id: number; status: "waiting" };
 
 /** The link's values, or null when any rule above fails. */
 export function parseChatLink(raw: string): ChatLink | null {

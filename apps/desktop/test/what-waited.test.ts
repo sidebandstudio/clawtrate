@@ -56,7 +56,6 @@ async function host({
   readFile = async () => file,
 } = {}) {
   const app = { now, focused, home: HOME, file, opened: [] as string[], changed: () => {} };
-  const summaries: unknown[] = [];
   const timers: Timer[] = [];
   const shown: Shown[] = [];
   const homes = new Map(
@@ -97,10 +96,7 @@ async function host({
     clearTimer: (timer) => void ((timer as Timer).done = true),
     changed: () => app.changed(),
     chosen: () => void app.opened.push(`task on ${app.home[0]}`),
-    showWaiting: (summary) => {
-      summaries.push(summary);
-      app.opened.push(`list on ${app.home[0]}`);
-    },
+    showWaiting: () => void app.opened.push(`list on ${app.home[0]}`),
   });
   /** The settings' own line, up to here: with no press, which looks at the clock itself. */
   const settled = () => new Promise((resolve) => setImmediate(resolve));
@@ -129,7 +125,7 @@ async function host({
   has([]);
   if (!read) away();
   return {
-    ...{ app, notifications, has, away, shown, until, summaries },
+    ...{ app, notifications, has, away, shown, until },
     said: () => shown.map((each) => each.text),
     /** Asleep until `to`: no timer runs on the way, and those due run on waking. */
     async sleep(to: number) {
@@ -233,17 +229,6 @@ describe("what still waits when notifications come on again by the clock", () =>
       // The night after, it is no news any more.
       await run.until(at(12, 0, 25));
       expect(run.shown).toHaveLength(1);
-    });
-
-    it("#6432: several routine results together never choose another computer", async () => {
-      const run = await host({ now: at(21), computers: [HOME, OTHER] });
-      await run.notifications.setQuiet(NIGHT);
-      await run.until(at(23));
-      run.has([failed, finished], OTHER);
-      await run.until(at(12, 0, 24));
-      run.shown[0]!.press();
-      expect(run.app.opened).toEqual(["list on a"]);
-      expect(run.notifications.take()).toBeNull();
     });
 
     it("#5276: with what waits it is one notification, which opens the list", async () => {
@@ -452,7 +437,7 @@ describe("what still waits when notifications come on again by the clock", () =>
     run.has([asks(OTTO, 1)], OTHER);
     await run.until(at(20));
     expect(run.shown).toHaveLength(1);
-    // The summary leaves the computer the person has chosen in front.
+    // The computer in front has changed since the summary was shown.
     run.app.home = OTHER;
     run.shown[0]!.press();
     expect(run.app.opened).toEqual(["list on b"]);
@@ -497,7 +482,7 @@ describe("what still waits when notifications come on again by the clock", () =>
     expect(run.shown).toHaveLength(1);
   });
 
-  it("#5081 #6432: only a summary about one computer names it for the window to choose", async () => {
+  it("#5081 #6432: a summary opens the list without changing computers, even if only one has requests", async () => {
     const run = await host({ computers: [HOME, OTHER] });
     await run.notifications.setOffFor("device", "hour");
     run.has([asks(OTTO, 9), asks(PIP, 5)]);
@@ -513,7 +498,6 @@ describe("what still waits when notifications come on again by the clock", () =>
     expect(run.said().slice(1)).toEqual(["Clawtrate: 2 things need you."]);
     run.shown[1]!.press();
     expect(run.app.opened).toEqual(["list on a", "list on a"]);
-    expect(run.summaries).toEqual([null, { homeId: OTHER, gatewayId: "g-b" }]);
   });
 
   it("#5081: a Mac that slept through the end says it once a computer has answered", async () => {

@@ -256,23 +256,6 @@ describe("what a chosen notification opens", () => {
     );
   });
 
-  it("#6432: a card arrival keeps its computer, chat and the exact stage of a request", () => {
-    const destination = {
-      homeId: "studio",
-      gatewayId: "studio-engine",
-      botId: "otto",
-      sessionId: "one",
-      kind: "service" as const,
-      stands: "start" as const,
-    };
-    arriveAtCard("task", "service-7", destination);
-    expect(takeCardArrival("task")).toEqual({
-      taskKey: "task",
-      requestId: "service-7",
-      destination,
-    });
-  });
-
   it("F-207 its card is brought into view once, and only in its own task", () => {
     arriveAtCard("agent:otto:disk");
     expect(takeCardArrival("agent:pip:other")).toBeNull();

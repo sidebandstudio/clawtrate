@@ -28,10 +28,8 @@ export function watchTypedWords(doc: Document): () => void {
   return () => doc.removeEventListener("focusin", onFocus);
 }
 
-/** An incoming link leaves an active editor, recording, frame or dialog alone. */
+/** Whether leaving the page as it is now would close a dialog or lose words typed on it. */
 export function leavingLoses(doc: Document): boolean {
-  if (doc.activeElement?.tagName === "IFRAME" || doc.querySelector(".composer[data-draft]"))
-    return true;
   if ([...doc.querySelectorAll(DIALOGS)].some((each) => each.getClientRects().length > 0))
     return true;
   return [...doc.querySelectorAll(FIELDS)].some(

@@ -2,7 +2,6 @@ import type {
   ArchivedTask,
   Bot,
   BotHome,
-  WaitingSummary,
   ConnectionState,
   DiscoveryState,
   Routine,
@@ -1211,11 +1210,8 @@ export const Rail = memo(function Rail({
   onOpen: (options?: { composer?: boolean }) => void;
   /** One pane: show the list, for a search started from a conversation. */
   onShowList: () => void;
-  /**
-   * Clears the way to the one request that waits, or with null to the list of them. False, with
-   * nothing changed, where the person would lose something by it.
-   */
-  onShowWaiting: (only: NeedsYouRow | null) => boolean;
+  /** Show Needs you if the person can leave the current page. */
+  onShowWaiting: () => boolean;
   /** Fold the sidebar to its rail of pictures, or bring back its width, as ⌘B does. */
   onFold?: (() => void) | undefined;
   /** The fold's keys as this platform names them, for the button's tooltip. */
@@ -2035,12 +2031,11 @@ export const Rail = memo(function Rail({
     bot: Bot;
     task?: Task;
     menu?: { trigger: HTMLElement; x: number; y: number };
-    action?: "create" | "rename" | "settle" | "waiting";
+    action?: "create" | "rename" | "settle";
     /** A chat link's words, added to the task's draft once it is open. */
     words?: string;
     focus: "row" | "composer" | null;
   };
-  const [needsAsked, setNeedsAsked] = useState<boolean | "quiet">(false);
   const [visit, setVisit] = useState<Visit | null>(null);
   const request = (bot: Bot, action: Pick<Visit, "task" | "menu" | "action" | "words"> = {}) => {
     const home = homes.get(bot);
@@ -3085,7 +3080,6 @@ export const Rail = memo(function Rail({
   };
 
   const finishVisit = useEffectEvent((visit: Visit, home: BotHome) => {
-    if (visit.action === "waiting") return setNeedsAsked("quiet");
     const bot = bots.find((each) => each.id === visit.bot.id);
     if (!bot)
       return runner.tell({
@@ -3236,63 +3230,46 @@ export const Rail = memo(function Rail({
   // the announcer that says it. It stays while the link is held, or the announcer would move out and
   // back, words and all, as a wait turns into an offer.
   const linkFloats = onePane && !!(linkLine || chatLink);
-  // The one thing that waits opens as a press on its row does. Of several, the list shows, and also
-  // where a device waits to be let in or a change to the computers waits: a link never goes past
-  // that question, nor opens it. With another machine's row pressed just before, that one opens and
-  // this doesn't.
+  // Each computer contributes its own rows as soon as it answers.
+  const { tasksRead } = discovery;
+  const waitsRead = botsShown !== null && !!tasksRead && sameShown(botsShown, tasksRead);
+  const { needs, pending } = useMemo(() => {
+    const needs: (NeedsYouRow & { home?: BotHome })[] = waitsRead
+      ? needsYouRows(bots, tasksByBot, botTeams)
+      : [];
+    let pending = !waitsRead;
+    for (const home of botHomes ?? []) {
+      if (home.current) continue;
+      if (!home.connected || !home.tasksRead || home.connecting || !home.gatewayId) {
+        pending = true;
+        continue;
+      }
+      for (const row of needsYouRows(listedBots(home), home.tasksByBot))
+        needs.push({ ...row, home, taskTitle: `${homeLabel(home)} · ${row.taskTitle}` });
+    }
+    return { needs: needs.sort((a, b) => a.asking.createdAt - b.asking.createdAt), pending };
+  }, [waitsRead, bots, tasksByBot, botTeams, botHomes]);
   const { requests: joins } = useJoinQuestion();
   const { ask: computerAsk } = useComputerQuestion();
-  const above = joins.length + (computerAsk === null ? 0 : 1);
-  const openWaiting = useEffectEvent((summary?: WaitingSummary, listOnly?: true) => {
-    if (visit || bridge.getState().botHomeId !== botHomeId) return;
-    linkNotices.dismiss();
-    const rows = needsYouRows(bots, tasksByBot, botTeams);
-    const others = botHomes?.filter((home) => !home.current) ?? [];
-    const unread = (home: BotHome) =>
-      !home.connected || !home.tasksRead || !home.gatewayId || home.connecting;
-    const away = others.flatMap((home) => {
-      if (unread(home)) return [];
-      const count = needsYouRows(listedBots(home), home.tasksByBot).length;
-      return count ? [{ home, line: `${count} more on ${homeLabel(home)}` }] : [];
-    });
-    if (rows.length + above + away.length === 0) return;
-    const extra = (task: Task) => task.openRequests?.some((id) => id !== task.asking?.requestId);
-    const more = [tasksByBot, ...others.map((home) => home.tasksByBot)].some((tasks) =>
-      Object.values(tasks).some((list) => list?.some(extra)),
-    );
-    const alone =
-      !above && !listOnly && summary === undefined && !away.length && !others.some(unread);
-    const only = alone && rows.length === 1 && !more ? rows[0]! : null;
-    const free = onShowWaiting(only);
-    const target =
-      free &&
-      summary &&
-      !listOnly &&
-      away.find(({ home }) => home.id === summary.homeId && home.gatewayId === summary.gatewayId);
-    if (!target && summary !== undefined && away.length)
-      linkNotices.tell({ text: away.map(({ line }) => line).join(" · "), tone: "info" });
-    if (!free) return summary !== undefined && setNeedsAsked("quiet");
-    if (only) return openTask(only.botId, only.taskKey);
+  const waiting = needs.length > 0 || joins.length > 0 || computerAsk !== null;
+  const [needsAsked, setNeedsAsked] = useState(false);
+  const openWaiting = useEffectEvent(() => {
+    if (visit || !onShowWaiting()) return;
     setMenu(null);
     setQuery(null);
     if (allBots.open) allBots.close();
-    const bot = target && [...homes].find(([, home]) => home === target.home)?.[0];
-    if (bot && request(bot, { action: "waiting" })) return;
     setNeedsAsked(true);
   });
   // The list took it as it was drawn.
   useEffect(() => {
     if (needsAsked) setNeedsAsked(false);
   }, [needsAsked]);
-  // Tasks read before a reconnect can name what no longer waits.
-  const { tasksRead } = discovery;
-  const waitsRead = botsShown !== null && !!tasksRead && sameShown(botsShown, tasksRead);
   useEffect(() => {
     const delivery = heldLink.link;
-    if (delivery?.status !== "waiting" || !waitsRead) return;
+    if (delivery?.status !== "waiting" || (!waiting && pending)) return;
     heldLink.done(delivery.id);
-    openWaiting(delivery.summary, delivery.listOnly);
-  }, [heldLink, waitsRead]);
+    if (waiting) openWaiting();
+  }, [heldLink, waiting, pending]);
 
   // The state and the command reply can arrive in either order. A superseded press,
   // a different engine on that machine or a replaced task must never receive the action.
@@ -3725,14 +3702,14 @@ export const Rail = memo(function Rail({
         >
           {query === null && !pictures && !allBots.open && (
             <NeedsYou
-              bots={bots}
-              tasksByBot={tasksByBot}
-              teams={botTeams}
+              open={needs}
               on={allowedOn(connection)}
               asked={needsAsked}
-              onOpen={(row) => {
-                onShowWaiting(row);
-                openTask(row.botId, row.taskKey);
+              onOpen={(id, key, home) => {
+                if (!home) return openTask(id, key);
+                const bot = [...homes].find(([each, at]) => at === home && each.id === id)?.[0];
+                const task = home.tasksByBot[id]?.find((each) => each.key === key);
+                if (bot && task) request(bot, { task });
               }}
               onLeft={() => focusBot(selection.bot?.id ?? "")}
             />

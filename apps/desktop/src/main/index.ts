@@ -16,6 +16,7 @@ import {
   type HostInfo,
   MAX_HANDED_FILES,
   NOT_OPEN_IN_VIEW,
+  OPEN_LINK,
   PendingSaves,
   type WorkFilePlace,
 } from "@clawtrate/core";
@@ -2243,9 +2244,9 @@ async function startInterface(): Promise<void> {
       openWindow();
       if (window && !window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
     },
-    // The window knows whether a chat can open without interrupting the person.
-    showWaiting(summary) {
-      links.summary(summary);
+    // A summary asks for the same list as a bare link.
+    showWaiting() {
+      links.receive(OPEN_LINK);
       openWindow();
     },
   });
@@ -2340,9 +2341,7 @@ async function startInterface(): Promise<void> {
   // The app registers no scheme itself: macOS reads it from Info.plist and the Windows installer
   // writes it (packaging/config.ts, installer.nsh). Only the app's page in the current window takes a
   // waiting link: any other caller gets nothing and leaves the link for it.
-  ipcMain.handle("clawtrate:link:take", (event) =>
-    fromAppPage(event) ? links.take(engine?.homesRead === true) : null,
-  );
+  ipcMain.handle("clawtrate:link:take", (event) => (fromAppPage(event) ? links.take() : null));
 
   if (!atLogin) slow.through(firstWindow);
   if (quitting || firstWindow?.isDestroyed()) return;
