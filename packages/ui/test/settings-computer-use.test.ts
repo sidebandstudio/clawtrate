@@ -268,7 +268,7 @@ function macOf(answers: (MacPermissions | Error)[]) {
         const answer = answers[Math.min(reads++, answers.length - 1)]!;
         return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
       },
-      open: (permission: MacPermission) => void opened.push(permission),
+      open: (permission: MacPermission): void | Promise<void> => void opened.push(permission),
     },
   };
 }
