@@ -23,8 +23,11 @@ import {
   MAX_OPENED_PICTURES,
   MAX_WAITING_PICTURE_OPENS,
   NO_ANSWER,
+  NO_APP,
+  NO_ROOM,
   NOT_A_PICTURE,
   NOT_NOW,
+  NOT_WRITTEN,
   OpenedPictures,
   type OpenedPictureFs,
   pictureFileName,
@@ -434,11 +437,25 @@ describe("a picture opened in the default app", () => {
     expect(await open("next.png")).toEqual({ status: "opened" });
   });
 
-  it("#1385: the system's refusal is the answer", async () => {
-    const { pictures } = setUp({ answer: "No application knows how to open this file." });
-    expect(await pictures.open({ name: "harbour.png", data: buffer(PNG) })).toEqual({
-      status: "failed",
-      message: "No application knows how to open this file.",
-    });
+  it("#7146: a system that refuses to open it, and a disk that takes no copy, are told in words with what to do", async () => {
+    const open = async (options: Parameters<typeof setUp>[0]) => {
+      const { root, pictures } = setUp(options);
+      const answer = await pictures.open({ name: "harbour.png", data: buffer(PNG) });
+      // Neither where the copy was to go nor the system's code or words.
+      expect(JSON.stringify(answer)).not.toContain(root);
+      return answer;
+    };
+    const failed = (message: string) => ({ status: "failed", message });
+    const system = "No application knows how to open /private/harbour.png.";
+    expect(await open({ answer: system })).toEqual(failed(NO_APP));
+    const raw = (code: string) => (path: string) =>
+      Promise.reject(Object.assign(new Error(`${code}: mkdtemp '${path}'`), { code }));
+    for (const step of ["mkdtemp", "writeFile", "mkdir"] as const) {
+      for (const code of ["ENOSPC", "EDQUOT"])
+        expect(await open({ fs: { [step]: raw(code) } }), step).toEqual(failed(NO_ROOM));
+      for (const code of ["EACCES", "EROFS", "EIO"])
+        expect(await open({ fs: { [step]: raw(code) } }), step).toEqual(failed(NOT_WRITTEN));
+    }
+    expect([NO_ROOM, NOT_WRITTEN, NO_APP].join(" ")).not.toMatch(/\bE[A-Z]+\b|\//);
   });
 });

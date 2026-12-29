@@ -29,6 +29,11 @@ export const NOT_A_PICTURE = "This isn't a picture this app opens.";
 export const TOO_LARGE = "This picture is larger than this app opens.";
 export const NOT_NOW = "Try again in a moment.";
 export const NO_ANSWER = "The default app took too long to answer.";
+export const NO_ROOM =
+  "There isn't enough room on this computer's disk. Free some space, then try again.";
+export const NOT_WRITTEN =
+  "Clawtrate couldn't put a copy on this computer's disk. Choose Save image and open it from there.";
+export const NO_APP = "No app opened it. Choose Save image and open it from there.";
 /** How long the system may take to open one picture, before the next one gets its turn (#1412). */
 export const OPEN_DEADLINE_MS = 20_000;
 
@@ -126,6 +131,8 @@ export function pictureFileName(title: unknown): string {
 
 const refused = (message: string): OpenPictureResult => ({ status: "failed", message });
 const missing = (error: unknown) => (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+const isFull = (error: unknown) =>
+  ["ENOSPC", "EDQUOT"].includes((error as NodeJS.ErrnoException | null)?.code ?? "");
 
 /** The pictures opened in the default app, kept under `root`, one fresh folder each. */
 export class OpenedPictures {
@@ -186,9 +193,11 @@ export class OpenedPictures {
       if (dirname(path) !== real) return refused(NOT_NOW);
       await this.fs.writeFile(path, bytes, { flag: "wx", mode: 0o600 });
       const answer = await this.answered(path);
-      return answer ? refused(answer) : { status: "opened" };
+      if (answer === "") return { status: "opened" };
+      // The system's own words, here and below, can hold the file's path or a code.
+      return refused(answer === NO_ANSWER ? NO_ANSWER : NO_APP);
     } catch (error) {
-      return refused(error instanceof Error ? error.message : String(error));
+      return refused(isFull(error) ? NO_ROOM : NOT_WRITTEN);
     }
   }
 
