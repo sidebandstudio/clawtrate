@@ -42,6 +42,8 @@ import {
 const me = process.getuid!();
 let ids = 0;
 
+const PROGRAM = "/usr/local/bin/clawtrate-engine";
+
 /** The frames `peer` was sent before the answer to a read asked now. */
 async function framesOf(peer: Peer) {
   await ask(peer, "read", "devices.list");
@@ -115,7 +117,7 @@ async function server(
     clock,
     ...(terminal && {
       markTerminal: terminal,
-      markProgram: "/usr/local/bin/clawtrate-engine",
+      markProgram: PROGRAM,
     }),
     ...(administrator && { markAdministrator: administrator }),
   });
@@ -134,7 +136,7 @@ describe("#4146: a device asks to be marked as the owner's own", () => {
         terminal: "yes",
         app: true,
         name: "MacBook",
-        program: "/usr/local/bin/clawtrate-engine",
+        program: PROGRAM,
       },
     });
     // Nobody else is sent it.
@@ -282,11 +284,15 @@ describe("#4146: a device and its own mark", () => {
     let terminal: TerminalWay = "yes";
     const s = await server(async () => terminal);
     const mac = await device(s.port, s.me);
-    expect(await own(mac.peer)).toEqual({ value: { mine: false, terminal: "yes", app: true } });
+    expect(await own(mac.peer)).toEqual({
+      value: { mine: false, terminal: "yes", app: true, program: PROGRAM },
+    });
     s.me.socket.close();
     await s.me.closed;
     await vi.waitFor(async () =>
-      expect(await own(mac.peer)).toEqual({ value: { mine: false, terminal: "yes", app: false } }),
+      expect(await own(mac.peer)).toEqual({
+        value: { mine: false, terminal: "yes", app: false, program: PROGRAM },
+      }),
     );
     terminal = "unconfirmable";
     s.clock.jump(SUDO_KEEP_MS);
@@ -313,7 +319,12 @@ describe("#4146: a device and its own mark", () => {
         async () => administrator,
       );
       const mac = await device(s.port, s.me);
-      expect(await own(mac.peer)).toEqual({ value: { mine: false, terminal: told, app: true } });
+      expect(await own(mac.peer)).toEqual({
+        value: {
+          ...{ mine: false, terminal: told, app: true },
+          ...(told === "yes" && { program: PROGRAM }),
+        },
+      });
       const { value } = await ask(mac.peer, "call", "device.owner.ask");
       expect(value!.terminal).toBe(told);
       // A line to run is given only where the Terminal takes the code.
@@ -706,6 +717,69 @@ it("#3617: pair says that its device will wait to be marked, and makes no code w
   expect(await pair("--here", "--json")).toMatchObject({ code: expect.any(String) });
 });
 
+describe("#4146: pair --mine answered by Clawtrate itself", () => {
+  const lines = (text: string) =>
+    text
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Frame);
+
+  it("#4146: a code given with its device is answered in lines, and the yes marks that device", async () => {
+    const e = await standalone();
+    const mac = await e.joined("MacBook");
+    const code = await codeOf(mac.peer);
+    const mine = await e.mine(JSON.stringify({ code, device: mac.id }), '{"yes":true}');
+    expect(mine.ended).toBeUndefined();
+    expect(mine.asked).toEqual([MARK_WORDS.typeCode, ""]);
+    expect(lines(mine.text)).toEqual([
+      { device: { id: mac.id, name: "MacBook", joinedAt: expect.any(Number), sends: false } },
+      { marked: true },
+    ]);
+    expect(await e.marked()).toBe("MacBook");
+  });
+
+  it("#4146: anything but a yes marks nothing", async () => {
+    const e = await standalone();
+    const mac = await e.joined("MacBook");
+    const given = async () => JSON.stringify({ code: await codeOf(mac.peer), device: mac.id });
+    for (const answers of [
+      [await given()],
+      [await given(), "y"],
+      [await given(), '{"yes":"true"}'],
+      [await given(), '{"yes":true,"more":1}'],
+    ])
+      expect((await e.mine(...answers)).ended).toContain(MARK_WORDS.nothingChanged);
+    expect(await e.marked()).toBeUndefined();
+  });
+
+  it("#4146: a code given with another device's id marks neither", async () => {
+    const e = await standalone();
+    const mac = await e.joined("MacBook");
+    const other = await e.joined("Laptop");
+    const code = await codeOf(mac.peer);
+    const mine = await e.mine(JSON.stringify({ code, device: other.id }), '{"yes":true}');
+    expect(mine.ended).toContain(MARK_WORDS.nothingChanged);
+    expect(lines(mine.text)).toEqual([{ wrong: expect.any(Number) }]);
+    expect(await e.marked()).toBeUndefined();
+  });
+
+  it("#4146: a device is told that the app can answer, and what its yes turns off", async () => {
+    const s = await server(async () => "yes");
+    const mac = await device(s.port, s.me);
+    const asks = async (kind: string) => (await ask(mac.peer, "call", kind)).value;
+    expect(await asks("device.owner.get")).toMatchObject({ terminal: "yes", program: PROGRAM });
+    expect(await asks("device.owner.get")).not.toHaveProperty("sends");
+    expect(await asks("device.owner.ask")).not.toHaveProperty("sends");
+    sending(s.record);
+    expect(await asks("device.owner.get")).toMatchObject({ sends: true });
+    expect(await asks("device.owner.ask")).toMatchObject({ sends: true });
+    const none = await server(async () => "unconfirmable");
+    const other = await device(none.port, none.me);
+    const got = (await ask(other.peer, "call", "device.owner.get")).value;
+    expect(got).not.toHaveProperty("program");
+  });
+});
+
 describe("#4146: at the yes in the Terminal", () => {
   it("#4146: nothing is marked when pair has gone by the time sudo has answered", async () => {
     let atYes = (): void => {};
@@ -810,6 +884,7 @@ describe("#4146: at the yes in the Terminal", () => {
           codeWaits: () => false,
           codeInstead: async () => undefined,
           noKey: () => undefined,
+          key: () => undefined,
           async markFromTerminal(talk) {
             await talk.hear(60_000);
             talk.say({ device: { name: "MacBook", joinedAt: 1, sends: false } });

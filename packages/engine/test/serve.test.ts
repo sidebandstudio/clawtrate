@@ -712,6 +712,8 @@ describe("the control socket", () => {
       ok: true,
       port,
       engineId,
+      // The pin a device keeps of it.
+      key: keyOf(home),
       version: ENGINE_VERSION,
       sharing: false,
       devices: 0,
@@ -1731,6 +1733,7 @@ describe("how long a request waits", () => {
       codeWaits: () => false,
       codeInstead: async () => undefined,
       noKey: () => undefined,
+      key: () => undefined,
       markFromTerminal: () => {},
     };
     return { engine: { port: 1, engineId: "engine", owner }, made };
@@ -2284,7 +2287,8 @@ describe("--json", () => {
     });
     const serving = await serveHere(personHome, home);
     const { engineId, port } = serving.engine;
-    const running = { running: true, home, port, engineId, version: ENGINE_VERSION };
+    const engine = { port, engineId, key: keyOf(home), version: ENGINE_VERSION };
+    const running = { running: true, home, ...engine };
     const lastUpdate = null;
     expect(await status()).toEqual({
       code: 0,

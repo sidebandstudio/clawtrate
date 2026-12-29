@@ -267,6 +267,7 @@ describe("on the wire", () => {
     const record = testRecord();
     const owner = {
       sharing: () => ({ on: false, devices: 0 }),
+      key: () => undefined,
       tunnel: () => undefined,
       lan: () => undefined,
     } as unknown as ServerOwner;
@@ -281,6 +282,7 @@ describe("on the wire", () => {
   it("#4704: the control socket answers an update's ask as it waits from the update, refusing other marks", async () => {
     const owner = {
       sharing: () => ({ on: false, devices: 0 }),
+      key: () => undefined,
       tunnel: () => undefined,
       lan: () => undefined,
     } as unknown as ServerOwner;

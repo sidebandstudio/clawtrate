@@ -157,6 +157,24 @@ export const SERVICE_INSTALL_SCRIPT = `case \${SHELL:-/bin/sh} in */csh|*/tcsh) 
 export const TUNNEL_ON_SCRIPT = program("tunnel on --json");
 /** `tunnel off`: it takes no `--json`; only its exit code is read. No arguments. */
 export const TUNNEL_OFF_SCRIPT = program("tunnel off");
+/**
+ * Who `ssh` signed in as and which engine is there, a line each: `account=‹name›`, `program=ours`
+ * where the program to run (`$1`) is the one the app installs, the same file however its path is
+ * spelled, and `engine=‹status --json›`, which has the engine's id and its key's pin.
+ */
+const WHO = `printf "account=%s\\n" "$(id -un)"; if [ "$1" -ef ${PROGRAM} ]; then echo program=ours; else echo program=other; fi; printf "engine=%s\\n" "$(${PROGRAM} status --json </dev/null 2>/dev/null)"`;
+export const WHO_SCRIPT = WHO;
+
+/**
+ * A step that takes an administrator's password (`administrator.ts`): who is there, over the same
+ * connection, then `sudo`. Arguments: `$1` its question, then the command and its words. `-k` with a
+ * command: no yes from before is used, and none is kept. The question is in the environment and not
+ * after `-p`: `sudo` then says it only in place of a plain "Password:", and any other question of
+ * the computer's sign-in modules (a code, a card's PIN) in that module's own words. The line break
+ * before it ends whatever the errors began with, as a banner: what comes after is `sudo`'s.
+ */
+export const ADMINISTRATOR_SCRIPT = `question=$1; shift; ${WHO}; echo >&2; exec /usr/bin/env LC_ALL=C SUDO_PROMPT="$question" /usr/bin/sudo -k -S "$@"`;
+
 /** `status --json`. No arguments. */
 export const STATUS_SCRIPT = program("status --json");
 /** `pair --here --json`: a code for the box itself, redeemed through the forward. No arguments. */
@@ -220,6 +238,8 @@ export const SCRIPTS = [
   TUNNEL_ON_SCRIPT,
   TUNNEL_OFF_SCRIPT,
   STATUS_SCRIPT,
+  WHO_SCRIPT,
+  ADMINISTRATOR_SCRIPT,
   PAIR_SCRIPT,
   PHONE_PAIR_SCRIPT,
   UPDATE_NOW_SCRIPT,

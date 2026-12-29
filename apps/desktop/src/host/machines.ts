@@ -3592,7 +3592,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const used = inUse();
       if (used === null) return computers.devicesOn();
       if (used.revoked) return null;
-      const ssh = { homeId: used.id, name: used.name };
+      const key = used.kept!.key ?? used.client!.engineKey ?? undefined;
+      const ssh = { homeId: used.id, name: used.name, ...(key !== undefined && { key }) };
       return { client: used.client!, self: used.kept!.device.id, ssh };
     },
     async close() {
