@@ -67,6 +67,8 @@ process.stdin.on("data", (data) => {
   const command = String(data);
   if (/^[kp]/.test(command)) console.log("clear");
   else if (command === "u") console.log("0 0 0 0 0 0 60.000");
+  else if (command[0] === "w")
+    console.log("501 1 1 0;1 0 0 9999 9999 1|" + ["", "1", "1 1"][command[1]] + "|0 0 0 0 0 0 60.000");
   else console.log(command === "f" ? "other" : "ready");
 });`,
   );
