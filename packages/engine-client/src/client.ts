@@ -40,6 +40,7 @@ import {
   type DevicePaired,
   type MachineModels,
   type Payload,
+  type ServiceLink,
   type ShellBot,
   type ShellSubscription,
   type ShellTask,
@@ -512,6 +513,11 @@ export interface EngineClient extends HostClient {
   bot(botId: string): ShellBot | undefined;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
   subscriptions(): readonly ShellSubscription[] | null;
+  /**
+   * The links to Slack and Discord as the engine's latest shell has them, also past those the state
+   * holds (`MAX_SERVICE_LINKS`). They go with the connection, as the state's do.
+   */
+  serviceLinks(): readonly ServiceLink[];
   /** The engine's own key, as its welcome on this connection named it; null when it named none. */
   readonly engineKey: string | null;
   /** The local network as the welcome on this connection said it; undefined when it said none. */
@@ -711,6 +717,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let bots: readonly ShellBot[] = [];
   let subscriptions: readonly ShellSubscription[] | null = null;
   let offered: (value: unknown) => value is BotAgent = isOffered;
+  let serviceLinks: readonly ServiceLink[] = [];
   /** The sequence of the latest shell, and commands waiting for the shell to reach theirs. */
   let shellSequence = 0;
   const shellListeners = new Set<() => void>();
@@ -856,12 +863,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const update = (change: (state: ClawtrateState) => ClawtrateState) =>
     store.update((state) => {
       const next = change(state);
-      if (
-        state.connection.status !== "connected" ||
-        next.connection.status === "connected" ||
-        (next.connections === undefined && next.serviceLinks === undefined)
-      )
+      if (state.connection.status !== "connected" || next.connection.status === "connected")
         return next;
+      serviceLinks = [];
+      if (next.connections === undefined && next.serviceLinks === undefined) return next;
       const { connections: _leftAccounts, serviceLinks: _leftLinks, ...rest } = next;
       return rest;
     });
@@ -1170,6 +1175,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const previousSubscriptions = subscriptions;
         subscriptions = frame.subscriptions;
         offered = offeredBy(frame);
+        serviceLinks = frame.serviceLinks?.links ?? [];
         shellSequence = frame.sequence;
         for (const wait of reaching) {
           if (wait.sequence > frame.sequence) continue;
@@ -2441,6 +2447,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     hideOwnExcerpt,
     bot: (botId) => bots.find((bot) => bot.id === botId),
     subscriptions: () => subscriptions,
+    serviceLinks: () => serviceLinks,
     toldLimits: () => toldLimits(bots),
     offers: (value): value is BotAgent => offered(value),
     onShell(listener) {

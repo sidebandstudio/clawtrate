@@ -139,10 +139,12 @@ export const SERVICE_LINK_COMMANDS = {
     await call(client, "unlink", { linkId });
   },
   async readServiceWaits({ key, stamp }, { client }) {
-    const { links } = offered(client, stamp);
+    offered(client, stamp);
     const waiting = (await client.call("serviceLinks.waiting", {
       taskId: key,
     })) as ServiceWaiting[];
+    // As the chat's row finds them: among all the engine sent, and as they are now.
+    const links = client.serviceLinks();
     // An engine from before `taskId` gives those of every task.
     return waiting
       .filter(({ taskId }) => taskId === key)
