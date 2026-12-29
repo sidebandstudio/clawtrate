@@ -2385,6 +2385,8 @@ Each run in `checkin.runs` has a `turn` with its current `state` (`running` for 
 
 A run that a person's Run now (`checkin.run`) made also has `manual: true`, whether it was sent, skipped or failed. The engine tells it by the run's own id, which no `checkin.fire` receipt of the routine made, so it holds for older runs too, after a restart and once the events are pruned, and two attempts at one instant stay apart. The app says "Started by hand" in History, the Calendar and the routine's runs. An engine from before it leaves it out, and the app then says nothing.
 
+With `due: { from, to }`, `checkin.runs` gives only the runs that were due from `from` until before `to` (epoch ms), whenever they fired, and looks up only their turns (#7256). Calendar asks for its days this way. An engine from before it gives every run, and the app then reads back to `from` and leaves out the others.
+
 An app that sends `briefOutcomes: true` in `connection.understands` before it reads a task gets the same `noBrief: true` on that turn, in snapshots, history pages and `turn.ended` events. The routine's card in the chat goes by its own turn's, and its opened note adds why the last `publish_brief` was refused, without the source's id. Without it the card says how the run ended.
 
 `checkin.runs.old` `{ checkInId }` (read scope, #5365) lists the tasks a routine's runs made that `tasks.archive` would take now, by the same rule and the same clock, the oldest run's first and at most `MAX_TASKS_AT_ONCE`; with a team only those whoever asks may archive. The routine's page counts them, for "Settle runs older than 30 days", and asks to settle the ones it counted. An engine from before it answers `unknown read`, and the page then offers nothing.
