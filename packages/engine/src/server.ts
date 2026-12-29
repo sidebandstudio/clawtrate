@@ -4511,6 +4511,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!(hostAllowed(request) || toolHost) || named(request, "origin") > 0) {
       return void response.writeHead(403, { Connection: "close" }).end();
     }
+    // After a pause the program could reuse a socket just as its idle timeout closes it.
+    response.shouldKeepAlive = false;
     tools.handle(request, response);
   };
 
