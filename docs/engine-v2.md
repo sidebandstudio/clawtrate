@@ -2445,7 +2445,7 @@ A routine can keep up to ten files, and each of its runs is given them with its 
 - **A file from a chat that read a Google account.** The save that copies it marks the routine with what its chat, or the routine it is copied from, [may have seen](#a-bot-using-a-granted-account), in the same write. That goes on with each run, across a restart, into a copy of the routine and past the deletion of the chat, and it stays when the file is taken out. A file added for a routine counts as its chat does. Where the bot can't run with that on what it runs on now, `checkin.files` says so in `held`, `why` in the words such a run fails with (`googleRunRefused`) and the ids of the `files` it is about, and a save that newly takes one is refused with the same words. The read also takes `files`, those chosen so far, and `checkInId`, the routine they are for. With a team it answers only for files that are the asker's own, and does so in someone else's chat too, for a person with none of their own with the bot. The editor shows the sentence with the files, once, asks again when the bot or the one chat the routine runs in changes model, and once more when Save is pressed, so an old answer never stops a save.
 - A bot moved to another engine takes its routines' files by name only: they arrive as lost.
 
-The welcome says `routineFiles`. An engine without it ignores `files`, so an app offers and sends none there.
+The welcome says `routineFiles`. An engine without it ignores `files`, so an app offers and sends none there. Before moving a bot, the sending computer checks for that flag in the destination’s welcome. If any routine keeps a file, the move waits for a destination that can keep its name and ask for the file again.
 
 #### A routine a bot schedules
 
