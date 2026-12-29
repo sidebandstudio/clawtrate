@@ -36,6 +36,10 @@
       - paragraph: The messages came over without them.
       - text: "38"
     - listitem:
+      - paragraph: Other files in a bot's folder
+      - paragraph: They stay where they are. Copy the ones your bot needs by hand.
+      - text: "2"
+    - listitem:
       - paragraph: Links to files kept elsewhere
       - paragraph: Not followed.
       - text: "3"

@@ -3,6 +3,7 @@ import type { ClawtrateState, Transcript } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { endingOf } from "../../ui/src/live.ts";
 import { ONE_ANSWER, TASK_COMMANDS } from "../src/commands/tasks.ts";
+import { createRequests } from "../src/requests.ts";
 import type { Viewer } from "../src/session.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
 
@@ -13,6 +14,84 @@ const reply = (transcript: Transcript | undefined, text: string) =>
   ) ?? [];
 
 describe("chat on the engine", () => {
+  it("#6447: a private answer goes only to an open question of a run that still waits", async () => {
+    const command = vi.fn((_kind: string, _payload: object, _id: string) => {});
+    const request = {
+      ...{ id: "q", turnId: "old", kind: "question", secret: true, status: "open", options: [] },
+    };
+    const old = { id: "old", status: "stopped", stopRequested: false };
+    const turns = [old, { id: "new", status: "running", stopRequested: false }];
+    const viewer = {
+      client: { command, commandOnce: command, record: () => ({ requests: [request], turns }) },
+      mine: (key: string) => key,
+    } as unknown as Viewer;
+    const answers = { answer: ["stand-in-words"] };
+    const send = () =>
+      TASK_COMMANDS.answerQuestion(
+        { type: "answerQuestion", key: "task", questionId: "old:q", answers },
+        viewer,
+      );
+    await expect(send()).rejects.toThrow("no longer open");
+    old.status = "running";
+    old.stopRequested = true;
+    await expect(send()).rejects.toThrow("no longer open");
+    old.stopRequested = false;
+    request.status = "answered";
+    await expect(send()).rejects.toThrow("no longer open");
+    expect(command).not.toHaveBeenCalled();
+    request.status = "open";
+    await send();
+    expect(command.mock.calls.map(([kind, payload]) => [kind, payload])).toEqual([
+      [
+        "request.answer",
+        {
+          ...{ turnId: "old", requestId: "q" },
+          answer: { text: "stand-in-words" },
+        },
+      ],
+    ]);
+  });
+
+  it("#6447: a private answer cut off by a dropped connection is never sent again by itself, as an ordinary one is", async () => {
+    const requests = createRequests("c");
+    const sent: string[] = [];
+    const send = (frame: { payload: object }) => {
+      sent.push(JSON.stringify(frame.payload));
+      return true;
+    };
+    const asked = { id: "q", turnId: "run", kind: "question", status: "open", options: [] };
+    const turns = [{ id: "run", status: "running", stopRequested: false }];
+    const answer = (words: string, more: object) =>
+      TASK_COMMANDS.answerQuestion(
+        {
+          ...{ type: "answerQuestion", key: "task", questionId: "run:q" },
+          answers: { answer: [words] },
+        },
+        {
+          client: {
+            command: (kind: string, payload: object) =>
+              requests.add("command", kind, payload as never, send),
+            commandOnce: (kind: string, payload: object, id: string) =>
+              requests.addOnce(kind, payload as never, id, send),
+            record: () => ({ requests: [{ ...asked, ...more }], turns }),
+          },
+          mine: (key: string) => key,
+        } as unknown as Viewer,
+      );
+    const secret = answer("stand-in-words", { secret: true });
+    void answer("Plain words", {}).catch(() => {});
+    const ended = secret.then(
+      () => "taken",
+      (error: Error) => error.name,
+    );
+    requests.dropped();
+    requests.resend((frame) => void send(frame), {});
+    const times = (words: string) => sent.filter((each) => each.includes(words)).length;
+    expect([times("stand-in-words"), times("Plain words")]).toEqual([1, 2]);
+    expect(await ended).toBe("OutcomeUnknownError");
+    requests.fail();
+  });
+
   it("#3348: the Allow button and the live card must agree about installing Clawtrate", async () => {
     const command = vi.fn();
     const action = {

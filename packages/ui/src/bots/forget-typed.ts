@@ -2,6 +2,7 @@
 // tasks, its answers and notes, and what was typed on the pages of its Settings.
 import { mainTaskKey, type Bot, type BotHome } from "@clawtrate/core";
 import { draftKeys, forgetWords, readDraft, unkeptDrafts, writeDraft } from "../kept-drafts.ts";
+import { forgetSheets } from "../kept-sheets.ts";
 import { forgetInstructions, forgetInstructionsOf } from "./Instructions.tsx";
 import { botsTypedFor, forgetPageDrafts } from "./page-drafts.ts";
 
@@ -94,4 +95,5 @@ export function forgetComputer(engineId: string | null): void {
   if (engineId === null) return;
   forgetWords(engineId);
   forgetInstructionsOf(engineId);
+  forgetSheets(engineId);
 }

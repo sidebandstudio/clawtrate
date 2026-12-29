@@ -13,12 +13,15 @@ export const ANEW_LEFT_LINE =
 const BEGUN_ANEW = "begun_anew";
 type Begun = Record<string, number>;
 
-/** Where its lines say that the bot was given nothing of what came over, there is nothing to begin. */
+/**
+ * Where its lines say that the bot was given nothing of what came over, there is nothing to begin.
+ * An imported chat's own task had no line before #6695, so what its lines say doesn't count.
+ */
 const CHATS = `
   WITH lines AS (SELECT task_id, MAX(json_extract(line_json, '$.goesOn') IS NOT NULL) AS given
     FROM messages WHERE source LIKE 'import-line:%' GROUP BY task_id)
   SELECT id FROM tasks LEFT JOIN lines ON lines.task_id = tasks.id
-  WHERE COALESCE(lines.given, tasks.source GLOB 'openclaw:*' OR tasks.source GLOB 'hermes:*', 0)
+  WHERE COALESCE(CASE WHEN tasks.imported = 0 THEN lines.given END, tasks.source GLOB 'openclaw:*' OR tasks.source GLOB 'hermes:*', 0)
     AND EXISTS (SELECT 1 FROM messages WHERE task_id = tasks.id AND role = 'person'
       AND source IS NOT NULL AND NOT COALESCE(${PERSONS}, 0))
     AND (agent_session_id IS NOT NULL OR EXISTS (SELECT 1 FROM messages

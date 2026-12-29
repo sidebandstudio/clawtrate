@@ -173,3 +173,41 @@ test("a task's own row dragged onto its composer isn't taken; another task's is"
   await tasksOf(page, "Ivy").getByTestId("task").filter({ hasText: "Vine notes" }).dragTo(box);
   await expect(chips(page)).toContainText("Vine notes");
 });
+
+test("#6482: a draft with a deleted task's link says to remove it, and then goes once without it", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Dill");
+  const order = await seedTask(URL, botId, "Order");
+  // Another task of the same name, which the message must never link instead.
+  await seedTask(URL, botId, "Order");
+  const count = await seedTask(URL, botId, "Inventory");
+  const plan = await seedTask(URL, botId, "Dispatch");
+  await keptChips(page, botId, plan, [order, count]);
+  await openTask(page, "Dill", "Dispatch");
+  const stale = chips(page).filter({ hasText: "Order" });
+  await expect(stale).toHaveCount(1);
+  await field(page).fill("Check this count");
+  await seedDelete(URL, order);
+  const note = page.getByText(
+    "Remove the unavailable link “Order” to send. To link another task, type @.",
+  );
+  await expect(note).toBeVisible();
+  await expect(stale).toHaveAttribute("data-tone", "danger");
+  await field(page).press("Enter");
+  await expect(stale).toContainText(THREAD_STATE_WORDS.gone);
+  await expect(note).toHaveCount(1);
+  await expect(page.getByTestId("transcript-turn")).toHaveCount(0);
+  await expect(field(page)).toHaveValue("Check this count");
+  await expect(chips(page)).toHaveCount(2);
+  await stale.getByRole("button", { name: "Remove Order" }).click();
+  await expect(note).toHaveCount(0);
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue("Check this count");
+  await expect(page.getByTestId("transcript-turn")).toHaveCount(0);
+  await field(page).press("Enter");
+  await expect(sentChips(page)).toHaveCount(1);
+  await expect(sentChips(page)).toContainText("Inventory");
+  await expect(field(page)).toHaveValue("");
+  await expect(page.getByTestId("transcript").getByText("Check this count")).toHaveCount(1);
+});

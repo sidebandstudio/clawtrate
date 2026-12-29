@@ -256,6 +256,17 @@ for (const [size, theme] of [
       const sheet = page.getByTestId("bot-team-sheet");
       await expect(sheet.getByLabel("Team name")).toHaveValue("Real estate");
       await shot(page, "edit");
+      // Something is changed: it asks first, starting on the answer that keeps it.
+      await sheet.getByLabel("Team name").fill("Homes");
+      await page.keyboard.press("Escape");
+      const question = page.getByRole("alertdialog", { name: "Discard changes?" });
+      await expect(question).toBeInViewport({ ratio: 1 });
+      await expect(question.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await shot(page, "discard");
+      await page.keyboard.press("Escape");
+      await expect(question).toHaveCount(0);
+      await expect(sheet.getByLabel("Team name")).toHaveValue("Homes");
+      await sheet.getByLabel("Team name").fill("Real estate");
       await sheet.getByRole("button", { name: "Set roles" }).click();
       await sheet.getByTestId("team-lead").click();
       await page.getByRole("menuitemradio", { name: "Marlow" }).click();

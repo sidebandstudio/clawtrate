@@ -131,6 +131,11 @@ export type ConnectionState = {
   sendsAtReset?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
+  /**
+   * The engine keeps the files a routine's runs are given (its welcome's `routineFiles`). False on an
+   * engine from before, which would ignore them: none is offered or sent there.
+   */
+  routineFiles?: boolean;
   /** A bot here can find out why another can't answer (its welcome's `checksBots`). */
   checksBots?: boolean;
   /**
@@ -750,6 +755,8 @@ export type TaskAskingAction = {
   command?: string;
   paths?: string[];
   tool?: string;
+  /** With `tool`: the one place it reads or searches (`ApprovalAction.place`). */
+  place?: Omit<NonNullable<ApprovalAction["place"]>, "asGiven">;
 };
 
 /** The request a waiting task waits on: a question or an approval, its words, and when it came. */
@@ -1668,6 +1675,11 @@ export type EngineAgent = {
    * `lastSignIn` is of. Null before one has ended; absent from an engine that gives no marks.
    */
   lastSignInId?: string | null;
+  /**
+   * The mark of the sign-in `signingIn` shows; null while none runs. Absent from an engine that
+   * can't stop a sign-in by its mark alone.
+   */
+  signingInId?: string | null;
   /**
    * When the engine's last look at it ended, by the engine's clock; null before the first, absent
    * from an engine that gives none. A failed turn's card trusts only a look after the turn ended.

@@ -17,7 +17,7 @@ import {
 import { recall, remember } from "./memory.ts";
 import { modelsOf, newBotState } from "./words.ts";
 import { keepRequest, requestIdOf, requestKept } from "./request-kept.ts";
-import { endForm, freeForm, saveForm, takeForm, type FormDraft } from "./bot-forms.ts";
+import { endForm, freeForm, isBlank, saveForm, takeForm, type FormDraft } from "./bot-forms.ts";
 import type { SetupAsk } from "./setup-ask.ts";
 import {
   createRefusedWords,
@@ -50,7 +50,7 @@ function takeUp(typed: unknown): void {
   if (other === typed) return;
   const at = putBy.indexOf(typed);
   if (at >= 0) putBy.splice(at, 1);
-  if (other !== null && !isSuggested(other)) putBy.push(other);
+  if (other !== null && !onlyTheCards(other)) putBy.push(other);
   remember(DRAFT, typed);
 }
 
@@ -58,15 +58,47 @@ function takeUp(typed: unknown): void {
 export const isSuggested = (kept: unknown): boolean =>
   (kept as { draft?: { suggested?: unknown } } | null)?.draft?.suggested !== undefined;
 
-/** New bot is opened from a bot's suggestion, filled in; a draft of the person's own is put by. */
-export function openSuggested({ name, job, proposal, on }: SuggestedBot): void {
-  takeUp({ draft: { name, job, suggested: { proposal, on } }, step: "look" });
+/** Whether the person changed what the card suggested, or added something of their own to it. */
+export function suggestionChanged(kept: unknown): boolean {
+  const draft = (kept as { draft?: FormDraft & { suggested?: SuggestedBot } } | null)?.draft;
+  if (draft?.suggested === undefined) return false;
+  const { suggested, picture = null, name, job, account = null, preset, picked } = draft;
+  return (
+    picture !== null ||
+    // `picked` is the person's own model or effort. A subscription is their own too, unless New bot
+    // chose it (`preset`).
+    picked !== undefined ||
+    (account !== null && preset !== true) ||
+    name !== suggested.name ||
+    job !== suggested.job ||
+    !isBlank({ ...draft, name: "", job: "" })
+  );
+}
+const onlyTheCards = (kept: unknown) => isSuggested(kept) && !suggestionChanged(kept);
+
+/** Whether a suggestion the person changed is held here, open or put by: nothing on the disk has it. */
+export const suggestionsHeld = (): boolean => [recall(DRAFT), ...putBy].some(suggestionChanged);
+
+/**
+ * New bot is opened from a bot's suggestion, filled in, or as it was left with changes of the
+ * person's; a draft of the person's own, or a changed one of another card, is put by.
+ */
+export function openSuggested(suggested: SuggestedBot): void {
+  const { name, job, proposal, on } = suggested;
+  const left = [recall(DRAFT), ...putBy].find((kept) => {
+    const its = (kept as { draft?: { suggested?: SuggestedBot } } | null)?.draft?.suggested;
+    return its?.on === on && its.proposal.proposalId === proposal.proposalId;
+  });
+  if (left !== undefined && suggestionChanged(left)) return takeUp(left);
+  takeUp({ draft: { name, job, suggested }, step: "look" });
 }
 
 /** New bot's draft as it opens on the engine `on`, the computer `homeId`. */
 export function openedDraft<T>(on: string | null = null, homeId?: string): T | null {
   if (recall(DRAFT) === null) {
-    const typed = putBy.pop() ?? null;
+    // A changed suggestion waits for its own card.
+    const at = putBy.findLastIndex((each) => !isSuggested(each));
+    const typed = at < 0 ? null : putBy.splice(at, 1)[0];
     const before = typed === null ? takeForm(on) : null;
     // Its computer's from here on, wherever New bot opens next.
     remember(DRAFT, before === null ? typed : { draft: { ...before, homeId }, step: "look" });
@@ -410,7 +442,11 @@ function failAway(attempt: CreateAttempt, first: boolean, why: string): boolean 
   if (!createFailed.give({ why, on, first, typed })) return false;
   attemptDone(attempt, first);
   // A card keeps its own words.
-  if (typed === undefined || isSuggested(typed)) return true;
+  if (typed === undefined || onlyTheCards(typed)) return true;
+  if (isSuggested(typed)) {
+    putBy.push(typed);
+    return true;
+  }
   const draft = ((typed as { draft?: unknown }).draft ?? typed) as Partial<FormDraft>;
   if (draft.id !== undefined) saveForm(on, { ...draft, id: draft.id });
   if (first) remember(firstDraft(on), typed);

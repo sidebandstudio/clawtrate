@@ -89,6 +89,16 @@ export const QUESTION_WORDS = {
   dismiss: "Dismiss",
   readOnly: "You can read this question but not answer it from this device.",
   couldNotSend: "Couldn't send.",
+  /** `who`: the name of whoever answered, null for the person here. */
+  answered: (who: string | null) => `${who ?? "You"} answered`,
+  sending: (who: string | null) => (who ? `${who} is answering…` : "Sending your answer…"),
+  mayNotHaveArrived: (who: string | null) =>
+    `${who ? `${who}’s` : "Your"} answer may not have arrived.`,
+  /** A private answer never reached the bot, which waits for one still. */
+  notGiven: (bot: string) => `The answer didn't reach ${bot}. Answer again.`,
+  /** The run that waited for a private answer is over: only another question takes one. */
+  asksAgain: (bot: string, lost: boolean) =>
+    `${lost ? `The answer didn't reach ${bot}.` : "This run ended."} ${bot} has to ask again before you can answer.`,
   nothingSent: "State: pending. Nothing is sent for it from here.",
 } as const;
 

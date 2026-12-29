@@ -359,6 +359,9 @@ const retryNow = (record: TaskRecord, { payload }: StoredEvent, now: Partial<Tur
     turn.retry === undefined ? turn : { ...turn, retry: { ...turn.retry, ...now } },
   );
 
+const deliveryIn = ({ payload }: StoredEvent) =>
+  payload.delivery as NonNullable<AgentRequest["delivery"]>;
+
 const editRequest = (
   record: TaskRecord,
   payload: Payload,
@@ -977,6 +980,9 @@ export const PROJECT: Record<string, Projector> = {
     retryNow(record, event, {
       state: "cancelled",
       why: text(event.payload, "why") as RetryWhy,
+      ...(event.payload.week !== undefined && {
+        week: event.payload.week as NonNullable<TurnRetry["week"]>,
+      }),
     }),
   "turn.cancelled"(record, event) {
     const turnId = text(event.payload, "turnId");
@@ -1283,10 +1289,20 @@ export const PROJECT: Record<string, Projector> = {
       status: "answered",
       answer: event.payload.answer,
       answeredAt: event.occurredAt,
+      ...(event.payload.delivery !== undefined && { delivery: deliveryIn(event) }),
       ...(event.payload.answeredBy != null && {
         answeredBy: event.payload.answeredBy as NonNullable<AgentRequest["answeredBy"]>,
       }),
     })),
+  /** What became of a private answer. `reopened`: its program never got it, so it is asked again. */
+  "request.delivery": (record, event) =>
+    editRequest(record, event.payload, (request) => {
+      const delivery = deliveryIn(event);
+      if (event.payload.reopened !== true || request.status !== "answered")
+        return { ...request, delivery };
+      const { answeredAt: _, answeredBy: __, ...open } = request;
+      return { ...open, status: "open", answer: null, delivery };
+    }),
   "request.closed": (record, event) =>
     editRequest(record, event.payload, (request) =>
       request.status === "open" || request.status === "answered"

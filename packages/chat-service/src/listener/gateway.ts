@@ -42,8 +42,10 @@ export interface GatewayParts {
   session: Session | null;
   /** `session.seq` is the message's own number. Discord may send one again after a cut. */
   message(raw: Record<string, unknown>, session: Session): void;
-  /** One was deleted. Discord gives its id, and not whose it was. */
-  deleted(id: string): void;
+  /** One was deleted, `session.seq` as above. Discord gives its id, and not whose it was. */
+  deleted(id: string, session: Session): void;
+  /** All that was missed has come, so a message heard before this has its deletion here too. */
+  caughtUp(): void;
 }
 
 type Next = "resume" | "new" | "stop";
@@ -119,6 +121,10 @@ export class Gateway {
     }
     if (again) this.#forget();
     return gatewayUrl(found.url);
+  }
+  #isUp(): void {
+    this.up = true;
+    this.#parts.caughtUp();
   }
   #forget(): null {
     this.#session = null;
@@ -199,16 +205,16 @@ export class Gateway {
         if (typeof id !== "string" || typeof again !== "string" || !snowflake(me))
           return finish("new");
         this.#session = { id, url: again, seq: Number(s) || 0, me };
-        this.up = true;
-        return;
+        return this.#isUp();
       }
       const session = this.#session;
       if (!session) return;
-      if (t === "RESUMED") this.up = true;
       const seq = typeof s === "number" ? s : session.seq;
       if (seq > session.seq) this.#session = { ...session, seq };
+      if (t === "RESUMED") return this.#isUp();
       if (t === "MESSAGE_CREATE" && given) this.#parts.message(given, { ...session, seq });
-      if (t === "MESSAGE_DELETE" && snowflake(given?.id)) this.#parts.deleted(given.id);
+      if (t === "MESSAGE_DELETE" && snowflake(given?.id))
+        this.#parts.deleted(given.id, { ...session, seq });
     });
     return promise;
   }

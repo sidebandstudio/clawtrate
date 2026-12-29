@@ -169,7 +169,12 @@ function asking(secret: boolean): object {
   return transcriptOf("t1", asked, 50);
 }
 
-/** The app as it starts on `dir`, null for a disk that takes no file, with the storage as it is. */
+const { store: storeFiles } = WindowFiles.prototype;
+/**
+ * The app as it starts on `dir`, null for a disk that takes no file, with the storage as it is. What
+ * it still writes as the test ends is waited for before the folder is removed: a file can be in the
+ * folder under its first name, or not at all, long before its write is over (#6937).
+ */
 async function start(engine: string, dir: string | null, platform = globalThis.navigator.platform) {
   vi.resetModules();
   const { userAgent, language, languages } = globalThis.navigator;
@@ -188,6 +193,7 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
   const { useUnsentHere } = await import("../src/unsent-here.ts");
   const files = new WindowFiles();
   if (dir !== null) files.keepIn(dir);
+  onTestFinished(async () => void (await storeFiles.call(files, [])));
   /** Each message that went, with its files as the engine got them. */
   const sent: { text: string; files: string[] }[] = [];
   /** The bytes of each file that went. */

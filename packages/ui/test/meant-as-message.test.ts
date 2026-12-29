@@ -6,13 +6,18 @@ import {
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
+  type DraftCopyState,
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { unsentWords } from "../../../apps/desktop/src/main/unsent-words.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, followDraft, storeAgain } from "../src/Composer.tsx";
+import { draftCopy } from "../src/draft-copy.ts";
+import { entryOf, entryValue } from "../src/kept-drafts.ts";
 import { ThreadLinksContext, type ThreadLinks } from "../src/ThreadLink.tsx";
 import { act, create, setUpRailWorld, storage, textOf } from "./rail-harness.ts";
 
@@ -178,6 +183,13 @@ async function box(
       return line ? textOf(line.findAllByProps({ className: "shelf-text" })[0]!) : null;
     },
     sendName: () => found("send")!.props["aria-label"],
+    /** What it says under the field of words that a restart would lose; null for nothing. */
+    keeps: () => {
+      const line = tree.root.findAll(
+        (node) => node.type === "p" && node.props.className === "attachments-note",
+      )[0];
+      return line ? textOf(line) : null;
+    },
     type: (value: string) => change(value),
     paste: (value: string) => change(value, "insertFromPaste"),
     /** ⌘Z, after which the field holds `value`. */
@@ -499,7 +511,7 @@ it("#6328: what a new bot's chat holds is for the same once that chat is listed"
     await first.show(asked);
     await first.end();
     followDraft(gateway, "e1", "agent:ada:main", "t1");
-    expect(storage.has(`clawtrate.draft-answers.${gateway}|agent:ada:main`)).toBe(false);
+    expect(storage.has(`clawtrate.draft-entry.${gateway}|agent:ada:main`)).toBe(false);
     const on = await box(asked, { gateway });
     if (isAnswer) await answers(on, "The north one");
     else await goesAsMessage(on, "The north one");
@@ -680,7 +692,12 @@ it.each([
     for (const text of texts)
       expect(
         [...storage].filter(([name, value]) => name.includes(gateway) && value.includes(text)),
-      ).toEqual([[`clawtrate.draft.${gateway}|t1`, together]]);
+      ).toEqual([
+        [
+          `clawtrate.draft-entry.${gateway}|t1`,
+          entryValue(together, mine && theirs ? "u1:q1" : null),
+        ],
+      ]);
     await b.end();
   },
 );
@@ -702,4 +719,279 @@ it("#6328: an answer that can't move for want of room is no answer with the mess
   expect(showsNow(later)).toEqual(shown(BEGUN, false));
   await later.end();
   await b.end();
+});
+
+/** What the storage holds after each change `change` makes to it: there if the app ends right then. */
+async function endsIn(gateway: string, change: () => Promise<void>) {
+  const { setItem, removeItem } = globalThis.localStorage;
+  const ends: Map<string, string>[] = [];
+  const save = () => void ends.push(new Map(storage));
+  globalThis.localStorage.setItem = (key, value) => (setItem(key, value), save());
+  globalThis.localStorage.removeItem = (key) => (removeItem(key), save());
+  try {
+    await change();
+  } finally {
+    Object.assign(globalThis.localStorage, { setItem, removeItem });
+  }
+  const name = `clawtrate.draft-entry.${gateway}|t1`;
+  return ends.map((end) => ({ end, words: entryOf(end.get(name) ?? "").words }));
+}
+/** The app starts again with `end` alone: what the box shows over `record`, and what Enter sends. */
+async function startsWith(gateway: string, end: Map<string, string>, record: Record_) {
+  storage.clear();
+  for (const [name, value] of end) storage.set(name, value);
+  const on = await box(record, { gateway, on: await openWindow() });
+  const shows = showsNow(on);
+  await on.enter();
+  const [sent] = on.sent();
+  await on.end();
+  return { shows, answered: sent?.type === "answerQuestion" ? sent.questionId : null };
+}
+
+it.each([
+  ["a message over an answer", asked, NORTH, working, BEGUN, null],
+  ["the answer to an earlier question over an answer", askedAgain, SOUTH, asked, NORTH, null],
+  ["an answer over a message", working, BEGUN, asked, NORTH, "u1:q1"],
+] as const)(
+  "#6864: wherever the app ends as one window writes %s, no words answer a question they weren't for",
+  async (_, first, was, second, now, answered) => {
+    const gateway = `engine:meant-${++boxes}`;
+    const a = await box(first, { gateway, on: await openWindow() });
+    const b = await box(second, { gateway, on: await openWindow() });
+    await a.type(was);
+    const ends = await endsIn(gateway, () => b.type(now));
+    await a.end();
+    await b.end();
+    expect(ends.some(({ words }) => words === now)).toBe(true);
+    const asks = first === askedAgain ? askedAgain : asked;
+    for (const { end, words } of ends)
+      if (words === now)
+        expect(await startsWith(gateway, end, asks)).toEqual({
+          ...{ shows: shown(now, answered !== null), answered },
+        });
+  },
+);
+
+it("#6864: wherever the app ends as a refused answer is back beside the answer to another question, together they are a message", async () => {
+  const gateway = `engine:meant-${++boxes}`;
+  const on = await box(asked, { gateway, on: await openWindow() });
+  await on.type(NORTH);
+  await on.enter();
+  expect(on.sent()).toMatchObject(ANSWER());
+  await on.show(askedAgain);
+  await on.type(SOUTH);
+  const ends = await endsIn(gateway, () => on.refuse());
+  await on.end();
+  const all = `${NORTH}\n${SOUTH}`;
+  const joined = ends.filter(({ words }) => words === all);
+  expect(joined.length).toBeGreaterThan(0);
+  for (const { end } of joined)
+    expect(await startsWith(gateway, end, askedAgain)).toEqual({
+      ...{ shows: shown(all, false), answered: null },
+    });
+});
+
+const NOT_KEPT = "Won't be kept if Clawtrate closes.";
+const OLDER = "Water the beds behind the shed, and the pots by the door";
+/** A chat whose draft an earlier version kept, `left` characters short of full, as its box is drawn. */
+async function olderDraft(left: number, record: Record_ = working, entry?: string) {
+  const gateway = `engine:meant-${++boxes}`;
+  const [alone, own] = [`clawtrate.draft.${gateway}|t1`, `clawtrate.draft-entry.${gateway}|t1`];
+  storage.set(alone, OLDER);
+  if (entry !== undefined) storage.set(own, entry);
+  const on = await box(record, { gateway, on: await openWindow() });
+  room = left;
+  const names = () => [...storage.keys()].filter((name) => name === alone || name === own);
+  /** What a start has in the box, and what it says of it. */
+  const restart = async (now: Record_ = working) => {
+    const again = await box(now, { gateway, on: await openWindow() });
+    const seen = [again.value(), again.keeps()];
+    await again.end();
+    return seen;
+  };
+  return { ...on, gateway, alone, own, names, restart };
+}
+
+it("#6864: in a nearly full storage the newest words typed on an earlier version's draft are there after a restart", async () => {
+  const on = await olderDraft(20);
+  await on.type(`${OLDER}s`);
+  expect([on.value(), on.keeps()]).toEqual([`${OLDER}s`, null]);
+  expect(on.names()).toEqual([on.alone]);
+  await on.type(`${OLDER}s too`);
+  expect(await on.restart()).toEqual([`${OLDER}s too`, null]);
+  await on.end();
+});
+
+it("#6864: wherever the app ends in a nearly full storage, an earlier version's draft is there as it was or as it is now", async () => {
+  const on = await olderDraft(20);
+  const ends = await endsIn(on.gateway, () => on.type(`${OLDER}s`));
+  await on.end();
+  expect(ends.length).toBeGreaterThan(0);
+  room = Infinity;
+  for (const { end } of ends) {
+    storage.clear();
+    for (const [name, value] of end) storage.set(name, value);
+    expect([OLDER, `${OLDER}s`]).toContain((await on.restart())[0]);
+  }
+});
+
+it("#6864: with an entry beside an earlier version's words and no room for one of both, all of it stays, and the box says so", async () => {
+  const on = await olderDraft(5, working, entryValue("The north one", "u1:q1"));
+  const both = `The north one\n${OLDER}`;
+  expect(on.value()).toBe(both);
+  const before = [...storage];
+  await on.type(`${both}s`);
+  expect([on.value(), on.keeps()]).toEqual([`${both}s`, NOT_KEPT]);
+  expect([...storage]).toEqual(before);
+  // Each once, and nothing of what wasn't kept.
+  expect(await on.restart()).toEqual([both, null]);
+  await on.end();
+});
+
+it("#6864: refused altogether, an earlier version's words stay as they were, and the box says that the new ones aren't kept", async () => {
+  const on = await olderDraft(0);
+  const before = [...storage];
+  await on.type(`${OLDER}s`);
+  expect([on.value(), on.keeps()]).toEqual([`${OLDER}s`, NOT_KEPT]);
+  expect([...storage]).toEqual(before);
+  expect(await on.restart()).toEqual([OLDER, null]);
+  // Shorter it fits, and nothing says otherwise.
+  await on.type("Water the beds");
+  expect(on.keeps()).toBeNull();
+  expect(await on.restart()).toEqual(["Water the beds", null]);
+  await on.end();
+});
+
+it.each(["sent", "emptied"])(
+  "#6864: with room again the words kept under the earlier name are one entry, and once %s nothing of them is left",
+  async (how) => {
+    for (const later of [true, false]) {
+      const on = await olderDraft(20);
+      await on.type(`${OLDER}s`);
+      expect(on.names()).toEqual([on.alone]);
+      if (later) {
+        room = Infinity;
+        await on.type(`${OLDER}s too`);
+        expect(on.names()).toEqual([on.own]);
+        expect(entryOf(storage.get(on.own)!)).toEqual({ words: `${OLDER}s too`, answers: null });
+      }
+      if (how === "sent") await on.enter();
+      else await on.type("");
+      expect([on.value(), on.names()]).toEqual(["", []]);
+      expect(await on.restart()).toEqual(["", null]);
+      await on.end();
+    }
+  },
+);
+
+it("#6864: an answer kept for want of room under the earlier name answers in its window, and is a message after a restart", async () => {
+  const on = await olderDraft(60, asked);
+  await on.type("");
+  storage.set(on.alone, "x".repeat(50));
+  room = 20;
+  await on.type(NORTH);
+  // An earlier version's words are there again, longer than these: no room beside them.
+  expect(on.names()).toEqual([on.alone]);
+  expect(storage.get(on.alone)).toBe(NORTH);
+  expect([on.says(), on.keeps()]).toEqual([null, null]);
+  const again = await box(asked, { gateway: on.gateway, on: await openWindow() });
+  await goesAsMessage(again, NORTH);
+  await again.end();
+  await on.end();
+});
+
+it("#6864: a secret answer typed over an earlier version's words is kept nowhere, and those stay as they were", async () => {
+  const on = await olderDraft(20);
+  await on.show(asks(working, 3, "q1", { secret: true }));
+  const before = [...storage];
+  await on.type("made-up-gate-key");
+  expect([...storage]).toEqual(before);
+  expect(await on.restart()).toEqual([OLDER, null]);
+  await on.end();
+});
+
+it("#6864: words with a question kept apart, as a build in between had them, are a message", async () => {
+  const gateway = `engine:meant-${++boxes}`;
+  storage.set(`clawtrate.draft.${gateway}|t1`, NORTH);
+  storage.set(`clawtrate.draft-answers.${gateway}|t1`, "u1:q1");
+  expect(await opened(gateway)).toEqual(shown(NORTH, false));
+});
+
+/**
+ * A start of the desktop app on the folder `dir`: what is typed goes to the storage and to the
+ * copy, and an empty storage takes the copy. `quit` ends it, and gives the names in the copy.
+ */
+async function desktop(dir: string) {
+  let tell = (_: DraftCopyState) => {};
+  const words = unsentWords(dir, (state) => tell(state));
+  const page = draftCopy({
+    draftCopy: words.copy,
+    draftsAre: words.replace,
+    draftsChanged: words.change,
+    onDraftCopyState: (listener) => {
+      tell = listener;
+      return () => {};
+    },
+  });
+  const { setItem, removeItem } = globalThis.localStorage;
+  const told = (name: string, does: () => void) => {
+    const was = storage.get(name) ?? null;
+    does();
+    page.changed(name, was, storage.get(name) ?? null, false);
+  };
+  globalThis.localStorage.setItem = (name, value) => told(name, () => setItem(name, value));
+  globalThis.localStorage.removeItem = (name) => told(name, () => removeItem(name));
+  await page.start();
+  return async () => {
+    await settle();
+    words.now();
+    Object.assign(globalThis.localStorage, { setItem, removeItem });
+    return JSON.stringify((await words.copy())?.drafts);
+  };
+}
+
+it("#6864: an answer of several lines comes back from the copy whole, to its own question alone", async () => {
+  const lines = 'The north one\n\n"u1:q2"\nand the gate';
+  for (const [now, questionId] of [
+    [asked, transcriptOf("t1", asked, 50).questions[0]!.id],
+    [askedAgain, null],
+    [closed, null],
+  ] as const) {
+    storage.clear();
+    const dir = tempDir("unsent-answers-");
+    const gateway = `engine:meant-${++boxes}`;
+    const quit = await desktop(dir);
+    const on = await box(asked, { gateway, on: await openWindow() });
+    await on.type(lines);
+    await on.end();
+    expect(await quit()).toContain("draft-entry");
+    // The browser's storage is lost, and the bot has gone on by the next start.
+    storage.clear();
+    const end = await desktop(dir);
+    const again = await box(now, { gateway, on: await openWindow() });
+    expect([again.value(), again.says()]).toEqual([lines, now === askedAgain ? LINE : null]);
+    await again.enter();
+    const [sent] = again.sent();
+    expect(sent).toMatchObject(
+      questionId === null
+        ? { type: "sendMessage", text: lines }
+        : { type: "answerQuestion", questionId },
+    );
+    expect(JSON.stringify(sent)).toContain(JSON.stringify(lines).slice(1, -1));
+    await again.end();
+    // Sent, it is in neither, so no start brings it back.
+    expect(await end()).not.toContain("draft-entry");
+  }
+});
+
+it("#6864: a private answer typed in the box is in no copy, and none comes back", async () => {
+  storage.clear();
+  const dir = tempDir("unsent-answers-");
+  const gateway = `engine:meant-${++boxes}`;
+  const quit = await desktop(dir);
+  const on = await box(asks(working, 3, "q1", { secret: true }), { gateway });
+  await on.type("made-up-gate-key");
+  await on.end();
+  expect(await quit()).not.toContain("made-up");
+  expect(JSON.stringify([...storage])).not.toContain("made-up");
 });

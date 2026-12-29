@@ -132,6 +132,7 @@ type Support = Pick<
   | "briefs"
   | "briefRoutines"
   | "routineGuards"
+  | "routineFiles"
   | "proposalReceipts"
   | "botTeamProposals"
   | "botEdits"
@@ -169,6 +170,8 @@ export function canRepeat(
   if (kind !== "checkin.create" && kind !== "checkin.update") return true;
   // A press on a proposal's card goes only where its receipt is written with it.
   if (payload.proposal !== undefined && now.proposalReceipts !== true) return false;
+  // An engine that doesn't keep a routine's files would save it without them.
+  if (payload.files !== undefined && now.routineFiles !== true) return false;
   const { purpose, reads, deliver, taskId } = payload;
   if (purpose !== "brief" && reads === undefined && deliver === undefined) return true;
   if (now.briefs !== true) return false;

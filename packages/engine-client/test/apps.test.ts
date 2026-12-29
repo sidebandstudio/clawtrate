@@ -205,6 +205,22 @@ describe("apps, against an engine", () => {
     expect(await removed()).toEqual([]);
   });
 
+  it("#7014: the question before deleting a bot counts and names the apps saved from it, and says nothing of them for a bot without any", async () => {
+    const { me, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    const other = await bot(me, "Otto");
+    const read = (id: string) => me.apply({ type: "readBotDelete", botId: id });
+    // Nobody has kept it: it is its chat's, not one of the person's apps.
+    expect(await read(botId)).not.toHaveProperty("apps");
+    await me.apply({ type: "saveApp", ...on(me, appId) });
+    await until(me.client, () => app(me, appId)?.saved);
+    expect(await read(botId)).toMatchObject({
+      listed: true,
+      apps: { count: 1, names: ["Lifts"] },
+    });
+    expect(await read(other)).not.toHaveProperty("apps");
+  });
+
   it("#6634: using a version reloads older sets with the new default and keeps omitted field settings", async () => {
     const { home, appId, botId } = await make();
     const record = openRecord(join(home, "record.sqlite"));
