@@ -15,6 +15,7 @@ import {
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { forgetSheets } from "../src/kept-sheets.ts";
 import { draftOf } from "../src/routines/draft.ts";
 import { Editor, type EditorTarget } from "../src/routines/Editor.tsx";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
@@ -28,6 +29,8 @@ vi.mock("react-dom", async (actual) => ({
 setUpRailWorld();
 beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
 afterEach(() => void vi.useRealTimers());
+// An unfinished sheet is kept until the app quits.
+afterEach(() => forgetSheets("engine-1"));
 
 const file = (id: string, name: string, size: number, lost = false): RoutineFile => ({
   ...{ id, name, type: "", size },
@@ -127,6 +130,7 @@ async function shown(
   const createNodeMock = () => ({
     ...{ focus: () => {}, contains: () => false, style: {}, dataset: {}, click: () => {} },
     ...{ querySelector: () => null, querySelectorAll: () => [], getClientRects: () => [] },
+    closest: () => null,
     ...{ addEventListener: () => {}, removeEventListener: () => {}, hasAttribute: () => false },
     ...{ showModal: () => {}, close: () => {}, scrollTo: () => {} },
   });
@@ -241,6 +245,21 @@ it("#6698: of two files with one name, the editor removes the one pressed", asyn
   await view.press("Save changes");
   expect(view.writes("updateRoutine")).toMatchObject([
     { original: { files: PLANS }, edit: { files: [PLANS[0]] } },
+  ]);
+});
+
+it("#6698: an editor something else closed before its files were read reads them as it opens again, and saves only what was typed", async () => {
+  const edited = routine({ fileIds: IDS });
+  const target = { mode: "edit", routine: edited } as const;
+  const first = await shown(stateOf([edited]), {}, target);
+  await first.type("e-name", "Daily stock");
+  const again = await shown(stateOf([edited]), {}, target);
+  expect(again.named("Save changes")[0]!.props.disabled).toBe(true);
+  await again.reads[0]!.answer(PLANS);
+  expect(again.said("files")).toContain("Plan.pdf (82 KB)");
+  await again.press("Save changes");
+  expect(again.writes("updateRoutine")).toMatchObject([
+    { original: { name: "Stock", files: PLANS }, edit: { name: "Daily stock", files: PLANS } },
   ]);
 });
 
