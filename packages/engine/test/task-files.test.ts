@@ -3097,6 +3097,7 @@ describe("a bot's folder", () => {
       type: "text/plain",
       size: 6,
       changedAt: expect.any(Number),
+      version: expect.stringMatching(/^[0-9a-f]{64}$/),
       offset: 0,
       bytes: Buffer.from("report").toString("base64"),
       done: true,
