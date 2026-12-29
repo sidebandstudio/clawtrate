@@ -10,7 +10,7 @@ import { asideName, copyName, WRITTEN_FILE } from "../src/record-copy.ts";
 import { ENGINE_ID, MIGRATIONS, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
-const BEFORE_WIDGETS = "DROP TABLE widgets;";
+const BEFORE_WIDGETS = "DROP TABLE widgets; ALTER TABLE devices DROP COLUMN shows_widgets;";
 /** Routines kept no files before `ROUTINE_FILES_MIGRATION`. */
 export const BEFORE_ROUTINE_FILES =
   BEFORE_WIDGETS + " DROP TABLE check_in_files; ALTER TABLE files DROP COLUMN for_routine;";

@@ -181,6 +181,7 @@ interface Session {
   /** Who made the code a person's device joined with (`DeviceRow.madeBy`). */
   madeBy: string | null;
   markVersion?: number;
+  showsWidgets?: boolean;
   /** Where its notifications go while it has no socket open. */
   pushAddress: string | null;
   pushChoices: PushChoices | null;
@@ -347,6 +348,10 @@ export interface Devices {
    * True when that changes whether the owner can mark it now (`markOf`).
    */
   setMarkCode(id: string, markCode: boolean): boolean;
+  /** Whether its app says it shows widgets, kept for while it is away. */
+  setShowsWidgets(id: string, shows: boolean): void;
+  /** An iPhone whose app shows widgets. */
+  showsWidgets(id: string): boolean;
   /** Holds only while the same pairing and the same ownership mark remain in force. */
   ownerApproval(id: string): () => boolean;
   /**
@@ -892,6 +897,16 @@ export function createDevices(options: DevicesOptions): Devices {
       const was = session.markCode === true;
       session.markCode = markCode;
       return was !== markCode && isIPhone(session);
+    },
+    setShowsWidgets(id, shows) {
+      const session = sessions.get(id);
+      if (session === undefined || (session.showsWidgets === true) === shows) return;
+      session.showsWidgets = shows;
+      rows.setShowsWidgets(id, shows);
+    },
+    showsWidgets(id) {
+      const session = sessions.get(id);
+      return session !== undefined && session.showsWidgets === true && isIPhone(session);
     },
     ownerApproval(id) {
       const session = sessions.get(id);
