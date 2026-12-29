@@ -12,6 +12,7 @@ import { ActionEnvContext, ChangeLines, type ActionEnv } from "../src/actions/Ac
 import { setBotSettingsOpener } from "../src/bots/settings-request.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { EngineMemory } from "../src/memory/EngineMemory.tsx";
+import { MemoryReceipts } from "../src/memory/MemoryReceipt.tsx";
 import {
   act,
   bridgeFor,
@@ -120,6 +121,7 @@ async function setUp(calls: ScriptStep[], { own = "", yours = "" } = {}) {
         ActionEnvContext.Provider,
         { value: env },
         createElement(ChangeLines, { run }),
+        createElement(MemoryReceipts, { run }),
       );
       const page = panel ? createElement(Panel, { botId, asked }) : null;
       const children = createElement("main", null, rows, page);
@@ -167,6 +169,11 @@ async function setUp(calls: ScriptStep[], { own = "", yours = "" } = {}) {
     const editor = () => page().findAll((node) => node.type === "textarea")[0];
     return {
       row,
+      receipt: (state: string) =>
+        shown(
+          () =>
+            tree.root.findAllByProps({ "data-testid": "memory-receipt", "data-state": state })[0],
+        ),
       rows: () => lines().length,
       /** What the Memory page's open editor holds. */
       editing: async () => (await shown(editor)).props.value,
@@ -237,6 +244,25 @@ async function setUp(calls: ScriptStep[], { own = "", yours = "" } = {}) {
   };
 }
 const isText = (node: Instance) => node.type === "p";
+
+it("#7493: editing a bot's correction in Memory takes Undo off the open chat receipt", async () => {
+  const input = { scope: "bot", item: AMBER, text: BLUE };
+  const e = await setUp([{ type: "tool", id: "replace", tool: "replace_memory", input }], {
+    own: `- ${AMBER}\n`,
+  });
+  const { entryId } = await e.entry(BLUE);
+  const chat = await e.draw({ asked: entryId! });
+  expect(words(await chat.receipt("done"))).toContain("Undo");
+  expect(await chat.editing()).toBe(BLUE);
+  const newer = "The parcel ribbon is green.";
+  await chat.typeAndSave(newer);
+  const changed = await chat.receipt("changed");
+  expect(words(changed)).toContain(newer);
+  expect(words(changed)).not.toContain("Undo");
+  await chat.forget(0);
+  expect(words(await chat.receipt("gone"))).not.toContain("Undo");
+  expect(e.sent).not.toContain("undoMemoryChange");
+});
 
 describe("#6687: a Remembered row is of the one entry its call saved", () => {
   it("#6687: after the entry was edited and its old words put in About you, Forget takes the edited entry and never the other", async () => {
