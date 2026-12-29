@@ -391,6 +391,26 @@ it("#7510: a recorded workspace edit refreshes the open file, Copy and Save whil
   expect(pane.content()).toContain("Radishes");
 });
 
+it("#7510: the first edit in this chat refreshes a workspace file opened before it was listed", async () => {
+  const held = folder();
+  let touched = false;
+  const pane = await library(held, (files) =>
+    touched ? files : files.filter((file) => file.path !== "plans/beds.md"),
+  );
+  await pane.press(/^Parcel's workspace/);
+  await pane.press(/^plans/);
+  await pane.press(/^beds\.md, .*changed/);
+  expect(pane.content()).toContain("Peas");
+
+  touched = true;
+  const text = "Beans\nRadishes\n";
+  held["plans/beds.md"] = { text, at: at(35) };
+  await pane.changed();
+  expect(pane.content()).toContain("Radishes");
+  await pane.press(/^Save beds\.md$/);
+  expect(pane.saved).toEqual([{ name: "beds.md", text }]);
+});
+
 it("#7510: a clipped list leaves the open comparison alone and a matching edit is ready when it closes", async () => {
   const held = folder();
   let clipped = true;

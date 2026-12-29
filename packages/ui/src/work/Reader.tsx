@@ -206,17 +206,30 @@ export function Reader({
       (!outside || file.workspacePath === null) &&
       (source.kind !== "workspace" || file.workspacePath !== null),
   );
-  // A clipped list can lose the row. The first matching row, even if late, only
-  // establishes the task's clock. The workspace read itself reports disk time.
+  // A clipped list can lose the row. Before the first match, only a timestamp
+  // newer than the previous list proves an edit. The workspace read uses disk time.
   const workspace = engine && source.kind === "workspace";
-  const [revision, setRevision] = useState({ row: workspace ? match : undefined, edits: 0 });
+  const [revision, setRevision] = useState({
+    row: workspace ? match : undefined,
+    latest: null as number | null,
+    edits: 0,
+  });
   const previous = revision.row;
+  if (workspace && !previous && !match && list) {
+    const latest = list.files.reduce((at, file) => Math.max(at, file.updatedAt ?? 0), 0);
+    if (latest !== revision.latest) setRevision({ ...revision, latest });
+  }
   if (workspace && match) {
     const dated = match.updatedAt !== null && match.updatedAt !== previous?.updatedAt;
     if (!previous || dated || match.missing !== previous.missing) {
-      const changed =
-        previous && (match.missing !== previous.missing || previous.updatedAt !== null);
-      setRevision({ row: match, edits: changed ? revision.edits + 1 : revision.edits });
+      const changed = previous
+        ? match.missing !== previous.missing || previous.updatedAt !== null
+        : revision.latest !== null && match.updatedAt !== null && match.updatedAt > revision.latest;
+      setRevision({
+        row: match,
+        latest: null,
+        edits: changed ? revision.edits + 1 : revision.edits,
+      });
     }
   }
   const listed = match ?? revision.row;
