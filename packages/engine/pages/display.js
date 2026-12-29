@@ -240,29 +240,7 @@
       return el;
     }
     if (sheet.textContent !== styles) sheet.textContent = styles;
-    // A form may replace the edited control and its ancestors in one draw.
-    const before = Array.from(editedFields, (field) => [field, field.id ? null : placeOf(field)]);
     visit(root, 0, false);
-    for (const [field, place] of before) {
-      if (field.isConnected) continue;
-      const replacement = field.id ? document.getElementById(field.id) : elementAt(place);
-      if (
-        !originalFields.has(replacement) ||
-        replacement.id !== field.id ||
-        nodes.has(identity.get(replacement))
-      )
-        continue;
-      originalFields.set(replacement, originalFields.get(field));
-      editedFields.add(replacement);
-      // A pending save follows that same edit only. The new control has its own edit counter.
-      if (savingFields.size && fieldState(field) === fieldState(replacement)) {
-        for (const saved of savingFields.values()) {
-          if (saved.field !== field || saved.edit !== edits.get(field)) continue;
-          saved.field = replacement;
-          saved.edit = edits.get(replacement);
-        }
-      }
-    }
     nodes = next;
     checkFields();
     looked = false;
