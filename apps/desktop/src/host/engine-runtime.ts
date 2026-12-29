@@ -125,6 +125,7 @@ export async function startEngineRuntime(
     showsT3Code: true,
     showsDrafts: true,
     readsProgress: true,
+    showsLimit: true,
     showsServiceWaits: true,
     showsWorkspaces: true,
     // The local owner's client notices an engine that stops answering on an open connection (#2576).

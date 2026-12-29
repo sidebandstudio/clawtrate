@@ -50,12 +50,12 @@ async function working(steps: readonly ScriptStep[], minutes: number) {
   return { record, clock, command, taskId, turn, port, paused, go: () => go() };
 }
 
-/** An app that follows the list, and asks for the minutes unless `asks` is false. */
-async function app(port: number, asks = true) {
+/** An app that follows the list, and asks for the minutes, says it doesn't, or says nothing of them. */
+async function app(port: number, asks: boolean | null = true) {
   const peer = await owner(port);
-  if (asks)
-    expect(await peer.call("connection.understands", { limitIn: true })).toMatchObject({
-      value: { limitIn: true },
+  if (asks !== null)
+    expect(await peer.call("connection.understands", { limitIn: asks })).toMatchObject({
+      value: { limitIn: asks },
     });
   peer.send({ t: "follow", stream: "shell" });
   return peer;
@@ -121,9 +121,13 @@ it("#7312: a limit changed while the run goes on counts at once", async () => {
 
 it("#7312: an app that doesn't ask for the minutes is sent none", async () => {
   const e = await working([HOLD], 10);
-  const [asks, older] = [await app(e.port), await app(e.port, false)];
+  const asks = await app(e.port);
+  const others = [await app(e.port, false), await app(e.port, null)];
   e.clock.advance(6 * MINUTE);
   expect((await told(asks, e.taskId)).at(-1)).toBe(4);
-  expect((await told(older, e.taskId)).length).toBeGreaterThan(0);
-  expect(older.texts.join()).not.toContain("limitIn");
+  for (const other of others) {
+    const said = await told(other, e.taskId);
+    expect(said.length).toBeGreaterThan(0);
+    expect(said.filter((minutes) => minutes !== undefined)).toEqual([]);
+  }
 });

@@ -1652,6 +1652,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       showsT3Code: true,
       showsDrafts: true,
       readsProgress: true,
+      showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
     });
@@ -2143,6 +2144,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         showsT3Code: true,
         showsDrafts: true,
         readsProgress: true,
+        showsLimit: true,
         showsServiceWaits: true,
         showsWorkspaces: true,
       });

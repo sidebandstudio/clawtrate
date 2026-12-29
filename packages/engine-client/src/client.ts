@@ -292,6 +292,11 @@ export type EngineClientOptions = {
    */
   readsProgress?: boolean;
   /**
+   * The app shows the minutes before a run's time limit (`Task.limitIn`). An app says so for itself:
+   * without it the engine sends none.
+   */
+  showsLimit?: boolean;
+  /**
    * The app shows what waits for its person from Slack and Discord in the chat it is about, and
    * lets them answer it. An app says so for itself: without it nothing says that anything waits.
    */
@@ -631,6 +636,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsT3Code = false,
     showsDrafts = false,
     readsProgress = false,
+    showsLimit = false,
     showsServiceWaits = false,
     showsWorkspaces = false,
     people = PEOPLE,
@@ -1063,7 +1069,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And whether its card shows a draft a bot asks to save: no other app is sent its words.
         // And whether it shows a code to be marked as the owner's own.
         // And that it joins the pieces of a long frame: any other app is sent it whole.
-        // And that it shows the minutes before a run's time limit: no other app is sent them.
+        // And whether it shows the minutes before a run's time limit: no other app is sent them.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
@@ -1083,7 +1089,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             markCode: showsMarkCode,
             drafts: showsDrafts,
             parts: true,
-            limitIn: true,
+            limitIn: showsLimit,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);

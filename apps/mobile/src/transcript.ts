@@ -354,7 +354,6 @@ export function runningWords(
       ...(link.quick ? { quick: link.quick } : {}),
       nothingNewFor: link.nothingNewFor ?? null,
       personAtMac: task.personAtMac,
-      limitIn: task.limitIn,
     });
     const phrase = link.closed
       ? view.phrase.replace(/^Reconnecting\./, "Disconnected.")
