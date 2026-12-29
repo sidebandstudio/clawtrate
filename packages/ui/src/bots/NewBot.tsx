@@ -133,6 +133,13 @@ import {
   type UnsentDraft,
 } from "./first-request-window.ts";
 import { AgentUpdate } from "../setup/FirstRun.tsx";
+import {
+  forgetStarters,
+  keepStarters,
+  starterId,
+  starterLeft,
+  type StarterPlan,
+} from "./starter-recovery.ts";
 import { FirstRequestField } from "./FirstRequestField.tsx";
 import { asksNotYetFact } from "@clawtrate/engine/ask-words";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
@@ -489,6 +496,7 @@ export function NewBot({
   const starterPictures = useRef<Partial<Record<StarterBotId, string | null>>>({});
   const starterUse = useRef<Required<StarterUse> | null>(null);
   /** What Create sent, which each starter is made on too. */
+  const plan = useRef<StarterPlan | null>(null);
   const starterSent = useRef<CreateChoices | null>(null);
   const rows$ = useRef<Partial<Record<StarterBotId, StarterRow>>>({});
   // Layout effects, so the guard changes as the dialog is committed, before a Create can resume.
@@ -651,12 +659,14 @@ export function NewBot({
     }
     // Closed while the starters are added, or before the first bot was opened: its request and
     // its unsent words still go to it.
-    if (madeFirst)
+    if (madeFirst) {
+      forgetStarters(plan.current);
       madeAway.give({
         bot: { on: openedOn, botId: madeFirst.botId, made: madeAt.current },
         ask: madeSetup.current,
         draft: madeUnsent.current,
       });
+    }
     onClose();
   };
   // What was changed of a suggestion goes as this closes, so it asks first. A Create that waits keeps
@@ -1425,7 +1435,10 @@ export function NewBot({
             connectionKey(connection),
             draft.id,
           );
-    if (tried) setLoaded(tried.id);
+    if (tried) {
+      setLoaded(tried.id);
+      if (first) plan.current = keepStarters(tried);
+    }
     // The form as it is now, with what its press chose, until it is known what became of this
     // Create: its request goes to its bot, or it comes back here whole, should the app end first. A
     // card keeps its own words, but not a question of the person's.
@@ -1577,7 +1590,7 @@ export function NewBot({
     setStartersBusy(true);
     announce(`Created ${botName}. Adding the starter bots`);
   };
-  const makeOne = async (starter: StarterBot): Promise<StarterRow> => {
+  const makeOne = async (starter: StarterBot, retry = false): Promise<StarterRow> => {
     const use = starterUse.current;
     if (!use) return { at: "failed", reason: "Nothing was sent." };
     const pressed = starterSent.current;
@@ -1592,7 +1605,13 @@ export function NewBot({
       starterPictures.current[starter.id] = avatar;
     }
     if (!avatar) return { at: "failed", reason: PICTURE_NOT_DRAWN };
-    return makeStarter(bridge, starter, use, avatar);
+    if (!plan.current) return makeStarter(bridge, starter, use, avatar);
+    const id = retry
+      ? await starterLeft(bridge, use.stamp, plan.current, starter.id)
+      : starterId(plan.current, starter.id);
+    if (id === null) return { at: "added" };
+    if (!id || !stands()) return { at: "failed", reason: NOT_CONFIRMED };
+    return makeStarter(bridge, starter, use, avatar, id);
   };
   const setRow = (id: StarterBotId, row: StarterRow) => {
     rows$.current = { ...rows$.current, [id]: row };
@@ -1606,8 +1625,10 @@ export function NewBot({
     rows$.current = settleCutShort(ticked, rows$.current);
     setStarterRows(rows$.current);
     if (!stands()) return;
-    if (allAdded) opensChat(botId);
-    else announce("Some starter bots weren’t added");
+    if (allAdded) {
+      forgetStarters(plan.current);
+      opensChat(botId);
+    } else announce("Some starter bots weren’t added");
   };
   const retryStarter = async (id: StarterBotId) => {
     if (!madeFirst || pending.current || !stands()) return;
@@ -1618,7 +1639,7 @@ export function NewBot({
     const before = starterRows[id];
     try {
       await tryStarterAgain(id, before, {
-        make: makeOne,
+        make: (starter) => makeOne(starter, true),
         finish: (botId) => finishStarter(bridge, botId, use.stamp),
         report: setRow,
       });
@@ -1870,14 +1891,15 @@ export function NewBot({
         data-size="lg"
         disabled={startersBusy || !canSubmitHere}
         onClick={() => {
-          if (stands())
-            onCreated(
-              madeFirst.botId,
-              undefined,
-              madeSetup.current,
-              madeUnsent.current,
-              madeAt.current,
-            );
+          if (!stands()) return;
+          forgetStarters(plan.current);
+          onCreated(
+            madeFirst.botId,
+            undefined,
+            madeSetup.current,
+            madeUnsent.current,
+            madeAt.current,
+          );
         }}
         data-testid="create"
       >

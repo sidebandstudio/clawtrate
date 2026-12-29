@@ -63,10 +63,14 @@ export async function makeStarter(
   starter: StarterBot,
   use: StarterUse,
   avatar: string | null,
+  commandId?: string,
 ): Promise<StarterRow> {
   let row: StarterRow;
   try {
-    const { botId, missing } = await bridge.invoke(starterCommand(starter, use, avatar));
+    const { botId, missing } = await bridge.invoke({
+      ...starterCommand(starter, use, avatar),
+      ...(commandId && { commandId }),
+    });
     if (missing.length > 0) return { at: "unfinished", botId };
     row = { at: "added" };
   } catch (error) {
