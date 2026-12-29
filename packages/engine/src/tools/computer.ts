@@ -8,7 +8,12 @@ import { ALLOW_RUN, CHECK_AGAIN, type MacBlock, type MacLevel } from "../wire/fr
 import { input, actionOf, VIEW_ONLY_ACTIONS } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
 import { computerView } from "./computer-view.ts";
-import { computerWords, macBlockedPrompt, type ComputerWords } from "./computer-words.ts";
+import {
+  computerWords,
+  macBlockedPrompt,
+  type ComputerWords,
+  usedByBot,
+} from "./computer-words.ts";
 import {
   characters,
   macTime,
@@ -385,6 +390,17 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
    */
   const aside = new Map<string, Run>();
   const allRuns = () => [...(owner ? [owner] : []), ...aside.values()];
+  /**
+   * That another run has the Mac. It names the bot only for `named`, who may be told which one uses
+   * it, and never the bot that asks: its own other task has it then.
+   */
+  const inUse = (run: Run, named: boolean, asks?: string) => {
+    const other =
+      named && run.botId !== asks
+        ? run.record.view((state) => state.bot(run.botId)?.name)
+        : undefined;
+    return other === undefined ? computerWords(name?.()).inUse : usedByBot(other, name?.());
+  };
   let waiting: Waiting | undefined;
   /** The last thing asked of the Mac, until it answers. */
   let dispatch: Promise<ComputerResult> | undefined;
@@ -642,12 +658,19 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           ...{ botId, taskId, turnId: turn.id, record },
           asks: record.view((state) => startedByOwn(state, turn)),
         });
-      if (run.turnId !== turn.id) return refuse(words.inUse);
+      /** Another bot has the Mac. Only the owner is told which, as in Settings. */
+      const taken = (by: Run) => {
+        const owners = record.view(
+          (state) => ownersTurn(state, turn.id) && !readIn(state, turn.id),
+        );
+        return refuse(inUse(by, owners, botId));
+      };
+      if (run.turnId !== turn.id) return taken(run);
       if (run.stopReason) return run.stopReason;
       if (run.stop.signal.aborted) return refuse(stopped);
       if (run.busy) return refuse(words.inUse);
       const take = () => {
-        if (owner && owner !== run) return refuse(words.inUse);
+        if (owner && owner !== run) return taken(owner);
         aside.delete(run.turnId);
         owner = run;
       };
@@ -968,9 +991,18 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     person,
     /** The task whose bot has the Mac, what it has seen and waits for, and each change of them. */
     session: { task: () => having()?.taskId, seen, subscribe: session.subscribe },
-    /** Why the turn can't have the Mac now, in words for the person: another run has it. */
-    inUse: (turnId: string): string | undefined =>
-      owner && owner.turnId !== turnId ? computerWords(name?.()).inUse : undefined,
+    /**
+     * Why the turn can't have the Mac now, in words for the person: another run has it. `named`:
+     * they may be told whose.
+     */
+    inUse: (turnId: string, named: boolean): string | undefined => {
+      if (!owner || owner.turnId === turnId) return undefined;
+      const asks = owner.record.view((state) => {
+        const turn = state.turn(turnId);
+        return turn && state.task(turn.taskId)?.botId;
+      });
+      return inUse(owner, named, asks);
+    },
     close() {
       activity?.clear();
       view.stop();

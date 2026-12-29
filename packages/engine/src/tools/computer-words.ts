@@ -52,6 +52,10 @@ export function computerWords(host?: string) {
   };
 }
 
+/** `inUse` for who may be told which bot has it: until its run ends, that one goes first. */
+export const usedByBot = (bot: string, host?: string): string =>
+  `${data(bot)} is using ${data(host ?? "") || "the bot's computer"}. Answer or stop ${data(bot)} first.`;
+
 export type ComputerWords = ReturnType<typeof computerWords>;
 
 /** The card on a Mac that couldn't be used yet (`macBlocked`), for an app that doesn't draw it itself. */
