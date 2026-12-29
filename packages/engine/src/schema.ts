@@ -2733,6 +2733,7 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       );
       CREATE INDEX widgets_by_bot ON widgets (bot_id);
       CREATE INDEX app_records_by_collection ON app_records (app_id, collection, created_at, id);
+      ALTER TABLE devices ADD COLUMN shows_widgets INTEGER NOT NULL DEFAULT 0;
     `,
   },
 ];
