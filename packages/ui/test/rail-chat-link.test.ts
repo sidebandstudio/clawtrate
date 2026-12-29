@@ -772,7 +772,7 @@ describe("A chat link taken while another computer connects", () => {
 
   it("#7423: a row of another computer held under the pointer still opens there when pressed", async () => {
     const app = await launch(onStudio(windowOn("here", "connected")));
-    const list = app.tree.root.findByProps({ "data-testid": "bot-list" });
+    const list = app.tree.root.findAllByProps({ "data-testid": "bot-list" })[0]!;
     await act(async () =>
       (list.props.onPointerMove as (event: object) => void)({ pointerType: "mouse" }),
     );
