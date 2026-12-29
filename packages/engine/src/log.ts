@@ -282,14 +282,16 @@ export function prune(db: DatabaseSync, now: number): number {
 }
 
 /**
- * Walk backwards from each final reply. Leave a piece in place until we see an earlier one.
- * The first creates the message, with its time and call, before any playback marks. Keeping it
- * lets even an older engine replay the remaining events without replacing a window's older pages.
- * A stopped turn can make the row whole without a final event, so require both.
+ * Walk backwards from each final reply to the start of its turn before removing anything. If
+ * another event came between pieces in the same chat, a device could have a snapshot taken
+ * there without the reply. It needs the very next piece to recreate it before a playback mark.
+ * Only an uninterrupted reply can lose its middle pieces. Its first and last always stay.
  */
 export function startReplyCleanup(db: DatabaseSync, clock: TurnClock): () => void {
-  type Reply = { task: string; final: number; piece?: number };
+  type Reply = { task: string; first: number; final: number; next: number };
   const whole = new Map<string, Map<string, Reply>>();
+  let ready: MapIterator<Reply> | undefined;
+  let clearing: Reply | undefined;
   const progress = "reply_cleanup_before";
   let before: number | undefined;
   let scanned = 0;
@@ -325,6 +327,31 @@ export function startReplyCleanup(db: DatabaseSync, clock: TurnClock): () => voi
     let removed = 0;
     for (let n = 0; n < 64 && removed < 8; n++) {
       if (n > 0 && performance.now() >= until) break;
+      // Revisit proven ranges one row at a time using the task index. Keep only their bounds,
+      // never a list of every piece or a database cursor across pauses.
+      if (ready) {
+        clearing ??= ready.next().value;
+        if (!clearing) {
+          ready = undefined;
+          continue;
+        }
+        const { task, first, final, next } = clearing;
+        const middle = stmt(
+          db,
+          `SELECT sequence FROM events WHERE task_id = ?
+          AND sequence > ? AND sequence < ? ORDER BY sequence DESC LIMIT 1`,
+        ).get(task, first, next);
+        if (!middle) {
+          clearing = undefined;
+          continue;
+        }
+        const piece = Number(middle.sequence);
+        clearing.next = piece;
+        if (!remove.run(piece, cutoff, final).changes) continue;
+        if (piece > partialRepliesThrough(db, task)) writeMeta(db, partialReplyKey(task), piece);
+        removed++;
+        continue;
+      }
       const row = previous.get(before);
       if (!row) {
         db.prepare("DELETE FROM meta WHERE key = ?").run(progress);
@@ -340,6 +367,7 @@ export function startReplyCleanup(db: DatabaseSync, clock: TurnClock): () => voi
       const [turn, message, status] = JSON.parse(row.ids) as unknown[];
       if (typeof turn !== "string") continue;
       if (row.kind === "turn.began") {
+        ready = whole.get(turn)?.values();
         whole.delete(turn);
         continue;
       }
@@ -347,17 +375,19 @@ export function startReplyCleanup(db: DatabaseSync, clock: TurnClock): () => voi
       const task = row.task_id;
       if (status === "whole") {
         const replies = whole.get(turn) ?? new Map<string, Reply>();
-        replies.set(message, { task, final: before });
+        replies.set(message, { task, first: before, final: before, next: before });
         whole.set(turn, replies);
       } else if (status === "streaming") {
-        const reply = whole.get(turn)?.get(message);
+        const replies = whole.get(turn);
+        const reply = replies?.get(message);
         if (!reply || reply.task !== task) continue;
-        const piece = reply.piece;
-        reply.piece = before;
-        if (piece === undefined || piece <= before || piece >= reply.final) continue;
-        if (!remove.run(piece, cutoff, reply.final).changes) continue;
-        if (piece > partialRepliesThrough(db, task)) writeMeta(db, partialReplyKey(task), piece);
-        removed++;
+        const between = stmt(
+          db,
+          `SELECT 1 FROM events WHERE task_id = ?
+          AND sequence > ? AND sequence < ? LIMIT 1`,
+        );
+        if (between.get(task, before, reply.first)) replies?.delete(message);
+        else reply.first = before;
       }
     }
     return true;
@@ -386,6 +416,8 @@ export function startReplyCleanup(db: DatabaseSync, clock: TurnClock): () => voi
     }
     before = undefined;
     scanned = 0;
+    ready = undefined;
+    clearing = undefined;
     whole.clear();
     cancel = clock.after(delay, look);
   };

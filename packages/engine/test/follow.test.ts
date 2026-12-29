@@ -155,8 +155,46 @@ describe("old partial replies", () => {
     const back = testRecord(path);
     const result = back.follow({ taskId, after: held.sequence });
     if (result.mode !== "events") throw new Error("Expected a short catch-up");
-    expect(result.events.filter((e) => e.kind === "bot.message")).toHaveLength(2);
+    // The playback mark itself interrupts the stream, so both pieces and the final stay.
+    expect(result.events.filter((e) => e.kind === "bot.message")).toHaveLength(3);
     expect(applyEvents(held, result.events)).toEqual(heard);
+  });
+
+  it("#7209: a one-message snapshot missing a streaming reply replays its time and playback mark", () => {
+    const { record, db, taskId, callId, clock, commit, piece, idle } = reply();
+    piece("reply", false, 3100, "First");
+    piece("newer", true, 3150, "Another message");
+    const page = record.snapshot(taskId, 1);
+    expect(page.messages.map((m) => m.id)).toEqual(["newer"]);
+    const held = fromSnapshot({ ...page, task: page.task!, t: "task.snapshot", taskId });
+    piece("reply", false, 3200, "First words");
+    commit("call.heard", { callId, messageId: "reply", upTo: 8 }, 3250);
+    piece("reply", false, 3300, "First words here");
+    piece("reply", false, 3400, "First words here and");
+    piece("reply", true, 3500, "First words here and there.");
+    piece("ordinary");
+    piece("ordinary");
+    piece("ordinary", true);
+    idle();
+    const replay = () => {
+      const result = record.follow({ taskId, after: held.sequence, limit: 1 });
+      if (result.mode !== "events") throw new Error("Expected a short catch-up");
+      return applyEvents(held, result.events);
+    };
+    const original = replay();
+    expect(original.messages.find((m) => m.id === "reply")).toMatchObject({
+      createdAt: 3200,
+      heardUpTo: 8,
+    });
+    const stop = startReplyCleanup(db, clock);
+    clock.advance(2 * EVENT_RETENTION_MS);
+    for (let i = 0; i < 100; i++) clock.advance(250);
+    stop();
+    const kept = (id: string) =>
+      record.eventsAfter(0).filter((e) => e.kind === "bot.message" && e.payload.messageId === id);
+    expect(kept("ordinary")).toHaveLength(2);
+    expect(kept("reply")).toHaveLength(5);
+    expect(replay()).toEqual(original);
   });
 
   it("#7209: a restart resumes a long scan without taking a shortcut through new replies", () => {
@@ -216,7 +254,7 @@ describe("old partial replies", () => {
     db.function("interruptWrite", () => ++interrupted);
     db.exec(`CREATE TEMP TRIGGER full BEFORE INSERT ON meta
       BEGIN SELECT interruptWrite(); SELECT RAISE(ABORT, 'cannot save cursor'); END`);
-    for (let i = 0; i < 10 && !interrupted; i++) clock.advance(60_000);
+    for (let i = 0; i < 100 && !interrupted; i++) clock.advance(60_000);
     expect(interrupted).toBe(1);
     expect(kept()).toBe(pieces.length);
     expect(mark()).toBeUndefined();
