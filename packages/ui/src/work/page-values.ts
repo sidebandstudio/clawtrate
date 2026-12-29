@@ -21,6 +21,7 @@ import {
   pageValuesOf,
   type PageValues,
 } from "@clawtrate/core";
+import { pageEditsHere } from "../unsent-here.ts";
 
 export { MAX_PAGE_VALUE_BYTES, MAX_PAGE_VALUE_KEYS, pageValuesOf, type PageValues };
 
@@ -35,11 +36,35 @@ const results = new Map<string, PageValues>();
 /** Those whose page has stopped: what was set may be why, so it isn't kept past the page's frame. */
 const stopped = new Set<string>();
 
+/** The apps with something typed and not added (`useDraft` in packages/engine/pages/react.js). */
+const drafts = new Map<string, ReturnType<typeof pageEditsHere>>();
+const draftsIn = (values: PageValues) =>
+  JSON.stringify(values.filter(([key]) => key.startsWith("draft:")));
+
+/**
+ * An update that installs by itself waits for an app's drafts as for a page being edited, also once
+ * the app isn't open (#7834). What is set on a page in a chat ends with a quit, so it holds nothing.
+ */
+function holdDrafts(result: string, was: PageValues, values: PageValues) {
+  if (!result.startsWith(pageResult("app", "")) || draftsIn(values) === draftsIn(was)) return;
+  const hold = drafts.get(result) ?? pageEditsHere();
+  const any = draftsIn(values) !== "[]";
+  if (any) drafts.set(result, hold);
+  else drafts.delete(result);
+  hold(any);
+}
+
+/** Lets go of what was kept for `result`. */
+function drop(result: string) {
+  holdDrafts(result, results.get(result) ?? [], []);
+  results.delete(result);
+}
+
 /** Makes `result` the one used last. */
 function touch(result: string, values: PageValues) {
   results.delete(result);
   results.set(result, values);
-  while (results.size > MAX_PAGE_RESULTS) results.delete(results.keys().next().value!);
+  while (results.size > MAX_PAGE_RESULTS) drop(results.keys().next().value!);
 }
 
 /** The values last kept for `result`, or none. Its page starting with them counts as use. */
@@ -54,13 +79,14 @@ export function pageValues(result: string): PageValues {
 export function keepPageValues(result: string, pairs: unknown): void {
   const values = pageValuesOf(pairs);
   if (values === null) return;
-  if (values.length > 0) touch(result, values);
-  else results.delete(result);
+  if (values.length === 0) return drop(result);
+  holdDrafts(result, results.get(result) ?? [], values);
+  touch(result, values);
 }
 
 /** Forgets what was set on `result`: it was restarted, it stopped, or a new version replaced it. */
 export function forgetPageValues(result: string): void {
-  results.delete(result);
+  drop(result);
   stopped.delete(result);
 }
 
