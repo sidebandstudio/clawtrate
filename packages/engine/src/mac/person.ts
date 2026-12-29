@@ -4,38 +4,53 @@ import type { macPipe } from "./preview.ts";
 /** The person has stopped once nobody has used the keyboard or the mouse for this long. */
 const QUIET_MS = 3000;
 
-/** Only the item's own native menu drives this. Opening it also ends input already on its way. */
+/** Only the item's native menu drives this. Stopping the driver cannot recall a click it posted. */
 export function macMenuTracking() {
   let opening = new AbortController();
   let openedAt = 0;
   let closedAt = -Infinity;
-  let changes = 0;
+  let openings = 0;
+  let pending = 0;
+  let pendingAt = 0;
   return {
     get signal() {
       return opening.signal;
     },
-    get changes() {
-      return changes;
+    get openings() {
+      return openings;
+    },
+    get openedAt() {
+      return openedAt;
     },
     get closedAt() {
       return closedAt;
     },
     show() {
       if (opening.signal.aborted) return;
-      changes++;
+      openings++;
       openedAt = macTime();
       opening.abort();
     },
     close() {
       if (!opening.signal.aborted) return;
-      changes++;
       closedAt = macTime();
       opening = new AbortController();
     },
-    /** A missing close must neither free the driver nor hold the call indefinitely. */
+    /** The menu can close before the press, and the press can need a round trip to the engine. */
+    async action(send: () => void | Promise<unknown>) {
+      if (pending++ === 0) pendingAt = macTime();
+      try {
+        await send();
+      } finally {
+        pending--;
+      }
+    },
+    /** A missing close or reply must neither free the driver nor hold the call indefinitely. */
     hold() {
-      if (!opening.signal.aborted) return;
-      return macTime() - openedAt < 5 * 60_000 ? "open" : "expired";
+      const now = macTime();
+      if (pending || opening.signal.aborted)
+        return now - (pending ? pendingAt : openedAt) < 5 * 60_000 ? "open" : "expired";
+      if (now - closedAt < QUIET_MS) return "open";
     },
   };
 }
@@ -136,7 +151,7 @@ function countsOf(action: Sent): Partial<Counts> {
  * answer, nothing is the person's, so nothing waits.
  */
 export function personWatch(read: ReadInputUse, menu?: MacMenu) {
-  let menuChanges = menu?.changes ?? 0;
+  let openings = menu?.openings ?? 0;
   let inMenu = false;
   let last: InputUse | undefined;
   let owed: Partial<Counts> = {};
@@ -178,21 +193,32 @@ export function personWatch(read: ReadInputUse, menu?: MacMenu) {
       personAt = undefined;
       return false;
     }
-    // A menu takes the pointer while it tracks. Allow one press per show or dismissal,
-    // never a key, scroll, extra click, or any input newer than the close.
-    const transitions = (menu?.changes ?? 0) - menuChanges;
-    menuChanges += transitions;
+    // Only the opening press belongs to the menu. Once it opens the driver is stopped,
+    // so its allowance for late pointer moves must not hide movement after the close.
+    const opened = menu && menu.openings !== openings;
+    if (menu && opened) {
+      openings = menu.openings;
+      owed = {};
+    }
+    // The helper samples between the question and its reply. A move at the boundary
+    // may be after the close. Count it unless it was clearly inside the menu.
     const lastInput = asked - use.idle;
-    inMenu = !!menu && (menu.signal.aborted || lastInput <= menu.closedAt);
-    let presses = inMenu ? transitions : 0;
+    const latest = macTime() - use.idle;
+    inMenu = !!menu && (menu.signal.aborted || latest <= menu.closedAt);
+    const moving =
+      menu &&
+      before &&
+      use.move > before.move &&
+      lastInput >= menu.openedAt &&
+      (menu.signal.aborted || latest < menu.closedAt);
+    let presses = menu && opened && inMenu && (lastInput <= menu.openedAt || moving) ? 1 : 0;
     let more = false;
     for (const kind of KINDS) {
       const rise = before ? Math.max(0, use[kind] - before[kind]) : 0;
       const due = owed[kind] ?? 0;
       const extra = Math.max(0, rise - due);
       if (kind === "left" || kind === "right") presses -= extra;
-      else if (kind !== "move" || !(menu?.signal.aborted || (inMenu && transitions > 0)))
-        more ||= extra > 0;
+      else if (kind !== "move" || !moving) more ||= extra > 0;
       owed[kind] = Math.max(0, due - rise);
     }
     const person = more || presses < 0 || (!sending && !inMenu && lastInput > own);

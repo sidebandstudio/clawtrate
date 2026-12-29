@@ -51,23 +51,68 @@ it("#7039: the menu holds a click without claiming the person is using the Mac",
   use();
   expect(await does(quiet)).toEqual(reading);
   expect(landed).toEqual([]);
-  use("left");
   menu.close();
-  now += 100;
+  now += 2999;
+  expect(await does(quiet)).toEqual(reading);
+  now++;
   expect(await does(quiet)).toEqual({ status: "ready" });
   expect(await does(click)).toEqual(sent);
   expect(landed).toEqual([["TextEdit", "click"]]);
 });
 
-it("#7039: a menu opened and dismissed between calls leaves the bot free to go on", async () => {
+it("#7039: even a short look between calls leaves three quiet seconds after closing", async () => {
   const { menu, use, does } = await looked();
   use("left");
+  menu.show();
+  now += 100;
+  use();
+  now += 500;
+  menu.close();
+  expect(await does(quiet)).toEqual({ ...person, menu: "open" });
+  now += 2999;
+  expect(await does(key)).toEqual({ ...person, menu: "open" });
+  now++;
+  expect(await does(key)).toEqual(sent);
+});
+
+it.each(["left", "right", "move"] as const)(
+  "#7039: a %s at dismissal counts even in the same millisecond as closing",
+  async (kind) => {
+    const { menu, use, does } = await looked();
+    use("left");
+    menu.show();
+    now += 500;
+    if (kind !== "move") use(kind);
+    menu.close();
+    if (kind === "move") use();
+    expect(await does(key)).toEqual(person);
+    now += 3000;
+    expect(await does(quiet)).toEqual({ status: "stale" });
+  },
+);
+
+it("#7039: a move after closing is the person's even just after a driver click", async () => {
+  const { menu, use, does } = await looked();
+  expect(await does(click)).toEqual(sent);
+  use("left");
+  menu.show();
+  expect(await does(quiet)).toEqual({ ...person, menu: "open" });
+  menu.close();
+  use();
+  expect(await does(key)).toEqual(person);
+  now += 3000;
+  expect(await does(quiet)).toEqual({ status: "stale" });
+});
+
+it("#7039: a menu opened without a click cannot discount a later click elsewhere", async () => {
+  const { menu, use, does } = await looked();
   menu.show();
   now += 500;
   use("left");
   menu.close();
-  now += 100;
-  expect(await does(key)).toEqual(sent);
+  expect(await does(key)).toEqual(person);
+  now += 3000;
+  expect(await does(quiet)).toEqual({ status: "stale" });
 });
 
 it.each(["key", "scroll", "left", "move"] as const)(
@@ -77,12 +122,13 @@ it.each(["key", "scroll", "left", "move"] as const)(
     use("left");
     menu.show();
     now += 500;
-    use("left");
     menu.close();
     now += 100;
     use(kind);
     expect(await does(click)).toEqual(person);
-    now += 3000;
+    now += 2999;
+    expect(await does(quiet)).toEqual(person);
+    now++;
     expect(await does(quiet)).toEqual({ status: "stale" });
     expect(landed).toEqual([]);
   },
@@ -112,6 +158,7 @@ it("#7039: a picture with the menu over the target cannot guide a later click", 
   menu.show();
   expect(await does(shot)).toMatchObject({ status: "picture" });
   menu.close();
+  now += 3000;
   expect(await does(click)).toEqual({ status: "stale" });
   expect(landed).toEqual([]);
   expect(await does(shot)).toMatchObject({ status: "picture" });

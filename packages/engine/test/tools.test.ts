@@ -2324,14 +2324,11 @@ if (process.argv[2] === "serve") {
       use("left");
       menu.show();
       clockMac.second = (count) => {
-        use();
-        if (count === 125) {
-          use("left");
-          menu.close();
-        }
+        if (count < 125) use();
+        if (count === 125) menu.close();
       };
       expect((await call("computer", KEY)).error).toBe(false);
-      expect(quiets()).toBe(125);
+      expect(quiets()).toBe(128);
       expect(kinds()).toEqual([{ kind: "bot", name: "Ada", stop: undefined }]);
       expect(landed).toEqual([["TextEdit", "enter"]]);
     },
@@ -2361,14 +2358,19 @@ if (process.argv[2] === "serve") {
       const { menu, landed, call, clockMac, activity, e } = await atTheMac();
       menu.show();
       const socket = new AbortController();
-      clockMac.second = async () => {
-        menu.close();
+      const pending = Promise.withResolvers<void>();
+      clockMac.second = async (count) => {
+        // One poll between close and the press, then several while the command travels.
+        if (count === 1) return menu.close();
+        if (count === 2) void menu.action(() => pending.promise);
+        if (count !== 6) return;
         if (how === "Stop") activity.mock.lastCall![0]!.stop();
         else {
           const control = e.tools.computer!["computer.control"] as DirectCall;
           await control({ take: true }, socket.signal);
           await control({ take: false }, socket.signal);
         }
+        pending.resolve();
       };
       expect((await call("computer", KEY)).text).toBe(
         how === "Stop"
