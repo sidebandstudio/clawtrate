@@ -43,13 +43,14 @@ export type Widgets = {
 
 export function widgetTap(url: string): Tap | null {
   const match =
-    /^dev\.clawtrate\.mobile:\/\/task\?engineId=([^&#]+)&botId=([^&#]+)&taskId=([^&#]+)(?:&say=([^&#]+))?$/.exec(
+    /^dev\.clawtrate\.mobile:\/\/task\?engineId=([^&#]+)&botId=([^&#]+)&taskId=([^&#]+)(?:&say=([^&#]+)|&appId=([A-Za-z0-9_-]{1,36}))?$/.exec(
       url,
     );
   if (!match) return null;
   try {
     const [engineId, botId, taskId] = match.slice(1, 4).map(decodeURIComponent);
     const tap = tapOf({ engineId, botId, taskId });
+    if (tap && match[5]) return { ...tap, appId: match[5] };
     if (!tap || !match[4]) return tap;
     const say = decodeURIComponent(match[4]);
     if (
@@ -119,10 +120,11 @@ export function followWidgets(
     const json =
       sample ??
       JSON.stringify({
-        widgets: (state.widgets ?? []).map(({ id, botId, taskId, widget }) => ({
+        widgets: (state.widgets ?? []).map(({ id, botId, taskId, appId, widget }) => ({
           id,
           botId,
           taskId,
+          appId,
           widget,
         })),
       });

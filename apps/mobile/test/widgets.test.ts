@@ -1,6 +1,7 @@
 import { createStore, showWidget, type ClawtrateState } from "@clawtrate/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { SAMPLES, NOW } from "../../../packages/core/test/widget-samples.ts";
+import { back, tappedRoute } from "../src/navigation.ts";
 import { followWidgets, widgetTap, type Widgets } from "../src/widgets.ts";
 
 afterEach(() => {
@@ -44,6 +45,28 @@ it("#7457: a widget opens its own task through the notification route", () => {
   expect(widgetTap(link + "%")).toBeNull();
   expect(widgetTap(link)).toBeNull();
   expect(widgetTap("file:///garden.json")).toBeNull();
+});
+
+it("#7457: a saved app opens over its chat, with no other parameters or draft", () => {
+  const link = "dev.clawtrate.mobile://task?engineId=one&botId=fern&taskId=garden&appId=";
+  for (const bad of ["", "a/b", "a%26b", "a#b", "a&say=x", "a&appId=b", "a".repeat(37)])
+    expect(widgetTap(link + bad)).toBeNull();
+  const tap = widgetTap(link + "water-1")!;
+  expect(tap.appId).toBe("water-1");
+  const { store } = setup();
+  const before = store.get();
+  const state = {
+    ...before,
+    connection: { ...before.connection, apps: true },
+    apps: [{ id: "water-1", saved: true }],
+  } as ClawtrateState;
+  const chat = tappedRoute(tap, before);
+  expect(chat).toMatchObject({ name: "task", key: "garden" });
+  expect(tappedRoute(tap, { ...state, apps: [] })).toEqual(chat);
+  expect(tappedRoute({ ...tap, say: "Log" }, state)).toEqual(chat);
+  const route = tappedRoute(tap, state)!;
+  expect(route).toMatchObject({ name: "apps", id: "water-1", gatewayId: "one" });
+  expect(back(route)).toEqual(chat);
 });
 
 it("#7457: a widget button carries up to 200 characters of draft text in its task link", () => {
@@ -109,6 +132,7 @@ it("#7457: keeps shown values alone, skips unchanged writes and leaves a forgott
     id: "water",
     botId: "fern",
     taskId: "garden",
+    appId: "water-1",
     widget: showWidget(design, data, NOW),
   };
   await update("idle", [{ ...widget, design }]);

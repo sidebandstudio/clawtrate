@@ -75,7 +75,7 @@ export function apnsEnvironment(
 }
 
 /** What a tapped notification names: the sender's custom keys (docs/design/push.md, 4.3). */
-export type Tap = { engineId: string; botId: string; taskId: string; say?: string };
+export type Tap = { engineId: string; botId: string; taskId: string; appId?: string; say?: string };
 
 /** The taps that open the app: the one that launched it, then each while it runs. */
 export type Taps = {

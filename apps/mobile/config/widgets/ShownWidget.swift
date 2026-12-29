@@ -179,6 +179,7 @@ struct Kept: Decodable {
     }
   }
   let id, botId, taskId: String
+  let appId: String?
   let widget: ShownWidget
 }
 

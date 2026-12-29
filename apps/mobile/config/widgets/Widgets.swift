@@ -54,6 +54,11 @@ extension WidgetFamily {
 private struct Entry: TimelineEntry {
   let date: Date
   let choice: Choice?
+
+  var url: URL? {
+    guard let appId = choice?.appId else { return choice?.task.url }
+    return choice?.task.url?.appending(queryItems: [URLQueryItem(name: "appId", value: appId)])
+  }
 }
 
 private struct Provider: AppIntentTimelineProvider {
@@ -107,7 +112,7 @@ private struct Face: View {
       entry.choice?.task.url?.appending(queryItems: [URLQueryItem(name: "say", value: words)])
     }
     .containerBackground(for: .widget) { ink.surface }
-    .widgetURL(entry.choice?.task.url)
+    .widgetURL(entry.url)
   }
 }
 
