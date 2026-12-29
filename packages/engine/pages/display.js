@@ -152,6 +152,10 @@
     if (/^(input|textarea|select)$/.test(field.localName)) return field.value;
     return field.getAttribute("aria-checked");
   }
+  function fieldKey(field) {
+    const kind = field.matches('[role="switch"]:not(input)') ? "switch" : field.type;
+    return kind + ":" + fieldState(field);
+  }
   function observeField(field) {
     if (!editedFields.has(field)) originalFields.set(field, fieldState(field));
   }
@@ -242,6 +246,23 @@
     if (sheet.textContent !== styles) sheet.textContent = styles;
     visit(root, 0, false);
     nodes = next;
+    // Redrawing a list can change both the position and the id of a field.
+    const removed = new Map();
+    for (const field of editedFields) {
+      if (field.isConnected) continue;
+      const key = fieldKey(field);
+      if (!removed.has(key)) removed.set(key, []);
+      removed.get(key).push(originalFields.get(field));
+    }
+    if (removed.size) {
+      for (const field of nodes.values()) {
+        if (!originalFields.has(field) || editedFields.has(field)) continue;
+        const originals = removed.get(fieldKey(field));
+        if (!originals?.length) continue;
+        originalFields.set(field, originals.pop());
+        editedFields.add(field);
+      }
+    }
     checkFields();
     looked = false;
     rewatch();
