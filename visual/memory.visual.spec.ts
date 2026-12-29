@@ -448,7 +448,11 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(item).toContainText(
         "This note is too large to forget here. Edit the original file to remove it. MEMORY.md",
       );
-      await expect(item.getByRole("button")).toHaveText(["Edit"]);
+      // Its source's chat, and no Forget.
+      await expect(item.getByRole("button")).toHaveText([
+        "Disk almost full on the media box",
+        "Edit",
+      ]);
       await item.scrollIntoViewIfNeeded();
       await settle(page);
       await expect(page).toHaveScreenshot(`memory-too-large-${size.name}.png`);

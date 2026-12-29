@@ -24,6 +24,7 @@ import {
   type RefObject,
 } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { modalOver } from "./bots/on-top.ts";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { connectionsAsked } from "./chat-links.ts";
@@ -267,6 +268,9 @@ export function App({
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key === ",") {
+        // A dialog can step aside only if it knows how to return after Settings closes.
+        const modal = modalOver();
+        if (modal && !modal.hasAttribute("data-waits-for-settings")) return;
         event.preventDefault();
         openSettings();
       }

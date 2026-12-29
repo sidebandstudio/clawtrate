@@ -1,6 +1,7 @@
 // The Library's search field, and the menu beside it that filters by kind and orders the list.
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { composing } from "../held-keys.ts";
 import { CheckIcon, CloseIcon, SearchIcon, SortIcon } from "../icons.tsx";
 import { LIBRARY_KINDS, LIBRARY_SORTS, type LibraryFilter } from "./library.ts";
 
@@ -56,6 +57,7 @@ export function LibrarySearch({
     toggle.current?.focus({ preventScroll: true });
   };
   const onKeyDown = (event: KeyboardEvent) => {
+    if (composing(event)) return;
     if (event.key === "Escape") {
       if (open) {
         setOpen(false);

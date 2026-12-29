@@ -43,7 +43,7 @@ import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
 import { allowedOn, atStart, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { aboutItsMac, macAsk, macScope } from "../needs-you/words.ts";
+import { aboutItsMac, macAllowedLine, macAsk, macScope } from "../needs-you/words.ts";
 import { nameOf, unmarkedAllowWords } from "../others-chat-words.ts";
 import { wasAllowedLine } from "../bots/rule-words.ts";
 import { RoutineSummary } from "../routines/RoutineSummary.tsx";
@@ -268,10 +268,7 @@ function macResult(
   if (card.status === "denied")
     return `Access to ${machine} wasn't allowed. To change that, ${askAgain(env, bot)}.`;
   if (card.status !== "allowed") return `${atStart(bot)}'s request to ${use} ${machine} is closed.`;
-  const forTask = card.decision === "allow-once" && card.allowedDecisions.includes("allow-always");
-  const long =
-    card.decision === "allow-always" ? "in every task" : forTask ? "for this task" : "for this run";
-  return `${atStart(bot)} was allowed in Clawtrate to ${use} ${machine} ${long}.`;
+  return macAllowedLine(card, bot, machine);
 }
 
 /** The card with the bot's Mac named as this device knows it (`macAsk`). */

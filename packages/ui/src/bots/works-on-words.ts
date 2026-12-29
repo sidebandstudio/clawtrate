@@ -33,7 +33,7 @@ export const WORKS_ON_WORDS = {
   lastSeen: (when: string) => `Last seen ${when}`,
   moveTitle: (bot: string, machine: string) => `Move ${bot} to ${machine}?`,
   moveLead: (bot: string, machine: string, from: string) =>
-    `From its next task, ${bot} works on ${machine} on the subscription you choose, and its working files stay on ${from}.`,
+    `From your next message, also in the chats it has, ${bot} works on ${machine} on the subscription you choose, and its working files stay on ${from}.`,
   /** The sheet for another sign-in on the machine it works on: its Runs on. */
   runsOnLead: (bot: string, kept: boolean) =>
     kept
@@ -51,7 +51,7 @@ export const WORKS_ON_WORDS = {
     `${machine}'s models aren't known here yet. These are ${here}'s.`,
   notConnected: (machine: string) => `${machine} isn't connected`,
   seen: (when: string) => `last seen ${when}`,
-  movedNote: (bot: string, machine: string) => `${bot} works on ${machine} from its next task`,
+  movedNote: (bot: string, machine: string) => `${bot} works on ${machine} from your next message`,
   needsSubscription: (bot: string, machine: string) =>
     `${bot} needs a subscription on ${machine} before it can work`,
   choose: "Choose…",
