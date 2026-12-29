@@ -41,6 +41,10 @@ describe("a shell with only what changed", () => {
     const lists = async () =>
       (await shells(peer)).flatMap((frame) => (frame.widgets ? [frame.widgets] : []));
     expect(await lists()).toMatchObject([[{ id }]]);
+    const main = s.record().view((state) => state.mainTask("pip")!.id);
+    s.ok("task.delete", { taskId: s.taskId });
+    expect(await lists()).toMatchObject([[{ id, taskId: main }]]);
+    expect(s.record().view((state) => state.widgetsFor("pip")[0]?.taskId)).toBe(main);
     await s.settled("bot.remove", { botId: "june" });
     expect(await lists()).toEqual([]);
     await s.settled("bot.remove", { botId: "pip" });

@@ -4,6 +4,7 @@
 // (docs/design/conversation.md, sections 4, 5, 15, 16 and 17).
 
 import {
+  widgetCall,
   engineRowTitle,
   newTaskMade,
   neverRan,
@@ -398,7 +399,7 @@ export function clawtrateToolRow(
       title: t3,
     };
   if (code === "make_widget" || code === "update_widget") {
-    const title = titleText(call.engineTitle);
+    const title = titleText(widgetCall(call.engineTitle ?? "").name);
     if (title && !call.existed)
       return {
         action,
