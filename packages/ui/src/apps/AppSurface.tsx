@@ -27,10 +27,27 @@ interface SurfaceProps {
  * `onHeight` tells: a card in the chat.
  */
 export function AppSurface(props: SurfaceProps) {
-  return <Surface key={`${props.app.id}:${props.trial ?? ""}`} {...props} />;
+  const { connected, engine, pairing } = useClawtrateSelector(
+    ({ connection }) => ({
+      connected: connection.status === "connected" && connection.gatewayId !== null,
+      engine: connection.gatewayId ?? connection.saved?.engineId ?? null,
+      pairing: connection.pairingId ?? "",
+    }),
+    shallowEqual,
+  );
+  // Keep the drawn frame through a retry. A welcome confirms both the engine and
+  // the pairing (empty for this Mac's own engine).
+  const [place, setPlace] = useState({ engine, pairing });
+  if (connected && (engine !== place.engine || pairing !== place.pairing))
+    setPlace({ engine, pairing });
+  const key = JSON.stringify([place.engine, place.pairing, props.app.id, props.trial]);
+  return <Surface key={key} {...props} {...place} connected={connected} />;
 }
 
 function Surface({
+  connected,
+  engine,
+  pairing,
   app,
   trial,
   height,
@@ -39,18 +56,11 @@ function Surface({
   resting,
   onEdited,
   fallbackFocus,
-}: SurfaceProps) {
+}: SurfaceProps & { connected: boolean; engine: string | null; pairing: string }) {
   const bridge = useBridge();
-  const { connected, engine } = useClawtrateSelector(
-    ({ connection }) => ({
-      connected: connection.status === "connected",
-      engine: connection.gatewayId ?? connection.saved?.engineId ?? null,
-    }),
-    shallowEqual,
-  );
   const n = trial ?? app.version;
   const [shown, setShown] = useState<{ app: OpenApp; n: number } | null>(() => {
-    const already = trial === undefined && engine ? openAlready(engine, app.id, n) : null;
+    const already = trial === undefined && engine ? openAlready(engine, app.id, n, pairing) : null;
     return already && { app: already, n };
   });
   const [edited, setEdited] = useState(false);
