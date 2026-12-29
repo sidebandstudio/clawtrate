@@ -995,6 +995,11 @@ function withRunsOnLine(
   const from = runsOnOf(state, row.agent, row.subscription, row.model, row.effort, away);
   const now = runsOnOf(state, to.agent, to.subscription, to.model, to.effort, away);
   if (JSON.stringify(from) === JSON.stringify(now)) return events;
+  // What each chat had that goes back to the bot's with this, for Undo: events aren't kept as long.
+  const chats = events.flatMap((event) => {
+    const chat = event.kind === "task.model.set" ? state.task(event.taskId!) : undefined;
+    return chat === undefined ? [] : [{ taskId: chat.id, model: chat.model, effort: chat.effort }];
+  });
   const shown = {
     kind: "runs-on-changed",
     botId: row.id,
@@ -1003,6 +1008,7 @@ function withRunsOnLine(
     from,
     to: now,
     undone: false,
+    ...(chats.length > 0 && { chats }),
   };
   // On another machine it runs on the sign-in there: the agent's own.
   const found = away ? undefined : state.subscription(to.subscription);
@@ -2014,8 +2020,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   /**
    * Puts back what a bot's own change `changeId` of what the bot `botId` runs on replaced, in the
    * one `bot.update` that change was, while the bot still runs on all of what it set and nothing
-   * chose any of it since; its line says so. A bot made under that id after the change is another
-   * bot: nothing of it is undone.
+   * chose any of it since; its line says so. A chat that lost a model or an effort of its own to
+   * that change has them again, unless it has one of its own by now or may not. A bot made under
+   * that id after the change is another bot: nothing of it is undone.
    */
   "bot.runs-on.undo": (state, command, newId) =>
     decide(() => {
@@ -2049,12 +2056,20 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       };
       const put = BOT_DECIDERS["bot.update"]!(state, { ...command, payload: back }, newId);
       if ("refused" in put) return put;
+      const was = { ...row, ...from, subscription: from.subscriptionId, model: from.modelId };
+      const chats = (shown.chats ?? []).flatMap(({ taskId, model, effort }) => {
+        const chat = state.task(taskId);
+        if (chat?.botId !== row.id || chat.model !== null || chat.effort !== null) return [];
+        const own = { ...was, model: model ?? was.model };
+        if (googleChoiceRefused(state, command, row, own, was) !== undefined) return [];
+        return [{ kind: "task.model.set", taskId, payload: { model, effort } }];
+      });
       const undone = {
         kind: "bot.runs-on.undone",
         taskId: message!.taskId,
         payload: { changeId, messageId },
       };
-      return { ...put, events: [...put.events, undone] };
+      return { ...put, events: [...put.events, ...chats, undone] };
     }),
 
   "bot.picture": (state, command) =>

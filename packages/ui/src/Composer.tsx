@@ -4369,7 +4369,12 @@ export function Composer({
   }
   if (saysMessage) {
     rows.push(
-      <div className="shelf-row" data-wrap="" key="as-message" data-testid="as-message">
+      <div
+        className="shelf-row"
+        data-wrap=""
+        key={`as-message:${boxAsks}`}
+        data-testid="as-message"
+      >
         <span className="shelf-text" role="status">
           {MEANT_WORDS.line}
         </span>

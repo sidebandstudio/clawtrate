@@ -73,7 +73,7 @@ import {
 import { useRailFold } from "./rail-fold.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { listenForShortcuts } from "./window-keys.ts";
-import { Rail } from "./Rail.tsx";
+import { Rail, type FoundAway } from "./Rail.tsx";
 import { summarize, useSelection } from "./selection.ts";
 import {
   emptyVisits,
@@ -191,6 +191,7 @@ import { AppsView } from "./apps/AppsView.tsx";
 import { useAppRequest } from "./apps/app-request.ts";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
+import { sendKeptEntries } from "./apps/open-apps.ts";
 import { BriefShellContext, type BriefShell } from "./brief/BriefReply.tsx";
 import { botListStamp, sameShown, shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
@@ -723,6 +724,8 @@ export function Shell({
   } | null>(null);
   /** The words typed when a result was opened: Search opens with them again over a chat, until closed. */
   const [searchTerm, setSearchTerm] = useState("");
+  /** A result on another computer: the sidebar opens it there. */
+  const [foundAway, setFoundAway] = useState<FoundAway | null>(null);
   /** The message last opened from search, ringed in its chat while that chat is shown. */
   const [landed, setLanded] = useState<{
     key: string;
@@ -946,6 +949,9 @@ export function Shell({
       endRequests(allRead, read.bots);
     }
   }, [allRead, gatewayId, read.bots, allBots]);
+  useEffect(() => {
+    if (connectedNow && allRead && allRead === gatewayId) void sendKeptEntries(bridge);
+  }, [connectedNow, allRead, gatewayId, read.apps, bridge]);
   const { botTeams: teamsRead, routines: routinesRead } = read;
   useEffect(
     () => forgetRemovedSheets(read),
@@ -2250,6 +2256,14 @@ export function Shell({
         openBring();
         return;
       }
+      if (target.kind === "away") {
+        // The sidebar goes there, as from a press on its row. Settings and Routines give way to it.
+        const { homeId, botId, key } = target;
+        closePalette(false);
+        if (settingsShown) closeSettingsNow.current?.();
+        setFoundAway({ homeId, botId, ...(key !== undefined && { key }) });
+        return;
+      }
       if (target.kind === "routine") {
         closePalette(false);
         // A routine past those the app keeps is found by reading its bot's routines.
@@ -3184,6 +3198,7 @@ export function Shell({
           pictures={railWidth === RAIL_PICTURES && !settingsWide}
           botHomes={botHomes}
           botHomeId={botHomeId}
+          foundAway={foundAway}
           bots={selection.listed}
           knownBotIds={state.bots.map((bot) => bot.id)}
           tasksByBot={state.tasksByBot}
