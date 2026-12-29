@@ -416,6 +416,8 @@ export interface EngineServerOptions {
   calls?: boolean;
   /** Whether the people of a shared engine are managed here: `PEOPLE`, and only a test says otherwise. */
   people?: boolean;
+  /** How far apart a growing reply's pieces go: `LIVE_EVERY_MS`, and only a test says otherwise. */
+  liveEveryMs?: number;
   /** Said in the local owner's `welcome` alone, with or without an account. */
   google?: GoogleOffer;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
@@ -863,6 +865,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   const { calls: callsOn = CALLS, people: peopleManaged = PEOPLE } = options;
+  const { liveEveryMs = LIVE_EVERY_MS } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
   /**
@@ -3417,7 +3420,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /**
    * What streams in one followed task, for every connection that follows it: one subscription, each
    * piece made into a frame once. A message's first piece goes at once, and so does any that comes
-   * `LIVE_EVERY_MS` after the last; the ones between wait for the timer, only the newest of each
+   * `liveEveryMs` after the last; the ones between wait for the timer, only the newest of each
    * message. An event of the task never overtakes them (`beforeEvent`).
    */
   type LiveChannel = {
@@ -3427,7 +3430,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
      * sent yet. `aloud`: it is a reply on a call, read out as it is written, so nothing of it waits.
      */
     pieces: Map<string, { piece?: LivePiece; held: boolean; aloud: boolean }>;
-    /** Cancels the timer, while a piece went less than `LIVE_EVERY_MS` ago. */
+    /** Cancels the timer, while a piece went less than `liveEveryMs` ago. */
     timer?: (() => void) | undefined;
     unfollow: () => void;
   };
@@ -3449,9 +3452,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       sendPiece(each.piece!, channel.followers);
     }
   };
-  /** From a piece sent on: what comes within `LIVE_EVERY_MS` waits, and goes when it is over. */
+  /** From a piece sent on: what comes within `liveEveryMs` waits, and goes when it is over. */
   const pace = (channel: LiveChannel): void => {
-    channel.timer ??= clock.after(LIVE_EVERY_MS, () => {
+    if (liveEveryMs === 0) return;
+    channel.timer ??= clock.after(liveEveryMs, () => {
       channel.timer = undefined;
       if (![...channel.pieces.values()].some((each) => each.held)) return;
       sendHeld(channel);

@@ -28,7 +28,8 @@ async function engine() {
   const started = Promise.withResolvers<void>();
   const adapter: AgentAdapter = {
     kind: "scripted",
-    capabilities: () => new ScriptedAgent({ capabilities: { canSteer: true } }).capabilities(),
+    capabilities: () =>
+      new ScriptedAgent({ turns: [], capabilities: { canSteer: true } }).capabilities(),
     openSession: async () => ({
       subscribe: (each) => ((listener = each), () => {}),
       startTurn: async (turn) => {

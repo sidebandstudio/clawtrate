@@ -226,6 +226,8 @@ export interface StartEngineOptions {
   calls?: boolean;
   /** Whether the people of a shared engine are managed here: `PEOPLE`, and only a test says otherwise. */
   people?: boolean;
+  /** How far apart a growing reply's pieces go (`EngineServerOptions`): only a test says it. */
+  liveEveryMs?: number;
   /**
    * The person's Trash, where a bot deleted for good goes. Without it, or where it has no Trash,
    * the bot's folder is deleted.
@@ -1106,6 +1108,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(screen && { virtualScreen: true as const }),
       ...(options.calls === undefined ? {} : { calls: options.calls }),
       ...(options.people === undefined ? {} : { people: options.people }),
+      ...(options.liveEveryMs === undefined ? {} : { liveEveryMs: options.liveEveryMs }),
       lowOnSpace: () => lowOnSpace(folder),
       google: accounts.offered,
       ...(options.control?.platform === "darwin" &&

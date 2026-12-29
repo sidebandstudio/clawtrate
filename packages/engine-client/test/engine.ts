@@ -76,7 +76,8 @@ export function manualClock(): EngineClock & { advance(ms: number): void; step(m
  * `computer` the computer the engine says it runs on. `agents`, `env` and `setUp` replace the one
  * scripted `codex`, the agents' environment and the engine's installs and sign-ins. A bot deleted
  * for good goes to `trash`, a test's own; without it, its folder is deleted. `update` stands in for
- * the engine's own update program. Calls are on, whatever `CALLS` says.
+ * the engine's own update program. Calls are on, whatever `CALLS` says. Its clock moves only by hand,
+ * so each piece of a growing reply goes as its agent gives it; with `paced`, as an app gets them.
  */
 export async function engine(
   turns: (readonly ScriptStep[])[],
@@ -104,6 +105,7 @@ export async function engine(
     workHome?: string;
     /** The people of a shared engine are managed, whatever `PEOPLE` says. */
     people?: boolean;
+    paced?: true;
   } = {},
 ) {
   // A control socket's path has to be short: macOS's own temporary folder is long.
@@ -118,6 +120,7 @@ export async function engine(
     agents: options.agents ?? new Map([["codex", agent]]),
     env: options.env ?? {},
     calls: true,
+    ...(options.paced ? {} : { liveEveryMs: 0 }),
     ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
     ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),
     clock,
