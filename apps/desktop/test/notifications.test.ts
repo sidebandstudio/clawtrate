@@ -228,6 +228,7 @@ async function host(
   const changes: NotificationsSnapshot[] = [];
   const written: string[] = [];
   let chosen = 0;
+  let broughtForward = 0;
   // The engine's state as it is now: the last one the host was given.
   let now = options.initial ?? state([]);
   const notifications = startNotifications({
@@ -263,6 +264,7 @@ async function host(
     clearTimer: (timer) => ((timer as Timer).cleared = true),
     changed: (snapshot) => changes.push(snapshot),
     chosen: () => (chosen += 1),
+    bringForward: () => (broughtForward += 1),
   });
   const update = notifications.update;
   notifications.update = (next, live) => {
@@ -277,6 +279,7 @@ async function host(
     changes,
     written,
     chosen: () => chosen,
+    broughtForward: () => broughtForward,
     engineNow: (next: NoticeState & { botHomeId?: string }) => (now = next),
     clock,
     /** Every timer set, cleared or not. */
@@ -2857,6 +2860,50 @@ describe("notifications across launches on macOS", () => {
       expect(app.notifications.take()).toBeNull();
     },
   );
+
+  it.each(["working", "asking again"])(
+    "#7279: an older engine that no longer names the question brings the window forward without changing computers (%s)",
+    async (when) => {
+      const center = notificationCenter();
+      const there = { state: state([task(A)]), handlingEvent: () => false };
+      const clients = new Map([["there", there]]);
+      const switches: string[] = [];
+      const homes = {
+        homeClients: () => clients,
+        useBotHome: (id: string) => {
+          switches.push(id);
+          return true;
+        },
+      };
+      const first = await launch(center, { homes });
+      first.notifications.update(there.state, false);
+      there.handlingEvent = () => true;
+      there.state = state([askingFor(A, "q1")]);
+      first.notifications.update(there.state, true);
+      center.end(first.notifications.stop());
+      there.handlingEvent = () => false;
+      there.state = state([when === "working" ? task(A) : askingFor(A, "q2")]);
+      const app = await launch(center, { homes });
+      app.notifications.update(there.state, false);
+      center.click(QUESTION);
+      expect(switches).toEqual([]);
+      expect(app.broughtForward()).toBe(1);
+      expect(app.chosen()).toBe(0);
+      expect(app.notifications.take()).toBeNull();
+    },
+  );
+
+  it("#7279: the original question must still be named when the window takes an old alert", async () => {
+    const center = notificationCenter();
+    const first = await launch(center);
+    ask(first);
+    center.end(first.notifications.stop());
+    const app = await launch(center, { openedWith: center.click(QUESTION), initial: unread() });
+    app.notifications.update(state([askingFor(A, "q1")]), false);
+    expect(app.chosen()).toBe(1);
+    app.notifications.update(state([askingFor(A, "q2")]), false);
+    expect(app.notifications.take()).toBeNull();
+  });
 
   it("#7279: an answer after launch but before the window takes the notification cancels the opening", async () => {
     const center = notificationCenter();

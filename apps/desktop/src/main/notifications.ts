@@ -20,6 +20,7 @@ import {
   MAX_NOTIFY_TASK_ID_CHARS,
   MAX_TASK_NOTIFY_CHOICES,
   noticeStillOpens,
+  noticeRequestOpen,
   noticeTaskOver,
   notifyTaskListed,
   offUntil,
@@ -530,6 +531,8 @@ export function startNotifications(options: {
   changed(snapshot: NotificationsSnapshot): void;
   /** The person chose a notification: bring the window forward; it takes the target. */
   chosen(): void;
+  /** An old alert without a confirmed request brings only the window forward. */
+  bringForward?(): void;
   /** The app started with no window: what ended while it was closed is said then too. */
   startedAway?: boolean;
   /** The person chose the one for several things that wait: bring the window forward, with them. */
@@ -558,7 +561,7 @@ export function startNotifications(options: {
   let system: SystemNotifications = "unknown";
   let showing: string | null = null;
   let calling: string | null = null;
-  let pending: { target: NoticeTarget; homeId: string | undefined } | null = null;
+  let pending: { target: NoticeTarget; homeId: string | undefined; earlier: boolean } | null = null;
   let loaded = false;
   // The notifications shown and not yet chosen, closed or failed, the oldest first. Kept so each
   // stays alive for its choice. At most `MAX_NOTICES_SHOWN` count toward the bound, the oldest that
@@ -754,7 +757,7 @@ export function startNotifications(options: {
   };
 
   // A menu choice uses the same handoff even when the system shows no notifications.
-  const choose = (target: NoticeTarget, homeId?: string) => {
+  const choose = (target: NoticeTarget, homeId?: string, earlier = false) => {
     if (stopped) return;
     dropChoice();
     if (options.homes) {
@@ -767,7 +770,7 @@ export function startNotifications(options: {
         return;
       homeId = id;
     }
-    pending = { target, homeId };
+    pending = { target, homeId, earlier };
     options.chosen();
   };
 
@@ -781,22 +784,24 @@ export function startNotifications(options: {
   });
   const stateOf = (notice: RequestNotice): NoticeState | undefined =>
     options.homes ? options.homes.homeClients().get(notice.homeId ?? "")?.state : options.current();
-  const canOpen = (notice: RequestNotice) => {
-    const state = stateOf(notice);
-    return state !== undefined && noticeStillOpens(targetOf(notice), state);
-  };
-  const chooseOnceRead = (notice: RequestNotice) => {
+  // Only the click brings the window forward. A later list can still confirm a waiting choice.
+  const chooseOnceRead = (notice: RequestNotice, clicked = true) => {
     if (stopped) return;
-    dropChoice();
-    if (canOpen(notice)) {
-      const state = stateOf(notice);
-      if (state && !requestSettled(notice, state)) choose(targetOf(notice), notice.homeId);
-      return;
+    if (clicked) {
+      dropChoice();
+      pending = null;
     }
-    waitingChoice = { notice, timer: options.setTimer(dropChoice, MAX_CHOICE_WAIT_MS) };
+    const state = stateOf(notice);
+    if (state && noticeStillOpens(targetOf(notice), state)) {
+      dropChoice();
+      if (noticeRequestOpen(notice, state)) return choose(targetOf(notice), notice.homeId, true);
+    } else if (clicked) {
+      waitingChoice = { notice, timer: options.setTimer(dropChoice, MAX_CHOICE_WAIT_MS) };
+    }
+    if (clicked) options.bringForward?.();
   };
   const openWaitingChoice = () => {
-    if (waitingChoice && canOpen(waitingChoice.notice)) chooseOnceRead(waitingChoice.notice);
+    if (waitingChoice) chooseOnceRead(waitingChoice.notice, false);
   };
   const done = (kept: Kept) => {
     kept.gone = true;
@@ -808,11 +813,11 @@ export function startNotifications(options: {
     if (kept.choice.spent) return;
     done(kept);
     kept.choice.spent = true;
+    if (kept.earlier) return chooseOnceRead(kept.notice);
     // On macOS one the system closed is no longer here for `withdraw` when its request settles.
     const state = mac ? stateOf(kept.notice) : undefined;
     if (state && requestSettled(kept.notice, state)) return;
-    if (kept.earlier) chooseOnceRead(kept.notice);
-    else choose(targetOf(kept.notice), kept.notice.homeId);
+    choose(targetOf(kept.notice), kept.notice.homeId);
   };
 
   const show = (notice: HomeNotice) => {
@@ -1611,11 +1616,12 @@ export function startNotifications(options: {
     /** The notification the person chose, once, while it still names that very task. */
     take(): NoticeTarget | null {
       if (!pending) return null;
-      const { target, homeId } = pending;
+      const { target, homeId, earlier } = pending;
       pending = null;
       const state = options.current();
       if (homeId && state.botHomeId !== homeId) return null;
-      if (mac && requestSettled(target, state)) return null;
+      if (earlier ? !noticeRequestOpen(target, state) : mac && requestSettled(target, state))
+        return null;
       return noticeStillOpens(target, state) ? target : null;
     },
     /**
