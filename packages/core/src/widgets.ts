@@ -245,6 +245,8 @@ export type WidgetBlock = Shared &
         style?: WidgetTextStyle;
         tone?: Bound<WidgetTone>;
       }
+    /** Opens the chat with `say` written and not sent. Only medium and large: elsewhere iOS has one tap. */
+    | { type: "button"; text: string; say: string; icon?: Bound<WidgetIcon> }
   );
 
 export interface WidgetDesign {
@@ -301,7 +303,8 @@ export type ShownBlock =
       tone: WidgetTone;
       ends?: true;
     }
-  | { type: "time"; at: number; show: WidgetTime; style: WidgetTextStyle; tone: WidgetTone };
+  | { type: "time"; at: number; show: WidgetTime; style: WidgetTextStyle; tone: WidgetTone }
+  | { type: "button"; text: string; say: string; symbol?: string };
 
 export interface ShownMoment {
   /** Drawn from then on; the first from the update itself. */
@@ -588,6 +591,23 @@ function show(
         style: oneOf(block.style, WIDGET_TEXT_STYLES, "body", `${at}.style`),
         tone: tone(block.style === "note" || block.style === "label" ? "quiet" : "plain"),
       };
+    case "button": {
+      if (size !== "medium" && size !== "large")
+        return fail(at, `is for medium and large. A tap on a ${size} widget opens the chat.`);
+      const text = fill(block.text, scopes, `${at}.text`);
+      const say = fill(block.say, scopes, `${at}.say`);
+      if (text === "" || say === "") return fail(at, "needs words on it and words to say.");
+      const icon =
+        block.icon === undefined
+          ? undefined
+          : oneOf(
+              given(block.icon, scopes),
+              Object.keys(WIDGET_ICONS) as WidgetIcon[],
+              "sparkle",
+              `${at}.icon`,
+            );
+      return { type: "button", text, say, ...(icon && { symbol: WIDGET_ICONS[icon] }) };
+    }
     default:
       return fail(where, `"${String((block as { type?: unknown }).type)}" isn't a kind of block.`);
   }
