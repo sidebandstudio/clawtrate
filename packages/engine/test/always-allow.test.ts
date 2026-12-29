@@ -2,6 +2,7 @@
 // action to its bot's list, the engine answers that action itself from then on with no card, any
 // other action still asks, a rule still wins, and taking it off the list brings the card back.
 
+import { listBotRows } from "../src/bots/record.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import {
   ALLOWED_LIST_CHARS,
@@ -19,15 +20,18 @@ import { BEFORE_ALLOWED_AT } from "./helpers.ts";
 import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // A second credential that may read and operate but not manage.
+const MANAGER = "test-manager-without-owner";
 const OPERATOR = "operator-secret-2b8e-4c1d-9f70-3e5a";
 vi.mock("../src/wire/scopes.ts", async (actual) => {
   const real = await actual<typeof Scopes>();
   return {
     ...real,
     credentialScopes: (credential: string, ownerSecret: string) =>
-      credential === OPERATOR
-        ? ["read", "operate"]
-        : real.credentialScopes(credential, ownerSecret),
+      credential === MANAGER
+        ? ["read", "operate", "manage"]
+        : credential === OPERATOR
+          ? ["read", "operate"]
+          : real.credentialScopes(credential, ownerSecret),
   };
 });
 
@@ -78,6 +82,16 @@ const ask = (id: string, action: RequestAction, ruleAsked?: true): ScriptStep =>
   ...(ruleAsked && { ruleAsked }),
 });
 
+async function understandsReads(peer: Peer) {
+  peer.send({
+    t: "call",
+    id: "reads",
+    kind: "connection.understands",
+    payload: { allowedReads: true },
+  });
+  expect(await peer.next()).toMatchObject({ t: "answer", id: "reads", ok: true });
+}
+
 async function engineWith(turns: ScriptStep[][], capabilities: Partial<AgentCapabilities> = {}) {
   const home = join(tempDir("engine-always-allow-"), "home");
   const agent = new ScriptedAgent({ turns, capabilities });
@@ -89,6 +103,7 @@ async function engineWith(turns: ScriptStep[][], capabilities: Partial<AgentCapa
   });
   onTestFinished(() => engine.close());
   const peer = await owner(engine.port);
+  await understandsReads(peer);
   const botId = made(
     await command(peer, "bot.create", { name: "Ada", job: "Plans.", agent: "claude" }),
   );
@@ -113,6 +128,245 @@ async function answerOpen(peer: Peer, taskId: string, answer: Frame) {
     answer,
   });
 }
+
+describe("#5718: file reads", () => {
+  const folder = { kind: "read_folder", path: "/work/May" } as const;
+  const file = { kind: "read_file", path: "/work/notes.txt" } as const;
+  const wide = { kind: "tool", tool: "Read" } as const;
+  const once = { optionId: "allow_once" };
+  const read = (id: string, readScope: NonNullable<RequestAction["readScope"]>) =>
+    ask(id, {
+      ...wide,
+      readScope,
+      ...(readScope !== "once" &&
+        readScope.kind === "read_folder" && {
+          readFolders: readScope.path.endsWith("/drafts") ? ["1:3", "1:2"] : ["1:2"],
+        }),
+    });
+  const ok: ScriptStep = { type: "say", pieces: ["Done."] };
+
+  it("#5718: a replaced folder asks again and the new yes replaces only that folder", async () => {
+    const changed = (id: string) => ask(id, { ...wide, readScope: folder, readFolders: ["1:5"] });
+    const { peer, taskId, send, bot } = await engineWith([
+      [read("first", folder), ok],
+      [changed("replacement"), ok],
+      [changed("again"), ok],
+      [read("original", folder), ok],
+    ]);
+    for (const [n, id] of ["first", "replacement", "again", "original"].entries()) {
+      await send(id);
+      if (id !== "again")
+        expect(await answerOpen(peer, taskId, { ...once, readScope: folder })).toMatchObject({
+          ok: true,
+        });
+      await snapshotWhen(peer, taskId, turnsEnded(n + 1));
+      expect((await bot()).allowedReads).toHaveLength(1);
+    }
+  });
+
+  it("#5718: a nested disk or missing lookup has no standing answer from the folder above it", async () => {
+    const below = { ...folder, path: folder.path + "/disk/May" };
+    const { peer, taskId, send } = await engineWith([
+      [read("first", folder), ok],
+      [ask("mount", { ...wide, readScope: below, readFolders: ["2:4", "2:3"] }), ok],
+      [ask("unknown", { ...wide, readScope: below }), ok],
+    ]);
+    await send("First");
+    expect(await answerOpen(peer, taskId, { ...once, readScope: folder })).toMatchObject({
+      ok: true,
+    });
+    await snapshotWhen(peer, taskId, turnsEnded(1));
+    for (const [n, id] of ["mount", "unknown"].entries()) {
+      await send(id);
+      const pending = (await snapshotWhen(peer, taskId, asking)).requests as Frame[];
+      expect(pending.find((r) => r.status === "open")?.id).toBe(id);
+      if (id === "unknown")
+        expect(await answerOpen(peer, taskId, { ...once, readScope: below })).toMatchObject({
+          ok: false,
+        });
+      expect(await answerOpen(peer, taskId, once)).toMatchObject({ ok: true });
+      await snapshotWhen(peer, taskId, turnsEnded(n + 2));
+    }
+  });
+
+  it("#5718: only the shown read may be kept, by a manager, with no answer for a sibling folder", async () => {
+    const { engine, home, peer, taskId, send, bot, botId } = await engineWith([
+      [read("first", folder), ok],
+      [
+        read("same", folder),
+        read("below", { ...folder, path: "/work/May/drafts" }),
+        read("next", { ...folder, path: "/work/Maybe" }),
+        ok,
+      ],
+      [read("one", file), ok],
+      [read("again", file), read("other", { ...file, path: "/work/new.txt" }), ok],
+      [read("unknown", "once"), ok],
+      [ask("old", { ...wide, exact: true }), ok],
+    ]);
+    await send("Read");
+    const open = (await snapshotWhen(peer, taskId, asking)).requests as Frame[];
+    const operator = await connect(engine.port);
+    operator.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: OPERATOR });
+    expect(await operator.next()).toMatchObject({ t: "welcome" });
+    const answer = { ...once, readScope: folder };
+    expect(
+      await command(operator, "request.answer", {
+        turnId: open[0]!.turnId,
+        requestId: open[0]!.id,
+        answer,
+      }),
+    ).toMatchObject({ ok: false, reason: "not allowed" });
+    for (const stale of [
+      { ...once, always: true },
+      { ...once, readScope: file },
+      { ...answer, optionId: "decline" },
+    ])
+      expect(await answerOpen(peer, taskId, stale)).toMatchObject({ ok: false });
+    const manager = await connect(engine.port);
+    manager.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: MANAGER });
+    expect(await manager.next()).toMatchObject({
+      t: "welcome",
+      scopes: ["read", "operate", "manage"],
+    });
+    expect(
+      await command(manager, "request.answer", {
+        turnId: open[0]!.turnId,
+        requestId: open[0]!.id,
+        answer,
+      }),
+    ).toMatchObject({ ok: true });
+    await snapshotWhen(peer, taskId, turnsEnded(1));
+    expect(await bot()).not.toHaveProperty("allowed");
+    expect((await bot()).allowedReads).toMatchObject([folder]);
+    await understandsReads(operator);
+    operator.send({ t: "follow", stream: "shell" });
+    const limited = await until(operator, (each) => each.t === "shell");
+    expect((limited.bots as Frame[])[0]).not.toHaveProperty("allowedReads");
+    operator.send({ t: "unfollow", stream: "shell" });
+    for (const [n, id] of ["next", "one", "other", "unknown", "old"].entries()) {
+      await send(id);
+      const now = await snapshotWhen(peer, taskId, asking);
+      const pending = (now.requests as Frame[]).find((r) => r.status === "open")!;
+      expect(pending.id).toBe(id);
+      if (id === "unknown" || id === "old") {
+        expect(pending.action).not.toHaveProperty("exact");
+        expect(await answerOpen(peer, taskId, answer)).toMatchObject({ ok: false });
+        expect(await answerOpen(peer, taskId, { ...once, always: true })).toMatchObject({
+          ok: false,
+        });
+      }
+      expect(
+        await answerOpen(peer, taskId, id === "one" ? { ...once, readScope: file } : once),
+      ).toMatchObject({ ok: true });
+      await snapshotWhen(peer, taskId, turnsEnded(n + 2));
+    }
+    const previous = await owner(engine.port);
+    previous.send({ t: "follow", stream: "shell" });
+    const older = await until(previous, (each) => each.t === "shell");
+    expect((older.bots as Frame[])[0]).not.toHaveProperty("allowedReads");
+    expect((older.bots as Frame[])[0]).not.toHaveProperty("allowed");
+    // A previous app replacing the actions it knows cannot remove invisible reads.
+    expect(await command(previous, "bot.update", { botId, allowed: [] })).toMatchObject({
+      ok: true,
+    });
+    await engine.close();
+    // A previous engine on the same schema sees only kinds it can list and remove.
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    try {
+      expect(
+        db.prepare("SELECT allowed_json FROM bots WHERE id = ?").get(botId)?.allowed_json,
+      ).toBeNull();
+      expect(listBotRows(db).find((row) => row.id === botId)?.allowed).toEqual([
+        { ...folder, folderId: "1:2" },
+        file,
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("#5718: taking back one of two folder answers keeps the other after an older app edits the list", async () => {
+    const other = { ...folder, path: "/work/June" };
+    const { peer, engine, botId, taskId, send, bot } = await engineWith([
+      [read("may", folder), ok],
+      [read("june", other), ok],
+    ]);
+    for (const [n, readScope] of [folder, other].entries()) {
+      await send(readScope.path);
+      expect(await answerOpen(peer, taskId, { ...once, readScope })).toMatchObject({ ok: true });
+      await snapshotWhen(peer, taskId, turnsEnded(n + 1));
+    }
+    const previous = await owner(engine.port);
+    expect(await command(previous, "bot.update", { botId, allowed: [] })).toMatchObject({
+      ok: true,
+    });
+    expect((await bot()).allowedReads).toMatchObject([folder, other]);
+    expect(
+      await command(peer, "bot.update", {
+        botId,
+        edit: { allowed: { remove: [{ ...folder, on: null }] } },
+      }),
+    ).toMatchObject({ ok: true });
+    expect((await bot()).allowedReads).toMatchObject([other]);
+  });
+
+  it("#5718: Ask again removes only the old Read grant, leaving narrow reads and other actions", async () => {
+    const { engine, home, botId, taskId } = await engineWith([]);
+    await engine.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    const other = { kind: "tool", tool: "WebSearch" };
+    try {
+      db.prepare("UPDATE bots SET allowed_json = ? WHERE id = ?").run(
+        JSON.stringify([wide, other]),
+        botId,
+      );
+      db.prepare(`INSERT INTO meta(key,value) SELECT 'allowed-reads:' || bot_sequence || ':' || created_at || ':' || id, ?
+         FROM bots WHERE id = ?`).run(
+        JSON.stringify([
+          { action: { ...folder, folderId: "1:2" }, at: 1 },
+          { action: file, at: 2 },
+        ]),
+        botId,
+      );
+    } finally {
+      db.close();
+    }
+    const restarted = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: new Map([
+        [
+          "claude",
+          new ScriptedAgent({
+            turns: [
+              [read("outside", { ...folder, path: "/work/June" }), ok],
+              [read("inside", folder), read("ask", { ...folder, path: "/work/June" }), ok],
+            ],
+          }),
+        ],
+      ]),
+      env: {},
+    });
+    onTestFinished(() => restarted.close());
+    const peer = await owner(restarted.port);
+    await understandsReads(peer);
+    await command(peer, "message.send", { taskId, text: "Before" });
+    const before = await snapshotWhen(peer, taskId, turnsEnded(1));
+    expect((before.requests as Frame[])[0]?.answer).toMatchObject({ standing: true });
+    expect(
+      await command(peer, "bot.update", {
+        botId,
+        edit: { allowed: { remove: [{ ...wide, on: null }] } },
+      }),
+    ).toMatchObject({ ok: true });
+    peer.send({ t: "follow", stream: "shell" });
+    const shell = await until(peer, (each) => each.t === "shell");
+    expect(shell.bots).toMatchObject([{ allowed: [other], allowedReads: [folder, file] }]);
+    await command(peer, "message.send", { taskId, text: "After" });
+    const after = await snapshotWhen(peer, taskId, asking);
+    expect((after.requests as Frame[]).find((r) => r.status === "open")?.id).toBe("ask");
+  });
+});
 
 describe("#3705: Always allow on the engine", () => {
   it("#4320: an action allowed for good is asked about again on a card of a tool the bot asks about before each use", async () => {

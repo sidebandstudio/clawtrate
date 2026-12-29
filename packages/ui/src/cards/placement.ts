@@ -15,6 +15,7 @@
 import {
   isTerminal,
   serviceWaitId,
+  standsAt,
   takesAnswer,
   type BotMessageCard,
   type InterSessionMessage,
@@ -71,7 +72,7 @@ type PlacedWait = Pick<ServiceWaitCard, "seq" | "messageId" | "turnId"> & { seen
 /**
  * `inTime` (the desktop's conversation on the engine): a card still waiting for the person goes at
  * the end, as it did, until it is answered; any other goes where it arrived, after the last of its
- * run's rows stamped at or before it, never grouped under the message that started its run; one
+ * run's rows that stood there by then (`standsAt`), never grouped under the message that started its run; one
  * whose time is not known stays after that message. Without it, a run's cards follow that message,
  * in order.
  *
@@ -196,7 +197,7 @@ export function placeCards(
       // One whose time is not known keeps its place after the run's message.
       const at = arrived.get(refKey(ref)) ?? Number.POSITIVE_INFINITY;
       const row = Number.isFinite(at)
-        ? rows.findLast((item) => item.timestamp !== null && item.timestamp <= at)
+        ? rows.findLast((item) => item.timestamp !== null && standsAt(item)! <= at)
         : undefined;
       after(row?.id ?? run.anchorItemId, ref);
     }

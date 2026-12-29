@@ -6,8 +6,9 @@
 // (#6134): never by this page, which knows its id. One the engine keeps with the draft (a message
 // taken back or refused, #4791) needs only the engine's id. Of both, the id and what the file is
 // are kept in the browser's storage beside the draft's words, and outlive the window. A file that
-// the disk doesn't have goes with it. The names of both, in the order the box shows them, are kept
-// as well: Remove at a place takes off the same file after a restart.
+// the disk doesn't have goes with it, but one that could not be read leaves what it was (#6648), so
+// it is chosen again or removed in its place. The names of all, in the order the box shows them, are
+// kept as well: Remove at a place takes off the same file after a restart.
 
 import {
   ATTACHMENT_TTL_MS,
@@ -47,6 +48,8 @@ export type Attached = {
   unkept?: "full" | "other" | undefined;
   /** Nothing is left of it to send: gone from where it was kept, or sent with another message. */
   missing?: "gone" | "sent";
+  /** It could not be read, so the host never got it: only the person can choose it again. */
+  unreadable?: true;
   /** Why the host did not take it. The gateway's limits are checked as the chip is drawn. */
   error: string | null;
   /** A picture's thumbnail (`previewOf`): it is shown as a tile, not a chip. */
@@ -77,9 +80,25 @@ export const attachedAs = ({ besideSecret, ...info }: SavedFile): Attached => ({
   ...(besideSecret && { besideSecret }),
 });
 
+/** What the browser keeps of a file: as the engine or the host holds it, or as one never read was. */
+function entryOf(file: Attached): AttachmentInfo | null {
+  if (!file.unreadable) return file.info;
+  try {
+    return attachmentInfoOf({
+      ...{ id: file.key, fileName: file.name },
+      ...{ mimeType: file.mimeType, sizeBytes: file.bytes },
+    });
+  } catch {
+    // A name no list may hold: with it there, none of the others would be read back.
+    return null;
+  }
+}
+/** One that could not be read, and says so after a restart too; never one added beside a secret. */
+const staysUnread = (file: Attached) =>
+  file.unreadable === true && !file.besideSecret && entryOf(file) !== null;
 /** A file that lives in this window alone: a restart loses it. */
 export const isOnlyHere = (file: Attached) =>
-  !file.onEngine && (!file.onDisk || file.unkept !== undefined);
+  !file.onEngine && !staysUnread(file) && (!file.onDisk || file.unkept !== undefined);
 /** One that waits on this device, and is still there. */
 export const isHere = (file: Attached) => !file.onEngine && !file.missing;
 /** Still being read or written: the host hasn't confirmed a local copy for the next start. */
@@ -137,13 +156,16 @@ export const keepsFilesAway = (scope: string | null | undefined): boolean =>
 /** What the browser keeps of a draft's files, under a name each: the engine's, and the disk's. */
 const HELD = "clawtrate.draft-held-files.";
 export const isHeldFileList = (name: string): boolean => name.startsWith(HELD);
-/** The ids of both, as the box shows them. */
+/** What it keeps of those that could not be read, by their chips' keys: no host has them. */
+const UNREAD = "clawtrate.draft-unread-files.";
+export const isUnreadFileList = (name: string): boolean => name.startsWith(UNREAD);
+/** The ids of all of them, as the box shows them. */
 const ORDER = "clawtrate.draft-file-order.";
 export const isFileOrder = (name: string): boolean => name.startsWith(ORDER);
 const LASTING: readonly {
   start: string;
   lasts(file: Attached): boolean;
-  as: Pick<Attached, "onEngine" | "onDisk">;
+  as: Partial<Attached>;
 }[] = [
   {
     start: "clawtrate.draft-engine-files.",
@@ -160,6 +182,7 @@ const LASTING: readonly {
       (file.onDisk === true || file.wasNamed === true || (hasDisk() && file.info !== null)),
     as: { onDisk: true },
   },
+  { start: UNREAD, lasts: staysUnread, as: { info: null, unreadable: true } },
 ];
 
 /** What is kept of a file, with the time that tells it from another of its name (#6575). */
@@ -191,14 +214,15 @@ function storedOrder(key: string): string[] {
   }
 }
 
-const infosOf = (files: readonly Attached[]) => files.flatMap(({ info }) => (info ? [info] : []));
+const infosOf = (files: readonly Attached[]) => files.flatMap((file) => entryOf(file) ?? []);
 /** The same as they are kept: one added beside a secret, which the engine has, without its name. */
 const savedOf = (files: readonly Attached[]): StoredFile[] =>
-  files.flatMap(({ info, besideSecret, changed }) => {
-    if (!info) return [];
-    if (besideSecret) return [{ ...unnamed(info), besideSecret }];
-    return [changed === undefined ? info : { ...info, changed }];
-  });
+  files.flatMap((file) =>
+    infosOf([file]).map((info) => {
+      if (file.besideSecret) return { ...unnamed(info), besideSecret: true as const };
+      return file.changed === undefined ? info : { ...info, changed: file.changed };
+    }),
+  );
 const without = <T extends AttachmentInfo>(files: readonly T[], gone: readonly AttachmentInfo[]) =>
   files.filter(({ id }) => !gone.some((each) => each.id === id));
 
@@ -218,7 +242,7 @@ export function keptFilesOf(scope: string | null | undefined, taskKey: string): 
   // Known here from now on, so a change this window makes (taken off, sent, moved) counts for them.
   const order = storedOrder(key);
   // One from before the order was kept has no place there: it stays where it was, after the rest.
-  const placeOf = ({ info }: Attached) => order.indexOf(info?.id ?? "") + 1 || Infinity;
+  const placeOf = (file: Attached) => order.indexOf(entryOf(file)?.id ?? "") + 1 || Infinity;
   const files = [...stored, ...here].toSorted((a, b) =>
     placeOf(a) === placeOf(b) ? 0 : placeOf(a) - placeOf(b),
   );
