@@ -113,10 +113,7 @@ describe("Clawtrate opens at login so bots can keep using this Mac", () => {
     expect(items.added).toBe(1);
     items.remove();
     rmSync(join(dir, "login-item-added"));
-    const ask = () => {
-      throw new Error("The engine remembers the decision.");
-    };
-    loginItemKeeper(true, items, loginItemHistory(dir, home), ask)(engine(["otto"]));
+    loginItemKeeper(true, items, loginItemHistory(dir, home))(engine(["otto"]));
     expect(items.added).toBe(1);
     expect(items.status()).toBe("not-registered");
     expect(existsSync(join(dir, "login-item-added"))).toBe(true);
@@ -133,37 +130,20 @@ describe("Clawtrate opens at login so bots can keep using this Mac", () => {
     expect(items.added).toBe(0);
   });
 
-  it.each([false, true])(
-    "#7414: an older restore with neither mark waits for a visible question and remembers %s",
-    async (yes) => {
-      const items = loginItems();
-      const once = mark();
-      const answer = Promise.withResolvers<boolean>();
-      let visible = false;
-      let asked = 0;
-      const ask = () => {
-        if (!visible) return null;
-        asked++;
-        return answer.promise;
-      };
-      const keep = loginItemKeeper(true, items, once, ask);
-      keep(engine(["otto"]));
-      expect(asked).toBe(0);
-      expect(once.added()).toBe(false);
-      visible = true;
-      keep(engine(["otto"]));
-      keep(engine(["otto", "mia"]));
-      expect(items.added).toBe(0);
-      answer.resolve(yes);
-      await answer.promise;
-      expect(items.added).toBe(yes ? 1 : 0);
-      expect(once.added()).toBe(true);
-      items.remove();
-      loginItemKeeper(true, items, once, ask)(engine(["otto"]));
-      expect(asked).toBe(1);
-      expect(items.status()).toBe("not-registered");
-    },
-  );
+  it("#7414: an older restore with neither mark adds once and marks both folders", () => {
+    const dir = tempDir("login-item-");
+    const home = join(dir, "engine");
+    mkdirSync(home);
+    const items = loginItems();
+    loginItemKeeper(true, items, loginItemHistory(dir, home))(engine(["otto"]));
+    expect(items.added).toBe(1);
+    expect(existsSync(join(dir, "login-item-added"))).toBe(true);
+    expect(existsSync(join(home, "login-item-added"))).toBe(true);
+    items.remove();
+    loginItemKeeper(true, items, loginItemHistory(dir, home))(engine(["otto"]));
+    expect(items.added).toBe(1);
+    expect(items.status()).toBe("not-registered");
+  });
 
   it("#7414: no registration if the engine cannot keep its copy of the decision", () => {
     const dir = tempDir("login-item-");

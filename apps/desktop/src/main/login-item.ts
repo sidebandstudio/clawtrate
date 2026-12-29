@@ -57,37 +57,12 @@ export function loginItemKeeper(
   realMac: boolean,
   items: LoginItems,
   once: AddedOnce,
-  // An existing engine with neither mark may predate the engine's copy. Wait for a window.
-  ask?: () => Promise<boolean> | null,
 ): (state: Pick<ClawtrateState, "connection" | "bots" | "tasksByBot"> | null) => void {
   let tried = false;
-  let latest: Parameters<typeof keepOpenAtLogin>[1] = null;
   return (state) => {
-    latest = state;
     if (tried || !realMac || !botsHere(state)) return;
-    if (once.added()) {
-      tried = true;
-      return;
-    }
-    if (!ask) {
-      tried = true;
-      keepOpenAtLogin(realMac, state, items, once);
-      return;
-    }
-    if (isAdded(items.status())) {
-      tried = true;
-      once.mark();
-      return;
-    }
-    const answer = ask();
-    if (answer === null) return;
     tried = true;
-    void answer
-      .then((yes) => {
-        if (yes) keepOpenAtLogin(realMac, latest, items, once);
-        else once.mark();
-      })
-      .catch(() => {});
+    keepOpenAtLogin(realMac, state, items, once);
   };
 }
 
