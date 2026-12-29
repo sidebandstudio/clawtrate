@@ -57,6 +57,10 @@ type ComputerStatus =
   | { status: "capture-failed" | "confirmation" | "dialog" }
   /** The input would have landed in Clawtrate, so it wasn't sent. The session stays open. */
   | { status: "own-window" }
+  /** The app there isn't in front, so it wasn't sent. */
+  | { status: "behind" }
+  /** It was sent, but the host could not verify where it landed. */
+  | { status: "elsewhere" }
   /**
    * The person uses the keyboard or mouse, so it wasn't sent. `quiet` answers this until they have
    * stopped for 3 seconds. Then `stale`, or `ready` when all they did was before the last picture.

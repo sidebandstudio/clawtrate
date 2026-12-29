@@ -37,6 +37,15 @@ export function computerWords(host?: string) {
     "capture-failed": `Clawtrate couldn't capture the screen on ${it}.`,
     confirmation: `Screen capture needs confirmation on ${it}.`,
     dialog: `A person needs to answer the dialog on ${it}.`,
+    /** A press that did it itself, by closing its window or opening another, looks the same. */
+    elsewhere:
+      `This was sent, but Clawtrate couldn't tell where it landed on ${it}. The window may have ` +
+      "moved, closed or been covered. Take a fresh screenshot, and don't repeat the action " +
+      "before you have looked.",
+    /** Another app is in front of the one there. Never which one. */
+    behind:
+      `The app there isn't the one in front on ${it}, so this wasn't sent. Bring it to the front ` +
+      "with cmd+tab or cmd+space, then take a fresh screenshot.",
     // The person used the keyboard or mouse there: before it, or with a part of a text typed.
     meanwhile: `The person used ${it} meanwhile, so this wasn't sent.`,
     /** While a piece of a text was typed, so nothing is known of the rest of it. */
