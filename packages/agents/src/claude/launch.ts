@@ -212,6 +212,8 @@ export interface QueryLike extends AsyncIterable<SDKMessage> {
    * for it sends nothing more. Its `commands` are what Claude Code offers by name.
    */
   initializationResult?(): Promise<SDKControlInitializeResponse>;
+  mcpServerStatus?: Query["mcpServerStatus"];
+  getContextUsage?: Query["getContextUsage"];
   close(): void;
 }
 

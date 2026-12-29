@@ -408,6 +408,7 @@ interface WhereItRuns {
 }
 
 export interface EngineServerOptions {
+  skillSamples?: boolean;
   record: EngineRecord;
   /** Takes a Stop the record refused (`TurnRunner.stopUnsaved`): whether it stopped anything. */
   stopUnsaved?: (command: Command) => boolean;
@@ -3059,6 +3060,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       role === "member" && kind === "work.counts"
         ? { ...frame.payload, use: false }
         : frame.payload;
+    if (
+      kind === "agent.ask" &&
+      payload.skillSample !== undefined &&
+      (!options.skillSamples || !scopes.includes("manage"))
+    )
+      return { t: "answer", id, ok: false, reason: "not allowed" };
     const [needs, table] =
       frame.t === "read"
         ? [readScope(kind), readTable]
@@ -4167,6 +4174,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       askFirst: { tools: [...ASK_FIRST_TOOLS], on: ASKS_HELD },
       queueSends: true,
       sendsAsRun: true,
+      ...(options.skillSamples &&
+        given.includes("manage") &&
+        given.includes("operate") && { skillSamples: true as const }),
       ...(seesMachines(connection) && { retryTargets: true as const }),
       waitsAsSent: true,
       ...(given.includes("operate") && { handTo: {} }),

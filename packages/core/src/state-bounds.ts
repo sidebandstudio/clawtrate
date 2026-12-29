@@ -1773,6 +1773,7 @@ const connection = object<ConnectionState>()({
   queueSends: FLAG,
   sendsAsRun: FLAG,
   retryTargets: FLAG,
+  skillSamples: FLAG,
   waitsAsSent: FLAG,
   handTo: FLAG,
   library: FLAG,

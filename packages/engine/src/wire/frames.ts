@@ -5350,6 +5350,8 @@ export type ServerFrame =
       sendsAsRun?: true;
       /** A message sent with retryOn runs only on the named computer and subscription. */
       retryTargets?: true;
+      /** Protected, individually cancellable skill questions on agent.ask. */
+      skillSamples?: true;
       /**
        * A person's message that waits for a run goes on the computer, subscription and model its bot
        * had as it was sent, or asks (`Turn.meantFor`, answered with `queued.send-with`). An engine

@@ -440,7 +440,7 @@ export class CodexAdapter implements AgentAdapter {
     const limits = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
     return withDeadline(program, limits, async (signal) => {
       const codex = await this.#codex(input.env, this.#options.startProgram, signal);
-      const toolServers = await this.#toolServers(input, codex, signal);
+      const toolServers = await this.#toolServers(input, codex, signal, input.skillSample === true);
       // Only Codex needs files. The engine owns cleanup, including after Stop or a restart.
       for (const [index, data] of (input.images ?? []).entries()) {
         await writeFile(join(input.cwd, previewName(index)), Buffer.from(data, "base64"), {
@@ -588,8 +588,8 @@ export class CodexAdapter implements AgentAdapter {
     const limits = { deadlineMs: CODEX_TOOL_SERVER_LIST_MS, signal };
     return withDeadline("Codex", limits, async (reading) => {
       refuseNul(call);
-      const { code, stdout } = await runProgram(start, call, "Codex", reading);
-      if (code !== 0) throw new Error("Could not read Codex's tool servers");
+      const { code, stdout, stdoutCut } = await runProgram(start, call, "Codex", reading);
+      if (code !== 0 || stdoutCut) throw new Error("Could not read Codex's tool servers");
       return stdout;
     });
   }

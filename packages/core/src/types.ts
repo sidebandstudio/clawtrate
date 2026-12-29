@@ -240,6 +240,8 @@ export type ConnectionState = {
   sendsAsRun?: boolean;
   /** The engine checks the destination named by a retry before accepting it and at turn start. */
   retryTargets?: boolean;
+  /** This engine accepts protected skill questions from this viewer. */
+  skillSamples?: boolean;
   /**
    * A message that waits for a run goes on what its bot ran on as it was sent, or asks (its
    * welcome's `waitsAsSent`). False on an engine from before, which runs it on whatever the bot has

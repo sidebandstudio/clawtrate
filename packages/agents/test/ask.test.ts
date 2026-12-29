@@ -15,6 +15,9 @@ import {
   type ProgramResult,
   type StartProgram,
 } from "../src/index.ts";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { QueryLike, RunQuery } from "../src/claude/launch.ts";
+import { AsyncQueue } from "../src/claude/queue.ts";
 import { questionLines } from "../src/ask.ts";
 import { programStarter, spawnProgram } from "../src/name.ts";
 import { claude } from "./claude/harness.ts";
@@ -589,5 +592,136 @@ describe("image references on a question", () => {
       expect(readFileSync(path, "base64")).toBe(data);
       if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
     });
+  });
+});
+
+describe("protected skill samples", () => {
+  const sample = { ...input, skillSample: true as const };
+  const refused = { failure: { kind: "other", notLimited: true } };
+  const context = { systemTools: [], mcpTools: [], memoryFiles: [], agents: [] };
+  const init = { claude_code_version: "2.1.337", commands: [] };
+  function limited(overrides: Record<string, unknown> = {}, tools: string[] = []) {
+    const sent: unknown[] = [];
+    const closed = vi.fn();
+    const opened = Promise.withResolvers<void>();
+    const run: RunQuery = vi.fn(({ prompt, options }: Parameters<RunQuery>[0]) => {
+      const out = new AsyncQueue<SDKMessage>();
+      opened.resolve();
+      void (async () => {
+        for await (const row of prompt) {
+          sent.push(row.message.content);
+          out.push({
+            type: "system",
+            subtype: "init",
+            tools,
+            skills: [],
+            plugins: [],
+            mcp_servers: [],
+            permissionMode: "dontAsk",
+          } as unknown as SDKMessage);
+          out.push(JSON.parse(claudeResult({ result: "Amber." })) as SDKMessage);
+        }
+      })();
+      return {
+        [Symbol.asyncIterator]: () => out,
+        initializationResult: async () => init,
+        mcpServerStatus: async () => [],
+        getContextUsage: async () => context,
+        getHooksListing: async () => ({ hooks: [] }),
+        close() {
+          closed(options);
+          out.end();
+        },
+        ...overrides,
+      } as unknown as QueryLike;
+    });
+    const fallback = vi.fn(standIn({ code: 1, stdout: "" }).start);
+    const agent = new ClaudeAdapter({
+      run,
+      startProgram: fallback,
+      claudePath: claude.path,
+      managedToolServersPath: join(claude.dir, "managed-mcp.json"),
+    });
+    return { agent, closed, sent, opened: opened.promise, run, fallback };
+  }
+
+  it("#94: withholds the skill until the same limited Claude process answers every startup check", async () => {
+    const checked = Promise.withResolvers<typeof context>();
+    const stand = limited({ getContextUsage: () => checked.promise });
+    const answer = stand.agent.askOnce(sample);
+    await stand.opened;
+    expect(stand.sent).toEqual([]);
+    checked.resolve(context);
+    expect(await answer).toEqual({ answer: "Amber." });
+    expect(stand.sent).toEqual([askPrompt(input.prompt)]);
+    expect(stand.closed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tools: [],
+        skills: [],
+        mcpServers: {},
+        strictMcpConfig: true,
+        persistSession: false,
+        settingSources: [],
+        maxTurns: 1,
+        permissionMode: "dontAsk",
+        env: expect.objectContaining({
+          CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+          CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+        }),
+      }),
+    );
+    expect(await limited({}, ["Read"]).agent.askOnce(sample)).toEqual(refused);
+  });
+
+  it("#94: refuses old, unexpected and incomplete Claude starts without sending a sample or retrying", async () => {
+    for (const changed of [
+      {
+        initializationResult: async () => {
+          throw new Error("unknown --no-session-persistence");
+        },
+      },
+      { initializationResult: async () => ({ ...init, claude_code_version: "2.1.300" }) },
+      { initializationResult: async () => ({ ...init, commands: [{ name: "mine" }] }) },
+      { mcpServerStatus: async () => [{ name: "other" }] },
+      { getContextUsage: async () => ({ ...context, memoryFiles: ["mine"] }) },
+      { getContextUsage: async () => ({ ...context, systemTools: ["Read"] }) },
+      { getContextUsage: async () => ({}) },
+      { getHooksListing: async () => ({ hooks: [{ event: "UserPromptSubmit" }] }) },
+    ]) {
+      const stand = limited(changed);
+      expect(await stand.agent.askOnce(sample)).toEqual(refused);
+      expect(stand.sent).toEqual([]);
+      expect(stand.closed).toHaveBeenCalledTimes(1);
+      expect(stand.run).toHaveBeenCalledTimes(1);
+      expect(stand.fallback).not.toHaveBeenCalled();
+    }
+  });
+
+  it("#94: a silent Claude startup closes after five seconds and a late reply gets no prompt", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const check = Promise.withResolvers<typeof context>();
+    const stand = limited({ getContextUsage: () => check.promise });
+    const answer = stand.agent.askOnce(sample);
+    await stand.opened;
+    vi.advanceTimersByTime(5000);
+    expect(await answer).toEqual(refused);
+    check.resolve(context);
+    await Promise.resolve();
+    expect(stand.sent).toEqual([]);
+    expect(stand.closed).toHaveBeenCalledTimes(1);
+  });
+
+  it("#94: Codex never receives the sample after a failed, cut or unreadable tool server list", async () => {
+    for (const list of [
+      { code: 1, stdout: "[]" },
+      { code: 0, stdout: "[]", stdoutCut: true as const },
+      { code: 0, stdout: "[{}]" },
+      { code: 0, stdout: "unreadable" },
+    ]) {
+      const stand = standIn({ code: 0, stdout: ADAPTERS.codex.answer("Amber") }, list);
+      await expect(ADAPTERS.codex.adapter(stand.start).askOnce(sample)).rejects.toThrow();
+      expect(stand.asked()).toEqual([]);
+    }
   });
 });

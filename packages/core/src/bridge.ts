@@ -1304,6 +1304,8 @@ export type BridgeCommand =
    */
   | {
       type: "askAgent";
+      /** A skill sample, with the id its page uses to cancel just this try. */
+      sampleId?: string;
       /** A separate artwork request on a subscription offering ChatGPT plan generation. */
       illustration?: true;
       wait?: "short" | "long";
@@ -1316,7 +1318,7 @@ export type BridgeCommand =
       prompt: string;
       schema?: Record<string, unknown>;
     }
-  | { type: "stopAskingAgent" }
+  | { type: "stopAskingAgent"; sampleId?: string }
   | { type: "listAskableSubscriptions" }
   /**
    * On the engine, bringing bots over from another product's home on its computer: the homes it
@@ -5118,6 +5120,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("invalid shape");
       return {
         type: "askAgent",
+        ...(command.sampleId === undefined ? {} : { sampleId: id(command.sampleId, "sample") }),
         ...(illustration ? { illustration: true as const } : {}),
         ...(wait === undefined ? {} : { wait }),
         subscription: id(command.subscription, "subscription"),
@@ -5131,6 +5134,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     }
     case "stopAskingAgent":
+      return {
+        type: command.type,
+        ...(command.sampleId === undefined ? {} : { sampleId: id(command.sampleId, "sample") }),
+      };
     case "listAskableSubscriptions":
       return { type: command.type };
     case "importHomes":

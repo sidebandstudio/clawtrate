@@ -1470,6 +1470,8 @@ A session's start text tells the bot, after its own files and ahead of the engin
 
 Studio, the theme designer in Settings › Appearance, uses [`agent.ask`](../packages/engine/src/tasks/asking.ts) to ask a subscription's agent one question without starting a task. Each connection can have one question in progress. A second on that connection gets `busy`, even when the engine is full.
 
+A test engine started with `CLAWTRATE_SKILL_SAMPLES=1` offers `skillSamples` in its welcome only to devices with both `manage` and `operate`. The skill page uses `agent.ask` with `skillSample: true` and a question ID. Stop must match both the connection and the ID. Claude Code has five seconds to confirm a limited start before it receives the text. Codex must list its tool servers so the engine can turn them off. The theme designer keeps its own launch.
+
 Across all connections the engine accepts up to three questions at once. A fourth gets `engine-busy` immediately. The engine starts no program and queues nothing for that request. The person can try again as soon as any question ends.
 
 The engine lists the subscriptions that can answer in `agent.ask.subscriptions`. Its `asks` entry for each agent says whether the engine accepts an effort and, for agents that can report a start, gives the first-reply and total limits in milliseconds. Older apps read the subscription ids alone.

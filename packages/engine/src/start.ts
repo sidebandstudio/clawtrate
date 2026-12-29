@@ -1094,6 +1094,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       !tools.computer &&
       virtualScreen(env, record, names.own);
     server = await startEngineServer({
+      skillSamples: env.CLAWTRATE_SKILL_SAMPLES === "1",
       lostFiles,
       record,
       stopUnsaved: (command) => runner?.stopUnsaved(command) === true,
