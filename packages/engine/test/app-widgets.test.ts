@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { appWidgetData, widgetApp } from "../src/apps/widget.ts";
+import { KEPT_FROM_APP, readAppRecords } from "../src/tools/apps.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import { makeWidget, updateWidget, widgetGuide } from "../src/tools/widgets.ts";
 import { appSetUp, SETS } from "./app-record.ts";
@@ -91,9 +92,14 @@ it("#7457: widget tools refuse unreadable or ill-typed questions and the guide n
       { design: { ...design, freshMinutes: 30 }, app: { id, values: { n } }, values },
       context,
     );
-  expect(() => make(count)).toThrow("saved app");
+  expect(() =>
+    makeWidget.run(
+      { design, app: { id, values: { n: count } } },
+      { ...context, botId: "pip", taskId: s.taskId },
+    ),
+  ).toThrow("saved app");
   s.ok("app.save", { appId: id });
-  expect(() => make(count)).toThrow("can read");
+  expect(() => make(count)).toThrow("access");
   s.ok("app.access.set", { appId: id, botId, level: "read" });
   expect(() => make({ ...count, in: "other" })).toThrow("collection");
   expect(() => make({ ...weight, field: "exercise" })).toThrow("number");
@@ -103,10 +109,10 @@ it("#7457: widget tools refuse unreadable or ill-typed questions and the guide n
   expect(() => make({ ...count, where: { weight: { from: 1 } } })).toThrow("where");
   expect(() => make(count, { n: 0 })).toThrow("only in app.values");
   s.add(id, "one", { exercise: "Private entry" });
-  make(count, { unit: "sets" });
+  const made = make({ in: "sets", take: "latest", field: "exercise" }, { unit: "sets" });
   const widget = s.record().view((state) => state.shellWidgets()[0]!.id);
   const app = { id, values: { n: { in: "sets", take: "latest", field: "exercise" } } };
-  updateWidget.run({ widget, app }, context);
+  const updated = updateWidget.run({ widget, app }, context);
   expect(s.record().view((state) => state.shellWidgets()[0])).toMatchObject({
     appId: id,
     widget: { moments: [{ sizes: { small: { text: "Private entry sets" } } }] },
@@ -114,7 +120,9 @@ it("#7457: widget tools refuse unreadable or ill-typed questions and the guide n
   expect(s.record().view((state) => state.shellWidgets()[0]!.widget)).not.toHaveProperty("staleAt");
   const guide = widgetGuide.run({ widget }, context);
   expect(guide).toContain(JSON.stringify(app));
-  expect(guide).not.toContain("Private entry");
+  expect(JSON.stringify([made, updated, guide, widgetGuide.run({}, context)])).not.toContain(
+    "Private entry",
+  );
   const meter = { name: "Lifts", sizes: { small: { type: "meter", value: "{n}" } } };
   expect(() => updateWidget.run({ widget, design: meter }, context)).toThrow("widget_guide");
   expect(
@@ -205,4 +213,109 @@ it("#7457: at midnight the timeline rolls forward even with no new entry", async
   vi.advanceTimersByTime(3000);
   expect(moments()[0]!.sizes.small).toMatchObject({ text: "0 sets" });
   expect(moments().at(-1)?.at).toBe(new Date(2027, 0, 6).getTime());
+});
+
+it("#7457: button drafts can use an App's numbers and dates but never text or rows, even when empty", async () => {
+  const s = await appSetUp();
+  const id = s.make();
+  s.ok("app.save", { appId: id });
+  const latest = (field: string) => ({ ...count, take: "latest", field });
+  const app = {
+    id,
+    values: {
+      n: count,
+      date: latest("day"),
+      title: latest("exercise"),
+      rows: { ...count, take: "list" },
+    },
+  };
+  const button = (say: string) => ({ type: "button", text: "Log", say });
+  const own = { botId: "pip", taskId: s.taskId };
+  const layout = (medium: unknown) => ({ name: "Log", sizes: { medium } });
+  const make = { ...own, app, data: { values: { unit: "sets" } } };
+  expect(
+    s.send("widget.make", { ...make, design: layout(button("Log { title }")) }).error,
+  ).toContain("say");
+  const widgetId = s.ok("widget.make", {
+    ...make,
+    design: layout(button("Log {n} {unit} on {date}")),
+  });
+  for (const block of [
+    button("Log {rows.0.exercise}"),
+    { type: "list", each: "{rows}", row: button("Log {weight}") },
+    { ...button("Log {title}"), when: "title" },
+  ])
+    expect(s.send("widget.change", { ...own, widgetId, design: layout(block) }).error).toContain(
+      "say",
+    );
+});
+
+it("#7457: making and updating a widget respect the same Google restrictions as reading the App", async () => {
+  const s = await appSetUp();
+  const id = s.make();
+  const botId = "june";
+  s.ok("app.save", { appId: id });
+  s.ok("app.access.set", { appId: id, botId, level: "read" });
+  s.db.prepare("INSERT INTO meta (key, value) VALUES (?, 'mail')").run(`google-read-in:${id}`);
+  const context = {
+    botId,
+    taskId: s.task(botId),
+    record: s.record(),
+    commit: (kind: string, payload: Record<string, unknown>) =>
+      s.record().commit({ id: randomUUID(), kind, payload, at: now }),
+  } as ToolContext;
+  const make = () => makeWidget.run({ design, app: { id, values: { n: count } } }, context);
+  make();
+  const widget = s.record().view((state) => state.shellWidgets()[0]!.id);
+  expect(s.record().view((state) => state.googleReadIn(context.taskId))).toEqual(["mail"]);
+  s.db.exec(`UPDATE bots SET agent = 'opencode', subscription = 'opencode',
+    model = 'opencode/free', model_subscription = 'opencode' WHERE id = 'june'`);
+  const later = { ...context, taskId: s.task(botId) };
+  expect(() => readAppRecords.run({ app: id, collection: "sets", limit: 1 }, later)).toThrow(
+    KEPT_FROM_APP,
+  );
+  expect(() => makeWidget.run({ design, app: { id, values: { n: count } } }, later)).toThrow(
+    KEPT_FROM_APP,
+  );
+  expect(() => updateWidget.run({ widget, design }, later)).toThrow(KEPT_FROM_APP);
+});
+
+it("#7457: a refresh keeps all used fields and drops oldest rows only when the shown fields are too large", async () => {
+  const s = await appSetUp();
+  vi.useFakeTimers({ now });
+  const id = s.make();
+  s.ok("app.save", { appId: id });
+  for (const field of ["weight", "exercise"]) {
+    const small = { type: "list", each: "rows", row: { type: "text", text: "{" + field + "}" } };
+    s.ok("widget.make", {
+      botId: "pip",
+      taskId: s.taskId,
+      design: { name: field, sizes: { small } },
+      data: { values: {} },
+      app: { id, values: { rows: { ...count, take: "list", last: 3 } } },
+    });
+  }
+  for (const weight of [1, 2, 3])
+    s.add(id, String(weight), { weight, exercise: String(weight).repeat(3500) });
+  vi.advanceTimersByTime(1000);
+  const shown = s
+    .record()
+    .view((state) => state.shellWidgets().map((w) => w.widget.moments[0]!.sizes.small));
+  expect(shown).toMatchObject([
+    { items: [{ text: "3" }, { text: "2" }, { text: "1" }] },
+    { items: [{ text: expect.stringMatching(/^33/) }, { text: expect.stringMatching(/^22/) }] },
+  ]);
+});
+
+it("#7457: a widget asks at most twelve questions and answers identical ones once", () => {
+  const latest = { ...weight, take: "latest" };
+  const input = (n: number) => ({
+    id: "one",
+    values: Object.fromEntries(Array.from({ length: n }, (_, i) => ["n" + i, latest])),
+  });
+  const records = vi.fn(() => [{ createdAt: now, values: { weight: 33 } }]);
+  const data = appWidgetData([SETS], records, widgetApp(input(12)).values, { values: {} }, now);
+  expect(data.values.n11).toBe(33);
+  expect(records).toHaveBeenCalledOnce();
+  expect(() => widgetApp(input(13))).toThrow("12");
 });

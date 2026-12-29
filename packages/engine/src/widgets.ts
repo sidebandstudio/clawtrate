@@ -9,7 +9,7 @@ import {
   type WidgetSummary,
 } from "@clawtrate/core";
 import { APPS_OFF } from "./apps/on.ts";
-import { appWidgetData, midnight, widgetApp, type WidgetApp } from "./apps/widget.ts";
+import { appWidgetData, fitAppValues, midnight, widgetApp, type WidgetApp } from "./apps/widget.ts";
 import { keptFromBot } from "./connections/google-models.ts";
 import type { EngineRecord } from "./record.ts";
 import { isObject } from "./apps/shape.ts";
@@ -108,6 +108,7 @@ function draw(
     data,
     asOf,
   );
+  fitAppValues(design, app.values, saved.collections, shown);
   try {
     const widget = showWidget(design, shown, asOf);
     delete widget.staleAt;

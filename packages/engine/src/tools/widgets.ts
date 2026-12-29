@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { readIn, readService, wordsMayUseProfile } from "../turns/speaker.ts";
+import { reach } from "./apps.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { askId, defineTool, refuse, type ToolContext } from "./tool.ts";
 import { WIDGET_GUIDE } from "./widget-guide.ts";
@@ -55,6 +56,7 @@ export const makeWidget = defineTool({
   run({ design, app, values = {}, later }, context) {
     allowed(context);
     const { botId, taskId, turnId } = context;
+    if (typeof app?.id === "string") reach(context, app.id, "read");
     const payload = { botId, taskId, design, data: { values, later }, app };
     const id = turnId && askId("make_widget", turnId, payload, 1);
     const { receipt, committed } = context.commit("widget.make", payload, id);
@@ -83,6 +85,9 @@ export const updateWidget = defineTool({
     allowed(context);
     const { record, botId, taskId } = context;
     if (later !== undefined && values === undefined) return refuse("Give values with later.");
+    const source =
+      app ?? record.view((state) => state.widgetsFor(botId).find((w) => w.id === widgetId)?.app);
+    if (typeof source?.id === "string") reach(context, source.id, "read");
     const data = values === undefined ? undefined : { values, later };
     const { receipt } = context.commit("widget.change", {
       botId,

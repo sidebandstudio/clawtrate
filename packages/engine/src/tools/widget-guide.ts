@@ -26,12 +26,12 @@ Keep the name within ${WIDGET_NAME_MAX_CHARS} characters, the design within ${MA
 
 ## A saved App
 Give make_widget or update_widget an app: {"id":"…","values":{"today":{"in":"glasses","take":"count","days":1},"recent":{"in":"glasses","take":"list","last":3}}}.
-Use list_apps for an app you can read. Each name is a path like "{today}". Fixed values can go beside app with different names. Leave app out of an update to keep the questions.
-Give in (collection key) and take: count, list, latest (give field), sum, average, most or least (give a number field). List gives the newest rows with their own fields, up to 8. Latest gives the newest entry's field.
+Use list_apps for an app you can read. Ask up to 12 questions. Each name is a path like "{today}". Fixed values can go beside app with different names. Leave app out of an update to keep the questions.
+Give in (collection key) and take: count, list, latest (give field), sum, average, most or least (give a number field). List gives up to 8 newest rows, fewer if the fields you show need more room. Latest gives the newest entry's field.
 Add where: {"lift":"Squat"} for exact matches on every field given. Add days for the last N days including today. Use on for a date or time field instead of when added.
 For a chart: {"in":"sets","take":"most","field":"weight","each":"week","last":8}. Use day or week (Monday first), oldest point first.
 Empty counts and sums are 0, lists are empty, other values are absent (use when), and charts skip those gaps.
-The engine keeps it current, including seven midnights ahead. Leave out freshMinutes and never schedule a routine for it. A tap opens the App. Buttons still open the chat.
+The engine keeps it current, including seven midnights ahead. Leave out freshMinutes and never schedule a routine for it. A tap opens the App. Buttons open the chat. Only numbers and dates from the App can go in say, never text or list rows.
 
 ## Sizes
 Give small and medium unless the person asked for one, and rectangular too when they would want it at a glance on the Lock Screen (the next thing, a count, a time). Never scale one up into another: a larger size says more.

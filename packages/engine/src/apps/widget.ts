@@ -4,12 +4,13 @@ import {
   MAX_WIDGET_ROWS,
   WidgetProblem,
   type WidgetData,
+  type WidgetDesign,
   type WidgetValue,
   type WidgetValues,
 } from "@clawtrate/core";
 import { z } from "zod";
 import type { AppCollection, AppValues } from "../wire/frames.ts";
-import { filled, fitting } from "./shape.ts";
+import { filled, fitting, isObject } from "./shape.ts";
 
 const question = z.strictObject({
   in: z.string(),
@@ -40,8 +41,8 @@ export function widgetApp(input: unknown): WidgetApp {
     const issue = parsed.error.issues[0]!;
     throw new WidgetProblem(`Check app.${issue.path.join(".")}: ${issue.message}`);
   }
-  if (!Object.keys(parsed.data.values).length)
-    throw new WidgetProblem("Give at least one question in app.values.");
+  const count = Object.keys(parsed.data.values).length;
+  if (!count || count > 12) throw new WidgetProblem("Give 1 to 12 questions in app.values.");
   if (Buffer.byteLength(JSON.stringify(input)) > MAX_WIDGET_DATA_BYTES)
     throw new WidgetProblem("Use fewer or shorter app questions.");
   return parsed.data;
@@ -159,19 +160,103 @@ export function appWidgetData(
     if (limit < 0) loaded.set(key, { since, rows });
     return rows;
   };
+  const answered = new Map<string, WidgetValue[]>();
   const later: { at: number; values: WidgetValues }[] = [];
   for (const [key, q] of Object.entries(questions)) {
     if (Object.hasOwn(values, key) || fixed.later?.some((m) => Object.hasOwn(m.values, key)))
       throw new WidgetProblem(`Use ${key} only in app.values, not in values or later.`);
     const collection = collections.find((c) => c.key === q.in);
     if (!collection) throw new WidgetProblem(`Choose a collection in the app instead of ${q.in}.`);
-    const read = answer(q, collection, readRecords, now);
-    values[key] = read(now);
-    if (!q.days && !q.each) continue;
-    for (let i = 0; i < 7; i++) {
-      const moment = (later[i] ??= { at: midnight(now, i + 1), values: {} });
-      moment.values[key] = read(moment.at);
+    const signature = JSON.stringify({ ...q, where: Object.entries(q.where ?? {}).sort() });
+    let results = answered.get(signature);
+    if (!results) {
+      const read = answer(q, collection, readRecords, now);
+      results = [read(now)];
+      if (q.days || q.each) {
+        for (let i = 1; i <= 7; i++) results.push(read(midnight(now, i)));
+      }
+      answered.set(signature, results);
+    }
+    values[key] = results[0]!;
+    for (let i = 1; i < results.length; i++) {
+      const moment = (later[i - 1] ??= { at: midnight(now, i), values: {} });
+      moment.values[key] = results[i]!;
     }
   }
   return { values, later: [...(fixed.later ?? []), ...later] };
+}
+
+// Inspect paths even in hidden buttons and empty lists. A future entry can make them visible.
+export function fitAppValues(
+  design: WidgetDesign,
+  questions: WidgetApp["values"],
+  collections: AppCollection[],
+  data: WidgetData,
+) {
+  const lists = new Map<string, Set<string>>();
+  const unsafe = new Set<string>();
+  for (const [key, q] of Object.entries(questions)) {
+    if (q.take === "list") lists.set(key, new Set());
+    if (q.take === "latest") {
+      const type = collections
+        .find((c) => c.key === q.in)
+        ?.fields.find((f) => f.key === q.field)?.type;
+      if (!["number", "date", "time"].includes(type ?? "")) unsafe.add(key);
+    }
+  }
+
+  function visit(block: unknown, rows: string[]) {
+    if (Array.isArray(block)) return block.forEach((child) => visit(child, rows));
+    if (!isObject(block)) return;
+    for (const [key, value] of Object.entries(block)) {
+      if (key === "row" && block.type === "list") {
+        const name = String(block.each)
+          .replace(/^\{([^{}]+)\}$/, "$1")
+          .trim();
+        visit(value, lists.has(name) ? [...rows, name] : rows);
+      } else if (typeof value === "string") {
+        const paths = key === "when" ? "{" + value.replace(/^!/, "") + "}" : value;
+        for (const [, path] of paths.matchAll(/\{([^{}]+)\}/g)) {
+          const [root, , field] = path!.trim().split(".");
+          const list = lists.get(root!);
+          if (list && field) list.add(field);
+          let rowField = false;
+          for (const row of rows) {
+            const collection = collections.find((c) => c.key === questions[row]!.in);
+            if (collection?.fields.some((f) => f.key === root)) {
+              lists.get(row)!.add(root!);
+              rowField = true;
+            }
+          }
+          if (key === "say" && (list || rowField || unsafe.has(root!)))
+            throw new WidgetProblem(
+              "Use only numbers and dates from the App in say, or write fixed words.",
+            );
+        }
+      } else visit(value, rows);
+    }
+  }
+  visit(design.sizes, []);
+  if (!lists.size) return;
+
+  const shown: WidgetValue[][] = [];
+  for (const values of [data.values, ...(data.later ?? []).map((m) => m.values)]) {
+    for (const [key, fields] of lists) {
+      const rows = values[key];
+      if (!Array.isArray(rows)) continue;
+      const kept = rows.map((row) =>
+        Object.fromEntries(
+          Object.entries(row as WidgetValues).filter(([name]) => fields.has(name)),
+        ),
+      );
+      values[key] = kept;
+      shown.push(kept);
+    }
+  }
+  let excess = Buffer.byteLength(JSON.stringify(data)) - MAX_WIDGET_DATA_BYTES;
+  while (excess > 0) {
+    const longest = shown.reduce((a, b) => (a.length > b.length ? a : b));
+    if (!longest.length) break;
+    excess -= Buffer.byteLength(JSON.stringify(longest.pop())) + (longest.length ? 1 : 0);
+  }
 }
