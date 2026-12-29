@@ -49,7 +49,15 @@ test("#6802: Open goes to the answer itself in the other bot's task, past more t
     const draft = "Ask about the third bed too.";
     const cards = page.getByTestId("handed-card");
     const open = transcript(page).getByRole("button", { name: "Open in Bayberry", exact: true });
-    await openBot(page, engine.url, "Alder", "Alder log");
+    await openBot(page, engine.url, "Alder");
+    // Bayberry's replies can add “, unread” to the button's accessible name until we open it.
+    const log = page
+      .getByRole("list", { name: "Alder's tasks" })
+      .getByTestId("task")
+      .filter({ hasText: "Alder log" });
+    await expect(log).toHaveAttribute("data-key", key);
+    await log.click();
+    await expect(log).toHaveAttribute("aria-current", "true");
     await composer(page).fill(draft);
     // Folded, then open, as the way back leaves it; then the second message's own answer.
     for (const [n, isOpen] of [
