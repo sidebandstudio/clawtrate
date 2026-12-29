@@ -583,7 +583,34 @@ export type StatusLineView = {
   waitsForAnother?: true;
   /** How long the run has sent nothing, once that is long enough to say (F-642); absent otherwise. */
   nothingNew?: string;
+  /** When the engine's time limit stops the run, as far as this device can tell (`limitAt`). */
+  stopsAt?: number;
 };
+
+/** How long before its time limit a run's status line says that it comes. */
+export const LIMIT_SAID_FROM_MS = 5 * 60_000;
+/** The words the status line adds then. */
+export const timeLimitWords = (minutes: number) => `time limit in ${minutes} min`;
+
+/**
+ * When the engine's time limit stops the run (#7312). As the engine counts it, that is so long after
+ * its start, and what it waited for the person comes on top. Null where that isn't known, and while
+ * it waits: the limit stands still then. Time the computer slept isn't known here.
+ */
+function limitAt(run: Run, minutes: number | undefined): number | null {
+  if (!minutes || run.reportedStartAt === null || run.state !== "running") return null;
+  if (run.pendingCards.length > 0) return null;
+  let waited = 0;
+  let until = 0;
+  for (const { since, answeredAt } of run.closedCards.toSorted(
+    (a, b) => (a.since ?? 0) - (b.since ?? 0),
+  )) {
+    if (since === null || answeredAt === undefined) return null;
+    waited += Math.max(0, answeredAt - Math.max(since, until));
+    until = Math.max(until, answeredAt);
+  }
+  return run.reportedStartAt + minutes * 60_000 + waited;
+}
 
 /** The last characters of what a bot is thinking, from a word's start: the status line shows its end. */
 const THOUGHT_CHARS = 280;
@@ -650,6 +677,8 @@ export function statusLineFor(
     readCall?: (call: ActionCall) => ActionCall;
     /** Whole minutes the run has sent nothing (`NothingNewWatch`), null below the bound (F-642). */
     nothingNewFor?: number | null;
+    /** The engine's time limit for a run, in minutes, where it is known. */
+    turnLimitMinutes?: number | undefined;
     /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
     personAtMac?: boolean | undefined;
     /** The computer the bot waits for while someone has control of it (`pausedOn`). */
@@ -800,6 +829,8 @@ export function statusLineFor(
   const minutes = options.nothingNewFor ?? null;
   if (minutes !== null && !options.pausedOn && !options.personAtMac && canGoQuiet(run, transcript))
     view.nothingNew = nothingNewWords(minutes);
+  const stopsAt = limitAt(run, options.turnLimitMinutes);
+  if (stopsAt !== null) view.stopsAt = stopsAt;
   return view;
 }
 

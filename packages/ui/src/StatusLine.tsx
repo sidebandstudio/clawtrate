@@ -4,7 +4,13 @@ import { ClawtrateMark } from "./actions/ClawtrateMark.tsx";
 import { useView, viewKeys } from "./actions/view-state.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Presence } from "./Avatar.tsx";
-import { elapsed, statusLineName, type StatusLineView } from "./live.ts";
+import {
+  elapsed,
+  LIMIT_SAID_FROM_MS,
+  statusLineName,
+  timeLimitWords,
+  type StatusLineView,
+} from "./live.ts";
 
 /** The wall-clock time, every second while `active`. */
 export function useNow(active: boolean): number {
@@ -62,8 +68,21 @@ export function StatusLine({
   const chevron = folded && <ChevronIcon className="status-chevron" />;
   const now = useNow(view.startedAt !== null);
   const shown = view.startedAt !== null ? elapsed(now - view.startedAt) : null;
-  // A run that has sent nothing for a while says how long, after its phrase (F-642).
-  const said = view.nothingNew ? { ...view, phrase: `${view.phrase} · ${view.nothingNew}` } : view;
+  // In the last minutes before its time limit a run says so (#7312). Else one that has sent nothing
+  // for a while says how long (F-642). Either stands after its phrase.
+  const left = view.stopsAt === undefined ? 0 : view.stopsAt - now;
+  const limit =
+    left > 0 && left <= LIMIT_SAID_FROM_MS ? timeLimitWords(Math.ceil(left / 60_000)) : null;
+  const beside = limit ?? view.nothingNew;
+  const said = beside ? { ...view, phrase: `${view.phrase} · ${beside}` } : view;
+  const besideIt = beside && (
+    <span
+      className="status-nothing-new"
+      data-testid={limit ? "status-limit" : "status-nothing-new"}
+    >
+      · {beside}
+    </span>
+  );
   const parts = view.tool ? (
     <>
       <ClawtrateMark live hidden />
@@ -76,11 +95,7 @@ export function StatusLine({
           <span>{view.phrase}</span>
         </span>
       </span>
-      {view.nothingNew && (
-        <span className="status-nothing-new" data-testid="status-nothing-new">
-          · {view.nothingNew}
-        </span>
-      )}
+      {besideIt}
       {(actions > 1 || shown || chevron) && (
         <span className="status-meter">
           {actions > 1 && (
@@ -106,11 +121,7 @@ export function StatusLine({
       <span className="status-phrase" key={view.phrase} data-testid="status-phrase">
         {view.phrase}
       </span>
-      {view.nothingNew && (
-        <span className="status-nothing-new" data-testid="status-nothing-new">
-          · {view.nothingNew}
-        </span>
-      )}
+      {besideIt}
       {actions > 0 && (
         <span className="status-actions" data-testid="status-actions">
           · {actions} {actions === 1 ? "action" : "actions"}
