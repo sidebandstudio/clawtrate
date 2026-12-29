@@ -1,6 +1,7 @@
 import { randomId, type HelloStamp, type MacInput, type MacView } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
+import { useRecordingSettings } from "../recording-settings.ts";
 import { StateDot } from "../bots/parts.tsx";
 import type { WorkPlace } from "../bots/works-on-words.ts";
 import { atStart } from "../format.ts";
@@ -36,7 +37,14 @@ export function ComputerPlace({ place }: { place: WorkPlace }) {
 }
 
 /** In place of the picture while macOS keeps the screen from Clawtrate: what it needs, and where. */
-function NeedsRecording({ name, open }: { name: string; open: (() => void) | undefined }) {
+function NeedsRecording({
+  name,
+  open,
+}: {
+  name: string;
+  open: (() => void | Promise<void>) | undefined;
+}) {
+  const pane = useRecordingSettings();
   return (
     <div className="mac-needs">
       <div role="status">
@@ -45,9 +53,16 @@ function NeedsRecording({ name, open }: { name: string; open: (() => void) | und
           Turn on Clawtrate in System Settings{open ? "" : " there"}. This only lets it see the
           screen. Clicking and typing need Accessibility too.
         </p>
+        {pane.message && <p>{pane.message}</p>}
       </div>
       {open && (
-        <button type="button" className="button" data-variant="primary" onClick={open}>
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          aria-disabled={pane.busy || undefined}
+          onClick={() => void pane.open(open)}
+        >
           Open System Settings
         </button>
       )}

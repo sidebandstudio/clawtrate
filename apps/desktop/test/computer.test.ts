@@ -58,7 +58,7 @@ describe("Mac computer", () => {
    * A stand-in for the signed helper. `asks`: whether it can ask macOS; what it was asked is kept.
    * Like the real one it names Accessibility first while that is missing (`trust`).
    */
-  function helper(asks: boolean) {
+  function helper(asks: boolean, initial = "recording") {
     const folder = tempDir("app-check-");
     const asked = join(folder, "asked");
     const says = join(folder, "says");
@@ -67,7 +67,7 @@ describe("Mac computer", () => {
     writeFileSync(
       join(folder, "ClawtrateConsole"),
       `#!${process.execPath}
-      if (process.argv.length === 2) console.log("recording");
+      if (process.argv.length === 2) console.log(${JSON.stringify(initial)});
       else if (${asks} && process.argv.slice(2).join(" ") === "--paired check")
         process.stdin.once("data", (command) => {
           require("node:fs").appendFileSync(${JSON.stringify(asked)}, command);
@@ -108,6 +108,33 @@ describe("Mac computer", () => {
       expect(asked()).toBe("raar");
       expect(open.mock.calls).toEqual([[`${PANE}Privacy_Accessibility`]]);
       host.close();
+    },
+  );
+
+  it.runIf(process.platform !== "win32")(
+    "#7040: an inconclusive status check still lets a press ask for Screen Recording before opening the list",
+    async () => {
+      const { folder, asked } = helper(true, "failed");
+      const open = vi.fn(async () => {});
+      expect(await macPermissions(folder, () => false)).toEqual({ accessibility: false });
+      expect(asked()).toBe("");
+      await openPermission(folder, "recording", () => false, open);
+      expect(asked()).toBe("r");
+      expect(open).not.toHaveBeenCalled();
+    },
+  );
+
+  it.runIf(process.platform !== "win32")(
+    "#7040: two presses while Screen Recording opens share one request, a later press opens it again",
+    async () => {
+      const { folder, asked } = helper(true);
+      const open = vi.fn(async () => {});
+      const press = () => openPermission(folder, "recording", () => false, open);
+      await Promise.all([press(), press()]);
+      expect(asked()).toBe("r");
+      await press();
+      expect(asked()).toBe("rr");
+      expect(open).not.toHaveBeenCalled();
     },
   );
 

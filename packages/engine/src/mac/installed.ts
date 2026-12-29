@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { ComputerHost, ComputerSession } from "../computer.ts";
 import { startDriver } from "./driver.ts";
-import { macComputer } from "./host.ts";
+import { macComputer, showMacPermission } from "./host.ts";
 import { keyboardOf, outsideClawtrate, type HeldKeyboard } from "./own-window.ts";
 import { inputUse } from "./person.ts";
 import { macPipe, screenPreview } from "./preview.ts";
@@ -77,12 +77,7 @@ export function installedComputer(
           throw error;
         }
       },
-      viewer
-        ? undefined
-        : async (permission) => {
-            await probe.read(permission === "recording" ? "r" : "a");
-            probe.close();
-          },
+      viewer ? undefined : (permission) => showMacPermission(helpers, permission, probe),
       viewer,
       viewer ? undefined : keyboardOf(held, probe),
       viewer ? undefined : async (signal) => (waits() ? use(signal) : undefined),

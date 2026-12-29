@@ -114,8 +114,9 @@ it("#4657: macOS is asked for a permission only by the command a person's press 
   const source = native("permission-probe.h");
   const asks = source.slice(source.indexOf("NSString *pane = nil;"), source.indexOf("if (pane)"));
   expect(asks).toMatch(
-    /command == 'a' && missing && !AXIsProcessTrusted\(\).*AXTrustedCheckOptionPrompt: @YES.*command == 'r' && missing && !CGPreflightScreenCaptureAccess\(\).*CGRequestScreenCaptureAccess\(\)/s,
+    /command == 'a' && missing && !AXIsProcessTrusted\(\).*AXTrustedCheckOptionPrompt: @YES.*command == 'r' && missing\).*if \(!CGPreflightScreenCaptureAccess\(\)\) CGRequestScreenCaptureAccess\(\)/s,
   );
+  expect(source).toMatch(/CGRequestScreenCaptureAccess\(\).*Privacy_ScreenCapture.*openURL:/s);
   // Nowhere else in the helper.
   expect(source.match(/CGRequestScreenCaptureAccess|TrustedCheckOptionPrompt/g)).toHaveLength(2);
   expect(native("console.m")).not.toMatch(/CGRequestScreenCaptureAccess|TrustedCheckOptionPrompt/);

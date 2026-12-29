@@ -2993,7 +2993,7 @@ export type ClawtrateBridge = {
    */
   macPermissions?: {
     read(): Promise<MacPermissions>;
-    open(permission: MacPermission): void;
+    open(permission: MacPermission): void | Promise<void>;
   };
   /**
    * Hears what a bot the person asked from this device asks of the settings the page keeps itself

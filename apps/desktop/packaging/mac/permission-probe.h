@@ -110,8 +110,9 @@ static int probe(void) {
                 AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)
                     @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES});
                 pane = @"Privacy_Accessibility";
-            } else if (command == 'r' && missing && !CGPreflightScreenCaptureAccess()) {
-                CGRequestScreenCaptureAccess();
+            } else if (command == 'r' && missing) {
+                // Accessibility can still be missing when Screen Recording is already on.
+                if (!CGPreflightScreenCaptureAccess()) CGRequestScreenCaptureAccess();
                 pane = @"Privacy_ScreenCapture";
             }
             if (pane) {

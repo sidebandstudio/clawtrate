@@ -2175,9 +2175,9 @@ async function startInterface(): Promise<void> {
   ipcMain.handle("clawtrate:mac-permissions:get", (event) =>
     macMode && fromAppPage(event) ? macPermissions(helpers(), accessible) : {},
   );
-  ipcMain.on("clawtrate:mac-permissions:open", (event, raw: unknown) => {
+  ipcMain.handle("clawtrate:mac-permissions:open", async (event, raw: unknown) => {
     if (macMode && fromAppPage(event) && (raw === "recording" || raw === "accessibility"))
-      void openPermission(helpers(), raw, accessible, (url) => shell.openExternal(url));
+      await openPermission(helpers(), raw, accessible, (url) => shell.openExternal(url));
   });
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);

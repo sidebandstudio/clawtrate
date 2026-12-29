@@ -28,6 +28,7 @@ import {
   type RefObject,
 } from "react";
 import { Avatar } from "../Avatar.tsx";
+import { OPENING_SETTINGS, useRecordingSettings } from "../recording-settings.ts";
 import { runsComputer } from "../access.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "../bots/MacLevel.tsx";
@@ -301,10 +302,22 @@ const PERMISSIONS: [MacPermission, string, string, typeof ScreenIcon][] = [
 ];
 
 /** What a permission is for, and why Accessibility is asked for where a bot may only look. */
-const permissionLine = (key: MacPermission, line: string, bots: readonly Bot[]): string =>
-  key === "accessibility" && bots.some((bot) => bot.macLevel === "view")
+function permissionLine(key: MacPermission, line: string, bots: readonly Bot[], opening: boolean) {
+  if (key === "recording" && opening) return <span role="status">{OPENING_SETTINGS}</span>;
+  return key === "accessibility" && bots.some((bot) => bot.macLevel === "view")
     ? `${line} ${W.accessibilityViewOnly}`
     : line;
+}
+
+function usePermissionPane() {
+  const permissions = useBridge().macPermissions!;
+  const recording = useRecordingSettings();
+  const open = (key: MacPermission) => {
+    if (key === "recording") void recording.open(() => permissions.open(key));
+    else void Promise.resolve(permissions.open(key)).catch(() => {});
+  };
+  return { ...recording, open };
+}
 
 const STEP_ICONS = [BotIcon, GearIcon, PointerIcon];
 
@@ -322,7 +335,8 @@ function MacPermissionRows({
   read: MacPermissions | null;
   onHelp: () => void;
 }) {
-  const permissions = useBridge().macPermissions!;
+  const pane = usePermissionPane();
+  const note = !pane.busy && read?.recording !== true ? pane.message : null;
   return (
     <SettingsGroup
       heading={W.macPermissions}
@@ -341,7 +355,7 @@ function MacPermissionRows({
       foot={
         <span className="cu-lock">
           <LockIcon aria-hidden="true" />
-          <span>{W.approve}</span>
+          <span role={note ? "status" : undefined}>{note ?? W.approve}</span>
         </span>
       }
     >
@@ -353,7 +367,7 @@ function MacPermissionRows({
               key={key}
               icon={<Mark />}
               title={title}
-              line={permissionLine(key, line, bots)}
+              line={permissionLine(key, line, bots, pane.busy)}
               value={
                 given === undefined ? (
                   read && <span className="visually-hidden">{W.unknown(title)}</span>
@@ -361,7 +375,8 @@ function MacPermissionRows({
                   <RowState tone={given ? "ok" : "off"}>{given ? W.on : W.off}</RowState>
                 )
               }
-              onOpen={() => permissions.open(key)}
+              off={key === "recording" && pane.busy}
+              onOpen={() => pane.open(key)}
               testId={`computer-use-${key}`}
             />
           );
@@ -570,7 +585,7 @@ function SetUpMac({
   fallbackFocus: RefObject<HTMLElement | null>;
 }) {
   const state = useClawtrateState();
-  const permissions = useBridge().macPermissions!;
+  const pane = usePermissionPane();
   const allowedTasks = macTasks(bots, state.tasksByBot);
   const told = state.connection.macTaskAccess === true;
   // Its own: what is said behind an open card isn't heard.
@@ -640,7 +655,7 @@ function SetUpMac({
                     key={key}
                     icon={<Mark />}
                     title={title}
-                    line={permissionLine(key, line, bots)}
+                    line={permissionLine(key, line, bots, pane.busy)}
                     testId={`computer-use-setup-${key}`}
                   >
                     {read[key] === true ? (
@@ -655,7 +670,8 @@ function SetUpMac({
                         data-size="sm"
                         aria-label={W.openSettingsFor(title)}
                         data-testid={`computer-use-setup-${key}-open`}
-                        onClick={() => permissions.open(key)}
+                        aria-disabled={(key === "recording" && pane.busy) || undefined}
+                        onClick={() => pane.open(key)}
                       >
                         {W.openSettings}
                       </button>
@@ -667,6 +683,9 @@ function SetUpMac({
                 <p key={key}>{W.unknown(title)}</p>
               ))}
               {!given && <p>{W.turnOn}</p>}
+              {!pane.busy && read.recording !== true && pane.message && (
+                <p role="status">{pane.message}</p>
+              )}
             </Step>
             {waited && openTask ? (
               <Step

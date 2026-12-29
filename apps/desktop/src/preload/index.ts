@@ -129,7 +129,7 @@ export type DesktopHostApi = {
   /** Hears what a bot asks of the settings this page keeps, and answers each once. */
   onAppSetting(answer: (ask: AppSettingAsk<PageSetting>) => Promise<AppSettingAnswer>): () => void;
   /** Whether macOS lets the app see and use the screen, and each one's page in System Settings. */
-  macPermissions?: { read(): Promise<unknown>; open(permission: MacPermission): void };
+  macPermissions?: { read(): Promise<unknown>; open(permission: MacPermission): Promise<void> };
   /**
    * System notifications: each bot's switch, quiet hours, the tasks' own settings, the system's
    * answer, and the one chosen.
@@ -425,7 +425,7 @@ const api: DesktopHostApi = {
         macPermissions: {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),
           open: (permission: MacPermission) =>
-            ipcRenderer.send("clawtrate:mac-permissions:open", permission),
+            ipcRenderer.invoke("clawtrate:mac-permissions:open", permission),
         },
       }
     : {}),

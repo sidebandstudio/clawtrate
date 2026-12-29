@@ -295,6 +295,7 @@ async function card(
   scopes = OWNER,
   sharesMac = false,
   more: Partial<CardEnv> = {},
+  opened?: Promise<void>,
 ) {
   const decisions: Extract<BridgeCommand, { type: "resolveApproval" }>[] = [];
   const levels: BridgeCommand[] = [];
@@ -315,8 +316,10 @@ async function card(
     },
     connected: true,
     runOf: () => undefined,
-    invoke: async (command: BridgeCommand) =>
-      void (command.type === "resolveApproval" ? decisions : levels).push(command as never),
+    invoke: async (command: BridgeCommand) => {
+      (command.type === "resolveApproval" ? decisions : levels).push(command as never);
+      return opened;
+    },
     ...more,
   } as unknown as CardEnv;
   const bridge = {
@@ -498,6 +501,21 @@ describe("#6668: the card for a macOS permission a View only bot's look waits fo
       expect(shown.decisions).toEqual([]);
     },
   );
+
+  it("#7040: a Screen Recording card shows the press while the Mac opens Settings, then how to add Clawtrate", async () => {
+    const waiting = Promise.withResolvers<void>();
+    const shown = await card(needs("recording"), OWNER, false, {}, waiting.promise);
+    const button = tree!.root.findAll(
+      (node) => node.type === "button" && textOf(node) === "Open System Settings",
+    )[0]!;
+    const press = () => (button.props.onClick as () => void)();
+    await act(press);
+    expect(textOf(tree!.root)).toContain("Opening System Settings…");
+    await act(press);
+    expect(shown.decisions).toHaveLength(1);
+    await act(async () => waiting.resolve());
+    expect(textOf(tree!.root)).toContain("If Clawtrate isn’t listed");
+  });
 
   it("#6668: it says nothing of it to a bot that may click, for Screen Recording, or where the engine names no level", async () => {
     for (const [permission, level] of [

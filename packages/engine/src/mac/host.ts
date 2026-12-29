@@ -409,27 +409,49 @@ export async function macPermissions(
   };
 }
 
-/**
- * At a person's press alone: the page in System Settings for one of them. macOS lists an app there
- * only once it has asked, so for one not given the signed helper asks first and opens the page.
- * One given already, or a helper that can't ask, opens the page as it is.
- */
-export async function openPermission(
+// A press in Settings and one on a bot's card can meet in the same Mac app.
+const recordingPanes = new Map<string, Promise<void>>();
+
+/** At a person's press only. The signed helper checks the grant itself before asking macOS.
+ * A separate status read can fail or time out. It must never send us straight to an empty list. */
+export function openPermission(
   helpers: string,
   permission: "recording" | "accessibility",
   accessible: () => boolean,
   open: (url: string) => Promise<void>,
 ): Promise<void> {
-  if ((await macPermissions(helpers, accessible))[permission] === false) {
-    const helper = macPipe({ paired: join(helpers, "ClawtrateConsole") }, "check");
-    const said = await helper.read(permission === "recording" ? "r" : "a");
-    helper.close();
-    if (said === "accessibility" || said === "recording") return;
-  }
-  await open(
-    "x-apple.systempreferences:com.apple.preference.security?" +
-      (permission === "recording" ? "Privacy_ScreenCapture" : "Privacy_Accessibility"),
-  );
+  const helper = macPipe({ paired: join(helpers, "ClawtrateConsole") }, "check");
+  return showMacPermission(helpers, permission, helper, open, accessible);
+}
+
+/** The installed app already has a signed pipe. Only the desktop window has a fallback opener. */
+export function showMacPermission(
+  helpers: string,
+  permission: "recording" | "accessibility",
+  helper: ReturnType<typeof macPipe>,
+  open?: (url: string) => Promise<void>,
+  accessible?: () => boolean,
+): Promise<void> {
+  const pane = "x-apple.systempreferences:com.apple.preference.security?";
+  const ask = async () => {
+    try {
+      if (permission === "recording" || !accessible?.()) {
+        const said = await helper.read(permission === "recording" ? "r" : "a");
+        if (said === "accessibility" || said === "recording") return;
+      }
+      await open?.(
+        pane + (permission === "recording" ? "Privacy_ScreenCapture" : "Privacy_Accessibility"),
+      );
+    } finally {
+      helper.close();
+    }
+  };
+  if (permission !== "recording") return ask();
+  const opening = recordingPanes.get(helpers);
+  if (opening) return opening;
+  const started = ask().finally(() => recordingPanes.delete(helpers));
+  recordingPanes.set(helpers, started);
+  return started;
 }
 
 /** The desktop's driver and preview share the app's Mac permissions. */

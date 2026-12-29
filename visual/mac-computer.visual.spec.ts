@@ -591,6 +591,10 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
         else {
           await settings.click();
           expect(await opened()).toEqual(["recording"]);
+          await expect(
+            panel.getByText("If Clawtrate isn’t listed", { exact: false }),
+          ).toBeVisible();
+          await picture(panel, `mac-view-recording-open-dark-${size.name}.png`);
         }
         await panel.getByRole("button", { name: "Back" }).click();
         await expect(panel).not.toBeVisible();

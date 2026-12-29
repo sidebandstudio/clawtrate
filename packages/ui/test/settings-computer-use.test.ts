@@ -455,6 +455,33 @@ describe("#4657: Settings › Computer use's Set up this Mac", () => {
     page.find(`computer-use-setup-${step}`)[0]!.props["data-done"] === true;
   const canTry = (page: Page) => page.find("computer-use-try")[0]!.props.disabled === false;
 
+  it.each(["computer-use-recording", "computer-use-setup-recording-open"])(
+    "#7040: %s shows progress through one slow press and explains how to add a missing app",
+    async (button) => {
+      const mac = macOf([NONE, BOTH]);
+      const opening = Promise.withResolvers<void>();
+      const open = vi.fn(() => opening.promise);
+      mac.macPermissions.open = open;
+      const page = await mount(stateOf([PIP]), mac);
+      if (button.includes("setup")) await page.press("computer-use-set-up");
+      const area = button.includes("setup") ? "computer-use-setup-permissions" : "computer-use";
+      expect(open).not.toHaveBeenCalled();
+      await page.press(button);
+      expect(said(page, area)).toContain("Opening System Settings…");
+      expect(page.find(button)[0]!.props["aria-disabled"]).toBe(true);
+      if (button.includes("setup")) await page.press(button);
+      else expect(page.find(button)[0]!.props.onClick).toBeUndefined();
+      expect(open.mock.calls).toEqual([["recording"]]);
+      await act(async () => opening.resolve());
+      expect(said(page, area)).not.toContain("Opening System Settings…");
+      expect(said(page, area)).toContain(
+        "If Clawtrate isn’t listed, click + below the screen recording list and choose Clawtrate.",
+      );
+      await page.focus();
+      expect(said(page, area)).not.toContain("If Clawtrate isn’t listed");
+    },
+  );
+
   const ONE: MacPermissions = { recording: true, accessibility: false };
   const order = (page: Page) =>
     page.find("computer-use-setup")[0]!.children.flatMap(function steps(each): string[] {

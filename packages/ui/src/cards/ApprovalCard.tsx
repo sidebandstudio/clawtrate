@@ -50,6 +50,7 @@ import { wasAllowedLine } from "../bots/rule-words.ts";
 import { RoutineSummary } from "../routines/RoutineSummary.tsx";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS } from "../bots/MacLevel.tsx";
+import { ADD_RECORDING_APP, OPENING_SETTINGS } from "../recording-settings.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 
@@ -668,6 +669,7 @@ function ComputerActions({
   const env = useCardEnv();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [opened, setOpened] = useState(false);
   // A press leaves the buttons focusable: turning one off drops the focus it has, and the card's
   // line then has none to take.
   const off = { disabled: !env.connected, "aria-disabled": busy || undefined };
@@ -677,6 +679,7 @@ function ComputerActions({
     setFailed(false);
     try {
       await write();
+      if (card.action?.computer === "recording") setOpened(true);
     } catch {
       setFailed(true);
     } finally {
@@ -751,6 +754,11 @@ function ComputerActions({
         )}
         {narrows && <ViewOnly bot={narrows} off={off} press={press} />}
       </div>
+      {card.action?.computer === "recording" && (busy || (opened && !failed)) && (
+        <p className="request-summary" role="status">
+          {busy ? OPENING_SETTINGS : ADD_RECORDING_APP}
+        </p>
+      )}
       {failed && (
         <p className="request-ended" role="alert">
           This request couldn't go through.

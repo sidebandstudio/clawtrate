@@ -308,7 +308,7 @@ async function confirmApp(
 }
 
 type Permission = "accessibility" | "recording";
-type Waiting = { turnId: string; requestId: string; open: boolean };
+type Waiting = { turnId: string; requestId: string; open: PromiseWithResolvers<void> | null };
 
 /**
  * Whether the run may use the Mac now. A run that a message from the bot itself started asks in its
@@ -510,7 +510,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       options: [{ id: "allow_once", label: "Open System Settings" }],
     };
     const card = openCard(context, request, signal);
-    const pending: Waiting = { turnId, requestId, open: false };
+    const pending: Waiting = { turnId, requestId, open: null };
     waiting = pending;
     let state: ComputerResult = { status: permission };
     try {
@@ -520,14 +520,20 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       while (state.status === permission) {
         await sleep(750, undefined, { signal }).catch(() => undefined);
         if (signal.aborted || !host) return refuse(stopped);
-        const action: ComputerAction = pending.open
+        const opening = pending.open;
+        const action: ComputerAction = opening
           ? { action: "settings", permission }
           : { action: "check" };
-        pending.open = false;
         state = await askMac(() => host.perform(action, signal));
+        // A press during a passive check still needs its own visit to Settings.
+        if (opening) {
+          pending.open = null;
+          opening.resolve();
+        }
       }
       return state;
     } finally {
+      pending.open?.resolve();
       if (waiting === pending) waiting = undefined;
       run.needs = undefined;
       session.tell();
@@ -1029,10 +1035,12 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           if (has) (activity?.stop ?? stopUse)();
           return { value: has };
         },
-        "computer.settings"({ turnId, requestId }: Payload) {
+        async "computer.settings"({ turnId, requestId }: Payload) {
           if (!waiting || waiting.turnId !== turnId || waiting.requestId !== requestId)
             return { refused: "This request has ended." };
-          waiting.open = true;
+          // Keep the card busy through the Mac's answer. A second device joins the same press.
+          waiting.open ??= Promise.withResolvers<void>();
+          await waiting.open.promise;
           return { value: null };
         },
       };

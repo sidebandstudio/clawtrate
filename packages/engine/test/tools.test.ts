@@ -1659,6 +1659,55 @@ if (process.argv[2] === "serve") {
     expect(perform).toHaveBeenCalledTimes(4);
   });
 
+  it("#7040: a second press on a waiting card shares the first opening of Screen Recording", async () => {
+    const opening = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    let count = 0;
+    let ready = false;
+    const perform: ComputerHost["perform"] = async (action) => {
+      if (action.action === "settings") {
+        count++;
+        opening.resolve();
+        await finish.promise;
+      }
+      if (!ready) return { status: "recording" };
+      if (action.action === "screenshot")
+        return { status: "picture", width: 100, height: 100, png: PNG.toString("base64") };
+      return { status: "ready" };
+    };
+    const e = await engine({ computerHost: { perform, close: vi.fn() } });
+    const peer = await owner(e.server.port);
+    const { token } = await e.working();
+    const { call } = await e.client(token);
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const asked = until(
+      e.record,
+      (ev) => ev.kind === "request.changed" && ev.payload.status === "open",
+    );
+    const pending = call("computer", { action: "screenshot" });
+    const { turnId, requestId } = (await asked).payload;
+    const press = (id: string) =>
+      peer.send({ t: "call", id, kind: "computer.settings", payload: { turnId, requestId } });
+    press("first");
+    await opening.promise;
+    press("second");
+    // A later call on the same socket proves both presses have reached the engine.
+    peer.send({
+      t: "call",
+      id: "later",
+      kind: "computer.settings",
+      payload: { turnId, requestId: "gone" },
+    });
+    const first = await peer.next();
+    finish.resolve();
+    const rest = [await peer.next(), await peer.next()];
+    ready = true;
+    expect((await pending).error).toBe(false);
+    expect(first).toMatchObject({ id: "later", ok: false });
+    expect(rest).toMatchObject([{ ok: true }, { ok: true }]);
+    expect(count).toBe(1);
+  });
+
   it("F-721 only a live card opens the pane and both Mac grants resume one waiting input", async () => {
     let status: "accessibility" | "recording" | "ready" = "ready";
     const sent: string[] = [];
