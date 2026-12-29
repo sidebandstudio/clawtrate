@@ -38,6 +38,7 @@ import { keepRunUse } from "./use.ts";
 import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { STILL_ASKS } from "./still-asks.ts";
+import { forgetAgain } from "./again-kept.ts";
 import { runsOnOf } from "./runs-on.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
@@ -148,7 +149,7 @@ export const toTurn = (row: Row): Turn => ({
   resetsAt: orNull(row.resets_at, Number),
   ...(row.subscription_id == null ? {} : { subscriptionId: String(row.subscription_id) }),
   ...(row.model == null ? {} : { model: String(row.model) }),
-  ...runReport(row.ran_model, row.ran_effort),
+  ...runReport(row.ran_model, row.ran_effort, row.subscription_id != null),
   stopReason: row.stop_reason === "limit" ? "limit" : null,
   handed: row.handed === 1,
   ...handoffsOfRow(row),
@@ -1519,6 +1520,7 @@ const projectors: Record<string, Projector> = {
          (SELECT json_extract(answers_json, '$.turnId'), json_extract(answers_json, '$.requestId')
           FROM messages WHERE id = ?)`,
     ).run(messageId);
+    forgetAgain(db, "SELECT ? AS id", messageId);
     db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.
     db.prepare("DELETE FROM files WHERE message_id = ?").run(messageId);

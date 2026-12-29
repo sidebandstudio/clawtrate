@@ -421,6 +421,12 @@ function PendingQuestion({
       return;
     }
     if (event.key === "Escape" && !readOnly) {
+      // The key that cleared the field can't also skip the question or close its dialog.
+      if (event.repeat || busy) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const target = event.target as HTMLElement;
       const field = target.closest<HTMLElement>("[data-question]");
       const id = field?.dataset.question;
