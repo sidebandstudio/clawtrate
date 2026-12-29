@@ -155,6 +155,11 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   let changed = 0;
   let newest = -1;
   const held = ({ stands }: Write) => stands === "held" || stands === "blocked";
+  // One write is atomic. Retrying any part of a refused deletion would resend it all.
+  const refusedDelete = ({ change, refused }: Write) =>
+    refused !== null && "ops" in change && change.ops.some((op) => op.op === "remove");
+  const retryable = (write: Write) =>
+    write.stands === "held" && !refusedDelete(write) && !missingEntry(write.change);
   let state = stateNow();
 
   function waiting(write: Write) {
@@ -163,9 +168,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   function stateNow(): AppSessionState {
     const stalled = writes.filter(waiting);
     const one =
-      stalled.find((write) => write.stands === "held" && !missingEntry(write.change)) ??
-      stalled.find((write) => write.stands === "held") ??
-      stalled[0];
+      stalled.find(retryable) ?? stalled.find((write) => write.stands === "held") ?? stalled[0];
     return {
       status: closed ? "closed" : failed ? "failed" : loaded ? "ready" : "loading",
       connected,
@@ -175,7 +178,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       ...(one && {
         review: {
           id: one.id,
-          canRetry: !reading && !asked && one.stands === "held" && !missingEntry(one.change),
+          canRetry: !reading && !asked && retryable(one),
           items:
             "ops" in one.change
               ? one.change.ops.map((op) => ({
@@ -287,7 +290,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         const now = removalSnapshot(write.change);
         if (now !== undefined && now !== write.seen) {
           if (write !== active?.write) write.stands = "held";
-          write.refused = "An entry changed. Check it before trying again.";
+          write.refused = "An entry changed.";
         }
       }
       loaded = true;
@@ -605,7 +608,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         asked = true;
       } else {
         const one = writes.find((write) => write.id === shown.review?.id);
-        if (!one || one.stands !== "held" || missingEntry(one.change) || !current(one)) return;
+        if (!one || !retryable(one) || !current(one)) return;
         if (one.refused !== null) {
           // Only the fields just shown can replace newer values. Other writes keep their
           // original comparisons, including edits queued behind this one.

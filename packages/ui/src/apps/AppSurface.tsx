@@ -182,6 +182,11 @@ function Running({
               <span key={index}>{detail}</span>
             ))}
             {(why || waiting) && <span>{why ?? "Saves when you’re back online"}</span>}
+            {why &&
+              status !== "failed" &&
+              state.review?.items.some(({ op }) => op.op === "remove") && (
+                <span>Discard this change, then check the entry before deleting it.</span>
+              )}
           </p>
           <button
             type="button"

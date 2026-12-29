@@ -436,7 +436,8 @@ describe("what a page writes", () => {
       expect(session.state.unsaved).toBe(1);
       session.retry();
       await settled();
-      expect(here.reps()).toEqual([4, 6]);
+      expect(here.reps()).toEqual([8, 4, 6]);
+      expect(session.state.review?.canRetry).toBe(false);
     },
   );
 
@@ -1148,3 +1149,34 @@ it("#7302: a newer value must be shown before a retry can replace it", async () 
   expect(session.state.review?.items).toMatchObject([{ op: { id: "b" } }]);
   expect(engine.records.get("a")!.values.reps).toBe(4);
 });
+
+it.each(["alone", "in a batch"])(
+  "#7302: a refused deletion %s shows the current entry and cannot be retried",
+  async (kind) => {
+    const {
+      engine,
+      session,
+      page: here,
+      follow,
+    } = await opened({ a: { reps: 1 }, b: { reps: 2 } });
+    follow(false);
+    const remove = { op: "remove", id: "a" };
+    const update = { op: "update", id: "b", set: { reps: 3 } };
+    const n = here.write(...(kind === "alone" ? [remove] : [remove, update]));
+    engine.take({ op: "update", id: "a", was: { reps: 1 }, set: { reps: 4 } });
+    follow();
+    await settled();
+    expect(session.state.review?.canRetry).toBe(false);
+    expect(session.state.review?.items[0]?.now?.values.reps).toBe(4);
+    session.retry(session.state);
+    await settled();
+    expect(engine.writes).toHaveLength(1);
+    expect(engine.records.get("b")?.values.reps).toBe(2);
+    session.discard(session.state);
+    expect(here.seen.replies.get(n)).toBe("The entry was discarded.");
+    here.write(remove);
+    await settled();
+    expect(engine.records.has("a")).toBe(false);
+    expect(engine.records.get("b")?.values.reps).toBe(2);
+  },
+);
