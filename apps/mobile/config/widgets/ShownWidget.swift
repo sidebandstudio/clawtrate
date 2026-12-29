@@ -20,6 +20,16 @@ struct ShownPoint: Codable, Hashable {
   let value: Double
 }
 
+/// A meter that fills by itself from one time to another, in milliseconds.
+struct MeterSpan: Codable, Hashable {
+  let from: Double
+  let to: Double
+
+  func part(at moment: Date) -> Double {
+    min(1, max(0, (moment.timeIntervalSince1970 * 1000 - from) / (to - from)))
+  }
+}
+
 indirect enum ShownBlock: Codable {
   case stack(
     row: Bool, items: [ShownBlock], gap: String, align: String, card: Bool, list: Bool, leads: Bool)
@@ -28,13 +38,13 @@ indirect enum ShownBlock: Codable {
   case line
   case text(String, style: String, tone: String, lines: Int)
   case icon(symbol: String, tone: String, large: Bool)
-  case meter(part: Double, ring: Bool, steps: Int, text: String?, tone: String)
+  case meter(part: Double, span: MeterSpan?, ring: Bool, steps: Int, text: String?, tone: String)
   case chart(kind: String, points: [ShownPoint], tone: String, ends: Bool)
   case time(Date, show: String, style: String, tone: String)
   case unknown
 
   private enum Key: String, CodingKey {
-    case type, items, gap, align, card, list, leads, columns, text, style, tone, lines, symbol, large, part
+    case type, items, gap, align, card, list, leads, columns, text, style, tone, lines, symbol, large, part, span
     case shape, steps, kind, points, ends, at, show
   }
 
@@ -64,7 +74,8 @@ indirect enum ShownBlock: Codable {
       self = .icon(symbol: word(.symbol), tone: word(.tone, "tint"), large: yes(.large))
     case "meter":
       self = .meter(
-        part: (try? box.decode(Double.self, forKey: .part)) ?? 0, ring: word(.shape) == "ring",
+        part: (try? box.decode(Double.self, forKey: .part)) ?? 0,
+        span: try? box.decode(MeterSpan.self, forKey: .span), ring: word(.shape) == "ring",
         steps: (try? box.decode(Int.self, forKey: .steps)) ?? 1, text: try? box.decode(String.self, forKey: .text), tone: word(.tone, "tint"))
     case "chart":
       self = .chart(

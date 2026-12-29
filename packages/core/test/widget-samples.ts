@@ -434,13 +434,21 @@ export const SAMPLES: Record<string, { design: WidgetDesign; data: WidgetData }>
             { type: "space" },
             { type: "text", text: "{step}", style: "label" },
             { type: "time", at: "{until}", show: "timer", style: "figure" },
+            { type: "meter", from: "{since}", to: "{until}" },
             { type: "text", text: "Then {next}", style: "note" },
           ],
         },
         circular: { type: "time", at: "{until}", show: "timer", style: "title" },
       },
     },
-    data: { values: { step: "Second rise", until: NOW + 1 * HOUR + 24 * MINUTE, next: "bake" } },
+    data: {
+      values: {
+        step: "Second rise",
+        since: NOW - 36 * MINUTE,
+        until: NOW + 1 * HOUR + 24 * MINUTE,
+        next: "bake",
+      },
+    },
   },
   streak: {
     design: {
