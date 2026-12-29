@@ -6,7 +6,7 @@
 // access: only the person does it, with its switch in the bot's settings or on the card the bot asks
 // with (`stop-asking.ts`).
 import { randomUUID } from "node:crypto";
-import { BotError, asMessage } from "./files.ts";
+import { BotError, asMessage, isUnavailable } from "./files.ts";
 import { isBotFileWrite, readBotFile, writeBotFile } from "./index.ts";
 import { BOT_DECIDERS } from "./record.ts";
 import { LINE_JOB_CHARS } from "./make.ts";
@@ -344,7 +344,7 @@ function finishing<T>(step: () => T): T {
     if (error instanceof BotError && error.code === "changed") {
       throw new BotError("invalid", asMessage(SETTING_CHANGED_SINCE));
     }
-    if (error instanceof BotError && error.code !== "unavailable") throw error;
+    if (error instanceof BotError && !isUnavailable(error)) throw error;
     throw new UndoUnfinished();
   }
 }

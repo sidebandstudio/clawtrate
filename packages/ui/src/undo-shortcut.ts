@@ -4,6 +4,7 @@
 // goes with the last thing done, which is what Cmd/Ctrl+Z undoes. In a text field, an editor or a
 // dialog the key is theirs, as before.
 import { useEffect, useRef, type RefObject } from "react";
+import { menuHasKeyboard } from "./window-keys.ts";
 
 type Anchor = RefObject<HTMLElement | null>;
 type Offer = { run: () => void; anchor: Anchor | undefined };
@@ -69,7 +70,8 @@ export function runUndoOnOffer(page: Page = document): boolean {
   const modal = page.querySelector(
     ":root[data-inspect], dialog[open], [aria-modal='true']:not(dialog, [hidden])",
   );
-  if (keyKept(page.activeElement, modal !== null)) return false;
+  if (menuHasKeyboard(page.activeElement) || keyKept(page.activeElement, modal !== null))
+    return false;
   const run = undoOnOffer();
   if (!run) return false;
   run();

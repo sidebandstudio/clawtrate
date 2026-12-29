@@ -89,7 +89,7 @@ export const anotherRuns = (row: EngineAgent, attempt: string | undefined): bool
  * started again has no look and no end to tell of, and that is no word that this one stopped.
  */
 function isOver(stop: Stop, row: EngineAgent): boolean {
-  if (row.state === "ready") return true;
+  if (row.state === "ready" || row.state === "needs-plan") return true;
   // Its own end, also while one started since runs.
   if (stop.attempt !== undefined && row.lastSignInId === stop.attempt) return true;
   if (row.signingIn || stop.starting) return false;

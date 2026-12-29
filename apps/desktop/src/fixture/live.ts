@@ -1465,6 +1465,7 @@ export function liveScene(
             message:
               "⚠️ Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`.",
             kind: null,
+            subscription: "work",
           },
         }),
         steps: [],

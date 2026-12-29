@@ -120,6 +120,7 @@ export function DeleteBotSheet({
       deleteFiles,
       reviewed: reviewOf(read),
       typed: typed.trim(),
+      ...(read.seen !== undefined && { seen: read.seen }),
     }).then(
       (outcome) => {
         if (!mounted.current) return;

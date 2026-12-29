@@ -287,6 +287,49 @@ describe("a bot's tools for its own routines", () => {
     expect(e.undo(said!.id)).toBe(ALREADY_UNDONE);
   });
 
+  it.each([false, true])(
+    "#6513: restoring a helper respects the lead's skipped time (Undo during removal %s)",
+    async (undo) => {
+      const e = await engine();
+      const members = ["ada", "bo"].map((botId) => ({ botId, role: "" }));
+      const teamId = e.commit("botTeam.create", { name: "Harbour", leadBotId: "ada", members })
+        .receipt.made[0]!;
+      const taskId = e.commit("botTeam.chat", { teamId }).receipt.made[0]!;
+      const checkInId = e.commit("checkin.schedule", {
+        botId: "ada",
+        taskId,
+        text: "Check the tide.",
+        schedule: DAILY_8,
+        target: "one-task",
+      }).receipt.made[0]!;
+      const slot = e.checkIn(checkInId)!.nextRunAt!;
+      const choose = (skip: boolean) =>
+        e.commit("checkin.skip", {
+          checkInId,
+          slot,
+          skip,
+          ifChange: e.checkIn(checkInId)!.changeId,
+        }).receipt;
+      expect(choose(true).error).toBeNull();
+      const following = e.checkIn(checkInId)!.nextRunAt!;
+      expect(following).toBeGreaterThan(slot);
+      e.commit("bot.settle", { botId: "bo", work: "remove", ok: true, entry: "bo-1" });
+      expect(e.checkIn(checkInId)).toMatchObject({ enabled: false, pausedReason: "team" });
+      if (undo) {
+        const before = e.checkIn(checkInId)!.changeId;
+        const receipt = choose(false);
+        expect(receipt.error).toBeNull();
+        expect(receipt.made[0]).not.toBe(before);
+        expect(e.checkIn(checkInId)).toMatchObject({ changeId: receipt.made[0], enabled: false });
+      }
+      e.commit("bot.settle", { botId: "bo", work: "restore", ok: true });
+      expect(e.checkIn(checkInId)).toMatchObject({
+        enabled: true,
+        nextRunAt: undo ? slot : following,
+      });
+    },
+  );
+
   it("#6783: the lead's pause_routine survives Undo of a helper deletion until the pause itself is undone", async () => {
     const e = await engine();
     const members = ["ada", "bo"].map((botId) => ({ botId, role: "" }));
@@ -975,6 +1018,52 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
       "accepted",
     );
     expect(e.checkIn(id)).toMatchObject({ schedule: every, nextRunAt: slot + 60_000 });
+  });
+
+  it("#7427: changing a bot's routine refuses a time it would skip and keeps the saved routine", async () => {
+    const e = await engine();
+    await e.call("schedule_check_in", {
+      text: "Look.",
+      every_minutes: 10,
+      new_task_each_time: true,
+    });
+    const [made] = JSON.parse((await e.call("list_routines", {})).text).routines as {
+      id: string;
+    }[];
+    const id = made!.id;
+    const slot = NOON + 10 * 60_000;
+    // Scheduled at 12:10, started two seconds later. The ten minutes count from 12:10.
+    e.clock.jump(10 * 60_000 + 2_000);
+    await nextTask(e, () => e.commit("checkin.fire", { checkInId: id, slot }));
+    const saved = e.checkIn(id);
+    expect(saved).toMatchObject({ madeBy: "bot", lastStatus: "sent" });
+    const advice = await e.call("change_routine_schedule", {
+      routine_id: id,
+      days: ["monday"],
+      time: "12:15",
+      time_zone: "UTC",
+    });
+    expect(advice.error).toBe(true);
+    expect(advice.text).toContain("less than 10 minutes");
+    expect(advice.text).not.toContain("The person can set a sooner time");
+
+    const change = (schedule: Frame) =>
+      e.commit("checkin.update", { checkInId: id, name: "New name", schedule }).receipt;
+    for (const schedule of [
+      { kind: "once", at: slot + 9 * 60_000 },
+      { kind: "cron", expression: "15 12 * * *", timeZone: "UTC" },
+      // Even with the first run far enough away, the repeats would be too close together.
+      { kind: "every", ms: 5 * 60_000, anchor: slot + HOUR },
+      { kind: "cron", expression: "0,5 14 * * *", timeZone: "UTC" },
+    ]) {
+      expect(change(schedule).error).toBe(
+        "A bot made this routine. Leave at least 10 minutes between scheduled runs.",
+      );
+      expect(e.checkIn(id)).toEqual(saved);
+    }
+    const at = slot + 10 * 60_000;
+    expect(change({ kind: "once", at }).status).toBe("accepted");
+    expect(e.checkIn(id)).toMatchObject({ name: "New name", nextRunAt: at });
   });
 
   it("#4168: a check-in the bot schedules in a routine's run first runs no sooner than ten minutes after that run", async () => {
