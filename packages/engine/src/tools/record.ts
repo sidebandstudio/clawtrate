@@ -173,9 +173,31 @@ const whichFile = ({ name, files }: SameName<KnownFile>, zone: string): string =
     .join("; ") +
   ". Ask the person which one to use, then call this again with its id in files.";
 
+/** The files a bot's schedule takes, in order, both when it asks and when it writes. */
+export function scheduleFiles(
+  state: StateView,
+  taskId: string,
+  target: unknown,
+  text: unknown,
+  chosen: unknown,
+): KnownFile[] | { refused: string } | { unsure: SameName<KnownFile> } {
+  const ofTeam = target === "one-task" && state.teamDestination(taskId) !== undefined;
+  const inChat = ofTeam || state.chatService(taskId) !== undefined ? [] : state.chatFiles(taskId);
+  const ids = Array.isArray(chosen) ? chosen.map(String) : [];
+  if (ofTeam && ids.length > 0) return { refused: NO_TEAM_FILES };
+  const byId = new Map(inChat.map((file) => [file.id, file]));
+  if (!ids.every((id) => byId.has(id))) return { refused: FILE_NOT_HERE };
+  const named = namedFiles(words(text) ?? "", inChat);
+  const unsure = named.choose.find(({ files }) => !files.some(({ id }) => ids.includes(id)));
+  if (unsure !== undefined) return { unsure };
+  const selected = new Set([...named.uses.map(({ id }) => id), ...ids]);
+  return [...selected].map((id) => byId.get(id)!);
+}
+
 /** The names of the files, as the line in the chat gives them. */
-const filesText = (ids: readonly string[], files: readonly KnownFile[]): string =>
-  ids.map((id) => JSON.stringify(shownName(files.find((file) => file.id === id)!.name))).join(", ");
+const filesText = (files: readonly KnownFile[]): string =>
+  files.map(({ name }) => JSON.stringify(shownName(name))).join(", ");
+
 /**
  * The values a cron field of numbers (minute or hour) takes, from 0 to `max`. A part it cannot read
  * is taken as every value, so the gap it gives is never longer than the real one.
@@ -960,20 +982,10 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const body = words(text) ?? "";
     // A name given is checked as every check-in's is; without one, it is made from the text.
     const name = ownCheckInName(command.payload.name, body);
-    // The files of this chat its words name are kept with it. Of a name two files have, the bot
-    // asks the person which, and says it by its id. One whose runs come to a bot team's chat has none.
-    const ofTeam = target === "one-task" && state.teamDestination(task.id) !== undefined;
-    const inChat =
-      ofTeam || state.chatService(task.id) !== undefined ? [] : state.chatFiles(task.id);
-    const chosen = command.payload.files;
-    const ids = Array.isArray(chosen) ? chosen.map(String) : [];
-    if (ofTeam && ids.length > 0) return { refused: NO_TEAM_FILES };
-    if (!ids.every((id) => inChat.some((file) => file.id === id)))
-      return { refused: FILE_NOT_HERE };
-    const named = namedFiles(body, inChat);
-    const unsure = named.choose.find(({ files }) => !files.some(({ id }) => ids.includes(id)));
-    if (unsure !== undefined) return { refused: whichFile(unsure, lineZone(schedule)) };
-    const files = [...new Set([...named.uses.map(({ id }) => id), ...ids])];
+    const selected = scheduleFiles(state, task.id, target, body, command.payload.files);
+    if ("refused" in selected) return selected;
+    if ("unsure" in selected) return { refused: whichFile(selected.unsure, zone) };
+    const files = selected.map(({ id }) => id);
     const payload = { botId: bot.id, name, text: body, schedule, target, files };
     const runsIn = target === "one-task" ? task.id : null;
     const created = createCheckIn(state, { ...command, payload }, newId, "bot", runsIn);
@@ -1003,7 +1015,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       `${bot.name} scheduled the routine "${checkIn.name}", ${howOften(schedule)}` +
       `${checkIn.target === "new-task" ? ", each run in a new task" : ""}: ` +
       `"${cutAtWord(oneLine(body), LINE_TEXT_CHARS)}" Its first run is ${first}.` +
-      (files.length === 0 ? "" : ` Uses ${filesText(files, inChat)}.`);
+      (files.length === 0 ? "" : ` Uses ${filesText(selected)}.`);
     const ordinal = (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1;
     const routineMade = {
       checkInId: checkIn.id,
