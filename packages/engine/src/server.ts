@@ -262,6 +262,7 @@ import {
 import { settingKey } from "./setting-written.ts";
 import { EngineClosingError, REPORT_ID_PREFIX } from "./worker.ts";
 import { faultLog, faultWords } from "./fault.ts";
+import { NothingKept } from "./nothing-kept.ts";
 
 /**
  * A socket with more than this waiting behind the frame it is sending is closed; its client
@@ -1154,8 +1155,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const logFault = faultLog(options.log, () => clock.now());
   /** Why a request the engine failed at was not done, as the person reads it; the log gets the rest. */
   const faulted = (kind: string, error: unknown, undone: boolean): string => {
-    lastError = error;
-    logFault(kind, error);
+    lastError = error instanceof NothingKept ? error.cause : error;
+    logFault(kind, lastError);
     return faultWords(kind, error, undone);
   };
 
@@ -3053,7 +3054,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (needs === undefined || answer === undefined) {
       return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
     }
-    // A call writes outside the record too, so only a read is known to have changed nothing.
+    // A call writes outside the record too, so only a read is known to have changed nothing, and a
+    // call that says so itself (`NothingKept`).
     const failed = (error: unknown): ServerFrame => {
       const reason = faulted(kind, error, frame.t === "read");
       return UNDO_CALLS.has(kind) && !(error instanceof EngineClosingError)

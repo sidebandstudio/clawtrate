@@ -1,5 +1,6 @@
 // What a person is told when the engine itself fails at a request, and the line its log gets. The
 // words never carry the error's own, which can name a path or a system's code.
+import { NothingKept } from "./nothing-kept.ts";
 import { isFull } from "./record-copy.ts";
 import { FAULT_LINE, FAULT_UNKNOWN, fullDiskLine, ROOM_THEN_AGAIN } from "./wire/frames.ts";
 import { EngineClosingError } from "./worker.ts";
@@ -12,6 +13,11 @@ const OF_A_CHAT = /^(?:message|task|turn|request|call|file)\./;
  * it can be sent again. Else that is said, so nobody does the same twice.
  */
 export function faultWords(kind: string, error: unknown, undone: boolean): string {
+  if (error instanceof NothingKept) {
+    const { cause, message } = error;
+    const own = cause instanceof EngineClosingError || isFull(cause);
+    return own ? faultWords(kind, cause, true) : message;
+  }
   if (error instanceof EngineClosingError) return error.message;
   if (!isFull(error)) return undone ? FAULT_LINE : FAULT_UNKNOWN;
   return `${fullDiskLine(OF_A_CHAT.test(kind))} ${undone ? ROOM_THEN_AGAIN : FAULT_UNKNOWN}`;
