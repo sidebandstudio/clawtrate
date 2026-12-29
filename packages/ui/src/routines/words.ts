@@ -6,6 +6,7 @@ import {
   scheduleWords,
   viewerZone,
   when,
+  yourTime,
   zoneCity,
   zoneWords,
 } from "./schedule.ts";
@@ -249,10 +250,9 @@ export function nextRunZoneWords(routine: Routine, now: number, on?: string): st
     return routine.schedule.kind === "cron"
       ? `Your time. The schedule itself runs in ${on ?? "the gateway"}'s time zone.`
       : "Your time";
-  const yours = when(at, now, viewerZone());
-  return when(at, now, tz) === yours
+  return when(at, now, tz) === when(at, now, viewerZone())
     ? `${zoneCity(tz)} time`
-    : `${yours.replace(/^\S+ /u, "")} your time`;
+    : yourTime(at, tz);
 }
 
 export function omittedWords(omitted: number, on?: string): string {

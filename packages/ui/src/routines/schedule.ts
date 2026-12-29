@@ -110,6 +110,14 @@ function daysBetween(at: Parts, today: Parts): number {
   );
 }
 
+/** "6:00 PM your time", and "Mon 6:00 PM your time" where the viewer's day isn't the one in `tz`. */
+export function yourTime(ms: number, tz: string): string {
+  const viewer = viewerZone();
+  const sameDay = daysBetween(partsIn(ms, viewer), partsIn(ms, tz)) === 0;
+  const day = new Intl.DateTimeFormat("en-US", { timeZone: viewer, weekday: "short" }).format(ms);
+  return `${sameDay ? "" : `${day} `}${clock(ms, viewer)} your time`;
+}
+
 /** The scheduled day in the routine's zone, even when the computer came back another day. */
 function missedDay(at: number, clockZone: string, now: number, zone: string | null): string {
   // The engine's local date can differ from the viewer's reconstruction of the same instant.
