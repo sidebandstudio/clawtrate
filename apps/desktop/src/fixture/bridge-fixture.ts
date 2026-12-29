@@ -928,6 +928,7 @@ export function createFixtureBridge(
         briefRoutines: false,
         routineGuards: false,
         routineRestore: routineParams.remove === "keep",
+        routineFiles: !!routineParams.files,
       },
     };
   if (accountParams.openclaw)
@@ -1099,7 +1100,11 @@ export function createFixtureBridge(
     (botId) => state.bots.find((bot) => bot.id === botId)?.name,
   );
   const outside = outsideList(now, routineParams);
-  const routineCommand = routineCommands(now, routineParams, outside);
+  const routineCommand = routineCommands(now, routineParams, outside, (id) => {
+    const file = files.get(id);
+    if (file === undefined) throw new Error("No such file.");
+    return file;
+  });
   const briefCommand = briefCommands(options.briefTurnOn ?? null, routineParams, outside);
   const references = referenceCommands(
     Date.now,

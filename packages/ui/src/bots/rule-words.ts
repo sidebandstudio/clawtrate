@@ -587,6 +587,10 @@ export const messagingRule = ({ rules, askFirst }: Pick<Bot, "rules" | "askFirst
   return covers(askFirst ?? [], message) ? "asks" : null;
 };
 
+/** Whether the bot changes its apps' entries with no card, however it asks: no rule says otherwise. */
+export const changesAppsUnasked = ({ rules, askFirst }: Pick<Bot, "rules" | "askFirst">): boolean =>
+  !covers([...(rules?.deny ?? []), ...(askFirst ?? [])], `${OWN}change_app_records`);
+
 /** A tool by what it does: "Message another bot", "Use mail to send"; `deny` is what is off. */
 function toolLine(pattern: string, deny: readonly string[]): Omit<ToolLine, "patterns" | "asks"> {
   const own = ownOf(pattern);

@@ -1870,6 +1870,45 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect((await snapshot(at.me, at.taskId)).task).toMatchObject({ fastUnavailable: !more.fast });
   });
 
+  it.each([
+    ["kept when its program there lists it", "maker/there", "maker/there"],
+    ["left out when only this computer's list has it", "maker/here", undefined],
+  ])("#6788: a reported model with a slash is %s, also after a restart", async (_, model, kept) => {
+    const own = (id: string) => ({ id, name: "X", isDefault: true, efforts: [], fast: false });
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["Done."] }]],
+      ...{ sessionId: "s-1", ran: { model } },
+      capabilities: { permissionModes: [...MODES] },
+    });
+    const look = async () =>
+      ({ found: true, signedIn: true, models: [own("maker/there")] }) as const;
+    const at = await machineAndHome(
+      Object.assign(agent, { look }),
+      "subscription_chosen = 1",
+      undefined,
+      {
+        record: (db) =>
+          void db
+            .prepare(
+              `INSERT INTO subscription_state (subscription_id, models_json) VALUES ('codex', ?)
+               ON CONFLICT (subscription_id) DO UPDATE SET models_json = excluded.models_json`,
+            )
+            .run(JSON.stringify([own("maker/here")])),
+      },
+    );
+    at.me.send({ t: "follow", stream: "shell" });
+    await until(at.me, (frame) => {
+      const [machine] = (frame.machines ?? []) as { modelsMark?: string }[];
+      return frame.t === "shell" && machine?.modelsMark !== undefined;
+    });
+    await at.send("Plan the launch.");
+    const ended = () => at.turns() as Promise<Frame[]>;
+    await settle(async () => expect(await ended()).toMatchObject([{ status: "finished" }]));
+    expect((await ended()).map((turn) => turn.ranModel)).toEqual([kept]);
+    await at.restart();
+    expect((await ended()).map((turn) => turn.ranModel)).toEqual([kept]);
+  });
+
   it("#4240: the shell marks what a machine's programs list, and an app asks for the list, or for a new look", async () => {
     const X = { id: "gpt-x", name: "X", isDefault: true, efforts: ["low"], fast: true };
     let models = [{ ...X, fastTier: "swift" }];
@@ -5219,6 +5258,31 @@ describe("the home's remote adapter", () => {
       const heard = at.seen.find((each) => each.type === "request" && each.id === prompt);
       expect(heard).toMatchObject({ prompt, action });
     }
+  });
+
+  it("#5833: the file a bot on another computer wants to read is named as that computer found it", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const said = (id: string, place: unknown) => {
+      const options = [{ id: "allow_once", label: "Allow" }];
+      const action = { kind: "tool", tool: "Read", place };
+      const about = { kind: "approval", status: "open", prompt: "Read: /x/a", options, action };
+      at.event({ type: "request", turnId: "t1", id, ...about });
+      return at.seen.find((each) => each.type === "request" && each.id === id);
+    };
+    const place = { name: "a", folder: "~/x" };
+    expect(said("file", { ...place, more: "dropped" })).toMatchObject({ action: { place } });
+    expect(said("file", place)).not.toHaveProperty("action.place.more");
+    const search = { ...place, search: true, asGiven: true };
+    expect(said("search", search)).toHaveProperty("action.place", search);
+    // One that doesn't fit is shown on no card.
+    for (const [at_, bad] of [
+      "a",
+      { name: "a" },
+      { ...place, search: "yes" },
+      { ...place, asGiven: 1 },
+    ].entries())
+      expect(said(`bad-${at_}`, bad)).toBeUndefined();
   });
 
   it("#2531: a call a rule stopped there is said in the home's words, and only for a rule of that bot's own", async () => {

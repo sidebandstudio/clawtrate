@@ -269,8 +269,11 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
   };
 }
 
-/** The word for what a turn runs on (`Turn.runsOn`), when the engine gives it. */
-const runsOnOf = ({ runsOn }: Payload) => (typeof runsOn === "string" ? { runsOn } : {});
+/** The word for what a turn runs on (`Turn.runsOn`) and its speed, when the engine gives them. */
+const runsOnOf = ({ runsOn, fast }: Payload) => ({
+  ...(typeof runsOn === "string" && { runsOn }),
+  ...(typeof fast === "boolean" && { fast }),
+});
 
 /** A waiting turn that no longer asks where to go. */
 function asksNoMore({ meantFor: _, ...turn }: Turn): Turn {
@@ -906,7 +909,13 @@ export const PROJECT: Record<string, Projector> = {
   "turn.ended"(record, event) {
     const { payload } = event;
     const turnId = text(payload, "turnId");
-    const over = ({ ranModel: _model, ranEffort: _effort, runsOn: _on, ...turn }: Turn) => turn;
+    const over = ({
+      ranModel: _model,
+      ranEffort: _effort,
+      runsOn: _on,
+      fast: _fast,
+      ...turn
+    }: Turn) => turn;
     const ended = editTurn(record, turnId, (turn) => ({
       ...over(asksNoMore(turn)),
       status: payload.status as Turn["status"],
@@ -922,7 +931,11 @@ export const PROJECT: Record<string, Projector> = {
         ? { failureDetail: payload.failureDetail }
         : {}),
       ...ranOn(payload, turn),
-      ...runReport(payload.ranModel, payload.ranEffort),
+      ...runReport(
+        payload.ranModel,
+        payload.ranEffort,
+        ranOn(payload, turn).subscriptionId !== undefined,
+      ),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,
       ...recoveryBy(payload, turn),

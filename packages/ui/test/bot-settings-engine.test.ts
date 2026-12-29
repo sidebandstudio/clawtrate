@@ -111,8 +111,11 @@ function draw(
     host = false,
     workMachines = [],
     engineAgents,
+    access = {},
   }: {
     engineAgents?: EngineAgent[];
+    /** What else the engine says of who is connected. */
+    access?: Partial<ConnectionState>;
     workMachines?: WorkMachine[];
     bot?: Bot;
     admin?: boolean;
@@ -120,7 +123,7 @@ function draw(
     host?: boolean;
   } = {},
 ): string {
-  const connection = { ...connectionOf(engine), canManage: admin };
+  const connection = { ...connectionOf(engine), canManage: admin, ...access };
   const accounts = { ...initialAccountsState, status: accountsStatus, ...more };
   const state: ClawtrateState = {
     ...initialState,
@@ -454,6 +457,28 @@ describe("Model and permissions", () => {
       expect(said(agent)).toBe(
         "Ada asks you before it changes anything or runs a command that changes something, unless that was already allowed.",
       );
+  });
+
+  it("#7034: while a bot asks, the switch says that it changes entries in its apps unasked, only where that is so", () => {
+    const line =
+      "It can change entries in its apps without asking. You can undo that under What changed.";
+    const says = (bot: Partial<Bot> = {}, access: Partial<ConnectionState> = {}) =>
+      draw(true, "ready", bound(), {
+        bot: { ...BOT, permissions: "ask", ...bot },
+        access: { apps: true, ...access },
+      }).includes(line);
+    expect(says()).toBe(true);
+    // A Member can undo it too: they change entries in every app.
+    expect(says({}, { canManage: false, cantRunComputer: true })).toBe(true);
+    // No apps there, somebody who couldn't undo it, or a bot that doesn't ask.
+    expect(says({}, { apps: false })).toBe(false);
+    expect(says({}, { canManage: false, canOperate: false })).toBe(false);
+    expect(says({}, { canManage: false, onlyReads: true })).toBe(false);
+    expect(says({ permissions: "full" })).toBe(false);
+    // Its rules have it ask about them after all, or keep them from it.
+    expect(says({ askFirst: ["mcp__clawtrate__change_app_records"] })).toBe(false);
+    expect(says({ rules: { deny: ["mcp__clawtrate"], status: { deny: {} } } })).toBe(false);
+    expect(says({ askFirst: ["mcp__clawtrate__message_bot"] })).toBe(true);
   });
 
   it("#5467: says what to update while the bot's program here is too old to ask", () => {

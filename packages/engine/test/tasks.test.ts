@@ -21,6 +21,7 @@ import {
 } from "../src/index.ts";
 import { DECIDERS } from "../src/commands.ts";
 import { cutAtWord } from "../src/tasks/commands.ts";
+import { drawnWords } from "../src/tasks/words.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, serve, type Peer } from "./socket.ts";
@@ -1096,6 +1097,22 @@ describe("text cut short", () => {
     expect(found("Is 2 * 3 * 4 in snake_case_name?", "snake")?.excerpt).toBe(
       "Is 2 * 3 * 4 in snake_case_name?",
     );
+  });
+
+  it("#5887: a search excerpt keeps the tags a person typed, as their message shows them", () => {
+    expect(found('Put <Button kind="x"> beside **Save**<br>now', "beside")).toMatchObject({
+      excerpt: 'Put <Button kind="x"> beside Save<br>now',
+      excerptPlain: true,
+    });
+    expect(found("Look for the heron\n\n<!-- by the pond -->", "heron")?.excerpt).toBe(
+      "Look for the heron <!-- by the pond -->",
+    );
+    expect(found("<div>\n  <p>heron</p>\n</div>", "heron")?.excerpt).toBe(
+      "<div> <p>heron</p> </div>",
+    );
+    // A bot's reply is drawn without them, so its words are read as before.
+    expect(drawnWords("One<br>two <Button>")?.replace(/\s+/g, " ").trim()).toBe("One two");
+    expect(drawnWords("One<br>two <Button>", true)?.trim()).toBe("One<br>two <Button>");
   });
 
   it("#3972: a search excerpt cut inside a long code block is still read as code", () => {

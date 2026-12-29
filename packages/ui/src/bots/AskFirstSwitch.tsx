@@ -3,7 +3,13 @@
 
 import { useState } from "react";
 import { FastSwitch } from "./FastModeSwitch.tsx";
-import { ASK_FIRST_LABEL, askFirstLine, neverAsksLine, ruleAsksLine } from "./words.ts";
+import {
+  APPS_UNASKED,
+  ASK_FIRST_LABEL,
+  askFirstLine,
+  neverAsksLine,
+  ruleAsksLine,
+} from "./words.ts";
 
 export function BotAskFirst({
   name,
@@ -14,6 +20,7 @@ export function BotAskFirst({
   notYet = null,
   without = null,
   ruled = false,
+  apps = false,
   changed,
   save,
 }: {
@@ -31,6 +38,8 @@ export function BotAskFirst({
   without?: string | null;
   /** It has a rule to ask: off, the line says that the rule still counts. */
   ruled?: boolean;
+  /** It changes entries in its apps with no card, and who reads this can undo that. */
+  apps?: boolean;
   /** Who last changed it, after what it does. */
   changed: string | null;
   save: (permissions: "full" | "ask") => Promise<void>;
@@ -56,6 +65,7 @@ export function BotAskFirst({
           ...(without === null || (notYet ?? cant) !== null || going === false || free
             ? []
             : [without]),
+          ...(apps && on && (notYet ?? cant) === null ? [APPS_UNASKED] : []),
           ...(changed === null ? [] : [`${changed}.`]),
         ].join(" ")
       }

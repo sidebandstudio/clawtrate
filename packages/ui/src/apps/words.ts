@@ -20,6 +20,10 @@ export const APP_WORDS = {
   rename: "Rename",
   access: "Who can use it",
   accessLine: "A bot set to Off can't see what you keep in this app.",
+  /** Before it, on an engine with a team. */
+  accessTeam: "Everyone on this team can open this app and change what's in it.",
+  /** On an app's card in a chat, to a Member. */
+  whoSaves: "A Manager or the owner can save this to Apps.",
   own: "Reads and changes",
   none: "Off",
   read: "Can read",

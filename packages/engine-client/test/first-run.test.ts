@@ -43,6 +43,11 @@ import {
 } from "../src/index.ts";
 import { connected, engine, manualClock, peer, SECRET, until } from "./engine.ts";
 
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: unknown) => children,
+}));
+
 const SCRIPT = new TextEncoder().encode("#!/bin/sh\nexit 0\n");
 const ARGS = { claude: CLAUDE_SIGN_IN, codex: CODEX_SIGN_IN } as const;
 const HOMES = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME" } as const;
@@ -267,6 +272,25 @@ function signInOver(window: Peer, id: string, at: "providers" | "failed run" | "
   });
 }
 
+/** The first run over the client, on its page or, once skipped, on home. */
+async function skippable(window: Peer) {
+  const { client } = window;
+  let skipped = false;
+  const shown = await windowOver(window, () =>
+    createElement(FirstRun, {
+      agents: client.state.engineAgents ?? [],
+      ...{ accounts: [], computer: "this Mac", hello: client.state.connection.hello },
+      ...(skipped && { home: { slot: {} as HTMLElement, onWaiting: () => {} } }),
+      ...{ onStart: () => {}, onClose: () => {} },
+    }),
+  );
+  return {
+    ...shown,
+    skip: () => ((skipped = true), shown.draw()),
+    resume: () => ((skipped = false), shown.draw()),
+  };
+}
+
 const row = (state: ClawtrateState, agent: Agent): EngineAgent | undefined =>
   state.engineAgents?.find((each) => each.agent === agent);
 
@@ -395,6 +419,46 @@ describe("the first-run page on the engine", () => {
     expect(row(run.client.state, "codex")?.signingIn).toBe(true);
     expect(run.signIns("claude").map((each) => each.ends)).toEqual([1]);
     expect(run.signIns("codex").map((each) => each.ends)).toEqual([0]);
+  });
+
+  it("#6650: skipped, resumed and cancelled from home, one sign-in program runs at a time, and a retry starts one more", async () => {
+    const run = await setUp();
+    run.place("claude");
+    run.opened();
+    await until(run.client, (state) => row(state, "claude")?.state === "not-signed-in");
+    const ends = () => run.signIns("claude").map((each) => each.ends);
+    const window = await skippable(run);
+    await window.press("Sign in");
+    await until(run.client, (state) => row(state, "claude")?.signingIn === true);
+    await window.skip();
+    expect(window.says()).toBe("Waiting for Claude Code");
+    await window.resume();
+    expect(window.says()).toBe("Waiting for Claude Code");
+    expect(window.button("Sign in")).toBeUndefined();
+    expect(ends()).toEqual([0]);
+
+    await window.skip();
+    await window.press("Cancel");
+    await until(run.client, (state) => row(state, "claude")?.lastSignIn === "not-finished");
+    await window.draw();
+    expect(ends()).toEqual([1]);
+    expect(window.says()).toBe("You cancelled Claude Code's sign-in.");
+
+    await window.resume();
+    await window.press("Sign in");
+    await until(run.client, (state) => row(state, "claude")?.signingIn === true);
+    await window.skip();
+    expect(window.says()).toBe("Waiting for Claude Code");
+    expect(ends()).toEqual([1, 0]);
+    // Finished in the browser meanwhile: home waits for nothing.
+    run.signed.claude = true;
+    run.signIns("claude")[1]!.exit(0);
+    await until(run.client, (state) => row(state, "claude")?.state === "ready");
+    await window.draw();
+    expect(window.says()).toBe("");
+    expect(window.button("Cancel")).toBeUndefined();
+    expect(row(run.client.state, "claude")?.lastSignIn).toBe("finished");
+    expect(ends()).toHaveLength(2);
   });
 
   it("#4119: signs a named subscription in by its account, and Stop ends that one alone", async () => {

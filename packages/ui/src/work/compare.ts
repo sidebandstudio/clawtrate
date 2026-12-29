@@ -328,13 +328,18 @@ export const foldWords = (lines: number): string =>
 
 /**
  * The files offered to compare with the one open, named `name`: those with the same name first,
- * then the rest, each newest first (one with no time last). None is chosen for the person.
+ * then the rest, each newest first, by when it was sent or, in the workspace, changed (one with no
+ * time last). None is chosen for the person.
  */
-export function compareChoices<T extends { file: { name: string }; sentAt: number | null }>(
-  name: string,
-  others: readonly T[],
-): { named: T[]; rest: T[] } {
-  const newest = (a: T, b: T) => (b.sentAt ?? -Infinity) - (a.sentAt ?? -Infinity);
+export function compareChoices<
+  T extends {
+    file: { name: string };
+    sentAt: number | null;
+    work?: { changedAt: number | null } | undefined;
+  },
+>(name: string, others: readonly T[]): { named: T[]; rest: T[] } {
+  const at = (each: T) => each.work?.changedAt ?? each.sentAt ?? -Infinity;
+  const newest = (a: T, b: T) => at(b) - at(a);
   return {
     named: others.filter((each) => each.file.name === name).sort(newest),
     rest: others.filter((each) => each.file.name !== name).sort(newest),

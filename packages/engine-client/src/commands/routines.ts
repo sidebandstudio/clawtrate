@@ -20,12 +20,15 @@ import {
   sameStamp,
   savedAs,
   utf8Length,
+  withFilesOf,
   type BriefDelivery,
   type BriefRead,
   type GatewayStamp,
   type Routine,
   type RoutineDetail,
   type RoutineFields,
+  type RoutineFile,
+  type RoutineFilesNamed,
   type RoutineHistoryRun,
   type RoutineRun,
   type RoutineRunNow,
@@ -45,6 +48,7 @@ import { transcriptOf } from "../fold/transcript.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { heldTo } from "./bots.ts";
+import { putForRoutine } from "./files.ts";
 
 /** Where a routine's runs go here: a new task each run, or the same task every time. */
 export const RUNS_IN_TASK = "A routine here runs in a new task each run or in the same task.";
@@ -93,6 +97,8 @@ export interface CheckIn {
   purpose?: "brief";
   reads?: BriefRead[];
   deliver?: BriefDelivery;
+  /** On an engine that keeps them: the files each run is given. */
+  files?: RoutineFile[];
   /** On an engine several people share: its words are another person's, and whose. */
   cantReword?: true;
   whose?: { name?: string; owner?: true };
@@ -316,6 +322,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     ...(checkIn.unconfirmedTeam === true && { unconfirmedTeam: true as const }),
     ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
     ...briefFieldsOf(checkIn),
+    ...(checkIn.files === undefined ? {} : { files: checkIn.files }),
     ...(checkIn.cantReword === true && { cantReword: true as const }),
     ...(checkIn.cantReword === true && checkIn.whose && { whose: checkIn.whose }),
     runningAt: null,
@@ -636,6 +643,7 @@ function checkInFields(fields: RoutineFields, keys: readonly (keyof RoutineField
     ...(keys.includes("text") ? { text: fields.text } : {}),
     ...(keys.includes("schedule") ? { schedule: engineSchedule(fields.schedule, Date.now()) } : {}),
     ...(keys.includes("target") ? { target } : {}),
+    ...(keys.includes("files") ? { files: (fields.files ?? []).map((file) => file.id) } : {}),
   };
 }
 const EVERY_FIELD = ["name", "text", "schedule", "target", "delivery"] as const;
@@ -648,6 +656,10 @@ function briefing(client: EngineClient): EngineClient {
   if (client.state.connection.briefs !== true) throw new NotAvailable();
   return client;
 }
+
+/** Files go only to an engine that keeps them: any other would save the routine without them. */
+const keepsFiles = (client: EngineClient) => client.state.connection.routineFiles === true;
+const NO_ROUTINE_FILES = { status: "not-sent", reason: "changed" } as const;
 
 /** The routine as written, once the list is read again. */
 async function saved(client: EngineClient, id: string) {
@@ -903,9 +915,12 @@ export const ROUTINE_COMMANDS = {
   async createRoutine(command, { client }) {
     const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;
+    const withFiles = (command.input.files?.length ?? 0) > 0;
+    if (withFiles && !keepsFiles(client)) return NO_ROUTINE_FILES;
     let made: string;
     try {
-      const fields = checkInFields(command.input, EVERY_FIELD);
+      const keys = withFiles ? ([...EVERY_FIELD, "files"] as const) : EVERY_FIELD;
+      const fields = checkInFields(command.input, keys);
       const committed = await client.command("checkin.create", {
         botId: command.input.botId,
         ...fields,
@@ -1015,6 +1030,18 @@ export const ROUTINE_COMMANDS = {
     );
     return routine === undefined ? { status: "missing" } : { status: "matches", routine };
   },
+  async readRoutineFiles(command, { client }) {
+    heldTo(client, command.stamp);
+    if (!keepsFiles(client)) return { uses: [], choose: [] };
+    const { key: taskId, text, files, routineId } = command;
+    const read = { taskId, text, files, ...(routineId !== undefined && { checkInId: routineId }) };
+    return (await client.readNow("checkin.files", read)) as RoutineFilesNamed;
+  },
+  async addRoutineFile(command, viewer) {
+    heldTo(viewer.client, command.stamp);
+    if (!keepsFiles(viewer.client)) throw new NotAvailable();
+    return putForRoutine(viewer, command.key, command.attachmentId);
+  },
   async checkRoutineUpdate(command, { client }) {
     heldTo(client, command.stamp);
     const checkIn = await readOne(client, command.id);
@@ -1040,7 +1067,10 @@ export const ROUTINE_COMMANDS = {
       const routine = routineOf(current);
       if (!sameFields(fieldsOf(routine), expected) || (guards() && routine.change !== mine))
         return { status: "conflict", current: routine };
-      const payload = checkInFields(command.edit, changedFields(command.original, command.edit));
+      const edit = withFilesOf(command.original, command.edit);
+      const keys = changedFields(command.original, edit);
+      if (keys.includes("files") && !keepsFiles(client)) return NO_ROUTINE_FILES;
+      const payload = checkInFields(edit, keys);
       // A routine the engine named no change for takes no guard: it would refuse any.
       const guard = guards() && mine !== undefined ? { ifChange: mine } : {};
       if (Object.keys(payload).length > 0)

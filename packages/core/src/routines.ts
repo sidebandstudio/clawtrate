@@ -84,6 +84,41 @@ export const ROUTINE_FAILURES = [
 ] as const;
 export type RoutineFailure = (typeof ROUTINE_FAILURES)[number];
 
+/** Files one routine keeps, at most (the engine's `MAX_MESSAGE_FILES`). */
+export const MAX_ROUTINE_FILES = 10;
+
+/** A file an engine's routine keeps and gives to each of its runs, by the id of those exact bytes. */
+export type RoutineFile = {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** Its bytes are gone: the routine doesn't run until it is chosen again or removed. */
+  lost?: true;
+  /** The file it was copied from, as the save named it. */
+  from?: string;
+};
+
+/** A file of a chat a routine could be given. */
+export type RoutineChatFile = Omit<RoutineFile, "lost" | "from"> & {
+  /** When it came into the chat. */
+  at: number;
+  by: "person" | "bot";
+};
+
+/**
+ * The files of a chat an instruction names: `uses`, each the only one of its name, and `choose`, the
+ * files of one name that differ, which only the person can tell apart. `more` counts what is past the
+ * most the engine lists: names, and older files of one name. `held`: those of these files and the ones
+ * asked about that the bot can't run with on what it runs on now, and `why`, in the engine's words.
+ */
+export type RoutineFilesNamed = {
+  uses: RoutineChatFile[];
+  choose: { name: string; files: RoutineChatFile[]; more?: number }[];
+  more?: number;
+  held?: { why: string; files: string[] };
+};
+
 export type RoutineSchedule = {
   kind: "cron" | "every" | "at" | "other";
   /** `cron`: the expression as written. */
@@ -188,6 +223,8 @@ export type Routine = {
   reads?: BriefRead[];
   /** A brief's: where it goes. */
   deliver?: BriefDelivery;
+  /** On an engine that keeps them: the files each run is given; absent for none. */
+  files?: RoutineFile[];
   /**
    * On an engine several people share, its words are another person's: they can't be changed here,
    * nor the routine run now.
@@ -608,6 +645,11 @@ export type RoutineFields = {
   schedule: RoutineSchedule;
   target: Routine["target"];
   delivery: Routine["delivery"];
+  /**
+   * The files it keeps, in order; absent for none. In an edit, absent leaves the ones it has, as from
+   * an editor that doesn't show them.
+   */
+  files?: RoutineFile[];
 };
 
 export type NewRoutine = RoutineFields & { botId: string };
@@ -703,7 +745,7 @@ export function savedAs(routine: Routine, text: string, sent: SentRoutine): Rout
   let wholeText = true;
   if (!("input" in sent)) {
     // As `update` writes it: the target is never changed, only fields edited from the original.
-    const fields = { ...sent.edit, target: sent.original.target };
+    const fields = { ...withFilesOf(sent.original, sent.edit), target: sent.original.target };
     const written = changedFields(sent.original, fields);
     wrote = { ...wrote, ...Object.fromEntries(written.map((key) => [key, fields[key]])) };
     wholeText = written.includes("text");
@@ -814,14 +856,33 @@ export function fieldsOf(routine: Routine): RoutineFields & Pick<Routine, "chang
     schedule: routine.schedule,
     target: routine.target,
     delivery: routine.delivery,
+    ...(routine.files === undefined ? {} : { files: routine.files }),
     ...(routine.change === undefined ? {} : { change: routine.change }),
   };
 }
 
+/** An edit with the files of what it was made from, when it says nothing of them. */
+export const withFilesOf = (original: RoutineFields, edit: RoutineFields): RoutineFields =>
+  edit.files === undefined && original.files !== undefined
+    ? { ...edit, files: original.files }
+    : edit;
+
+/** The same files in the same order: a saved one is also the file it was copied from, never a namesake. */
+export const sameRoutineFiles = (a: RoutineFile[] = [], b: RoutineFile[] = []): boolean =>
+  a.length === b.length &&
+  a.every((file, at) => {
+    const other = b[at]!;
+    return file.id === other.id || file.from === other.id || file.id === other.from;
+  });
+
 /** The fields of `b` that differ from `a`. */
 export function changedFields(a: RoutineFields, b: RoutineFields): Array<keyof RoutineFields> {
-  return (["name", "text", "schedule", "target", "delivery"] as const).filter((key) =>
-    key === "schedule" ? !sameSchedule(a.schedule, b.schedule) : a[key] !== b[key],
+  return (["name", "text", "schedule", "target", "delivery", "files"] as const).filter((key) =>
+    key === "schedule"
+      ? !sameSchedule(a.schedule, b.schedule)
+      : key === "files"
+        ? !sameRoutineFiles(a.files, b.files)
+        : a[key] !== b[key],
   );
 }
 

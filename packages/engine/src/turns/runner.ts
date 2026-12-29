@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { folderHolds } from "./retry.ts";
 import { atStart, mayGoAgain, PROGRAM_ENDED_WAIT_MS, startsLater } from "./recovery.ts";
+import { runsFast } from "./runs-fast.ts";
 import { isAbsolute, join, sep } from "node:path";
 import {
   asksHeld,
@@ -84,7 +85,6 @@ import {
   type EffectHandler,
   type WorkerOptions,
 } from "../worker.ts";
-import { withoutAppNext } from "../tools/app-not-made.ts";
 import { checkInText, fromBotText, fromOwnTaskText } from "../tools/record.ts";
 import { ownWritten } from "../tools/written.ts";
 import {
@@ -593,6 +593,8 @@ export interface EngineCall {
   readonly refused?: true;
   /** With `refused`, when it was for the message's files: why. */
   readonly refusedFiles?: FilesRefused;
+  /** What a refused call's row says in place of what the bot was told (`ToolRefusal.forPerson`). */
+  readonly forPerson?: string;
   /** The task the call has started, told while it still waits (`message_bot`). */
   readonly startedTaskId?: string;
 }
@@ -686,6 +688,12 @@ export interface TurnRunner {
    * program can't be started waits. Off, a run left so ends as it would have; a Stop ends it at once.
    */
   leaveEnded(on: boolean): void;
+  /**
+   * Writes now what the runs going on have shown and not written yet, and ends none of them. The
+   * engine's own close asks for it in the same step in which its record stops taking commands: by
+   * `close`, which comes after, nothing can be written.
+   */
+  save(): void;
   /** Sign-ins have changed: a turn that asks where to go runs once it can on what it was sent for. */
   lookAtHeld(): void;
   /**
@@ -761,7 +769,8 @@ function choiceFor(
   const asked = task.fast ?? bot.fast ?? false;
   const entry = entryFor(models, model);
   const listed = there === undefined || models !== null;
-  const fast = asked && (listed ? entry?.fast === true : there.hasSpeedOption);
+  const fast =
+    asked && runsFast({ listed, fast: entry?.fast, speedOption: there?.hasSpeedOption }) === true;
   return {
     choice: {
       ...(model === undefined ? {} : { model }),
@@ -1608,6 +1617,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const existed = known?.existed ?? call.existed;
     const refused = known?.refused ?? call.refused;
     const refusedFiles = known?.refusedFiles ?? call.refusedFiles;
+    const forPerson = known?.forPerson ?? call.forPerson;
     const startedTaskId = known?.startedTaskId ?? call.startedTaskId;
     if (
       known !== undefined &&
@@ -1615,6 +1625,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       known.existed === existed &&
       known.refused === refused &&
       known.refusedFiles === refusedFiles &&
+      known.forPerson === forPerson &&
       known.startedTaskId === startedTaskId
     )
       return;
@@ -1624,6 +1635,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(existed === true ? { existed } : {}),
       ...(refused === true ? { refused } : {}),
       ...(refusedFiles === undefined ? {} : { refusedFiles }),
+      ...(forPerson === undefined ? {} : { forPerson }),
       ...(startedTaskId === undefined ? {} : { startedTaskId }),
     };
     turn.engine.set(call.itemId, kept);
@@ -2369,7 +2381,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const carry = async (turn: Running, held: Held, message: Message) => {
     if (files === undefined || message.files.length === 0) return [];
     // Files between bots on two computers go nowhere yet (`tools/message-bot.ts`).
-    if (message.fromBot !== null) throw new LineError(NO_FILES_THERE);
+    if (message.fromBot !== null && message.checkInId === null) throw new LineError(NO_FILES_THERE);
     const moved = (turn.carrying = new AbortController());
     try {
       const ids = message.files.map((file) => file.id);
@@ -2976,9 +2988,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         const title = files ? fileChangeTitle(changes ?? []) : event.title;
         const said = files
           ? withoutPaths(named ?? held.named.report([], item), event.changes ?? [], event.detail)
-          : kind === "tool_call" && typeof event.detail === "string"
-            ? withoutAppNext(event.detail)
-            : event.detail;
+          : event.detail;
         const detail =
           held.ownFolder === undefined || typeof said !== "string"
             ? said
@@ -3005,12 +3015,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           const call = held.redeem?.(turn.id, event.engineReceipt, itemId);
           if (call !== undefined) markEngine(turn, { ...call, itemId }, false);
         }
+        // A refused call's row says its words for the person; what the bot was told is kept beside.
+        const forPerson = turn.engine.get(itemId)?.forPerson;
         const shown: Payload = {
           itemId,
           kind,
           status,
           title,
-          detail: detail ?? null,
+          detail: forPerson ?? detail ?? null,
+          ...(forPerson !== undefined && { told: detail }),
           ...changed,
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
           ...engineFields(turn.engine.get(itemId)),
@@ -4693,6 +4706,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const ends = endsLater;
       endsLater = on ? (ends ?? new Map()) : undefined;
       if (!on) for (const end of ends?.values() ?? []) end();
+    },
+    save() {
+      for (const turn of active.values()) {
+        dropEcho(turn);
+        writeUnwritten(turn);
+      }
     },
     async close() {
       closing = true;

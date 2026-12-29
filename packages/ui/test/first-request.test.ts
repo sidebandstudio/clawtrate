@@ -638,11 +638,12 @@ describe("New bot's first request", () => {
     const own = { draft: { name: "Ada", request: "Plan my week." }, step: "account" };
     remember("new-bot", own);
     const proposal = { messageId: "m1", proposalId: "p1" };
-    openSuggested({ name: "Maple", job: "Plans the week.", proposal, on: ON });
+    const maple = { name: "Maple", job: "Plans the week.", proposal, on: ON };
+    openSuggested(maple);
     expect(isSuggested(own)).toBe(false);
     expect(isSuggested(recall("new-bot"))).toBe(true);
     expect(openedDraft()).toEqual({
-      draft: { name: "Maple", job: "Plans the week.", suggested: { proposal, on: ON } },
+      draft: { name: "Maple", job: "Plans the week.", suggested: maple },
       step: "look",
     });
     // Another suggestion takes its place, and the card has the first one's words.

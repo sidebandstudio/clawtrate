@@ -1536,6 +1536,7 @@ export function RunLine({
         line={line}
         model={run.model}
         reportedEffort={run.reportedEffort}
+        asked={run.asked}
         fold={fold}
         single={calls.length === 1 ? calls[0] : undefined}
       >
@@ -1573,7 +1574,12 @@ export function WorkingLine({
       <div className="run-actions">
         <Groups groups={held.groups} revision={held.revision} reply={() => null} />
       </div>
-      <RunRecord runId={run.id} model={run.model} reportedEffort={run.reportedEffort} />
+      <RunRecord
+        runId={run.id}
+        model={run.model}
+        reportedEffort={run.reportedEffort}
+        asked={run.asked}
+      />
     </>
   ) : !blocked && feeds?.toolRuns.has(run.id) ? (
     <LiveActions runId={run.id} callId={callId} />

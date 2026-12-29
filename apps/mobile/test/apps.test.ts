@@ -20,6 +20,7 @@ import { AppCard } from "../src/components/AppCard.tsx";
 import { OpenAppContext } from "../src/file-links.ts";
 import { createOpenApps } from "../src/open-apps.ts";
 import type { Runtime } from "../src/runtime.ts";
+import { said, transcript } from "./fixtures/run-model.ts";
 import { deferred, memoryStorage, until } from "./fixtures/waits.ts";
 import { AppAccess } from "../src/screens/AppAccess.tsx";
 import { AppPages } from "../src/components/AppPages.tsx";
@@ -395,7 +396,7 @@ it("#6634: a chat and its app share a draft and finish an offline entry after bo
   expect(await keychain.get("engine.apps.")).toBeNull();
 });
 
-it("#6634: a live app in a chat can be saved, then opened from that message", async () => {
+function appCard() {
   const open = vi.fn();
   const file = {
     name: "Sets.html",
@@ -410,6 +411,11 @@ it("#6634: a live app in a chat can be saved, then opened from that message", as
       { value: open },
       createElement(AppCard, { taskKey: "task", file, onScreen: true }),
     );
+  return { open, file, card };
+}
+
+it("#6634: a live app in a chat can be saved, then opened from that message", async () => {
+  const { open, card } = appCard();
   await draw(withApps([app("sets", { saved: false })]), card());
   expect(view.root.findAll(ofType("AppFrame"))[0]!.props).toMatchObject({
     appId: "sets",
@@ -429,6 +435,23 @@ it("#6634: a live app in a chat can be saved, then opened from that message", as
   expect(byId("app-card-save")).toHaveLength(0);
   act(() => byId("app-card-open")[0]!.props.onPress({ nativeEvent: {} }));
   expect(open).toHaveBeenCalledWith("sets");
+});
+
+it("#6999: a later card opens the same app and says Removed after deletion", async () => {
+  const { open, file, card } = appCard();
+  const prior = said("assistant", "first", [], { files: [{ ...file, artifactId: "earlier" }] });
+  const transcripts = {
+    task: transcript("task", [prior, said("assistant", "next", [], { files: [file] })]),
+  };
+  await draw({ ...withApps([app("sets")]), transcripts }, card());
+  act(() => byId("app-card-open")[0]!.props.onPress({ nativeEvent: {} }));
+  expect(open).toHaveBeenCalledWith("sets");
+  latest = { ...withApps([]), transcripts };
+  await act(async () =>
+    view.update(createElement(ThemeContext.Provider, { value: themeFor("dark") }, card())),
+  );
+  expect(byId("app-card-open")).toHaveLength(0);
+  expect(JSON.stringify(view.toJSON())).toContain("Removed");
 });
 
 it("#6634: only an authoritative list removes a deleted app’s draft from memory and storage", async () => {

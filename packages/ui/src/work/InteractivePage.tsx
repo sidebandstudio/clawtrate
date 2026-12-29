@@ -71,6 +71,7 @@ import {
   type PagePart,
   type PartPlace,
 } from "./page-edits.ts";
+import { OFFERS_SAVE_AS_APP } from "./save-as-app.ts";
 import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
 
 /**
@@ -444,6 +445,7 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
   useEditsTick();
   const othersChat = useContext(CardEnvContext)?.othersChat;
   const keepsApps =
+    OFFERS_SAVE_AS_APP &&
     connection.apps === true &&
     connection.status === "connected" &&
     connection.canManage &&

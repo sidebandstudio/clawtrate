@@ -90,6 +90,7 @@ import {
 } from "./devices/writes.ts";
 import { tells } from "./devices/waits.ts";
 import type { ListedRun } from "./checkins/state.ts";
+import { heldOfRead } from "./checkins/reads.ts";
 import { teamCheck } from "./checkins/team-check.ts";
 import type { UnreadRoutine } from "./checkins/unread.ts";
 import {
@@ -395,6 +396,8 @@ export interface EngineServerOptions {
   /** Gives every scope; at least `MIN_SECRET_CHARS` long. Never logged, never sent. */
   ownerSecret: string;
   host?: string;
+  /** The ids of a routine's files whose bytes are gone, of those not known to be; none without it. */
+  lostFiles?: (checkInId: string) => string[];
   /** The engine's own key: `/key` answers with it, and every `welcome` names it. */
   key?: EngineKey;
   /** 0, the default, lets the system pick. */
@@ -2693,6 +2696,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // owner's own, by their credential or a device they marked as theirs. A repeat of an earlier
       // command keeps who sent that one.
       const from = fromOf(scopes, deviceId);
+      // Run now never starts without a file of the routine: one gone is found and named first.
+      const lost =
+        kind === "checkin.run" || kind === "checkin.run.reviewed"
+          ? (options.lostFiles?.(String(payload.checkInId)) ?? [])
+          : [];
+      if (lost.length > 0)
+        record.commit({
+          id: `${REPORT_ID_PREFIX}checkin-lost:${randomUUID()}`,
+          kind: "checkin.lost",
+          payload: { checkInId: payload.checkInId, lost },
+          at: clock.now(),
+        });
       const { committed, receipt, events } = record.commit({
         isTheirs: (device) => isTheirCall(device, scopes, deviceId),
         id,
@@ -2876,8 +2891,27 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "answer", id, ok: false, reason: "not allowed" };
     if (!peopleManaged && PEOPLE_REQUESTS.has(kind))
       return { t: "answer", id, ok: false, reason: PEOPLE_OFF };
-    if (frame.t === "read" && kind === "task.waiting" && caller.cantWrite?.(String(payload.taskId)))
-      return { t: "answer", id, ok: true, value: { count: 0, last: null } };
+    if (
+      frame.t === "read" &&
+      kind === "task.waiting" &&
+      caller.cantWrite?.(String(payload.taskId))
+    ) {
+      // Nothing of theirs waits there. One who may delete it is still told what goes with it.
+      const unsavedApps = record.view((state) => state.unsavedApps(String(payload.taskId)));
+      const value = { count: 0, last: null, ...(unsavedApps > 0 && { unsavedApps }) };
+      return { t: "answer", id, ok: true, value };
+    }
+    // A routine takes files only from a chat of its person's (`chosenFiles`): none is offered
+    // elsewhere, and it is told only whether its bot can run with those of theirs it was given.
+    if (
+      frame.t === "read" &&
+      kind === "checkin.files" &&
+      caller.cantWrite?.(String(payload.taskId))
+    ) {
+      const viewer = viewerOf(connection);
+      const held = record.view((state) => heldOfRead(state, payload, viewer));
+      return { t: "answer", id, ok: true, value: { uses: [], choose: [], ...(held && { held }) } };
+    }
     // A copy kept for an email's card opens only for its person, in an app that is sent the email
     // whole.
     if (
@@ -3894,6 +3928,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefs: true,
       briefRoutines: true,
       routineGuards: true,
+      routineFiles: true,
       checksBots: true,
       proposalReceipts: true,
       pageRevisions: true,

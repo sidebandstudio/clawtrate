@@ -155,7 +155,8 @@ export function notWritten(
     return other;
   const checkIn = state.checkIn(String(given.checkInId));
   if (checkIn === undefined) return other;
-  if (!runs && reworded(checkIn, given).length === 0) return other;
+  // What its runs are given to read is said by the routine, as its words are.
+  if (!runs && given.files === undefined && reworded(checkIn, given).length === 0) return other;
   const whose = routinePerson(state, checkIn);
   if (isTheirs(viewer, whose)) return undefined;
   return isNobodys(viewer)
