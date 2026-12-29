@@ -123,7 +123,12 @@ export function bindDictate(
       return;
     }
     if (command !== "listen" && command !== "again") {
-      if (active?.id !== arg) return;
+      if (active?.id !== arg) {
+        // Discard holds for its recording also while the end of that is on the way to the page. One
+        // the page kept, or heard the end of, is named by no later Discard.
+        if (command === "cancel" && held?.id === arg) held = null;
+        return;
+      }
       if (command === "cancel") close();
       if (command === "keep") leave();
       if (command === "finish") active?.session?.finish();
@@ -131,6 +136,8 @@ export function bindDictate(
       return;
     }
     if (active?.id === arg) return;
+    // The recording is part of this dictation now, also when it is refused below.
+    if (command === "again" && held) held = { ...held, id: arg };
     // The page is never trusted: with the switch off nothing listens, whatever it asks. A trusted
     // click can arrive before the visible window becomes key.
     if (!choice.on() || away()) {

@@ -66,11 +66,15 @@ test("#3036: a failed run says Couldn't finish above, in and below its card, cou
 
 for (const { name, options, record } of [
   {
-    name: "names the model its agent reported, not the one asked for",
+    name: "names the model its agent reported, and the other one asked for as only that",
     options: { ran: { model: "gpt-5.4-2026-03-05" } },
-    record: /^gpt-5\.4-2026-03-05\s·\s*Copy run id$/,
+    record: /^gpt-5\.4-2026-03-05 · Asked for: gpt-5\s·\s*Copy run id$/,
   },
-  { name: "names no model when its agent reported none", options: {}, record: /^Copy run id$/ },
+  {
+    name: "names only the model asked for, as that, when its agent reported none",
+    options: {},
+    record: /^Asked for: gpt-5 · The model used wasn't recorded\s·\s*Copy run id$/,
+  },
 ])
   test(`#6491: a failed run's opened line ${name}`, async ({ page }) => {
     const line = (await failedRun(page, options)).getByTestId("run-line").first();

@@ -11,6 +11,7 @@ import { createElement } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ImportBot } from "../src/bots/ImportBot.tsx";
+import { forgetSheets } from "../src/kept-sheets.ts";
 import { act, create, type Instance, setUpRailWorld, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -88,6 +89,8 @@ it("a bot from a file whose agent can't ask before changes yet says so, and Add 
   };
   const invoked: { type: string }[] = [];
   const drawnOn = async (cant: boolean) => {
+    // Each its own dialog: what the one before was left with is no part of it.
+    forgetSheets("gw");
     const opencode = { ...account("opencode:opencode", true), provider: "opencode" };
     const accounts: AccountsState = {
       ...{ ...initialAccountsState, status: "ready", modelsStatus: "ready", readOn: read },

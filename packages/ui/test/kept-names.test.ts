@@ -23,6 +23,7 @@ const writes = sources.flatMap(({ file, code }) =>
 );
 
 const COPIED = [
+  "apps/open-apps.ts storage().setItem(key",
   "Composer.tsx localStorage.setItem(key",
   "bots/BotKnowledge.tsx usePageDraft(DRAFT",
   "bots/BotSkills.tsx usePageDraft(SKILL_DRAFT",
@@ -75,9 +76,6 @@ const COPIED = [
 const LEFT_OUT = {
   "What was typed, for no engine: a theme's description. The copy has only what is one engine's.": [
     "appearance/designer/session.ts keepWords(TYPED",
-  ],
-  "Entries made in an app while it was offline: not yet (#6940).": [
-    "apps/open-apps.ts storage().setItem(key",
   ],
   "A draft an old version kept under an address: nobody can say whose it is. And what became of it.":
     [
@@ -159,9 +157,13 @@ const NAMES = {
     "clawtrate.draft.kept/engine:e1|t1|page-edits",
     'clawtrate.draft.kept/engine:e1|t1|quote-comment|["s1","m1",0,4,false]',
     "clawtrate.instructions-draft.e1\nwren",
+    "clawtrate.app-writes.e1.gym:w1",
   ],
   "left out": [
-    "clawtrate.app-writes.e1.gym:w1",
+    "clawtrate.app-writes..gym:w1",
+    "clawtrate.app-writes.ws://sample.invalid.gym:w1",
+    "clawtrate.app-writes.e1.:w1",
+    "clawtrate.app-writes.e1.gym:",
     "clawtrate.draft-copy-id",
     "clawtrate.draft-decided.ws://sample.invalid/ws|t1",
     "clawtrate.draft.ws://sample.invalid/ws|t1",
