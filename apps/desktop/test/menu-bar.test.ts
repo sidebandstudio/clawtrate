@@ -1,6 +1,7 @@
 import { createStore, initialState, type Task, type TaskStatus } from "@clawtrate/core";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import type { LostWords } from "../src/main/lost-words.ts";
 import {
   caughtUp,
   computerMenuTemplate,
@@ -203,7 +204,7 @@ const WORKING = ["Keep working", "Quit and stop", "Cancel"];
  * runs in the app itself while one is up, as a second quit does.
  */
 function quits(
-  now: { own: Engine | null; background: Background },
+  now: { own: Engine | null; background: Background; lost?: LostWords },
   answers: number[],
   { during = {}, up }: { during?: Record<number, () => void>; up?: () => void } = {},
 ) {
@@ -485,6 +486,66 @@ describe("quitting while bots also run in the background on this Mac", () => {
     ask();
     await decided();
     expect(shown).toHaveLength(1);
+    expect(log).toEqual(["quit: stop"]);
+  });
+
+  const LOST = new Map([["t1", "Ada's main task"]]);
+  const MESSAGE = "Some of your words can't be kept. Quit and lose them?";
+
+  it("#6988: words that can't be kept are asked about in one question, beside a bot at work's own", () => {
+    const own = engine({ Otto: ["running"] });
+    const idle = engine({ Otto: ["idle"] });
+    const place = "They're in Ada's main task.";
+    const also = `You'd also lose words that can't be kept. ${place}`;
+    for (const update of [false, true]) {
+      // With background bots too: such a quit says nothing of them, as before.
+      expect(quitAsk(idle, behind(), update, LOST)?.dialog).toEqual({
+        ...{ message: MESSAGE, detail: place, buttons: ["Cancel", "Quit anyway"] },
+      });
+      const message = "Otto is still working. Quit and stop it?";
+      expect(quitAsk(own, null, update, LOST)?.dialog).toEqual({
+        ...{ message, detail: also, buttons: WORKING },
+      });
+      expect(quitAsk(idle, behind(), update, new Map())).toBeNull();
+    }
+    expect(quitAsk(own, behind(), false, LOST)?.dialog.detail).toBe(`${also} ${ONLY}`);
+  });
+
+  it("#6988: Cancel stays with the window as it is, and Quit anyway quits, asked once", async () => {
+    const { ask, log, shown } = quits({ own: null, background: null, lost: LOST }, [0, 1]);
+    expect(ask()).toBe("cancel");
+    expect(ask()).toBe("cancel");
+    expect(log).toEqual([]);
+    await decided();
+    expect(log).toEqual(["quit: stop"]);
+    expect(shown).toHaveLength(2);
+  });
+
+  it("#6988: Restart to Update goes on with the yes itself, and Cancel ends it", async () => {
+    for (const own of [null, engine({ Otto: ["running"] })]) {
+      const cancel = own ? 2 : 0;
+      const { ask, log } = quits({ own, background: null, lost: LOST }, [1, cancel]);
+      expect(ask(true)).toBe("stop");
+      expect(ask(true)).toBe("cancel");
+      await decided();
+      // No plain quit in its place.
+      expect(log).toEqual([]);
+    }
+  });
+
+  it("#6988: words that can't be kept since the question are asked about too, and fewer aren't", async () => {
+    const now = { own: engine({ Otto: ["running"] }), background: behind(), lost: LOST };
+    const during = {
+      1: () => void (now.lost = new Map([...LOST, ["t2", "New bot"]])),
+      2: () => void Object.assign(now, { own: engine({ Otto: ["idle"] }), lost: LOST }),
+    };
+    const { ask, log, shown } = quits(now, [1, 1], { during });
+    ask();
+    await decided();
+    expect(shown.map(({ detail }) => detail!.split(". ")[1])).toEqual([
+      "They're in Ada's main task",
+      "They're in Ada's main task and New bot",
+    ]);
     expect(log).toEqual(["quit: stop"]);
   });
 
