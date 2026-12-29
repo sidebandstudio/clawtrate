@@ -26,7 +26,7 @@ import {
 import { onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { saysWhere } from "../../../test/says-where.ts";
-import { tempDir } from "../../../test/temp-dir.ts";
+import { OWN_HOME, tempDir } from "../../../test/temp-dir.ts";
 import {
   createEngineClient,
   createEngineSession,
@@ -82,6 +82,7 @@ export async function engine(
   turns: (readonly ScriptStep[])[],
   options: {
     home?: string;
+    port?: number;
     agent?: Omit<ScriptedAgentOptions, "turns">;
     look?: AgentAdapter["look"];
     computer?: Computer;
@@ -114,9 +115,10 @@ export async function engine(
   const clock = manualClock();
   const started = await startEngine({
     home,
+    ...(options.port !== undefined && { port: options.port }),
     ownerSecret: SECRET,
     agents: options.agents ?? new Map([["codex", agent]]),
-    env: options.env ?? {},
+    env: options.env ?? OWN_HOME,
     calls: true,
     ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
     ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),

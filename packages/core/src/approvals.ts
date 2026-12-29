@@ -17,7 +17,7 @@ import {
 } from "./runs.ts";
 export { withRecords } from "./runs.ts";
 import { APPROVAL, MAX_SENT_DECISIONS } from "./state-bounds.ts";
-import type { AllowedAction, MessageFile } from "./types.ts";
+import type { AllowedAction, MessageFile, ReadScope } from "./types.ts";
 import { cutEnd, cutMiddle, shortAddress, webAddress } from "./web-address.ts";
 
 export type ApprovalKind = "exec" | "plugin" | "system-agent";
@@ -136,6 +136,8 @@ export type ApprovalDraft = {
 
 /** What an engine approval asks to do, as the engine recorded it from the agent's call. */
 export type ApprovalAction = {
+  readScope?: ReadScope | "once";
+  externalDisk?: true;
   computer?: "consent" | "accessibility" | "recording";
   /** With `consent`: the bot may only look at the Mac, and so may what is allowed here. */
   macLevel?: "view";
@@ -168,6 +170,12 @@ export type ApprovalAction = {
   botReason?: true;
   /** The bot's folder, which its command starts in: its path where the command names it, else ".". */
   folder?: string;
+  /**
+   * The one file a tool reads, or with `search` the one folder or file it searches: its name, and
+   * the folder it is in. `asGiven` when the path in the request's own words is that place's own.
+   * None where the engine doesn't say.
+   */
+  place?: { name: string; folder: string; search?: true; asGiven?: true };
   /** It can be answered with "Always allow": the engine keeps this one exact action for the bot. */
   exact?: true;
   /** Answered with "Always allow" on another computer than the engine's own: that one's id. */
@@ -211,6 +219,9 @@ const started = (words: string): string => `${words.charAt(0).toUpperCase()}${wo
 
 /** The action as the bot's list keeps it once it is allowed for good, or null when it can't be. */
 export function allowedActionOf(action: ApprovalAction | undefined): AllowedAction | null {
+  const scope = action?.readScope;
+  if (action?.kind === "tool" && action.tool === "Read" && scope && scope !== "once")
+    return { ...scope, ...(action.on !== undefined && { on: action.on }) };
   if (action?.exact !== true || action.tool?.startsWith("mcp__")) return null;
   const [path] = action.paths ?? [];
   const on = action.on !== undefined && { on: action.on };

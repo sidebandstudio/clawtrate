@@ -5,7 +5,7 @@
 // The lead's `message_bot` calls and the messages that brought answers back are the same record seen
 // from the chat, so they are drawn once: as the line of what was asked, and as the bot's own answer.
 import type { TeamAsked, TeamEntry, TeamStopped } from "./bot-teams.ts";
-import { activeRun, isActive, type Run, type Step } from "./runs.ts";
+import { activeRun, isActive, standsAt, type Run, type Step } from "./runs.ts";
 import type { ChatFile, ChatPicture, Transcript, TranscriptItem } from "./types.ts";
 import { onlyOthers } from "./who-answers.ts";
 
@@ -251,7 +251,8 @@ export function openChat(
   });
 
   // The rows only the reads hold, each before the first of the chat's own that came after it.
-  const oldest = base.find((item) => item.timestamp !== null)?.timestamp ?? null;
+  const first = base.find((item) => item.timestamp !== null);
+  const oldest = first ? standsAt(first) : null;
   const shownHere = (at: number) => !transcript.hasMore || oldest === null || at >= oldest;
   const stepAt = new Map(
     transcript.runs.flatMap((run) =>
@@ -277,8 +278,9 @@ export function openChat(
       }
       // What a run asked goes within it: never after the message that started another.
       if (asking && start !== undefined && starts.has(next.id)) return i;
-      if (next.timestamp === null) continue;
-      if (next.timestamp > at || (after && next.timestamp === at)) return i;
+      const stands = standsAt(next);
+      if (stands === null) continue;
+      if (stands > at || (after && stands === at)) return i;
     }
     return base.length;
   };

@@ -13,6 +13,7 @@ import {
   APP_READ_ONLY,
   APP_RECORDS_FULL,
   APP_SOURCE_BAD,
+  APP_UNDO_GONE,
   APP_UPDATE_BAD,
   APP_VALUES_BAD,
   APP_VERSION_GONE,
@@ -660,6 +661,45 @@ describe("a version", () => {
 });
 
 describe("undo", () => {
+  it("#7318: a new default that leaves the entry unchanged takes away Undo, even on a stale press", async () => {
+    const s = await appSetUp();
+    const note = { key: "note", label: "Note", type: "text" };
+    const appId = s.make({ collections: [{ ...SETS, fields: [...SETS.fields, note] }] });
+    s.add(appId, "a", { note: null });
+    expect(s.write(appId, set("a", { note: "Rest" }, { note: null })).error).toBeNull();
+    const edit = s.activity(appId).changes[0]!;
+    expect(edit.undoable).toBe(true);
+
+    const fields = [{ key: "note", required: true, default: "Rest" }];
+    expect(revise(s, appId, { adds: [{ key: "sets", fields }] }).error).toBeNull();
+    const history = s.activity(appId);
+    expect(history.changes[0]).toEqual({ ...edit, undoable: false });
+    const records = s.records(appId);
+    expect(s.send("app.undo", { appId, change: edit.change })).toMatchObject({
+      status: "refused",
+      error: APP_UNDO_GONE,
+    });
+    expect(s.records(appId)).toEqual(records);
+    expect(s.activity(appId)).toEqual(history);
+  });
+
+  it("#7318: Undo still restores a second field when the first now reads as its default", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.add(appId, "a", { weight: 80 });
+    const edit = set("a", { reps: 5, weight: 90 }, { reps: null, weight: 80 });
+    expect(s.write(appId, edit).error).toBeNull();
+    const fields = [{ key: "reps", required: true, default: 5 }];
+    expect(revise(s, appId, { adds: [{ key: "sets", fields }] }).error).toBeNull();
+    const latest = s.activity(appId).changes[0]!;
+    expect(latest.undoable).toBe(true);
+    s.ok("app.undo", { appId, change: latest.change });
+    expect(s.records(appId).records[0]!.values).toMatchObject({ reps: 5, weight: 80 });
+    expect(s.activity(appId).changes[0]!.fields).toEqual([
+      { label: "Weight", type: "number", before: 90, value: 80 },
+    ]);
+  });
+
   it("#6984: only the add that undoes a removal is marked as restored", async () => {
     const s = await appSetUp();
     const appId = s.make();

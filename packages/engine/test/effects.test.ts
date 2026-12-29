@@ -1,5 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { claim, enqueueEffect, laneHeads, recoverRunning, settle } from "../src/effects.ts";
+import { turnView } from "../src/turns/state.ts";
 import {
   EngineClosingError,
   ERROR_RETRY_MS,
@@ -73,6 +75,50 @@ const effectRows = (path: string) => {
 };
 
 describe("effects", () => {
+  it("#7207: the worker and recovery look only at open jobs and keep the first pending job per lane in queue order", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const a = taskIdOf(createTask(record, "first"));
+    const b = taskIdOf(createTask(record, "second"));
+    const db = new DatabaseSync(path);
+    const prepare = vi.spyOn(db, "prepare");
+    try {
+      const add = (id: string, taskId: string) =>
+        enqueueEffect(db, id, "first", { kind: "note.save", taskId, payload: {} }, 2000);
+      add("done", a);
+      claim(db, "done", 2001);
+      settle(db, "done", "succeeded", 2002);
+      add("active", b);
+      claim(db, "active", 2003);
+      add("z", a);
+      add("a", b);
+      add("later", a);
+
+      prepare.mockClear();
+      expect(laneHeads(db).map((job) => job.effectId)).toEqual(["z", "a"]);
+      const turns = turnView(db);
+      turns.unfinishedTurns();
+      turns.givingAtStop();
+      turns.waitingTurns({ id: "message", taskId: a, turnId: "turn" });
+      recoverRunning(db, 2010);
+      const queries = prepare.mock.calls
+        .map(([sql]) => sql)
+        .filter((sql) => /\beffects\b/.test(sql));
+      expect(queries[0]).toContain("ORDER BY rowid");
+      for (const sql of queries) {
+        const plan = db
+          .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+          .all()
+          .map((row) => row.detail);
+        expect(plan.join("\n"), sql).toContain("effects_unsettled");
+      }
+      expect(laneHeads(db).map((job) => job.effectId)).toEqual(["active", "z"]);
+    } finally {
+      prepare.mockRestore();
+      db.close();
+    }
+  });
+
   it("run after their command commits and report back as a command, once", async () => {
     const record = testRecord(recordPath(), { deciders: { "turn.reply": reply } });
     const taskId = withTask(record);

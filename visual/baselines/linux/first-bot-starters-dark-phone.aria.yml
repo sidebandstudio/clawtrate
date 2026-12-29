@@ -16,7 +16,6 @@
   - 'button "Choose a job: Write my own"': Write my own
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
-  - paragraph: It can change or delete files and run commands without asking.
   - radiogroup "Subscription":
     - list:
       - listitem:
@@ -50,7 +49,8 @@
         - checkbox "Keeper Ask it about its computer’s disks, logs and backups" [checked]
         - text: Keeper Ask it about its computer’s disks, logs and backups
   - contentinfo:
-    - paragraph: It can change or delete files and run commands on this Mac without checking with you.
+    - status: This bot can change or delete files and run commands without asking.
+    - button "Ask me first"
     - button "Create 3 bots"
   - status
 - status

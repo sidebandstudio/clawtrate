@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { balance, shardConfig } from "../tools/playwright-shard.ts";
+import { balance, shardConfig, specWeights } from "../tools/playwright-shard.ts";
 import { ROOT, workingSpecs } from "./ci-gate.ts";
 
 const specs = {
@@ -60,4 +60,11 @@ test("#2761: an invalid or empty shard fails before loading a browser", () => {
   for (const shard of ["", "1", "1/0", "0/6", "7/6", "2/6extra", "1/999999999"]) {
     expect(() => shardConfig("visual", shard, "", "")).toThrow();
   }
+});
+
+test("#7087: a new spec gets the middle measured time of the suite, independent of file size", () => {
+  const files = ["a", "b", "c", "d", "new"];
+  const weight = specWeights(files, { a: 1, b: 3, c: 5, d: 100, removed: 99 });
+  expect(files.map(weight)).toEqual([1, 3, 5, 100, 4]);
+  expect(specWeights(files, { a: 0, b: -1, c: NaN })("new")).toBe(1);
 });
