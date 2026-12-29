@@ -76,6 +76,7 @@ import {
   goesUnsaid,
   ON_ITS_WAY_WORDS,
   replyCutOff,
+  GO_ON,
   restartNoteOf,
   steersMayRun,
   handoffLines,
@@ -818,6 +819,9 @@ function RunEndingCard({
               {line}
             </p>
           ))}
+          {restart?.goesOn && !othersChat && takesChats(bot) && (
+            <p data-testid="restart-line">{GO_ON}</p>
+          )}
           {/* Review work only where it has somewhere to go. */}
           {restart?.review && reviewable && (
             <p>

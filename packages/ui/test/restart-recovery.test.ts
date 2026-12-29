@@ -16,7 +16,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { questionNote, resolvedView } from "../src/cards/model.ts";
-import { recoveryReasonLine, restartNoteOf } from "../src/live.ts";
+import { recoveryReasonLine, restartNoteOf, turnErrorOf } from "../src/live.ts";
 import { ResumedNote, RunEnding } from "../src/LiveTurn.tsx";
 import { markPrivate } from "../src/private-files.ts";
 
@@ -44,6 +44,7 @@ const { create, act } = createRequire(import.meta.url)(
 const NOW = 1_795_000_000_000;
 const KEY = "task-1";
 const OTTO = { id: "otto", name: "Otto" };
+const GO_ON = "Send a message to pick up where it left off.";
 
 /** A run of the person's message `m1` that worked 2m 12s, then the engine stopped it. */
 const stopped = (restarted: boolean): Run => ({
@@ -83,7 +84,8 @@ const transcript = (run: Run, progress = false) => {
   } as unknown as Transcript;
 };
 
-async function mount(run: Run, engine: string | null = null) {
+/** `kept`: what this person can't write to: the chat, or its bot. */
+async function mount(run: Run, engine: string | null = null, kept: "chat" | "bot" | null = null) {
   const invoked: BridgeCommand[] = [];
   const connection = {
     ...initialState.connection,
@@ -93,7 +95,10 @@ async function mount(run: Run, engine: string | null = null) {
     connectedAt: NOW,
     ...(engine !== null && { gatewayId: engine }),
   };
-  const state = { ...initialState, connection, bots: [OTTO] };
+  const bot = { ...OTTO, ...(kept === "bot" && { cantChat: true as const }) };
+  const task = { key: KEY, title: "Notes", ...(kept === "chat" && { cantWrite: true as const }) };
+  const tasksByBot = { [OTTO.id]: [task] } as unknown as typeof initialState.tasksByBot;
+  const state = { ...initialState, connection, bots: [bot], tasksByBot };
   const bridge = {
     info: { kind: "desktop", version: "test", engine: true },
     getState: () => state,
@@ -111,7 +116,7 @@ async function mount(run: Run, engine: string | null = null) {
         bridge,
         children: createElement(RunEnding, {
           run,
-          bot: OTTO as never,
+          bot: bot as never,
           transcript: transcript(run),
           taskKey: KEY,
         }),
@@ -253,6 +258,7 @@ describe("a run a restart found at work", () => {
     ]);
     expect(renderer.root.findAllByProps({ "data-testid": "restart-line" }).map(words)).toEqual([
       "Check whether the last action finished.",
+      GO_ON,
     ]);
     // With Show commands off, the default, a run's steps aren't drawn: nowhere to review (#3888).
     expect(renderer.root.findAllByType("button").map(words)).toEqual([]);
@@ -264,9 +270,38 @@ describe("a run a restart found at work", () => {
     );
     expect(renderer.root.findAllByProps({ "data-testid": "restart-line" }).map(words)).toEqual([
       "Its model changed while the engine was off.",
+      GO_ON,
     ]);
     expect(renderer.root.findAllByType("button").map(words)).toEqual(["Review work"]);
   });
+
+  it("#7315: whose outcome is unknown with nothing more to say: how to go on, as the time limit's card says it", async () => {
+    const { renderer } = await mount(recovered({ outcome: "unknown" }));
+    expect(renderer.root.findAllByProps({ "data-testid": "restart-line" }).map(words)).toEqual([
+      GO_ON,
+    ]);
+    const run = stopped(false);
+    const limit = turnErrorOf(
+      run,
+      { kind: "turn-limit", minutes: 50 },
+      transcript(run),
+      KEY,
+      "Otto",
+      {
+        engine: true,
+      },
+    );
+    expect(limit.reason).toContain(GO_ON);
+  });
+
+  for (const kept of ["chat", "bot"] as const)
+    it(`#7315: never says to send a message where this person can't (${kept})`, async () => {
+      const run = recovered({ outcome: "unknown", action: true });
+      const { renderer } = await mount(run, null, kept);
+      expect(renderer.root.findAllByProps({ "data-testid": "restart-line" }).map(words)).toEqual([
+        "Check whether the last action finished.",
+      ]);
+    });
 
   it("asking a question: no line of its own, as its card and the bar that says it asked show it", async () => {
     const { renderer } = await mount(recovered({ outcome: "waiting" }));

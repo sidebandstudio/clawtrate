@@ -21,6 +21,7 @@
       - button "More for Otto's message"
     - paragraph: Otto couldn't continue after the engine restarted.
     - paragraph: Check whether the last action finished.
+    - paragraph: Send a message to pick up where it left off.
     - status
   - button "Attach files"
   - textbox "Message Otto"

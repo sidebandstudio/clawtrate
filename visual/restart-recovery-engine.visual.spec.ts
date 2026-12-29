@@ -385,6 +385,7 @@ for (const { size, theme } of SHOTS) {
       );
       await expect(note.getByTestId("restart-line")).toHaveText([
         "Check whether the last action finished.",
+        "Send a message to pick up where it left off.",
       ]);
       // Its step is drawn only with Show commands on, so there is nowhere to review (#3888).
       await expect(note.getByRole("button", { name: "Review work" })).toHaveCount(0);
@@ -396,7 +397,9 @@ for (const { size, theme } of SHOTS) {
       await expect(plain.locator("p b")).toHaveText(
         "Otto couldn't continue after the engine restarted.",
       );
-      await expect(plain.getByTestId("restart-line")).toHaveCount(0);
+      await expect(plain.getByTestId("restart-line")).toHaveText([
+        "Send a message to pick up where it left off.",
+      ]);
       await expect(plain.getByRole("button", { name: "Review work" })).toBeVisible();
       await shoot(page, name("unknown-reply"));
     });
@@ -519,6 +522,7 @@ test.describe("What a restart did to a run, in the page", () => {
     );
     await expect(note.getByTestId("restart-line")).toHaveText([
       "Check whether the last action finished.",
+      "Send a message to pick up where it left off.",
     ]);
     await expect(page.getByRole("button", { name: "Review work" })).toHaveCount(0);
   });
