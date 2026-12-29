@@ -426,10 +426,7 @@ function Sheet({
               className="button"
               data-size="sm"
               disabled={saving}
-              onClick={() => {
-                editor.setDraft(read.name, { text: outcome.now.text, base: outcome.now });
-                editor.setOutcomes((current) => ({ ...current, [read.name]: undefined }));
-              }}
+              onClick={() => editor.discard(read.name)}
             >
               {editor.place.theirs}
             </button>
@@ -459,7 +456,7 @@ function Sheet({
             className="button"
             data-variant="primary"
             title="Save changes (⌘S or Ctrl+S)"
-            disabled={!unsaved || saving || tooLongError !== null}
+            disabled={!unsaved || saving || outcome?.kind === "changed" || tooLongError !== null}
             onClick={save}
           >
             Save

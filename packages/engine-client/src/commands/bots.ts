@@ -516,7 +516,10 @@ export const BOT_COMMANDS = {
     const { botId, name, content, expectedHash } = command;
     const outcome = await writeFile(client, botId, name, content, expectedHash);
     const file = await instruction(client, botId, name);
-    return outcome === "written" ? { outcome, file, at: Date.now() } : { outcome, file };
+    // Another writer can get there between the write and this read. The engine strips a leading BOM.
+    if (outcome === "changed" || file.missing || file.text !== content.replace(/^\ufeff/, ""))
+      return { outcome: "changed", file };
+    return { outcome, file, at: Date.now() };
   },
 
   async listMemory(command, { client }) {

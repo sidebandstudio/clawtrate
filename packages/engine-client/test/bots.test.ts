@@ -41,6 +41,37 @@ describe("the bots others deleted", () => {
 });
 
 describe("a bot's files on the engine", () => {
+  it("#7549: a later change read back after saving instructions is a conflict", async () => {
+    const stamp = { gatewayId: "engine", target: 1 };
+    const content = "Use the new calendar.";
+    const sent = { hash: "1".repeat(64), text: content };
+    let next: { hash: string | null; text: string } = sent;
+    const viewer = {
+      client: {
+        state: { connection: stamp },
+        call: async () => ({ hash: sent.hash }),
+        read: async () => next,
+      },
+    } as unknown as Parameters<typeof BOT_COMMANDS.writeBotInstruction>[1];
+    const save = (content: string) =>
+      BOT_COMMANDS.writeBotInstruction(
+        {
+          type: "writeBotInstruction",
+          botId: "wren",
+          name: "SOUL.md",
+          content,
+          expectedHash: null,
+          stamp,
+        },
+        viewer,
+      );
+    await expect(save(content)).resolves.toMatchObject({ outcome: "written", file: sent });
+    next = { hash: "2".repeat(64), text: "Check the weather first." };
+    await expect(save(content)).resolves.toMatchObject({ outcome: "changed", file: next });
+    next = { hash: null, text: "" };
+    await expect(save("")).resolves.toMatchObject({ outcome: "changed", file: { missing: true } });
+  });
+
   it("F-714: a failed folder creation keeps the reserved ID for a confirmed retry", async () => {
     const { address, home } = await engine([]);
     const me = await peer(address);
