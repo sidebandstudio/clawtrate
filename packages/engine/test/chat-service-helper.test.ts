@@ -7,6 +7,7 @@ import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClaudeAdapter, type ClaudeAdapterOptions } from "@clawtrate/agents";
 import { expect, it } from "vitest";
+import { nothingAbove } from "../../../test/own-folders.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { chatEngine, chatService, soon } from "./chat-service-stand-in.ts";
 
@@ -23,6 +24,8 @@ const HELP = {
 
 /** The stand-in: each message it is sent runs `work`, and ends when that does. */
 function program(work: (p: Session) => Promise<void>) {
+  // A session from a chat elsewhere is kept to its bot's folder: its search ends at no home.
+  nothingAbove();
   const folder = tempDir("claude-");
   const claudePath = join(folder, "claude");
   writeFileSync(claudePath, "#!/bin/sh\nexit 1\n");
