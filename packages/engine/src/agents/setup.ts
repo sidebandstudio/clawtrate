@@ -553,6 +553,11 @@ export interface AgentWork {
   /** Looks at that one subscription, as no app asked for; settles once that look is over. */
   lookAt(id: string): Promise<void>;
   /**
+   * Looks again at one whose program last named no paid plan, after a run on it
+   * failed: whether that still holds. No other is looked at.
+   */
+  lookAtUnpaid(id: string): Promise<void>;
+  /**
    * Whether the last finished look at the agent's own program found only its own free models;
    * undefined while none has finished since the engine started. Read while a write decides, as
    * `foundSignedIn` is.
@@ -633,6 +638,8 @@ interface Target {
 interface Looked {
   state: Exclude<AgentState, "looking">;
   plan?: string;
+  /** With `ready`: its program named no paid plan (`AgentLook.noPlanNamed`). */
+  noPlanNamed?: true;
   signedOutBecause?: "unreachable";
   /** With `unknown`: not signed in, and all it can run are its own free models. */
   onlyFree?: true;
@@ -753,7 +760,11 @@ const stateOf = (look: Exclude<AgentLook, { couldNotLook: true }>): Looked =>
   !look.found
     ? { state: "not-found" }
     : look.signedIn === true
-      ? { state: "ready", ...(look.plan === undefined ? {} : { plan: look.plan }) }
+      ? {
+          state: "ready",
+          ...(look.plan === undefined ? {} : { plan: look.plan }),
+          ...(look.noPlanNamed && { noPlanNamed: true }),
+        }
       : look.signedIn === false
         ? {
             state: "not-signed-in",
@@ -1309,6 +1320,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return {
       state,
       ...(seen?.plan === undefined ? {} : { plan: seen.plan }),
+      ...(seen?.noPlanNamed &&
+        !record.view((state) => state.everWorked(subscription.id)) && { namesNoPaidPlan: true }),
       ...(seen?.signedOutBecause === undefined ? {} : { signedOutBecause: seen.signedOutBecause }),
       signingIn: going?.child !== undefined,
       signingInId: going?.child === undefined ? null : going.id,
@@ -1327,6 +1340,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     JSON.stringify([
       list().map(({ lookedAt: _, ...rest }) => rest),
       kinds.map((agent) => knownToAskEveryTime(agents, agent) ?? null),
+      // When it was said last counts there: an app goes by it only where it is newer than a failed run.
+      [...defaults, ...named].flatMap(([id, seen]) =>
+        seen.noPlanNamed ? [[id, seen.lookedAt]] : [],
+      ),
       [...named.keys(), ...signIns.keys(), ...lastSignIns.keys()]
         .filter((id) => !(kinds as readonly string[]).includes(id))
         .sort()
@@ -2572,7 +2589,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   const subscriptionLook = (
     target: Target,
-    { version: _v, needs: _n, copy: _c, untried: _u, onlyFree: _f, ...looked }: Looked,
+    {
+      version: _v,
+      needs: _n,
+      copy: _c,
+      untried: _u,
+      onlyFree: _f,
+      noPlanNamed: _p,
+      ...looked
+    }: Looked,
   ): SubscriptionLook => ({
     subscription: target.id,
     agent: target.agent,
@@ -2658,6 +2683,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return Promise.race([mine.ended, answering.then(() => mine.ended)]);
   };
 
+  const lookAt = async (id: string): Promise<void> => {
+    const target = targetOf(id);
+    if (!closed && typeof target !== "string" && !updates.has(target.agent)) await look(target);
+  };
+
   return {
     list,
     signInOf,
@@ -2691,9 +2721,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         (found?.homeChanged === false && named.get(id)?.identity === found.homeIdentity);
       return state === "ready" && own;
     },
-    async lookAt(id) {
-      const target = targetOf(id);
-      if (!closed && typeof target !== "string" && !updates.has(target.agent)) await look(target);
+    lookAt,
+    async lookAtUnpaid(id) {
+      const seen = named.get(id) ?? defaults.get(id as BotAgent);
+      if (seen?.noPlanNamed) await lookAt(id);
     },
     foundOnlyFree: (agent) => {
       const seen = defaults.get(agent as BotAgent);

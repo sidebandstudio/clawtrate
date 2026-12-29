@@ -89,6 +89,11 @@ export type GatewayAccount = {
   detail?: string;
   /** On the engine: the plan's short name as its agent reports it ("max", "plus"), when it does. */
   plan?: string;
+  /**
+   * On the engine: its agent is signed in and named no paid plan, nor ever one before, and no run on
+   * it ever finished. Absent where any of that isn't known.
+   */
+  namesNoPaidPlan?: true;
   /** On the engine, for one a person can rename: the longest name the engine takes. */
   nameMax?: number;
   /** On the engine, on the one subscription of its agent that new bots start on. */

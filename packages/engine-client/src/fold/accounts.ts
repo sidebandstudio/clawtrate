@@ -142,6 +142,7 @@ function accountOf(
         ? `Through ${AGENT_NAMES[agent]}${onComputer(computer)}`
         : `Through ${AGENT_NAMES[agent]}.`,
     ...(plan === undefined ? {} : { plan }),
+    ...(subscription.namesNoPaidPlan && { namesNoPaidPlan: true as const }),
     ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),
     ...(subscription.startsHere ? { startsHere: true as const } : {}),
     ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
