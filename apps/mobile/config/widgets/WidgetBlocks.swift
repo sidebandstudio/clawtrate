@@ -154,8 +154,8 @@ struct BlockView: View {
           alignment: badge ? .center : .leading)
         .background(badge ? ink.badge : .clear, in: RoundedRectangle(cornerRadius: 10))
         .accessibilityHidden(true)
-    case let .meter(part, ring, steps, text, tone):
-      meter(part, ring: ring, steps: steps, text: text, tone: tone)
+    case let .meter(part, span, ring, steps, text, tone):
+      meter(span?.part(at: moment) ?? part, ring: ring, steps: steps, text: text, tone: tone)
     case let .chart(kind, points, tone, ends):
       if kind == "dots" { dots(points, ink.color(tone)) } else { chart(kind == "bars", points, ink.color(tone), ends) }
     case let .time(at, show, style, tone):
@@ -383,12 +383,21 @@ extension ShownBlock {
     return false
   }
 
+  /// The times its meters fill between: a timeline needs an entry at each step of them.
+  var spans: [MeterSpan] {
+    switch self {
+    case .meter(_, let span, _, _, _, _): return span.map { [$0] } ?? []
+    case .stack(_, let items, _, _, _, _, _), .grid(_, let items, _): return items.flatMap(\.spans)
+    default: return []
+    }
+  }
+
   /// Whether it takes a share of a row: a column, a grid or a chart, or anything with one inside.
   var fills: Bool {
     switch self {
     case .stack(let row, let items, _, _, _, _, _): return !row || items.contains { $0.fills }
     case .grid, .chart: return true
-    case .meter(_, let ring, _, _, _): return !ring
+    case .meter(_, _, let ring, _, _, _): return !ring
     default: return false
     }
   }
