@@ -73,6 +73,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "app.save-page": "manage",
   "app.rename": "manage",
   "app.remove": "manage",
+  "widget.remove": "manage",
   "app.restore": "manage",
   "app.purge": "manage",
   "app.version.use": "manage",

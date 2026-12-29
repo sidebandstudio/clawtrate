@@ -17,6 +17,7 @@ export interface PairedDevice {
   connected: boolean;
   /** Only Settings changes it, never a bot. */
   settingsOnly: boolean;
+  iphone?: true;
 }
 
 /** The paired devices and sharing, as the engine server has them (`server.ts`). */

@@ -73,6 +73,7 @@ const ENGINE_QUIET = [
   "render_page",
   "replace_memory",
   "send_file",
+  "widget_guide",
 ];
 const inList = (values: Iterable<string>): string =>
   [...values].map((each) => `'${each}'`).join(", ");

@@ -55,7 +55,13 @@ export function forgetTarget(
 /** Where a chat keeps that the person forgot a call's memory from its card (`view-state.ts`). */
 export const forgotKey = (call: ActionCall) => `forgot:${actionKey(call)}`;
 
-const SHARED_TOOLS = new Set(["remember", "forget", "save_gmail_draft"]);
+const SHARED_TOOLS = new Set([
+  "remember",
+  "forget",
+  "save_gmail_draft",
+  "make_widget",
+  "update_widget",
+]);
 
 /**
  * A call's line, with the Clawtrate tool row's words for the engine's memory tools and a Gmail

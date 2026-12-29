@@ -96,6 +96,7 @@ export function welcomed(
     pushKinds: frame.pushKinds === true,
     pushBotCode: frame.pushBotCode === true,
     apps: frame.apps === true,
+    widgets: frame.widgets === true,
     botTeams: frame.botTeams !== undefined,
     botTeamProposals: frame.botTeams?.proposals === true,
     botTeamOpen: frame.botTeams?.open === true,
