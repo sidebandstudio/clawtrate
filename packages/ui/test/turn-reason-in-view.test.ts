@@ -51,9 +51,20 @@ const run = (steps: Step[], state: Run["state"] = "failed"): Run =>
 
 describe("a failed call kept in view, and its reason", () => {
   it("#3339: a finished run that ended on a failed call whose row says why: its reason is shown", () => {
-    expect(failedCallKept(run([READ, failedRender(WHY)]), {}, true)).toEqual({
+    const ended = run([READ, failedRender(WHY)]);
+    ended.error = { kind: "other", message: WHY };
+    expect(failedCallKept(ended, {}, true)).toEqual({
       callId: "mcp__clawtrate__render_page",
       reasonShown: true,
+    });
+  });
+
+  it("#7397: another reason for stopping still belongs on the run card when the last tool says why it failed", () => {
+    const ended = run([READ, failedRender(WHY)]);
+    ended.error = { kind: "other", message: "The connection closed." };
+    expect(failedCallKept(ended, {}, true)).toEqual({
+      callId: "mcp__clawtrate__render_page",
+      reasonShown: false,
     });
   });
 

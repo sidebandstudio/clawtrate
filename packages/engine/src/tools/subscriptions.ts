@@ -155,6 +155,7 @@ function modelsSentence(agent: BotAgent, models: readonly ShellModel[]): string 
 /** How a subscription's sign-in stands, as its last look found it. */
 function signInWords(state: string | undefined, plan: string | undefined): string {
   if (state === "ready") return plan === undefined ? "signed in" : `signed in (${plan})`;
+  if (state === "needs-plan") return "signed in but needs a paid plan";
   if (state === "not-signed-in") return "not signed in";
   if (state === "not-found") return "its program isn't on the bot's computer";
   return "not checked yet";
@@ -363,6 +364,7 @@ export const setBotModel = defineTool({
       ? agentRow(programs, subscription.agent)?.state
       : programs.signInOf(subscription)?.state;
     const name = subscriptionName(subscription);
+    if (signIn === "needs-plan") return `${runsOn} ${name} is ${signInWords(signIn, undefined)}.`;
     const ready =
       signIn === "ready"
         ? `${name} is signed in.`
@@ -429,7 +431,7 @@ export const refreshModels = defineTool({
     if (found === undefined || found.checkFailed !== undefined)
       return refuse(SUBSCRIPTION_REFUSALS.lookFailed);
     const name = subscriptionName(subscription);
-    if (found.state !== "ready") {
+    if (found.state !== "ready" && found.state !== "needs-plan") {
       return `${name} is ${signInWords(found.state, undefined)}, so it lists no models. Nothing changed.`;
     }
     // Signed in, but its program gave no list this time, which is not an empty one.
