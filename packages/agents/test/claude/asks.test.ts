@@ -30,7 +30,7 @@ import {
 } from "../../src/claude/asks.ts";
 import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
 import { OpenWork } from "../../src/settle.ts";
-import type { Reach } from "../../src/there.ts";
+import { HERE_REACH, type Reach } from "../../src/there.ts";
 import { codexFolder } from "../codex-folder.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
@@ -1918,6 +1918,7 @@ describe("#5833: the one place a call reads or searches, on its card", () => {
       const read = await ask("Read", { file_path });
       expect(read.action).not.toHaveProperty("exact");
       expect(read.action?.readScope).toBe("once");
+      expect(read.action?.externalDisk).toBeUndefined();
     }
   });
 
@@ -1966,25 +1967,48 @@ describe("#5833: the one place a call reads or searches, on its card", () => {
     }
   });
 
-  it("#5718: a worker reports only folders on the file's own disk and stops at a mount", async () => {
+  it("#5718: missing Downloads leaves Taxes eligible, but an unknown lookup offers only the file", async () => {
     const at = places();
-    const mount = join(at.documents, "Invoices", "disk");
-    const folder = join(mount, "May");
-    const file_path = join(folder, "notes.txt");
+    for (const name of ["Taxes", "Desktop", "Library"]) mkdirSync(join(at.home, name));
+    const parent = join(at.home, "Taxes");
+    const file_path = join(parent, "notes.txt");
+    writeFileSync(file_path, "May");
+    expect((await asking(at)("Read", { file_path })).action?.readScope).toEqual({
+      kind: "read_folder",
+      path: parent.replaceAll("\\", "/"),
+    });
     const { asks, events } = bot(at, {
       ms: 1000,
-      look: async (path) => ({
-        entry: {
-          dev: path.startsWith(mount) ? 2n : 1n,
-          ino: path === folder ? 45n : path === mount ? 44n : path === at.folder ? 3n : 1n,
-          nlink: 1n,
-          isSymbolicLink: () => false,
-          isFile: () => path === file_path,
-        },
-      }),
+      look: async (path) =>
+        path === join(at.home, "Downloads") ? { entry: undefined } : HERE_REACH.look(path),
     });
-    const event = (await decided(asks, events, 1, "Read", { file_path })) as RequestEvent;
-    expect(event.action?.readFolders).toEqual(["2:45", "2:44"]);
+    expect(await decided(asks, events, 1, "Read", { file_path })).toMatchObject({
+      action: { readScope: { kind: "read_file", path: file_path.replaceAll("\\", "/") } },
+    });
+  });
+
+  it("#5718: a file on another disk gets one use at its root and in a folder", async () => {
+    const at = places();
+    const mount = join(at.documents, "Invoices", "disk");
+    for (const folder of [mount, join(mount, "May")]) {
+      const file_path = join(folder, "notes.txt");
+      const { asks, events } = bot(at, {
+        ms: 1000,
+        look: async (path) => ({
+          entry: {
+            dev: path.startsWith(mount) ? 2n : 1n,
+            ino: path === folder ? 45n : path === mount ? 44n : path === at.folder ? 3n : 1n,
+            nlink: 1n,
+            isSymbolicLink: () => false,
+            isFile: () => path === file_path,
+          },
+        }),
+      });
+      const event = (await decided(asks, events, 1, "Read", { file_path })) as RequestEvent;
+      expect(event.action?.readScope).toBe("once");
+      expect(event.action?.externalDisk).toBe(true);
+      expect(event.action?.readFolders).toBeUndefined();
+    }
   });
 
   it("#5718: at the root of a disk only that file is offered", async () => {

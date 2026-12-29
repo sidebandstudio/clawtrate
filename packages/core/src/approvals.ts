@@ -137,6 +137,7 @@ export type ApprovalDraft = {
 /** What an engine approval asks to do, as the engine recorded it from the agent's call. */
 export type ApprovalAction = {
   readScope?: ReadScope | "once";
+  externalDisk?: true;
   computer?: "consent" | "accessibility" | "recording";
   /** With `consent`: the bot may only look at the Mac, and so may what is allowed here. */
   macLevel?: "view";

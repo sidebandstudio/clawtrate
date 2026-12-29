@@ -1003,6 +1003,7 @@ function PendingApproval({
       </>
     ) : null;
 
+  const externalDisk = card.action?.readScope === "once" && card.action.externalDisk;
   const allowOnce = view.once && sendable.has("allow-once") && (
     <button
       type="button"
@@ -1015,7 +1016,9 @@ function PendingApproval({
     >
       {sending && chosen === "allow-once"
         ? "Sending…"
-        : allowLabel({ always: sendable.has("allow-always") })}
+        : externalDisk
+          ? "Allow once"
+          : allowLabel({ always: sendable.has("allow-always") })}
     </button>
   );
   const alwaysAllow = view.always && sendable.has("allow-always") && !sending && (
@@ -1101,6 +1104,11 @@ function PendingApproval({
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} sender={null} />
       <ConversationSent toBot={card.plugin?.toBot} />
       {!view.asked?.command && reasons}
+      {externalDisk && (
+        <p className="request-reason">
+          On an external disk, {env.bot?.name ?? "the bot"} asks each time.
+        </p>
+      )}
       {view.ruleLine && <p className="request-reason">{view.ruleLine}</p>}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}
       {view.warnings.length > 0 && (

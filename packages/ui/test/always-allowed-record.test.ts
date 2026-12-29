@@ -140,6 +140,29 @@ it("#5718: Ask again takes just the wide row and says Remove when asking is off"
   expect(removed).toEqual([wide]);
 });
 
+it.each([false, true])(
+  "#5718: the disk explanation appears only for external reads (external %s)",
+  async (external) => {
+    const read: Action = { kind: "tool", tool: "Read", readScope: "once" };
+    const { address } = await engine([
+      ask("read", external ? { ...read, externalDisk: true } : read),
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me, "Otto");
+    const line = "On an external disk, Otto asks each time.";
+    const { key } = await me.apply({ type: "newTask", botId, label: null });
+    const chat = await chatOf(me, key);
+    await asks(me, key, 1, "pending");
+    expect(words((chat as unknown as { toJSON(): Drawn }).toJSON()).includes(line)).toBe(external);
+    const buttons = chat.root.findAll((node) => node.type === "button");
+    expect(buttons.some((node) => node.props["data-decision"] === "allow-always")).toBe(false);
+    if (external)
+      expect(
+        buttons.find((node) => node.props["data-decision"] === "allow-once")?.props.children,
+      ).toBe("Allow once");
+  },
+);
+
 it("#5718: a folder button names the grant, and its chat record survives taking it back", async () => {
   const readScope = { kind: "read_folder", path: "/work/May" } as const;
   const action: Action = {
@@ -147,6 +170,7 @@ it("#5718: a folder button names the grant, and its chat record survives taking 
     tool: "Read",
     place: { name: "notes.txt", folder: readScope.path },
     readScope,
+    readFolders: ["1:3", "1:2", "1:1"],
   };
   const read = (id: string): ScriptStep[] => [
     {

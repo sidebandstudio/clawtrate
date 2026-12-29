@@ -601,7 +601,7 @@ function actionOf(value: unknown): RequestAction | undefined {
       value.kind === "tool" &&
       exact !== true &&
       (readScope === "once"
-        ? { readScope }
+        ? { readScope, ...(value.externalDisk === true && { externalDisk: true as const }) }
         : isObject(readScope) &&
           (readScope.kind === "read_file" || readScope.kind === "read_folder") &&
           isLine(readScope.path) &&

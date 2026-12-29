@@ -123,7 +123,12 @@ export { APPROVAL_PATH_MAX_CHARS } from "../text.ts";
 /** Claude Code's tool that reads one file, by its absolute `file_path`. */
 const READ_TOOL = "Read";
 
-type Located = { place: AskedPlace; scope?: ReadScope | "once"; readFolders?: string[] };
+type Located = {
+  place: AskedPlace;
+  scope?: ReadScope | "once";
+  readFolders?: string[];
+  externalDisk?: true;
+};
 
 /** The worker checks the file anew for every request. A folder above another disk cannot
  * speak for it. Keep the id at each depth so a replaced parent stops matching too. */
@@ -152,6 +157,9 @@ function scopeForRead(
     if (sameDisk) readFolders.push(key);
     if (part === dirname(part)) break;
   }
+  const homeDisk = look.entry(home)?.dev;
+  if (homeDisk === undefined) return once;
+  if (homeDisk !== entry.dev) return { ...once, externalDisk: true };
   if (!readFolders.length) return once;
   const file = { scope: { kind: "read_file", path: at.split(sep).join("/") } } as const;
   const here = readFolders[0]!;
@@ -164,10 +172,13 @@ function scopeForRead(
   }
   const directlyHome = id(dirname(folder)) === id(home);
   for (const name of ["Desktop", "Documents", "Downloads", "Library"]) {
-    const key = id(systemPath(join(home, name), look));
+    const standard = join(home, name);
+    const key = id(systemPath(standard, look));
     if (
       key === here ||
-      (directlyHome && (!key || basename(folder).toLowerCase() === name.toLowerCase()))
+      (directlyHome &&
+        ((!key && !look.missing?.(standard)) ||
+          basename(folder).toLowerCase() === name.toLowerCase()))
     )
       return file;
   }
@@ -1542,7 +1553,7 @@ export class Asks {
     const asked = { turnId };
     this.#placing.add(asked);
     // Any other call's card is up at once.
-    const { place, scope, readFolders } = (looks && (await looks)) ?? {};
+    const { place, scope, readFolders, externalDisk } = (looks && (await looks)) ?? {};
     // Its turn ended meanwhile: no card is left for anyone to answer.
     if (!this.#placing.delete(asked)) return "no";
     // The bot's own words for a command could take back what this says.
@@ -1584,7 +1595,11 @@ export class Asks {
                   server === undefined &&
                   !ruleAsked &&
                   (toolName === READ_TOOL
-                    ? { readScope: scope ?? "once", ...(readFolders && { readFolders }) }
+                    ? {
+                        readScope: scope ?? "once",
+                        ...(readFolders && { readFolders }),
+                        ...(externalDisk && { externalDisk }),
+                      }
                     : { exact })),
               },
               itemId: toolUseID,
