@@ -13,9 +13,10 @@ import {
 } from "@clawtrate/core";
 import { memo, useState } from "react";
 import { providerName } from "../bots/runs-on-words.ts";
-import { useNowUntil } from "../bots/UsedUp.tsx";
 import { shallowEqual, useClawtrateSelector } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
+import { usePlanReadings } from "./limit-clock.ts";
+import { hasReset, tooOld } from "./limit-reading.ts";
 import { requestUsagePage } from "./navigation.ts";
 import { useNow } from "./parts.tsx";
 import {
@@ -60,10 +61,7 @@ export const UsageNotes = memo(function UsageNotes({ bot }: { bot: Bot }) {
     }),
     shallowEqual,
   );
-  const limits = usage?.limits;
-  const now = useNowUntil(
-    limits?.providers.flatMap((each) => each.windows.map((window) => window.resetAt)) ?? [],
-  );
+  const { limits, now } = usePlanReadings(usage?.limits);
   // Each closed note's window and the figure it was closed at.
   const [closed, setClosed] = useState<ReadonlyMap<string, number>>(new Map());
   const own = budgetOf(usage, bot.id, now);
@@ -80,7 +78,8 @@ export const UsageNotes = memo(function UsageNotes({ bot }: { bot: Bot }) {
             .filter(
               (window) =>
                 window.usedPercent >= LIMIT_NOTE_PERCENT &&
-                (window.resetAt === null || window.resetAt > now),
+                !hasReset(window, now) &&
+                !tooOld(window, now),
             )
             .map((window) => ({ provider: each, window })),
         )

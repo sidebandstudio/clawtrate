@@ -19,7 +19,7 @@ import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { useNow } from "../usage/parts.tsx";
+import { usePlanReadings } from "../usage/limit-clock.ts";
 import { cantGoHere } from "./asks-not-yet.ts";
 import { needsYes } from "./decides-itself.ts";
 import { DecidesItselfConfirm } from "./DecidesItself.tsx";
@@ -53,8 +53,7 @@ export function useSubscriptionLine(): (
   bots: number,
 ) => { text: string; warn: boolean } | null {
   const { usage, connection } = useClawtrateState();
-  const limits = usage?.limits.providers;
-  const now = useNow();
+  const { limits, now } = usePlanReadings(usage?.limits);
   return (account, bots) => {
     if (account.status === "not-found")
       return {
@@ -62,7 +61,7 @@ export function useSubscriptionLine(): (
         warn: true,
       };
     if (signedOut(account)) return { text: signedOutLine(bots), warn: true };
-    const limit = limitLine(account, limits, now);
+    const limit = limitLine(account, limits?.providers, now);
     return limit === null ? null : { text: limit.text, warn: limit.low };
   };
 }

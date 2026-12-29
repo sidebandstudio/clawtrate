@@ -21,6 +21,7 @@ import {
   type NamePlace,
 } from "@clawtrate/engine/subscription-name";
 import { clockTime, fullDate } from "../format.ts";
+import { hasReset, percentLeft, tooOld } from "../usage/limit-reading.ts";
 import {
   ENGINE_AGENT_NAMES,
   NOT_SET_UP,
@@ -460,12 +461,13 @@ export function tightest(
   now: number,
 ): { left: number; resetAt: number | null } | null {
   const windows = (limits?.find((each) => each.account === account.id)?.windows ?? []).filter(
-    (window) => window.resetAt === null || window.resetAt > now,
+    (window) => !hasReset(window, now),
   );
-  if (windows.length === 0) return null;
+  // As in Usage, a single old reading prevents a comparison across the plan's live windows.
+  if (windows.length === 0 || windows.some((window) => tooOld(window, now))) return null;
   const most = windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
   return {
-    left: Math.max(0, Math.min(100, Math.round(100 - most.usedPercent))),
+    left: percentLeft(most.usedPercent),
     resetAt: most.resetAt,
   };
 }
