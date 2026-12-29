@@ -177,8 +177,6 @@ export type PrivateAnswer = { effectId: string; payload: Payload; answer: Reques
 export class EngineRecord {
   /** The runner's: keeps a private answer for its running turn, before the worker wakes for it. */
   holdPrivateAnswer: ((given: PrivateAnswer) => void) | undefined;
-  /** Made when the record was created and kept with it. */
-  readonly engineId: string;
   /** A stopped move keeps its arrival join for a retry, but must let the bot use apps again. */
   readonly movingBots = new Set<string>();
   /** Only while a send call lives. No connection or device identity on the card or in its answer. */
@@ -217,6 +215,7 @@ export class EngineRecord {
   readonly #outbox: StoredEvent[] = [];
   #delivering = false;
   #worker: Worker | undefined;
+  #engineId: string;
 
   constructor(db: DatabaseSync, options: RecordOptions) {
     this.#db = db;
@@ -234,7 +233,31 @@ export class EngineRecord {
     this.#deciders = { ...DECIDERS, ...options.deciders };
     this.#projectors = { ...PROJECTORS, ...options.projectors };
     this.#newId = options.newId ?? randomUUID;
-    this.engineId = readMeta(db, ENGINE_ID) ?? "";
+    this.#engineId = readMeta(db, ENGINE_ID) ?? "";
+  }
+
+  /** Made when the record was created and kept with it; a copy of it takes one of its own. */
+  get engineId(): string {
+    return this.#engineId;
+  }
+
+  /**
+   * This record is a copy of another engine's (`copied.ts`): it is an engine of its own from now on,
+   * with a new key to make and no device that knows it. A link in a message to one of its own files or
+   * chats goes on leading there. `meta` is kept in the same write.
+   */
+  takeOwnId(meta: Readonly<Record<string, string>>): void {
+    const [before, own] = [this.#engineId, randomUUID()];
+    transaction(this.#db, () => {
+      writeMeta(this.#db, ENGINE_ID, own);
+      for (const key of [KEY_PIN, LAN_ON, LAN_PORT])
+        this.#db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+      this.#db
+        .prepare("UPDATE messages SET text = replace(text, ?1, ?2) WHERE instr(text, ?1) > 0")
+        .run(before, own);
+      for (const [key, value] of Object.entries(meta)) writeMeta(this.#db, key, value);
+    });
+    this.#engineId = own;
   }
 
   /**

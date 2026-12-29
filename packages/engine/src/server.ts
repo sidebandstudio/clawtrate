@@ -18,6 +18,7 @@ import {
   UNNAMED_ACTIONS,
 } from "./computer-requests.ts";
 import { computerNames } from "./computer-names.ts";
+import { COPIED_CALLS, copiedRefusal } from "./copied.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { reviewGuard } from "./checkins/commands.ts";
 import type { ListedCheckIn, ShownCheckIn } from "./checkins/state.ts";
@@ -219,6 +220,7 @@ import type {
   BotPurged,
   Call,
   CanAsk,
+  CopiedState,
   DevicePaired,
   AppRecord,
   GoogleOffer,
@@ -474,6 +476,8 @@ export interface EngineServerOptions {
   ownWork?: Pick<KeptWork, "shell" | "subscribe">;
   /** Whether the engine's own update waits for turns before its restart, sent in the shell. */
   updates?: Pick<EngineUpdates, "waits" | "subscribe">;
+  /** While this engine is a copy whose bots don't work here: sent in the shell, and it changes nothing. */
+  copied?: { state(): CopiedState | undefined; subscribe(changed: () => void): () => void };
   /** The bots' own skills, for the Undo of a bot's change to one. */
   skills?: OwnSkills;
   /** A device session has been made or has ended. */
@@ -598,7 +602,8 @@ export type OwnerCall =
   | "tunnel.off"
   | "lan.on"
   | "lan.off"
-  | "key.renew";
+  | "key.renew"
+  | "copied.answer";
 
 /** The call by which a connection says what its app understands, before a task is sent to it. */
 const UNDERSTANDS = "connection.understands";
@@ -1210,6 +1215,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const bots = member ? listed.map(({ allowed: _, allowedAt: _at, ...bot }) => bot) : listed;
     const viewer = viewerOf(connection);
     const onlyReads = viewer.standing === "unassigned";
+    const copy = options.copied?.state();
     const you = record.view((state) => viewerShown(state, viewer));
     const personAt = tools?.personAtMac?.task();
     const usedIn = watchesMac(connection) ? tools?.macSession?.task() : undefined;
@@ -1295,6 +1301,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           joins &&
           answersJoins(connection) && { joining: { letIn: letsIn(connection), ...joins } }),
         ...(updates?.waits() === true && { updateWaits: true as const }),
+        ...(copy !== undefined && { copied: copy }),
         ...(isOwnersDevice(connection) && { ownersDevice: true as const }),
         ...((viewer.owner || viewer.person !== null) &&
           viewer.scopes.includes("read") && {
@@ -2425,6 +2432,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return file?.done ? Buffer.from(file.bytes, "base64").toString("utf8") : undefined;
   };
 
+  /** Why nothing is changed here now: this engine is a copy whose bots don't work here. */
+  const copyRefuses = (): string | undefined => {
+    const state = options.copied?.state();
+    return state === undefined ? undefined : copiedRefusal(state, names.own());
+  };
+
   const command = (
     scopes: readonly Scope[],
     frame: ClientFrame & { t: "command" },
@@ -2457,6 +2470,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const refused =
       theirs === true ? undefined : roleRefusal(role, judgedAs(kind, payload), names.own());
     if (refused !== undefined) return { t: "result", id, ok: false, reason: refused };
+    const copy = copyRefuses();
+    if (copy !== undefined) return { t: "result", id, ok: false, reason: copy };
     // The rest of a call's commands still work, so one from before calls went off can be ended.
     if (kind === "call.start" && !callsOn) return { t: "result", id, ok: false, reason: CALLS_OFF };
     if (APPS_OFF !== undefined && isOfApps(kind))
@@ -2882,6 +2897,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const refused =
       needs === undefined || leaves ? undefined : roleRefusal(role, kind, names.own());
     if (refused !== undefined) return { t: "answer", id, ok: false, reason: refused };
+    const copy =
+      frame.t === "call" && needs !== undefined && !COPIED_CALLS.has(kind)
+        ? copyRefuses()
+        : undefined;
+    if (copy !== undefined) return { t: "answer", id, ok: false, reason: copy };
     if (APPS_OFF !== undefined && isOfApps(kind))
       return { t: "answer", id, ok: false, reason: APPS_OFF };
     if (
@@ -4089,6 +4109,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           frame.kind === "bot.relocate" && typeof worksOn === "string" ? worksOn : undefined;
         const may =
           scopes.includes("manage") &&
+          copyRefuses() === undefined &&
           roleRefusal(role, judgedAs(frame.kind, frame.payload)) === undefined;
         // The Undo of a paired device's new name, or of what a bot did to its own skill: the server has
         // the name, or the folder, and puts it back.
@@ -4791,6 +4812,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeLinks = options.serviceLinks?.subscribe(queueShell);
   const unsubscribeMachines = machines?.subscribe(queueShell);
   const unsubscribeUpdates = updates?.subscribe(queueShell);
+  const unsubscribeCopied = options.copied?.subscribe(queueShell);
   const unsubscribePerson = tools?.personAtMac?.subscribe(queueShell);
   const unsubscribeSession = tools?.macSession?.subscribe(queueShell);
   const unsubscribeLoading = loading?.subscribe(queueShell);
@@ -4810,6 +4832,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeLinks?.();
     unsubscribeMachines?.();
     unsubscribeUpdates?.();
+    unsubscribeCopied?.();
     unsubscribePerson?.();
     unsubscribeSession?.();
     unsubscribeLoading?.();

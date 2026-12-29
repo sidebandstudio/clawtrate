@@ -3169,6 +3169,10 @@ const RUNNER: Record<string, Decider> = {
   "turns.orphaned": (state, command, newId) =>
     endWaiting(state, command, (turn) => orphaned(state, turn), newId),
 
+  /** At the start of a copied record (`copied.ts`): all that waits in it ends, and says `why`. */
+  "turns.copied": (state, command, newId) =>
+    endWaiting(state, command, () => text(command, "why"), newId),
+
   /**
    * At start: a turn the last process left with its input never given to its agent goes again,
    * its start back where it was in its lane (`turns/recovery.ts`). A committed handoff already

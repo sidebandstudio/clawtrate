@@ -165,6 +165,7 @@ export type FromThisComputer = Pick<
   | "trash"
   | "pushUrl"
   | "workHome"
+  | "serial"
   | "clock"
 >;
 
@@ -187,13 +188,14 @@ export function fromThisComputer(
   platform: NodeJS.Platform = process.platform,
 ): FromThisComputer {
   if (!reachesHome) return { computer: real.thisComputer() };
-  const { importFrom, computer, trash, chat, pushUrl } = real.realEngineOptions(env);
+  const { importFrom, computer, trash, chat, pushUrl, serial } = real.realEngineOptions(env);
   return {
     computer,
     importFrom,
     trash,
     ...(chat && { chat }),
     ...(pushUrl !== undefined && { pushUrl }),
+    ...(serial && { serial }),
     setUp: { home: importFrom.home, start: real.setUpStarter() },
     tunnel: real.tailscaleStarter(programs),
     // `work` runs on macOS and Linux.

@@ -96,10 +96,18 @@ import { WRITERS_LEFT_LINE } from "./import/writers.ts";
 import { engineKey } from "./lan/key.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
 import { EngineRecord } from "./record.ts";
-import type { Payload } from "./wire/frames.ts";
+import type { CopiedState, Payload } from "./wire/frames.ts";
 import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { askedUpdates } from "./asked-update.ts";
 import { computerNames } from "./computer-names.ts";
+import {
+  copiedState,
+  endCopiedRuns,
+  keepCopiedAnswer,
+  lookForCopy,
+  passOverRoutines,
+  type ReadComputer,
+} from "./copied.ts";
 import { createAppRequests } from "./app-settings.ts";
 import { createComputerRequests } from "./computer-requests.ts";
 import { ENGINE_RULES } from "./rules.ts";
@@ -231,6 +239,11 @@ export interface StartEngineOptions {
    * the bot's folder is deleted.
    */
   trash?: TrashPlace;
+  /**
+   * This Mac's serial number, by which a home that was copied from another one is found
+   * (`copied.ts`). Without it, none is looked for.
+   */
+  serial?: ReadComputer;
   /**
    * Lets the engine install an agent's program and start its sign-in, for an engine started for
    * the person at this computer. Without it, both are refused; nothing a client sends turns them on.
@@ -612,6 +625,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         async (...args: never[]) => (await working, call(...args)),
       ]),
     ) as C;
+  /** Runs work after the person said that a copy's bots work here; before that, nothing to go on. */
+  let goOn = (): void => {};
   // The home's lock, held from the start's first look at the record to its close.
   let homeLock: HomeLock | undefined;
   /** A port only suggested, given way to a free one when a closed start found it taken. */
@@ -861,6 +876,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         at: clock.now(),
       });
     record.markLoggedReads();
+    if (options.serial) await lookForCopy(opened.db, record, folder, options.serial, clock.now);
+    endCopiedRuns(opened.db, record, clock.now);
+    const copyChanged = new Set<() => void>();
+    const copied = (): CopiedState | undefined => copiedState(opened.db);
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const elsewhereRules = (machine: string) =>
@@ -1190,6 +1209,27 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           return { value: { key: made.pin, ...(!had && { made: true }) } };
         },
         ...(IN_APP_UPDATE && updates.callers),
+        async "copied.answer"({ here }: Payload) {
+          if (typeof here !== "boolean") return { refused: "Say whether the bots work here." };
+          if (copied() === undefined)
+            return here ? { value: null } : { refused: "The bots work here already." };
+          keepCopiedAnswer(opened.db, here);
+          try {
+            if (here) goOn();
+          } catch {
+            keepCopiedAnswer(opened.db, false);
+            return { refused: "The bots couldn't start. Restart Clawtrate, then choose again." };
+          }
+          for (const changed of copyChanged) changed();
+          return { value: null };
+        },
+      },
+      copied: {
+        state: copied,
+        subscribe: (changed) => {
+          copyChanged.add(changed);
+          return () => copyChanged.delete(changed);
+        },
       },
       clock,
       live,
@@ -1255,6 +1295,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           running: () => running,
           turnsRunning: (waiting) => (waiting ? updates.turnsWait() : record!.turnsRunning()),
           version,
+          copied,
         },
         { clock, platform, ...(terminal && { terminal }) },
       );
@@ -1291,6 +1332,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         // imports.
         checkImports({ record, at: clock.now() });
       }
+      passOverRoutines(opened.db, record, clock.now);
       const { computer } = options;
       const situation = createSituation({
         record,
@@ -1447,7 +1489,16 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       }
       markWorking();
     };
-    if (mayRunWork(folder, version, options.programRoot)) runWork();
+    let isDecided = false;
+    /** Runs work once an update has decided on this start and, in a copy, the person has. */
+    const decided = (): void => {
+      isDecided = true;
+      if (copied() === undefined) runWork();
+    };
+    goOn = () => {
+      if (isDecided) runWork();
+    };
+    if (mayRunWork(folder, version, options.programRoot)) decided();
     else {
       // Running as the update watching it needs, its health said, but held until it decides.
       const look = (): void => {
@@ -1459,7 +1510,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           // Looked at again next time.
         }
         // Once: a failure here ends the process, and its service starts it again, decided.
-        if (may) return runWork();
+        if (may) return decided();
         stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
       };
       stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
