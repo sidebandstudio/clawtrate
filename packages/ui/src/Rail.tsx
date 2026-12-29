@@ -160,6 +160,7 @@ import { connectionDot } from "./connection-dot.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
+  APPS_CHANGED,
   archivedMenuItems,
   deleteQuestion,
   isActive,
@@ -1905,6 +1906,8 @@ export const Rail = memo(function Rail({
     listed: boolean,
     // Where the row was read; a menu that holds its task passes the stamp it opened with.
     shown: ShownStamp = listedOn(),
+    /** Asked again, as the apps that go are others by now. */
+    again = false,
   ) => {
     const nth = (asking.current += 1);
     const title = titleIn(bot.id, task);
@@ -1927,15 +1930,25 @@ export const Rail = memo(function Rail({
       {
         botId: bot.id,
         title: question.title,
-        body: question.body.map((line) => <p key={line}>{line}</p>),
+        body: [...(again ? [APPS_CHANGED] : []), ...question.body].map((line) => (
+          <p key={line}>{line}</p>
+        )),
         confirm: { label: question.confirm, tone: "danger" },
         onConfirm: async () => {
-          await bridge.invoke({
-            type: "deleteTask",
-            ...(reviewedApps > 0 && { reviewedApps }),
-            key: task.key,
-            stamp: await screenStamp(bridge, shown),
-          });
+          try {
+            await bridge.invoke({
+              type: "deleteTask",
+              ...(reviewedApps > 0 && { reviewedApps }),
+              key: task.key,
+              stamp: await screenStamp(bridge, shown),
+            });
+          } catch (failure) {
+            // One was made or saved while this stood: it is asked again, with those that go now.
+            const now = await unsavedApps(task.key, shown);
+            if (now > 0 && now !== reviewedApps)
+              await remove(bot, task, trigger, listed, shown, true);
+            throw failure;
+          }
           // Its passages quoted with "Ask about this" go with it, and what was typed in it.
           dropQuotes(shown.gatewayId, task.key);
           forgetWords(shown.gatewayId, task.key);

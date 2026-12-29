@@ -479,6 +479,9 @@ describe("Delete bot…: the result", () => {
     expect(changedLine("Pip", { kind: "changed", reason: "changed", read: read() })).toMatch(
       /has changed on the gateway since you looked\. Nothing was sent\./,
     );
+    expect(changedLine("Pip", { kind: "changed", reason: "apps", read: read() })).toBe(
+      "Pip's apps have changed since you looked. Nothing was deleted. Check what goes, then delete again.",
+    );
     expect(changedLine("Pip", { kind: "changed", reason: "files", read: read() })).toMatch(
       /can't remove Pip's folder now\. Nothing was sent\./,
     );

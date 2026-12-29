@@ -147,6 +147,8 @@ export function stopAndSettleQuestion(
   };
 }
 
+/** First in that question where it is asked again, as it said another number of apps. */
+export const APPS_CHANGED = "The apps made here have changed since you looked.";
 /** The question before deleting a task (F-278); `active` when its run is stopped first. */
 export function deleteQuestion(
   title: string,

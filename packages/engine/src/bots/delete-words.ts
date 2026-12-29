@@ -1,9 +1,6 @@
 // What deleting a bot with its folder kept takes away and leaves, in the words the delete dialog and
 // the card of a bot's `delete_bot` share, so the two can't come to say different things.
 
-export const APP_DELETE_REVIEW =
-  "This bot has apps with entries. Update Clawtrate on this device to see what will be deleted.";
-
 export const botGoesLine = (name: string): string =>
   `${name}, with its settings and its place in your sidebar`;
 

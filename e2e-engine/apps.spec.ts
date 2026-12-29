@@ -5,7 +5,6 @@ import {
   type AppActivity,
   type BotDeleteOutcome,
   type BotDeleteRead,
-  type BotRestoreOutcome,
 } from "../packages/core/src/index.ts";
 import { pickFrom } from "../e2e/pick-from.ts";
 import { openTask } from "./handed.ts";
@@ -226,7 +225,7 @@ test("#6634: seven entries survive trying and restoring both designs, undoing a 
   }
 });
 
-test("#7342: a device that doesn't say apps will go deletes none: the chat stays, the bot comes back, and the app keeps its entry until the person is told and deletes it", async ({
+test("#7342: a device that doesn't say apps will go deletes none: the chat and the bot stay, and the app keeps its entry until the person is told and deletes it", async ({
   page,
 }) => {
   const engine = await startScriptEngine();
@@ -250,7 +249,7 @@ test("#7342: a device that doesn't say apps will go deletes none: the chat stays
     await openTask(page, url, "Pip", "Exercises");
     await expect(entry).toBeVisible();
 
-    // The same for its bot, folder and all: the bot is only put away, and comes back with the app.
+    // The same for its bot, folder and all: it never leaves the list, and the question gets the number.
     const read = await seedCommand<BotDeleteRead>(url, () => ({ type: "readBotDelete", botId }));
     const { reviewedApps: _, ...reviewed } = reviewOf(read);
     const outcome = await seedCommand<BotDeleteOutcome>(url, (stamp) => ({
@@ -261,13 +260,10 @@ test("#7342: a device that doesn't say apps will go deletes none: the chat stays
       reviewed,
       typed: read.confirm.text,
     }));
-    expect(outcome).toMatchObject({ kind: "not-sent", message: expect.stringContaining(why) });
-    const back = await seedCommand<BotRestoreOutcome>(url, (stamp) => ({
-      type: "restoreBot",
-      botId,
-      stamp,
-    }));
-    expect(back).toEqual({ kind: "restored" });
+    expect(outcome).toMatchObject({
+      ...{ kind: "changed", reason: "apps" },
+      read: { listed: true, apps: { count: 1 } },
+    });
     await openTask(page, url, "Pip", "Exercises");
     await expect(entry).toBeVisible();
 

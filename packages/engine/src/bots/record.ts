@@ -33,7 +33,7 @@ import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
-import { APP_DELETE_REVIEW } from "./delete-words.ts";
+import { unsaidApps } from "./unsaid-apps.ts";
 import { forgetBotApps } from "../apps/apps.ts";
 import { leaveBotTeams } from "./teams.ts";
 import { asksNotYetLine, type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
@@ -2000,11 +2000,16 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
-   * to be stopped first. An engine before `stopWork` ignores it and refuses.
+   * to be stopped first. An engine before `stopWork` ignores it and refuses. With `reviewedApps` its
+   * folder is to go right after it: another number of apps is refused here, so it stays listed.
    */
   "bot.remove": (state, command) =>
     decide(() => {
       const botId = botIdOf(command);
+      if (command.payload.reviewedApps !== undefined) {
+        const refused = unsaidApps(state, command, "bot", state.botAppCount(botId));
+        if (refused !== undefined) return { refused };
+      }
       if (command.payload.stopWork === true) {
         return stoppingRemoval(state, state.bot(botId), command.at, deletedBy(state, command));
       }
@@ -2018,11 +2023,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     decide(() => {
       const botId = botIdOf(command);
       if (state.botTurnRunning(botId)) return { refused: WORKING };
-      if (command.from) {
-        const apps = state.botAppCount(botId);
-        if (apps > 0 && command.payload.reviewedApps !== apps)
-          return { refused: APP_DELETE_REVIEW };
-      }
+      const refused = unsaidApps(state, command, "bot", state.botAppCount(botId));
+      if (refused !== undefined) return { refused };
       return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
         payload: { botId: id, entry: removedEntry, ...deletedBy(state, command) },

@@ -533,6 +533,8 @@ export function changedLine(name: string, outcome: BotDeleteOutcome, on?: string
       return `${name}'s workspace folder has changed on the gateway. Nothing was sent, and the folder box is cleared. Check what goes, then delete again.`;
     case "shared":
       return `${sharedLine(outcome.read) ?? "Another bot now uses this folder"}, so Clawtrate won't ask to remove its workspace folder. Nothing was sent. Check what goes, then delete again.`;
+    case "apps":
+      return `${name}'s apps have changed since you looked. Nothing was deleted. Check what goes, then delete again.`;
     case "changed":
       return `${name} has changed on ${at} since you looked. Nothing was sent. Check what goes, then delete again.`;
     case "files":

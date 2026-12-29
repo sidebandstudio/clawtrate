@@ -1,5 +1,5 @@
 import { graphemes } from "@clawtrate/agents";
-import { APP_DELETE_REVIEW } from "../bots/delete-words.ts";
+import { unsaidApps } from "../bots/unsaid-apps.ts";
 import { BotError } from "../bots/files.ts";
 import { chatPerson, writesIn } from "../devices/writes.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
@@ -339,10 +339,8 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
-    if (command.from) {
-      const apps = state.unsavedApps(task.id);
-      if (apps > 0 && command.payload.reviewedApps !== apps) return { refused: APP_DELETE_REVIEW };
-    }
+    const refused = unsaidApps(state, command, "chat", state.unsavedApps(task.id));
+    if (refused !== undefined) return { refused };
     const { events, effects } = stopTurns(state, task.id);
     // Its bot, for what the engine keeps of the task outside the record: its notes.
     const deleted: NewEvent = {

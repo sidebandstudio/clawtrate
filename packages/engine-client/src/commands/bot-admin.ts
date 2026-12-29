@@ -179,7 +179,10 @@ const answered = (
   listed: false,
 });
 
-/** Sends a removal command; a refusal sent nothing, anything else leaves the outcome open. */
+/**
+ * Sends a removal command; a refusal sent nothing, anything else leaves the outcome open.
+ * `reviewedApps`: how many apps the dialog said go with the bot, where its folder goes too.
+ */
 async function removal(
   client: EngineClient,
   kind: "bot.remove" | "bot.purge",
@@ -192,7 +195,7 @@ async function removal(
     await client.command(
       kind,
       kind === "bot.remove"
-        ? { botId, stopWork: true }
+        ? { botId, stopWork: true, ...(reviewedApps !== undefined && { reviewedApps }) }
         : { botId, ...(reviewedApps && { reviewedApps }) },
     );
     return "done";
@@ -220,8 +223,14 @@ export const BOT_ADMIN_COMMANDS = {
       return { kind: "not-sent", message: NOT_CONFIRMED };
 
     const before = client.bot(botId)?.failure ?? null;
-    const removed = await removal(client, "bot.remove", botId);
-    if (removed !== "done") return removed;
+    // The engine holds the number of apps to this before anything of the bot goes.
+    const apps = reviewed.reviewedApps ?? 0;
+    const removed = await removal(client, "bot.remove", botId, deleteFiles ? apps : undefined);
+    if (removed !== "done") {
+      if (!deleteFiles || removed.kind !== "not-sent") return removed;
+      const now = await changed(client, "apps", read);
+      return now.kind === "changed" && (now.read.apps?.count ?? 0) !== apps ? now : removed;
+    }
     const left = await untilBot(
       client,
       botId,
@@ -238,7 +247,7 @@ export const BOT_ADMIN_COMMANDS = {
       if (purged.botId === botId) folder = purged.folder;
     });
     try {
-      const purged = await removal(client, "bot.purge", botId, reviewed.reviewedApps);
+      const purged = await removal(client, "bot.purge", botId, apps);
       if (purged !== "done") return purged;
       const gone = await untilBot(
         client,

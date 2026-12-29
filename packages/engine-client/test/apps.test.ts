@@ -224,6 +224,81 @@ describe("apps, against an engine", () => {
     ).toMatchObject({ kind: "answered", purgeFailed: false });
   });
 
+  /** A paired iPhone; `today`: with the app people have, which says nothing of apps in a delete. */
+  async function iPhone(me: Peer, address: string, today: boolean) {
+    const { code } = (await me.client.call("device.code.create", {})) as { code: string };
+    const phone = await peer(address, {
+      pair: { code, name: "iPhone" },
+      ...(today && {
+        rewrite: (frame) =>
+          void delete (frame.payload as { reviewedApps?: number } | undefined)?.reviewedApps,
+      }),
+    });
+    await until(phone.client, ({ apps }) => apps);
+    const remove = async (botId: string) => {
+      const read = await phone.apply({ type: "readBotDelete", botId });
+      return phone.apply({
+        ...{ type: "deleteBot", botId, reviewed: reviewOf(read), deleteFiles: true },
+        ...{ stamp: read.stamp, typed: read.confirm.text },
+      });
+    };
+    return { phone, remove };
+  }
+
+  it("#7342: today's iPhone is told where to delete them, and the bot is back on the list with its app", async () => {
+    const { me, address, key, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    const { phone, remove } = await iPhone(me, address, true);
+    const on = `in Clawtrate on ${process.platform === "darwin" ? "your Mac" : "a computer"}.`;
+    await expect(
+      phone.apply({ type: "deleteTask", key, stamp: stamp(phone.client) }),
+    ).rejects.toThrow(`This chat has an app that would be deleted with it. Delete the chat ${on}`);
+    expect(await remove(botId)).toEqual({
+      kind: "not-sent",
+      message: `This bot has apps with entries. Delete the bot ${on}`,
+    });
+    await until(me.client, () => me.client.bot(botId)?.status === "ready" && app(me, appId));
+    expect(me.client.state.tasksByBot[botId]?.some((task) => task.key === key)).toBe(true);
+    // And there it can be deleted now.
+    const read = await me.apply({ type: "readBotDelete", botId });
+    expect(
+      await me.apply({
+        ...{ type: "deleteBot", botId, reviewed: reviewOf(read), deleteFiles: true },
+        ...{ stamp: read.stamp, typed: read.confirm.text },
+      }),
+    ).toMatchObject({ kind: "answered", deleteFiles: true, purgeFailed: false });
+  });
+
+  it("#7342: a later iPhone that says how many go deletes both", async () => {
+    const { me, address, key, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    const { phone, remove } = await iPhone(me, address, false);
+    await phone.apply({
+      ...{ type: "deleteTask", key, reviewedApps: 1, stamp: stamp(phone.client) },
+    });
+    await until(me.client, () => !app(me, appId));
+    expect(await remove(botId)).toMatchObject({ kind: "answered", purgeFailed: false });
+  });
+
+  it("#7342: a number of apps that changed since the question holds the delete, and it comes again with the new one", async () => {
+    const { me, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    const read = await me.apply({ type: "readBotDelete", botId });
+    const before = { ...reviewOf(read), reviewedApps: 2 };
+    const send = (reviewed: typeof before) =>
+      me.apply({
+        ...{ type: "deleteBot", botId, reviewed, deleteFiles: true },
+        ...{ stamp: read.stamp, typed: read.confirm.text },
+      });
+    // The dialog said two, and one is there.
+    expect(await send(before)).toMatchObject({
+      ...{ kind: "changed", reason: "apps" },
+      read: { listed: true, apps: { count: 1 } },
+    });
+    expect(me.client.bot(botId)?.status).toBe("ready");
+    expect(await send({ ...before, reviewedApps: 1 })).toMatchObject({ kind: "answered" });
+  });
+
   it("#7014: the question before deleting a bot counts and names the apps saved from it, and says nothing of them for a bot without any", async () => {
     const { me, appId } = await setUp();
     const { botId } = app(me, appId)!;

@@ -141,6 +141,8 @@ export type ChangedReason =
   | "moved"
   /** Another bot now uses the folder, or other bots than the dialog named. */
   | "shared"
+  /** Another number of apps would go with it. */
+  | "apps"
   /** Anything else the dialog showed. */
   | "changed"
   /** Removing files was asked for a bot whose folder can't be offered for removal. */
