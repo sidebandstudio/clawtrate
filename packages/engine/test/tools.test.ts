@@ -5548,6 +5548,9 @@ if (process.argv[2] === "serve") {
 });
 
 describe("a person's Stop of a turn and the runs its message_bot calls started (F-296, F-298)", () => {
+  type Engine = Awaited<ReturnType<typeof engine>>;
+  type Sent = Awaited<ReturnType<typeof sentNearLimit>>;
+
   /** Ada's task with a turn running and held, a client of its token, and that turn's id. */
   async function adaWorking(e: Awaited<ReturnType<typeof engine>>) {
     const ada = await e.working("ada");
@@ -5744,6 +5747,262 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
       ]),
     );
     expect(e.commit("turn.stop", { turnId: second.turnId }).events).toEqual([]);
+  });
+
+  async function morning(e: Engine) {
+    const routine = {
+      botId: "ada",
+      name: "Morning",
+      text: "Plan the day",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    };
+    const checkInId = String(e.commit("checkin.create", routine).receipt.made[0]);
+    const ran = e.commit("checkin.run", { checkInId });
+    const taskId = String(ran.events.find((event) => event.kind === "message.sent")?.taskId);
+    const { call } = await e.client(await e.sessionOf(taskId));
+    return { taskId, call, turnId: firstTurn(e, taskId)!.id };
+  }
+
+  /**
+   * Ada's run a minute from its limit of 3, sending Bo a message, and Bo's run for it, held. `says`
+   * reports for Bo's program; `over` moves the clock past Ada's limit, not Bo's.
+   */
+  async function sentNearLimit(e: Engine, wait = true, routine = true) {
+    e.commit("settings.set", { turnLimitMinutes: 3 });
+    const ada = routine ? await morning(e) : await adaWorking(e);
+    e.clock.advance(2 * 60_000);
+    const before = new Set(e.record.shell().tasks.map((task) => task.id));
+    const said = ada.call("message_bot", { bot: "Bo", message: "Check the shelves", wait });
+    // A test that fails first closes the client under the call.
+    said.catch(() => undefined);
+    const started = () =>
+      e.record.shell().tasks.find((task) => task.botId === "bo" && !before.has(task.id));
+    await vi.waitFor(() => expect(started()).toBeDefined());
+    const toBo = started()!.id;
+    const token = await e.sessionOf(toBo);
+    const turnId = String(firstTurn(e, toBo)?.id);
+    const listeners = e.listening.at(-1)!;
+    const says = (event: AgentEvent) => {
+      for (const listener of listeners) listener(event);
+    };
+    const asks = (id: string, kind: "approval" | "question" = "approval") => {
+      const options = kind === "approval" ? [{ id: "allow_once", label: "Allow once" }] : [];
+      says({
+        type: "request",
+        turnId,
+        id,
+        kind,
+        prompt: "Read stock.txt?",
+        options,
+        status: "open",
+      });
+    };
+    const over = () => e.clock.advance(60_000 + TURN_LIMIT_CHECK_MS);
+    const cards = () => e.record.snapshot(toBo).requests.map(({ status }) => status);
+    return { ada, said, toBo, token, turnId, says, asks, over, cards };
+  }
+  const yes = { optionId: "allow_once" };
+
+  it.each([
+    { whose: "its program's", own: false },
+    { whose: "one of the engine's tools'", own: true },
+  ])(
+    "#6493: the time limit of a run waiting for another bot also stops that bot's run when it only waits on an approval, $whose, and closes the card",
+    async ({ own }) => {
+      const e = await engine({ asks: own });
+      e.commit("bot.update", { botId: "ada", permissions: "full" });
+      const at = await sentNearLimit(e);
+      if (own) {
+        const bo = await e.client(at.token);
+        void bo.call("message_bot", { bot: "Ada", message: "Hi" }).catch(() => undefined);
+      } else at.asks("shelf");
+      await vi.waitFor(() => expect(at.cards()).toEqual(["open"]));
+      const [card] = e.record.snapshot(at.toBo).requests;
+      const sequence = e.record.eventsAfter(0).at(-1)!.sequence;
+
+      at.over();
+      // All of it in the limit's own commit, so no yes can come between.
+      const events = e.record.eventsAfter(sequence);
+      expect(events.slice(0, 4).map(({ kind, taskId }) => [kind, taskId])).toEqual([
+        ["turn.stopping", at.ada.taskId],
+        ["turn.stopping", at.toBo],
+        [own ? "request.changed" : "request.closed", at.toBo],
+        ["handoff.stop", at.ada.taskId],
+      ]);
+      expect(events[1]?.payload.stoppedFrom).toBe(at.ada.turnId);
+      expect(at.cards()).toEqual(["closed"]);
+      const late = { turnId: at.turnId, requestId: card!.id, answer: yes };
+      expect(e.commit("request.answer", late).receipt).toMatchObject({
+        status: "refused",
+        error: "That question is no longer open.",
+      });
+
+      expect((await at.said).text).toMatch(/ended stopped without a reply\.$/);
+      await vi.waitFor(() =>
+        expect(firstTurn(e, at.ada.taskId)).toMatchObject({
+          status: "stopped",
+          stopReason: "limit",
+          handoffs: [{ taskId: at.toBo, botId: "bo", stop: "stopped" }],
+        }),
+      );
+      // Only Ada's run reached the limit: Bo's never says it did.
+      expect(firstTurn(e, at.toBo)).toMatchObject({ status: "stopped", stopReason: null });
+      await e.worker.drain();
+      const chat = e.record.snapshot(at.ada.taskId);
+      expect(chat.messages.filter((message) => message.fromTask === at.toBo)).toEqual([]);
+      expect(at.cards()).toEqual(["closed"]);
+    },
+  );
+
+  it.each<{ what: string; wait?: boolean; does: (at: Sent, e: Engine) => unknown; left: string }>([
+    {
+      what: "works on something beside its card",
+      does: ({ asks, says, turnId }) => {
+        asks("shelf");
+        says({
+          type: "work_item",
+          turnId,
+          id: "w",
+          kind: "command",
+          title: "make",
+          status: "running",
+        });
+      },
+      left: "open",
+    },
+    {
+      what: "was asked with no wait",
+      wait: false,
+      does: ({ asks }) => asks("shelf"),
+      left: "open",
+    },
+    { what: "only has a question open", does: ({ asks }) => asks("q", "question"), left: "open" },
+    {
+      what: "was just given its answer",
+      does: ({ asks, turnId }, e) => {
+        asks("shelf");
+        e.commit("request.answer", { turnId, requestId: "shelf", answer: yes });
+      },
+      left: "answered",
+    },
+    {
+      what: "has one of its two cards just answered",
+      does: ({ asks, turnId }, e) => {
+        asks("shelf");
+        asks("other");
+        e.commit("request.answer", { turnId, requestId: "other", answer: yes });
+      },
+      left: "open",
+    },
+  ])("#6493: that limit leaves the other bot's run alone when it $what", async (each) => {
+    const e = await engine();
+    const at = await sentNearLimit(e, each.wait);
+    each.does(at, e);
+    at.over();
+    expect(firstTurn(e, at.ada.taskId)).toMatchObject({ stopRequested: true, stopReason: "limit" });
+    expect(firstTurn(e, at.toBo)).toMatchObject({ status: "running", stopRequested: false });
+    expect(at.cards()[0]).toBe(each.left);
+    expect(e.record.view((state) => state.handoffOf(at.toBo)?.stop)).toBeNull();
+    await at.said;
+    // Its reply still comes back to the chat.
+    e.release();
+    await e.worker.drain();
+    await vi.waitFor(() =>
+      expect(
+        e.record.snapshot(at.ada.taskId).messages.filter(({ fromTask }) => fromTask === at.toBo),
+      ).toMatchObject([{ text: "Done" }]),
+    );
+  });
+
+  it("#6493: an approval asked after the wait ended with the limit stays open, and its run's reply comes back", async () => {
+    const e = await engine();
+    const at = await sentNearLimit(e);
+    at.over();
+    expect((await at.said).text).toMatch(/did not come in time/);
+    at.asks("shelf");
+    e.clock.advance(10 * TURN_LIMIT_CHECK_MS);
+    expect(at.cards()).toEqual(["open"]);
+    expect(firstTurn(e, at.toBo)).toMatchObject({ status: "running", stopRequested: false });
+    e.commit("request.answer", { turnId: at.turnId, requestId: "shelf", answer: yes });
+    e.release();
+    await e.worker.drain();
+    const { messages, turns } = e.record.snapshot(at.ada.taskId);
+    expect(messages.filter(({ fromTask }) => fromTask === at.toBo)).toMatchObject([
+      { text: "Done" },
+    ]);
+    expect(turns).toHaveLength(1);
+  });
+
+  it("#6493: that limit leaves the other bot's run alone once a person spoke in it", async () => {
+    const e = await engine({ canSteer: true });
+    const at = await sentNearLimit(e);
+    const handed = until(e.record, ({ kind }) => kind === "message.handed");
+    e.commit("message.send", { taskId: at.toBo, text: "The top shelf too" });
+    await handed;
+    at.asks("shelf");
+    at.over();
+    expect(firstTurn(e, at.ada.taskId)).toMatchObject({ stopReason: "limit" });
+    expect(firstTurn(e, at.toBo)).toMatchObject({ status: "running", stopRequested: false });
+    expect(at.cards()).toEqual(["open"]);
+    expect((await at.said).text).toMatch(/did not come in time/);
+  });
+
+  it("#6493: a timeout in an ordinary chat leaves its helper's approval open", async () => {
+    const e = await engine();
+    const at = await sentNearLimit(e, true, false);
+    at.asks("shelf");
+    at.over();
+    expect((await at.said).text).toMatch(/did not come in time/);
+    expect(firstTurn(e, at.toBo)).toMatchObject({ status: "running", stopRequested: false });
+    expect(at.cards()).toEqual(["open"]);
+  });
+
+  it("#6493: of what a run started, its limit stops only the exact first runs named as blocked that it still waits on", async () => {
+    const e = await engine();
+    const ada = await morning(e);
+    const startedBy = { botId: "ada", taskId: ada.taskId, turnId: ada.turnId, tool: "message_bot" };
+    const start = async (more: Frame = {}) => {
+      const made = e.commit("task.start", { botId: "bo", text: "Hi", startedBy, ...more });
+      const taskId = String(made.events[0]?.taskId);
+      await e.sessionOf(taskId);
+      return { taskId, turnId: String(firstTurn(e, taskId)?.id) };
+    };
+    const asks = (turnId: string) =>
+      e.commit("turn.request", {
+        ...{ turnId, requestId: "card", kind: "approval", prompt: "Read?", options: [] },
+        status: "open",
+      });
+    const waited = await start();
+    const working = await start();
+    const back = await start({ replyBack: true });
+    const late = await start();
+    e.commit("handoff.late", { taskId: late.taskId });
+    const gaveUp = await start();
+    e.commit("handoff.late", { taskId: gaveUp.taskId, back: true });
+    // Bo's own run, which Ada's never asked for.
+    const own = await e.working("bo");
+    const apart = { taskId: own.taskId, turnId: String(firstTurn(e, own.taskId)?.id) };
+    // Its first run is over, and the person wrote there since.
+    const later = await start();
+    e.commit("turn.stop", { turnId: later.turnId });
+    await vi.waitFor(() => expect(firstTurn(e, later.taskId)?.status).toBe("stopped"));
+    e.commit("message.send", { taskId: later.taskId, text: "Go on" });
+    const second = () => e.record.snapshot(later.taskId).turns[1];
+    await vi.waitFor(() => expect(second()?.status).toBe("running"));
+    const all = [waited, working, back, late, gaveUp, apart, { ...later, turnId: second()!.id }];
+    for (const { turnId } of all) asks(turnId);
+
+    const blocked = all.filter((each) => each !== working).map(({ turnId }) => turnId);
+    const limit = e.commit("turn.limit", { turnId: ada.turnId, blocked });
+    expect(limit.events.map(({ kind, taskId }) => [kind, taskId])).toEqual([
+      ["turn.stopping", ada.taskId],
+      ["turn.stopping", waited.taskId],
+      ["request.closed", waited.taskId],
+      ["handoff.stop", ada.taskId],
+    ]);
+    // Asked to stop once: neither the limit again nor a Stop reaches more.
+    expect(e.commit("turn.limit", { turnId: ada.turnId, blocked }).events).toEqual([]);
+    expect(e.commit("turn.stop", { turnId: ada.turnId }).events).toHaveLength(1);
   });
 
   it("F-296: a call whose turn was asked to stop first starts nothing", async () => {

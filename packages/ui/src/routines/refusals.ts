@@ -5,6 +5,9 @@
 import type { RoutineKeep, RoutineRestore, RoutineWrite, WeekLimitRefused } from "@clawtrate/core";
 import { ofBot, ROUTINE_SAID } from "./words.ts";
 
+/** The engine's refusal when a routine changed after it was shown. */
+export const CHANGED_SINCE = "the routine has changed since.";
+
 export type NotSentReason = "admin" | "offline" | "gateway" | "changed";
 
 /** The words after "Couldn't pause: " and the like, in a row's note. */

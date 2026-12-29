@@ -24,6 +24,7 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  pictureOnly,
   settingsPage,
   settle,
   SIZES,
@@ -154,6 +155,8 @@ const LISTED: ImportResult = {
   ...DONE,
   bots: DONE.bots.map((bot, at) => ({
     ...bot,
+    // Otto's folder also held two ordinary files.
+    left: at === 0 ? { ...bot.left, filesBeside: 2 } : bot.left,
     items: [
       [
         { code: "skillSecretFiles", where: "workspace/skills/brew/.env" },
@@ -163,6 +166,8 @@ const LISTED: ImportResult = {
         { code: "messagePictures", where: "Morning plans", count: 12 },
         { code: "messagePictures", where: "Garden notes", count: 18 },
         { code: "messagesNotReadYet", where: "Weekly review", count: 4 },
+        { code: "filesBeside", where: "workspace/TOOLS.md" },
+        { code: "filesBeside", where: "workspace/packing-list.csv" },
       ],
       [
         { code: "skillSecretFiles", where: "workspace-juniper/skills/calendar/.env" },
@@ -568,6 +573,15 @@ for (const theme of ["dark", "light"] as const) {
         await expect(box).toBeChecked();
         await page.mouse.move(0, 0);
         await picture(page, name("choose"));
+      });
+
+      test("#6688: the “i” says which files come with a bot before the press", async ({ page }) => {
+        const opened = await choose(page, theme);
+        await opened.getByRole("button", { name: "About Bring your bots over" }).click();
+        await expect(opened.getByRole("note")).toContainText(
+          "Its other files, such as a CSV or PDF, stay where they are.",
+        );
+        await picture(page, name("choose-what-comes"));
       });
 
       test("F-750: with two agents signed in, each row picks one, its arrow inside its field", async ({
@@ -1110,21 +1124,22 @@ for (const theme of ["dark", "light"] as const) {
         page,
       }) => {
         const opened = await landed(page, theme, LISTED);
-        await opened.getByRole("button", { name: "174 things stayed behind" }).click();
-        await expect(opened.getByTestId("bring-left")).toHaveCount(7);
+        await opened.getByRole("button", { name: "176 things stayed behind" }).click();
+        await expect(opened.getByTestId("bring-left")).toHaveCount(8);
         await picture(page, name("left-listed"));
         await opened.getByRole("button", { name: "Show every item" }).click();
         await expect(opened.getByRole("heading", { name: "Every item" })).toBeVisible();
         await expect(opened.getByRole("heading", { level: 3 })).toHaveText([
           "Skill files that look like keys",
           "Pictures and files inside messages",
+          "Other files in a bot's folder",
           "Links to files kept elsewhere",
           "Messages not read this time",
           "Skills not finished copying",
           "The oldest messages of very long chats",
           "Files not found",
         ]);
-        await expect(opened.getByTestId("bring-item")).toHaveCount(17);
+        await expect(opened.getByTestId("bring-item")).toHaveCount(19);
         await expect(
           opened.getByTestId("bring-item").filter({ hasText: "Reading list" }),
         ).toHaveText("Reading listJuniper120");
@@ -1649,6 +1664,48 @@ for (const theme of ["dark", "light"] as const) {
         await line.scrollIntoViewIfNeeded();
         await picture(page, name("conversation"));
       });
+
+      if (theme === "dark")
+        test("#6695: a chat outside Main says where it came from and that its bot can read it", async ({
+          page,
+        }) => {
+          await openFixture(page, OPEN, theme);
+          await onEngine(page);
+          await page.evaluate((task) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state: ClawtrateState) => {
+              const transcript = state.transcripts[task]!;
+              const at = (transcript.items.at(-1)?.timestamp ?? 0) + 60_000;
+              const line = {
+                id: "fresh-start",
+                role: "system" as const,
+                timestamp: at,
+                blocks: [],
+                model: null,
+                messageId: "fresh-start",
+                engineLine: {
+                  kind: "fresh-start" as const,
+                  product: "openclaw" as const,
+                  at,
+                },
+              };
+              return {
+                ...state,
+                transcripts: {
+                  ...state.transcripts,
+                  [task]: { ...transcript, items: [...transcript.items, line] },
+                },
+              };
+            });
+          }, TASK);
+          const line = page.getByTestId("fresh-start");
+          await expect(line).toContainText("Brought over from OpenClaw on");
+          await expect(line).toContainText("Otto can read these messages when you ask.");
+          await expect(line.getByRole("button")).toHaveCount(0);
+          await line.scrollIntoViewIfNeeded();
+          await settle(page);
+          await pictureOnly(page).toHaveScreenshot(name("conversation-read"));
+        });
     });
   }
 }

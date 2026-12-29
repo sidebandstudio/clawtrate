@@ -303,7 +303,7 @@ function readNow(state: NoticeState, read: ReadStamp | null | undefined): boolea
  * The gateway whose task rows `state` shows, read on its connection as it is now; null when the
  * rows were kept from an earlier connection, or the app isn't connected to a gateway it knows.
  */
-function rowsReadOn(state: NoticeState): string | null {
+export function rowsReadOn(state: NoticeState): string | null {
   const { connection } = state;
   return connection.status === "connected" &&
     connection.gatewayId !== null &&

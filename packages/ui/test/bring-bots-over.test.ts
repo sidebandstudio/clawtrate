@@ -639,6 +639,21 @@ describe("the desk's round 2", () => {
     expect(text(html)).toContain("Bots here use the agents on this Mac.");
   });
 
+  it("#6688: says which files come with a bot before the press, and lists the others after", () => {
+    const opened = text(sheet({ choose: true }));
+    expect(opened).toContain(
+      "\nA bot's instructions, picture, memory and skills with their files come with it. Its other files, such as a CSV or PDF, stay where they are. It hasn't read",
+    );
+    expect(opened).not.toContain("memory, skills and files come with it");
+    expect(leftGroups({ filesBeside: 2 }, "openclaw").groups).toMatchObject([
+      {
+        title: "Other files in a bot's folder",
+        line: "They stay where they are. Copy the ones your bot needs by hand.",
+        count: 2,
+      },
+    ]);
+  });
+
   it("#2112: says which sign-ins and keys stay behind, and which keys can come along", () => {
     const can = "A key saved in a chat, note, routine or skill can come along.";
     const stay = (kept: string) => `The sign-ins and keys that ${kept} keeps stay behind. ${can}`;

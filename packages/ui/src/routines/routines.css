@@ -424,6 +424,16 @@
   color: var(--text);
 }
 
+.r-helper-chat {
+  min-width: 0;
+  max-width: 58%;
+}
+
+.r-helper-chat span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .r-row [data-tone="warn"],
 .r-run-status[role="status"] {
   color: var(--warn);
@@ -630,6 +640,10 @@
     position: relative;
   }
 
+  .r-fields:has(> .r-files) > .r-timing {
+    grid-row-end: 4;
+  }
+
   .r-timing::before {
     content: "";
     position: absolute;
@@ -662,6 +676,69 @@
 
 .r-field .r-hint {
   margin: 0;
+}
+
+.r-files {
+  outline: none;
+}
+
+.r-files-body,
+.r-file-list {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.r-files-body:empty {
+  display: none;
+}
+
+.r-file-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.r-file-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  font-size: var(--text-sm);
+}
+
+.r-file-list li > .icon {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.r-file-list li[data-lost] > .icon {
+  color: var(--danger);
+}
+
+.r-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.r-file-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  font-size: var(--text-sm);
+}
+
+.r-file-choice p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.r-file-add {
+  justify-self: start;
 }
 
 .r-inline {
@@ -1004,6 +1081,11 @@
   color: var(--text-faint);
 }
 
+/* The zone of the row's time is never cut short. */
+.r-schedule .r-row-zone {
+  white-space: normal;
+}
+
 .r-schedule .r-row[data-paused="true"] .r-row-main {
   color: var(--text-muted);
 }
@@ -1062,11 +1144,22 @@
   color: var(--warn);
 }
 
+/* Keep the outcome visible on a narrow row. */
+.r-schedule .r-done {
+  white-space: normal;
+}
+
+.r-schedule .r-missed {
+  color: var(--text-muted);
+}
+
 /* Its button goes under its words where both don't fit on a line. */
+.r-missed,
 .r-held {
   flex-wrap: wrap;
 }
 
+.r-missed > span,
 .r-held > span {
   flex: 1 1 220px;
 }

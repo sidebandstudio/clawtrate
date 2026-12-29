@@ -1283,6 +1283,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         signingIn: signIns.get(agent)?.child !== undefined,
         lastSignIn: lastSignIns.get(agent)?.end ?? null,
         lastSignInId: lastSignIns.get(agent)?.id ?? null,
+        signingInId: signIns.get(agent)?.child === undefined ? null : signIns.get(agent)!.id,
         ...(looking || seen.checkFailed === undefined ? {} : { checkFailed: seen.checkFailed }),
       };
     });
@@ -1304,11 +1305,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     // A default look that did not finish keeps the last finished one's state; with none, unchecked.
     const state = seen?.state ?? "unchecked";
     const lastSignIn = lastOf(key);
+    const going = activeOf(key);
     return {
       state,
       ...(seen?.plan === undefined ? {} : { plan: seen.plan }),
       ...(seen?.signedOutBecause === undefined ? {} : { signedOutBecause: seen.signedOutBecause }),
-      signingIn: activeOf(key)?.child !== undefined,
+      signingIn: going?.child !== undefined,
+      signingInId: going?.child === undefined ? null : going.id,
       lastSignIn,
       // Its mark, with the end it is of: none without one, as for a folder no longer there.
       ...(lastSignIn === null ? {} : { lastSignInId: lastSignIns.get(key)?.id ?? null }),
@@ -1334,7 +1337,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           namedSeen(id)?.signedOutBecause,
           // The folder it is of: another folder's answer is news even when it reads the same.
           namedSeen(id)?.identity,
-          activeOf(id)?.child !== undefined,
+          activeOf(id)?.child === undefined ? null : activeOf(id)!.id,
           lastOf(id),
           lastSignIns.get(id)?.id,
         ]),
@@ -2292,6 +2295,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     starter?: Pick<Away, "by" | "attempt">,
     byPage = false,
     account?: SignInAccount,
+    id: string = randomUUID(),
   ): Promise<SignInAnswer> => {
     // One of a folder replaced since is retired first: it holds nothing of the folder now there.
     const held = signIns.get(target.id);
@@ -2317,7 +2321,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       SignInOutcome | { line: string }
     >();
     const going: SignIn = {
-      id: randomUUID(),
+      id,
       target,
       child: undefined,
       over: false,
@@ -2597,7 +2601,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return { value: { result: "failed", reason: "not-supported" } };
     if (agents.get(target.agent)?.signInLaunch === undefined) return notAvailable;
     if (!canSignInHere) return { value: { result: "failed", reason: "not-supported" } };
-    const answer = await signIn(target, undefined, byPage);
+    // The page's own name for it is its mark, so its Cancel can name it before this answers.
+    const { attempt } = payload;
+    if (
+      attempt !== undefined &&
+      (!isAttempt(attempt) ||
+        [...signIns.values(), ...lastSignIns.values()].some(({ id }) => id === attempt))
+    )
+      return { refused: "Name a new sign-in attempt." };
+    const answer = await signIn(target, undefined, byPage, undefined, attempt);
     return closed ? CLOSING : { value: answer };
   };
 
@@ -2759,6 +2771,17 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       async "agent.sign-in.stop"(payload) {
         if (closed) return CLOSING;
         if (setUp === undefined) return notAvailable;
+        const { attempt } = payload;
+        if (attempt !== undefined) {
+          // Named alone, so an older engine refuses it and never stops the sign-in after it.
+          if (!isAttempt(attempt) || Object.keys(payload).length !== 1) return NOT_YOURS;
+          // Found and ended with no wait between: one started since is another's, and goes on.
+          const named = [...signIns.values()].find(({ id }) => id === attempt);
+          const own = named && activeOf(named.target.id);
+          if (own === undefined) return { value: { result: "none" } };
+          endSignIn(own.target, own, "not-finished", false, "stopped");
+          return { value: { result: "stopped" } };
+        }
         const target = signInTarget(payload);
         if (typeof target === "string") return { refused: target };
         const going = activeOf(target.id);

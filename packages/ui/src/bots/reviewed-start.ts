@@ -7,6 +7,7 @@ import {
   DEFAULT_MODEL,
   withModelsOf,
   type AccountsState,
+  type BotBinding,
   type CatalogModel,
   type ClawtrateState,
   type EngineAgentKind,
@@ -36,8 +37,8 @@ export function typedModel(provider: string | null, model: string | null) {
 /**
  * How hard a bot thinks once it is moved to `account`, of the agent it has, with its model kept:
  * the level shown beside the press, and the one it sends. The bot's own where that subscription's
- * model takes it, else the one the effort menu shows there. With no models known there, nothing
- * says that its own is gone.
+ * model takes it, else the one the effort menu shows there. With no models known there, or not its
+ * model, nothing says that its own is gone.
  */
 export function movedEffort(
   accounts: AccountsState,
@@ -46,10 +47,30 @@ export function movedEffort(
 ): string | null {
   const rows = modelsOf(withModelsOf(accounts, account.id), account.provider);
   if (rows.every((each) => each.id === DEFAULT_MODEL && each.levels.length === 0)) return effort;
-  return effortFor(
-    rows.find((each) => each.id === model),
-    effort,
-  );
+  const row = rows.find((each) => each.id === model);
+  if (row === undefined && model !== null && model !== DEFAULT_MODEL) return effort;
+  return effortFor(row, effort);
+}
+
+/**
+ * How the bot's model stands on `account`, of the agent it has, where that doesn't list it: `gone`
+ * where the subscription it is on does, so it is one that is listed. Where neither does, it was
+ * typed, or it was listed once: nothing says which, so the person is asked (`ask`). Undefined where
+ * it is listed, or nothing is known to be.
+ */
+export function leftOut(
+  accounts: AccountsState,
+  account: GatewayAccount,
+  binding: BotBinding,
+): "gone" | "ask" | undefined {
+  const { provider, model } = binding;
+  if (account.provider !== provider || model === null || model === DEFAULT_MODEL) return undefined;
+  const on = (id: string | null) => modelsOf(withModelsOf(accounts, id), provider);
+  const there = on(account.id);
+  const known =
+    binding.modelChoice !== undefined || there.some((each) => each.id !== DEFAULT_MODEL);
+  if (!known || there.some((each) => each.id === model)) return undefined;
+  return on(binding.account).some((each) => each.id === model) ? "gone" : "ask";
 }
 
 /** What is on screen for a bot: `typed` where the person wrote a model the list doesn't have. */

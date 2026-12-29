@@ -1231,7 +1231,6 @@ describe("#3617: what each role may ask for", () => {
       prompt: "Which?",
       options: [],
       status: "open",
-      secret: true,
     };
     e.commit("turn.request", question);
     const answer = e.commit(
@@ -2367,6 +2366,8 @@ describe("#3617: what each role may ask for", () => {
       "checkin.restore",
       "checkin.line.undo",
       "checkin.created",
+      // It offers nothing of a chat that isn't theirs (`who-writes.test.ts`).
+      "checkin.files",
       "devices.list",
       "machines.list",
       "machine.models",
@@ -3805,6 +3806,28 @@ describe("#3617: who answered a card, and who can", () => {
       request(peer, "command", "owner.name.set", { name: given });
     return { e, taskId, turnId, ask, peers, says, told, answer, name };
   }
+
+  it("#6447: in a team chat the record says who gave a private answer and when, and nobody's app or the record has its words", async () => {
+    const [words, refused] = ["stand-in-birch-compass-518", "stand-in-otter-lantern-207"];
+    const { e, taskId, turnId, ask, peers, told, answer } = await cards();
+    const { me, kit } = peers;
+    addPerson(e.db, "kit", "manager");
+    const requestId = ask("question", { secret: true });
+    for (const peer of [me, kit]) peer.send({ t: "follow", stream: "task", taskId });
+    // The question is of the person whose chat it is.
+    expect(await answer(kit, requestId, { text: refused })).toMatchObject({ ok: false });
+    expect(await answer(me, requestId, { text: words })).toMatchObject({ ok: true });
+    expect(await told(kit, requestId)).toMatchObject({ answeredBy: { owner: true } });
+    expect(await told(me, requestId)).toMatchObject({ answeredBy: { owner: true, you: true } });
+    const kept = e.record.view((state) => state.request(turnId, requestId))!;
+    expect(kept).toMatchObject({ status: "answered", answer: null, delivery: "sending" });
+    expect(kept.answeredAt).toEqual(expect.any(Number));
+    for (const each of [words, refused]) {
+      for (const peer of Object.values(peers)) expect(peer.texts.join()).not.toContain(each);
+      for (const end of ["", "-wal"])
+        expect(readFileSync(e.path + end).includes(each), end).toBe(false);
+    }
+  });
 
   it("#3617: an answered card says who answered it, and to that person that it was them", async () => {
     const { e, turnId, ask, peers, told, answer, name } = await cards();

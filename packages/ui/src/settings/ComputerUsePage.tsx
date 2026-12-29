@@ -134,7 +134,7 @@ export const computerUseWords = {
     ],
     [
       "2. Set up the Mac",
-      "Screen Recording lets a bot see the screen. Accessibility lets it click and type.",
+      "Screen Recording lets a bot see the screen. Accessibility lets it click and type. Clawtrate needs both, even for a bot on View only.",
     ],
     [
       "3. Approve access",
@@ -178,6 +178,9 @@ export const computerUseWords = {
   recordingLine: "See the main display while it’s awake and the Mac is unlocked.",
   accessibility: "Accessibility",
   accessibilityLine: "Move the pointer, click and type.",
+  // After it while a bot is on View only: what Clawtrate needs isn't what that bot may do.
+  accessibilityViewOnly:
+    "Clawtrate needs it for View only bots too. They still can’t click or type.",
   approve: "Only you can approve a macOS permission. Choose one to open it in System Settings.",
   session: "During a session",
   // The session that is running, above the rest: whose it is, in which chat, and what to do.
@@ -297,6 +300,12 @@ const PERMISSIONS: [MacPermission, string, string, typeof ScreenIcon][] = [
   ["accessibility", W.accessibility, W.accessibilityLine, PointerIcon],
 ];
 
+/** What a permission is for, and why Accessibility is asked for where a bot may only look. */
+const permissionLine = (key: MacPermission, line: string, bots: readonly Bot[]): string =>
+  key === "accessibility" && bots.some((bot) => bot.macLevel === "view")
+    ? `${line} ${W.accessibilityViewOnly}`
+    : line;
+
 const STEP_ICONS = [BotIcon, GearIcon, PointerIcon];
 
 /**
@@ -304,7 +313,15 @@ const STEP_ICONS = [BotIcon, GearIcon, PointerIcon];
  * On or Off once macOS answers, so nothing under them moves. One the app can't tell is said to be so
  * to a screen reader.
  */
-function MacPermissionRows({ read, onHelp }: { read: MacPermissions | null; onHelp: () => void }) {
+function MacPermissionRows({
+  bots,
+  read,
+  onHelp,
+}: {
+  bots: readonly Bot[];
+  read: MacPermissions | null;
+  onHelp: () => void;
+}) {
   const permissions = useBridge().macPermissions!;
   return (
     <SettingsGroup
@@ -336,7 +353,7 @@ function MacPermissionRows({ read, onHelp }: { read: MacPermissions | null; onHe
               key={key}
               icon={<Mark />}
               title={title}
-              line={line}
+              line={permissionLine(key, line, bots)}
               value={
                 given === undefined ? (
                   read && <span className="visually-hidden">{W.unknown(title)}</span>
@@ -623,7 +640,7 @@ function SetUpMac({
                     key={key}
                     icon={<Mark />}
                     title={title}
-                    line={line}
+                    line={permissionLine(key, line, bots)}
                     testId={`computer-use-setup-${key}`}
                   >
                     {read[key] === true ? (
@@ -1076,7 +1093,7 @@ export function ComputerUsePage({
           </section>
         </div>
         {rows ? (
-          <MacPermissionRows read={read} onHelp={() => setExplaining(true)} />
+          <MacPermissionRows bots={listed} read={read} onHelp={() => setExplaining(true)} />
         ) : (
           <div className="sp-group">
             <p className="sp-group-foot cu-lock">

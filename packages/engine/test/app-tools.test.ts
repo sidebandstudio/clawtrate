@@ -27,6 +27,7 @@ import {
   reviseApp,
 } from "../src/tools/apps.ts";
 import { createFileStore } from "../src/tools/files.ts";
+import { NotLookedAt } from "../src/tools/page-preview.ts";
 import * as toolIds from "../src/tools/tool.ts";
 import { ToolRefusal, type Tool, type ToolContext, type ToolResult } from "../src/tools/tool.ts";
 import type { From } from "../src/turns/speaker.ts";
@@ -38,16 +39,23 @@ import { manualClock, serve } from "./socket.ts";
 
 type Given = Record<string, unknown>;
 
-const check = vi.hoisted(() => ({ answer: { problems: [] } as AppCheck, seen: [] as unknown[] }));
+const check = vi.hoisted(() => ({
+  answer: { problems: [] } as AppCheck,
+  seen: [] as unknown[],
+  /** What stops the look, if anything. */
+  fails: undefined as (() => Error) | undefined,
+}));
 vi.mock("../src/tools/app-check.ts", () => ({
   checkApp: async (given: unknown) => {
     check.seen.push(given);
+    if (check.fails) throw check.fails();
     return check.answer;
   },
 }));
 beforeEach(() => {
   check.answer = { problems: [], png: "iVBORw0KGgo=" };
   check.seen.length = 0;
+  check.fails = undefined;
 });
 
 const OWNERS: From = { allowed: "owner", owner: true };
@@ -93,9 +101,14 @@ async function tools(e?: AppSetUp) {
     commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
     return { botId, taskId, turnId };
   };
-  const contextOf = (by: { botId: string; taskId: string; turnId: string }): ToolContext =>
+  const contextOf = (by: {
+    botId: string;
+    taskId: string;
+    turnId: string;
+    signal?: AbortSignal;
+  }): ToolContext =>
     ({
-      ...{ ...by, record, botsRoot: set.botsRoot, signal: new AbortController().signal },
+      ...{ signal: new AbortController().signal, ...by, record, botsRoot: set.botsRoot },
       startedThisTurn: () => ({ count: 0 }),
       sweepFiles: () => {},
       files: createFileStore(tempDir("app-files-")),
@@ -719,11 +732,63 @@ describe("#6634: a bot makes an app", () => {
     );
   });
 
-  it("#6634: with no browser it is made, and the bot is told to say it was not checked", async () => {
+  it("#6634: with no browser it is made, and the bot is told what the look says of that", async () => {
     const e = await tools();
-    check.answer = { problems: [], unchecked: "Preview needs Chrome." };
+    check.answer = { problems: [], unchecked: "The app is there." };
     const { text } = await e.call(e.asked(), makeApp, WORKOUT);
-    expect(text).toContain("It was not checked: Preview needs Chrome. Say so");
+    expect(text).toMatch(/save it to Apps\. The app is there\.$/);
+  });
+});
+
+describe("#6955: an app no browser could look at", () => {
+  const WHY = "Could not capture the page in a temporary browser. Nothing was published.";
+  const NEXT = "Try once more. If it fails again, tell the person that the app couldn't be made.";
+
+  it("#6955: make_app tells the bot there is no app yet and what to do, and the next call needs only be made", async () => {
+    const e = await tools();
+    const run = e.asked();
+    check.fails = () => new NotLookedAt(WHY);
+    expect((await e.call(run, makeApp, WORKOUT)).refused).toBe(
+      `${WHY} There is no app yet. ${NEXT}`,
+    );
+    expect(e.record.view((state) => state.appsFor("pip"))).toEqual([]);
+    const files = "SELECT count(*) AS n FROM messages WHERE file_json IS NOT NULL";
+    expect(e.db.prepare(files).get()).toEqual({ n: 0 });
+    check.fails = undefined;
+    expect(await e.call(run, makeApp, {})).toMatchObject({ title: "Workout tracker" });
+  });
+
+  it("#6955: revise_app says the app stays as it was, and it and its waiting version do", async () => {
+    const e = await tools();
+    const app = e.make();
+    e.ok("app.save", { appId: app });
+    e.add(app, "s1", { weight: 185 });
+    const run = e.asked();
+    const jsx = `${JSX}\n`;
+    await e.call(run, reviseApp, { app, note: "First.", jsx });
+    const before = [e.get(app), e.rows(app)];
+    expect(before[0]).toMatchObject({ version: 1, proposed: 2 });
+    check.fails = () => new NotLookedAt(WHY);
+    const edits = [{ find: "Lifts", replace: "Sets" }];
+    expect((await e.call(run, reviseApp, { app, note: "Second.", edits })).refused).toBe(
+      `${WHY} The app stays as it was. ${NEXT}`,
+    );
+    expect([e.get(app), e.rows(app)]).toEqual(before);
+  });
+
+  it("#6955: a cancelled look, and a refusal of what the bot gave, say nothing of another try", async () => {
+    const e = await tools();
+    const stop = new AbortController();
+    check.fails = () => {
+      stop.abort();
+      return new NotLookedAt(WHY);
+    };
+    const run = { ...e.asked(), signal: stop.signal };
+    expect((await e.call(run, makeApp, WORKOUT)).refused).toBe(WHY);
+    check.fails = () => new ToolRefusal("sample: the app has no collection x.");
+    expect((await e.call(e.asked(), makeApp, WORKOUT)).refused).toBe(
+      "sample: the app has no collection x.",
+    );
   });
 });
 

@@ -63,13 +63,14 @@ function limitOf(subscription: ShellSubscription, told: boolean): SubscriptionLi
     const resetAt = window.resetsAt === undefined ? NaN : Date.parse(window.resetsAt);
     const minutes = Object.hasOwn(ID_MINUTES, window.id) ? ID_MINUTES[window.id] : undefined;
     const name = Object.hasOwn(ID_NAMES, window.id) ? ID_NAMES[window.id] : undefined;
-    // Its own time, else the subscription's, as an older record keeps it.
+    // Its own time, else the subscription's, as an older record keeps it, marked as such.
     const readAt = window.recordedAt ?? limits?.seenAt;
     windows.push({
       label: window.name ?? name ?? labelOf(window.windowMinutes ?? minutes),
       usedPercent: Math.max(0, Math.min(100, window.usedPercent)),
       resetAt: Number.isFinite(resetAt) ? resetAt : null,
       ...(readAt === undefined ? {} : { readAt }),
+      ...(window.recordedAt === undefined ? { readAtShared: true as const } : {}),
       windowMinutes: window.windowMinutes ?? null,
     });
   }
@@ -124,11 +125,12 @@ export function foldUsage(
       ({ provider, displayName, windows, error, account, none, endedAt, notTold }) => ({
         provider,
         displayName,
-        windows: windows.map(({ label, usedPercent, resetAt, readAt }) => ({
+        windows: windows.map(({ label, usedPercent, resetAt, readAt, readAtShared }) => ({
           label,
           usedPercent,
           resetAt,
           ...(readAt === undefined ? {} : { readAt }),
+          ...(readAtShared ? { readAtShared } : {}),
         })),
         error,
         ...(account === undefined ? {} : { account }),

@@ -55,6 +55,7 @@ import {
   type EngineSocket,
   type PairedDevice,
   type StartRecovery,
+  workFileForSave,
 } from "@clawtrate/engine-client";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { compareVersions } from "@clawtrate/engine/version";
@@ -3325,6 +3326,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       return used
         ? handedForSave(used.client!, stamp, taskId, fileId)
         : computers.handedFile(stamp, taskId, fileId);
+    },
+    workFile: (stamp, file) => {
+      const used = inUse();
+      return used ? workFileForSave(used.client!, stamp, file) : computers.workFile(stamp, file);
     },
     reattach: (engine) => computers.reattach(engine),
     detach: () => computers.detach(),
