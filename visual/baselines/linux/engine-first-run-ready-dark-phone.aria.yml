@@ -17,6 +17,6 @@
       - paragraph: Codex
       - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
       - button "Set up"
-  - paragraph: You're set. Start makes your first bot.
-  - button "Start"
+  - paragraph: You're set.
+  - button "Set up your first bot"
 - status

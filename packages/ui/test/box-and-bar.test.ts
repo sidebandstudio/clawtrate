@@ -295,7 +295,7 @@ it("with a bot that runs for nobody yet, the bar says why and whom to ask in pla
 it("#5884: a device with room for it only once has the words and the file of a message edited on the bar in the draft", async () => {
   const kept = new Map<string, string>();
   const names = (of: (name: string) => boolean) => [...kept.keys()].filter(of);
-  const isDraft = (name: string) => name.startsWith("clawtrate.draft.");
+  const isDraft = (name: string) => name.startsWith("clawtrate.draft-entry.");
   const isFiles = (name: string) => name.startsWith("clawtrate.draft-engine-files.");
   vi.stubGlobal("localStorage", {
     getItem: (name: string) => kept.get(name) ?? null,
@@ -312,7 +312,7 @@ it("#5884: a device with room for it only once has the words and the file of a m
   expect(names(isKeptSend)).toHaveLength(1);
   await here.answer();
   await waitUntil(() => names(isKeptSend).length === 0, "its copy let go");
-  expect(names(isDraft).map((name) => kept.get(name))).toEqual(["Then the pots."]);
+  expect(names(isDraft).map((name) => kept.get(name))).toEqual(["null\nThen the pots."]);
   expect(names(isFiles).map((name) => JSON.parse(kept.get(name)!))).toEqual([[FILE]]);
 });
 

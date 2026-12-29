@@ -17,6 +17,7 @@ import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { limitReachedNote, weekEnds } from "../src/usage/week-limit-words.ts";
 import { WeekLimitNote } from "../src/usage/WeekLimitNote.tsx";
 import { WeekLimitRefusal } from "../src/usage/WeekLimitRefusal.tsx";
+import { useWeekOutlasts } from "../src/usage/WeekRetry.tsx";
 
 type Drawn = { root: { findAll(test: (node: Node) => boolean): Node[] }; unmount(): void };
 type Node = { type: unknown; props: Record<string, unknown>; children: (Node | string)[] };
@@ -97,6 +98,16 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+/** The card of a run to go again at its plan's reset, in an hour (#6472): what it says of the week. */
+function Card() {
+  const { words } = useWeekOutlasts({
+    ...{ botId: "moss", at: NOON + 3_600_000, now: Date.now() },
+    announce: () => {},
+    fallbackFocus: { current: null },
+  });
+  return words;
+}
+
 const text = (node: Node | string): string =>
   typeof node === "string" ? node : node.children.map(text).join("");
 
@@ -140,6 +151,7 @@ async function mount({
     },
   } as unknown as ClawtrateBridge;
   let refused = false;
+  let card = false;
   const settle = (work: () => void) =>
     act(async () => {
       work();
@@ -154,6 +166,7 @@ async function mount({
         announce: () => {},
         fallbackFocus: { current: null },
       }),
+      card && createElement(Card, { key: "card" }),
       refused &&
         createElement(WeekLimitRefusal, {
           key: "refusal",
@@ -209,6 +222,12 @@ async function mount({
     },
     /** Another task of the bot is opened: this one's view goes and that one's comes. */
     reopen: async () => {
+      await settle(() => opened!.unmount());
+      await show();
+    },
+    /** Another task is opened, whose last run waits for its plan's reset. */
+    waits: async () => {
+      card = true;
       await settle(() => opened!.unmount());
       await show();
     },
@@ -279,6 +298,15 @@ describe("#6473: the note over a task's message box", () => {
     expect(task.says()).toBeNull();
     await task.refuse(false);
     expect(task.says()).toBeNull();
+  });
+
+  it("#6473: a card that says the pause outlasts its plan's reset has said it too; a warning it doesn't", async () => {
+    const task = await mount();
+    expect(task.says()).toBe(PAUSED);
+    await task.waits();
+    expect(task.says()).toBeNull();
+    await task.change({ weekLimit: limit({ pause: false }) });
+    expect(task.says()).toBe(WARNED);
   });
 
   it("#6473: someone who can't change it reads who can, and has only Dismiss", async () => {

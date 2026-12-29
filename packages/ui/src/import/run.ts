@@ -255,11 +255,13 @@ export function namedSince(held: HeldAgent, agents: readonly StartRow[]): HeldAg
 export function standingOf(
   held: AgentChoice | undefined,
   agents: readonly EngineAgent[],
+  rechecking = false,
 ): "ready" | "looking" | null {
   if (held === undefined) return stillLooking(agents) ? "looking" : null;
   if (agents.some((each) => each.agent === held.agent && each.state === "looking"))
     return "looking";
   const now = agentChoices(agents).find((each) => each.agent === held.agent);
+  if (rechecking && held.starts === undefined && now?.starts !== undefined) return null;
   return now !== undefined && sameStart(held, now) ? "ready" : null;
 }
 
@@ -284,9 +286,12 @@ export function keepsOn(
   return ORDER.find((agent) => agent === now);
 }
 
-/** Whether a bot is ticked at first: every new one, and one already here only with something new. */
+/**
+ * Whether a bot is ticked at first: every new one, and one already here only with something new or
+ * when its last import didn't finish it.
+ */
 export function tickedAtFirst(bot: ImportBotPreview): boolean {
-  if (!bot.before) return true;
+  if (!bot.before || bot.unfinished) return true;
   const since = bot.new;
   return since !== undefined && since.chats + since.skills + since.schedules + since.files > 0;
 }
@@ -588,6 +593,27 @@ export const runEnded = (run: BringRun): boolean =>
   run.current === null && run.starting !== true && run.unsettled === undefined;
 
 /**
+ * How a chosen bot stands once its run ended: whole here; here but maybe missing something; not
+ * brought over, its turn never come; not here for a reason the result gives; or not known, for one
+ * an older engine lost count of in a restart.
+ */
+export function endingOf(
+  { result }: BringRun,
+  source: string,
+): "here" | "incomplete" | "not-brought" | "left" | "unknown" {
+  const bot = result?.bots.find((each) => each.source === source);
+  if (bot === undefined) return result?.status === "stopped" ? "unknown" : "not-brought";
+  if (bot.botId === null) return bot.unfinished ? "not-brought" : "left";
+  return bot.unfinished ? "incomplete" : "here";
+}
+
+/** Whether a run ended before every chosen bot was whole here: its source is worth another look. */
+export const endedPartway = (run: BringRun): boolean =>
+  run.result !== undefined &&
+  run.result.status !== "done" &&
+  run.bots.some(({ source }) => endingOf(run, source) !== "here");
+
+/**
  * What the notice says when a run ended with its sheet closed: how many came, and what stayed
  * behind; or that it stopped partway, offering Try again. Nothing after Stop, the person's own.
  */
@@ -604,8 +630,16 @@ export function noticeOf(run: BringRun | null): { text: string; partway: boolean
   if (run.refused !== undefined) return { text: startRefusedLine(run.refused), partway: true };
   const results = run.result?.bots ?? [];
   const here = results.filter((bot) => bot.botId !== null).length;
-  if (run.result?.status !== "done")
-    return { text: BRING_WORDS.noticePartway(here, run.bots.length), partway: true };
+  if (run.result === undefined || endedPartway(run)) {
+    const ends = run.bots.map(({ source }) => endingOf(run, source));
+    const incomplete = ends.filter((end) => end === "incomplete").length;
+    return {
+      text: ends.includes("unknown")
+        ? BRING_WORDS.noticeUnsure
+        : BRING_WORDS.noticePartway(here, run.bots.length, incomplete),
+      partway: true,
+    };
+  }
   if (results.some((bot) => bot.refused !== undefined))
     return { text: BRING_WORDS.noticeRefused(here, run.bots.length), partway: true };
   const { total } = leftGroups(leftOf(results), run.product);

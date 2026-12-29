@@ -46,6 +46,7 @@ export function WeekLimitRefusal({
   replaces = false,
   once = W.sendOnce,
   disabled = false,
+  stands,
   announce = quiet,
   fallbackFocus,
   onSend,
@@ -63,6 +64,8 @@ export function WeekLimitRefusal({
   once?: string;
   /** Nothing can be sent now: it is on its way, or there is nothing to send it with. */
   disabled?: boolean;
+  /** Whether it still stands, where the screen knows it better than from the limit alone. */
+  stands?: boolean;
   announce?: (text: string) => void;
   /** Where the keyboard goes when the line it was in goes. */
   fallbackFocus?: RefObject<HTMLElement | null>;
@@ -75,7 +78,8 @@ export function WeekLimitRefusal({
   const { bots, connection } = useClawtrateState();
   const change = useWeekLimit(announce, fallbackFocus);
   const bot = bots.find((each) => each.id === refused.botId);
-  const over = !useStillRefused(refused, bots, useNowUntil([refused.resetsAt]));
+  const still = useStillRefused(refused, bots, useNowUntil([refused.resetsAt]));
+  const over = !(stands ?? still);
   const done = over && !change.notice && !change.dialog;
   // It says what the note over the message box would (WeekLimitNote.tsx), which then needn't. By the
   // limit as listed, which the note goes by too.

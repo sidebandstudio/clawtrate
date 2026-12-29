@@ -7,6 +7,7 @@ import {
   changedFields,
   fieldsOf,
   gatewayStamp,
+  isRoutineRunGuard,
   isTerminal,
   lineOf,
   MAX_CALENDAR_RUNS,
@@ -18,10 +19,12 @@ import {
   ROUTINE_FAILURES,
   sameStamp,
   savedAs,
+  utf8Length,
   type BriefDelivery,
   type BriefRead,
   type GatewayStamp,
   type Routine,
+  type RoutineDetail,
   type RoutineFields,
   type RoutineHistoryRun,
   type RoutineRun,
@@ -101,6 +104,8 @@ type Turn = {
   failureKind?: string;
   failureMessage?: string;
   waiting?: true;
+  /** A visible decision on a helper this turn is waiting for. */
+  waitingTaskId?: string;
   /** Not begun yet, and sent for this other computer; absent from an engine before it said so. */
   waitsFor?: string;
   /** It finished with no brief posted, in a brief routine's run; absent where that isn't known. */
@@ -119,6 +124,8 @@ interface CheckInRun {
   status: string;
   reason: string | null;
   turn: Turn;
+  /** A person's Run now started it, or tried to; absent also from an engine before it said so. */
+  manual?: true;
 }
 /** A run as `checkins.runs` gives it: with its check-in's bot and name. */
 type HistoryRun = CheckInRun & { botId: string; name: string };
@@ -315,7 +322,14 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
   };
 }
 
+/** A decision in the lead's own task takes precedence over any of its helpers. */
+function waitingChat(run: CheckInRun) {
+  if (run.turn?.state !== "running" || run.taskId === null) return undefined;
+  return run.turn.waiting ? run.taskId : run.turn.waitingTaskId;
+}
+
 export function runOf(run: CheckInRun): RoutineRun {
+  const waiting = waitingChat(run);
   const failedTurn = run.turn !== null && run.turn.state === "failed";
   const { state } = turnOf(run.turn);
   const skip = failedTurn ? undefined : skipFor(run.status, run.reason);
@@ -339,11 +353,12 @@ export function runOf(run: CheckInRun): RoutineRun {
     outputTokens: null,
     totalTokens: null,
     sessionKey: run.taskId,
-    manual: false,
+    manual: run.manual === true,
     ...(state === undefined ? {} : { turn: state }),
     ...(run.turnId === null ? {} : { turnId: run.turnId }),
     ...waitOf(run.turn),
-    ...(run.turn?.waiting ? { waiting: true } : {}),
+    ...(waiting && { waiting: true }),
+    ...(waiting && waiting !== run.taskId && { waitingSessionKey: waiting }),
   };
 }
 
@@ -400,10 +415,20 @@ const runsPage = (client: EngineClient, id: string, after: Cursor | null, limit:
  * The run a `checkin.run` made: the recorded one whose id is on that command's receipt, never the
  * newest, which another device or the schedule may have started. Null when none can be told.
  */
-async function runMade(client: EngineClient, id: string, made: readonly string[]) {
+async function runMade(
+  client: EngineClient,
+  id: string,
+  made: readonly string[],
+  reviewed: boolean,
+) {
   try {
-    const { runs } = await runsPage(client, id, null, MAX_ROUTINE_RUNS);
-    return runs.find((run) => made.includes(run.id)) ?? null;
+    const { runs } = reviewed
+      ? ((await client.readNow("checkin.runs", { checkInId: id, limit: MAX_ROUTINE_RUNS })) as Page<
+          "runs",
+          CheckInRun
+        >)
+      : await runsPage(client, id, null, MAX_ROUTINE_RUNS);
+    return runs.find((run) => run.checkInId === id && made.includes(run.id)) ?? null;
   } catch {
     // The run started all the same: only the way to its chat is missing.
     return null;
@@ -414,9 +439,15 @@ async function runMade(client: EngineClient, id: string, made: readonly string[]
 async function wholeOne(client: EngineClient, id: string): Promise<Routine | null> {
   const checkIn = await readOne(client, id);
   if (checkIn === null) return null;
+  return withLast(checkIn, client.read.bind(client));
+}
+
+/** Keep a review's follow-up read on the same connection as its instructions. */
+async function withLast(checkIn: CheckIn, read: EngineClient["readNow"]): Promise<Routine> {
+  const { id } = checkIn;
   // A run missed or not started names when it was due, from the run itself.
   if (checkIn.lastStatus === "skipped-missed" || checkIn.lastStatus === "failed") {
-    const { runs } = (await client.read("checkin.runs", { checkInId: id, limit: 1 })) as Page<
+    const { runs } = (await read("checkin.runs", { checkInId: id, limit: 1 })) as Page<
       "runs",
       CheckInRun
     >;
@@ -424,7 +455,7 @@ async function wholeOne(client: EngineClient, id: string): Promise<Routine | nul
   }
   if (!["sent", "skipped-busy", "skipped-away"].includes(checkIn.lastStatus ?? ""))
     return routineOf(checkIn);
-  const { runs } = (await client.read("checkin.runs", {
+  const { runs } = (await read("checkin.runs", {
     checkInId: id,
     sentOnly: true,
     limit: 1,
@@ -434,7 +465,11 @@ async function wholeOne(client: EngineClient, id: string): Promise<Routine | nul
     checkIn,
     checkIn.lastStatus === "sent" || last?.turn?.state === "running" ? last?.turn : null,
   );
-  if (last?.turn?.waiting && last.taskId !== null) routine.waitingSessionKey = last.taskId;
+  const waiting = last && waitingChat(last);
+  if (last && waiting) {
+    routine.waitingSessionKey = waiting;
+    if (waiting !== last.taskId) routine.waitingOnHelper = true;
+  }
   return routine;
 }
 
@@ -671,6 +706,38 @@ const historyRunOf = (run: HistoryRun): RoutineHistoryRun => ({
   botId: run.botId,
 });
 
+/** Only an explicit review may carry a guard. An older engine returns ordinary detail. */
+async function reviewRoutine(client: EngineClient, id: string, stamp: GatewayStamp) {
+  const { hello } = client.state.connection;
+  const stale = () => notSent(client, stamp, "canOperate", hello);
+  if (stale()) return null;
+  try {
+    const detail = (await client.readNow("checkin.get", { checkInId: id, review: true })) as
+      | (CheckIn & { runGuard?: unknown })
+      | null;
+    if (
+      !detail ||
+      detail.id !== id ||
+      typeof detail.text !== "string" ||
+      detail.pausedReason === "bot-removed" ||
+      stale()
+    )
+      return null;
+    const routine = await withLast(detail, client.readNow.bind(client));
+    if (stale()) return null;
+    if (
+      !routine.cantReword &&
+      !routine.textCut &&
+      utf8Length(routine.text) <= MAX_ENGINE_ROUTINE_TEXT_BYTES &&
+      isRoutineRunGuard(detail.runGuard)
+    )
+      return { ...routine, runGuard: detail.runGuard };
+    return routine;
+  } catch {
+    return null;
+  }
+}
+
 export const ROUTINE_COMMANDS = {
   async refreshRoutines(_command, { client }) {
     await refresh(client);
@@ -678,7 +745,8 @@ export const ROUTINE_COMMANDS = {
   async readBotRoutines(command, { client }) {
     return readAll(client, command.botId);
   },
-  async readRoutine(command, { client }) {
+  async readRoutine(command, { client }): Promise<RoutineDetail | null> {
+    if (command.review) return reviewRoutine(client, command.id, command.stamp);
     if (command.stamp !== undefined) heldTo(client, command.stamp);
     return wholeOne(client, command.id);
   },
@@ -1033,28 +1101,43 @@ export const ROUTINE_COMMANDS = {
   async runRoutineNow(command, { client, routineStarts }) {
     const held = notSent(client, command.stamp, "canOperate", command.listedOn);
     if (held !== null) return held;
-    const past = command.pastWeekLimit && { pastWeekLimit: true as const };
+    const { runGuard } = command;
+    if ("runGuard" in command && !isRoutineRunGuard(runGuard))
+      return { status: "not-sent", reason: "changed" };
+    const past = command.pastWeekLimit === true && { pastWeekLimit: true as const };
     const payload = { checkInId: command.id, ...past };
     // A run may finish before the phone reconnects. Only another press sends the command
     // again, under the original id so the engine can return its first answer.
-    const key = JSON.stringify([command.stamp.gatewayId, command.id, !!past]);
+    const key = JSON.stringify([command.stamp.gatewayId, command.id, !!past, runGuard]);
     const previous = routineStarts?.get(key);
     if (previous?.pending) return previous.pending;
     if (routineStarts && !previous && routineStarts.size >= MAX_ROUTINES)
       return { status: "refused", error: "Too many routine starts are still unconfirmed." };
     const start = async (id?: string): Promise<RoutineRunNow> => {
       try {
-        const { made, runOutcome } = id
-          ? await client.commandOnce("checkin.run", payload, id)
-          : await client.command("checkin.run", payload);
+        // An older engine ignores extra fields on checkin.run. Only the reviewed command
+        // can check this guard, and a lost reply must never trigger an automatic retry.
+        const { made, runOutcome } =
+          runGuard !== undefined
+            ? await client.commandOnce(
+                "checkin.run.reviewed",
+                { ...payload, runGuard },
+                id ?? `run:${randomId()}`,
+              )
+            : id
+              ? await client.commandOnce("checkin.run", payload, id)
+              : await client.command("checkin.run", payload);
         // A remounted phone row can still show the old skip. Keep its start or retry
         // pending in the session until a read begun after confirmation finishes.
-        const [run] = await Promise.all([
-          routineStarts || runOutcome !== "sent" || !made?.length
+        const stale = () =>
+          runGuard !== undefined && notSent(client, command.stamp, "canOperate", command.listedOn);
+        const [record] = await Promise.all([
+          routineStarts || runOutcome !== "sent" || !made?.length || stale()
             ? null
-            : runMade(client, command.id, made),
+            : runMade(client, command.id, made, runGuard !== undefined),
           refresh(client, routineStarts !== undefined),
         ]);
+        const run = stale() ? null : record;
         routineStarts?.delete(key);
         // Taken either way: an engine that doesn't say what became of it is never asked again.
         if (runOutcome === "skipped-busy") return { status: "already-running" };
@@ -1067,7 +1150,10 @@ export const ROUTINE_COMMANDS = {
           ...(previous && { retried: true }),
         };
       } catch (error) {
-        const result = failed(error);
+        const result =
+          runGuard !== undefined && error instanceof NotAvailable
+            ? { status: "refused" as const, error: error.message }
+            : failed(error);
         // A retry that never left the phone says nothing about the first press.
         if (
           id &&

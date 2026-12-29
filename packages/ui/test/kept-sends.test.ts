@@ -15,7 +15,7 @@ import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, type Notice } from "../src/Composer.tsx";
 import { readDraftHandTo, writeDraftHandTo } from "../src/hand-to.ts";
-import { forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { keptDraft, forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { attachedAs, keepFiles, keptFilesOf } from "../src/kept-files.ts";
 import { keepsSend, keepSend, useNoRoom, waitingSends, type KeptSend } from "../src/kept-sends.ts";
 import { addQuote, quotePlaces, quotesAt } from "../src/quotes.ts";
@@ -199,7 +199,7 @@ it("#5864: a message is kept with all it holds before its box is empty, and unti
   const place1 = writes.indexOf(`set ${SENDING}engine:${engine}|t1|${command!.sendId}`);
   expect(place1).toBeGreaterThan(-1);
   expect([keepsSend(command!.sendId!), keepsSend("another")]).toEqual([true, false]);
-  expect(place1).toBeLessThan(writes.indexOf(`remove clawtrate.draft.engine:${engine}|t1`));
+  expect(place1).toBeLessThan(writes.indexOf(`remove clawtrate.draft-entry.engine:${engine}|t1`));
   await act(async () => answer.resolve({ messageId: "m2" }));
   expect(sendings()).toEqual([]);
   expect(at.said).toEqual([]);
@@ -232,7 +232,8 @@ it("#5864: a storage with no room for the words twice keeps them once the box is
   const engine = engineId();
   const at = await box(engine, () => new Promise(none));
   await at.type("Water the beds");
-  room = (name) => !name.startsWith(SENDING) || !kept.has(`clawtrate.draft.engine:${engine}|t1`);
+  room = (name) =>
+    !name.startsWith(SENDING) || !kept.has(`clawtrate.draft-entry.engine:${engine}|t1`);
   await at.press();
   expect(sendings()).toMatchObject([{ text: "Water the beds" }]);
   await at.close();
@@ -486,7 +487,7 @@ it.each([
     await at.close();
     const later = await box(engine, () => ({}));
     expect(later.words()).toBe("Water the beds");
-    expect(kept.get(`clawtrate.draft.engine:${engine}|t1`)).toBe("Water the beds");
+    expect(keptDraft(`engine:${engine}|t1`)).toBe("Water the beds");
     await later.press();
     expect(later.sent).toMatchObject([{ type: "sendMessage", text: "Water the beds" }]);
     await later.close();
@@ -507,7 +508,7 @@ it.each(["refused", "asked for"])(
     }
     expect(at.words()).toBe("Water the beds");
     const removed = writes.findLastIndex((each) => each.startsWith(`remove ${SENDING}`));
-    const draft = writes.lastIndexOf(`set clawtrate.draft.engine:${engine}|t1`);
+    const draft = writes.lastIndexOf(`set clawtrate.draft-entry.engine:${engine}|t1`);
     expect(draft).toBeGreaterThan(-1);
     expect(draft).toBeLessThan(removed);
     await at.close();
@@ -516,11 +517,11 @@ it.each(["refused", "asked for"])(
 
 it("#5864: a storage with no room for the words twice has them as a draft once they are kept no more", async () => {
   const engine = engineId();
-  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  const draft = `clawtrate.draft-entry.engine:${engine}|t1`;
   left(engine, { emptied: true });
   room = (name) => name !== draft || sendings().length === 0;
   const at = await box(engine, () => ({ found: "not-sent" }));
-  expect(kept.get(draft)).toBe("Water the beds");
+  expect(keptDraft(`engine:${engine}|t1`)).toBe("Water the beds");
   expect(sendings()).toEqual([]);
   await at.close();
 });
@@ -1406,7 +1407,7 @@ it("#5884: an Edit the engine refuses says so, and leaves nothing on this device
 
 it("#5884: a device with room for the words only once has them in the draft after Edit", async () => {
   const engine = engineId();
-  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  const draft = `clawtrate.draft-entry.engine:${engine}|t1`;
   const at = await box(
     engine,
     editing(() => BACK),
@@ -1414,7 +1415,7 @@ it("#5884: a device with room for the words only once has them in the draft afte
   );
   room = (name) => name !== draft || sendings().length === 0;
   await at.edit();
-  expect([kept.get(draft), sendings()]).toEqual([BACK.text, []]);
+  expect([keptDraft(`engine:${engine}|t1`), sendings()]).toEqual([BACK.text, []]);
   await at.close();
 });
 
@@ -1504,10 +1505,10 @@ it("#5883: a message Stop and settle can't take back leaves no copy on this devi
 
 it("#5883: a device with room for the words only once has them in the draft after Stop and settle", async () => {
   const engine = engineId();
-  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  const draft = `clawtrate.draft-entry.engine:${engine}|t1`;
   room = (name) => name !== draft || sendings().length === 0;
   await settling(engine, async () => ({ ...BACK, quotes: [REPLY] })).done;
-  expect([kept.get(draft), sendings()]).toEqual([BACK.text, []]);
+  expect([keptDraft(`engine:${engine}|t1`), sendings()]).toEqual([BACK.text, []]);
   expect(inBox(engine)).toMatchObject({ words: BACK.text, files: [PLAN], links: ["t9"] });
   // Where the box looks: a chat on the engine names no session.
   const [quote] = quotesAt({ gatewayId: engine, taskKey: "t1" });

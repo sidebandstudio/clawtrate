@@ -17,7 +17,7 @@ export interface AppCheck {
   problems: string[];
   /** The app at 360 px, at 728 px in dark, and at 360 px with no entries. */
   png?: string;
-  /** Why nothing looked at it. */
+  /** What its bot is told when nothing could look at it. */
   unchecked?: string;
 }
 
@@ -140,7 +140,7 @@ export async function checkApp(
 ): Promise<AppCheck> {
   const records = sampleRecords(collections, sample);
   const browser = pageBrowser();
-  if ("none" in browser) return { problems: [], unchecked: browser.none };
+  if ("none" in browser) return { problems: [], unchecked: browser.app };
   const { worker, check: with_ } = await runtime();
   const views = [...VIEWS, ...(check ? [PROBED] : [])].map((view) => ({ ...view, height: HEIGHT }));
   const input = {

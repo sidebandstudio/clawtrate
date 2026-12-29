@@ -434,7 +434,22 @@ HTMLElement.prototype.blur = function () {
   active = null;
   afterDraw({ blur: nodeId(this) });
 };
+// Nothing is ever selected in the private document. React asks for the selection at each key in a
+// focused field, before the page's own handlers and Enter's submit, and an error there ends both.
+const selection = {
+  anchorNode: null,
+  anchorOffset: 0,
+  focusNode: null,
+  focusOffset: 0,
+  isCollapsed: true,
+  rangeCount: 0,
+  type: "None",
+  addRange() {},
+  removeAllRanges() {},
+  toString: () => "",
+};
 Object.assign(env, {
+  getSelection: () => selection,
   document,
   Event,
   CustomEvent,
@@ -1138,7 +1153,9 @@ Element.prototype.dispatchEvent = function (event) {
     this.localName === "input" &&
     !/^(button|submit|reset)$/.test(this.type) &&
     event.key === "Enter" &&
-    !event.isComposing
+    !event.isComposing &&
+    // A held key adds one entry, not many.
+    !event.repeat
   ) {
     const form = this.closest("form");
     const button = form?.querySelector(submits);

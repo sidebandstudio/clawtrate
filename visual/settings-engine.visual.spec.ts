@@ -1154,7 +1154,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const toggle = tab.getByRole("switch", { name: "Ask before changes" });
         await expect(toggle).not.toBeChecked();
         await expect(tab.getByTestId("bot-ask-first-line")).toHaveText(
-          "Otto asks you before it changes anything or runs a command that changes something.",
+          "Otto can change or delete files and run commands without checking with you.",
         );
         await row.scrollIntoViewIfNeeded();
         await picture(page, `bot-settings-ask-off-engine-${theme}-${size.name}.png`);

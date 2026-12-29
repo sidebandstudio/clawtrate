@@ -11,6 +11,7 @@ import {
   readThere,
   withBothSides,
 } from "./background-engine.ts";
+import { sayFull } from "../../../../packages/ui/src/draft-copy.ts";
 import { onThisMac, phoneWifiAnswer, tailscaleAnswer, withTailscale } from "./phone-wifi.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
@@ -117,6 +118,7 @@ import {
   botFileAnswer,
   botFileSave,
   botFileSaveHanded,
+  botFileSaveWork,
   botFilesSaveHanded,
   botFileScene,
   isBotFileScene,
@@ -756,7 +758,10 @@ export function createFixtureBridge(
   releaseRail(): void;
   /** The next plain archive meets a run that had just started, and stops it. */
   raceArchive(): void;
-  /** From now on this computer's disk takes no file added to a message: it is full, or it can't. */
+  /**
+   * From now on this computer's disk takes no file added to a message: it is full, which its
+   * words say too, or it can't.
+   */
   takeNoFile(why: "full" | "other"): void;
   /**
    * Hold the fixture's timed scene steps and delayed answers (a decision applied, refused, or read
@@ -1966,6 +1971,7 @@ export function createFixtureBridge(
       ? {
           saveHanded: botFileSaveHanded(savedFiles, (run) => timers.deferred(run, 0)),
           saveHandedFiles: botFilesSaveHanded(savedFiles, (run) => timers.deferred(run, 0)),
+          saveWorkFile: botFileSaveWork(savedFiles, (run) => timers.deferred(run, 0)),
         }
       : {}),
     ...(options.desktopPictures
@@ -2037,7 +2043,10 @@ export function createFixtureBridge(
       for (const resolve of railWaiting.splice(0)) resolve();
     },
     raceArchive: () => void (railRace.archive = true),
-    takeNoFile: (why: "full" | "other") => void (disk = why),
+    takeNoFile(why: "full" | "other") {
+      disk = why;
+      sayFull(why === "full");
+    },
     hold: timers.hold,
     release: timers.release,
     holdSnapshots: () => {

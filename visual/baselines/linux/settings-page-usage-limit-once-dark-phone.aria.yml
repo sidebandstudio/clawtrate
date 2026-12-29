@@ -18,9 +18,9 @@
   - button "View data"
   - group "Limits for Marlow":
     - heading "Limits for Marlow" [level=4]
-    - text: This week only 562K of 4M tokens · Pause new work
+    - text: This week only 562K of 4M tokens across all its subscriptions · Pause new work
     - button "Edit limit for Marlow": Edit limit
-    - text: Current week Resets Mon, Nov 23, 12:00 AM 562,000 tokens
+    - text: Current week Across all its subscriptions · Resets Mon, Nov 23, 12:00 AM 562,000 tokens
   - group "What it went to":
     - heading "What it went to" [level=4]
     - radiogroup "Group its work by":
@@ -40,7 +40,7 @@
     - paragraph:
       - text: Marlow can use up to
       - strong: 4,000,000 tokens
-      - text: .
+      - text: across all its subscriptions.
     - text: 562K used 4M
     - paragraph: 3,438,000 tokens left this week.
     - text: Tokens a week

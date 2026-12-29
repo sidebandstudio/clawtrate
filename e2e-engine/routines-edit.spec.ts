@@ -831,7 +831,7 @@ test("F-759 F-760: a routine made from a template, its schedule changed, run now
   await view(page).getByRole("button", { name: "History", exact: true }).click();
   const ran = view(page).getByTestId("history-row").filter({ hasText: name });
   await expect(ran).toHaveCount(1);
-  await expect(ran).toContainText("Lupin · Hello from the scripted bot.");
+  await expect(ran).toContainText("Lupin · Started by hand · Hello from the scripted bot.");
   await ran.click();
   await expect(view(page).getByTestId("run-view")).toContainText("Hello from the scripted bot.");
 });

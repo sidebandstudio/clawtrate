@@ -67,8 +67,9 @@ import { WorkLinksContext, type WorkLinks } from "../work/links.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
+import { WaitingChat } from "./WaitingChat.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
-import { History } from "./History.tsx";
+import { STARTED_BY_HAND, History } from "./History.tsx";
 import { RunNow } from "./RunNow.tsx";
 import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
@@ -535,7 +536,7 @@ function Page({
                     className={run.waiting ? "r-row-main" : "r-run"}
                     data-testid="run-row"
                     data-run-at={run.runAt}
-                    aria-label={`${at}${run.manual ? ", started by hand" : ""}, ${outcome.text}`}
+                    aria-label={`${at}${run.manual ? `, ${STARTED_BY_HAND}` : ""}, ${outcome.text}`}
                     onClick={() => onRun(run)}
                   >
                     <span className="r-row-mark">
@@ -546,7 +547,7 @@ function Page({
                     <span className="r-run-text">
                       <span className="r-run-when">
                         {capital(at)}
-                        {run.manual && <span className="r-faint"> · started by hand</span>}
+                        {run.manual && <span className="r-faint"> · {STARTED_BY_HAND}</span>}
                       </span>
                       <span
                         className="r-run-how"
@@ -560,7 +561,11 @@ function Page({
                     <ChevronIcon className="icon r-chevron" />
                   </button>
                   {run.waiting && run.sessionKey && (
-                    <OpenChat waiting onClick={() => onOpenTask(routine.botId, run.sessionKey!)} />
+                    <WaitingChat
+                      botId={run.waitingSessionKey ? null : routine.botId}
+                      taskKey={run.waitingSessionKey ?? run.sessionKey}
+                      onOpenTask={onOpenTask}
+                    />
                   )}
                 </li>
               );
@@ -661,7 +666,9 @@ function RunView({
   const chatState =
     key === null ? null : { key, mark: task?.unreadMarker ?? null, unread: !!task?.unread };
   const read = useReadRun(chatState, first, readIt, connected, reading);
-  const waiting = read.status === "ready" && read.value.status === "kept" && read.value.waiting;
+  const direct = read.status === "ready" && read.value.status === "kept" && read.value.waiting;
+  const helper = !direct && run.turn === "running" && run.waiting && run.waitingSessionKey;
+  const waiting = direct || !!helper;
   const chat = key !== null && (
     <OpenChat waiting={!!waiting} onClick={() => onOpenTask(routine.botId, key)} />
   );
@@ -688,7 +695,7 @@ function RunView({
       {waiting && (
         <div className="r-run-status" role="status">
           <strong>Waiting for you</strong>
-          {chat}
+          {helper ? <WaitingChat botId={null} taskKey={helper} onOpenTask={onOpenTask} /> : chat}
         </div>
       )}
       {unsent ? (
@@ -1296,7 +1303,7 @@ export function RoutinesView({
             <p>
               <Avatar bot={shown.bot} />
               {runLabel
-                ? `${shown.bot.name} · ${capital(runLabel)}`
+                ? `${shown.bot.name} · ${capital(runLabel)}${run?.manual ? ` · ${STARTED_BY_HAND}` : ""}`
                 : (madeWords(shown.routine, shown.bot.name) ?? shown.bot.name)}
             </p>
           </div>

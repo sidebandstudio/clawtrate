@@ -56,6 +56,7 @@ export const BRING_WORDS = {
   keys: keysStay(`${PRODUCT_NAMES.openclaw} or ${PRODUCT_NAMES.hermes}`),
   from: (product: ImportProduct) => `From ${PRODUCT_NAMES[product]}`,
   runsOn: "Runs on",
+  agentLost: "Clawtrate couldn't confirm what these bots would run on. Choose again.",
   /** What a bot runs on, before anything is chosen for it. */
   choose: "Choose",
   /** Beside an agent that has only its own free models. */
@@ -99,7 +100,7 @@ export const BRING_WORDS = {
     } Routines arrive paused. ${keysStay(PRODUCT_NAMES[product])}`,
   /** Behind the "i" after the footnote. */
   footnoteMore: (where: string) =>
-    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agents on ${where}.`,
+    `A bot's instructions, picture, memory and skills with their files come with it. Its other files, such as a CSV or PDF, stay where they are. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agents on ${where}.`,
   bring: (n: number) => `Bring ${many(n, "bot")} over`,
   bringNew: "Bring over what's new",
   bringing: (n: number) => `Bringing ${many(n, "bot")} over`,
@@ -114,6 +115,15 @@ export const BRING_WORDS = {
     left > 0
       ? "Open what stayed behind to see why, then bring them over again."
       : "Bring them over again to try once more.",
+  /** An import that ended before every bot was finished: its title, and each such bot's line. */
+  stoppedPartway: "Stopped partway",
+  incomplete: (came: string) => (came === "" ? "May be incomplete" : `${came} · may be incomplete`),
+  notBrought: "Not brought over yet",
+  notUpdated: "Not updated yet",
+  notConfirmed: (before: boolean) => `Couldn't confirm it ${before ? "was updated" : "came over"}`,
+  /** Under those: what looking at the same source again does. */
+  finishFrom: (product: ImportProduct) =>
+    `Check ${PRODUCT_NAMES[product]} again to see what's left and bring it over. Nothing already here is copied twice.`,
   open: "Open",
   undo: "Undo",
   done: "Done",
@@ -133,6 +143,7 @@ export const BRING_WORDS = {
   notRead: (n: number) =>
     `${many(n, "file")} couldn't be read. Check that your user can open ${n === 1 ? "it" : "them"}, then press Try again.`,
   newChats: (n: number) => many(n, "new chat"),
+  mayBeIncomplete: "may be incomplete",
   isNew: "New",
   keptHere: "Changes you made to a bot here are kept.",
   /** A source in the way: why, when the engine says (`folder`, `settings`), else the plain one. */
@@ -212,8 +223,10 @@ export const BRING_WORDS = {
   /** The notice when a run ends with the sheet closed. */
   noticeDone: (n: number, product: ImportProduct, left: number) =>
     `${areHere(n)} from ${PRODUCT_NAMES[product]}.${left > 0 ? ` ${many(left, "thing")} stayed behind.` : ""}`,
-  noticePartway: (here: number, total: number) =>
-    `Bringing bots over stopped partway. ${here} of ${total} are here.`,
+  noticePartway: (here: number, total: number, incomplete = 0) =>
+    `Bringing bots over stopped partway. ${here} of ${total} are here.${incomplete > 0 ? ` ${incomplete} may be incomplete.` : ""}`,
+  /** The same where an older engine lost count of some of them. */
+  noticeUnsure: "Bringing bots over stopped partway. We couldn't confirm which bots came over.",
   /** Some bots are here, and each other one says on its own row why it isn't. */
   noticeRefused: (here: number, total: number) =>
     `${here} of ${total} bots are here. Choose again what the rest run on.`,
@@ -302,6 +315,11 @@ export const LEFT_GROUPS: readonly {
     title: "Pictures and files inside messages",
     line: "The messages came over without them.",
     codes: ["messagePictures", "messageFiles"],
+  },
+  {
+    title: "Other files in a bot's folder",
+    line: "They stay where they are. Copy the ones your bot needs by hand.",
+    codes: ["filesBeside"],
   },
   {
     title: "Links to files kept elsewhere",

@@ -10,7 +10,10 @@ function createTray() {
   return new Tray(image);
 }
 
-type Actions = Parameters<typeof menuBarTemplate>[1];
+type Actions = Parameters<typeof menuBarTemplate>[1] & {
+  /** What the computer view's Take control (`true`) and Watching (`false`) do. */
+  control(take: boolean): void;
+};
 
 /** One item for the app. The local session can start before there is a window or a usual menu. */
 export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: () => void) {
@@ -48,7 +51,14 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
       const lines = usual ? menuBarTemplate(usual.bar, usual.actions) : [];
       // In a menu that stayed open, Stop is for whichever session has the Mac by then.
       const stop = () => (shownMenu === menu ? current : actor)?.stop();
-      const menu = Menu.buildFromTemplate(computerMenuTemplate(actor && { ...actor, stop }, lines));
+      // In a menu that stayed open, a press does what it says, while a bot still has the Mac.
+      const press = (take: boolean) => {
+        if (current?.kind === "bot" && usual?.bar.control) usual.actions.control(take);
+      };
+      const control = usual?.bar.control && { ...usual.bar.control, press };
+      const menu = Menu.buildFromTemplate(
+        computerMenuTemplate(actor && { ...actor, stop }, lines, control),
+      );
       menu.on("menu-will-show", () => {
         if (shownMenu === menu) open = true;
       });

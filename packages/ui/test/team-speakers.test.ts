@@ -458,7 +458,7 @@ for (const from of ["answer", "request"] as const)
       vi.stubGlobal("requestAnimationFrame", (run: () => void) => frames.push(run));
       vi.stubGlobal("HTMLDetailsElement", class {});
       vi.stubGlobal("Element", class {});
-      const line = { open: false };
+      const line = { open: false, setAttribute() {}, removeAttribute() {}, closest: () => null };
       const focused: Instance[] = [];
       try {
         const back = await draw(given);

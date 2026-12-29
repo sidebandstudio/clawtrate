@@ -18,6 +18,7 @@ import {
   NotAvailable,
   type EngineClient,
   type StartRecovery,
+  workFileForSave,
 } from "@clawtrate/engine-client";
 import { randomBytes, randomUUID } from "node:crypto";
 import { googleHost } from "./google.ts";
@@ -226,6 +227,7 @@ export async function startEngineRuntime(
     session: (policy, recovery = createStartRecovery()) =>
       windowSession(client, policy, attached === null, attached?.retry, recovery),
     handedFile: (stamp, taskId, fileId) => handedForSave(client, stamp, taskId, fileId),
+    workFile: (stamp, file) => workFileForSave(client, stamp, file),
     reattach: attach,
     detach,
     async stop() {

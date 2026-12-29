@@ -37,6 +37,10 @@ export const EARLIER_WORDS = {
   title: "The team changed.",
   bots: (here: string, now: string) => `This chat still has ${here}. The team now has ${now}.`,
   lead: (here: string, now: string) => `${now} leads the team now, and ${here} still leads here.`,
+  shares: {
+    title: "The team now works through the lead.",
+    body: "Any bot in this chat may still see messages here. In the current chat, each other bot sees only what it's asked.",
+  },
   empty: "The current chat starts empty.",
   open: "Open current chat",
   /** By the message box: who gets what is written in the earlier chat. */
@@ -57,7 +61,7 @@ function changedSince(team: BotTeam, chat: TeamChat, bots: readonly Bot[]) {
   const changed = {
     bots: here.length !== now.length || !now.every((bot) => here.includes(bot)),
     lead: team.leadBotId !== chat.botIds[0],
-    route: team.route === "open" && chat.route !== "open",
+    route: team.route !== chat.route,
   };
   const names = (each: readonly Bot[]) => joinNames(each.map((bot) => bot.name));
   return changed.bots || changed.lead || changed.route
@@ -126,13 +130,22 @@ export function TeamSwitched({ chat, lead }: { chat: TeamChat; lead: Bot }) {
       setError(failure instanceof Error ? failure.message : String(failure));
     }
   };
-  const title = changed.bots || changed.lead ? EARLIER_WORDS.title : SWITCHED_WORDS.title;
+  const members = changed.bots || changed.lead;
+  const opensTeamChat = changed.route && team.route === "open";
+  const title = members
+    ? EARLIER_WORDS.title
+    : opensTeamChat
+      ? SWITCHED_WORDS.title
+      : EARLIER_WORDS.shares.title;
   const body = [
     changed.bots
       ? EARLIER_WORDS.bots(changed.here, changed.now)
       : changed.lead && currentLead && EARLIER_WORDS.lead(lead.name, currentLead.name),
-    changed.route && SWITCHED_WORDS.body(lead.name, chatKey === null),
-    chatKey === null && !changed.route && EARLIER_WORDS.empty,
+    changed.route &&
+      (opensTeamChat
+        ? SWITCHED_WORDS.body(lead.name, chatKey === null)
+        : EARLIER_WORDS.shares.body),
+    chatKey === null && !opensTeamChat && EARLIER_WORDS.empty,
   ];
   return (
     <section className="team-list team-switched" aria-labelledby={id} data-testid="team-switched">
@@ -147,7 +160,7 @@ export function TeamSwitched({ chat, lead }: { chat: TeamChat; lead: Bot }) {
         disabled={opening || !mayOpen}
         onClick={() => void switchChat()}
       >
-        {changed.route ? SWITCHED_WORDS.open : EARLIER_WORDS.open}
+        {opensTeamChat ? SWITCHED_WORDS.open : EARLIER_WORDS.open}
       </button>
     </section>
   );

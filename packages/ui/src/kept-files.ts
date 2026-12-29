@@ -162,15 +162,21 @@ const LASTING: readonly {
   },
 ];
 
+/** What is kept of a file, with the time that tells it from another of its name (#6575). */
+type StoredFile = SavedFile & Pick<Attached, "changed">;
+function storedFileOf(value: unknown): StoredFile {
+  const info = attachmentInfoOf(value);
+  const { besideSecret, changed } = value as { besideSecret?: unknown; changed?: unknown };
+  if (besideSecret === true) return { ...info, besideSecret };
+  return typeof changed === "number" && Number.isFinite(new Date(changed).getTime())
+    ? { ...info, changed }
+    : info;
+}
 /** The files kept in the browser under `name`; none it can't read as such. */
-function storedAt(name: string): SavedFile[] {
+function storedAt(name: string): StoredFile[] {
   try {
     const list: unknown = JSON.parse(localStorage.getItem(name) ?? "[]");
-    if (!Array.isArray(list)) return [];
-    return list.map((each: SavedFile) => ({
-      ...attachmentInfoOf(each),
-      ...(each.besideSecret === true && { besideSecret: true as const }),
-    }));
+    return Array.isArray(list) ? list.map(storedFileOf) : [];
   } catch {
     return [];
   }
@@ -187,11 +193,13 @@ function storedOrder(key: string): string[] {
 
 const infosOf = (files: readonly Attached[]) => files.flatMap(({ info }) => (info ? [info] : []));
 /** The same as they are kept: one added beside a secret, which the engine has, without its name. */
-const savedOf = (files: readonly Attached[]): SavedFile[] =>
-  files.flatMap(({ info, besideSecret }) =>
-    info ? [besideSecret ? { ...unnamed(info), besideSecret } : info] : [],
-  );
-const without = (files: readonly SavedFile[], gone: readonly AttachmentInfo[]) =>
+const savedOf = (files: readonly Attached[]): StoredFile[] =>
+  files.flatMap(({ info, besideSecret, changed }) => {
+    if (!info) return [];
+    if (besideSecret) return [{ ...unnamed(info), besideSecret }];
+    return [changed === undefined ? info : { ...info, changed }];
+  });
+const without = <T extends AttachmentInfo>(files: readonly T[], gone: readonly AttachmentInfo[]) =>
   files.filter(({ id }) => !gone.some((each) => each.id === id));
 
 /** The files kept for the draft of `taskKey` in `scope`; none outside an engine's scope. */
@@ -200,7 +208,11 @@ export function keptFilesOf(scope: string | null | undefined, taskKey: string): 
   const key = `${scope}|${taskKey}`;
   const here = kept.get(key) ?? [];
   const stored = LASTING.flatMap(({ start, as }) =>
-    without(storedAt(start + key), infosOf(here)).map((info) => ({ ...attachedAs(info), ...as })),
+    without(storedAt(start + key), infosOf(here)).map(({ changed, ...info }) => ({
+      ...attachedAs(info),
+      ...(changed !== undefined && { changed }),
+      ...as,
+    })),
   );
   if (stored.length === 0) return [...here];
   // Known here from now on, so a change this window makes (taken off, sent, moved) counts for them.
