@@ -196,18 +196,22 @@ it("#7457: a rejected design tells the bot which block to fix and an identical r
   expect(me.client.state.widgets).toHaveLength(1);
 });
 
-it("#7457: a bot can make a widget only once an iPhone that shows them has connected, also after a restart", async () => {
+it("#7457: a bot can make a widget only once an iPhone marked as the owner's shows them, also after a restart", async () => {
   const first = await engine([[make]]);
   const me = await peer(first.address);
   const botId = await bot(me);
-  const { code } = (await me.client.call("device.code.create", {})) as { code: string };
-  const older = await peer(first.address, { pair: { code, name: "iPhone" }, showsWidgets: false });
-  await connected(older.client);
-  const { key } = await me.apply({ type: "createTask", botId, text: "Next up", label: null });
-  const chat = () => me.client.state.transcripts[key];
-  await until(me.client, () => chat()?.items.length === 2);
-  expect(JSON.stringify(chat()!.items)).toContain("No iPhone that shows widgets is paired");
-  expect(me.client.state.widgets).toEqual([]);
+  const pair = async (showsWidgets: boolean) => {
+    const { code } = (await me.client.call("device.code.create", {})) as { code: string };
+    const phone = await peer(first.address, { pair: { code, name: "iPhone" }, showsWidgets });
+    await connected(phone.client);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Next up", label: null });
+    const chat = () => me.client.state.transcripts[key];
+    await until(me.client, () => chat()?.items.length === 2);
+    expect(me.client.state.widgets).toEqual([]);
+    return JSON.stringify(chat()!.items);
+  };
+  expect(await pair(false)).toContain("open the newest Clawtrate app on an iPhone");
+  expect(await pair(true)).toContain("tap Mark as yours");
   await markPhone(me, first.address);
   await first.close();
   const second = await engine([[make]], { home: first.home });

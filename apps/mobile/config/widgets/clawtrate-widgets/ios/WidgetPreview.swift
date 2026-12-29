@@ -61,5 +61,7 @@ private struct PreviewFace: View {
         .environment(\.widgetMoment, now)
     }
     .environment(\.colorScheme, dark ? .dark : .light)
+    // The Home Screen draws a widget's words no larger than this either.
+    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
   }
 }
