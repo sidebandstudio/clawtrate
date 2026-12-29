@@ -70,6 +70,7 @@ import { Calendar } from "./Calendar.tsx";
 import { WaitingChat } from "./WaitingChat.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
 import { STARTED_BY_HAND, History } from "./History.tsx";
+import { RECOVERY } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
@@ -93,6 +94,7 @@ import {
   zoneCity,
 } from "./schedule.ts";
 import {
+  CAME_OFF,
   deleteGuard,
   folderWaitWords,
   nextRunWords,
@@ -205,7 +207,7 @@ function useRuns(
   const readKey =
     id === null
       ? null
-      : `${gatewayUrl ?? ""}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}:${routine?.waitingSessionKey ?? ""}`;
+      : `${gatewayUrl ?? ""}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}:${routine?.waitsOn ?? ""}:${routine?.runsToCome ?? ""}:${routine?.waitingSessionKey ?? ""}`;
   const [first, retry] = useKeyedRead(readKey, () =>
     bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
   );
@@ -447,7 +449,11 @@ function Page({
             </>
           ) : !routine.enabled ? (
             routine.pausedReason === "imported" ? (
-              BRING_WORDS.routinePaused(routine.importedFrom)
+              routine.movedHere ? (
+                CAME_OFF
+              ) : (
+                BRING_WORDS.routinePaused(routine.importedFrom)
+              )
             ) : (
               "Paused. It won't run until resumed."
             )
@@ -1296,7 +1302,7 @@ export function RoutinesView({
   const ranRevision = store.routines
     .map(
       (each) =>
-        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.runningAt}:${each.waitingSessionKey}`,
+        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitsOn}:${each.runsToCome}:${each.runningAt}:${each.waitingSessionKey}`,
     )
     .join(",");
   const firstEver = admin && store.routines.length === 0 && store.omitted === 0 && nav.bot === null;
@@ -1448,8 +1454,19 @@ export function RoutinesView({
           ) : (
             <>
               {live && <SwitchNoteLine note={said?.note} />}
-              {live && <RunNoteLine note={said?.run} paused={!live.enabled} />}
+              {live && <RunNoteLine note={said?.run} routine={live} />}
               {live && <RunAtLimit key={live.id} routine={live} actions={actions} />}
+              {team.failed !== null && (
+                <Retry
+                  text={RECOVERY.unread}
+                  error={team.failed}
+                  onRetry={() => {
+                    // Its button goes as the read starts.
+                    headingRef.current?.focus();
+                    team.again();
+                  }}
+                />
+              )}
               <Page
                 routine={shown.routine}
                 runs={runs}
