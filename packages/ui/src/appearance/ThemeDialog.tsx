@@ -9,6 +9,7 @@ import { useThemeEditor } from "./theme-choice.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { haptic } from "../haptics.ts";
 import { CloseIcon, UploadIcon } from "../icons.tsx";
+import { keptSheet, sheetKey, useKeptSheet } from "../kept-sheets.ts";
 import type { Mode } from "./colour.ts";
 import { Segments } from "./Segments.tsx";
 import { appearanceStore, SESSION_LINE } from "./store.ts";
@@ -60,6 +61,10 @@ const SIDES = [
  */
 type Pairing = { files: ReadFile[]; sides: (Mode | null)[] };
 
+/** The theme as something else closed the dialog. Themes are this device's: no engine, no bot. */
+const KEPT = sheetKey("", null, "import-theme");
+type Left = { json: string; pairing: Pairing | null };
+
 export function ThemeDialog({
   onClose,
 }: {
@@ -69,15 +74,22 @@ export function ThemeDialog({
   const store = appearanceStore();
   const id = useId();
   const [error, setError] = useState("");
-  const [json, setJson] = useState("");
-  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [left] = useState(() => keptSheet<Left>(KEPT));
+  const [json, setJson] = useState(left?.json ?? "");
+  const [pairing, setPairing] = useState<Pairing | null>(left?.pairing ?? null);
   const [over, setOver] = useState(false);
+  const letGo = useKeptSheet(KEPT, json || pairing ? ({ json, pairing } satisfies Left) : null);
+  /** Imported, on to the panel, or cancelled. */
+  const end = (notice?: DialogNotice) => {
+    letGo();
+    onClose(notice);
+  };
 
   const pending = useRef<AbortController | null>(null);
   const editor = useThemeEditor(
     "your new theme",
     () => !!pending.current || !!json || !!pairing,
-    onClose,
+    end,
   );
   const [busy, setBusy] = useState(false);
   useEffect(() => () => pending.current?.abort(), []);
@@ -92,7 +104,7 @@ export function ThemeDialog({
       themePanel.finishFirst();
       return setError(`Finish editing ${edit.name} first.`);
     }
-    onClose();
+    end();
     themePanel.open({ kind: "import", draft: importDraft(paired.files) });
   };
 
@@ -124,7 +136,7 @@ export function ThemeDialog({
     if (job.signal.aborted) return;
     const done = store.importTheme(bundle.text, bundle.picture);
     if (!done.ok) return setError(done.line);
-    onClose(done.kept ? { text: done.line } : SESSION_NOTICE);
+    end(done.kept ? { text: done.line } : SESSION_NOTICE);
     haptic("confirm");
   };
 
@@ -193,12 +205,7 @@ export function ThemeDialog({
   const previewing = !!pairing || kind === "vscode";
 
   return (
-    <Dialog
-      kind="settings"
-      labelledBy={`${id}-title`}
-      onClose={() => onClose()}
-      testId="theme-dialog"
-    >
+    <Dialog kind="settings" labelledBy={`${id}-title`} onClose={() => end()} testId="theme-dialog">
       <form
         className="ap-dialog"
         noValidate
@@ -215,7 +222,7 @@ export function ThemeDialog({
             data-variant="quiet"
             aria-label="Close"
             title="Close (Esc)"
-            onClick={() => onClose()}
+            onClick={() => end()}
           >
             <CloseIcon />
           </button>
@@ -323,7 +330,7 @@ export function ThemeDialog({
           </p>
         )}
         <footer className="ap-dialog-foot">
-          <button type="button" className="button" data-variant="quiet" onClick={() => onClose()}>
+          <button type="button" className="button" data-variant="quiet" onClick={() => end()}>
             Cancel
           </button>
           <button disabled={busy || same} type="submit" className="button" data-variant="primary">
