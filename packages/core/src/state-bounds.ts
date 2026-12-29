@@ -831,10 +831,13 @@ export const RUN: Bound = flagged<Run>()({
   turnLimit: NUMBER,
   retry: object<NonNullable<Run["retry"]>>()({ attempt: NUMBER, of: NUMBER, reason: NAME }),
 });
+/** The engine's id of a file, a UUID with its two quotes. */
+const FILE_ID = id(38);
 const attachmentInfo = object<OutgoingAttachmentInfo>()({
   fileName: text(MAX_FILE_NAME_CHARS),
   mimeType: text(MAX_FILE_NAME_CHARS),
   sizeBytes: NUMBER,
+  fileId: FILE_ID,
 });
 const replyQuote = object<ReplyQuote>()({
   messageId: ID,
@@ -1095,6 +1098,7 @@ const sentAttachment = object<SentAttachment>()({
   fileName: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
+  fileId: FILE_ID,
 });
 const sentLink = object<SentThreadLink>()({ key: ID, title: NAME, state: ENUM });
 // Each id with its two quotes, as bounds count JSON characters.

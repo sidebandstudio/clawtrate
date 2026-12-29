@@ -18,6 +18,7 @@ import type {
   WorkItem,
 } from "../types.ts";
 import {
+  ANSWER_TOO_LARGE,
   ASKING_CALL_MAX_CHARS,
   ASKING_MAX_PATHS,
   ASKING_PROMPT_MAX_CHARS,
@@ -38,6 +39,7 @@ import { dropHeldIn, ITEMS, toItem, toldOf } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
+import { isPageTooLarge, SIZED } from "./page-size.ts";
 import { LAST_SAID, LAST_SHOWN, TIMES_ITS_TASK } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
@@ -941,7 +943,8 @@ export const TASK_READERS: Record<string, Reader> = {
     return { value: { ...summary, message: { ...said, ...(app && { app }) } } };
   },
 
-  "task.history"(db, payload) {
+  /** `accountsClosed` is the engine's word for who asks, never the app's. */
+  "task.history"(db, payload, state) {
     const taskId = optionalText(payload, "taskId");
     const before = optionalText(payload, "before");
     const pages = paging(payload);
@@ -958,7 +961,17 @@ export const TASK_READERS: Record<string, Reader> = {
       .prepare("SELECT ordinal FROM messages WHERE id = ? AND task_id = ?")
       .get(before, taskId);
     if (from === undefined) return { refused: "That message is not in the task." };
-    return { value: page(db, taskId, { limit: pages.limit, before: Number(from.ordinal), steps }) };
+    const place = { limit: pages.limit, before: Number(from.ordinal) };
+    const rows = db
+      .prepare(
+        `SELECT ${SIZED} FROM messages WHERE task_id = ? AND ordinal < ?
+         ORDER BY ordinal DESC LIMIT ?`,
+      )
+      .all(taskId, place.before, place.limit);
+    const accountsClosed = payload.accountsClosed === true;
+    if (isPageTooLarge(db, state, taskId, rows, { steps, accountsClosed }))
+      return { refused: ANSWER_TOO_LARGE, oldest: String(rows.at(-1)!.id) };
+    return { value: page(db, taskId, { ...place, steps }) };
   },
 
   /**
