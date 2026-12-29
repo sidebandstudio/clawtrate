@@ -9,6 +9,7 @@ import type {
   DraftCopyHost,
   DraftCopyState,
 } from "@clawtrate/core";
+import type * as Files from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   allDraftsOf,
@@ -19,7 +20,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 
 const disk = vi.hoisted(() => ({ full: false }));
 vi.mock("node:fs", async (original) => {
-  const real = await original<typeof import("node:fs")>();
+  const real = await original<typeof Files>();
   return {
     ...real,
     writeFileSync(...args: Parameters<typeof real.writeFileSync>) {
