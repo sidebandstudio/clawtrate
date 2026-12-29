@@ -1094,7 +1094,7 @@ test.describe("1440", () => {
     await view(page).getByRole("button", { name: "More" }).click();
     await page.getByRole("menuitem", { name: "Delete…" }).click();
     await expect(page.getByTestId("routine-delete")).toContainText(
-      "Delete Plan the week for Pip?It won't run again, and Clawtrate can't show its runs afterwards. Its last run was Nov 13 at 10:40 PM.",
+      "Delete Plan the week for Pip?It won't run again, and Clawtrate can't show its runs afterwards. Its last run was Nov 13 at 5:40 PM.",
     );
     await page
       .getByTestId("routine-delete")

@@ -846,6 +846,7 @@ const replyQuote = object<ReplyQuote>()({
   comment: text(MAX_QUOTE_CHARS * 6 + 2),
   cut: FLAG,
   from: NAME,
+  tags: FLAG,
 });
 const person = object<PersonShown>()({ name: NAME, owner: FLAG, you: FLAG, unknown: FLAG });
 /**
@@ -1731,6 +1732,7 @@ const connection = object<ConnectionState>()({
   gatewayRequestedScopes: list(MAX_SCOPES, NAME),
   canOperate: FLAG,
   replyQuotes: FLAG,
+  quoteTags: FLAG,
   savedAnswers: NUMBER,
   signInAttempts: FLAG,
   pushKinds: FLAG,
@@ -1770,6 +1772,7 @@ const connection = object<ConnectionState>()({
   canApprove: FLAG,
   canManage: FLAG,
   deviceId: ID,
+  pairingId: ID,
   pairing,
   error: connectionError,
   retryAt: NUMBER,

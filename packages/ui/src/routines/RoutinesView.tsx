@@ -85,6 +85,7 @@ import { UnreadRunsLine, useUnreadRuns } from "./UnreadRuns.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import {
   lastCutOff,
+  otherZone,
   ownerOf,
   routineZone,
   runKey,
@@ -457,7 +458,7 @@ function Page({
           ) : routine.runningAt !== null ? (
             <>
               <span className="glyph" data-state="working" aria-hidden="true" />
-              Running since {when(routine.runningAt, now, zoneOf(routine))}
+              Running since {when(routine.runningAt, now, viewer)}
             </>
           ) : !routine.enabled ? (
             routine.pausedReason === "imported" ? (
@@ -544,7 +545,7 @@ function Page({
         ) : runs.value.runs.length === 0 && routine.runningAt === null ? (
           <p className="r-hint" data-testid="no-runs">
             {routine.enabled && routine.nextRunAt !== null && !folderWait
-              ? `No runs yet. The first is due ${when(routine.nextRunAt, now, zoneOf(routine))}.`
+              ? `No runs yet. The first is due ${[when(routine.nextRunAt, now, zoneOf(routine)), otherZone(routine)].filter(Boolean).join(" ")}.`
               : "No runs yet."}
           </p>
         ) : (

@@ -20,7 +20,7 @@ import {
   type NamedSubscription,
   type NamePlace,
 } from "@clawtrate/engine/subscription-name";
-import { clockTime, fullDate } from "../format.ts";
+import { clockTime, daysAgo, fullDate } from "../format.ts";
 import {
   ENGINE_AGENT_NAMES,
   NOT_SET_UP,
@@ -495,7 +495,10 @@ export const LOW_LEFT = 20;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-/** "resets in 2 h 14 min", "resets in 38 min", "resets Thursday"; null once it has passed. */
+/**
+ * "resets in 2 h 14 min", "resets in 38 min", "resets Thursday", and from a week away, where the
+ * weekday alone would read as today, "resets Tue Jan 5"; null once it has passed.
+ */
 export function resetWords(resetAt: number, now: number): string | null {
   const ms = resetAt - now;
   if (ms <= 0) return null;
@@ -507,9 +510,11 @@ export function resetWords(resetAt: number, now: number): string | null {
   }
   const at = new Date(resetAt);
   const day =
-    ms < 7 * DAY
+    -daysAgo(resetAt, now) < 7
       ? at.toLocaleDateString("en-US", { weekday: "long" })
-      : at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+      : at
+          .toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })
+          .replace(",", "");
   return `resets ${day}`;
 }
 
