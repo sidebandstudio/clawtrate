@@ -54,6 +54,7 @@ import {
   labelCut,
   DROP_LINE,
   fileRows,
+  importAgentLine,
   HIDE,
   IMPORT_FROM,
   IMPORT_INTRO,
@@ -155,7 +156,7 @@ export function ImportBot({
   // What the new bot is for: the file's, or empty for a file without one; the person can change it.
   const [job, setJob] = useState("");
   // Full access, chosen by the person where the file's agent can't ask before changes yet.
-  const [free, setFree] = useState(false);
+  const [freeOn, setFreeOn] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const [over, setOver] = useState(false);
   // The instruction texts the person opened with Show.
@@ -230,7 +231,7 @@ export function ImportBot({
     const chosen = { fileName: picked.name, bytes, file, lost };
     setName(file.name);
     setJob(file.job ?? "");
-    setFree(false);
+    setFreeOn(null);
     setShown(new Set());
     setSaid("Showing what the file would create");
     checked.current = null;
@@ -547,6 +548,7 @@ export function ImportBot({
     const avatar = file.picture === null ? null : avatarFor({ id: "", avatarUrl: file.picture });
     // The agent it would run on, where its bots can't ask before changes yet: the person chooses.
     const notYet = engine ? notYetOn({ accounts: { accounts } }, check?.runsOn?.agent, null) : null;
+    const free = notYet !== null && freeOn === notYet;
     const canAdd =
       !adding &&
       (notYet === null || free) &&
@@ -554,6 +556,7 @@ export function ImportBot({
       named !== null &&
       (soul !== null || jobGiven(job)) &&
       check !== null &&
+      (!engine || check.runsOn !== undefined) &&
       sameStamp(gatewayStamp(connection), stamp);
     title = reviewTitle(file.name);
     body = (
@@ -585,13 +588,14 @@ export function ImportBot({
             <FileText text={soul} bot={bot} />
           </div>
         )}
+        {engine && check && <p className="b-hint">{importAgentLine(check, file.model)}</p>}
         {notYet !== null && (
           <AskFirstChoice
             value={free ? "full" : undefined}
             notYet
             why={free ? asksNotYetFact(notYet) : addNotYetLine(notYet, named ?? undefined)}
             disabled={adding}
-            onChoose={(value) => setFree(value === "full")}
+            onChoose={(value) => setFreeOn(value === "full" ? notYet : null)}
           />
         )}
         {phase.at === "review" && phase.note && (
