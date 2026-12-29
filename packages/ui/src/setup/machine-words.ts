@@ -537,7 +537,7 @@ export const MACHINES_WORDS = {
   removeSsh: (name: string) => `Remove Clawtrate from ${name}…`,
   removeSshTitle: (name: string) => `Remove Clawtrate from ${name}?`,
   removeSshLine: (name: string, here: string) =>
-    `Clawtrate stops there and ${here} disconnects. Your bots and their files stay on ${name}. Install again to bring them back.`,
+    `Clawtrate and its bots stop there, including any bot that's working, and ${here} disconnects. Your bots and their files stay on ${name}. Install again to bring them back.`,
   remove: "Remove",
   removing: "Removing…",
   cancel: "Cancel",

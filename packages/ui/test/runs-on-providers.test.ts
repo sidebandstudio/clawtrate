@@ -900,6 +900,9 @@ describe("where new bots start, and where a removed one's bots move", () => {
     expect(
       RUNS_ON_WORDS.movesTo(["Juniper", "Otto"], providerName(to, state.accounts.accounts)),
     ).toBe("Juniper and Otto move to Claude Code.");
+    expect(RUNS_ON_WORDS.waitsForSignIn("Claude Code", false)).toBe(
+      "Claude Code is signed out, so they wait until you sign in.",
+    );
   });
 
   it("joins the last two names with and, no comma before it; Bots on it stays a list", () => {
