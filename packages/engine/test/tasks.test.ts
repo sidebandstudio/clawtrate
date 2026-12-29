@@ -1178,6 +1178,30 @@ describe("text cut short", () => {
     );
   });
 
+  it("#6971: a search excerpt of a bot's reply keeps the tags its chat shows as text", () => {
+    const words = (reply: string) => drawnWords(reply)?.replace(/\s+/g, " ").trim();
+    expect(words('Put <Button kind="x"> beside **Save**<br>now')).toBe(
+      'Put <Button kind="x"> beside Save now',
+    );
+    expect(words("Press <kbd>Enter</kbd> or name a <kbd> there")).toBe(
+      "Press Enter or name a <kbd> there",
+    );
+    expect(words("One\n\n<!-- later -->\n\nTwo")).toBe("One Two");
+    expect(words("One\n\n  <!-- later -->\n\nTwo")).toBe("One Two");
+
+    const record = testRecord();
+    const taskId = newTask(record, 1000, "bot-1", "Search");
+    const { events } = say(record, taskId, "Which one?");
+    const turnId = events[0]?.payload.startsTurn;
+    const step = (kind: string, payload: object) =>
+      record.commit({ id: kind, kind, payload: { turnId, ...payload }, at: 2000 });
+    step("turn.begin", {});
+    step("turn.message", { messageId: "answer", text: "The <Heron> one", whole: true });
+    expect(record.readers()["messages.search"]?.({ text: "heron" })).toMatchObject({
+      value: { hits: [{ role: "bot", excerpt: "The <Heron> one", excerptPlain: true }] },
+    });
+  });
+
   it("#5887: a search excerpt keeps the tags a person typed, as their message shows them", () => {
     expect(found('Put <Button kind="x"> beside **Save**<br>now', "beside")).toMatchObject({
       excerpt: 'Put <Button kind="x"> beside Save<br>now',
@@ -1189,8 +1213,8 @@ describe("text cut short", () => {
     expect(found("<div>\n  <p>heron</p>\n</div>", "heron")?.excerpt).toBe(
       "<div> <p>heron</p> </div>",
     );
-    // A bot's reply is drawn without them, so its words are read as before.
-    expect(drawnWords("One<br>two <Button>")?.replace(/\s+/g, " ").trim()).toBe("One two");
+    // A bot's own line break and pair of tags do what they say (#6971).
+    expect(drawnWords("One<br>two <Button>")?.replace(/\s+/g, " ").trim()).toBe("One two <Button>");
     expect(drawnWords("One<br>two <Button>", true)?.trim()).toBe("One<br>two <Button>");
   });
 

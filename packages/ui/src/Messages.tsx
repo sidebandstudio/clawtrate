@@ -25,6 +25,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
+import { readReplyTags } from "@clawtrate/engine/reply-tags";
 import {
   createContext,
   memo,
@@ -43,12 +44,13 @@ import {
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { haptic } from "./haptics.ts";
 import { newDraft, type Draft } from "./routines/draft.ts";
-import { Editor } from "./routines/Editor.tsx";
+import { Editor, type EditorTarget } from "./routines/Editor.tsx";
 import { NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { pressPlace } from "./press-place.ts";
 import { rowAtEdge } from "./reading-line.ts";
 import { copyText } from "./clipboard.ts";
 import { wordsShown } from "./cards/question-draft.ts";
+import { typedMarkup } from "./reply-markup.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { messageOfWords, namedAfter, quotedAs, type Sent } from "./whose.ts";
@@ -157,7 +159,7 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
     transcript: { reactions },
   } = env;
   const bridge = useBridge();
-  const [routine, setRoutine] = useState<Draft | null>(null);
+  const [routine, setRoutine] = useState<EditorTarget | null>(null);
   const press = useRef(0);
   const notice = useContext(SentLinkActionsContext)?.notice;
   const makeRoutine = useMemo(
@@ -173,7 +175,14 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
               routines.omitted === 0,
             );
             const mine = ++press.current;
-            if (filesOf === undefined) return setRoutine({ ...blank, text });
+            const open = (more: Pick<Draft, "files"> = {}) =>
+              setRoutine({
+                mode: "new",
+                botId: routineBot,
+                from: { ...blank, text, ...more },
+                source: { chat: taskKey },
+              });
+            if (filesOf === undefined) return open();
             const failed = (reason: string) => {
               const title = "Couldn't make a routine.";
               if (notice) notice({ title, reason });
@@ -188,7 +197,7 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
                   const now = bridge.getState().connection;
                   if (!sameStamp(gatewayStamp(now), stamp) || now.hello !== connection.hello)
                     return failed("The connection changed meanwhile. Try again.");
-                  setRoutine({ ...blank, text, files });
+                  open({ files });
                 },
                 (error: unknown) => {
                   if (press.current === mine)
@@ -237,7 +246,7 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
       </ControlsContext.Provider>
       {routine && (
         <RoutineFromMessage
-          draft={routine}
+          target={routine}
           chat={env.task}
           onClose={closeRoutine}
           announce={announce}
@@ -252,12 +261,12 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
  * words, which the person names, schedules and creates there. Cancel leaves the chat as it was.
  */
 function RoutineFromMessage({
-  draft,
+  target,
   chat,
   onClose,
   announce,
 }: {
-  draft: Draft;
+  target: EditorTarget;
   /** The message's chat, whose files the words may name. */
   chat: Task | undefined;
   onClose: () => void;
@@ -267,7 +276,7 @@ function RoutineFromMessage({
   return (
     <Editor
       state={state}
-      target={{ mode: "new", botId: draft.botId, from: draft }}
+      target={target}
       openChat={chat ?? null}
       onClose={onClose}
       onSaved={() => {
@@ -1044,7 +1053,12 @@ export function MessageActions({
   // A message drawn in part is read whole first; one that can't be is said, and nothing is copied.
   const copyWhole = (of: MessageRef) =>
     wholeMessageText(of, reads).then(
-      (text) => copy(text, "text", htmlOfMarkdown(text, of.role === "user")),
+      (text) =>
+        copy(
+          text,
+          "text",
+          htmlOfMarkdown(text, of.role === "user" ? typedMarkup() : readReplyTags),
+        ),
       (error: unknown) =>
         env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
     );
