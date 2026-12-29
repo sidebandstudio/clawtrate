@@ -11,6 +11,7 @@ import {
   type OpenChat,
   type SentAttachment,
   type TeamItem,
+  type Transcript,
 } from "@clawtrate/core";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,6 +59,8 @@ const given = (more: Partial<SentAttachment> = {}): SentAttachment => ({
   ...{ fileName: "hike.gif", mimeType: "image/gif", sizeBytes: SIX_MB, fileId: "file-2", ...more },
 });
 
+/** A task the page has open. */
+const OPENED = {} as Transcript;
 let tree: Renderer | null = null;
 let state: ClawtrateState;
 const connection = (more: Partial<ClawtrateState["connection"]>) => {
@@ -70,7 +73,7 @@ beforeEach(() => {
   vi.stubGlobal("addEventListener", () => {});
   vi.stubGlobal("removeEventListener", () => {});
   vi.mocked(browserDownload).mockClear();
-  state = initialState;
+  state = { ...initialState, transcripts: { t1: OPENED, "team-1": OPENED } };
   connection({ status: "connected", engine: true, gatewayId: "one", target: 1, connectedAt: 1 });
 });
 afterEach(async () => {
@@ -193,6 +196,7 @@ describe("#7131: Save image… saves the picture as it was sent", () => {
     ["offline", () => connection({ status: "reconnecting" })],
     ["on another computer now", () => connection({ gatewayId: "two", target: 2 })],
     ["on no engine", () => connection({ engine: false })],
+    ["in a routine's run, its chat not open", () => void (state = { ...state, transcripts: {} })],
   ])("#7131: %s, the menu says it saves a smaller preview", async (_, change) => {
     const saves = desktop();
     keep("t1", "file-1");
@@ -227,6 +231,21 @@ describe("#7131: Save image… saves the picture as it was sent", () => {
     );
     expect(saves.save).not.toHaveBeenCalled();
     expect(await menu()).toEqual(["Open", "Save image…", "Save smaller preview…"]);
+  });
+
+  it("#7131: once the connection drops under the open menu, a press on Save image… saves nothing, says so, and the preview is offered", async () => {
+    const saves = desktop();
+    keep("t1", "file-1");
+    await draw(host(saves), bots());
+    expect(await menu()).toContain("Save image…");
+    connection({ status: "reconnecting" });
+    await press("Save image…");
+    expect(textOf(failed()[0]!)).toBe(
+      "Couldn't save waves.gif. The original can't be reached right now. Open the menu again to save a smaller preview.",
+    );
+    expect(saves.saveHanded).not.toHaveBeenCalled();
+    expect(saves.save).not.toHaveBeenCalled();
+    expect(await menu()).toEqual(["Open", "Save smaller preview…"]);
   });
 
   it("#7131: a browser reads the original a piece at a time at the press, and downloads its own bytes", async () => {

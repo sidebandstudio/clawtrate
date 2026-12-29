@@ -39,7 +39,7 @@ import { useAnnouncer } from "./bots/parts.tsx";
 import { takesText } from "./history.ts";
 import { CloseIcon, MoreIcon } from "./icons.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
-import { originalSave, type OriginalPicture } from "./original-picture.ts";
+import { hasOriginal, saveOriginal, type OriginalPicture } from "./original-picture.ts";
 import { downloadBytes, type DownloadOutcome } from "./work/download.ts";
 import { useZoom } from "./ZoomView.tsx";
 import type { View } from "./zoom.ts";
@@ -167,9 +167,10 @@ function pictureEntries(
       },
     });
   const held = () => downloadBytes(bridge, fileName, bytes);
-  const whole = original ? originalSave(bridge, original) : held;
-  if (whole) save("Save image…", whole, original?.onFailed);
-  if (original && (!whole || original.failed)) save("Save smaller preview…", held);
+  const there = !original || hasOriginal(bridge, original);
+  if (!original) save("Save image…", held);
+  else if (there) save("Save image…", () => saveOriginal(bridge, original), original.onFailed);
+  if (original && (!there || original.failed)) save("Save smaller preview…", held);
   if (bridge.openPicture && image) {
     const openPicture = bridge.openPicture.bind(bridge);
     const pngName = pictureFileName(name, "image/png");
