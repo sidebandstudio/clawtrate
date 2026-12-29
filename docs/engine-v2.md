@@ -1939,7 +1939,9 @@ A chat of a [bot team](#bot-teams) is an ordinary task of the team's lead ([`bot
 
 #### An open chat
 
-A chat keeps the route it began with, so one that is open was open from its first word. Changing the team's route changes only chats opened afterwards. In an open chat the lead still answers, or the bot a person writes to with "@" ([`task.handTo`](#a-persons-message-to-another-bot)). What is said there starts no run, and every limit is the same.
+A chat keeps the route it began with. While a team is removed, its chat is an ordinary task of the lead. Undo keeps the whole conversation for the person and the lead. The automatic excerpt omits messages, quoted passages and file names from that interval. A new comment on a quote still goes. Undo marks the chat’s message, run and reply ids under `team-lead-only:` in `meta` before the events expire. When opening an older record, the engine does the same for each removal and restoration still in the log. Without both events, earlier history stays as it was. It checks the saved ids and the runs they started when it picks an excerpt and when it reads a saved one.
+
+Changing the team's route changes only chats opened afterwards. In an open chat the lead still answers, or the bot a person writes to with "@" ([`task.handTo`](#a-persons-message-to-another-bot)). What is said there starts no run, and every limit is the same.
 
 When a request goes from the chat itself to another of its bots, by the lead's `message_bot` or a person's "@", that bot may also get recent messages from the chat ([`turns/chat-note.ts`](../packages/engine/src/turns/chat-note.ts)). A task further down is given only its brief.
 
