@@ -68,6 +68,7 @@ import { createProfileReader } from "./profile-read.ts";
 import { BotTasks } from "./screens/BotTasks.tsx";
 import { Routines } from "./screens/Routines.tsx";
 import { Apps } from "./screens/Apps.tsx";
+import { AppHistory, type HistoryParams } from "./screens/AppHistory.tsx";
 import { AppAccess } from "./screens/AppAccess.tsx";
 import { AppPages } from "./components/AppPages.tsx";
 import { AppPage } from "./screens/AppPage.tsx";
@@ -202,6 +203,7 @@ type StackParams = {
   routines: RoutinesRoute;
   apps: AppsRoute;
   appAccess: { appId: string };
+  appHistory: HistoryParams;
   settings: undefined;
   newBot: undefined;
   import: { file?: PickedFile } | undefined;
@@ -225,7 +227,7 @@ const FULL_SCREEN: NativeStackNavigationOptions = {
 
 const INSTANT: NativeStackNavigationOptions = { animation: "none" };
 const FILL: ViewStyle = { flex: 1 };
-const SHEETS = ["settings", "newBot", "import", "deleteBot", "appAccess"];
+const SHEETS = ["settings", "newBot", "import", "deleteBot", "appAccess", "appHistory"];
 
 /**
  * The same screens in the other posture, keyed as they were so the chat stays mounted. Folded,
@@ -270,9 +272,9 @@ function below(routes: readonly { key: string }[], key: string): StackRoute | un
 
 /** A screen whose bot, task or machine is gone from the engine's lists. */
 function screenGone(route: StackRoute, state: ClawtrateState): boolean {
-  if (route.name === "appAccess") {
-    const { appId } = route.params as StackParams["appAccess"];
-    return !!state.apps && !state.apps.some((app) => app.id === appId);
+  if (route.name === "appAccess" || route.name === "appHistory") {
+    const { appId } = route.params as StackParams["appAccess" | "appHistory"];
+    return appId !== null && !!state.apps && !state.apps.some((app) => app.id === appId);
   }
   if (!["bot", "task", "new", "profile", "routines", "apps"].includes(route.name)) return false;
   const params = route.params as Route;
@@ -801,7 +803,7 @@ function Screens({
       (id) => state.bots.find((each) => each.id === id) ?? [],
     ) ?? [];
   const appBot =
-    keepsApps && canOperate(state.connection)
+    keepsApps && !connection.onlyReads && canOperate(connection)
       ? newTaskBots(state, pinnedBots(), drafts.lastBot(state.connection.gatewayId)).preset
       : undefined;
   const newApp =
@@ -1320,6 +1322,10 @@ function Screens({
       primary: theme.c.accent,
     },
   };
+  const recentlyDeleted = () =>
+    nav.dispatch(
+      StackActions.push("appHistory", { page: APPS_WORDS.recentlyDeleted, appId: null }),
+    );
   const listContent = inApps ? (
     <Apps
       state={state}
@@ -1327,6 +1333,7 @@ function Screens({
       pane="list"
       openId={shown.name === "apps" ? shown.id : null}
       actions={appActions}
+      onDeleted={recentlyDeleted}
       onBack={() => chooseSection("bots")}
       onOpen={(id) => {
         setListHidden(false);
@@ -1879,6 +1886,11 @@ function Screens({
                           inApps ? [barListToggle({ hidden, toggle: toggleList })] : undefined
                         }
                         onEdit={() => editApp(app)}
+                        onHistory={(page, previewing) =>
+                          nav.dispatch(
+                            StackActions.push("appHistory", { page, appId: app.id, previewing }),
+                          )
+                        }
                         onAccess={() =>
                           nav.dispatch(StackActions.push("appAccess", { appId: app.id }))
                         }
@@ -1896,6 +1908,7 @@ function Screens({
                         covered={!focused}
                         onBack={() => navigation.goBack()}
                         onOpen={openApp}
+                        onDeleted={recentlyDeleted}
                         onNew={newApp}
                       />
                     ),
@@ -1903,6 +1916,20 @@ function Screens({
                   true,
                 );
               }}
+            </Stack.Screen>
+            <Stack.Screen name="appHistory" options={FORM_SHEET}>
+              {({ navigation, route }) =>
+                screen(
+                  () => (
+                    <AppHistory
+                      state={state}
+                      {...route.params}
+                      onClose={() => navigation.goBack()}
+                    />
+                  ),
+                  navigation,
+                )
+              }
             </Stack.Screen>
             <Stack.Screen name="appAccess" options={FORM_SHEET}>
               {({ navigation, route }) =>

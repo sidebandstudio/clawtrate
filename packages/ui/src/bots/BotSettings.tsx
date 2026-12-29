@@ -15,11 +15,26 @@ import {
   type Task,
   type Transcript,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { focusUnmoved } from "../chat-focus.ts";
 import { isMembers } from "../access.ts";
 import { ACCESS_WORDS } from "../connections/words.ts";
+import {
+  asksForMac,
+  computerUseShown,
+  computerUseWords,
+  macTasks,
+} from "../settings/ComputerUsePage.tsx";
+import { OpenSettings } from "../settings-close.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { BackIcon, ChevronIcon, ClockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
@@ -1381,8 +1396,9 @@ function ProfileSwitch({
       testId="bot-uses-profile"
       label={USES_PROFILE}
       on={going ?? on}
-      line={error ?? usesProfileLine(name)}
+      line={error ?? usesProfileLine(name, going ?? on)}
       disabled={!admin || going !== null}
+      refused={error !== null}
       onSwitch={(next) => {
         setError(null);
         setGoing(next);
@@ -1398,7 +1414,10 @@ function ProfileSwitch({
   );
 }
 
-/** Whether the bot may use the Mac without asking, and under it whether it may only look. */
+/**
+ * Whether the bot may use the Mac without asking, the way to its tasks that may though it is off, and
+ * under it whether the bot may only look.
+ */
 function ComputerSwitch({
   name,
   bot,
@@ -1413,6 +1432,11 @@ function ComputerSwitch({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const level = useMacLevel(bot, name, announce);
+  const bridge = useBridge();
+  const state = useClawtrateState();
+  const openSettings = useContext(OpenSettings);
+  const tasks = macTasks([bot], state.tasksByBot).length;
+  const asks = bot.canUseMac ? null : asksForMac(tasks, state.connection.macTaskAccess === true);
   return (
     <>
       <FastSwitch
@@ -1421,7 +1445,9 @@ function ComputerSwitch({
         label={`Can use ${name}`}
         on={bot.canUseMac === true}
         disabled={busy}
-        line={error ?? level.line}
+        // What the choice below says of a press is announced as it is.
+        refused={error !== null}
+        line={error ?? level.line ?? asks}
         onSwitch={(next) => {
           setError(null);
           level.clear();
@@ -1431,6 +1457,16 @@ function ComputerSwitch({
             .finally(() => setBusy(false));
         }}
       />
+      {tasks > 0 && openSettings && computerUseShown(state, bridge) && (
+        <dl className="facts b-solo">
+          <OpenRow
+            label={computerUseWords.tasks}
+            bs="mac-tasks"
+            value={null}
+            onOpen={() => openSettings("computer-use", false, "computer-use-tasks")}
+          />
+        </dl>
+      )}
       {hasMacLevel(bot) && (
         <div className="b-mac-level" data-testid="bot-mac-level">
           <MacLevelChoice

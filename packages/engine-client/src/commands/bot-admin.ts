@@ -17,7 +17,7 @@ import {
   type BotRoutinesNow,
   type ChangedReason,
 } from "@clawtrate/core";
-import type { BotTeamLeft, ShellBot } from "@clawtrate/engine/wire";
+import type { BotTeamLeft, BotWaitedFor, ShellBot } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { pictureUrl, type PictureRead } from "../pictures.ts";
@@ -98,14 +98,25 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
   };
 }
 
-/** The same, with the bot teams it leads, which the engine is asked for. */
+/** The same, with the bot teams it leads and who waits for it, which the engine is asked for. */
 async function withTeams(client: EngineClient, read: BotDeleteRead): Promise<BotDeleteRead> {
   if (!read.listed || client.state.connection.botTeams !== true) return read;
-  const { teams } = (await client.read("bot.teams", { botId: read.botId })) as {
+  const { teams, waiting } = (await client.read("bot.teams", { botId: read.botId })) as {
     teams: BotTeamLeft[];
+    /** Absent from an engine before it. */
+    waiting?: BotWaitedFor[];
   };
   const leads = teams.filter((team) => team.leads);
-  return { ...read, leads: leads.map(({ name, chats }) => ({ team: name, chats })) };
+  return {
+    ...read,
+    leads: leads.map(({ name, chats }) => ({ team: name, chats })),
+    ...(waiting && {
+      waiting: waiting.flatMap(({ botId, by, team }) => {
+        const bot = client.bot(botId)?.name;
+        return bot === undefined ? [] : [{ bot, by, team: team?.name ?? null }];
+      }),
+    }),
+  };
 }
 
 /** Ask for dependent team routines too. Older engines list only the bot's own. */

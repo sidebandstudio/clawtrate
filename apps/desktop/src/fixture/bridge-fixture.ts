@@ -1405,7 +1405,7 @@ export function createFixtureBridge(
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
     if (command.type === "readChatFile") {
       // After a deferred step, so a test can hold a file's read and see it loading.
-      const read = botPageAnswer(command) ?? botFileAnswer(command);
+      const read = botPageAnswer(command) ?? botFileAnswer(command, state.transcripts[command.key]);
       return new Promise((resolve) => deferred(() => resolve(read), 0));
     }
     // The samples are no engine's record: a check that shows an exchange answers it itself.

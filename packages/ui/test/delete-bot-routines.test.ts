@@ -148,6 +148,33 @@ it("#6708: one routine is said as one, a paused one stops nothing, and a time el
     expect((await opened(facts(routines && { routines }))).part("delete-routines")).toBeUndefined();
 });
 
+it("#6680: a bot waited for that also has routines is asked about with both, each read out", async () => {
+  const dialog = await opened(
+    facts({
+      waiting: [{ bot: "Lark", by: "bot", team: "Shop" }],
+      leads: [{ team: "Flats", chats: 0 }],
+      routines: { on: [{ ...report("Call the vet", morning(1)), schedule: ONCE }], paused: 0 },
+    }),
+  );
+  const teams = [
+    "Lark is waiting for Moss's answer in the team Shop, and won't get it.",
+    "Moss leads the team Flats. The team stays and needs a new lead.",
+  ];
+  const stops = "Call the vet, due tomorrow at 8:15 AM";
+  expect(dialog.lines("delete-teams")).toEqual(teams);
+  expect(dialog.lines("delete-routines")).toEqual([
+    stops,
+    "Undo puts it back on schedule and skips any run due before that. A one-time routine whose time has passed by then stays off.",
+  ]);
+  expect(dialog.describedBy().split(" ")).toEqual([
+    ...["b-delete-lead", "b-delete-teams", "b-delete-routines", "b-delete-stops"],
+  ]);
+  // With the folder gone too, both still stop, and nothing is said of Undo.
+  await dialog.tick();
+  expect(dialog.lines("delete-teams")).toEqual(teams);
+  expect(dialog.lines("delete-routines")).toEqual([stops]);
+});
+
 it("#6708: after Undo the bot is said to be back with the routine that comes next, and when", () => {
   const now = Date.now();
   const on = [report("Morning report", morning(1)), report("Weekly report", morning(3))];
