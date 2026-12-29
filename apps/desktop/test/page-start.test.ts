@@ -73,7 +73,8 @@ async function start(items: [string, string][] = []) {
     getElementById: () => ({}),
     documentElement: { dataset: {}, style: { setProperty() {} }, toggleAttribute() {} },
   });
-  await import("../src/renderer/main.tsx");
+  // The renderer project checks the JSX entry point. Run it here with the page stubs above.
+  await vi.importActual("../src/renderer/main.tsx");
   return { asked, copy, hello, draftsAre, kept };
 }
 /** All that follows from what was answered is through. */
