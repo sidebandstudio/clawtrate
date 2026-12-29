@@ -2,12 +2,20 @@
 // a sent message whose linked threads were archived and deleted since, each saying so on its chip in
 // a few words, and one the person unlinked, which says so on no fill inside an edge; the same
 // message in light, in the accent bubble; and the composer after a send the engine refused for one
-// chip, marked with its sentence.
+// chip, marked with its sentence; and after one refused because its linked task was removed as the
+// message was sent, with the line that says how to go on.
 import { test } from "@playwright/test";
-import { LINK_OWN_TASK } from "../packages/engine/src/wire/frames.ts";
+import { LINK_GONE, LINK_OWN_TASK } from "../packages/engine/src/wire/frames.ts";
 import { THREAD_STATE_WORDS } from "../packages/ui/src/thread-links.ts";
 import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
-import { LONG_TITLE, OPEN, onEngine, sentWithLinks, withKeptChip } from "./link-chips-helpers.ts";
+import {
+  BACKUP,
+  LONG_TITLE,
+  OPEN,
+  onEngine,
+  sentWithLinks,
+  withKeptChip,
+} from "./link-chips-helpers.ts";
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`A thread link's chip on the engine at ${size.name}`, () => {
@@ -52,6 +60,41 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-refused-link-dark-${size.name}.png`);
+    });
+
+    test("#6482: a task removed as its message is sent leaves the draft with how to go on", async ({
+      page,
+    }) => {
+      const key = await withKeptChip(page, BACKUP);
+      await onEngine(page);
+      // The engine's refusal is here before the list without that task.
+      await page.evaluate(
+        ({ key, gone }) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+          };
+          const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+          clawtrateFixture.invoke = async (command) => {
+            if (command.type !== "sendMessage") return invoke(command);
+            throw Object.assign(new Error(gone), { taskId: key, linkState: "gone" });
+          };
+        },
+        { key, gone: LINK_GONE },
+      );
+      const field = page.getByTestId("composer-input");
+      await field.fill("Compare it with this one");
+      await field.press("Enter");
+      const composer = page.locator(".composer");
+      const chip = composer.getByTestId("thread-chip");
+      await expect(chip).toHaveAttribute("data-tone", "danger");
+      await expect(chip).toContainText(THREAD_STATE_WORDS.gone);
+      await expect(composer.getByText(/^Remove the unavailable link/)).toHaveText(
+        "Remove the unavailable link “Weekly backup check” to send. To link another chat, type @.",
+      );
+      await expect(field).toHaveValue("Compare it with this one");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-gone-link-dark-${size.name}.png`);
     });
   });
 }

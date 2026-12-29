@@ -66,7 +66,12 @@ async function ask(page: Page) {
   return sheet;
 }
 const kept = (page: Page) =>
-  page.evaluate((words) => Object.values(localStorage).filter((each) => each === words), WORDS);
+  page.evaluate(
+    // The draft's first line says what it answers; its words are the rest.
+    (words) =>
+      Object.values(localStorage).flatMap((each) => (each === `null\n${words}` ? [words] : [])),
+    WORDS,
+  );
 
 for (const theme of ["dark", "light"] as const)
   for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))

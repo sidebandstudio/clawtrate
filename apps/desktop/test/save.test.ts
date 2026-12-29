@@ -31,6 +31,7 @@ import {
   MARK_TIMEOUT_MS,
   MAX_REMEMBERED_BYTES,
   safeFileName,
+  saveFailure,
   untilStopped,
   writeExactly,
   writeNew,
@@ -90,6 +91,8 @@ const electron = vi.hoisted(() => ({
   userData: [] as string[],
   /** The engine's answer for a handed file a page asks to save. */
   handed: null as null | ((stamp: unknown, taskId: string, fileId: string) => unknown),
+  /** The same for a workspace file, named by where it is. */
+  workFile: null as null | ((stamp: unknown, file: unknown) => unknown),
 }));
 // Startup reads no Low Power Mode here: the watch runs no tool, even on a Mac.
 vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
@@ -157,7 +160,11 @@ vi.mock("electron", () => {
       createFromBitmap: () => ({}),
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
-    Menu: { buildFromTemplate: () => ({}), setApplicationMenu() {} },
+    Menu: {
+      buildFromTemplate: () => ({}),
+      setApplicationMenu() {},
+      getApplicationMenu: () => null,
+    },
     Tray: class {
       setTitle() {}
       setContextMenu() {}
@@ -219,6 +226,7 @@ vi.mock("../src/host/runtime.ts", async () => {
       }),
       handedFile: (stamp: unknown, taskId: string, fileId: string) =>
         electron.handed!(stamp, taskId, fileId),
+      workFile: async (stamp: unknown, file: unknown) => electron.workFile!(stamp, file),
     }),
   };
 });
@@ -591,6 +599,38 @@ describe("saving a file the Work pane holds", () => {
       target: "unchanged",
     });
     expect(readFileSync(target, "utf8")).toBe("earlier");
+  });
+
+  it("#7070: a save the system refused says why and what to do, never in the system's own words", async () => {
+    const dir = folder();
+    const coded = (code: string) =>
+      Object.assign(new Error(`${code}: as the system says it, open '${dir}/a.md'`), { code });
+    const said = async (code: string) => {
+      const failing: SaveFs = { ...real, writeFile: async () => Promise.reject(coded(code)) };
+      const result = await writeExactly(failing, join(dir, "a.md"), bytes, noMark);
+      expect(result).toMatchObject({ status: "failed", target: "absent" });
+      return (result as { message: string }).message;
+    };
+    expect(await said("ENOSPC")).toBe(
+      "There isn't enough room on the disk. Free some space, then save it again.",
+    );
+    expect(await said("EDQUOT")).toBe(
+      "You've used up your space on that disk. Free some of it, then save it again.",
+    );
+    for (const code of ["EROFS", "ENOENT", "ENAMETOOLONG", "EBUSY", "EIO", "EFBIG"])
+      expect(await said(code)).not.toMatch(new RegExp(`${code}|as the system|a\\.md`));
+    expect(saveFailure(coded("EACCES"), "darwin")).toBe(
+      "Clawtrate isn't allowed to write there. Choose where to save it again.",
+    );
+    // Windows says the same of a file another program holds open.
+    expect(saveFailure(coded("EPERM"), "win32")).toBe(
+      "Another program may have this file open. Close it there and try again.",
+    );
+    // What the app or the engine said is said as it is.
+    expect(saveFailure(new Error(HANDED_SAVE_STALLED))).toBe(HANDED_SAVE_STALLED);
+    // The system's words without their code, as the engine passes them on, are left out too.
+    for (const words of ["gone from /private", "gone from C:\\Users", "Bot moss: EACCES."])
+      expect(saveFailure(new Error(words))).toBe("The file didn't load.");
   });
 
   it("F-319: a write that failed and left something else says it may be incomplete", async () => {
@@ -1409,6 +1449,64 @@ describe("the main process's save handler", () => {
       expect(electron.dialogs).toHaveLength(0);
     });
 
+    it("#6742: a file of the workspace, or of a task the page has open, saves whole from the engine by where it is, never by what the page holds", async () => {
+      const pieces = [piece(512 * 1024, 1), piece(512 * 1024, 2), piece(33, 3)];
+      const whole = Buffer.concat(pieces);
+      const asked: unknown[] = [];
+      electron.workFile = (stamp, file) => {
+        asked.push({ stamp, file });
+        return {
+          name: "counts.csv",
+          size: whole.length,
+          async *pieces() {
+            yield* pieces;
+          },
+        };
+      };
+      const saveWork = (sender: EventEmitter, file: unknown) =>
+        Promise.resolve().then(
+          () =>
+            electron.handlers.get("clawtrate:saveWorkFile")!(
+              { sender },
+              { file, stamp: STAMP, name: "../counts.csv", data: piece(9, 9).buffer },
+            ) as Promise<unknown>,
+        );
+      const sender = await opened();
+      const places = [
+        { kind: "workspace", botId: "ada", path: "out/counts.csv" },
+        { kind: "task", key: TASK, path: "out/counts.csv" },
+      ];
+      for (const place of places) {
+        const dir = folder();
+        const pending = saveWork(sender, place);
+        await dialogOpened();
+        expect(electron.dialogs[0]!.options.defaultPath).toBe(join(electron.appDir, "counts.csv"));
+        // A second press while this one is under way fails nothing.
+        expect(await saveWork(sender, place)).toEqual({ status: "busy", message: ALREADY_SAVING });
+        answer({ canceled: false, filePath: join(dir, "counts.csv") });
+        expect(await pending).toEqual({ status: "saved", name: "counts.csv" });
+        expect(readFileSync(join(dir, "counts.csv")).equals(whole)).toBe(true);
+        expect(asked.shift()).toEqual({ stamp: STAMP, file: place });
+        asked.length = 0;
+      }
+      await expect(saveWork(sender, { ...places[1], key: "task-2" })).rejects.toThrow(
+        NOT_OPEN_IN_VIEW,
+      );
+      for (const wrong of [null, { kind: "workspace", path: "a" }, { kind: "task", key: TASK }])
+        await expect(saveWork(sender, wrong)).rejects.toThrow("invalid file");
+      expect(asked).toEqual([]);
+      // Why the engine gives no such file, before any dialog.
+      electron.workFile = () => {
+        throw new Error("That file is gone.");
+      };
+      expect(await saveWork(sender, places[0])).toEqual({
+        status: "failed",
+        message: "That file is gone.",
+        target: "absent",
+      });
+      expect(electron.dialogs).toHaveLength(0);
+    });
+
     it("refuses a file past the engine's limit before any dialog", async () => {
       const served = serving(MAX_SENT_FILE_BYTES + 1, []);
       expect(await saveHanded(await opened(), named("huge.bin"))).toEqual({
@@ -1583,23 +1681,37 @@ describe("the main process's save handler", () => {
           part: {
             name: "part.bin",
             size: 9,
+            pieces: [
+              piece(5, 1),
+              Object.assign(new Error("ENOSPC: no space left on device, write '/private/x'"), {
+                code: "ENOSPC",
+              }),
+            ],
+          },
+          lost: {
+            name: "lost.bin",
+            size: 9,
             pieces: [piece(5, 1), new Error("gone from /private")],
           },
           huge: { name: "huge.bin", size: MAX_SENT_FILE_BYTES + 1, pieces: [piece(5, 1)] },
           z: { name: "z.bin", pieces: [piece(5, 2)] },
         });
         const dir = folder();
-        const pending = saveAll(await opened(), ["a", "part", "huge", "missing", "z"]);
+        const pending = saveAll(await opened(), ["a", "part", "lost", "huge", "missing", "z"]);
         await pickerOpened();
         choose(dir);
-        // Why one failed stays here: a file system's own words name the folder.
+        // Each says why, never in a file system's own words, which name the folder.
         expect(await pending).toEqual({
           status: "done",
           files: [
             { status: "saved", name: "a.bin" },
-            { status: "failed" },
-            { status: "failed" },
-            { status: "failed" },
+            {
+              status: "failed",
+              message: "There isn't enough room on the disk. Free some space, then save it again.",
+            },
+            { status: "failed", message: "The file didn't load." },
+            { status: "failed", message: fileTooLarge("huge.bin") },
+            { status: "failed", message: "The file didn't load." },
             { status: "saved", name: "z.bin" },
           ],
         });
@@ -1611,7 +1723,10 @@ describe("the main process's save handler", () => {
         servingAll({});
         expect(await saveAll(await opened(), ["a", "b"])).toEqual({
           status: "done",
-          files: [{ status: "failed" }, { status: "failed" }],
+          files: [
+            { status: "failed", message: "The file didn't load." },
+            { status: "failed", message: "The file didn't load." },
+          ],
         });
         expect(electron.pickers).toHaveLength(0);
       });

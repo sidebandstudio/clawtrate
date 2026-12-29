@@ -35,9 +35,10 @@ export type ArchivedTask = {
   preview: string | null;
   archivedAt: number | null;
   updatedAt: number | null;
-  /** As on a listed task (`Task.cantChange`, `Task.cantDelete`). */
+  /** As on a listed task (`Task.cantChange`, `Task.cantDelete`, `Task.cantWrite`). */
   cantChange?: true;
   cantDelete?: true;
+  cantWrite?: true;
 };
 
 /** Tasks one command archived, and when by the engine's clock: its Undo knows them by both. */

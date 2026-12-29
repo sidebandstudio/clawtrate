@@ -70,6 +70,7 @@ async function open(
               (scope) => scope !== "owner" || computer.startsWith("this "),
             ),
           },
+          routines: { ...state.routines, listedOn: state.connection.hello },
           transcripts: {
             ...state.transcripts,
             [task]: { ...chat, items },
@@ -102,12 +103,12 @@ for (const theme of ["dark", "light"] as const) {
       await expect(page.getByText(old, { exact: true })).toBeVisible();
       await expect(page.getByText("was missed at")).toHaveCount(1);
       await expect(page.getByTestId("engine-line")).toHaveText([
-        "“Weekly report” didn't run Dec 11: this computer was asleep or Clawtrate was closed at 7:30 AM.",
-        "“Last week” didn't run Saturday: this computer was asleep or Clawtrate was closed at 7:30 AM.",
-        "“Garden” didn't run Wednesday: this computer was asleep or Clawtrate was closed at 7:30 AM.",
+        "“Weekly report” didn't run Dec 11: this computer was asleep or Clawtrate was closed at 7:30 AM New York time.",
+        "“Last week” didn't run Saturday: this computer was asleep or Clawtrate was closed at 7:30 AM New York time.",
+        "“Garden” didn't run Wednesday: this computer was asleep or Clawtrate was closed at 7:30 AM New York time.",
         "“A_B” didn't run Dec 17: this computer was asleep or Clawtrate was closed at 7:30 AM.",
-        "“Morning brief” didn't run yesterday: this computer was asleep or Clawtrate was closed at 7:30 AM.",
-        "“Backups” didn't run today: this computer was asleep or Clawtrate was closed at 7:30 AM.",
+        "“Morning brief” didn't run yesterday: this computer was asleep or Clawtrate was closed at 7:30 AM New York time.",
+        "“Backups” didn't run today: this computer was asleep or Clawtrate was closed at 7:30 AM New York time.",
       ]);
       await expect(page.getByTestId("transcript")).toHaveScreenshot(
         `routine-missed-${theme}-1440.png`,
@@ -124,7 +125,7 @@ for (const theme of ["dark", "light"] as const) {
         await open(page, theme, "Garden studio", [earlier, missed(18, longName)]);
         const line = page.getByTestId("engine-line");
         await expect(line).toHaveText(
-          `“${longName}” didn't run yesterday: Garden studio was away at 7:30 AM.`,
+          `“${longName}” didn't run yesterday: Garden studio was away at 7:30 AM New York time.`,
         );
         await expect(line).toBeInViewport();
         expect(
@@ -141,11 +142,30 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
+async function backupReview(page: Page, name: string) {
+  const chat = page.getByTestId("transcript");
+  const review = chat.getByTestId("run-review");
+  await expect(review).toHaveCount(1);
+  await expect(review).toHaveAccessibleName(`What Run now runs: ${name}`);
+  await expect(review.getByTestId("run-review-name")).toHaveText(name);
+  await expect(review.getByTestId("run-review-text")).toHaveText(
+    "Check last night's backup finished and that its size is in line with the week before.",
+  );
+  await expect(review.getByTestId("run-review-where")).toHaveText("Runs in a new chat with Otto");
+  await expect(review).toContainText(
+    "Runs the saved routine once and leaves its schedule as it is.",
+  );
+  const run = review.getByRole("button", { name: `Run now: ${name}`, exact: true });
+  await expect(review.getByRole("button")).toHaveCount(1);
+  await expect(run).toBeVisible();
+  return run;
+}
+
 // Otto's own backup check, missed twice: only the newest line runs it, and only until it runs.
 for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((each) => each.phone)!])
   test.describe(`#5255: a missed routine run from its line, ${size.name}`, () => {
     test.use({ ...contextFor(size, "dark"), timezoneId: "UTC" });
-    test("#5255: Run now stands on the newest missed line, and goes once the routine runs", async ({
+    test("#5255 #6501: only the newest notice shows the review, which goes when the run starts", async ({
       page,
     }) => {
       const name = "Nightly backup check";
@@ -171,10 +191,13 @@ for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((eac
         }));
       });
       const lines = page.getByTestId("engine-line");
-      const run = lines.getByRole("button", { name: `Run now: ${name}` });
-      await expect(run).toHaveCount(1);
-      await expect(lines.last()).toContainText(`“${name}” didn't run today`);
-      await expect(lines.last().getByRole("button")).toHaveCount(1);
+      const run = await backupReview(page, name);
+      const notice = (day: string) =>
+        `“${name}” didn't run ${day}: this Mac was asleep or Clawtrate was closed at 7:30 AM New York time.`;
+      const notices = [notice("Wednesday"), notice("today")];
+      await expect(lines.or(run)).toHaveText([...notices, "Run now"]);
+      const buttons = page.getByRole("button", { name: `Run now: ${name}`, exact: true });
+      await expect(buttons).toHaveCount(1);
       await expect(page.getByTestId("transcript")).toHaveScreenshot(
         `routine-missed-run-dark-${size.name}.png`,
       );
@@ -182,20 +205,23 @@ for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((eac
       await expect(run).toBeDisabled();
       await expect(page.getByTestId("run-note")).toHaveText("Starting…");
       await page.clock.runFor(400);
-      await expect(run).toHaveCount(0);
+      await expect(buttons).toHaveCount(0);
+      await expect(page.getByTestId("run-review")).toHaveCount(0);
+      await expect(lines).toHaveText(notices);
       // The chat says that it runs, where the press was.
       await expect(page.getByTestId("missed-run-started")).toHaveText(`Running ${name}`);
       await expect(page.getByTestId("missed-run-note")).toBeFocused();
       await expect(page.getByTestId("transcript")).toHaveScreenshot(
         `routine-missed-started-dark-${size.name}.png`,
       );
-      const sent = await page.evaluate(
-        () =>
-          (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter(
-            (each) => each.type === "runRoutineNow",
-          ).length,
+      const sent = await page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter(
+          (each) => each.type === "runRoutineNow",
+        ),
       );
-      expect(sent).toBe(1);
+      expect(sent).toMatchObject([
+        { id: "routine-backup", runGuard: expect.stringMatching(/^[0-9a-f]{64}$/u) },
+      ]);
     });
   });
 
@@ -203,7 +229,7 @@ for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((eac
 for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((each) => each.phone)!])
   test.describe(`#5276: a routine whose bot's plan was used up, ${size.name}`, () => {
     test.use({ ...contextFor(size, "dark"), timezoneId: "UTC" });
-    test("#5276: the line says until when, and has Run now once that time has passed", async ({
+    test("#5276 #6501: the line says when the plan resets and shows the review only then", async ({
       page,
     }) => {
       const name = "Nightly backup check";
@@ -248,13 +274,18 @@ for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((eac
       await expect(line).toHaveText(
         `“${name}” didn't run today: Claude Code is used up until 2:20 AM.`,
       );
+      await expect(page.getByTestId("run-review")).toHaveCount(0);
       await expect(line.getByRole("button")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: `Run now: ${name}` })).toHaveCount(0);
       await expect(page.getByTestId("transcript")).toHaveScreenshot(
         `routine-plan-out-dark-${size.name}.png`,
       );
       await page.clock.runFor(20 * 60_000);
-      await expect(line.getByRole("button", { name: `Run now: ${name}` })).toBeVisible();
-      await expect(line).toContainText("Claude Code was used up until 2:20 AM.");
+      const run = await backupReview(page, name);
+      await expect(line.or(run)).toHaveText([
+        `“${name}” didn't run today: Claude Code was used up until 2:20 AM.`,
+        "Run now",
+      ]);
       await expect(page.getByTestId("transcript")).toHaveScreenshot(
         `routine-plan-out-reset-dark-${size.name}.png`,
       );

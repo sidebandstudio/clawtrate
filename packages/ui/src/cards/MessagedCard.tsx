@@ -13,19 +13,24 @@ import {
   type Task,
 } from "@clawtrate/core";
 import {
+  useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type AnimationEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import { scrollToMessage } from "../reading-line.ts";
 import { Avatar, type FaceState } from "../Avatar.tsx";
 import { useClawtrateSelector } from "../bridge.tsx";
+import { dueAndWait, RUN_WAIT_WORDS, WORKS_ON_WORDS } from "../bots/works-on-words.ts";
+import { currentRun } from "../live.ts";
 import { Markdown } from "../Markdown.tsx";
 import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
-import { CardThoughtContext, useCardEnv, useStepHandover } from "./context.tsx";
+import { CardThoughtContext, useCardEnv, useStepHandover, type CardEnv } from "./context.tsx";
 import {
   botFor,
   botMessageIds,
@@ -201,6 +206,23 @@ export function BotMessageCardView({
   const first = firstLineOf(card.text);
   const openExchange = useContext(WorkLinksContext)?.openExchange;
   const { ref, open } = useOpenWhile(waiting, env.taskKey, `messaged:${card.id}`);
+  // The way beside the folded line went with the keyboard on it: the line has it.
+  const wayLeft = useRef(false);
+  const beside = useCallback(
+    (way: HTMLButtonElement | null) => () => {
+      // Still on the page here.
+      if (document.activeElement === way) wayLeft.current = true;
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    if (!wayLeft.current) return;
+    wayLeft.current = false;
+    // Moved on already, it is left where it went.
+    const now = document.activeElement;
+    if (now !== null && now !== document.body && now.isConnected) return;
+    ref.current?.querySelector<HTMLElement>(":scope > summary")?.focus({ preventScroll: true });
+  });
   const [exchange, setExchange] = useState<CardExchange | null>(null);
   const { asked, reply, more = false } = exchange ?? {};
   // Said of a folded card too, so it opens on this and not on a line the answer then replaces.
@@ -325,18 +347,20 @@ export function BotMessageCardView({
   };
 
   const canNavigate = canOpen || (task !== null && env.openTask !== null);
-  const openButton = canNavigate && (
-    <button
-      type="button"
-      className="button"
-      data-size="sm"
-      title={task ? undefined : `Open in ${recipient.name}`}
-      aria-label={task ? `Open ${task.title}` : `Open this message in ${recipient.name}'s task`}
-      onClick={(event) => openTheirs(event.currentTarget)}
-    >
-      {task ? `Open ${task.title}` : `Open in ${recipient.name}`}
-    </button>
-  );
+  const openButton = (way?: Ref<HTMLButtonElement>) =>
+    canNavigate && (
+      <button
+        ref={way}
+        type="button"
+        className="button"
+        data-size="sm"
+        title={task ? undefined : `Open in ${recipient.name}`}
+        aria-label={task ? `Open ${task.title}` : `Open this message in ${recipient.name}'s task`}
+        onClick={(event) => openTheirs(event.currentTarget)}
+      >
+        {task ? `Open ${task.title}` : `Open in ${recipient.name}`}
+      </button>
+    );
 
   // One short line in the conversation, centred, that names the recipient; opened, the exchange.
   // While the message is in flight the recipient's Clawling works and a sweep crosses the line;
@@ -403,7 +427,7 @@ export function BotMessageCardView({
               Show the approval
             </button>
           )}
-          {openButton}
+          {openButton()}
           {more && openExchange && recipient.id !== null && (
             <button
               type="button"
@@ -464,7 +488,7 @@ export function BotMessageCardView({
   return (
     <div className="peer-line peer-send">
       {receipt}
-      {shortcut && openButton}
+      {shortcut && openButton(beside)}
     </div>
   );
 }
@@ -665,6 +689,26 @@ function useSentFrom(message: InterSessionMessage, senderId: string | null): str
   return listed || !engine ? key : null;
 }
 
+/** What a routine's run that hasn't begun waits for: its machine, or this chat's running turn. */
+function queuedWait({ awayMachine, transcript }: CardEnv): string {
+  if (awayMachine) return WORKS_ON_WORDS.waitingFor(awayMachine);
+  const ahead = currentRun(transcript);
+  if (!ahead) return RUN_WAIT_WORDS.start;
+  const asked = receivedPending(
+    receivedState(ahead),
+    ahead,
+    transcript.approvals,
+    transcript.questions,
+  );
+  return RUN_WAIT_WORDS[
+    asked === null || runWaits(ahead, transcript) !== undefined
+      ? "work"
+      : asked.kind === "approval"
+        ? "approval"
+        : "answer"
+  ];
+}
+
 /**
  * The receiving side: the message that started a run here, with that run's state. A `routine`'s
  * says "Routine" in the place of its sender, and shows its words with no avatar.
@@ -687,7 +731,9 @@ export function ReceivedCardView({
   const me = env.bot?.name ?? "This bot";
   const state = receivedState(run);
   const [mark, stateWord, tone] = RECEIVED_STATES[state];
-  const waits = state === "waiting" && run ? runWaits(run, env.transcript) : undefined;
+  const due = run && env.dues?.get(run.id);
+  const queued = routine && state === "queued" ? dueAndWait(due, queuedWait(env)) : undefined;
+  const waits = state === "waiting" && run ? runWaits(run, env.transcript) : queued;
   const noBrief = routine && state === "completed" && run?.noBrief === true;
   const word = noBrief ? "No brief posted" : (waits ?? stateWord);
   const first = firstLineOf(message.text);
@@ -780,6 +826,7 @@ export function ReceivedCardView({
         data-run-id={run?.id}
         data-target="routine"
         data-state={noBrief ? "no-brief" : state}
+        data-due={(queued !== undefined && due !== undefined) || undefined}
         data-connection={lost ? "lost" : undefined}
         data-testid="received-card"
         id={id}

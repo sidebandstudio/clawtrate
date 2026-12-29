@@ -1,7 +1,9 @@
 // The connection, tasks and chat: each command as the engine's own.
 import {
   type BridgeCommand,
+  randomId,
   type ReplyQuote,
+  type RetryTarget,
   takenBackSend,
   unansweredSend,
   unsureSend,
@@ -59,6 +61,7 @@ function send(
   queue = false,
   past?: true,
   app?: string,
+  retryOn?: RetryTarget,
 ): Promise<string> {
   const reply = replyTo === undefined ? {} : { replyTo };
   const shown = {
@@ -82,6 +85,7 @@ function send(
       ...(quotes?.length && { quotes }),
       ...(queue && !outgoing.now && { queue: true as const }),
       ...(past && { pastWeekLimit: true as const }),
+      ...(retryOn && { retryOn }),
     };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
@@ -178,26 +182,33 @@ export const TASK_COMMANDS = {
   // Followed before its first message, so nothing of the reply is missed. A message that links
   // threads, or is to a bot with a weekly limit, is made with its task in one write instead, so a
   // link or a limit that refuses it makes nothing; one that went and whose answer was lost is never
-  // given back, as any send's isn't: it may be in its task.
+  // given back, as any send's isn't: it may be in its task. One made `aside` is never the viewer's
+  // to hold: it is followed only while its message goes, beside the viewer's own hold if the person
+  // opens it meanwhile, so letting go here never closes what they opened (#5888).
   async createTask(command, { client, created }) {
     const { botId, text, label } = command;
+    const aside = async (make: () => Promise<string>) => ({ key: await make() });
+    const makes = command.aside ? aside : created;
     const links = await checkedLinks(client, botId, command.linkKeys);
     const limited = Boolean(client.bot(botId)?.weekLimit) || command.pastWeekLimit;
     if (text !== "" && (limited || links.links !== undefined)) {
-      return created(async () => {
+      return makes(async () => {
         const past = command.pastWeekLimit && { pastWeekLimit: true as const };
         const payload = { botId, title: label ?? "", text, ...links, ...past };
         return (await client.sendingNew("task.create", payload)).made[0]!;
       });
     }
-    const task = await givenBack(created(() => newTask(client, botId, label)));
+    const task = await givenBack(makes(() => newTask(client, botId, label)));
     if (text === "") return task;
+    if (command.aside) client.follow(task.key, true);
     // The task is made, by the engine's answer: only its message's own answer may be lost. One
     // whose message the task holds, by the command that sent it, started as it should.
-    await send(client, task.key, text).catch((error: unknown) => {
-      if (arrivedSend(error)) return;
-      throw unansweredSend(error) ? Object.assign(error as Error, { taskMade: true }) : error;
-    });
+    await send(client, task.key, text)
+      .catch((error: unknown) => {
+        if (arrivedSend(error)) return;
+        throw unansweredSend(error) ? Object.assign(error as Error, { taskMade: true }) : error;
+      })
+      .finally(() => command.aside && client.unfollow(task.key, true));
     return task;
   },
   async newTask(command, { client }) {
@@ -272,6 +283,8 @@ export const TASK_COMMANDS = {
         isMessageSendId(id) ? id : undefined,
         false,
         past,
+        undefined,
+        command.retryOn,
       ),
     });
     if (id === undefined) return go();
@@ -387,11 +400,12 @@ export const TASK_COMMANDS = {
       ...(settling && message.createdAt !== undefined && { at: message.createdAt }),
       ...(message.files.length > 0 && sendId !== undefined && { sendId }),
     };
-    if (command.look) return back;
     const { editId } = command;
-    // Under an id it always goes as from an app that keeps quotes: one that doesn't is told before.
-    if (editId !== undefined && message.quotes?.length && !command.replyQuotes)
+    // Under an id it always goes as from an app that keeps quotes: one that doesn't is told before,
+    // and before it keeps a copy without them (`look`), which `findSent` would take it out by.
+    if ((command.look || editId !== undefined) && message.quotes?.length && !command.replyQuotes)
       throw new Error(QUOTES_KEPT);
+    if (command.look) return back;
     if (editId === undefined)
       await client.command("queued.take-back", {
         messageId: message.id,
@@ -419,16 +433,23 @@ export const TASK_COMMANDS = {
   },
 
   async answerQuestion(command, { client, mine }) {
-    const request = requestOf(client, mine(command.key), command.questionId, "question");
+    const key = mine(command.key);
+    const request = requestOf(client, key, command.questionId, "question");
+    if (request.secret) {
+      // Only the run that asked takes it, whichever engine this is.
+      const turn = client.record(key)?.turns.find((each) => each.id === request.turnId);
+      if (request.status !== "open" || turn?.status !== "running" || turn.stopRequested)
+        throw new Error(NOT_OPEN_QUESTION);
+    }
     const keys = Object.keys(command.answers);
     const given = command.answers[ANSWER];
     if (keys.length !== 1 || given?.length !== 1) throw new Error(ONE_ANSWER);
     const answer = answerOf(request, given[0]);
-    await client.command("request.answer", {
-      turnId: request.turnId,
-      requestId: request.id,
-      answer,
-    });
+    const payload = { turnId: request.turnId, requestId: request.id, answer };
+    // A private one goes once. After a drop its question says whether it is needed again.
+    if (request.secret)
+      await client.commandOnce("request.answer", payload, `private-answer:${randomId()}`);
+    else await client.command("request.answer", payload);
   },
   async dismissQuestion(command, { client, mine }) {
     const request = requestOf(client, mine(command.key), command.questionId, "question");
@@ -437,6 +458,7 @@ export const TASK_COMMANDS = {
   async answerLateQuestion(command, { client, mine }) {
     const id = cardId({ turnId: command.runId, id: command.toolCallId });
     const request = requestOf(client, mine(command.key), id, "question");
+    if (request.secret && command.choice !== "skip") throw new Error(NOT_OPEN_QUESTION);
     const ids = { turnId: request.turnId, requestId: request.id };
     const { made } =
       command.choice === "skip"
@@ -451,10 +473,33 @@ export const TASK_COMMANDS = {
   async resolveApproval(command, { client, mine }) {
     const request = requestOf(client, mine(command.key), command.approvalId, "approval");
     const permission = request.action?.computer;
-    // A no to the use of the Mac is a skip, whether or not its card lists a no of its own.
-    if (permission === "consent" && command.decision === "deny") {
+    // A no skips both consent and Mac setup. Setup lists only Open System Settings.
+    if (permission !== undefined && command.decision === "deny") {
       if (command.installClawtrate !== undefined) throw new Error(NO_SUCH_DECISION);
       await client.command("request.skip", { turnId: request.turnId, requestId: request.id });
+      return;
+    }
+    const { readScope } = command;
+    if (readScope !== undefined) {
+      const action = request.action;
+      const offered = action?.readScope;
+      if (
+        command.decision !== "allow-always" ||
+        action?.kind !== "tool" ||
+        action.tool !== "Read" ||
+        !offered ||
+        offered === "once" ||
+        offered.kind !== readScope.kind ||
+        offered.path !== readScope.path ||
+        optionFor(request, "allow-once") !== "allow_once"
+      )
+        throw new Error(NO_SUCH_DECISION);
+      await client.command("request.answer", {
+        turnId: request.turnId,
+        requestId: request.id,
+        // A previous engine understands just this one use. Never send it an unscoped "always".
+        answer: { optionId: "allow_once", readScope },
+      });
       return;
     }
     const optionId = optionFor(request, command.decision);

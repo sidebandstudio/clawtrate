@@ -2,14 +2,16 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { soon } from "../../engine/test/chat-service-stand-in.ts";
 import { Awake } from "../src/day.ts";
+import { EngineRoom } from "../src/engine-room.ts";
 import { InstallationRoom } from "../src/installation-room.ts";
+import { LINES } from "../src/words.ts";
 import { ANSWER, MINUTE, SLACK, talks } from "./chat-both-ends.ts";
 import { atSlack, bothEnds, chosen, type Ends } from "./chat-ends.ts";
 import { BOT } from "./stand-ins.ts";
 
 talks(SLACK);
 
-/** Slack tells that this direct message was deleted, and only then brings it. */
+/** Slack tells that this direct message was deleted, and only then brings it. Gives what brought it. */
 async function deletedFirst({ world }: Ends, text: string, more: object = {}) {
   const ts = (world.now() / 1000).toFixed(6);
   const message = world.direct(text, { ts, ...more });
@@ -21,8 +23,10 @@ async function deletedFirst({ world }: Ends, text: string, more: object = {}) {
     }),
   );
   await world.host.settled();
-  await world.post(world.event(message));
+  const late = world.event(message);
+  await world.post(late);
   await world.host.settled();
+  return late;
 }
 
 it("#5896: Slack can report a deleted direct message before the message itself, also the first one", async () => {
@@ -59,6 +63,91 @@ it("#5896: a deleted reply leaves the line of a question that waits in its threa
   await soon(() => expect(person.sees()).toEqual([ANSWER]));
   await ends.quiet();
   expect(ends.given).toHaveLength(1);
+});
+
+/** The word of a new chat comes back late from the engine's room, as over a slow network. */
+function slowNewChat() {
+  let slowed = 0;
+  const { deliver } = EngineRoom.prototype;
+  const spy = vi.spyOn(EngineRoom.prototype, "deliver").mockImplementation(async function (
+    this: EngineRoom,
+    delivery,
+  ) {
+    const said = await deliver.call(this, delivery);
+    if (!("text" in delivery) || !delivery.text.includes("new chat")) return said;
+    // Longer than the sign waits for it.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    slowed += 1;
+    return said;
+  });
+  onTestFinished(() => spy.mockRestore());
+  return () => slowed;
+}
+
+describe.each(["at once", "late"])("a new chat beside a waiting question, answered %s", (when) => {
+  /** A question that waits for its computer, with the line that says so. */
+  async function waiting() {
+    const ends = await bothEnds();
+    const person = atSlack(ends);
+    await ends.link(person, "own");
+    await ends.offline();
+    const thread = await person.types("Is the light on?");
+    await ends.waits(1);
+    await ends.passes(11_000);
+    const waits = person.sees();
+    expect(waits).toEqual([LINES.held("Maple")]);
+    return { ends, person, thread, waits, slowed: when === "late" ? slowNewChat() : () => 1 };
+  }
+
+  it.each(["Slack's own sign", "a line of the service's own"])(
+    "#6548: deleted before it came, it leaves the question's line, beside %s",
+    async (sign) => {
+      const { ends, person, thread, waits, slowed } = await waiting();
+      if (sign !== "Slack's own sign")
+        ends.world.slack.next("agents.sessions.setStatus", {
+          answer: { ok: false, error: "feature_disabled" },
+        });
+      await deletedFirst(ends, "new chat", { thread_ts: thread });
+      expect(slowed()).toBe(1);
+      expect(person.sees()).toEqual(waits);
+      expect(ends.world.waiting()).toHaveLength(1);
+      await ends.online();
+      await soon(() => expect(person.sees()).toEqual([ANSWER]));
+      await ends.quiet();
+      expect(person.sees()).toEqual([ANSWER]);
+      expect(ends.given).toHaveLength(1);
+    },
+  );
+
+  it("#6548: deleted before it came, it does nothing when Slack brings it again after a restart", async () => {
+    const { ends, person, thread, waits } = await waiting();
+    const late = await deletedFirst(ends, "new chat", { thread_ts: thread });
+    expect(person.sees()).toEqual(waits);
+    await ends.world.restart();
+    await ends.world.post(late);
+    await ends.world.host.settled();
+    expect(person.sees()).toEqual(waits);
+    // A question's words are never written down, so one that waited over a restart won't run.
+    await ends.online();
+    await soon(() => expect(person.sees()).toEqual([LINES.unreachable("Maple")]));
+    await ends.quiet();
+    expect(person.sees()).toEqual([LINES.unreachable("Maple")]);
+    expect(ends.given).toEqual([]);
+  });
+
+  it("#6548: not deleted, it takes the question's place and its line away", async () => {
+    const { ends, person, thread, waits, slowed } = await waiting();
+    const [first] = ends.world.waiting();
+    await person.types("new chat", "own", { thread });
+    await ends.world.host.settled();
+    expect(slowed()).toBe(1);
+    expect(person.sees()).not.toEqual(expect.arrayContaining(waits));
+    expect(ends.world.waiting().map(({ eventId }) => eventId)).not.toContain(first!.eventId);
+    await ends.online();
+    await soon(() => expect(person.sees()).toEqual(["New chat. What should Maple do?"]));
+    await ends.quiet();
+    expect(ends.given).toEqual([]);
+  });
 });
 
 it("#5896: a late new chat at Slack starts the chat before the later question runs", async () => {

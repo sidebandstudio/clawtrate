@@ -251,9 +251,26 @@ export function botMovedLine(
 }
 
 /**
+ * Whether a bot on `agent` that asks before changes asks before every command, also one that changes
+ * nothing. OpenCode does, and nothing can be allowed for good there.
+ */
+export const asksEveryCommand = (agent: string | undefined): boolean => agent === "opencode";
+
+/**
+ * Which commands a bot that asks before changes asks about, by its agent, after "asks before it
+ * changes …, or": in its first chat, beside its switch and where it is made a team's lead. `isNew`:
+ * the bot isn't made yet, so nothing was allowed.
+ */
+export const asksAboutCommands = (agent: string, isNew = false): string => {
+  if (asksEveryCommand(agent)) return "runs a command";
+  return `runs a command that changes something${isNew ? "" : ", unless that was already allowed"}`;
+};
+
+/**
  * What the first chat with the bot `name` says it does by itself and when it asks, as it is set: by
  * its setting, what its agent asks about and its rules. For a bot held to its setting alone, never
- * for one on an agent that decides by itself when it asks.
+ * for one on an agent that decides by itself when it asks. `kept`: the line stays in the chat as it
+ * is, so what it says of asking holds only with the setting on, which it names.
  */
 export function doesByItself(
   name: string,
@@ -262,11 +279,13 @@ export function doesByItself(
     agent,
     rules,
     askFirst = [],
+    kept,
   }: {
     permissions: "full" | "ask";
     agent: string;
     rules?: { readonly deny: readonly string[]; readonly writeOnly?: readonly string[] } | null;
     askFirst?: readonly string[];
+    kept?: true;
   },
 ): string {
   const deny = rules?.deny ?? [];
@@ -277,11 +296,6 @@ export function doesByItself(
       : "can read and change files and run commands without asking";
     return `${name} ${does}. Some things, such as deleting a bot, still need a yes.`;
   }
-  // OpenCode asks before every command, and nothing can be allowed for good there.
-  const asks =
-    agent === "opencode"
-      ? "runs a command"
-      : "runs a command that changes something, unless that was already allowed";
   // OpenCode allows external directories and Codex's read-only sandbox allows reads outside
   // the folder. Some files still ask, so never promise all of them.
   let does = "can answer by itself";
@@ -291,7 +305,10 @@ export function doesByItself(
         ? "can answer by itself and read most files on the computer it runs on"
         : "can answer and read most files in its folder by itself";
   }
-  return `${name} ${does}. It asks before it changes files or ${asks}.${ruled ? " Its rules can also stop it or make it ask." : ""}`;
+  const asks = `before it changes files or ${asksAboutCommands(agent)}.${ruled ? " Its rules can also stop it or make it ask." : ""}`;
+  return kept
+    ? `With Ask before changes on, ${name} ${does}, and asks ${asks}`
+    : `${name} ${does}. It asks ${asks}`;
 }
 
 /** Claude Code's tools that write a file: denying all of them holds the bot's writes too. */

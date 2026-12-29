@@ -359,6 +359,9 @@ vi.mock("electron", () => {
             "clawtrate:chat-on-screen",
             "clawtrate:computer-keys",
             "clawtrate:storage-written",
+            "clawtrate:drafts-changed",
+            "clawtrate:drafts-are",
+            "clawtrate:unsent",
           ].includes(channel)
         )
           recorded.handlers.set(channel, handler);
@@ -369,7 +372,13 @@ vi.mock("electron", () => {
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
     Menu: {
-      getApplicationMenu: () => ({ popup: recorded.popup }),
+      getApplicationMenu: () => ({
+        popup: recorded.popup,
+        getMenuItemById: (id: string) =>
+          recorded.menu
+            .flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []))
+            .find((item) => item.id === id),
+      }),
       buildFromTemplate: (items: MenuItemConstructorOptions[]) => {
         const listeners = new Map<string, () => void>();
         return Object.defineProperties(items, {
@@ -1017,6 +1026,40 @@ it.each([
   },
 );
 
+it.each([
+  ["darwin", "before-quit"],
+  ["darwin", "before-quit-for-update"],
+  ["darwin", "shutdown"],
+  ["win32", "before-quit"],
+] as const)(
+  "#6853: the second copy of an unsent message has the last words before the app ends, on %s at %s",
+  async (os, event) => {
+    const { webContents } = await startWith(os, []);
+    const own = { sender: webContents, senderFrame: webContents.mainFrame };
+    const change = (value: string, by: object = own) =>
+      recorded.handlers.get("clawtrate:drafts-changed")!(
+        by,
+        [{ name: "clawtrate.draft.engine:e1|t1", value }],
+        false,
+      );
+    recorded.handlers.get("clawtrate:drafts-are")!(own, { id: null, drafts: [], aside: false });
+    change("Water the beds");
+    // Another page has no say in it, and isn't told what is there.
+    const other = { ...own, senderFrame: { ...own.senderFrame } };
+    change("Not the app's", other);
+    const ask = recorded.handlers.get("clawtrate:draft-copy")!;
+    await expect(ask(other)).rejects.toThrow();
+    if (event === "before-quit") quit();
+    else emit(event);
+    const text = readFileSync(join(dataDir, "unsent-words", "words"), "utf8");
+    expect(text).toContain("Water the beds");
+    expect(text).not.toContain("Not the app's");
+    expect(await ask(own)).toMatchObject({
+      drafts: [["clawtrate.draft.engine:e1|t1", "Water the beds"]],
+    });
+  },
+);
+
 it("#5865: the app page's word that it wrote something puts it on the disk soon, and no other page's does", async () => {
   const { webContents } = await startWith("darwin", []);
   const wrote = recorded.handlers.get("clawtrate:storage-written")!;
@@ -1480,6 +1523,11 @@ describe("Clawtrate links at startup", () => {
     const hello = vi.fn();
     const reply = recorded.handlers.get("clawtrate:hello")!({ sender: first.webContents });
     const answered = Promise.resolve(reply).then(hello);
+    // So does the second copy of unsent messages (#6853): the page asks for it first of all.
+    const copy = recorded.handlers.get("clawtrate:draft-copy")!({
+      sender: first.webContents,
+      senderFrame: first.webContents.mainFrame,
+    });
     emit("second-instance", {}, []);
     await Promise.resolve();
     expect(recorded.windows).toHaveLength(1);
@@ -1487,6 +1535,7 @@ describe("Clawtrate links at startup", () => {
     expect(recorded.calls).not.toContain("show");
     engineReady();
     await Promise.all([shown, answered]);
+    await expect(copy).resolves.toBeNull();
     expect(recorded.calls).toContain("show");
     expect(hello).toHaveBeenCalledWith(expect.objectContaining({ state: expect.any(Object) }));
     expect(fromPage(first)).toEqual(valid(1, "Early"));
@@ -2813,6 +2862,61 @@ describe("quitting with bots on this Mac", () => {
     },
   );
 
+  /** The page says that the words of Otto's main task can't be kept. */
+  const loses = ({ webContents }: FakeWindow, lost: unknown = ["engine:none|agent:a:main"]) =>
+    recorded.handlers.get("clawtrate:unsent")!(
+      { sender: webContents, senderFrame: webContents.mainFrame },
+      true,
+      lost,
+    );
+  const LOSES = "Some of your words can't be kept. Quit and lose them?";
+
+  it("#6988: Quit asks about words that can't be kept, and Cancel, its default, leaves the app as it is", async () => {
+    recorded.tasks = { a: [{ ...open, status: "done" }] };
+    const window = await startWith("darwin", []);
+    loses(window);
+    expect(quit()).toBe(true);
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        ...{ message: LOSES, detail: expect.stringMatching(/^They're in /) },
+        ...{ buttons: ["Cancel", "Quit anyway"], defaultId: 0, cancelId: 0 },
+      }),
+    );
+    expect([window.closed, recorded.quits]).toEqual([false, 0]);
+    expect(recorded.calls).not.toContain("hide");
+    // Kept by now, or anything but a list: nothing to ask.
+    for (const none of [[], "engine:none|t1"]) {
+      loses(window, none);
+      quit();
+    }
+    expect(recorded.ask).toHaveBeenCalledOnce();
+  });
+
+  it("#6988: Quit anyway quits, asked once", async () => {
+    recorded.ask.mockReturnValue(1);
+    loses(await startWith("darwin", []));
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    await gone();
+    expect(recorded.ask).toHaveBeenCalledOnce();
+  });
+
+  it.each<[string, (window: FakeWindow) => void]>([
+    ["crashed", (win) => win.webContents.emit("render-process-gone", {}, { reason: "crashed" })],
+    ["loads again", (win) => void commit(win, PAGE)],
+    ["is still to load", (win) => void commit(win, "data:text/html,")],
+    ["goes as the Mac shuts down", () => emit("shutdown")],
+  ])("#6988: a quit asks and waits for nothing once the page %s", async (_, goes) => {
+    const window = await startWith("darwin", []);
+    loses(window);
+    goes(window);
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    await gone();
+    expect(recorded.ask).not.toHaveBeenCalled();
+    expect(recorded.sheet).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["put away", (window: FakeWindow) => window.close()],
     ["minimized", (window: FakeWindow) => (window.minimized = true)],
@@ -3080,6 +3184,33 @@ describe("#4760: the window the person closes on a Mac is put away", () => {
     return window;
   }
 
+  it("#7243: a covered chat stays followed unseen when the Mac window comes back", async () => {
+    const away = vi.fn();
+    recorded.session = { apply: async () => undefined, openTasks: () => new Set(), away };
+    const window = await shown();
+    const page = { sender: window.webContents, senderFrame: window.webContents.mainFrame };
+    const { origin } = (await recorded.handlers.get("clawtrate:hello")!(page)) as {
+      origin: string;
+    };
+    const onScreen = recorded.handlers.get("clawtrate:chat-on-screen")!;
+    onScreen(page, null);
+    await recorded.handlers.get("clawtrate:command")!(
+      page,
+      { type: "openSession", key: "plan" },
+      origin,
+    );
+    expect(away).toHaveBeenLastCalledWith(true);
+    onScreen(page, "plan");
+    expect(away).toHaveBeenLastCalledWith(false);
+    onScreen(page, null);
+    expect(away).toHaveBeenLastCalledWith(true);
+    window.close();
+    emit("activate", {}, false);
+    expect(away).toHaveBeenLastCalledWith(true);
+    onScreen(page, "plan");
+    expect(away).toHaveBeenLastCalledWith(false);
+  });
+
   it("#4760: closing keeps the same window, and the Dock icon, a second launch and a link bring it back; a minimized one stays in the Dock", async () => {
     const window = await shown();
     for (const back of [
@@ -3125,17 +3256,47 @@ describe("#4760: the window the person closes on a Mac is put away", () => {
     expect(focused()).toBe(true);
   });
 
-  it("#4760: the menu's commands reach the window shown, never one put away, and again once macOS shows it by its own menus", async () => {
+  it.each(["Settings…", "New Task"])(
+    "#7393: choosing %s restores the same window before sending the command once",
+    async (label) => {
+      const window = await shown();
+      const item = recorded.menu
+        .flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []))
+        .find((entry) => entry.label === label)!;
+      const click = item.click as () => void;
+      window.minimized = true;
+      recorded.calls.length = 0;
+      click();
+      expect(recorded.calls).toEqual([
+        "restore",
+        "show",
+        "focus",
+        "send clawtrate:shortcut with data",
+      ]);
+      window.minimized = false;
+      window.close();
+      recorded.calls.length = 0;
+      click();
+      expect(recorded.calls).toEqual(["show", "focus", "send clawtrate:shortcut with data"]);
+      expect(recorded.windows).toHaveLength(1);
+      close(window);
+      expect(item.enabled).toBe(false);
+      emit("activate", {}, false);
+      expect(item.enabled).toBe(true);
+    },
+  );
+
+  it("#4760: the menu's keys reach the window shown, never one put away, and again once macOS shows it by its own menus", async () => {
     const window = await shown();
     const newTask = recorded.menu
       .flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []))
-      .find((item) => item.label === "New Task")!.click as () => void;
+      .find((item) => item.label === "New Task")!.click as (...args: unknown[]) => void;
     recorded.calls.length = 0;
     newTask();
     expect(recorded.calls).toEqual(["send clawtrate:shortcut with data"]);
     window.close();
     recorded.calls.length = 0;
-    newTask();
+    newTask(undefined, undefined, { triggeredByAccelerator: true });
     expect(recorded.calls).toEqual([]);
     // The Window menu or the Dock icon's menu shows it, with no word to the app first.
     window.show();

@@ -88,33 +88,32 @@ it("#5356: typing an answer still counts once the run has ended, until the perso
     // Chosen for another question, it says nothing of this one.
     expect(composerFor(ended, { ...HERE, queueFor: "another" })).toMatchObject(ANSWERS);
   }
-  // The older of two, as while the bot waits, and a secret one as any other.
+  // The older of two, as while the bot waits. A secret one takes none: it would be a message.
   const two = chat(asks("q1"), asks("q2", { secret: true }), ends("stopped"));
   expect(composerFor(two, HERE).answers?.id).toBe(two.questions[0]!.id);
   const secret = composerFor(chat(asks("q1", { secret: true }), ends("stopped")), HERE);
-  expect(secret).toMatchObject(ANSWERS);
-  expect(secret.answers?.questions[0]?.secret).toBe(true);
+  expect(secret).toMatchObject({ placeholder: "Message Ada", mode: "send", answers: null });
 });
 
 it("#4124: words typed where a secret is asked for are its answer, however they begin and whatever is beside them", () => {
-  for (const told of [[], [ends("stopped")]]) {
-    const asks1 = chat(asks("q1", { secret: true }), ...told);
-    const { id } = asks1.questions[0]!;
-    // It may begin as a command does.
-    expect(composerFor(asks1, { ...HERE, command: true })).toMatchObject({
-      ...ANSWERS,
-      answers: { id },
-    });
-    for (const more of [{}, { command: true }, { wordsOnly: false }])
-      expect(secretAsked(asks1, { ...HERE, ...more })).toBe(id);
-    expect(secretAsked(asks1, { ...HERE, connected: false, canAnswer: false })).toBe(id);
-    // The person writes a message instead, or may not answer here.
-    expect(secretAsked(asks1, { ...HERE, queueSends: true, queueFor: id })).toBeNull();
-    expect(secretAsked(asks1, { ...HERE, canAnswer: false })).toBeNull();
-  }
+  const asks1 = chat(asks("q1", { secret: true }));
+  const { id } = asks1.questions[0]!;
+  // It may begin as a command does.
+  expect(composerFor(asks1, { ...HERE, command: true })).toMatchObject({
+    ...ANSWERS,
+    answers: { id },
+  });
+  for (const more of [{}, { command: true }, { wordsOnly: false }])
+    expect(secretAsked(asks1, { ...HERE, ...more })).toBe(id);
+  expect(secretAsked(asks1, { ...HERE, connected: false, canAnswer: false })).toBe(id);
+  // The person writes a message instead, or may not answer here.
+  expect(secretAsked(asks1, { ...HERE, queueSends: true, queueFor: id })).toBeNull();
+  expect(secretAsked(asks1, { ...HERE, canAnswer: false })).toBeNull();
   expect(secretAsked(chat(asks("q1")), HERE)).toBeNull();
-  const passed = chat(asks("q1", { secret: true }), ends("stopped"), person("m2", 2));
-  expect(secretAsked(passed, HERE)).toBeNull();
+  // Only the run that asked takes one.
+  const over = [asks("q1", { secret: true }), ends("stopped")] as const;
+  for (const told of [chat(...over), chat(...over, person("m2", 2))])
+    expect(secretAsked(told, HERE)).toBeNull();
 });
 
 it.each<[string, Told[], object?]>([
@@ -181,6 +180,7 @@ type Props = {
   onChange(event: unknown): void;
   onKeyDown(event: unknown): void;
   onClick(): void;
+  onClose(refocus: boolean): void;
   entries: Row[];
 };
 const none = () => {};
@@ -238,12 +238,13 @@ async function box(first: Transcript) {
     },
     /** How the words would go, as the word beside Send says it. */
     word: () =>
-      ["Answer", "Message", "After"].find(
+      ["Answer", "Message", "After", "Now"].find(
         (label) => all({ "aria-label": `How to send: ${label}` }).length > 0,
       ),
     openMenu: (label: string) =>
       act(() => all({ "aria-label": `How to send: ${label}` })[0]!.onClick()),
     menu: () => all({ label: "How to send" })[0]!.entries,
+    closeMenu: () => act(() => all({ label: "How to send" })[0]!.onClose(false)),
     /** The props of the first `part` drawn that has them. */
     part: <P>(name: string) =>
       tree.root.findAll((each) => name in each.props)[0]!.props as unknown as P,
@@ -338,6 +339,50 @@ it.each<[string, Transcript, object, string]>([
   expect(types(at.sent)).not.toContain("answerQuestion");
   expect(at.sent).toHaveLength(1);
   expect(at.word()).toBe(word);
+  await at.close();
+});
+
+it("#7407: a file waits for a run on another computer, in the queue and when taken back", async () => {
+  const file = { id: "f1", name: "beds.pdf", type: "application/pdf", size: 12 };
+  const running: Told[] = [
+    ends("finished"),
+    person("m2", 2, { startsTurn: "u2", worksOn: "studio" }),
+    ["turn.began", { turnId: "u2", canSteer: true }],
+  ];
+  const waiting = (files: (typeof file)[]) =>
+    chat(...running, person("m3", 3, { startsTurn: "u3", worksOn: "studio", files }));
+  const at = await box(waiting([file]));
+  const row = () => at.part<{ steers: boolean; onTakenBack(back: object): void }>("onTakenBack");
+  expect(row().steers).toBe(false);
+  await at.type("Just words");
+  expect(at.word()).toBe("Now");
+  await at.type("");
+  await act(() =>
+    row().onTakenBack({
+      text: "Read this",
+      attachments: [
+        { id: file.id, fileName: file.name, mimeType: file.type, sizeBytes: file.size },
+      ],
+    }),
+  );
+  // A different waiting message with no files can still join, whatever is in the box.
+  await at.now(waiting([]));
+  expect(row().steers).toBe(true);
+  expect(at.word()).toBe("After");
+  await at.openMenu("After");
+  expect(at.menu().map(({ label }) => label)).not.toContain("Tell it now");
+  await at.closeMenu();
+  await at.now(chat());
+  expect(at.word()).toBe("Now");
+  await at.now(chat(...running));
+  await at.enter();
+  expect(at.sent).toContainEqual(
+    expect.objectContaining({
+      type: "sendMessage",
+      mode: "queue",
+      attachmentIds: ["f1"],
+    }),
+  );
   await at.close();
 });
 

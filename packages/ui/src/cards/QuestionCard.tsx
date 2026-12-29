@@ -32,6 +32,7 @@ import {
   optionsLine,
   ownAnswerName,
   pendingTitle,
+  privateAnswerWords,
   progressWords,
   QUESTION_WORDS,
   readsOnly,
@@ -45,11 +46,13 @@ import {
   type Drafts,
 } from "./question-draft.ts";
 import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
+import { secretOver } from "./placement.ts";
 import { settlingRaw } from "./raw.ts";
+import { useAnswerMask } from "../answer-mask.tsx";
 import { useBridge } from "../bridge.tsx";
 import { QuestionText } from "../Markdown.tsx";
 import { shownStamp } from "../stamp.ts";
-import { engineMachine } from "../format.ts";
+import { clockTime, engineMachine } from "../format.ts";
 import { draftScopeOf } from "../legacy-drafts.ts";
 
 /**
@@ -189,7 +192,9 @@ export function QuestionCardView({
             <h2 className="request-title">
               <QuestionText text={itemTitle(item)} plain={asksApproval(card)} />
             </h2>
-            {card.status === "answered" ? (
+            {card.status === "answered" && card.delivery !== undefined ? (
+              <PrivateAnswer card={card} />
+            ) : card.status === "answered" ? (
               answeredRows(item, card.answers?.[item.id]).map((row, index) => (
                 <div className="answer" key={index}>
                   {row.letter ? (
@@ -248,6 +253,7 @@ export function QuestionCardView({
 
   return (
     <PendingQuestion
+      key={draftKeyOf(env, card.id)}
       card={card}
       domId={domId}
       name={name}
@@ -255,6 +261,28 @@ export function QuestionCardView({
       track={track}
       answerOnly={answerOnly}
     />
+  );
+}
+
+/** What became of an answer the engine keeps no words of, in place of them. */
+function PrivateAnswer({ card }: { card: Question }) {
+  const given = card.delivery === "given";
+  return (
+    <div className="answer">
+      <span />
+      <span>
+        {privateAnswerWords(card)}
+        {given && card.answeredAt !== undefined && (
+          <>
+            {" "}
+            <time dateTime={new Date(card.answeredAt).toISOString()}>
+              {clockTime(card.answeredAt)}
+            </time>
+          </>
+        )}
+      </span>
+      {given && <Glyph state="check" />}
+    </div>
   );
 }
 
@@ -279,6 +307,8 @@ function PendingQuestion({
   const several = items.length > 1;
   const plain = asksApproval(card);
   const instant = answersAtOnce(items);
+  // Only the run that asked takes a private answer: once it is over, the card takes none.
+  const over = secretOver(card, env.runOf(card.runId));
   const draftKey = draftKeyOf(env, card.id);
   const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey) ?? {});
   const setDrafts = (next: Drafts) => {
@@ -289,6 +319,12 @@ function PendingQuestion({
     );
     setDraftsState(next);
   };
+  // Nothing takes what was typed for it then, so nothing holds it.
+  useEffect(() => {
+    if (!over) return;
+    keptDrafts.delete(draftKey);
+    setDraftsState({});
+  }, [over, draftKey]);
   const [focusIndex, setFocusIndex] = useState<Record<string, number>>({});
   const draftFor = (id: string) => draftOf(drafts, id);
   const readOnly = readsOnly(env.connected, env.connection.canAnswer);
@@ -298,11 +334,13 @@ function PendingQuestion({
   // Why the last press wasn't taken, when core refused it without recording it on the card.
   const [refused, setRefused] = useState<Refusal | null>(null);
   const busy = card.submitting || pressing;
+  const { mask, hide } = useAnswerMask(draftKey, busy || readOnly || over);
 
-  const ready = readyToSend(items, drafts);
+  const ready = !over && readyToSend(items, drafts);
 
   const press = (command: QuestionPress) => {
     if (busy) return;
+    hide();
     setPressing(true);
     setRefused(null);
     const over = card.error;
@@ -328,14 +366,17 @@ function PendingQuestion({
   const choose = (item: QuestionItem, index: number) => {
     if (busy || readOnly) return;
     // Choosing an option clears the typed answer; several answers toggle.
+    if (item.secret) hide();
     const next = { ...drafts, [item.id]: chooseOption(item, draftFor(item.id), index) };
     setDrafts(next);
     setFocusIndex((current) => ({ ...current, [item.id]: index }));
     if (instant) submit(next);
   };
 
-  const type = (item: QuestionItem, own: string) =>
+  const type = (item: QuestionItem, own: string) => {
+    if (own === "" && item.secret) hide();
     setDrafts({ ...drafts, [item.id]: typedDraft(own) });
+  };
 
   const optionRefs = useRef<Record<string, Array<HTMLButtonElement | null>>>({});
 
@@ -387,6 +428,12 @@ function PendingQuestion({
       return;
     }
     if (event.key === "Escape" && !readOnly) {
+      // The key that cleared the field can't also skip the question or close its dialog.
+      if (event.repeat || busy) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const target = event.target as HTMLElement;
       const field = target.closest<HTMLElement>("[data-question]");
       const id = field?.dataset.question;
@@ -444,8 +491,17 @@ function PendingQuestion({
           </button>
         )}
       </header>
-      {items.map((item, number) => {
+      {over && !readOnly && (
+        <p className="request-ended">
+          {QUESTION_WORDS.asksAgain(name, card.delivery === "not-given")}
+        </p>
+      )}
+      {card.delivery === "not-given" && !over && !readOnly && (
+        <p className="request-ended">{QUESTION_WORDS.notGiven(name)}</p>
+      )}
+      {(over ? [] : items).map((item, number) => {
         const draft = draftFor(item.id);
+        const answer = mask(item.secret ? item.id : null, draft.own, several ? number : undefined);
         const focused = focusIndex[item.id] ?? draft.picked[0] ?? 0;
         const title = titleWords(card, item);
         return (
@@ -494,6 +550,7 @@ function PendingQuestion({
             {item.allowsOther && !readOnly && (
               <div className="own-answer" data-keeps-words="" onMouseDown={focusField}>
                 <textarea
+                  {...answer.field}
                   rows={1}
                   aria-label={ownAnswerName(several, number)}
                   placeholder={QUESTION_WORDS.ownAnswer}
@@ -518,6 +575,7 @@ function PendingQuestion({
                     }
                   }}
                 />
+                {answer.control}
                 {instant && (
                   <button
                     type="button"
@@ -541,7 +599,7 @@ function PendingQuestion({
           <b>{QUESTION_WORDS.couldNotSend}</b> {failure}
         </p>
       )}
-      {!instant && !readOnly && (
+      {!instant && !readOnly && !over && (
         <div className="request-actions">
           <button
             type="button"

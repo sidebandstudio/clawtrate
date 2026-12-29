@@ -1,22 +1,33 @@
 // What was typed for a bot or a computer and not sent or saved goes with it: the message drafts of its
-// tasks, its answers and notes, and what was typed on the pages of its Settings.
-import { mainTaskKey, type Bot, type BotHome } from "@clawtrate/core";
+// tasks, its answers and notes, what was typed on the pages of its Settings, and a computer's app entries.
+import { mainTaskKey, MAX_BOTS, type Bot, type BotHome } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
+import { extraEntries, onEntryCopy } from "../apps/entry-copy.ts";
 import {
+  appWritesOf,
   draftKeys,
+  forgetAppWrites,
   forgetWords,
   hasWords,
   readDraft,
+  storedNames,
   unkeptDrafts,
   wordKeys,
   writeDraft,
 } from "../kept-drafts.ts";
 import { keysWithFiles } from "../kept-file-lists.ts";
 import { keysWithSends, onKeptSends } from "../kept-sends.ts";
+import { forgetBotSheets, forgetSheets, hasSheets } from "../kept-sheets.ts";
 import { tasksWithQuotes } from "../quotes.ts";
+import { routinePrefix } from "../routines/kept.ts";
 import { isDeleted } from "../unsent-here.ts";
 import { isForm } from "./bot-forms.ts";
-import { anyUnsaved, forgetInstructions, forgetInstructionsOf } from "./Instructions.tsx";
+import {
+  adoptInstructions,
+  anyUnsaved,
+  forgetInstructions,
+  forgetInstructionsOf,
+} from "./Instructions.tsx";
 import { botsTypedFor, forgetPageDrafts, isPageDraft } from "./page-drafts.ts";
 
 /** The bot was deleted, with those tasks. */
@@ -25,6 +36,7 @@ export function forgetBot(
   botId: string,
   taskKeys: readonly string[],
 ): void {
+  if (engineId !== null) forgetBotSheets(engineId, botId);
   forgetInstructions(engineId, botId);
   forgetPageDrafts(engineId, botId);
   // With what was typed before its main conversation had arrived.
@@ -71,8 +83,11 @@ const read = new Set<string>();
  * An engine's bots, first read in this start: what was typed for one that isn't there any more
  * goes, also for one deleted on another device. Only then: later, Undo may still bring one back.
  */
-export function endGone(engineId: string, bots: readonly Pick<Bot, "id">[]): void {
+export function endGone(engineId: string, bots: readonly Pick<Bot, "id" | "createdAt">[]): void {
   if (read.has(engineId)) return;
+  adoptInstructions(engineId, bots);
+  // A bounded list can identify those it includes, but says nothing about the rest.
+  if (bots.length >= MAX_BOTS) return;
   read.add(engineId);
   const there = (botId: string) => bots.some((bot) => bot.id === botId);
   const start = goneAt(engineId);
@@ -110,13 +125,20 @@ export function forgetComputer(engineId: string | null): void {
   if (engineId === null) return;
   forgetWords(engineId);
   forgetInstructionsOf(engineId);
+  forgetAppWrites(engineId);
+  forgetSheets(engineId);
 }
 
-/** What of an engine `forgetComputer` would delete: the chats with words or files not sent, and the rest. */
-export type TypedFor = { chats: number; unsaved: boolean };
+/**
+ * What of an engine `forgetComputer` would delete: the chats with words or files not sent, the app
+ * entries that still wait to be saved (#7835), and the rest.
+ */
+export type TypedFor = { chats: number; entries: number; unsaved: boolean };
 export function typedFor(engineId: string): TypedFor {
   const start = `engine:${engineId}|`;
-  const drafts = draftKeys(start).filter(hasWords);
+  // A routine's form is no chat: `hasSheets` tells of it.
+  const forms = routinePrefix(engineId);
+  const drafts = draftKeys(start).filter((key) => !key.startsWith(forms) && hasWords(key));
   const words = wordKeys().filter((key) => key.startsWith(start));
   const chats = new Set([
     ...[
@@ -130,34 +152,39 @@ export function typedFor(engineId: string): TypedFor {
       .flatMap((key) => tasksIn(key)[2] ?? []),
     ...tasksWithQuotes(engineId),
   ]);
+  const writes = appWritesOf(engineId);
+  // With those the storage had no room for (#7301).
+  const extra = [...extraEntries()].map(([name]) => name).filter((name) => name.startsWith(writes));
   return {
     // Nobody can read what waits in a chat that is gone.
     chats: [...chats].filter((task) => !isDeleted(start + task)).length,
+    entries: new Set([...storedNames(writes), ...extra]).size,
     unsaved:
       anyUnsaved(engineId) ||
       words.some(isForm) ||
+      hasSheets(engineId) ||
       drafts.some((key) => isPageDraft(key) && !key.startsWith(goneAt(engineId))),
   };
 }
 
 // As another window writes them, and as a message is sent or comes back.
 const onTyped = (change: () => void) => {
-  const stop = onKeptSends(change);
+  const stops = [onKeptSends(change), onEntryCopy(change)];
   globalThis.addEventListener?.("storage", change);
   return () => {
-    stop();
+    for (const stop of stops) stop();
     globalThis.removeEventListener?.("storage", change);
   };
 };
 /** `typedFor`, drawn again as it changes; null for an engine that keeps what was typed for it. */
 export function useTypedFor(engineId: string | null): TypedFor | null {
   const read = () => {
-    const { chats, unsaved } =
-      engineId === null ? { chats: 0, unsaved: false } : typedFor(engineId);
-    return `${chats}|${unsaved}`;
+    if (engineId === null) return "";
+    const { chats, entries, unsaved } = typedFor(engineId);
+    return chats || entries || unsaved ? `${chats}|${entries}|${unsaved}` : "";
   };
-  const [chats, unsaved] = useSyncExternalStore(onTyped, read, read).split("|");
-  return chats === "0" && unsaved === "false"
-    ? null
-    : { chats: Number(chats), unsaved: unsaved === "true" };
+  const typed = useSyncExternalStore(onTyped, read, read);
+  if (typed === "") return null;
+  const [chats, entries, unsaved] = typed.split("|");
+  return { chats: Number(chats), entries: Number(entries), unsaved: unsaved === "true" };
 }

@@ -29,6 +29,8 @@ export type Attached = {
   unkept?: "full" | "other" | undefined;
   /** Nothing is left of it to send: gone from where it was kept, or sent with another message. */
   missing?: "gone" | "sent";
+  /** It could not be read, so the host never got it: only the person can choose it again. */
+  unreadable?: true;
   /** Why the host did not take it. The gateway's limits are checked as the chip is drawn. */
   error: string | null;
   /** A picture's thumbnail (`previewOf`): it is shown as a tile, not a chip. */
@@ -50,6 +52,8 @@ export const kept = new Map<string, readonly Attached[]>();
 /** What the browser keeps of a draft's files, under a name each: the engine's, and the disk's. */
 export const ENGINE_FILES = "clawtrate.draft-engine-files.";
 export const HELD = "clawtrate.draft-held-files.";
+/** What it keeps of those that could not be read, by their chips' keys: no host has them. */
+export const UNREAD = "clawtrate.draft-unread-files.";
 
 /** What is kept of a file, with the time that tells it from another of its name (#6575). */
 export type StoredFile = SavedFile & Pick<Attached, "changed">;
@@ -76,7 +80,7 @@ export const keysWithFiles = (start: string): string[] => [
   ...[...kept].flatMap(([key, files]) =>
     key.startsWith(start) && files.some((file) => !file.missing) ? [key] : [],
   ),
-  ...[ENGINE_FILES, HELD].flatMap((list) =>
+  ...[ENGINE_FILES, HELD, UNREAD].flatMap((list) =>
     storedNames(list + start)
       .filter((name) => storedAt(name).length > 0)
       .map((name) => name.slice(list.length)),

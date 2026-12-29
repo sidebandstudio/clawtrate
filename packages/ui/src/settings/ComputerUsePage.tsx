@@ -134,7 +134,7 @@ export const computerUseWords = {
     ],
     [
       "2. Set up the Mac",
-      "Screen Recording lets a bot see the screen. Accessibility lets it click and type.",
+      "Screen Recording lets a bot see the screen. Accessibility lets it click and type. Clawtrate needs both, even for a bot on View only.",
     ],
     [
       "3. Approve access",
@@ -152,6 +152,9 @@ export const computerUseWords = {
   // Where the engine doesn't say which tasks were allowed.
   asksUntold: "Asks, unless its task was allowed",
   allowed: ALLOWED_LABEL,
+  // On this Mac's own page, once a bot goes ahead everywhere; `tasks` are those of the others.
+  goAheadHere: (bots: number, tasks: number) =>
+    `${bots === 1 ? "1 bot" : `${bots} bots`}${tasks > 0 ? ` and ${tasks === 1 ? "1 task" : `${tasks} tasks`}` : ""} can start a session without asking.`,
   // The tasks whose own yes stands (“Allow for this task”), each with the way to end it.
   tasks: "Tasks allowed without asking",
   taskLine: (bot: string, mac: string, looks: boolean, apart = "", settled = false) =>
@@ -178,6 +181,9 @@ export const computerUseWords = {
   recordingLine: "See the main display while it’s awake and the Mac is unlocked.",
   accessibility: "Accessibility",
   accessibilityLine: "Move the pointer, click and type.",
+  // After it while a bot is on View only: what Clawtrate needs isn't what that bot may do.
+  accessibilityViewOnly:
+    "Clawtrate needs it for View only bots too. They still can’t click or type.",
   approve: "Only you can approve a macOS permission. Choose one to open it in System Settings.",
   session: "During a session",
   // The session that is running, above the rest: whose it is, in which chat, and what to do.
@@ -242,6 +248,14 @@ export const computerUseWords = {
 };
 const W = computerUseWords;
 
+/**
+ * How bots with their switch off ask for the Mac, where `tasks` of theirs have a yes of their own: said
+ * of a bot here and in its own settings, and of all of them on this Mac's page. Null where the engine
+ * doesn't tell (`told`), for what each of those says then.
+ */
+export const asksForMac = (tasks: number, told: boolean): string | null =>
+  tasks > 0 ? W.asksBut(tasks) : told ? W.asks : null;
+
 /** The card's picture: a Mac at work, with Clawtrate's own mark and a pointer. The same in every theme. */
 function MacPicture() {
   return (
@@ -297,6 +311,12 @@ const PERMISSIONS: [MacPermission, string, string, typeof ScreenIcon][] = [
   ["accessibility", W.accessibility, W.accessibilityLine, PointerIcon],
 ];
 
+/** What a permission is for, and why Accessibility is asked for where a bot may only look. */
+const permissionLine = (key: MacPermission, line: string, bots: readonly Bot[]): string =>
+  key === "accessibility" && bots.some((bot) => bot.macLevel === "view")
+    ? `${line} ${W.accessibilityViewOnly}`
+    : line;
+
 const STEP_ICONS = [BotIcon, GearIcon, PointerIcon];
 
 /**
@@ -304,7 +324,15 @@ const STEP_ICONS = [BotIcon, GearIcon, PointerIcon];
  * On or Off once macOS answers, so nothing under them moves. One the app can't tell is said to be so
  * to a screen reader.
  */
-function MacPermissionRows({ read, onHelp }: { read: MacPermissions | null; onHelp: () => void }) {
+function MacPermissionRows({
+  bots,
+  read,
+  onHelp,
+}: {
+  bots: readonly Bot[];
+  read: MacPermissions | null;
+  onHelp: () => void;
+}) {
   const permissions = useBridge().macPermissions!;
   return (
     <SettingsGroup
@@ -336,7 +364,7 @@ function MacPermissionRows({ read, onHelp }: { read: MacPermissions | null; onHe
               key={key}
               icon={<Mark />}
               title={title}
-              line={line}
+              line={permissionLine(key, line, bots)}
               value={
                 given === undefined ? (
                   read && <span className="visually-hidden">{W.unknown(title)}</span>
@@ -383,7 +411,7 @@ function BotRow({
   const [error, setError] = useState<string | null>(null);
   const on = bot.canUseMac === true;
   const told = mac !== undefined && connection.macTaskAccess === true;
-  const how = on ? W.allowed : tasks > 0 ? W.asksBut(tasks) : told ? W.asks : W.asksUntold;
+  const how = on ? W.allowed : (asksForMac(tasks, told) ?? W.asksUntold);
   const level = useMacLevel(bot, mac ?? "", announce);
   const save = (next: boolean) => {
     // Never `disabled` while it saves: that would drop the keyboard from the row.
@@ -623,7 +651,7 @@ function SetUpMac({
                     key={key}
                     icon={<Mark />}
                     title={title}
-                    line={line}
+                    line={permissionLine(key, line, bots)}
                     testId={`computer-use-setup-${key}`}
                   >
                     {read[key] === true ? (
@@ -1076,7 +1104,7 @@ export function ComputerUsePage({
           </section>
         </div>
         {rows ? (
-          <MacPermissionRows read={read} onHelp={() => setExplaining(true)} />
+          <MacPermissionRows bots={listed} read={read} onHelp={() => setExplaining(true)} />
         ) : (
           <div className="sp-group">
             <p className="sp-group-foot cu-lock">

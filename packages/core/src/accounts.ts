@@ -89,6 +89,11 @@ export type GatewayAccount = {
   detail?: string;
   /** On the engine: the plan's short name as its agent reports it ("max", "plus"), when it does. */
   plan?: string;
+  /**
+   * On the engine: its agent is signed in and named no paid plan, nor ever one before, and no run on
+   * it ever finished. Absent where any of that isn't known.
+   */
+  namesNoPaidPlan?: true;
   /** On the engine, for one a person can rename: the longest name the engine takes. */
   nameMax?: number;
   /** On the engine, on the one subscription of its agent that new bots start on. */
@@ -118,7 +123,7 @@ export type GatewayAccount = {
    * found it: `unchecked` until one has finished. Absent on an agent's own, whose `status` is its
    * agent's, and from an engine that doesn't say.
    */
-  ownSignIn?: "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
+  ownSignIn?: Exclude<EngineAgent["state"], "looking">;
   /** With `ownSignIn` `not-signed-in`: its program couldn't be reached, so it isn't confirmed. */
   ownSignedOutBecause?: "unreachable";
   /** With `ownSignIn`: one added in Clawtrate that the engine knows was never signed in. */
@@ -131,6 +136,11 @@ export type GatewayAccount = {
   ownSigningIn?: true;
   ownLastSignIn?: NonNullable<EngineAgent["lastSignIn"]>;
   ownLastSignInId?: string;
+  /**
+   * The mark of the sign-in `ownSigningIn` shows; null while none runs. Absent from an engine that
+   * can't stop a sign-in by its mark alone.
+   */
+  ownSigningInId?: string | null;
   /**
    * On the engine, when the look that found `ownSignIn` ended, by the engine's clock; absent before
    * one has, and from an engine that doesn't say.

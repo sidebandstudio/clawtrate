@@ -15,15 +15,7 @@ import {
   type MemoryEntry,
   type UsagePeriod,
 } from "@clawtrate/core";
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ComponentRef,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import {
   Button as UIButton,
   Form,
@@ -59,6 +51,8 @@ import {
   askFirstLine,
   EFFORT_LABEL,
   levelWord,
+  neverAsksLine,
+  ruleAsksLine,
   unusedLine,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { botNotYet } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
@@ -83,13 +77,14 @@ import {
 } from "../../../../packages/ui/src/memory/memory-groups.ts";
 import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx";
 import { FormSwitch, Uncovered, useFormAlert, ValueRow, Words } from "../components/FormWords.tsx";
-import { FastModeRow } from "../components/FastModeRow.tsx";
+import { NotificationsRow } from "../components/NotificationsRow.tsx";
 import { refusalWords } from "../presentation/composer.ts";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileBotMessages } from "../components/ProfileBotMessages.tsx";
 import { ProfileRules } from "../components/ProfileRules.tsx";
 import {
   askOffer,
+  hasAskRule,
   pageSummary,
   RULES_LABEL,
   rulesOffered,
@@ -119,7 +114,6 @@ import {
 } from "../profile-read.ts";
 import { agentNameOf, agentSkillWords } from "../engine-profile.ts";
 import { useRuntime } from "../runtime.ts";
-import type { Push } from "../push.ts";
 import { useMachine } from "../machine.ts";
 import { notConnected } from "../presentation/gateway-state.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -142,7 +136,7 @@ type Detail =
   | { kind: "model" };
 
 const gap = S["space-3"];
-const [INSTRUCTIONS, MEMORY, PERMISSIONS, MODEL, NOTIFICATIONS, ROUTINES] = BOT_SETTINGS_SECTIONS;
+const [INSTRUCTIONS, MEMORY, PERMISSIONS, MODEL, , ROUTINES] = BOT_SETTINGS_SECTIONS;
 
 /**
  * React Native content as one row of the form. Sized to its content, React Native would lay it
@@ -258,7 +252,8 @@ function BotSwitch({
 }: {
   id: string;
   label: string;
-  line: string;
+  /** What it does, on or off. */
+  line: string | ((on: boolean) => string);
   on: boolean;
   /** It can't be turned on: `line` says why. */
   off?: boolean;
@@ -282,38 +277,16 @@ function BotSwitch({
       setPending(null);
     }
   };
+  const turned = pending ?? on;
   return (
     <FormSwitch
       id={id}
       label={label}
-      line={failure ?? line}
-      on={pending ?? on}
+      line={failure ?? (typeof line === "string" ? line : line(turned))}
+      on={turned}
       held={!shown || pending !== null || off}
       onSwitch={change}
     />
-  );
-}
-
-/** Whether this bot's notifications reach this iPhone, once iOS lets them. */
-function BotNotifications({ botId, push }: { botId: string; push: Push }) {
-  const permission = useSyncExternalStore(push.permission.subscribe, push.permission.get);
-  const { off } = useSyncExternalStore(push.choices.subscribe, push.choices.get);
-  const { c } = useTheme();
-  if (permission !== "granted") return null;
-  // One row that carries the section's name, so no label above it (standard.md, 14).
-  return (
-    <FormSection modifiers={[listRowBackground(c["bg-bubble"])]}>
-      <Native>
-        <FastModeRow
-          id="bot-notifications"
-          label={NOTIFICATIONS}
-          line="On this iPhone."
-          on={!off.includes(botId)}
-          disabled={false}
-          onSwitch={(on) => push.setBot(botId, on)}
-        />
-      </Native>
-    </FormSection>
   );
 }
 
@@ -1145,7 +1118,13 @@ export function BotProfile({
                         key={bot.id}
                         id="bot-ask-first"
                         label={ASK_FIRST_LABEL}
-                        line={notYet === null ? askFirstLine(name) : notYet}
+                        line={
+                          notYet ??
+                          ((on) => {
+                            if (on) return askFirstLine(name, agent);
+                            return hasAskRule(bot) ? ruleAsksLine(name) : neverAsksLine(name);
+                          })
+                        }
                         off={notYet !== null && bot.permissions !== "ask"}
                         on={bot.permissions === "ask"}
                         shown={identityStamp}
@@ -1284,7 +1263,14 @@ export function BotProfile({
                     />
                   )}
                 </FormSection>
-                {runtime.push && <BotNotifications botId={bot.id} push={runtime.push} />}
+                {runtime.push && (
+                  <NotificationsRow
+                    key={bot.id}
+                    botId={bot.id}
+                    push={runtime.push}
+                    supported={connection.pushOffUntil === true}
+                  />
+                )}
                 {/* One row that carries the section's name, so no label above it (standard.md, 14). */}
                 <FormSection modifiers={[surface]}>
                   <OpenRow name={ROUTINES} onPress={onRoutines} id="profile-routines" />

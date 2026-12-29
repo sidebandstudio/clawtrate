@@ -26,7 +26,7 @@
   - list:
     - listitem:
       - paragraph: Claude Code
-      - paragraph: Step 1 of 2
+      - paragraph: Step 1 of 2 · Needs a paid Claude plan
       - list:
         - listitem:
           - paragraph: Install Claude Code
@@ -36,5 +36,5 @@
         - listitem:
           - paragraph: Sign in
   - button "Skip for now"
-  - button "Start" [disabled]
+  - button "Set up your first bot" [disabled]
 - status

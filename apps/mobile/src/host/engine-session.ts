@@ -25,6 +25,8 @@ export type EngineSession = {
   address?: string;
   name: string;
   engineId?: string;
+  /** A fresh code changes the device id. Drafts, files and app entries stay under the first one. */
+  kept?: { id: string; legacy: boolean };
 };
 
 /** A computer's own name on the local network, as the engine says it (`lan/name.ts`). */
@@ -43,8 +45,14 @@ export type EngineSessions = ReturnType<typeof createEngineSessions>;
  * What a session's drafts and kept name are filed under. Existing pairings used just the device
  * id; newer ones add the engine's, as two engines may issue the same device id.
  */
-export const sessionScope = ({ engineId, id }: Pick<EngineSession, "engineId" | "id">): string =>
-  engineId ? JSON.stringify([engineId, id]) : id;
+export function sessionScope({
+  engineId,
+  id,
+  kept,
+}: Pick<EngineSession, "engineId" | "id" | "kept">): string {
+  const first = kept?.id ?? id;
+  return engineId && !kept?.legacy ? JSON.stringify([engineId, first]) : first;
+}
 
 // A Wi-Fi token never occupies the old token field. An older app, or a record that lost the
 // pin, must go back to setup rather than opening this session on an ordinary socket.
@@ -54,11 +62,18 @@ function stored({ pin, token, ...rest }: EngineSession) {
 
 function sessionsIn(value: unknown): EngineSession[] {
   if (!value || typeof value !== "object" || "pin" in value) return [];
-  const { host, id, name, engineId } = value as Partial<EngineSession>;
+  const { host, id, name, engineId, kept } = value as Partial<EngineSession>;
   const valid = (part: unknown): part is string => typeof part === "string" && part !== "";
   if (!valid(host) || !valid(id) || !valid(name) || (engineId !== undefined && !valid(engineId)))
     return [];
-  const base = { host, id, name, ...(engineId !== undefined && { engineId }) };
+  if (kept !== undefined && (!valid(kept?.id) || typeof kept.legacy !== "boolean")) return [];
+  const base = {
+    host,
+    id,
+    name,
+    ...(engineId !== undefined && { engineId }),
+    ...(kept && { kept }),
+  };
   if ("wifi" in value) {
     const wifi = value.wifi;
     if (

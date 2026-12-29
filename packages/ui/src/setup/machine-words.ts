@@ -38,7 +38,7 @@ export const MACHINE_WORDS = {
         ? "Found on your Tailscale"
         : "Found in your SSH settings",
   here: (here: string) => sentence(here),
-  hereLine: (here: string, inApp: boolean) => `Ready now. Bots work while ${awake(here, inApp)}.`,
+  hereLine: (here: string, inApp: boolean) => `Bots work while ${awake(here, inApp)}.`,
   windows: "Clawtrate can't run bots on Windows yet.",
   offline: "Not online right now.",
   another: "Another computer",
@@ -51,8 +51,7 @@ export const MACHINE_WORDS = {
     `Clawtrate no longer connects to an OpenClaw gateway. It runs your bots itself, with the agent you have. Bringing bots over only reads OpenClaw, so your gateway and its bots keep running there until you stop them. Clawtrate ${version} still connects to an OpenClaw gateway, and stays available until ${until}.`,
   gatewayDownload: (version: string) => `Download ${version}`,
   /** The row of the machine the gateway ran on, first. */
-  gatewayHere: "Your OpenClaw gateway is here. Ready now.",
-  gatewayThere: "Your OpenClaw gateway is here.",
+  gatewayHere: "Your OpenClaw gateway is here.",
   // Add a machine.
   addTitle: "Add a computer",
   addLede: "The name you use with ssh, like homelab or you@server.example.com.",
@@ -537,7 +536,7 @@ export const MACHINES_WORDS = {
   removeSsh: (name: string) => `Remove Clawtrate from ${name}…`,
   removeSshTitle: (name: string) => `Remove Clawtrate from ${name}?`,
   removeSshLine: (name: string, here: string) =>
-    `Clawtrate stops there and ${here} disconnects. Your bots and their files stay on ${name}. Install again to bring them back.`,
+    `Clawtrate and its bots stop there, including any bot that's working, and ${here} disconnects. Your bots and their files stay on ${name}. Install again to bring them back.`,
   remove: "Remove",
   removing: "Removing…",
   cancel: "Cancel",
@@ -550,6 +549,8 @@ export const MACHINES_WORDS = {
   /** Behind its "i": where such an address points, and where to run the commands that remove it. */
   tailscaleOff: (name: string, several: boolean) =>
     `If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run ${several ? "these" : "this"} on ${name}: `,
+  unverified: (name: string) =>
+    `Couldn't confirm that Clawtrate on ${name} is the same installation. Nothing was removed.`,
   cantReach: (name: string) => `Couldn't reach ${name} to remove Clawtrate.`,
   cantRemove: (name: string) =>
     `Couldn't remove Clawtrate from ${name}. It's still installed there, and your bots keep running.`,
@@ -569,13 +570,20 @@ export const MACHINES_WORDS = {
   removeCodeLine: (name: string) => `Clawtrate and your bots keep running on ${name}.`,
   removedCode: (name: string, here: string) => `Removed ${name} from ${here}.`,
   /** Under what any of these removals does, while something typed for its bots goes with it (#6468). */
-  removeTyped: ({ chats, unsaved }: { chats: number; unsaved: boolean }, from: string) => {
-    const unsent = `Unsent words or files in ${chats === 1 ? "1 chat" : `${chats} chats`}`;
-    const what =
-      chats === 0
-        ? "Unsaved changes for its bots"
-        : `${unsent}${unsaved ? " and unsaved changes for its bots" : ""}`;
-    return `${what} will be deleted from ${from}. To keep any, go back and copy them first.`;
+  removeTyped: (
+    { chats, entries, unsaved }: { chats: number; entries: number; unsaved: boolean },
+    from: string,
+  ) => {
+    const what = [
+      ...(chats === 0
+        ? []
+        : [`unsent words or files in ${chats} ${chats === 1 ? "chat" : "chats"}`]),
+      ...(entries === 0 ? [] : [`${entries} unsaved app ${entries === 1 ? "entry" : "entries"}`]),
+      ...(unsaved ? ["unsaved changes for its bots"] : []),
+    ];
+    const last = what.pop()!;
+    const all = what.length === 0 ? last : `${what.join(", ")} and ${last}`;
+    return `${all[0]!.toUpperCase()}${all.slice(1)} will be deleted from ${from}. To keep any, go back and copy them first.`;
   },
   removeWithTyped: "Delete and remove",
   /**
@@ -628,13 +636,21 @@ export const MACHINES_WORDS = {
   botsHere: "Bots that work here",
   /**
    * Under a bot that works there: whether it asks, or that its agent `decides`, and how many of its
-   * routines are on, if any.
+   * routines are on, if any. `ruled`: it has a rule to ask, which holds with asking off too.
    */
-  botLine: (permissions: "full" | "ask" | undefined, routines = 0, decides?: string) =>
+  botLine: (
+    permissions: "full" | "ask" | undefined,
+    routines = 0,
+    decides?: string,
+    ruled = false,
+  ) =>
     [
       decides !== undefined
         ? `${decides} decides by itself when it asks`
-        : permissions && (permissions === "ask" ? "Asks before changes" : "Works without asking"),
+        : permissions &&
+          (permissions === "ask"
+            ? "Asks before changes"
+            : `Works without asking${ruled ? ", but a rule can still make it ask" : ""}`),
       routines > 0 && `${routines} ${routines === 1 ? "routine" : "routines"} on`,
     ]
       .filter(Boolean)
@@ -690,10 +706,12 @@ export const MACHINES_WORDS = {
  * head of a sentence.
  */
 export const removeFailed = (result: MachineResult, name: string, atStart = name) =>
-  ({
-    list: () => MACHINES_WORDS.saveFailed(atStart),
-    unknown: MACHINES_WORDS.unconfirmed,
-    reach: MACHINES_WORDS.cantReach,
-    half: MACHINES_WORDS.halfRemoved,
-    there: MACHINES_WORDS.cantRemove,
-  })[removalStop(result)](name);
+  result.state === "installation-unverified"
+    ? MACHINES_WORDS.unverified(name)
+    : {
+        list: () => MACHINES_WORDS.saveFailed(atStart),
+        unknown: MACHINES_WORDS.unconfirmed,
+        reach: MACHINES_WORDS.cantReach,
+        half: MACHINES_WORDS.halfRemoved,
+        there: MACHINES_WORDS.cantRemove,
+      }[removalStop(result)](name);

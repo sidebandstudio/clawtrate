@@ -478,3 +478,249 @@ describe("#6643: what a command's row says of it", () => {
     }
   });
 });
+
+describe("#6653: a read outside the bot's folder stays in the title", () => {
+  const FERN = "/work/fern";
+  const DRIVE = String.raw`D:\bots\fern`;
+  const SAID = { reason: "Read the notes", botReason: true } as const;
+  const title = (command: string, folder: string) => commandTitle(command, { ...SAID, folder });
+
+  it.each([
+    [String.raw`cat "D:\Public\example.txt"`, String.raw`cat “D:\Public\example.txt”`],
+    ["cat D:/Public/example.txt", "cat “D:/Public/example.txt”"],
+    ["cat 'd:example.txt'", "cat “d:example.txt”"],
+    [String.raw`cat "\Public\example.txt"`, String.raw`cat “\Public\example.txt”`],
+    [String.raw`cat "\\nas\share\list.txt"`, String.raw`cat “\nas\share\list.txt”`],
+    [String.raw`cat "..\wren\notes.md"`, String.raw`cat “..\wren\notes.md”`],
+    [String.raw`cat "drafts\..\..\wren\notes.md"`, String.raw`cat “drafts\..\..\wren\notes.md”`],
+    [String.raw`cd "D:\Public" && ls`, String.raw`ls “D:\Public”`],
+    [String.raw`cd drafts && cat "D:\Public\a.txt"`, String.raw`cat “D:\Public\a.txt”`],
+    [String.raw`cat notes.md "D:\Public\a.txt"`, String.raw`cat “D:\Public\a.txt” and 1 more`],
+  ])("#6653: a path on a drive isn't taken for one in the bot's folder: %s", (command, says) => {
+    expect(title(command, ".")).toEqual({ asks: `Run ${says}?`, says });
+  });
+
+  it("#6653: a path on a drive is the bot's own only under its folder, whole", () => {
+    for (const command of [
+      String.raw`cat "D:\bots\fern\notes.md"`,
+      String.raw`cd "D:\bots\fern" && ls && cat "drafts\week.md"`,
+      String.raw`ls 'D:\bots\fern\'; cat 'D:/bots/fern/notes.md'`,
+    ])
+      expect(title(command, DRIVE), command).toMatchObject({ says: SAID.reason, botSays: true });
+    for (const place of [
+      String.raw`D:\bots\fern-old\notes.md`,
+      String.raw`D:\bots\fern\..\wren\notes.md`,
+      String.raw`C:\bots\fern\notes.md`,
+    ])
+      expect(title(`cat "${place}"`, DRIVE)?.says).toBe(`cat “${place}”`);
+    expect(commandTitle(String.raw`cat "D:\bots\fern\notes.md"`, { folder: DRIVE })?.says).toBe(
+      "cat notes.md",
+    );
+  });
+
+  it.each([
+    [`cd /work/other && ls && cat ${FERN}/notes.md`, "ls /work/other and 1 more"],
+    [`cd /work/other && cat ${FERN}/notes.md && ls -la`, "ls /work/other and 1 more"],
+    [`cd /work/other && cat ${FERN}/notes.md | ls`, "ls /work/other and 1 more"],
+    [`cd /work/other && rg spring; cat ${FERN}/notes.md`, "rg /work/other and 1 more"],
+    [`cd /work/other && cat ${FERN}/notes.md || rg spring`, "rg /work/other and 1 more"],
+    [`cd /work/other && cat ${FERN}/notes.md | grep -rn spring`, "grep /work/other and 1 more"],
+    [`cd ../other && ls && cat ${FERN}/notes.md`, "ls ../other and 1 more"],
+    [`/bin/zsh -lc 'cd /work/other && ls && cat ${FERN}/notes.md'`, "ls /work/other and 1 more"],
+  ])(
+    "#6653: the folder a command lists or searches counts beside the file it names: %s",
+    (command, says) => {
+      expect(title(command, FERN)).toEqual({ asks: `Run ${says}?`, says });
+    },
+  );
+
+  it("#6653: a program that is given another one's words reads no folder", () => {
+    for (const command of [
+      `cd /work/other && cat ${FERN}/notes.md | grep spring`,
+      `cd /work/other && cat ${FERN}/notes.md |\n  rg spring | head -n 3`,
+      `cd /work/other && cat ${FERN}/notes.md | (grep spring)`,
+    ])
+      expect(title(command, FERN), command).toMatchObject({ says: SAID.reason, botSays: true });
+  });
+
+  it("#6653: a listing of the bot's own folder leaves its title as the bot's words, or its file's", () => {
+    const command = `cd ${FERN} && ls && cat notes.md`;
+    expect(title(command, FERN)).toMatchObject({ says: SAID.reason, botSays: true });
+    expect(commandTitle(command, { folder: FERN })?.says).toBe("cat notes.md and 1 more");
+    expect(commandTitle("ls", { folder: "." })).toBeNull();
+  });
+});
+
+describe("#6923: a file reached from the top folder", () => {
+  const FERN = "/work/fern";
+  const said = "Read the notes";
+  it.each([
+    ["cd / && cat a.md", "cat /a.md"],
+    ["cd / && cat ./a.md", "cat /a.md"],
+    ["cd /. && cat a.md", "cat /a.md"],
+    ["cd / && cd srv && cat a.md", "cat /srv/a.md"],
+    ["cd / && ls", "ls /"],
+    ["cd / && ls .", "ls /"],
+    ["cat /./a.md", "cat /a.md"],
+    // Two slashes at its start are a computer on the network.
+    ["cat //nas/share/a.md", "cat //nas/share/a.md"],
+    ["cd //nas/share && cat a.md", "cat //nas/share/a.md"],
+    ["cd D:/ && cat a.md", "cat \u201cD:/a.md\u201d"],
+    ["cd D: && cat a.md", "cat \u201cD:a.md\u201d"],
+  ])("#6923: a read has one slash, in the request and the row: %s", (command, says) => {
+    expect(commandTitle(command, { reason: said, botReason: true, folder: FERN })).toEqual({
+      ...{ asks: `Run ${says}?`, says },
+    });
+    expect(commandDoes(command, { said, folder: FERN, start: FERN })).toEqual({ reads: says });
+  });
+
+  it.each([
+    ["cd / && rm a.md", { changes: "Delete /a.md" }],
+    ["cd / && rm ./a.md", { changes: "Delete /a.md" }],
+    ["cd //nas/share && rm a.md", { changes: "Delete //nas/share/a.md" }],
+    ["cd D:/ && rm a.md", { changes: "Delete \u201cD:/a.md\u201d" }],
+    ["cd / && rm work/fern/a.md", { changes: "Delete a.md" }],
+    ["cd / && rm work/fernery/a.md", { changes: "Delete /work/fernery/a.md" }],
+    ["cd / && rm ../a.md", { changes: "Delete /../a.md" }],
+    ["cd D: && rm a.md", { changes: "Delete \u201cD:a.md\u201d", unclear: true }],
+  ])("#6923: a change has one slash in its row: %s", (command, row) => {
+    expect(commandDoes(command, { folder: FERN, start: FERN })).toEqual(row);
+  });
+});
+
+describe("#6653: the row of a command that ran on a drive or left the bot's folder", () => {
+  const FERN = "/work/fern";
+  const DRIVE = String.raw`D:\bots\fern`;
+  const said = "Read the notes";
+  const does = (command: string, folder: string, start?: string) =>
+    commandDoes(command, { said, folder, ...(start && { start }) });
+
+  it("#6653: one that starts in the bot's folder on a drive is named from that folder", () => {
+    for (const start of [DRIVE, "D:/bots/fern", `${DRIVE}\\`]) {
+      expect(does("cat notes.md", DRIVE, start), start).toEqual({ reads: "cat notes.md", said });
+      expect(does("cd drafts && cat week.md", DRIVE, start), start).toEqual({
+        ...{ reads: "cat drafts/week.md", said },
+      });
+      expect(does("ls", DRIVE, start), start).toEqual({ said });
+      expect(does("rm notes.md", DRIVE, start), start).toEqual({ changes: "Delete notes.md" });
+      expect(does("cd drafts && rm week.md", DRIVE, start), start).toEqual({
+        changes: "Delete drafts/week.md",
+      });
+    }
+  });
+
+  it.each([
+    ["cat a.md", String.raw`D:\Public`, { reads: String.raw`cat “D:\Public/a.md”` }],
+    [String.raw`cd 'D:\' && rm a.md`, DRIVE, { changes: String.raw`Delete “D:\a.md”` }],
+    ["ls", String.raw`D:\Public`, { reads: String.raw`ls “D:\Public”` }],
+    ["cat a.md", String.raw`D:\bots\fern-old`, { reads: String.raw`cat “D:\bots\fern-old/a.md”` }],
+    ["cat a.md", String.raw`C:\bots\fern`, { reads: String.raw`cat “C:\bots\fern/a.md”` }],
+    ["cat ../wren/a.md", DRIVE, { reads: String.raw`cat “D:\bots\fern/../wren/a.md”` }],
+    [String.raw`cd "D:\Public" && cat a.md`, DRIVE, { reads: String.raw`cat “D:\Public/a.md”` }],
+    ["rm a.md", String.raw`D:\Public`, { changes: String.raw`Delete “D:\Public/a.md”` }],
+    ["rm a.md", String.raw`C:\bots\fern`, { changes: String.raw`Delete “C:\bots\fern/a.md”` }],
+    ["rm ../wren/a.md", DRIVE, { changes: String.raw`Delete “D:\bots\fern/../wren/a.md”` }],
+    [
+      String.raw`cd "D:\Public" && rm a.md`,
+      DRIVE,
+      { changes: String.raw`Delete “D:\Public/a.md”` },
+    ],
+    [
+      "cat notes.md > a.md",
+      String.raw`D:\Public`,
+      { changes: String.raw`Write “D:\Public/a.md”, replacing it if it exists` },
+    ],
+  ])(
+    "#6653: outside that folder its place is whole, without the bot's words: %s from %s",
+    (command, start, row) => expect(does(command, DRIVE, start)).toEqual(row),
+  );
+
+  // "D:" alone is wherever that drive was left, and so is every folder gone to from there.
+  it.each([
+    ["cd D: && rm a.md", "D:a.md"],
+    ["cd D: && cd drafts && rm a.md", "D:drafts/a.md"],
+    ["cd D: && cd bots/fern && rm a.md", "D:bots/fern/a.md"],
+    ["cd D: && cd bots && cd fern && rm a.md", "D:bots/fern/a.md"],
+    [String.raw`cd D: && cd 'bots\fern' && rm a.md`, String.raw`D:bots\fern/a.md`],
+    ["cd d:drafts && cd week && rm a.md", "d:drafts/week/a.md"],
+    ["bash -c 'cd D: && cd bots/fern && rm a.md'", "D:bots/fern/a.md"],
+    [String.raw`cd D: && cd '\bots\fern' && rm a.md`, String.raw`\bots\fern/a.md`],
+  ])(
+    "#6653: where on a drive a change is can't be told, the command stands beside it: %s",
+    (command, place) => {
+      for (const start of [undefined, FERN, DRIVE])
+        expect(does(command, DRIVE, start), String(start)).toEqual({
+          ...{ changes: `Delete \u201c${place}\u201d`, unclear: true },
+        });
+    },
+  );
+
+  it("#6653: a change to a path that starts at a drive has the command beside it", () => {
+    expect(does(String.raw`rm "D:\Public\a.md"`, DRIVE)).toEqual({
+      ...{ changes: "Delete files", unclear: true },
+    });
+  });
+
+  it("#6653: a whole path after a drive alone says again where a change is", () => {
+    for (const [command, changes] of [
+      [String.raw`cd D: && cd "D:\Public" && rm a.md`, String.raw`Delete “D:\Public/a.md”`],
+      [String.raw`cd D: && cd drafts && cd 'D:\bots\fern' && rm a.md`, "Delete a.md"],
+      ["cd D: && cd D:/bots/fern && cd drafts && rm a.md", "Delete drafts/a.md"],
+      ["cd D: && cd drafts && cd /srv/old && rm a.md", "Delete /srv/old/a.md"],
+      ["cd D: && cd drafts && rm /srv/old/a.md", "Delete /srv/old/a.md"],
+    ] as const)
+      expect(does(command, DRIVE), command).toEqual({ changes });
+  });
+
+  // Unlike "D:", "D:/" says where: the top of that drive.
+  it.each([
+    ["cd D:/ && rm a.md", { changes: "Delete \u201cD:/a.md\u201d" }],
+    ["cd D:/. && rm a.md", { changes: "Delete \u201cD:/a.md\u201d" }],
+    ["cd D:/ && cd drafts && rm a.md", { changes: "Delete \u201cD:/drafts/a.md\u201d" }],
+    ["cd D: && cd D:/ && rm a.md", { changes: "Delete \u201cD:/a.md\u201d" }],
+    ["bash -c 'cd D:/ && rm a.md'", { changes: "Delete \u201cD:/a.md\u201d" }],
+    ["cd D:/ && cat a.md", { reads: "cat \u201cD:/a.md\u201d" }],
+    ["cd D:/ && ls", { reads: "ls \u201cD:/\u201d" }],
+    ["ls D:/", { reads: "ls \u201cD:/\u201d" }],
+    ["cd D:/ && cd bots/fern && rm a.md", { changes: "Delete a.md" }],
+    ["cd D:/ && cat bots/fern/notes.md", { reads: "cat notes.md", said }],
+  ])("#6653: the top of a drive is a place that is known: %s", (command, row) => {
+    for (const start of [undefined, FERN, DRIVE])
+      expect(does(command, DRIVE, start), String(start)).toEqual(row);
+  });
+
+  it("#6653: a read after a drive alone isn't taken for one in the bot's folder", () => {
+    for (const command of [
+      "cd D: && cat bots/fern/notes.md",
+      "cd D: && cd bots/fern && cat notes.md",
+    ]) {
+      const says = "cat “D:bots/fern/notes.md”";
+      expect(does(command, DRIVE), command).toEqual({ reads: says });
+      expect(commandTitle(command, { reason: said, botReason: true, folder: DRIVE })).toEqual({
+        ...{ asks: `Run ${says}?`, says },
+      });
+    }
+  });
+
+  it("#6653: another folder it lists or searches is in the row, never under the bot's words", () => {
+    for (const [command, reads] of [
+      [`cd /work/other && ls && cat ${FERN}/notes.md`, "ls /work/other and 1 more"],
+      [`cd /work/other && cat ${FERN}/notes.md; rg spring`, "rg /work/other and 1 more"],
+    ] as const)
+      expect(does(command, FERN, FERN), command).toEqual({ reads });
+    expect(does(`ls && cat ${FERN}/notes.md`, FERN, "/work/other")).toEqual({
+      reads: "ls /work/other and 1 more",
+    });
+    // Where it starts isn't known, so what it lists may be anywhere.
+    expect(does(`ls && cat ${FERN}/notes.md`, FERN)).not.toHaveProperty("said");
+    // The bot's own folder, or another command's words, leave the bot's words and the file's name.
+    expect(does("ls && cat notes.md", FERN, FERN)).toEqual({
+      reads: "cat notes.md and 1 more",
+      said,
+    });
+    expect(does(`cat ${FERN}/notes.md | grep spring`, FERN)).toEqual({
+      reads: "cat notes.md",
+      said,
+    });
+  });
+});

@@ -68,10 +68,13 @@ vi.mock("../src/bots/Dialog.tsx", async () => {
 });
 const { initialState } = await import("@clawtrate/core");
 const { RemoveSheet } = await import("../src/setup/MachinesSection.tsx");
-const { dropDrafts, keepWords, writeDraft } = await import("../src/kept-drafts.ts");
+const { keepEntry } = await import("../src/apps/entry-copy.ts");
+const { dropDrafts, forgetAppWrites, keepWords, writeDraft } =
+  await import("../src/kept-drafts.ts");
 const { forgetInstructionsOf } = await import("../src/bots/Instructions.tsx");
 const { attachedAs, keepFiles } = await import("../src/kept-files.ts");
 const { keepLeft } = await import("../src/kept-sends.ts");
+const { forgetSheets, keepSheet, sheetKey } = await import("../src/kept-sheets.ts");
 const { addQuote } = await import("../src/quotes.ts");
 const { saveForm } = await import("../src/bots/bot-forms.ts");
 const { botRestored, taskDeleted } = await import("../src/unsent-here.ts");
@@ -103,7 +106,11 @@ afterEach(async () => {
   full = false;
   dropDrafts(() => true);
   botRestored("e1", "moss");
-  for (const engine of ["e1", "e10"]) forgetInstructionsOf(engine);
+  for (const engine of ["e1", "e10"]) {
+    forgetInstructionsOf(engine);
+    forgetAppWrites(engine);
+    forgetSheets(engine);
+  }
   storage.clear();
 });
 
@@ -168,6 +175,8 @@ it("#6468: with nothing typed for that computer the sheet says nothing of drafts
   storage.set(`clawtrate.draft-arrived.${DRAFT}`, "1");
   storage.set(`clawtrate.draft-hand-to.${DRAFT}`, "{}");
   storage.set("clawtrate.instructions-draft.e1\nmoss", "{}");
+  storage.set("clawtrate.app-writes.e10.gym:w1", '{"id":"w1"}');
+  keepSheet(sheetKey("e10", null, "team", "t1"), { name: "Beds" });
   await ask();
   expect(described()).toEqual([KEEPS]);
   expect(button("Remove")).toBeDefined();
@@ -245,6 +254,25 @@ it.each<[string, () => void]>([
     "a file another window keeps",
     () => storage.set(`clawtrate.draft-held-files.${DRAFT}`, JSON.stringify([file.info])),
   ],
+  [
+    "a file that could not be read, kept from before a restart",
+    () => storage.set(`clawtrate.draft-unread-files.${DRAFT}`, JSON.stringify([file.info])),
+  ],
+  [
+    "a message box's draft, kept in one entry with what it answers",
+    () => storage.set(`clawtrate.draft-entry.${DRAFT}`, `null\n${WORDS}`),
+  ],
+  [
+    "such an answer to a question",
+    () => storage.set(`clawtrate.draft-entry.${DRAFT}`, `"q1"\n${WORDS}`),
+  ],
+  [
+    "such a draft beside words an older version kept, once",
+    () => {
+      storage.set(`clawtrate.draft-entry.${DRAFT}`, `null\n${WORDS}`);
+      storage.set(`clawtrate.draft.${DRAFT}`, "Water at dawn");
+    },
+  ],
   ["a passage", passage],
   ["words the storage has no room for", () => ((full = true), writeDraft(DRAFT, WORDS))],
   ["a passage the storage has no room for", () => ((full = true), passage())],
@@ -256,8 +284,24 @@ it.each<[string, () => void]>([
 });
 
 it.each<[string, () => void]>([
+  [
+    "a routine's form kept from before a restart (#7036)",
+    () =>
+      storage.set(
+        'clawtrate.draft.engine:e1|routine-form|["e1","moss","routine","r1"]',
+        '{"v1":""}',
+      ),
+  ],
+  [
+    "changes left in a team's sheet (#5912)",
+    () => keepSheet(sheetKey("e1", null, "team", "t1"), { name: "Beds" }),
+  ],
   ["a page of a bot's Settings", () => writeDraft("engine:e1|knowledge:moss", WORDS)],
   ["a new bot's form", () => saveForm("e1", { id: "f1", name: "Moss" })],
+  [
+    "a new app's request",
+    () => keepWords("engine:e1|new-app", JSON.stringify({ chosen: "moss", asked: WORDS })),
+  ],
   [
     "a bot's instructions",
     () => {
@@ -277,6 +321,52 @@ it.each<[string, () => void]>([
     KEEPS,
     `Unsent words or files in 1 chat and unsaved changes for its bots ${ENDS}`,
   ]);
+});
+
+const waits = (id: string) =>
+  storage.set(`clawtrate.app-writes.e1.gym:${id}`, JSON.stringify({ id, text: WORDS }));
+it("#7835: removing a computer says how many app entries still wait to be saved there, before any is deleted", async () => {
+  waits("w1");
+  storage.set("clawtrate.app-writes.e10.gym:w9", '{"id":"w9"}');
+  await ask();
+  expect(described()).toEqual([KEEPS, `1 unsaved app entry ${ENDS}`]);
+  expect(text()).not.toContain(WORDS);
+  await press("Cancel");
+  expect([sent, storage.size]).toEqual([[], 2]);
+  await act(() => tree!.unmount());
+  storage.set("clawtrate.app-writes.e1.pond:w2", '{"id":"w2"}');
+  await ask();
+  expect(described()).toEqual([KEEPS, `2 unsaved app entries ${ENDS}`]);
+  await press("Delete and remove");
+  expect([...storage.keys()]).toEqual(["clawtrate.app-writes.e10.gym:w9"]);
+});
+
+it("#7835: app entries are counted beside the chats and the other changes", async () => {
+  waits("w1");
+  writeDraft(DRAFT, WORDS);
+  await ask();
+  expect(described()).toEqual([
+    KEEPS,
+    `Unsent words or files in 1 chat and 1 unsaved app entry ${ENDS}`,
+  ]);
+  await act(() => tree!.unmount());
+  writeDraft("engine:e1|knowledge:moss", WORDS);
+  await ask();
+  expect(described()).toEqual([
+    KEEPS,
+    `Unsent words or files in 1 chat, 1 unsaved app entry and unsaved changes for its bots ${ENDS}`,
+  ]);
+});
+
+it("#7835: an entry the storage had no room for counts once, also one made while the sheet asks", async () => {
+  waits("w1");
+  await ask();
+  expect(described()).toEqual([KEEPS, `1 unsaved app entry ${ENDS}`]);
+  // One that changes an entry kept there already, and one that is kept nowhere else.
+  await act(() => keepEntry("clawtrate.app-writes.e1.gym:w1", '{"id":"w1","n":2}', "{}"));
+  expect(described()).toEqual([KEEPS, `1 unsaved app entry ${ENDS}`]);
+  await act(() => keepEntry("clawtrate.app-writes.e1.gym:w2", '{"id":"w2"}', null));
+  expect(described()).toEqual([KEEPS, `2 unsaved app entries ${ENDS}`]);
 });
 
 it("#6468: each chat counts once, whatever waits in it", async () => {
@@ -360,4 +450,16 @@ it("#6469: a computer whose bots keep running after Remove is never said to inte
   state = { ...state, botHomes: [home("a", { tasksRead: true, bots: [moss], tasksByBot })] };
   await ask();
   expect(described()).toEqual([KEEPS]);
+});
+
+it("#6468: a draft kept in one entry with what it answers goes with its computer, and one without words isn't counted", async () => {
+  storage.set(`clawtrate.draft-entry.${DRAFT}`, "null\n \n");
+  await ask();
+  expect(described()).toEqual([KEEPS]);
+  await act(() => tree!.unmount());
+  storage.set(`clawtrate.draft-entry.${DRAFT}`, `null\n${WORDS}`);
+  await ask();
+  await press("Delete and remove");
+  expect(told).toEqual(["removed"]);
+  expect(storage.size).toBe(0);
 });

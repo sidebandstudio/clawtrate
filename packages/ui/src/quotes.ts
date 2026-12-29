@@ -27,7 +27,7 @@ export type QuotePlace = {
   taskKey: string;
   sessionId?: string | undefined;
 };
-type DraftQuote = Quote & { reply?: Pick<ReplyQuote, "at" | "messageId" | "comment"> };
+type DraftQuote = Quote & { reply?: Pick<ReplyQuote, "at" | "messageId" | "comment" | "tags"> };
 export type HeldQuote = DraftQuote & { id: string };
 
 // A comment before Add is separate from the passages a message can send. Two occurrences of

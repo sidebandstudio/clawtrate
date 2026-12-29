@@ -909,6 +909,103 @@ test("#6634: an older paint from another device leaves each new control edit in 
   await expect(frame.locator("output")).toHaveText("茶");
 });
 
+test("#6977: Return in a field of an app or a page does what its form's button does, once", async ({
+  page,
+}) => {
+  const form = (start: string, add: string) => `import { useState } from "react";
+import { useRecords, Stepper } from "clawtrate/app";
+export default function App() {
+  ${start}
+  const [name, setName] = useState("");
+  const [count, setCount] = useState(1);
+  const [day, setDay] = useState("2026-02-01");
+  const [note, setNote] = useState("");
+  const [keys, setKeys] = useState(0);
+  const save = (event) => {
+    event.preventDefault();
+    const values = { name, count, day, note };
+    ${add}
+    setName("");
+  };
+  return <main>
+    <form onSubmit={save}>
+      <label>Item<input value={name} onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && setKeys((n) => n + 1)}/></label>
+      <Stepper label="Count" value={count} onChange={setCount}/>
+      <label>Day<input type="date" value={day} onChange={(e) => setDay(e.target.value)}/></label>
+      <label>Note<textarea value={note} onChange={(e) => setNote(e.target.value)}/></label>
+      <label>Code<input onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}/></label>
+      <button disabled={!name.trim() && count < 5}>Add</button>
+    </form>
+    <output>{keys}</output>
+    <ol>{typeof made === "undefined" ? null : made.map((each, n) => <li key={n}>{JSON.stringify(each)}</li>)}</ol>
+  </main>;
+}`;
+  const kinds = [
+    {
+      jsx: form('const items = useRecords("items");', "items.add(values);"),
+      more: { app: { connected: true } },
+      made: async () =>
+        (await said(page)).flatMap((each: { appWrite: { ops: { values: object }[] } }) =>
+          each.appWrite.ops.map((op) => op.values),
+        ),
+    },
+    {
+      jsx: form("const [made, setMade] = useState([]);", "setMade((all) => [...all, values]);"),
+      more: {},
+      made: async () =>
+        (await page.frameLocator("iframe").locator("li").allTextContents()).map((text) =>
+          JSON.parse(text),
+        ),
+    },
+  ];
+  for (const { jsx, more, made } of kinds) {
+    const frame = await mount(page, { jsx }, [], more);
+    const item = frame.getByLabel("Item");
+    const count = frame.getByRole("spinbutton");
+    const note = frame.getByLabel("Note");
+    const entry = { name: "", count: 1, day: "2026-02-01", note: "" };
+    const all: object[] = [];
+    const adds = async (values: object) => {
+      all.push({ ...entry, ...values });
+      await expect.poll(made).toEqual(all);
+    };
+    // Real keys in a field that has the focus, with nothing between the last letter and Return.
+    await item.click();
+    // The button is off while the field is empty.
+    await page.keyboard.press("Enter");
+    await expect(frame.locator("output")).toHaveText("1");
+    await page.keyboard.type("Milk");
+    await page.keyboard.press("Enter");
+    await adds({ name: "Milk" });
+    await expect(item).toHaveValue("");
+    await page.keyboard.type("Eggs");
+    // The Return that accepts a composed word, as Chrome and as Safari send it.
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }])
+      await item.dispatchEvent("keydown", { key: "Enter", ...composing });
+    await expect(frame.locator("output")).toHaveText("4");
+    await expect(item).toHaveValue("Eggs");
+    await page.keyboard.press("Enter");
+    await adds({ name: "Eggs" });
+    // The words stay in these fields, so only the held key's first press may count.
+    await count.fill("7");
+    for (let n = 0; n < 4; n++) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await adds({ count: 7 });
+    await note.click();
+    await page.keyboard.type("two");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("lines");
+    await expect(note).toHaveValue("two\nlines");
+    // The page cancels this field's Return.
+    await frame.getByLabel("Code").press("Enter");
+    await frame.getByLabel("Day").press("Enter");
+    await adds({ count: 7, note: "two\nlines" });
+    await expect(page.locator("body")).not.toHaveAttribute("data-log");
+    await expect(page.locator("body")).not.toHaveAttribute("data-error");
+  }
+});
+
 test("#6634: an old paint cannot uncheck the radio just chosen", async ({ page }) => {
   const frame = await mount(page, {
     html: `<input type="radio" name="lift" checked><input type="radio" name="lift">

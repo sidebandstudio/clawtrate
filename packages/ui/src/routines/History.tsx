@@ -42,8 +42,8 @@ export function outcomeOf(
   }
   if (run.turn === "running") return { text: wait ?? ENGINE_RUN.running };
   // Its reply may say otherwise, so what was recorded comes first.
-  if (run.turn === "no-brief")
-    return { text: [ENGINE_RUN["no-brief"], reply].filter(Boolean).join(" · ") };
+  if (run.turn === "no-brief" || run.turn === "stopped")
+    return { text: [ENGINE_RUN[run.turn], reply].filter(Boolean).join(" · ") };
   return { text: reply ?? ENGINE_RUN[run.turn ?? "started"] };
 }
 
@@ -181,7 +181,10 @@ export function History({
                         )}
                         {run.name}
                       </span>
-                      <span className="r-row-line">
+                      <span
+                        className="r-row-line"
+                        data-waits={(run.turn === "running" && wait !== undefined) || undefined}
+                      >
                         {owner.name} · {run.manual && `${STARTED_BY_HAND} · `}
                         <span data-tone={outcome.tone}>{outcome.text}</span>
                       </span>
