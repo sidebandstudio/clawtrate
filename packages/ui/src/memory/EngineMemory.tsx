@@ -703,7 +703,7 @@ export function EngineMemory({
         title={title}
         busy={busy}
         onBack={onBack}
-        info={`${name} gets changes with your next message, even in an open chat. A run in progress can still use the old text. Earlier messages stay as they are.`}
+        info={`${name} uses changes from its next run on, also in an open chat. A run in progress can still use the old text.`}
       />
       {!missingFolder && (
         <p>

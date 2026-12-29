@@ -617,8 +617,8 @@ describe("Settings › Skills", () => {
     );
     await page.open("shared:s-tide");
     await page.toggle("wren");
-    expect(page.said).toEqual(["Off for Wren from its next run with no others going"]);
-    expect(page.row("wren")).toContain("Off next run with no others going");
+    expect(page.said).toEqual(["Off for Wren from the next run that starts on its own"]);
+    expect(page.row("wren")).toContain("Off from the next run that starts on its own.");
   });
 
   it("#4321: a refused press says why where it was made, and changes nothing shown", async () => {
@@ -690,12 +690,12 @@ describe("Settings › Skills", () => {
     await page.open("shared:s-tide");
     await page.press(`${W.edit} tide`);
     expect(page.shown()).toContain(
-      "Wren and Otto each follow this from their next run with no others going.",
+      "Wren and Otto each follow this from the next run that starts on its own.",
     );
     await page.type("New steps.");
     await page.press(W.save);
     expect(page.shown()).toContain(
-      "Saved. Wren and Otto each follow it from their next run with no others going.",
+      "Saved. Wren and Otto each follow it from the next run that starts on its own.",
     );
     await page.press("Back to Skills");
     await page.open("own:wren:wind");

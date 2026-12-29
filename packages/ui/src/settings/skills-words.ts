@@ -6,8 +6,8 @@ const one = (names: string, count: number, single: string, several: string) =>
   `${names} ${count === 1 ? single : `each ${several}`}`;
 const their = (count: number) => (count === 1 ? "its" : "their");
 /** Shared copies stay in place while any run of that bot is using the folder. */
-const fromNext = (count: number, kind: "own" | "shared" = "shared") =>
-  kind === "own" ? "from its next run" : `from ${their(count)} next run with no others going`;
+const fromNext = (kind: "own" | "shared" = "shared") =>
+  kind === "own" ? "from its next run" : "from the next run that starts on its own";
 /** At the start of a line: "the shared one" is "The shared one". */
 export const capital = (words: string) => words.slice(0, 1).toUpperCase() + words.slice(1);
 
@@ -50,8 +50,8 @@ export const SKILLS_WORDS = {
   onBots: "On these bots",
   away: "Works on another computer, where shared skills don't reach yet.",
   follows: "Follows its own changes.",
-  nextRun: "Next run with no others going",
-  offNextRun: "Off next run with no others going",
+  nextRun: "Used from the next run that starts on its own.",
+  offNextRun: "Off from the next run that starts on its own.",
   hasSame: "Has the same one.",
   hasOwn: (name: string) => `Has its own ${name}.`,
   itsOwn: "Its own",
@@ -64,10 +64,10 @@ export const SKILLS_WORDS = {
   noneFollows: "No bot follows the shared text now.",
   editFirst: "Save or cancel your change before you turn on another bot.",
   onlyIts: (bot: string) => `${bot} keeps this one where only it changes it.`,
-  turnedOn: (bot: string) => `On for ${bot} ${fromNext(1)}`,
-  turnedOff: (bot: string) => `Off for ${bot} ${fromNext(1)}`,
+  turnedOn: (bot: string) => `On for ${bot} ${fromNext()}`,
+  turnedOff: (bot: string) => `Off for ${bot} ${fromNext()}`,
   offChanged: (name: string, bot: string) =>
-    `${name} is off for ${bot} ${fromNext(1)}. Its changes go to its archive then.`,
+    `${name} is off for ${bot} ${fromNext()}. Its changes go to its archive then.`,
 
   which: (name: string, bot: string) => `Which ${name} should ${bot} use?`,
   whichText: (bot: string, other: string) =>
@@ -77,7 +77,7 @@ export const SKILLS_WORDS = {
   keep: (bot: string) => `Keep ${bot}'s own`,
   kept: (bot: string, name: string) => `${bot} keeps its own ${name}`,
   uses: (bot: string, other: string) =>
-    `${bot} uses ${other} ${fromNext(1)}. Its own goes to its archive.`,
+    `${bot} uses ${other} ${fromNext()}. Its own goes to its archive.`,
 
   changedItself: (bot: string) => `${bot} changed this for itself`,
   see: "See what's different",
@@ -85,15 +85,15 @@ export const SKILLS_WORDS = {
   comparing: "Comparing…",
   cantOpen: "This device can't open a bot's files, so it can't show what's different.",
   followsAgain: (bot: string) =>
-    `${bot} follows the shared one ${fromNext(1)}. Its own goes to its archive.`,
+    `${bot} follows the shared one ${fromNext()}. Its own goes to its archive.`,
   useEvery: "Use for every bot",
   everyFoot: (names: string, count: number, bot: string, script: boolean) =>
-    `Use it for every bot, and ${one(names, count, "follows", "follow")} ${bot}'s${script ? ", with the changed script," : ""} ${fromNext(count)}.`,
+    `Use it for every bot, and ${one(names, count, "follows", "follow")} ${bot}'s${script ? ", with the changed script," : ""} ${fromNext()}.`,
   noOther: "No other bot is on this skill.",
   usesNow: (names: string, count: number, bot: string) =>
     count === 0
       ? "This is the shared one now."
-      : `${one(names, count, "follows", "follow")} ${bot}'s ${fromNext(count)}.`,
+      : `${one(names, count, "follows", "follow")} ${bot}'s ${fromNext()}.`,
   clashFoot: (bot: string, other: string) =>
     `If ${bot} uses ${other}, its own goes to its archive.`,
   settings: "Its other settings",
@@ -116,7 +116,7 @@ export const SKILLS_WORDS = {
   stops: (names: string, count: number, kind: "own" | "shared" = "shared") =>
     count === 0
       ? "No bot uses it."
-      : `${one(names, count, "stops", "stop")} using it ${fromNext(count, kind)}.`,
+      : `${one(names, count, "stops", "stop")} using it ${fromNext(kind)}.`,
   canUndo: "You can undo this.",
   changesGo: (names: string, count: number) =>
     `${names}'s own changes go to ${their(count)} archive${count === 1 ? "" : "s"}.`,
@@ -143,7 +143,7 @@ export const SKILLS_WORDS = {
   instructions: "Instructions",
   file: (path: string, runs: boolean) => (runs ? `${path}, a script it can run` : path),
   follow: (names: string, count: number, kind: "own" | "shared" = "shared") =>
-    `${one(names, count, "follows", "follow")} this ${fromNext(count, kind)}.`,
+    `${one(names, count, "follows", "follow")} this ${fromNext(kind)}.`,
   followsNone: "No bot follows this one.",
   keepOwn: (names: string, count: number) =>
     `${names} ${count === 1 ? "keeps its" : "keep their"} own.`,
@@ -154,7 +154,7 @@ export const SKILLS_WORDS = {
   saved: (names: string, count: number, kind: "own" | "shared" = "shared") =>
     count === 0
       ? "Saved."
-      : `Saved. ${one(names, count, "follows", "follow")} it ${fromNext(count, kind)}.`,
+      : `Saved. ${one(names, count, "follows", "follow")} it ${fromNext(kind)}.`,
 
   fresh: "New skill",
   add: "Add skill",
