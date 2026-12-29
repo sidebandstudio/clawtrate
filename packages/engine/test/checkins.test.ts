@@ -1856,6 +1856,26 @@ describe("skipping one run of a repeating routine", () => {
     deliver: { chat: true, phone: false },
   };
 
+  it("#6513: a scheduled cron catch-up exactly on the quarter hour still counts as planned", () => {
+    const e = engine();
+    e.clock.set(slot - MINUTE);
+    const checkInId = create(e, { kind: "cron", expression: "*/15 * * * *", timeZone: "UTC" });
+    skipSlot(e, checkInId, slot);
+    e.clock.set(slot + HALF_HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+    const [caught] = runs(e.record, checkInId);
+    expect(caught).toMatchObject({
+      slot: slot + HALF_HOUR,
+      firedAt: slot + HALF_HOUR,
+      status: "sent",
+    });
+    expect(caught).not.toHaveProperty("manual");
+    expect(e.record.view((state) => state.lastPlannedRun(checkInId))?.id).toBe(caught!.id);
+    e.clock.set(slot + 45 * MINUTE);
+    e.scheduler.tick();
+    expect(runs(e.record, checkInId)[0]?.status).toBe("skipped-busy");
+  });
+
   it("#6513: shows Sunday's local time across DST and keeps Saturday skipped through pruning, restart and Run now", async () => {
     const path = recordPath();
     const first = engine(path);

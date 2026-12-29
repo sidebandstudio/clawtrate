@@ -215,6 +215,7 @@ describe("routines on the engine", () => {
     ]);
     const skipped = await until(me.client, () => listed(me).find((each) => each.skipAt === slot));
     expect(skipped.nextRunAt).toBe(following);
+    expect(result).toMatchObject({ change: skipped.change });
     const undo = { ...skip, skip: false, ifChange: skipped.change ?? null };
     expect((await me.apply({ ...undo, skip: true, slot: following })).status).toBe("refused");
     expect(await me.apply(undo)).toMatchObject({ status: "saved", routine: { nextRunAt: slot } });
@@ -1656,6 +1657,39 @@ describe("#6427: a routine another app changed", () => {
       for (const { deliver } of app.hold.frames.splice(0)) deliver();
     };
   }
+
+  it.each([false, true])(
+    "#6513: Skip reports a conflict when another app undoes it before read-back (skip again %s)",
+    async (again) => {
+      const { me, other, id, shown } = await twoApps();
+      const { nextRunAt, change } = await shown(me);
+      const slot = nextRunAt!;
+      const send = me.client.command.bind(me.client);
+      let latest: string | undefined;
+      vi.spyOn(me.client, "command").mockImplementation(async (...args) => {
+        const receipt = await send(...args);
+        if (args[0] === "checkin.skip") {
+          const replace = async (skip: boolean, ifChange: string) =>
+            (await other.client.command("checkin.skip", { checkInId: id, slot, skip, ifChange }))
+              .made[0]!;
+          latest = await replace(false, receipt.made[0]!);
+          if (again) latest = await replace(true, latest);
+        }
+        return receipt;
+      });
+      const result = await me.apply({
+        type: "setRoutineSkip",
+        id,
+        slot,
+        skip: true,
+        ifChange: change ?? null,
+        listedOn: listedOn(me),
+        stamp: stamp(me.client),
+      });
+      expect(latest).toBeDefined();
+      expect(result).toMatchObject({ status: "conflict", current: { change: latest } });
+    },
+  );
 
   it("#6427: two apps saving at once: one saves, the other is asked, and no write goes without its guard", async () => {
     const { me, other, id, shown } = await twoApps();
