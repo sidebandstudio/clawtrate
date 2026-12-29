@@ -243,7 +243,7 @@ function Running({
   const total = lost ? Math.max(lost, pending) : unsaved;
   const count = total === 1 ? "1 entry" : `${total} entries`;
   const details =
-    state.review && (!waiting || unsaved > 1) ? reviewLines(collections, state.review.items) : [];
+    state.review && (!waiting || unsaved > 1) ? reviewLines(collections, state.review) : [];
   const line = waiting ? `${count} waiting` : `${count} not saved`;
   if (status === "closed")
     return (

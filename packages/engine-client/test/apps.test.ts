@@ -75,6 +75,23 @@ async function setUp() {
   await until(me.client, ({ apps }) => apps);
   return { address, me, key, appId };
 }
+
+async function savedPage(values: PageValues) {
+  const { me, address, key } = await setUp();
+  await me.apply({ type: "openSession", key });
+  const file = await until(me.client, ({ transcripts }) =>
+    transcripts[key]?.items.flatMap((item) => item.files ?? []).at(0),
+  );
+  const { appId } = await me.apply({
+    type: "savePageAsApp",
+    key,
+    artifactId: file.artifactId!,
+    values,
+    stamp: stamp(me.client),
+  });
+  return { me, address, appId };
+}
+
 const on = (me: Peer, appId: string) => ({ appId, stamp: stamp(me.client) });
 const app = (me: Peer, appId: string) => me.client.state.apps?.find(({ id }) => id === appId);
 const add = (id: string, reps = 5) =>
@@ -428,14 +445,62 @@ describe("apps, against an engine", () => {
     expect(result).toEqual({ outcome: "refused", why: expect.any(String) });
   });
 
+  it("#7032: an older engine keeps its saved page until it can compare edits", async () => {
+    const { address, me, appId } = await savedPage([]);
+    let old = true;
+    const other = await peer(address, {
+      reshape(frame) {
+        if (old && frame.t === "welcome") delete frame.pageEdits;
+      },
+    });
+    await until(other.client, () => app(other, appId));
+    const { session, frame } = open(other, appId, []);
+    const mine: PageValues = [["note", "mine"]];
+    frame.receive({ kept: mine });
+    await vi.waitFor(() =>
+      expect(session.state.why).toBe("Update the engine to save changes to this page."),
+    );
+    const saved = async () => (await me.apply({ type: "readApp", ...on(me, appId) })).values;
+    expect(await saved()).toEqual([]);
+    expect(session.values()).toEqual(mine);
+    old = false;
+    other.sockets.at(-1)!.socket.close();
+    await vi.waitFor(() => expect(session.state.connected).toBe(false));
+    other.clock.advance(RETRY_FIRST_MS);
+    await vi.waitFor(() =>
+      expect(session.state.connected && session.state.review?.canRetry).toBe(true),
+    );
+    session.retry(session.state);
+    await vi.waitFor(async () => expect(await saved()).toEqual(mine));
+  });
+
+  it("#7032: an open saved page keeps saving after its bot and folder go", async () => {
+    const values: PageValues = [["rent", "900"]];
+    const { address, me, appId } = await savedPage(values);
+    const other = await peer(address);
+    const { botId } = await until(other.client, () => app(other, appId));
+    const { session, frame } = open(other, appId, values);
+    await vi.waitFor(() => expect(session.state.status).toBe("ready"));
+    const shown = await me.apply({ type: "readBotDelete", botId });
+    await me.apply({
+      type: "deleteBot",
+      botId,
+      stamp: shown.stamp,
+      deleteFiles: true,
+      reviewed: reviewOf(shown),
+      typed: shown.confirm.text,
+    });
+    await until(other.client, () => app(other, appId)?.botId === "");
+    expect(session.values()).toEqual(values);
+    const kept = [...values, ["food", "250"]];
+    frame.receive({ kept });
+    await vi.waitFor(() => expect(session.state.pending).toBe(0));
+    expect((await me.apply({ type: "readApp", ...on(me, appId) })).values).toEqual(kept);
+  });
+
   it.each(["one key", "many keys"])(
     "#7032: both orders of the packing list survive with %s, including offline",
     async (kind) => {
-      const { me, address, key } = await setUp();
-      await me.apply({ type: "openSession", key });
-      const file = await until(me.client, ({ transcripts }) =>
-        transcripts[key]?.items.flatMap((item) => item.files ?? []).at(0),
-      );
       const list = (ten: boolean, one: boolean): PageValues => {
         const items = [...Array<boolean>(10).fill(ten), one];
         return kind === "one key"
@@ -443,13 +508,7 @@ describe("apps, against an engine", () => {
           : items.map((item, i) => [String(i), String(item)]);
       };
       const values = list(false, false);
-      const { appId } = await me.apply({
-        type: "savePageAsApp",
-        key,
-        artifactId: file.artifactId!,
-        values,
-        stamp: stamp(me.client),
-      });
+      const { address, me, appId } = await savedPage(values);
       const other = await peer(address);
       await until(other.client, ({ apps }) => apps);
       const first = open(me, appId, values);
@@ -483,8 +542,11 @@ describe("apps, against an engine", () => {
       await vi.waitFor(() => expect(second.session.state.pending).toBe(0));
       first.frame.receive({ kept: [...values, ["note", "away"]] });
       first.frame.receive({ editing: false });
-      await both([...values, ["note", "home"]]);
+      await vi.waitFor(() => expect(first.session.state.review?.canRetry).toBe(true));
       expect(first.session.state.why).toContain("changed elsewhere");
+      expect(first.session.values()).toEqual([...values, ["note", "away"]]);
+      first.session.discard(first.session.state);
+      await both([...values, ["note", "home"]]);
     },
   );
 

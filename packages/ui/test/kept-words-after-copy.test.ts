@@ -245,7 +245,7 @@ const gym = (gatewayId: string | null, present = true) =>
 const set = { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 5 } }] };
 const settled = () => new Promise((resolve) => setTimeout(resolve));
 
-function tracker() {
+function tracker(page = false) {
   const sent: BridgeCommand[] = [];
   const records: AppOp[] = [];
   const bridge = {
@@ -254,7 +254,7 @@ function tracker() {
     async invoke(command: BridgeCommand) {
       switch (command.type) {
         case "readApp":
-          return { values: [] };
+          return page ? { values: [] } : {};
         case "readAppRecords":
         case "readAppChanges":
           return {
@@ -337,7 +337,7 @@ it("#6940: a refusal replaces the waiting copy at once and stays until discarded
 
 it("#6940: settings wait while an app is deleted and follow it back after Undo", async () => {
   const dir = tempDir("app-writes-");
-  const here = tracker();
+  const here = tracker(true);
   const first = await launch(dir);
   const kept = [["units", "kg"]];
   (await here.open(first)).open(() => {}).receive({ kept });
@@ -351,7 +351,7 @@ it("#6940: settings wait while an app is deleted and follow it back after Undo",
   expect(again.values()).toEqual(kept);
   again.follow(gym("e1"));
   await settled();
-  expect(here.sent).toMatchObject([{ type: "setAppValues", values: kept }]);
+  expect(here.sent).toMatchObject([{ type: "setAppValues", was: [], set: kept }]);
   expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
 });
 

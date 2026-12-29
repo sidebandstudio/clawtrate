@@ -118,12 +118,14 @@ it("#7302: the bar names a filtered entry and shows the current and proposed val
           ],
         },
       ],
-      [
-        {
-          op: { op: "update", id: "b", was: { reps: 2 }, set: { reps: 4 } },
-          now: { collection: "sets", values: { day: "Tuesday", reps: 6 } },
-        },
-      ],
+      {
+        items: [
+          {
+            op: { op: "update", id: "b", was: { reps: 2 }, set: { reps: 4 } },
+            now: { collection: "sets", values: { day: "Tuesday", reps: 6 } },
+          },
+        ],
+      },
     ),
   ).toEqual(["Sets · Day Tuesday · Reps 6 → 4"]);
 });

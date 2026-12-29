@@ -4,9 +4,7 @@
 // that starts again, or in another place, has its records and what was half typed in it.
 
 import {
-  PAGE_CHANGED,
   PAGE_REFRESH,
-  PAGE_UPDATE,
   pageValueChanges,
   pageValuesOf,
   toBase64,
@@ -24,15 +22,21 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { AccessibilityInfo, ActivityIndicator, useWindowDimensions, View } from "react-native";
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import type WebView from "react-native-webview";
 import type { WebViewMessageEvent } from "react-native-webview";
+import { reviewLines } from "../../../../packages/ui/src/apps/words.ts";
 import type { OpenApp } from "../open-apps.ts";
 import { APPS_WORDS as W } from "../presentation/apps.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
-import { useInFront } from "./motion.ts";
 import { pageColours, PageSlot, PageWebView } from "./PageWebView.tsx";
 import { useScreenInsets } from "./ScreenFrame.tsx";
 import { Button, Txt } from "./ui.tsx";
@@ -186,10 +190,8 @@ function Page({
   const { redact } = useRuntime();
   const theme = useTheme();
   const { fontScale } = useWindowDimensions();
-  const { status, connected, unsaved, why, valuesVersion, canRefresh } = useSyncExternalStore(
-    session.subscribe,
-    () => session.state,
-  );
+  const state = useSyncExternalStore(session.subscribe, () => session.state);
+  const { status, connected, unsaved, why, valuesVersion, canRefresh, review } = state;
   const [ready, setReady] = useState(false);
   const [started, setStarted] = useState(false);
   const [drawn, setDrawn] = useState(false);
@@ -253,10 +255,7 @@ function Page({
   const waiting = !connected && why === null;
   const notSaved = unsaved > 0 ? W.unsaved(unsaved, waiting) : null;
   const said = trouble ?? notSaved ?? why ?? (canRefresh ? PAGE_REFRESH.text : null);
-  const showingConflict = useInFront(onScreen && show !== null && why === PAGE_CHANGED && !unsaved);
-  useEffect(() => {
-    if (showingConflict) session.conflictShown();
-  }, [showingConflict, session]);
+  const details = review && !waiting ? reviewLines(source.collections, review) : [];
   useEffect(() => {
     if (show !== null && said !== null) AccessibilityInfo.announceForAccessibility(said);
   }, [said, show]);
@@ -340,33 +339,36 @@ function Page({
     );
   const foot =
     notSaved !== null ? (
-      <View testID="app-unsaved">
-        <Line text={notSaved} more={waiting ? W.savesWhenOnline : why && redact(why)}>
+      <ScrollView key={review?.id} testID="app-unsaved" style={{ maxHeight: 220, flexGrow: 0 }}>
+        <Line
+          text={notSaved}
+          more={waiting ? W.savesWhenOnline : redact([...details, why].filter(Boolean).join("\n"))}
+        >
           <Button
             small
             variant="quiet"
             label={W.discard}
             testID="app-unsaved-discard"
-            onPress={() => session.discard()}
+            onPress={() => session.discard(state)}
           />
-          {connected && why !== PAGE_UPDATE && (
+          {connected && (status === "failed" || review?.canRetry) && (
             <Button
               small
               variant="primary"
               label={W.tryAgain}
               testID="app-unsaved-retry"
-              onPress={() => session.retry()}
+              onPress={() => session.retry(state)}
             />
           )}
         </Line>
-      </View>
+      </ScrollView>
     ) : status === "failed" ? (
       <Line text={W.notRead}>
         <Button
           small
           label={W.tryAgain}
           testID="app-records-retry"
-          onPress={() => session.retry()}
+          onPress={() => session.retry(state)}
         />
       </Line>
     ) : why ? (

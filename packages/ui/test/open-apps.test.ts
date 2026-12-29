@@ -128,7 +128,7 @@ describe("the apps open in a window", () => {
     expect(kept.size).toBe(0);
   });
 
-  it("#7032: reserving room for a warning never discards another window's waiting edit", async () => {
+  it("#7032: a full queue never discards another window's waiting edit", async () => {
     values = [];
     const prefix = `clawtrate.app-writes.eng.${id}:`;
     for (let n = 0; n <= 100; n++) {

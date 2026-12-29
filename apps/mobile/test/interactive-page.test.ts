@@ -52,20 +52,6 @@ const chat = vi.hoisted(() => {
     },
   };
 });
-// As it ships, unless a test turns it on.
-const offer = vi.hoisted(() => ({ on: false }));
-vi.mock("../../../packages/ui/src/work/save-as-app.ts", async (original) => {
-  const { OFFERS_SAVE_AS_APP } = await original<{ OFFERS_SAVE_AS_APP: boolean }>();
-  return {
-    get OFFERS_SAVE_AS_APP() {
-      return offer.on || OFFERS_SAVE_AS_APP;
-    },
-  };
-});
-const offered = () => {
-  offer.on = true;
-  onTestFinished(() => void (offer.on = false));
-};
 vi.mock("clawtrate-page-host", () => ({ default: "<!doctype html><title>host</title>" }));
 vi.mock("expo", () => ({ requireNativeView: () => "Slot" }));
 vi.mock("react-native-webview", async () => {
@@ -152,25 +138,10 @@ vi.mock("../src/components/ScreenFrame.tsx", () => ({
   ClockRow: "ClockRow",
 }));
 vi.mock("../src/components/ui.tsx", () => ({ Button: "Button", Txt: "Txt", SHEET_TURNS: [] }));
-const memory = vi.hoisted(() => ({
-  state: "active",
-  change: null as ((state: string) => void) | null,
-  warn: null as (() => void) | null,
-}));
+const memory = vi.hoisted(() => ({ warn: null as (() => void) | null }));
 vi.mock("react-native", () => ({
   AppState: {
-    get currentState() {
-      return memory.state;
-    },
-    addEventListener: (type: string, warn: () => void) => {
-      if (type === "change") {
-        memory.change = warn;
-        return {
-          remove: () => {
-            memory.change = null;
-          },
-        };
-      }
+    addEventListener: (_: string, warn: () => void) => {
       memory.warn = warn;
       return {
         remove: () => {
@@ -179,6 +150,7 @@ vi.mock("react-native", () => ({
       };
     },
   },
+  ScrollView: "ScrollView",
   AccessibilityInfo: { announceForAccessibility: () => {} },
   ActivityIndicator: "ActivityIndicator",
   useWindowDimensions: () => ({ fontScale: 1 }),
@@ -649,16 +621,7 @@ it("#4229: a revision that was only slow is tried again when its chat is opened 
   }
 });
 
-it("#7032: a page isn't offered as an app until two devices can share it", async () => {
-  const { say, drawn } = await mount();
-  await say({ ready: true });
-  await say({ started: true });
-  await say({ height: 200, controls: true });
-  expect(drawn.root.findAllByProps({ testID: "interactive-page-save-app" })).toHaveLength(0);
-});
-
 it("#6634: Save as app takes the current values from the displayed page", async () => {
-  offered();
   const { say, button } = await mount();
   await say({ ready: true });
   await say({ started: true });
@@ -677,7 +640,6 @@ it("#6634: Save as app takes the current values from the displayed page", async 
 });
 
 it("#6634: Save as app stays out of a chat the person can only read", async () => {
-  offered();
   const state = store.get();
   store.set({ ...state, tasksByBot: { fern: [{ key: "task-1", cantWrite: true } as Task] } });
   try {
@@ -807,31 +769,32 @@ it("#7032: the phone offers Refresh before replacing a field the person edited",
   expect(JSON.stringify(drawn.toJSON())).not.toContain("Another device changed this page.");
 });
 
-it("#7032: a conflict while the phone is in the background waits for the app to come forward", async () => {
-  const { open, say, drawn } = await recentApps("saved");
-  await say({ ready: true });
-  await say({ opened: true });
-  await say({ started: true });
-  memory.state = "background";
-  onTestFinished(() => {
-    memory.state = "active";
-  });
+it("#7032: a phone retry applies only to the saved values on screen", async () => {
+  const { say, drawn, button } = await mountApp("saved");
   send.mockImplementationOnce(async () => ({ outcome: "refused", why: PAGE_CHANGED }));
   await say({ kept: [["name", "Pearl"]] });
-  await open(null);
-  await act(async () => memory.warn?.());
-  await open("saved");
-  expect(JSON.stringify(drawn.toJSON())).toContain(PAGE_CHANGED);
-  memory.state = "active";
-  await act(async () => memory.change?.("active"));
-  await open(null);
-  await act(async () => memory.warn?.());
-  await open("saved");
-  expect(JSON.stringify(drawn.toJSON())).not.toContain(PAGE_CHANGED);
+  const screen = () => JSON.stringify(drawn.toJSON());
+  expect(screen()).toContain("1 entry not saved");
+  expect(screen()).toContain("Try again replaces the saved values shown here with yours.");
+  expect(screen()).toContain("name · Pear → Pearl");
+  const retry = button("app-unsaved-retry").props.onPress;
+  const state = store.get();
+  send.mockImplementationOnce(async () => ({ values: [["name", "Plum"]] }));
+  await act(async () =>
+    store.set({ ...state, apps: state.apps!.map((app) => ({ ...app, updatedAt: 2 })) }),
+  );
+  await act(async () => retry());
+  expect(screen()).toContain("name · Plum → Pearl");
+  const writes = () => send.mock.calls.filter(([cmd]) => cmd.type === "setAppValues");
+  expect(writes()).toHaveLength(1);
+  send.mockImplementationOnce(async () => ({ outcome: "taken" }));
+  await act(async () => button("app-unsaved-retry").props.onPress());
+  expect(writes()[1]?.[0]).toMatchObject({ was: [["name", "Plum"]], set: [["name", "Pearl"]] });
+  await act(async () => store.set(state));
 });
 
-it("#7032: a parked page keeps a conflict warning until the person opens it", async () => {
-  const { open, say, drawn } = await recentApps("saved");
+it("#7032: a parked page keeps a refused edit until the person discards it", async () => {
+  const { open, say, drawn, button } = await recentApps("saved");
   await say({ ready: true });
   await say({ opened: true });
   await say({ started: true });
@@ -855,6 +818,8 @@ it("#7032: a parked page keeps a conflict warning until the person opens it", as
   await open(null);
   await act(async () => memory.warn?.());
   await open("saved");
+  expect(JSON.stringify(drawn.toJSON())).toContain(PAGE_CHANGED);
+  await act(async () => button("app-unsaved-discard").props.onPress());
   expect(JSON.stringify(drawn.toJSON())).not.toContain(PAGE_CHANGED);
 });
 
@@ -1144,7 +1109,6 @@ it("#6634: a failed version read leaves the old page running and offers another 
 it.each(["revision", "termination"])(
   "#6634: Save as app can try again after %s while waiting for values",
   async (what) => {
-    offered();
     const first = version("saving-1");
     chat.set(items(first));
     const { say, button, view } = await mount(first);

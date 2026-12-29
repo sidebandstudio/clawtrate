@@ -5,6 +5,7 @@ import {
   createAppSession,
   mergePageValues,
   PAGE_CHANGED,
+  PAGE_UPDATE,
   type PageValues,
   initialState,
   MAX_APP_OPS,
@@ -1200,33 +1201,26 @@ describe("an app that was a page", () => {
     expect(engine.values).toEqual([["a", "1"]]);
   });
 
-  it("#7032: an older stored page with no base stays unsaved even after retry", async () => {
-    const values: PageValues = [["note", "new"]];
-    let kept: string | null = JSON.stringify([
-      { id: "older", change: { values: [["note", "old"]] } },
-    ]);
-    const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
-    const { engine, session, page: here } = await opened({}, { values, store });
-    session.retry();
-    await settled();
-    expect(engine.writes).toEqual([]);
-    expect(session.state.unsaved).toBe(1);
-    expect(session.state.why).toContain("Update Clawtrate on this device");
-    expect(kept).not.toBeNull();
-    here.frame.receive({
-      kept: [
-        ["note", "old"],
-        ["bag", "packed"],
-      ],
-    });
-    session.close();
-    const again = await opened({}, { values, store });
-    expect(again.engine.writes).toEqual([]);
-    expect(again.session.state.unsaved).toBe(2);
-    again.session.discard();
-    expect(again.session.values()).toEqual(values);
-    expect(kept).toBeNull();
-  });
+  it.each([null, PAGE_UPDATE])(
+    "#7032: a whole page from an older app waits for review before retry (%s)",
+    async (refused) => {
+      const values: PageValues = [["note", "new"]];
+      const mine: PageValues = [["note", "old"]];
+      let kept: string | null = JSON.stringify([
+        { id: "older", change: { values: mine }, refused },
+      ]);
+      const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
+      const { engine, session } = await opened({}, { values, store });
+      expect(engine.writes).toEqual([]);
+      expect(session.values()).toEqual(mine);
+      expect(session.state.review?.page).toEqual({ before: values, values: mine });
+      session.retry(session.state);
+      await settled();
+      expect(engine.writes[0]?.change).toEqual({ was: values, set: mine });
+      expect(engine.values).toEqual(mine);
+      expect(kept).toBeNull();
+    },
+  );
 
   it("#7032: an offline undo follows a tick whose reply was lost", async () => {
     const values: PageValues = [["item", "0"]];
@@ -1249,26 +1243,58 @@ describe("an app that was a page", () => {
     expect(session.state.pending).toBe(0);
   });
 
-  it("#7032: a conflict after leaving the page is shown on the next opening, even after restart", async () => {
-    let kept: string | null = null;
-    const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
-    const first = await opened({}, { values: [], store });
-    first.follow(false);
-    first.page.frame.receive({ kept: [["note", "mine"]] });
-    first.page.frame.close();
-    first.engine.values = [["note", "theirs"]];
-    first.follow();
+  it.each(["retry", "discard"] as const)(
+    "#7032: ten offline additions survive a conflict and restart until %s",
+    async (action) => {
+      let kept: string | null = null;
+      const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
+      const list = (n: number): PageValues => [
+        ["list", JSON.stringify(Array.from({ length: n }, (_, i) => i))],
+      ];
+      const first = await opened({}, { values: list(0), store });
+      first.follow(false);
+      for (let n = 1; n <= 10; n++) first.page.frame.receive({ kept: list(n) });
+      first.engine.values = [["list", '["away"]']];
+      first.follow();
+      await settled();
+      expect(first.session.state).toMatchObject({ pending: 1, unsaved: 1, why: PAGE_CHANGED });
+      first.session.close();
+      const again = await opened({}, { values: first.engine.values, store });
+      expect(again.session.values()).toEqual(list(10));
+      expect(again.engine.writes).toEqual([]);
+      const shown = again.session.state;
+      expect(shown.review?.canRetry).toBe(true);
+      const newest: PageValues = [
+        ["list", '["newer"]'],
+        ["note", "keep"],
+      ];
+      again.engine.values = newest;
+      again.session.follow(known(1));
+      await settled();
+      again.session[action](shown);
+      expect(again.session.state.unsaved).toBe(1);
+      again.session[action](again.session.state);
+      await settled();
+      const expected = action === "retry" ? [...list(10), ["note", "keep"]] : newest;
+      expect(again.engine.values).toEqual(expected);
+      expect(again.session.values()).toEqual(expected);
+      expect(kept).toBeNull();
+    },
+  );
+
+  it("#7032: another device changing the item during retry leaves it for review again", async () => {
+    const { session, engine, page: here } = await opened({}, { values: [] });
+    engine.values = [["note", "away"]];
+    here.frame.receive({ kept: [["note", "here"]] });
     await settled();
-    expect(first.session.state.pending).toBe(0);
-    first.session.close();
-    const next = await opened({}, { values: first.engine.values, store });
-    expect(next.session.state.why).toBe(PAGE_CHANGED);
-    expect(next.session.values()).toEqual([["note", "theirs"]]);
-    expect(next.engine.writes).toEqual([]);
-    expect(kept).not.toBeNull();
-    next.session.conflictShown();
-    expect(kept).toBeNull();
-    expect(next.session.state.why).toBe(PAGE_CHANGED);
+    const shown = session.state;
+    engine.values = [["note", "later"]];
+    session.retry(shown);
+    await settled();
+    expect(session.state.review?.page?.before).toEqual(engine.values);
+    expect(session.values()).toEqual([["note", "here"]]);
+    session.discard(session.state);
+    expect(session.values()).toEqual([["note", "later"]]);
   });
 
   it("#6634: discarding returns the page to the last values the engine took", async () => {

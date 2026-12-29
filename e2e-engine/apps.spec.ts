@@ -312,6 +312,8 @@ test("#7032: a tick on the old packing list keeps all ten ticks from the other d
     await expect(note).toBeFocused();
     await expect(changed).toBeVisible();
     await note.blur();
+    await expect(changed).toBeVisible();
+    await refresh.click();
     await expect(changed).toBeHidden();
     await expect(first.locator("input:checked")).toHaveCount(10);
     await expect(note).toHaveValue("Still typing");
@@ -319,27 +321,16 @@ test("#7032: a tick on the old packing list keeps all ten ticks from the other d
     await second.getByRole("textbox").fill("Theirs");
     await second.getByText("Save note").click();
     await expect.poll(async () => (await saved()).get("note")).toBe("Theirs");
-    await page.evaluate(() => {
-      Object.defineProperty(document, "hidden", { value: true, configurable: true });
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
     await first.getByText("Save note").click();
-    await expect(page.getByText(/last change wasn’t saved/)).toBeVisible();
-    await expect(changed).toBeHidden();
-    const warned = () =>
-      page.evaluate(() =>
-        Object.keys(localStorage).some(
-          (key) =>
-            key.startsWith("clawtrate.app-writes.") &&
-            JSON.parse(localStorage.getItem(key)!).conflict,
-        ),
-      );
-    await expect.poll(warned).toBe(true);
-    await page.evaluate(() => {
-      Reflect.deleteProperty(document, "hidden");
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-    await expect.poll(warned).toBe(false);
+    const review = page.getByRole("group", { name: "1 entry not saved" });
+    await expect(review).toContainText(
+      "Try again replaces the saved values shown here with yours.",
+    );
+    await expect(review).toContainText("note · Theirs → Mine");
+    await expect(note).toHaveValue("Mine");
+    await review.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(async () => (await saved()).get("note")).toBe("Mine");
+    await expect(review).toBeHidden();
   } finally {
     await other.close();
     await engine.stop();

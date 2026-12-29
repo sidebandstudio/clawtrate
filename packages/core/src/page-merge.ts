@@ -38,6 +38,8 @@ export const PAGE_REFRESH = {
   button: "Refresh",
 };
 
+export const PAGE_ENGINE_UPDATE = "Update the engine to save changes to this page.";
+
 export const PAGE_UPDATE = "Update Clawtrate on this device to save changes to this page.";
 
 export type PageWrite = { was: PageValues; set: PageValues };

@@ -3,6 +3,7 @@
 // the open app (`app-session.ts`) decides whether it goes again.
 import {
   APP_RECORDS_PAGE,
+  PAGE_ENGINE_UPDATE,
   type AppActivity,
   type AppChangesRead,
   type AppDetail,
@@ -45,6 +46,8 @@ async function written(
 ): Promise<AppWriteOutcome> {
   keepsApps(client, stamp);
   if (!client.sendsNow()) return { outcome: "unsent" };
+  if (kind === "app.values.set" && !client.state.connection.pageEdits)
+    return { outcome: "refused", why: PAGE_ENGINE_UPDATE };
   try {
     await client.commandOnce(kind, payload, writeId);
     return { outcome: "taken" };

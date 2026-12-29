@@ -305,9 +305,10 @@ test.describe("Apps, what isn't in", () => {
   });
 
   test("#6634: discarding a saved page change puts the switch back too", async ({ page }) => {
-    await openFixture(page, ALONE("offline", "app-budget"));
+    await openFixture(page, ALONE("filled", "app-budget"));
     const toggle = inside(page).getByRole("switch", { name: BUDGET.toggle });
     await expect(toggle).toBeChecked();
+    await connected(page, false);
     await toggle.uncheck();
     await surface(page).getByRole("button", { name: "Discard" }).click();
     await expect(toggle).toBeChecked();
