@@ -199,9 +199,9 @@ it("#7457: stores only the six poses of each creature, and drops its face for a 
 
 it("#108: a second turn in the same task gets its own Live Activity", async () => {
   const { phone, update, task } = setup();
-  Object.assign(task, { runningTurnId: "first", title: "Garden" });
+  Object.assign(task, { running: { turnId: "first", startedAt: NOW }, title: "Garden" });
   await update("running");
-  Object.assign(task, { runningTurnId: "second", updatedAt: NOW + 3000 });
+  Object.assign(task, { running: { turnId: "second", startedAt: NOW + 3000 } });
   await update("running");
   expect(phone.activity.mock.calls).toEqual([
     ["one", "fern", "garden", "first", "working", NOW / 1000],
