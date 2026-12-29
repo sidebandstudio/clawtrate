@@ -143,7 +143,7 @@
   - status
   - alertdialog "Delete Plan the week for Pip?":
     - heading "Delete Plan the week for Pip?" [level=2]
-    - paragraph: It won't run again, and Clawtrate can't show its runs afterwards. Its last run was Nov 13 at 10:40 PM.
+    - paragraph: It won't run again, and Clawtrate can't show its runs afterwards. Its last run was Nov 13 at 5:40 PM.
     - button "Cancel"
     - button "Delete"
 - status

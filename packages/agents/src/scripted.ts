@@ -477,7 +477,9 @@ class ScriptedSession implements AgentSession {
     } catch (error) {
       // Ended with the turn: the turn's own end settles the item.
       if (calling.signal.aborted) return;
-      const detail = error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error ? error.message : String(error);
+      const cause = error instanceof Error ? error.cause : undefined;
+      const detail = cause instanceof Error ? `${message}: ${cause.message}` : message;
       this.#emitFor(turn, { ...item, status: "failed", detail });
     } finally {
       if (turn.calling === calling) turn.calling = null;

@@ -115,6 +115,8 @@ export const SKILLS_WORDS = {
       ? "No bot uses it."
       : `${one(names, count, "stops", "stop")} using it from ${their(count)} next run.`,
   canUndo: "You can undo this.",
+  /** Of a bot's own: only a shared one is kept under Deleted, so its Undo is there just after. */
+  canUndoOwn: (bot: string) => `It goes to ${bot}'s archive. You can undo this right after.`,
   changesGo: (names: string, count: number) =>
     `${names}'s own changes go to ${their(count)} archive${count === 1 ? "" : "s"}.`,
   deletedNow: (name: string) => `Deleted ${name}.`,
@@ -145,6 +147,7 @@ export const SKILLS_WORDS = {
   keepOwn: (names: string, count: number) =>
     `${names} ${count === 1 ? "keeps its" : "keep their"} own.`,
   changedSince: "This skill changed since you began. It says this now:",
+  anotherSince: "Another skill has this name now. It says this:",
   overIt: "Saving puts your text in its place.",
   cancel: "Cancel",
   save: "Save",
