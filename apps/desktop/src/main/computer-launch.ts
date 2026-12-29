@@ -56,7 +56,7 @@ export function computerLaunch(
     if (closed) return;
     closed = true;
     clearTimeout(timer);
-    owner.pause();
+    owner.close();
     inbox?.close();
   }
 
@@ -69,7 +69,8 @@ export function computerLaunch(
   function power() {
     if (closed) return;
     if (locked || asleep) {
-      owner.pause();
+      // Asleep it has no display. Waking usually shows the lock, which is then said.
+      owner.pause(locked ? "locked" : "display");
       inbox?.pause();
       idle();
     } else {
