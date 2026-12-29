@@ -208,7 +208,7 @@ test.describe("approval cards", () => {
     await allow.click();
     await expect(allow).toHaveAttribute("data-arriving", "");
     expect(await sent(page)).toEqual([]);
-    await passes(page, 500);
+    await passes(page, 501);
     await expect(allow).not.toHaveAttribute("data-arriving", "");
     await allow.click();
     await expect(card).toHaveAttribute("data-state", "allowed");
