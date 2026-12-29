@@ -1194,6 +1194,53 @@ describe("joining an engine by its link", () => {
     }
   });
 
+  it("#7851: revocation during two refused replacement saves leaves no draft after pairing again and forgetting", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    host.session = null;
+    const phone = startRuntime();
+    const save = vi.spyOn(ios.engineSessions, "save");
+    try {
+      expect(await redeem(phone.setupCodes!, await newLink())).toBe("paired");
+      const old = shownRuntime.get();
+      const previous = ios.engineSessions.read()[0]!;
+      await whenState(old.client.store, (state) => state.connection.status === "connected");
+      await old.drafts.ready;
+      old.drafts.set(old.drafts.place(old.client.state.connection, "walk").key, "Coast weekend");
+      const item = "engine.drafts." + sessionScope(previous);
+      await vi.waitFor(() => expect(host.keychain.get(item)).toContain("Coast weekend"));
+      save
+        .mockClear()
+        .mockImplementationOnce(async () => {
+          await asOwner((owner) => owner.call("device.revoke", { deviceId: previous.id }));
+          await whenState(
+            old.client.store,
+            (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+          );
+          throw new Error("locked");
+        })
+        .mockRejectedValueOnce(new Error("still locked"));
+      expect(await redeem(old.setupCodes!, await newLink())).toBe("failed");
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(await redeem(old.setupCodes!, await newLink())).toBe("paired");
+      const next = shownRuntime.get();
+      await whenState(next.client.store, (state) => state.connection.status === "connected");
+      await next.drafts.ready;
+      expect(sessionScope(ios.engineSessions.read()[0]!)).toBe(sessionScope(previous));
+      await next.engineSession!.forget();
+      await vi.waitFor(() => expect(host.keychain.has(item)).toBe(false));
+    } finally {
+      save.mockRestore();
+      shownRuntime.get().client.stop();
+      host.session = null;
+      host.keychain.clear();
+      host.settings.clear();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
   it("#7851: a fresh code for the same computer keeps waiting entries, fields, drafts and their files", async () => {
     const first = await scriptedEngine([]);
     const maker = await peer(first.address);

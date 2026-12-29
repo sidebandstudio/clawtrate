@@ -285,6 +285,8 @@ function createRuntime(
   // Unsent drafts are kept in the Keychain only for an engine session this phone joined, each under
   // its own item; the Simulator's engine and the app before any engine keep them while it runs.
   const scope = joined ? sessionScope(joined) : undefined;
+  // A session can end during a failed replacement while its drafts still belong to this scope.
+  let kept = joined?.kept ?? (joined && { id: joined.id, legacy: !joined.engineId });
   const drafts = createDrafts(joined ? ios.keychain : NOTHING_KEPT, client.store, scope);
   // Files chosen for a draft go with it: kept with it across launches where it is, their copies in
   // a folder of this session's own.
@@ -355,6 +357,7 @@ function createRuntime(
           // The list's own subscription below skips an ended machine.
           if (machines.get().includes(shown)) machines.set([...machines.get()]);
         });
+      kept = null;
       void drafts.forget().catch(() => {});
       void openApps.forget().catch(() => {});
       attached.forget();
@@ -527,12 +530,7 @@ function createRuntime(
             if (replacement) {
               if (!engineId || replacement.engineId !== engineId)
                 throw new Error("This is another computer.");
-              const next = ended
-                ? replacement
-                : {
-                    ...replacement,
-                    kept: joined.kept ?? { id: joined.id, legacy: !joined.engineId },
-                  };
+              const next = kept ? { ...replacement, kept } : replacement;
               await letGo(async () => {
                 if (next.kept)
                   await Promise.all([drafts.saveBeforePairing(), openApps.saveBeforePairing()]);
