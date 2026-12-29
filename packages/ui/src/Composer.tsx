@@ -5289,6 +5289,7 @@ export function ShelfRow({
         !stopping &&
         !asking &&
         steers &&
+        message.via === undefined &&
         !message.apart &&
         !closed &&
         !waits && (

@@ -157,6 +157,7 @@ export function UsedUp({
   accounts,
   connection,
   help,
+  askThere,
   retry,
   atReset = null,
   runNow,
@@ -172,6 +173,7 @@ export function UsedUp({
   connection: ConnectionState;
   /** The card's Get help, while the subscription it names is still the bot's. */
   help?: ReactNode;
+  askThere?: string | undefined;
   retry: Retry | null;
   atReset?: AtReset | null;
   /** On a routine's run: Run now, where a person's message is sent again. */
@@ -265,6 +267,7 @@ export function UsedUp({
   return (
     <div className="card fr-notice" data-testid="used-up" data-run={runId}>
       <p className="fr-name">{line}</p>
+      {askThere && <p className="fr-line">{askThere}</p>}
       {refused && (
         <p className="fr-line" role="alert">
           {refused}

@@ -166,6 +166,8 @@ A link to the person's own direct message has one more switch, “Let Otto use i
 
 **Who gets the reply.** Send automatically only when the service guarantees that the linked person alone can see it. A one-to-one Slack conversation and a private Discord response qualify. A restricted channel is still shared. If the destination or audience is uncertain, hold the reply. Never fall back to a public post.
 
+A chat stays open while a late message waits for Answer or Don’t answer, or a reply waits for Post or Don’t post. The engine checks the choice again when settling one chat or many. After a failed run, ask again in the original service. If a reply may already be there, never post it again automatically. The notification carries that warning in the existing sealed brief when the phone has a key.
+
 For a shared reply, show the exact final text, its files by name and the place to the linking person first. They approve it in one of two places, whichever comes first:
 
 - in Clawtrate, on their own paired device;

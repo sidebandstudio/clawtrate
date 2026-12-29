@@ -541,7 +541,7 @@ export interface EngineServer {
   /** Stops accepting and closes every socket; the record stays open. */
   close(): Promise<void>;
   /** Notifies the devices of one person that have no socket open, of a moment of their own. */
-  notifyPerson(personId: string, taskId: string, kind: PushKind): void;
+  notifyPerson(personId: string, taskId: string, kind: PushKind, brief?: string): void;
   /** The devices paired with the engine and its sharing, for the tools that change them. */
   readonly pairedDevices: PairedDevices;
   /** What a bot's `check_bot` looks at besides the programs, as `help.check` does. */
@@ -4673,8 +4673,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
-  /** No brief: the engine's record has no words of its own for such a moment. */
-  const notifyPerson: EngineServer["notifyPerson"] = (personId, taskId, kind) => {
+  const notifyPerson: EngineServer["notifyPerson"] = (personId, taskId, kind, brief) => {
     if (notifier === undefined) return;
     try {
       const { botId, ownerPerson } = record.view((state) => ({
@@ -4689,7 +4688,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const allowed = pushAllowed(choices, kind, botId, taskId, now);
         return person === personId && allowed && !deviceConnected(id);
       });
-      notifier.notify(theirs, { kind, engineId: record.engineId, botId, taskId });
+      notifier.notify(theirs, {
+        kind,
+        engineId: record.engineId,
+        botId,
+        taskId,
+        ...(brief && { brief }),
+      });
     } catch (error) {
       lastError = error;
     }

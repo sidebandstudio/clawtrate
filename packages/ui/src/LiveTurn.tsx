@@ -15,6 +15,7 @@ import { providerName, ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots
 import { canChangeBots } from "./bots/line-words.ts";
 import { modelsOf } from "./bots/words.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
+import { SERVICE_NAMES } from "./connections/service-words.ts";
 import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { useWeekOutlasts, WeekStopped } from "./usage/WeekRetry.tsx";
@@ -763,7 +764,9 @@ function RunEndingCard({
   const elses = othersChat || isElses(transcript, run.anchorItemId) || !takesChats(bot);
   // Only the person's own message goes again: never another bot's, nor its bot's own brief.
   const asked = transcript.items.find((item) => item.id === run.anchorItemId);
-  const persons = asked && isPersonsOwn(asked, []) ? asked.id : null;
+  // A service question belongs to its original thread. Resending here would start a separate run.
+  const askThere = asked?.via && `Ask again in ${SERVICE_NAMES[asked.via]}.`;
+  const persons = asked && !askThere && isPersonsOwn(asked, []) ? asked.id : null;
   // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
   // on it: a press then would be kept and go later, without a press.
   const behind =
@@ -812,6 +815,7 @@ function RunEndingCard({
             )}
             {again && runNow?.plain && <> {runNow.plain}</>}
           </p>
+          {again && askThere && <p>{askThere}</p>}
           {again && runNow?.under}
           {restart?.lines.map((line) => (
             <p key={line} data-testid="restart-line">
@@ -1006,12 +1010,12 @@ function RunEndingCard({
   // is in the chat, it isn't offered again (`Run.sentAgain`).
   const again = connection?.engine === true ? persons : null;
   const resend: Resend | null =
-    elses || runNow || run.sentAgain
+    askThere || elses || runNow || run.sentAgain
       ? null
       : again === null
         ? planned.resend
         : { kind: "again", messageId: again };
-  const retry = again === null && !othersChat && !runNow ? planned.retry : null;
+  const retry = !askThere && again === null && !othersChat && !runNow ? planned.retry : null;
   if (resentAway) return null;
   // The clock alone on the day it failed, however much later it is read.
   const resetTime = run.atReset && untilWords(run.atReset.at, run.endedAt ?? now);
@@ -1031,7 +1035,6 @@ function RunEndingCard({
     connection?.sendsAtReset === true &&
     connection.canOperate &&
     resend !== null &&
-    asked?.via === undefined &&
     transcript.runs.at(-1)?.id === run.id;
   // One that waits stands until the engine says what became of it: by this clock its time may have
   // come while the engine still sends it.
@@ -1213,6 +1216,7 @@ function RunEndingCard({
             {missing ? FR.notOn(name, where) : FR.notSignedInOn(name, where)}
           </p>
         )}
+        {askThere && <p className="fr-line">{askThere}</p>}
         {retries && retryError && (
           <p className="fr-line" role="alert">
             {retryError}
@@ -1284,6 +1288,7 @@ function RunEndingCard({
         accounts={accounts}
         connection={connection}
         help={askHelp}
+        askThere={askThere}
         runNow={runNow}
         atReset={atReset}
         announce={announce}
@@ -1495,6 +1500,7 @@ function RunEndingCard({
       ) : reasonInView && reason === REASON_UNDER_DETAILS ? null : (
         <p className="turn-error-reason">{short ?? reason}</p>
       )}
+      {askThere && <p className="turn-error-reason">{askThere}</p>}
       {limitResets !== null && (
         <p className="turn-error-reason">
           {RUNS_ON_WORDS.reportedReset(untilWords(limitResets, now))}

@@ -9,6 +9,7 @@ import {
   type ClawtrateBridge,
   type ConnectionState,
   type Routine,
+  type Task,
 } from "@clawtrate/core";
 import { BridgeProvider } from "../src/bridge.tsx";
 import type { RailNotice } from "../src/RailActions.tsx";
@@ -69,7 +70,7 @@ async function shown(answer: (command: BridgeCommand) => unknown, on = connectio
   });
   const button = () => tree.root.findAllByType("button")[0];
   return {
-    ...{ sent, said, told, failed, focus, button },
+    ...{ sent, said, told, failed, focus, button, state },
     text: () => JSON.stringify(tree.toJSON()),
     press: () => act(async () => (button()!.props.onClick as () => void)()),
     undo: () => act(async () => told.at(-1)!.action!.onSelect()),
@@ -116,6 +117,28 @@ it("#5365: says how many runs it is, settles exactly those when pressed, and Und
   });
   expect(view.said).toEqual(["Reopened 2 runs"]);
   expect(view.text()).toContain("2 runs");
+});
+
+it("#6418: settling old runs names the chat still waiting for a decision and only undoes the others", async () => {
+  const archived = [{ keys: ["one"], at: 7 }];
+  const view = await shown(({ type }) => {
+    if (type === "readOldRuns") return ["one", "two"];
+    if (type === "archiveTasks") return { archived, failed: false, left: true };
+    return ["one"];
+  });
+  view.state.tasksByBot = {
+    otto: [
+      {
+        key: "two",
+        title: "High tide",
+        serviceWaits: [{ seq: 1, stands: "post", service: "slack", place: null, at: 3 }],
+      } as Task,
+    ],
+  };
+  await view.press();
+  expect(view.told).toMatchObject([{ text: "Settled 1 run. “High tide” stayed open." }]);
+  await view.undo();
+  expect(view.sent).toContainEqual({ type: "restoreTasks", archived, stamp });
 });
 
 const settledOne = { archived: [{ keys: ["one"], at: 7 }], failed: false, left: false };
