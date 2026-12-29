@@ -6,7 +6,7 @@ import { statSync } from "node:fs";
 import { shownName } from "../bots/index.ts";
 import { googleStartRefused, passGoogleRead } from "../connections/google-models.ts";
 import { isTheirs, routinePerson, writesIn } from "../devices/writes.ts";
-import { FILE_NOT_HERE, waitsFor } from "../tools/put.ts";
+import { waitsFor } from "../tools/put.ts";
 import { servedType } from "../tools/send-file.ts";
 import type { From } from "../turns/speaker.ts";
 import type { NewEvent, Payload, StateView } from "../types.ts";
@@ -232,7 +232,7 @@ export function chosenFiles(
           drops.push({ kind: "file.dropped", taskId: stored.taskId, payload: { fileId: id } });
       }
     }
-    if (size === undefined) return { refused: FILE_NOT_HERE };
+    if (size === undefined) return { refused: NOT_HERE };
     bytes += size;
     files.push({ id: had === undefined ? newId() : id, from: id });
   }
@@ -242,6 +242,12 @@ export function chosenFiles(
   const held = heldFiles(state, botId, chosen, runsIn);
   return held === undefined ? { files, drops } : { refused: held.why };
 }
+
+/**
+ * One put for a routine goes after an hour without a save (`PUT_FILE_KEEP_MINUTES`). The same words
+ * for an id that never was one of theirs, so they tell nothing of it.
+ */
+const NOT_HERE = "A file chosen for this routine isn't here any more. Remove it and add it again.";
 
 const goneBack = (name: string): string =>
   `${shownName(name)} isn't in this chat any more. Choose it again or remove it.`;
