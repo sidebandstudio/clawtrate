@@ -254,6 +254,14 @@
         continue;
       originalFields.set(replacement, originalFields.get(field));
       editedFields.add(replacement);
+      // A pending save follows that same edit only. The new control has its own edit counter.
+      if (savingFields.size && fieldState(field) === fieldState(replacement)) {
+        for (const saved of savingFields.values()) {
+          if (saved.field !== field || saved.edit !== edits.get(field)) continue;
+          saved.field = replacement;
+          saved.edit = edits.get(replacement);
+        }
+      }
     }
     nodes = next;
     checkFields();

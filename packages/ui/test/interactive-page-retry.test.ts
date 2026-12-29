@@ -417,7 +417,24 @@ it("#7011: only a person's edits reach the host, as a flag, until the fields are
   expect(told.at(-1)).toEqual({ edited: false });
 });
 
-it.each(["tick", "choice", "button", "another field", "failure", "later edit"])(
+const redrawBeforeReply = [
+  "redrawn text",
+  "redrawn while saving",
+  "different choice on redraw",
+  "edited after redraw",
+  "failed after redraw",
+];
+const saveCases = [
+  "tick",
+  "choice",
+  "button",
+  "another field",
+  "failure",
+  "later edit",
+  "redrawn after saving",
+  ...redrawBeforeReply,
+];
+it.each(saveCases)(
   "#7011: a field releases the update only after its own write succeeds (%s)",
   (kind) => {
     const display = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
@@ -431,17 +448,20 @@ it.each(["tick", "choice", "button", "another field", "failure", "later edit"])(
     };
     const flags: boolean[] = [];
     const writes: number[] = [];
+    const button = kind === "button" || kind === "redrawn text";
+    const choice = kind === "choice" || kind === "different choice on redraw";
     const field = {
+      id: "entry",
       isConnected: true,
-      localName: kind === "choice" ? "select" : "input",
-      type: kind === "button" ? "text" : kind === "choice" ? "select-one" : "checkbox",
+      localName: choice ? "select" : "input",
+      type: button ? "text" : choice ? "select-one" : "checkbox",
       checked: false,
       value: "",
     };
     const other = { isConnected: true, localName: "input", type: "text", value: "" };
     const edits = new WeakMap<object, number>();
     // Run the worker's event dispatch and records API, then the display's write and reply paths.
-    const { input, save, reply, checkFields } = runInNewContext(
+    const { input, save, reply, checkFields, redraw } = runInNewContext(
       [
         part(display, "  const MAX_APP_OPS", "  const body ="),
         part(display, "  const originalFields =", "  function draw("),
@@ -459,11 +479,18 @@ it.each(["tick", "choice", "button", "another field", "failure", "later edit"])(
         "}",
         "function input(target) { edits.set(target,(edits.get(target) ?? 0)+1); editField({isTrusted:true,type:'input',target}); }",
         "observeField(nodes.get(1)); observeField(nodes.get(2));",
-        "({ input, save, reply, checkFields })",
+        // Run the display's reconciliation around a draw that replaces the field.
+        "function redraw(replacement) {",
+        "const sheet = {}, styles = '', root = {}, identity = new WeakMap(), next = new Map([[4, replacement]]);",
+        "const document = {getElementById: id => replacement.id === id ? replacement : null};",
+        "function visit() { nodes.get(1).isConnected = false; identity.set(replacement, 4); observeField(replacement); }",
+        part(display, "    if (sheet.textContent !== styles)", "    looked = false;"),
+        "}",
+        "({ input, save, reply, checkFields, redraw })",
       ].join("\n"),
       {
         asApp: true,
-        nodes: new Map([
+        nodes: new Map<number, object>([
           [1, field],
           [2, other],
         ]),
@@ -480,6 +507,7 @@ it.each(["tick", "choice", "button", "another field", "failure", "later edit"])(
         },
       },
     ) as {
+      redraw(replacement: object): void;
       input(target: object): void;
       save(data: object): void;
       reply(data: object): void;
@@ -492,16 +520,30 @@ it.each(["tick", "choice", "button", "another field", "failure", "later edit"])(
       other.value = "B";
       input(other);
     }
-    const id = kind === "another field" ? 2 : kind === "button" ? 3 : 1;
-    save({ type: kind === "button" ? "click" : "change", id, edit: 1 });
+    const id = kind === "another field" ? 2 : button ? 3 : 1;
+    save({ type: button ? "click" : "change", id, edit: 1 });
     expect(writes).toEqual([1]);
     expect(flags.at(-1)).toBe(true);
     if (kind === "later edit") input(field);
-    reply({ appReply: kind === "failure" ? { n: 1, error: "Not saved" } : { n: 1, ids: ["row"] } });
+    const replacement = { ...field };
+    if (redrawBeforeReply.includes(kind)) {
+      if (kind === "different choice on redraw") replacement.value = "B";
+      redraw(replacement);
+      expect(flags.at(-1)).toBe(true);
+      if (kind === "edited after redraw") input(replacement);
+    }
+    const failed = kind === "failure" || kind === "failed after redraw";
+    reply({ appReply: failed ? { n: 1, error: "Not saved" } : { n: 1, ids: ["row"] } });
+    if (kind === "redrawn after saving") {
+      expect(flags.at(-1)).toBe(false);
+      redraw(replacement);
+    }
     checkFields();
-    expect(flags.at(-1)).toBe(kind !== "tick" && kind !== "choice");
-    if (kind === "button") {
-      field.value = "";
+    expect(flags.at(-1)).toBe(
+      !["tick", "choice", "redrawn while saving", "redrawn after saving"].includes(kind),
+    );
+    if (button) {
+      (field.isConnected ? field : replacement).value = "";
       checkFields();
       expect(flags.at(-1)).toBe(false);
     }
