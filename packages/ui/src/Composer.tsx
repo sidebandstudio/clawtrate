@@ -333,15 +333,15 @@ const isLooking = (key: string) => [...looking].some((each) => draftHome(each) =
 /** The stand-ins whose conversation arrived in this window, each with that conversation's key. */
 const listedAs = new Map<string, string>();
 /**
+ * What words are said for, as Dictate is pressed: the question they are the secret answer to, and the
+ * one the box was for as it began, which words that find the box empty answer. Null for a message.
+ */
+type SaidFor = { answers: string | null; begun: string | null };
+/**
  * The recording that waits for a draft while its composer isn't drawn. One at most, as the host
  * holds one.
  */
-let keptRecording: {
-  home: string;
-  line: KeptLine;
-  answers: string | null;
-  begun: string | null;
-} | null = null;
+let keptRecording: ({ home: string; line: KeptLine } & SaidFor) | null = null;
 /** The composers drawn for each draft key, told when its words or tasks are written for them. */
 const draftReaders = new Map<string, Set<() => void>>();
 function onDraftWritten(key: string, read: () => void): () => void {
@@ -1529,11 +1529,13 @@ export function Composer({
   const speech = useSpeechOn(bridge.speech) ? bridge.speech : undefined;
   const [dictating, setDictating] = useState<DictationView>(OFF);
   const doneRef = useRef<HTMLButtonElement>(null);
-  // `begun`: the question the box was for as it began, which words that find the box empty answer.
   const dictatedAt = useRef({
     ...{ start: 0, end: 0, answers: null as string | null, begun: null as string | null },
     field: null as HTMLTextAreaElement | null,
   });
+  // The same of the recording that waits, which stays with it: a Dictate on this device meanwhile
+  // is for what is asked by then.
+  const recordedFor = useRef<SaidFor>({ answers: null, begun: null });
   // A queued Edit or a refused send can come back after listening starts. Move the selection
   // with the draft it belongs to, before a speech result or a task switch can use it.
   const restoreWords = useCallback(
@@ -1890,7 +1892,7 @@ export function Composer({
     if (keptRecording && draftHome(keptRecording.home) === draftHome(now.current)) {
       dictation.restore(keptRecording.line);
       const { answers, begun } = keptRecording;
-      at.current = { ...at.current, answers, begun };
+      recordedFor.current = { answers, begun };
       keptRecording = null;
     }
     return () => {
@@ -1902,8 +1904,7 @@ export function Composer({
         keptRecording = {
           home: listedAs.get(now.current) ?? now.current,
           line: left.kept,
-          answers: at.current.answers,
-          begun: at.current.begun,
+          ...recordedFor.current,
         };
       if (!words) return;
       const home = draftHome(now.current);
@@ -2036,14 +2037,13 @@ export function Composer({
   }, [onCall, dictation]);
   const callDisabled = call !== null && !onCall && (call.offer.disabled || !connected);
   const callReason = call?.offer.disabled ? call.offer.reason : null;
-  /** The words go where the caret is now, as the secret answer they are being said for, if any. */
-  const markCaret = (answers = secretNow.current) => {
+  /** The words go where the caret is now, as what they are said for. */
+  const markCaret = (said: SaidFor) => {
     const field = focusRef.current;
     dictatedAt.current = {
-      ...dictatedAt.current,
       start: field?.selectionStart ?? text.length,
       end: field?.selectionEnd ?? text.length,
-      answers,
+      ...said,
       field,
     };
   };
@@ -2057,8 +2057,12 @@ export function Composer({
       if (keptRecording) return setKeptElsewhere(true);
     }
     setKeptElsewhere(false);
-    markCaret();
-    dictatedAt.current.begun = draftAnswers(draftHome(draftNow.current));
+    const said = {
+      answers: secretNow.current,
+      begun: draftAnswers(draftHome(draftNow.current)),
+    };
+    markCaret(said);
+    if (!kept) recordedFor.current = said;
     dictation.clearLine();
     dictation.start();
   };
@@ -4941,7 +4945,7 @@ export function Composer({
                 openSettings={undefined}
                 again={kept.kept.sent}
                 onAgain={() => {
-                  markCaret(dictatedAt.current.answers ?? undefined);
+                  markCaret(recordedFor.current);
                   dictation?.again();
                 }}
                 onDiscard={() => dictation?.drop()}

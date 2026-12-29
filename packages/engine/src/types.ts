@@ -25,6 +25,7 @@ import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
 import type { KeptReaction } from "./tasks/marks.ts";
+import type { SaidIn } from "./tasks/said-after.ts";
 import type { Retry } from "./turns/retry.ts";
 import type { From, SaidThere, Speaker } from "./turns/speaker.ts";
 import type {
@@ -385,6 +386,8 @@ export interface StateView
   newsAfter(taskId: string, sequence: number): boolean;
   /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
   atRest(taskIds: readonly string[], now: number): string[];
+  /** Whether a person or a bot said something there after `sequence` (`tasks/said-after.ts`). */
+  saidAfter(sequence: number, where: SaidIn): boolean;
   /** Everyone's reactions on each of these messages that has any, by its id, in the order given. */
   reactionsOn(messageIds: readonly string[]): ReadonlyMap<string, readonly KeptReaction[]>;
   /** Who started each chat, by its id, of those that keep someone (`chatFrom`). */

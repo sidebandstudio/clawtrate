@@ -348,8 +348,8 @@ async function usedUp(
 }
 
 /** The turn `usedUp` stopped, as one OpenCode's free models stopped, with Otto on OpenCode. */
-async function freeModelsUsedUp(page: Page) {
-  await page.evaluate(() => {
+async function freeModelsUsedUp(page: Page, model?: string) {
+  await page.evaluate((model) => {
     const { clawtrateFixture } = window as unknown as {
       clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
     };
@@ -372,7 +372,10 @@ async function freeModelsUsedUp(page: Page) {
           ],
           bindings: state.accounts.bindings.map((each) =>
             each.botId === "otto"
-              ? { ...each, account: "opencode:opencode", provider: "opencode" }
+              ? {
+                  ...{ ...each, account: "opencode:opencode", provider: "opencode" },
+                  ...(model !== undefined && { model, primary: `opencode/${model}` }),
+                }
               : each,
           ),
         },
@@ -391,7 +394,7 @@ async function freeModelsUsedUp(page: Page) {
         ),
       } as ClawtrateState;
     });
-  });
+  }, model);
 }
 
 /**
@@ -1554,6 +1557,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(page, `used-up-free-${forNow ? "for-now-" : ""}dark-${size.name}.png`);
       });
     }
+
+    test("#5634: OpenCode's free models used up, another provider's model chosen since: Try again now, beside the reset", async ({
+      page,
+    }) => {
+      await usedUp(page, ["opencode:opencode"]);
+      await freeModelsUsedUp(page, "bravo/small");
+      const card = page.getByTestId("used-up");
+      await expect(card.getByRole("button")).toHaveText([
+        "Try again",
+        "Try again at 7:20 PM",
+        "View in Providers",
+        "Get help",
+      ]);
+      await picture(page, `used-up-free-other-model-dark-${size.name}.png`);
+    });
 
     test("a usage-limited turn from before the update: its two facts, then nothing sent as its reset passes", async ({
       page,
