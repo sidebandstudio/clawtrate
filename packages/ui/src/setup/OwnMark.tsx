@@ -24,7 +24,8 @@ type Made = Extract<OwnMarkCode, { kind: "made" }>;
  * request ended, and then only how.
  */
 export type Sheet = { asks: Asks; homeId: string } | Ended;
-type Ended = { code: Made } | { end: OwnMarkEnd } | { tried: Tried };
+/** `failed`: the look before the password; a try that failed is tried again in its own field. */
+type Ended = { code: Made } | { end: OwnMarkEnd } | { tried: Tried | "failed" };
 
 /** "ABCD EFGH": a code in two halves, as it is easiest to type. */
 const halves = (code: string) => `${code.slice(0, 4)} ${code.slice(4)}`;
@@ -145,8 +146,10 @@ export function OwnMark({
     if (leavesOtherWays(answer.kind)) return setSheet({ tried: answer.kind });
     const read = await load();
     // What keeps it from being marked at all the row says itself.
-    if (lived === life.current && read.kind === "offered")
-      setNote({ text: W.tried(answer.kind, here, there), alert: true });
+    if (lived !== life.current || read.kind !== "offered") return;
+    // It may fail at every press, as with SSH settings this app can't follow: Terminal can still do it.
+    if (answer.kind === "failed") return setSheet({ tried: answer.kind });
+    setNote({ text: W.tried(answer.kind, here, there), alert: true });
   };
   /** After a try that failed: what the open sheet says is looked at again. */
   const askAgain = async (homeId: string) => {
@@ -451,7 +454,7 @@ function TriedPanel({
   failed,
   onOtherWays,
 }: {
-  tried: Tried;
+  tried: Tried | "failed";
   here: string;
   there: string;
   making: boolean;
@@ -468,7 +471,7 @@ function TriedPanel({
           {failed}
         </p>
       )}
-      {leavesOtherWays(tried) && (
+      {(tried === "failed" || leavesOtherWays(tried)) && (
         <div className="b-actions phone-sheet-foot">
           <button
             type="button"

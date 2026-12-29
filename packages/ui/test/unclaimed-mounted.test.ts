@@ -617,6 +617,7 @@ it("#4146: on that page a connection lost while the password is typed is said in
 it.each([
   ["other-program", "Clawtrate on Studio doesn't look the way this Mac expects"],
   ["unproven", "Clawtrate couldn't make sure that this is Studio, so no password was sent."],
+  ["failed", "Studio couldn't mark this Mac as yours. Nothing changed."],
 ])("#4146: with %s there the page says what helps, and has the other ways", async (kind, why) => {
   const { join } = await shared(true);
   const { laptop, id } = await join();

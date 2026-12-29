@@ -147,7 +147,8 @@ const KNOWN_LINE = /^(@\S+ )?(\S+ \S+ [A-Za-z0-9+/]+={0,2})(?:\s.*)?$/;
 /**
  * The lines the person's known hosts have for `box`, each with one key and none that was taken back.
  * `unproven`: it is known another way, by an authority's key or one a program gives. Every file is read,
- * as one may take back what another has.
+ * as one may take back what another has. On another port than 22 a host nobody noted with its port is
+ * known by its name alone, as `ssh` does it.
  */
 async function keysKnown(
   box: Box,
@@ -158,13 +159,16 @@ async function keysKnown(
   if (!settings.plainKeys) return "unproven";
   const { host, port } = lookedUpAs(settings);
   const found: { marker: string; line: string }[] = [];
-  for (const file of settings.knownHostsFiles) {
-    const held = await box.known(host, port, [file], callOptions(KNOWN_TIMEOUT_MS, signal));
-    if (!isWhole(held) || held.code > 1) return "failed";
-    if (held.code === 1) continue;
-    for (const each of held.stdout.split(/\r?\n/)) {
-      const [, marker = "", line] = KNOWN_LINE.exec(each) ?? [];
-      if (line !== undefined && !each.startsWith("#")) found.push({ marker, line });
+  for (const at of port === 22 ? [port] : [port, 22]) {
+    if (found.length > 0) break;
+    for (const file of settings.knownHostsFiles) {
+      const held = await box.known(host, at, [file], callOptions(KNOWN_TIMEOUT_MS, signal));
+      if (!isWhole(held) || held.code > 1) return "failed";
+      if (held.code === 1) continue;
+      for (const each of held.stdout.split(/\r?\n/)) {
+        const [, marker = "", line] = KNOWN_LINE.exec(each) ?? [];
+        if (line !== undefined && !each.startsWith("#")) found.push({ marker, line });
+      }
     }
   }
   if (found.length === 0) return "failed";
@@ -317,7 +321,9 @@ export async function asAdministrator<T>(
     if (now.at === "who") {
       const who = whoSaid(stdout);
       if (who === undefined) return {};
-      if (who === null || who.account !== known.account) return over("key-changed");
+      // No engine answers there now: it may have stopped since the look.
+      if (who === null) return over("failed");
+      if (who.account !== known.account) return over("key-changed");
       const its = proven(who, known, word, known.keys, signed);
       if (typeof its === "string") return over(its);
       // `ssh` took one of these: each has to be a key of that engine's computer.
