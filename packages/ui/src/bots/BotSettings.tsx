@@ -106,8 +106,8 @@ type View =
   | "skill-add"
   | "knowledge";
 
-/** A model and an effort being saved for a bot; `savesModel` when the model is part of it. */
-type Choosing = { botId: string; model: string; effort: string | null; savesModel?: true };
+/** A model and an effort being saved for a bot. */
+type Choosing = { model: string; effort: string | null };
 /** Why a choice wasn't saved, and what the bot had then. */
 type Unsaved = { text: string; model: string | null; effort: string | null };
 
@@ -178,10 +178,11 @@ export function BotSettings({
   const [pickTyped, setPickTyped] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [effortNote, setEffortNote] = useState<{ botId: string; text: string } | null>(null);
-  // The model and effort chosen last, shown while they are saved; then what the record has.
-  const [choosing, setChoosing] = useState<Choosing | null>(null);
-  // Why a bot's last choice wasn't saved, by the bot: said on its page alone, while it has what it
+  const [effortNote, setEffortNote] = useState<{ of: string; text: string } | null>(null);
+  // The model and effort chosen, by engine and bot: shown while they are saved, one save at a time
+  // for each bot; then what the record has.
+  const [choosing, setChoosing] = useState<Readonly<Record<string, Choosing>>>({});
+  // Why a bot's last choice wasn't saved, by the same: said on its page alone, while it has what it
   // had then.
   const [unsaved, setUnsaved] = useState<Readonly<Record<string, Unsaved>>>({});
   // The sheet that moves the bot to another subscription.
@@ -821,36 +822,45 @@ export function BotSettings({
   if (view === "main") {
     // One that doesn't count where the bot runs now isn't shown as chosen, so it can be chosen again.
     const needed = binding.modelChoice === "needed";
-    const going = choosing?.botId === bot.id ? choosing : null;
+    const here = `${connection.gatewayId} ${bot.id}`;
+    const going = choosing[here];
     const model = going ? going.model : needed ? null : binding.model;
     const effort = going ? going.effort : binding.effort;
     // Where the page shown was read: a restored copy has the same bot ids.
     const shownOn = accounts.readOn ?? shownStamp(connection);
-    /** Shows `next` while `send` saves it, and says on this bot's page why it couldn't be. */
+    /**
+     * Shows `next` while `send` saves it, and says on this bot's page why it couldn't be. Both menus
+     * wait meanwhile, so each choice is made from what the bot has, never from one that may fail.
+     */
     const choose = async (
-      next: Omit<Choosing, "botId">,
+      next: Choosing,
       send: () => Promise<void>,
       why: (failure: unknown) => string,
     ) => {
-      const mine = { botId: bot.id, ...next };
-      setUnsaved(({ [bot.id]: _before, ...rest }) => rest);
-      setChoosing(mine);
+      if (going) return;
+      setUnsaved(({ [here]: _before, ...rest }) => rest);
+      setChoosing((all) => ({ ...all, [here]: next }));
       try {
         await send();
       } catch (failure) {
-        const { model, effort } = binding;
-        setUnsaved((all) => ({ ...all, [bot.id]: { text: why(failure), model, effort } }));
+        // What it has by now: refused for a change made elsewhere, it has that one.
+        const now = bridge.getState();
+        const has =
+          now.connection.gatewayId === connection.gatewayId &&
+          now.accounts.bindings.find((each) => each.botId === bot.id);
+        const { model, effort } = has || binding;
+        setUnsaved((all) => ({ ...all, [here]: { text: why(failure), model, effort } }));
       } finally {
-        setChoosing((now) => (now === mine ? null : now));
+        setChoosing(({ [here]: _saved, ...rest }) => rest);
       }
     };
-    const noted = effortNote?.botId === bot.id ? effortNote.text : null;
-    const kept = unsaved[bot.id];
+    const noted = effortNote?.of === here ? effortNote.text : null;
+    const kept = unsaved[here];
     const notSaved =
       kept?.model === binding.model && kept.effort === binding.effort ? kept.text : null;
     const saveModel = (nextModel: string, nextEffort: string | null) =>
       choose(
-        { model: nextModel, effort: nextEffort, savesModel: true },
+        { model: nextModel, effort: nextEffort },
         async () => {
           await bridge.invoke({
             type: "setBotModel",
@@ -865,8 +875,7 @@ export function BotSettings({
         (failure) =>
           `Couldn't save the model: ${failure instanceof Error ? failure.message : String(failure)}`,
       );
-    // The effort alone, for the model this menu was drawn for: it waits while that one is saved, as
-    // the host doesn't look at the model (#799).
+    // The effort alone, for the model this menu was drawn for: the host doesn't look at it (#799).
     const saveEffort = (drawn: { provider: string; model: string }, nextEffort: string) =>
       choose(
         { model: drawn.model, effort: nextEffort },
@@ -1077,8 +1086,7 @@ export function BotSettings({
                   list={mainModels}
                   choiceOnly={binding.modelChoice !== undefined}
                   effort={effortFor(row, effort)}
-                  effortWaits={going?.savesModel === true}
-                  disabled={!admin}
+                  disabled={!admin || going !== undefined}
                   modelLabelShown={false}
                   held={bot.google?.choice}
                   onModel={(next, row) => {
@@ -1086,8 +1094,9 @@ export function BotSettings({
                     const kept = effortFor(row, effort);
                     if (effort && levels.length > 0 && !levels.includes(effort) && kept) {
                       const text = `${EFFORT_LABEL} is now ${levelWord(kept)}: this model doesn't offer ${levelWord(effort)}.`;
-                      setEffortNote({ botId: bot.id, text });
-                      setTimeout(() => setEffortNote(null), 4000);
+                      const note = { of: here, text };
+                      setEffortNote(note);
+                      setTimeout(() => setEffortNote((now) => (now === note ? null : now)), 4000);
                     }
                     void saveModel(next, kept);
                   }}

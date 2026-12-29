@@ -2,6 +2,7 @@
 // that couldn't be saved, said on its own bot's page (#7305). The bridge is a stand-in that answers
 // when told.
 import {
+  EFFORT_CHANGED_ELSEWHERE,
   initialState,
   type Bot,
   type BridgeCommand,
@@ -77,9 +78,16 @@ async function settings() {
     invoke: (command: BridgeCommand) =>
       new Promise<void>((yes, no) => {
         if (command.type !== "setBotModel" && command.type !== "setBotEffort") return;
-        const answer = (failure?: Error) =>
+        const answer = (given?: Error) =>
           act(async () => {
             const row = rows[command.botId]!;
+            // The engine's own check of an effort alone (`effortWas`).
+            const changed =
+              command.type === "setBotEffort" &&
+              command.shownEffort !== row.effort &&
+              command.effort !== row.effort;
+            const failure = given ?? (changed ? new Error(EFFORT_CHANGED_ELSEWHERE) : undefined);
+            if (changed) tell();
             if (failure === undefined) {
               if (command.type === "setBotModel") row.model = command.model;
               // As the client sends it: one the menu showed already isn't sent.
@@ -116,6 +124,9 @@ async function settings() {
       textOf(select("effort-select")!),
       select("effort-select")!.props.disabled !== true,
     ],
+    /** Whether the model's menu and the effort's can't be opened now. */
+    waits: () =>
+      ["model-select", "effort-select"].map((each) => select(each)!.props.disabled === true),
     line: () => {
       const [line] = tree.root.findAllByProps({ id: "b-model-line" });
       return line ? textOf(line) : null;
@@ -155,21 +166,57 @@ it("#7304: a chosen model shows at once with the effort it keeps, and the effort
   await page.end();
 });
 
-it("#7304: a second choice before the first is saved goes on from what the first one shows", async () => {
+it("#7304: while a choice is saved both menus wait, and the next one is made from what the bot has then", async () => {
   const page = await settings();
   await page.choose("model", "SMALL");
-  await page.choose("model", "WIDE");
-  expect(page.shows()).toEqual(["WIDE", "Medium", false]);
-  await page.saves[0]!.answer();
-  // The first one's answer changes nothing of what is shown for the second.
-  expect(page.shows()).toEqual(["WIDE", "Medium", false]);
+  expect(page.waits()).toEqual([true, true]);
+  // Not saved: the next choice sends the effort the bot still has, and what is saved is what shows.
+  await page.saves[0]!.answer(new Error("Not connected to the engine."));
+  expect(page.waits()).toEqual([false, false]);
+  await page.choose("model", "SMALL");
   await page.saves[1]!.answer();
+  await page.choose("model", "WIDE");
+  expect(page.saves[2]!.command).toMatchObject({ effort: "medium", shownEffort: "medium" });
+  await page.saves[2]!.answer();
   expect(page.shows()).toEqual(["WIDE", "Medium", true]);
   expect(page.rows.pip).toEqual({ model: "wide", effort: "medium" });
-  // So does an effort after an effort: it names the one just chosen, not the one before.
+  // The same for an effort.
   await page.choose("effort", "High");
+  expect(page.waits()).toEqual([true, true]);
+  await page.saves[3]!.answer();
   await page.choose("effort", "Low");
-  expect(page.saves[3]!.command).toMatchObject({ effort: "low", shownEffort: "high" });
+  await page.saves[4]!.answer();
+  expect(page.rows.pip).toEqual({ model: "wide", effort: "low" });
+  expect(page.line()).toBeNull();
+  await page.end();
+});
+
+it("#7304: another bot's choice never lets the first bot's menus go while its own is saved", async () => {
+  const page = await settings();
+  await page.choose("model", "SMALL");
+  await page.show("june");
+  expect(page.waits()).toEqual([false, false]);
+  await page.choose("effort", "High");
+  await page.saves[1]!.answer();
+  expect(page.rows.june).toEqual({ model: "big", effort: "high" });
+  await page.show("pip");
+  expect(page.shows()).toEqual(["SMALL", "Medium", false]);
+  expect(page.waits()).toEqual([true, true]);
+  await page.saves[0]!.answer();
+  expect(page.shows()).toEqual(["SMALL", "Medium", true]);
+  expect(page.waits()).toEqual([false, false]);
+  await page.end();
+});
+
+it("#7304: an effort another device changed meanwhile stays, and the page says why the choice wasn't saved", async () => {
+  const page = await settings();
+  await page.choose("effort", "Max");
+  page.rows.pip!.effort = "low";
+  // Refused by the engine's own check, once this page has the other device's effort.
+  await page.saves[0]!.answer();
+  expect(page.rows.pip).toEqual({ model: "big", effort: "low" });
+  expect(page.shows()).toEqual(["BIG", "Low", true]);
+  expect(page.line()).toBe(`Couldn't save the effort: ${EFFORT_CHANGED_ELSEWHERE}`);
   await page.end();
 });
 
