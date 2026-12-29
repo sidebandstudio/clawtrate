@@ -529,11 +529,19 @@ describe("#4146: marking it with that computer's password", () => {
     expect(tree!.root.findAll((each) => each.type === "input")).toEqual([]);
   });
 
-  it.each([
-    ["key-changed", "This isn't the Studio Clawtrate knows. Nothing was sent."],
-    ["failed", "Studio couldn't mark this Mac as yours. Nothing changed."],
-  ] as const)("#4146: with %s nothing opens, and the row says why", async (kind, why) => {
-    found = { kind };
+  it("#4146: a look that fails leaves the other ways, as it may fail at every press", async () => {
+    found = { kind: "failed" };
+    await asks();
+    expect(textOf(sheet()!)).toContain("Studio couldn't mark this Mac as yours. Nothing changed.");
+    expect(tree!.root.findAll((each) => each.type === "input")).toEqual([]);
+    expect(given()).toEqual([]);
+    await press("Other ways");
+    expect(textOf(sheet()!)).toContain("ABCD 2345");
+  });
+
+  it("#4146: with another computer there nothing opens, and the row says why", async () => {
+    const why = "This isn't the Studio Clawtrate knows. Nothing was sent.";
+    found = { kind: "key-changed" };
     await asks();
     expect(sheet()).toBeUndefined();
     expect(textOf(row()!)).toContain(why);

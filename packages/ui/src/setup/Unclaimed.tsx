@@ -158,13 +158,11 @@ export function useMarkCode(connection: State["connection"], on: boolean) {
         .catch((): OwnMarkAsk => ({ kind: "failed" }));
       if (mine !== asked.current) return;
       setMaking(false);
-      setShown(
-        answer.kind === "asks" || leavesOtherWays(answer.kind)
-          ? { kind: "offered" }
-          : { kind: "offered", why: answer.kind },
-      );
+      setShown({ kind: "offered" });
       if (answer.kind === "asks") setSheet({ asks: answer, homeId });
-      else if (leavesOtherWays(answer.kind)) setSheet({ tried: answer.kind });
+      else if (answer.kind === "failed" || leavesOtherWays(answer.kind))
+        setSheet({ tried: answer.kind });
+      else setShown({ kind: "offered", why: answer.kind });
     },
     [bridge],
   );

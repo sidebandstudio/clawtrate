@@ -402,18 +402,21 @@ describe("#4146: a computer's password, given for one step", () => {
   });
 
   it.each([
-    ["another engine", who({ engineId: "0f8f7f0e-1c1f-4a3b-9b0c-000000000002" })],
-    ["another key", who({ key: OTHER.pin })],
-    ["another account", who({ account: "sam" })],
-    ["an engine that doesn't run", who({ running: false })],
-    ["an engine that says no key", "account=maria\nprogram=ours\nengine={}\n"],
-    ["no engine's answer", "account=maria\nprogram=ours\nengine=\n"],
-  ])("#4146: with %s on the password's own connection, it is not sent", async (_what, says) => {
-    const there = computer({ says });
-    expect(await tries(there)).toEqual({ kind: "key-changed" });
-    expect(there.heard).toEqual([]);
-    expect(there.closed()).toBe(true);
-  });
+    ["another engine", who({ engineId: "0f8f7f0e-1c1f-4a3b-9b0c-000000000002" }), "key-changed"],
+    ["another key", who({ key: OTHER.pin }), "key-changed"],
+    ["another account", who({ account: "sam" }), "key-changed"],
+    ["an engine that doesn't run", who({ running: false }), "failed"],
+    ["an engine that says no key", "account=maria\nprogram=ours\nengine={}\n", "failed"],
+    ["no engine's answer", "account=maria\nprogram=ours\nengine=\n", "failed"],
+  ])(
+    "#4146: with %s on the password's own connection, it is not sent",
+    async (_what, says, kind) => {
+      const there = computer({ says });
+      expect(await tries(there)).toEqual({ kind });
+      expect(there.heard).toEqual([]);
+      expect(there.closed()).toBe(true);
+    },
+  );
 
   it("#4146: a program that isn't the one the app installs there is not run with the password", async () => {
     const there = computer({ says: who({ program: "other" }) });
@@ -503,6 +506,29 @@ describe("#4146: a computer's password, given for one step", () => {
       expect(calls).toEqual([]);
     },
   );
+
+  it("#4146: on another port a host noted by its name alone is known, as ssh knows it, and one with its port by that", async () => {
+    const resolve = { stdout: settings.replace("port 22", "port 2222") };
+    const ports: number[] = [];
+    const knownAt = (noted: number) => ({
+      ...fakeTransport({ resolve }),
+      known: async (_host: string, port: number) => {
+        ports.push(port);
+        return answer(port === noted ? known : { code: 1 });
+      },
+      run: async () => answer({ stdout: who() }),
+    });
+    const how = { word: WORD, signed: provenMark };
+    for (const [noted, asked] of [
+      [22, [2222, 22]],
+      [2222, [2222]],
+    ] as const) {
+      ports.length = 0;
+      const found = await whoIsThere(knownAt(noted), "studio", KNOWN, ASKED.program, how);
+      expect(found).toEqual({ kind: "there", account: "maria", keys: LINES });
+      expect(ports).toEqual(asked);
+    }
+  });
 
   it("#4146: a name that ssh could take for an option is never looked at", async () => {
     const { found, calls } = await looked({}, {}, "-oProxyCommand=x");
