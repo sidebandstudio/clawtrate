@@ -267,6 +267,8 @@ const KEY_ACCEPTED = "debug1: Server accepts key: ";
 /** `ssh` going on to its next key, or its next way of signing in, with nothing sent for the last. */
 const NEXT_TRY =
   /^debug1: (?:Offering public key: |Trying private key: |Next authentication method: |No more authentication methods to try\.)/;
+/** What a Mac's `ssh` prints of its look in the keychain, when `UseKeychain` is on: several lines. */
+const KEYCHAIN_QUERY = /^debug3: Search for item with query: \{\r?\n(?: [^\n]*\n)*\}\r?\n/gm;
 /** The key's file isn't there. */
 const KEY_GONE = /no such identity: |Load key "/;
 
@@ -276,7 +278,7 @@ const KEY_GONE = /no such identity: |Load key "/;
  * silence, where every other reason not to use a key the box takes has a line of its own.
  */
 function keyLocked(stderr: string): boolean {
-  const lines = sshLines(stderr).split(/\r*\n/);
+  const lines = sshLines(stderr).replace(KEYCHAIN_QUERY, "").split(/\r*\n/);
   return lines.some((line, at) => {
     if (!line.startsWith(KEY_ACCEPTED)) return false;
     const after = lines.slice(at + 1);

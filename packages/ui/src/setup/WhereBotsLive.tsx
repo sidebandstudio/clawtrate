@@ -503,10 +503,10 @@ export function RunStopped({
             {words.code && <Code line={words.code} />}
             {button && (
               <div className="fr-acts">
-                {words.checkSsh && (
+                {(words.checkSsh || words.byCode) && (
                   <SshChoices target={words.checkSsh} onCheck={onCheck} onConnected={onConnected} />
                 )}
-                <Button primary onClick={onAgain}>
+                <Button primary={!words.byCode} onClick={onAgain}>
                   {W[button]}
                 </Button>
               </div>

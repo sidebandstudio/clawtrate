@@ -122,7 +122,7 @@ export function machineTransport(options: MachineTransportOptions): Transport {
     ...(options.localUser === undefined ? {} : { localUser: options.localUser }),
     localHome: home,
     run: runWith((call) => (call.onCheck ? SSH_CHECK_OPTIONS : [])),
-    ...(here.windows && { triedKeys: runWith(() => SSH_KEYS_OPTIONS) }),
+    ...((here.windows || platform === "darwin") && { triedKeys: runWith(() => SSH_KEYS_OPTIONS) }),
 
     async resolve(name, call) {
       if (badName(name)) return notStarted();

@@ -315,8 +315,9 @@ export interface Transport {
    */
   run(name: string, command: string, options: RunOptions): Promise<Answer>;
   /**
-   * On Windows only: `run` with `SSH_KEYS_OPTIONS` before the rest, once a sign-in was refused. Its
-   * `stderr` names the person's key files and account: the package reads one yes or no from it.
+   * On a Mac and on Windows: `run` with `SSH_KEYS_OPTIONS` before the rest, once a sign-in was
+   * refused. Its `stderr` names the person's key files and account: the package reads one yes or no
+   * from it.
    */
   triedKeys?(name: string, command: string, options: RunOptions): Promise<Answer>;
   /**
