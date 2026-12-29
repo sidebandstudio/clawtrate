@@ -61,6 +61,23 @@ describe("open requests", () => {
     expect(listed(record, taskId).asking).toMatchObject({ requestId: "hidden", endsWithRun: true });
   });
 
+  it("#7403: a live approval counts behind a question until the approval is answered", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));
+    const turnId = started(record, taskId);
+    ask(record, turnId, "q1");
+    ask(record, turnId, "a1", "approval");
+    expect(listed(record, taskId)).toMatchObject({
+      asking: { requestId: "q1" },
+      liveApproval: true,
+    });
+    expect(record.turnsRunning()).toBe(true);
+    answer(record, taskId, turnId, "a1");
+    expect(listed(record, taskId).asking?.requestId).toBe("q1");
+    expect(listed(record, taskId)).not.toHaveProperty("liveApproval");
+    expect(record.turnsRunning()).toBe(false);
+  });
+
   it("#7081: a hidden question counts behind an ordinary one until answered or its run ends", () => {
     const record = testRecord();
     const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));

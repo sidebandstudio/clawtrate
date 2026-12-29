@@ -4,6 +4,7 @@
 // (`packages/agents/src/rules.ts`), which an app does not import.
 import {
   fileName,
+  shownExactly,
   toolUse,
   toolWords,
   type AllowedAction,
@@ -42,6 +43,18 @@ export const RULES_APART = "Instructions only ask. Each rule says how well it ho
 export const toolsLater = (name: string) => `${name}'s tool servers show here after its next run.`;
 /** Under "Only these files". */
 export const ONLY_FILES_LINE = "A folder covers what's in it. Nothing chosen: no file changes.";
+/** Why a folder couldn't be read, where the app or the engine says it in words for a person. */
+const UNREAD_WHY = ["Not connected to the engine.", "Another folder is still being read."];
+/**
+ * In place of the files to choose from, where the bot's folder couldn't be read. Any other reason
+ * is left out: the engine's can be "Bot moss: EACCES.", which names a folder and the system's code.
+ */
+export const folderUnread = (name: string, reason: string): string => {
+  const why = UNREAD_WHY.find((each) => reason.endsWith(each));
+  return `Couldn't read ${name}'s folder, so there is nothing to choose from.${why ? ` ${why}` : ""}`;
+};
+export const folderEmpty = (name: string): string =>
+  `${name}'s folder has nothing in it to choose from.`;
 
 const kindOf = (pattern: string): Kind => {
   if (pattern === "shell" || pattern === "web") return pattern;
@@ -292,11 +305,30 @@ export function rulesSummary(rules: Rules | undefined): string {
 
 /** Under the rules, what the bot does without asking. */
 export const ALLOWED_LABEL = "Allowed without asking";
-export const allowedLead = (name: string, asks = true, decides?: string, ruled = false) =>
-  `You answered Always allow for these. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name, ruled)}`;
+export const readPermission = (action: AllowedAction) =>
+  action.kind === "read_file" ||
+  action.kind === "read_folder" ||
+  (action.kind === "tool" && action.tool === "Read");
+
+export const allowedLead = (
+  name: string,
+  asks = true,
+  decides?: string,
+  ruled = false,
+  reads = false,
+) =>
+  reads && asks && decides === undefined
+    ? "You answered Always allow for these. Each permission can be removed separately."
+    : `You answered Always allow for these. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name, ruled)}`;
 /** Said once one is removed. `ruled`: the bot has a rule to ask (`hasAskRule`). */
-export const allowedRemoved = (name: string, asks: boolean, decides?: string, ruled = false) =>
-  decides !== undefined
+export const allowedRemoved = (
+  name: string,
+  asks: boolean,
+  decides?: string,
+  ruled = false,
+  action?: AllowedAction,
+) =>
+  decides !== undefined || (action && readPermission(action))
     ? "Removed"
     : asks
       ? `${name} asks again next time`
@@ -318,6 +350,10 @@ const SAID_COMMAND_CHARS = 60;
 
 /** What an allowed action has the bot do, after its name: "runs git status", "changes notes.md". */
 export function allowedDoes(action: AllowedAction): string {
+  if (action.kind === "read_folder")
+    return `reads files in ${shownExactly(action.path)} and its subfolders`;
+  if (action.kind === "read_file") return `reads ${shownExactly(action.path)}`;
+  if (action.kind === "tool" && action.tool === "Read") return "reads any file";
   if (action.kind === "file_change") return `changes ${fileName(action.path)}`;
   if (action.kind === "tool") return toolUse(action.tool).does;
   return `runs ${saidCommand(action.command)}`;
@@ -325,6 +361,10 @@ export function allowedDoes(action: AllowedAction): string {
 
 /** The same after "to": "run git status", "change notes.md". */
 function allowedTo(action: AllowedAction): string {
+  if (action.kind === "read_folder")
+    return `read files in ${shownExactly(action.path)} and its subfolders`;
+  if (action.kind === "read_file") return `read ${shownExactly(action.path)}`;
+  if (action.kind === "tool" && action.tool === "Read") return "read any file";
   if (action.kind === "file_change") return `change ${fileName(action.path)}`;
   if (action.kind === "tool") return toolUse(action.tool).always;
   return `run ${saidCommand(action.command)}`;
@@ -350,6 +390,14 @@ export function allowedRow(action: AllowedAction): { title: string; detail: stri
   if (action.kind === "command") return { title: "Run a command", detail: action.command };
   if (action.kind === "file_change")
     return { title: `Change ${fileName(action.path)}`, detail: action.path };
+  if (action.kind === "read_file")
+    return { title: "Read this file only", detail: shownExactly(action.path) };
+  if (action.kind === "read_folder")
+    return {
+      title: "Read files in this folder and its subfolders",
+      detail: shownExactly(action.path),
+    };
+  if (action.tool === "Read") return { title: "Read any file", detail: "Every file." };
   const { always } = toolUse(action.tool);
   return {
     title: `${always.charAt(0).toUpperCase()}${always.slice(1)}`,

@@ -10,6 +10,7 @@ import {
   expect,
   openFixture,
   OTTO_DISK,
+  pictureOnly,
   pressFileRow,
   settle,
   SIZES,
@@ -179,10 +180,15 @@ for (const size of [WIDE, PHONE]) {
     }) => {
       await openOversized(page, size);
       await pressFileRow(page, chip(page, "trail-report.docx"));
+      await expect(reader(page)).toHaveAttribute("data-state", "too-large");
       await expect(reader(page).getByTestId("artifact-cannot")).toContainText(
         "trail-report.docx is 12 MB, too big to show here. Save it to open it in another app.",
       );
-      await reader(page).getByRole("button", { name: "Save trail-report.docx" }).click();
+      const save = reader(page).getByRole("button", { name: "Save trail-report.docx" });
+      await expect(save).toBeVisible();
+      await rest(page);
+      await pictureOnly(page).toHaveScreenshot(`chat-document-too-large-dark-${size.name}.png`);
+      await save.click();
       await expect
         .poll(() => page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.savedFiles))
         .toEqual([{ name: "trail-report.docx", data: "", fileId: REPORT_WORD }]);
