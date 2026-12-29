@@ -17,6 +17,7 @@ import type {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { composing } from "../held-keys.ts";
 import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
@@ -45,6 +46,7 @@ import {
   addRefusedWords,
   botNames,
   botsOn,
+  endsTriesLine,
   isAgentsOwn,
   jobsThere,
   movesTo,
@@ -515,6 +517,7 @@ export function useProvidersSection({
                   setError(null);
                 }}
                 onKeyDown={(event) => {
+                  if (composing(event)) return;
                   if (event.key === "Enter") void add();
                 }}
               />
@@ -604,7 +607,21 @@ export function useProvidersSection({
     });
     const moves =
       to && (running.length > 0 ? W.newWorkTo : W.movesTo)(on, providerName(to, accounts.accounts));
-    const becomes = [...running, ...(moves ? [moves] : [])];
+    const isOut =
+      to !== undefined &&
+      (signedOut(to) ||
+        (to.ownSignIn === "not-signed-in" && to.ownSignedOutBecause !== "unreachable"));
+    const waits =
+      isOut &&
+      W.waitsForSignIn(providerName(to, accounts.accounts), running.length > 0 || on.length === 1);
+    // With nowhere to move they stay as they are, their messages waiting.
+    const ends = to && endsTriesLine(tasksByBot, botsOn(account, accounts.bindings));
+    const becomes = [
+      ...running,
+      ...(moves ? [moves] : []),
+      ...(waits ? [waits] : []),
+      ...(ends ? [ends] : []),
+    ];
     const remove = async () => {
       const shownOn = accounts.readOn ?? shownStamp(connection);
       const mine = (removals.current += 1);
@@ -668,6 +685,7 @@ export function useProvidersSection({
               autoFocus
               onChange={(event) => setName(event.target.value)}
               onKeyDown={(event) => {
+                if (composing(event)) return;
                 if (event.key === "Enter") void rename();
                 if (event.key === "Escape") {
                   event.preventDefault();

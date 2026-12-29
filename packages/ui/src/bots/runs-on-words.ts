@@ -20,7 +20,7 @@ import {
   type NamedSubscription,
   type NamePlace,
 } from "@clawtrate/engine/subscription-name";
-import { clockTime, fullDate } from "../format.ts";
+import { clockTime, daysAgo, fullDate } from "../format.ts";
 import {
   ENGINE_AGENT_NAMES,
   NOT_SET_UP,
@@ -45,11 +45,28 @@ export const RUNS_ON_WORDS = {
   /** Before a switch, in a chat with something said in it. */
   nextHere: (name: string) =>
     `Your next message in this chat uses ${name}. The conversation so far goes along.`,
+  /** Before a move, with `chats` whose message waits for the reset: it ends each of those tries. */
+  endsTries: (chats: number, other: boolean) =>
+    chats === 1
+      ? `${other ? "Another" : "One"} chat has a message waiting to be tried again. It won't be tried after this change.`
+      : `${chats}${other ? " other" : ""} chats have a message waiting to be tried again. They won't be tried after this change.`,
   changeTitle: (name: string) => `Change to ${name}?`,
   change: "Change",
   /** Above the model a bot starts on, where the agent's own pick waits for a yes. */
   startsOn: (agent: string) => `${agent} · Model`,
   move: "Move",
+  /** While a program that runs only on a chosen model lists none: as the engine refuses the move. */
+  noModelYet: (agent: string, bot: string) =>
+    `${agent} needs a model before ${bot} can switch. Try again once its models have loaded.`,
+  /** What a change to another program does to the bot's chats with a model or effort of their own. */
+  chatsGoBack: (bot: string, { chats, effort }: NonNullable<Bot["ownModels"]>) => {
+    const own = effort ? "own model or effort" : "own model";
+    return chats === 1
+      ? `1 chat has its ${own}. It goes back to ${bot}'s.`
+      : `${chats} chats have their ${own}. They go back to ${bot}'s.`;
+  },
+  /** Under a program that picks its own model, which that is now. */
+  itsModel: (model: string) => `Model: ${model}`,
   /** Under a model to move with that the other subscription doesn't list. */
   modelGone: (agent: string) => `${agent} no longer lists this model. Choose another model.`,
   modelAsk: (agent: string) =>
@@ -106,12 +123,22 @@ export const RUNS_ON_WORDS = {
   /** On the used-up card: the message goes again at the reset, once pressed for. */
   tryAt: (time: string) => `Try again at ${time}`,
   tryingAt: (time: string) => `Trying again at ${time}`,
+  /** The same with what it takes: a computer asleep then sends nothing. */
+  tryAtIfAwake: (time: string, computer: string) => `Try again at ${time}, if ${computer} is awake`,
+  tryingAtIfAwake: (time: string, computer: string) =>
+    `Trying again at ${time}, if ${computer} is awake`,
   /** Under the first of the two messages that then say the same. */
   triedAt: (time: string) => `Tried again at ${time}`,
-  /** `why`: the computer was away, as a routine's missed run says it, or the bot couldn't run. */
+  /** "Tried at 8:12 AM. Clawtrate wasn't running at 3:00 AM.": it went late, and why. */
+  triedLate: (went: string, time: string, why: string) => `Tried at ${went}. ${why} at ${time}.`,
+  /** `why`: Clawtrate wasn't running then (`notRunningWords`), or the bot couldn't run. */
   notTriedAt: (time: string, why: string) => `Not tried again: ${why} at ${time}.`,
   /** Before the sentence that says why, while that still holds the bot. */
   notTried: (time: string) => `Not tried again at ${time}.`,
+  /** Given up before that time, or by a move whenever it was. */
+  tryCancelled: (time: string, why: string) => `The try at ${time} was cancelled because ${why}.`,
+  /** On the card of a promised try that didn't happen, in Try again's place. */
+  tryNow: "Try now",
   /** On the used-up card: that subscription's own page under Providers. */
   viewInProviders: "View in Providers",
   /** A subscription its own look found signed in, as its row's dot says. */
@@ -131,6 +158,9 @@ export const RUNS_ON_WORDS = {
   /** The same while a job still runs on the one removed. */
   newWorkTo: (bots: readonly string[], to: string) =>
     `New work for ${namesInLine(bots)} goes to ${to}.`,
+  /** After either, where that one is signed out. `one`: one bot moves, or only new work does. */
+  waitsForSignIn: (to: string, one: boolean) =>
+    `${to} is signed out, so ${one ? "it waits" : "they wait"} until you sign in.`,
   /** "Moss's main task and task “Plan” keep running on Codex · Work until they end." */
   keepsRunning: (bot: string, tasks: readonly JobTask[], subscription: string) =>
     `${bot}'s ${namesInLine(tasks.map((task) => (task.isMain ? "main task" : `task “${task.title}”`)))} ${
@@ -330,6 +360,23 @@ export function nextHereLine(
   return joins ? null : RUNS_ON_WORDS.nextHere(name);
 }
 
+/**
+ * What a move of `bots` to another subscription does to the messages that wait in their chats for a
+ * reset, said before it. Null with none waiting. `besides`: a chat that says so itself.
+ */
+export function endsTriesLine(
+  tasksByBot: ClawtrateState["tasksByBot"],
+  bots: readonly string[],
+  besides?: string,
+): string | null {
+  const waiting = bots
+    .flatMap((id) => tasksByBot[id] ?? [])
+    .filter((task) => task.waitsForReset && task.key !== besides);
+  return waiting.length === 0
+    ? null
+    : RUNS_ON_WORDS.endsTries(waiting.length, besides !== undefined);
+}
+
 /** Its plan as a person pays for it ("ChatGPT Pro"); null while its agent reported none. */
 export function providerPlan(account: GatewayAccount): string | null {
   const plan = planWord(account);
@@ -421,6 +468,13 @@ export function usedUpOf(
 }
 
 /**
+ * Whether OpenCode's `model` ("provider/model", by its id) is another provider's than its own, the
+ * one with its free models. False while none is chosen.
+ */
+export const onOtherProvider = (model: string | null | undefined): boolean =>
+  model != null && model.includes("/") && !model.startsWith("opencode/");
+
+/**
  * Whether nothing known keeps a run from starting on `account`: not used up (out with no reset
  * time, or one still after `now`), not signed out and no moved folder. An added one is signed out
  * when its own look confirms it, or found its program missing.
@@ -428,7 +482,13 @@ export function usedUpOf(
 export function canStartOn(account: GatewayAccount, now: number): boolean {
   const usedUp =
     account.out !== undefined && (account.out.until === null || account.out.until > now);
-  return !usedUp && !signedOut(account) && !ownSignedOut(account) && !account.homeChanged;
+  return (
+    !account.namesNoPaidPlan &&
+    !usedUp &&
+    !signedOut(account) &&
+    !ownSignedOut(account) &&
+    !account.homeChanged
+  );
 }
 
 /**
@@ -476,7 +536,10 @@ export const LOW_LEFT = 20;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-/** "resets in 2 h 14 min", "resets in 38 min", "resets Thursday"; null once it has passed. */
+/**
+ * "resets in 2 h 14 min", "resets in 38 min", "resets Thursday", and from a week away, where the
+ * weekday alone would read as today, "resets Tue Jan 5"; null once it has passed.
+ */
 export function resetWords(resetAt: number, now: number): string | null {
   const ms = resetAt - now;
   if (ms <= 0) return null;
@@ -488,9 +551,11 @@ export function resetWords(resetAt: number, now: number): string | null {
   }
   const at = new Date(resetAt);
   const day =
-    ms < 7 * DAY
+    -daysAgo(resetAt, now) < 7
       ? at.toLocaleDateString("en-US", { weekday: "long" })
-      : at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+      : at
+          .toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })
+          .replace(",", "");
   return `resets ${day}`;
 }
 

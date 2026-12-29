@@ -82,6 +82,7 @@ const connection: ConnectionState = {
   canOperate: true,
   canManage: true,
   engine: true,
+  retryTargets: true,
   computer: "this Mac",
 };
 
@@ -449,14 +450,14 @@ describe("the sheet a bot moves from", () => {
     expect(side(on("full"))).not.toContain("disabled");
   });
 
-  it("#2531: the sheet of a bot whose move here hasn't ended doesn't say it moves from its next task", () => {
+  it("#2531: the sheet of a bot whose move here hasn't ended doesn't say it moves from the next message", () => {
     const state = folded();
     const bots = state.bots.map((bot) =>
       bot.id === "otto" ? { ...bot, arriving: true as const } : bot,
     );
     const html = sheet({ ...state, bots });
     expect(html).toContain("Otto runs on");
-    expect(html).not.toContain("from its next task");
+    expect(html).not.toContain("from your next message");
   });
 });
 
@@ -900,6 +901,9 @@ describe("where new bots start, and where a removed one's bots move", () => {
     expect(
       RUNS_ON_WORDS.movesTo(["Juniper", "Otto"], providerName(to, state.accounts.accounts)),
     ).toBe("Juniper and Otto move to Claude Code.");
+    expect(RUNS_ON_WORDS.waitsForSignIn("Claude Code", false)).toBe(
+      "Claude Code is signed out, so they wait until you sign in.",
+    );
   });
 
   it("joins the last two names with and, no comma before it; Bots on it stays a list", () => {
@@ -1097,7 +1101,7 @@ describe("a bot whose subscription is used up", () => {
         ...own[each.id],
       })),
     };
-    const start = { ...initialState, connection, bots: BOTS };
+    const start = { ...initialState, connection, bots: BOTS, workMachines: [] };
     return foldAccounts(start, shell, { gatewayId: "gw", target: 1, connectedAt: 9 }, NOW);
   };
   /** A failed run, on Work unless the record named another subscription or (null) none. */
@@ -1348,7 +1352,7 @@ describe("a bot whose subscription is used up", () => {
     expect(carryOnWith(byId(state, "codex:side"), state.accounts.accounts, NOW)).toBeUndefined();
   });
 
-  const retry = { send: () => {}, busy: false, error: null };
+  const retry = { word: "Try again", send: () => {}, busy: false, error: null };
   const card = (
     state: ClawtrateState,
     {
@@ -1509,7 +1513,7 @@ describe("the agent's own and a named one of the same name (#2631)", () => {
         binding: bound(state, botId, to),
         accounts: state.accounts,
         connection,
-        retry: { send: () => {}, busy: false, error: null },
+        retry: { word: "Try again", send: () => {}, busy: false, error: null },
       }),
     );
   const text = (html: string) => html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");

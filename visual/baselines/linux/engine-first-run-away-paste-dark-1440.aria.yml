@@ -27,7 +27,7 @@
   - list:
     - listitem:
       - paragraph: Claude Code
-      - paragraph: Step 2 of 2
+      - paragraph: Step 2 of 2 · Needs a paid Claude plan
       - list:
         - listitem:
           - paragraph: Installed on studio
@@ -36,6 +36,7 @@
           - paragraph: Claude Code's sign-in page opens here. Sign in, then paste the code it shows.
           - textbox "Paste the code"
           - button "Sign in"
+          - paragraph: No paid Claude plan? Codex works with any ChatGPT plan, even the free one.
           - status: Waiting for the code
     - listitem:
       - paragraph: Codex
