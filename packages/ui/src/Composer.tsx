@@ -66,6 +66,7 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
+import { requireKeptEdit } from "./edit-waiting.ts";
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
 import { useDraftsFull } from "./draft-copy.ts";
@@ -2438,6 +2439,15 @@ export function Composer({
         ? appId
         : apps?.find((each) => each.id === restoredApp)?.id;
   const app = handTo ? undefined : tagged;
+  // A command waiting for a lookup belongs to these words in this box. Leaving the chat
+  // or replacing the words retires it, even if the same command is typed again.
+  const commandVersion = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      commandVersion.current++;
+    },
+    [draftKey, text],
+  );
   /**
    * The one send operation: Enter, Send and the menu all come here. The send
    * takes the draft and its files at once, so the field is free for the next
@@ -2463,6 +2473,13 @@ export function Composer({
       if (how === "new-task" && (handTo !== null || !newTasks)) return;
       // This box's own, once it hands its message off, says so (`goes`).
       if (isLooking(draftKey) && !submitting.current) return;
+      const version = commandVersion.current;
+      // A write can already have reached the draft before React draws it.
+      const sameCommand = () =>
+        version === commandVersion.current &&
+        draftHome(draftKey) === home &&
+        readDraft(home) === text &&
+        isSecretDraft(home) === secretly;
       const look = async <T,>(read: Promise<T>): Promise<T> => {
         looking.add(draftKey);
         try {
@@ -2494,6 +2511,7 @@ export function Composer({
           ? themeCommandOf(text)
           : undefined;
       const themeSubscriptions = theme ? await look(themeCommand.check()) : null;
+      if (theme && !sameCommand()) return;
       if (theme && themeSubscriptions !== null) {
         // One question at a time: the box holds its words until it ends.
         if (themeCommand.asking) return;
@@ -2502,8 +2520,10 @@ export function Composer({
           after: transcript?.items.at(-1)?.id ?? null,
           text,
         });
+        if (!here.current || draftNow.current !== draftKey) return;
+        if ("failure" in end && !end.inChat) onNotice({ title: end.failure, reason: null });
+        if (!sameCommand()) return;
         if ("answered" in end || "opened" in end) setText("", { answers: null });
-        else if ("failure" in end && !end.inChat) onNotice({ title: end.failure, reason: null });
         focusRef.current?.focus();
         return;
       }
@@ -2613,7 +2633,7 @@ export function Composer({
         const read = { type: "readComposerMenu", key: taskKey, trigger: "/" } as const;
         rows = await look(bridge.invoke(read).catch(() => null));
         // A page's edits may have gone meanwhile.
-        if (goes()) return;
+        if (!sameCommand() || goes()) return;
         const refusal =
           quotesRefusal(tokens, quotes, text, rows) ??
           tasksRefusal(tokens, linked.length, text, rows);
@@ -3539,10 +3559,10 @@ export function Composer({
       !event.altKey &&
       !command(event) &&
       !event.nativeEvent.isComposing &&
-      text === "" &&
-      tokens.length === 0 &&
-      files.length === 0 &&
-      quotes.length === 0
+      boxEmpty &&
+      handTo === null &&
+      !app &&
+      readingFile === null
     ) {
       // A sent message not in history yet is the newest; one on the shelf keeps its own Edit.
       const shelf = shelfMessages(transcript);
@@ -3607,8 +3627,9 @@ export function Composer({
     // focus comes here with words in the field: sending them takes a new press.
     if (event.repeat) return;
     if (event.shiftKey && command(event)) void sendAs("new-task");
-    // Where the engine steers, Option-Enter can't queue: it sends as Enter does.
-    else if (event.altKey && decided !== "steer") void sendAs(view.asMessage ? "send" : "queue");
+    // At rest or where the engine only steers, Option-Enter sends as Enter does.
+    else if (event.altKey && view.menu !== "idle" && decided !== "steer")
+      void sendAs(view.asMessage ? "send" : "queue");
     else void sendAs(view.mode);
   };
 
@@ -3725,11 +3746,18 @@ export function Composer({
         else changeFiles(settled);
       };
       handing.current.add(key);
+      // The host keeps a file for the computer in front. One read as another came there waits with
+      // its draft: the composer drawn once its chat is open again hands it over.
+      const { botHomeId } = bridge.getState();
       void file
         .arrayBuffer()
-        .then((data) => bridge.attach({ name: file.name, type: chip.mimeType, data }))
+        .then((data) =>
+          bridge.getState().botHomeId === botHomeId
+            ? bridge.attach({ name: file.name, type: chip.mimeType, data })
+            : null,
+        )
         .then(
-          (info) => settle({ info, file: null, error: null }, info),
+          (info) => info && settle({ info, file: null, error: null }, info),
           (error: unknown) =>
             settle({ error: error instanceof Error ? error.message : String(error) }),
         );
@@ -5203,7 +5231,10 @@ export function ShelfRow({
     let kept: KeptEdit | null = null;
     let back: TakenBack;
     try {
-      if (engine && keep) kept = keep(await bridge.invoke({ ...taking, look: true }));
+      if (engine) {
+        const copy = await bridge.invoke({ ...taking, look: true });
+        kept = requireKeptEdit(keep?.(copy));
+      }
       back = await bridge.invoke({ ...taking, ...(kept && { editId: kept.id }) });
     } catch (error) {
       // It may be out of the chat already: its copy stays, to be asked for.

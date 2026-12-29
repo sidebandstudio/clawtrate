@@ -152,6 +152,16 @@ const endsLine = ({ accounts, links }: BotEnds = { accounts: null, links: null }
   return line[0]!.toUpperCase() + line.slice(1);
 };
 
+/** Who waits for the bot's answer, and that a delete leaves it without one, Undo or not (#6680). */
+export function waitingLine(
+  name: string,
+  { bot, by, team }: NonNullable<BotDeleteRead["waiting"]>[number],
+): string {
+  const chat = team === null ? `A chat with ${bot}` : `A chat of the team ${team}`;
+  const inTeam = by === "bot" && team !== null ? ` in the team ${team}` : "";
+  return `${by === "bot" ? bot : chat} is waiting for ${name}'s answer${inTeam}, and won't get it.`;
+}
+
 /** Over the routines a delete stops, each with when it is due (#6708). */
 export const ROUTINES_STOP = "Routines that will stop";
 export const routineStopLine = (routine: BotRoutinesNow["on"][number], now: number): string => {

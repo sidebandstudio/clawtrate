@@ -89,6 +89,7 @@ import { AccessBar } from "./AccessBar.tsx";
 import { ClosedChat, type StopThere } from "./ClosedChat.tsx";
 import { OthersChat } from "./OthersChat.tsx";
 import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
+import { WeekLimitNote } from "./usage/WeekLimitNote.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { PageRequestContext, type PageRequest } from "./work/InteractivePage.tsx";
 import { NameLine } from "./bots/NameLine.tsx";
@@ -3704,6 +3705,15 @@ export function Conversation({
   const notes = task && !firstRun && bot && (
     <>
       <UsageNotes bot={bot} />
+      {/* The main chat has the engine's own line. */}
+      {hasComposer && task.isMain !== true && (
+        <WeekLimitNote
+          key={`week:${connection.gatewayId}:${connection.target}:${bot.id}`}
+          bot={bot}
+          announce={onAnnounce}
+          fallbackFocus={fieldRef}
+        />
+      )}
       <NameLine bot={bot} onAnnounce={onAnnounce} />
       {(itemCount > 0 || hasLive) &&
         setupAsk?.state === "unasked" &&
