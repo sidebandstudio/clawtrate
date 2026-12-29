@@ -255,6 +255,40 @@ describe("the work item a Codex request waits on", () => {
     expect(events.map((event) => event.secret)).toEqual([true, undefined]);
   });
 
+  it("#5890: a question Codex gives no room for own words says so, and any other doesn't", () => {
+    const options = [{ label: " Blue ", description: "" }];
+    const question = { id: "q", header: "", question: "Which?", isSecret: false };
+    const questions = [
+      { ...question, id: "closed", isOther: false, options },
+      { ...question, id: "open", isOther: true, options },
+      { ...question, id: "words", isOther: false, options: null },
+      { ...question, id: "none", isOther: false, options: [] },
+    ];
+    const params = { ...ids, questions, isBlocking: true, autoResolutionMs: null };
+    const asks = new OpenAsks();
+    const add = (id: number, method: string, given: object) =>
+      asks.add(id, describeAsk(method, given)!, { id: "u" } as never);
+    const events = add(1, "item/tool/requestUserInput", params);
+    expect(events.map((event) => event.optionsOnly)).toEqual([
+      ...[true, undefined],
+      ...[undefined, undefined],
+    ]);
+    const command = { ...ids, command: "ls", cwd: "/work", reason: null };
+    const [approval] = add(2, "item/commandExecution/requestApproval", command);
+    expect(approval).not.toHaveProperty("optionsOnly");
+    // A choice goes back in Codex's own words, spaces and all.
+    asks.answer("1/1", { optionId: events[0]!.options[0]!.id });
+    for (const part of [2, 3]) asks.answer(`1/${part}`, { text: "Green" });
+    expect(asks.answer("1/4", { text: "Green" }).reply?.result).toEqual({
+      answers: {
+        closed: { answers: [" Blue "] },
+        open: { answers: ["Green"] },
+        words: { answers: ["Green"] },
+        none: { answers: ["Green"] },
+      },
+    });
+  });
+
   it("#6447: an answer Codex's question doesn't take leaves it waiting for another, and says so", () => {
     const options = [{ label: "Blue", description: "" }];
     const question = { header: "", question: "Which?", isOther: false, options, isSecret: true };

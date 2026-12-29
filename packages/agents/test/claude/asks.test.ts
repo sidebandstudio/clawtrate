@@ -15,6 +15,7 @@ import type {
   PermissionUpdate,
 } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
+import { nothingAbove } from "../../../../test/own-folders.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { AgentEvent, RequestEvent } from "../../src/index.ts";
 import {
@@ -28,10 +29,12 @@ import {
   QUIET_TOOLS,
   SKILL_COMMAND_ASKS,
 } from "../../src/claude/asks.ts";
+import { queryOptions } from "../../src/claude/launch.ts";
 import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
 import { OpenWork } from "../../src/settle.ts";
 import type { Reach } from "../../src/there.ts";
 import { codexFolder } from "../codex-folder.ts";
+import { GONE, KEPT, otherFolder } from "../other-folder.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
 
@@ -1010,6 +1013,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: a session kept to the bot's folder loads a skill or command only from there, and none a link leads out to", async () => {
+    nothingAbove();
     const at = folder();
     const elsewhere = tempDir("claude-skills-");
     const { asks } = keptToFolder(at);
@@ -1041,6 +1045,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: a command of the bot's isn't its own while a folder above has a skill of that name, and a skill of the bot's is", async () => {
+    nothingAbove();
     const root = tempDir("claude-above-");
     const at = join(root, "bots", "ada");
     const write = (path: string) => {
@@ -1076,6 +1081,7 @@ describe("the hook before each tool is used, when asking", () => {
   ];
 
   it("#4187: in a session kept to the bot's folder one of the program's own helpers starts with no card, for a helper too", async () => {
+    nothingAbove();
     const at = folder();
     const { asks } = keptToFolder(at);
     const every = askingEveryTime(at).asks;
@@ -1122,6 +1128,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: a helper asks before it starts while the bot's folder or one above has a folder of agents or is a git repository, or that can't be told", async () => {
+    nothingAbove();
     const places: [string, (root: string, at: string) => void][] = [
       ["its own", (_, at) => mkdirSync(join(at, ".claude", "agents"), { recursive: true })],
       ["one above", (root) => mkdirSync(join(root, ".claude", "agents"), { recursive: true })],
@@ -1242,6 +1249,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: each tool on that list asks or is left to the program as before, and the engine's own are never refused by it", async () => {
+    nothingAbove();
     const at = folder();
     const { asks, stand } = keptToFolder(at);
     mkdirSync(join(at, ".claude", "skills", "menus"), { recursive: true });
@@ -2036,6 +2044,61 @@ describe("#5833: the one place a call reads or searches, on its card", () => {
     expect(events).toEqual([]);
   });
 });
+
+it.each([
+  ["with full access", "full-access", [], false],
+  ["with full access, asking first about commands", "full-access", ["shell"], true],
+  ["asking before changes", "ask", [], true],
+] as const)(
+  "#6589: Claude Code holds a command that deletes another folder until the person answers: %s",
+  async (_, permissionMode, askFirst, holds) => {
+    const { root, bot, command, deletes, there } = otherFolder();
+    const events: AgentEvent[] = [];
+    const asks = new Asks(
+      (event) => events.push(event),
+      ...([permissionMode === "ask", undefined, bot, undefined, undefined, undefined] as const),
+      ...([false, false, askFirst, undefined, false, join(root, "home")] as const),
+    );
+    const started = queryOptions(
+      { cwd: bot, instructions: "", env: {}, permissionMode, askFirst },
+      "claude",
+      {
+        canUseTool: (tool, input, more) => asks.decide("t", tool, input, more),
+        beforeTool: (input) => asks.beforeTool("t", input),
+        stderr: () => {},
+      },
+    );
+    // As Claude Code goes about a call: its hooks first, then its mode, unless a hook has it ask.
+    const input = { command };
+    const call = {
+      ...{ hook_event_name: "PreToolUse", session_id: "s", transcript_path: "/nowhere", cwd: bot },
+      ...{ tool_name: "Bash", tool_input: input, tool_use_id: "tool-1" },
+    } as HookInput;
+    const said: unknown[] = [];
+    for (const { hooks } of started.hooks?.PreToolUse ?? [])
+      for (const hook of hooks)
+        said.push(await hook(call, "tool-1", { signal: new AbortController().signal }));
+    const asksHere =
+      started.permissionMode !== "bypassPermissions" ||
+      JSON.stringify(said).includes('"permissionDecision":"ask"');
+    expect(asksHere).toBe(holds);
+    if (!asksHere) {
+      deletes();
+      expect([events, there()]).toEqual([[], GONE]);
+      return;
+    }
+    const answer = started.canUseTool!("Bash", input, options(1));
+    await expect.poll(() => events).toHaveLength(1);
+    expect(events).toMatchObject([
+      { type: "request", kind: "approval", status: "open", action: { command } },
+    ]);
+    expect(there()).toEqual(KEPT);
+    asks.answer("tool-1", { optionId: "decline" });
+    const { behavior } = (await answer)!;
+    if (behavior === "allow") deletes();
+    expect([behavior, there()]).toEqual(["deny", KEPT]);
+  },
+);
 
 it("#7444: both of Claude Code's questions reach it even when their words repeat", async () => {
   for (const sameHeading of [false, true]) {
