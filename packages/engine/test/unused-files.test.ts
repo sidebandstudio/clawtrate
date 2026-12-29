@@ -36,7 +36,9 @@ it("#7257: the check for unused files reads the record once, however many files 
 
   const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
   const readers = vi.spyOn(record, "readers");
-  onTestFinished(() => vi.restoreAllMocks());
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
   sweepUnused(record, store);
   expect(prepare).toHaveBeenCalledTimes(1);
   expect(readers).not.toHaveBeenCalled();
