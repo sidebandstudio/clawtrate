@@ -367,6 +367,10 @@ export class EngineRecord {
     return transaction(db, read, "DEFERRED");
   }
 
+  sequence(): number {
+    return log.headSequence(this.#db);
+  }
+
   /** `at`, the time now, leaves out a usage limit whose reset has passed. */
   shell(at = Date.now(), computer = false, apps = false, widgets = false): Shell {
     return transaction(

@@ -152,7 +152,8 @@ export function widgetPushes(options: {
       );
       const now = working(phone);
       heard.set(id, JSON.stringify(now));
-      const text = JSON.stringify({ engineId, widgets: kept, working: now });
+      const sequence = record.sequence();
+      const text = JSON.stringify({ engineId, sequence, widgets: kept, working: now });
       if (Buffer.byteLength(text) + 103 > 48 * 1024) return failed();
       void send(phone, { address: choices.widgets, sealed: sealBrief(key, text) })
         .then((status) => {
