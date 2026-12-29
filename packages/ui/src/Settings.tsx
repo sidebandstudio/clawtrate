@@ -298,11 +298,18 @@ export function Settings({
   const toList = () => (find('.b-nav-item[aria-current="page"]') ?? find(".b-nav-item"))?.focus();
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
+  const first: Section = SETTINGS_GROUPS[0]![1][0]!;
+  const [section, setSectionState] = useState<Section>(() => initialSection ?? first);
+  // On a phone the list comes first; a section replaces it.
+  const [pane, setPane] = useState<"nav" | "section">(initialSection ? "section" : "nav");
+  const narrow = useNarrow();
+  const sectionShown = pane === "section" || !narrow;
+  const connectionsShown = sectionShown && section === "access";
   // Connections: for the engine's owner, with an account or a service there, or a way to add one;
   // for a Member, to say who connects one; for anyone, with T3 Code there.
   const known = useClawtrateState();
   const { connections: google, serviceLinks } = known;
-  const t3Code = useT3Code(known);
+  const t3Code = useT3Code(known, connectionsShown);
   /** Something of Google's, Slack's or Discord's is there. */
   const accessOwn = connectionsListed(
     engine,
@@ -328,8 +335,6 @@ export function Settings({
     voice: bridge.speech?.choice !== undefined || replies,
     runsBots: runsBots(known),
   };
-  const first: Section = SETTINGS_GROUPS[0]![1][0]!;
-  const [section, setSectionState] = useState<Section>(() => initialSection ?? first);
   // Opened for that line or for T3 Code alone, it goes with it, as when the engine started again
   // and can use accounts, or T3 Code is off and gone.
   const forLine = useRef(false);
@@ -350,10 +355,6 @@ export function Settings({
     setSectionState(first);
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
-  // On a phone the list comes first; a section replaces it.
-  const [pane, setPane] = useState<"nav" | "section">(initialSection ? "section" : "nav");
-  const narrow = useNarrow();
-  const sectionShown = pane === "section" || !narrow;
   /** The list in the section's place, with the keyboard on it once the shell shows it, a frame on. */
   const backToList = () => {
     setPane("nav");
@@ -624,7 +625,7 @@ export function Settings({
     bots,
     back: toNav,
     announce,
-    shown: sectionShown && section === "access",
+    shown: connectionsShown,
     asked: initialService,
     onServiceShown,
     engine: updateReading.engine,

@@ -257,6 +257,50 @@ it("#3617: Connections isn't listed for T3 Code's row alone where only the engin
   expect(listed(["Connections"])).toEqual(["Connections"]);
 });
 
+it("#7179: returning to Connections after installing T3 Code replaces the install hint with its switch and ignores older looks", async () => {
+  const events = new EventTarget();
+  vi.stubGlobal("window", {
+    ...window,
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+  });
+  try {
+    const state = stateFor("one");
+    const owner: ClawtrateState = {
+      ...state,
+      connection: { ...state.connection, google: { groups: ["mail"], disconnect: true } },
+      connections: { reviewed: 1, accounts: [] },
+    };
+    const answers: Record<string, unknown> = { lookT3Code: { found: false } };
+    const focus = () => act(async () => void events.dispatchEvent(new Event("focus")));
+    const looks = () => asked.filter((type) => type === "lookT3Code").length;
+    await mount(owner, settings(owner, "access"), answers);
+    await press("Add an app");
+    expect(parts("t3-code-missing")).toHaveLength(1);
+    const slow = Promise.withResolvers<{ found: boolean }>();
+    answers.lookT3Code = slow.promise;
+    await focus();
+    answers.lookT3Code = { found: true };
+    await focus();
+    expect(parts("t3-code-missing")).toHaveLength(0);
+    expect(parts("t3-code-switch")).toHaveLength(1);
+    await act(async () => slow.resolve({ found: false }));
+    expect(parts("t3-code-switch")).toHaveLength(1);
+    expect(looks()).toBe(3);
+    expect(asked).not.toContain("setT3Code");
+
+    const close = parts("connections-add")[0]!.findAll(
+      (node) => node.type === "button" && nameOf(node) === "Close",
+    )[0]!;
+    await act(() => (close.props.onClick as () => void)());
+    await press("General");
+    await focus();
+    expect(looks()).toBe(3);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 /** App.tsx gives Settings a way to open a bot's chat, for a person in any role. */
 const inApp = (state: ClawtrateState, section: SettingsSection, onOpenBot: (id: string) => void) =>
   cloneElement(settings(state, section), { onOpenBot });

@@ -33,22 +33,27 @@ export const t3CodeListed = (
 ): boolean => row !== null && (row.why === undefined || ownersAlone !== true);
 
 /**
- * What the engine says of T3 Code, read once on each connection and again when this device is marked
- * as the owner's or no longer is; nothing from one that can't say. A device that may only read asks
- * nothing and has no row: there is nothing it could turn.
+ * The first look tells Settings whether to list Connections. Look again on a new connection,
+ * when the owner's mark changes, and when the window comes back to Connections after an install.
+ * A device that may only read asks nothing and has no row.
  */
-export function useT3Code({
-  connection,
-  t3Code,
-  botHomes,
-  workMachines,
-}: ClawtrateState): T3CodeSetting {
+export function useT3Code(
+  { connection, t3Code, botHomes, workMachines }: ClawtrateState,
+  shown = false,
+): T3CodeSetting {
   const bridge = useBridge();
   const { engine, status, gatewayId, target, hello, ownersDevice, canOperate } = connection;
   const [look, setLook] = useState<{ of: string; said: T3CodeLook } | null>(null);
   const connected = status === "connected";
   const asks = engine === true && connected && canOperate;
   const of = JSON.stringify([gatewayId, target]);
+  const [focus, setFocus] = useState(0);
+  useEffect(() => {
+    if (!shown || !asks) return;
+    const refresh = () => setFocus((n) => n + 1);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [shown, asks]);
   useEffect(() => {
     if (!asks) return;
     let open = true;
@@ -60,7 +65,7 @@ export function useT3Code({
     return () => {
       open = false;
     };
-  }, [bridge, asks, of, gatewayId, target, hello, ownersDevice]);
+  }, [bridge, asks, of, gatewayId, target, hello, ownersDevice, focus]);
   // Kept while a connection is made again, never for another engine.
   const said = look?.of === of && (asks || !connected) ? look.said : null;
   const on = t3Code === true;
