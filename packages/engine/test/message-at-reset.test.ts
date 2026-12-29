@@ -10,6 +10,7 @@ import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { weekOf } from "../src/turns/week-limit.ts";
 import type { Payload } from "../src/wire/frames.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
+import { serve } from "./socket.ts";
 
 const RESET = 50_000;
 const GRACE = 10 * 60_000;
@@ -335,6 +336,28 @@ describe("#5276: a message sent again when the plan resets", () => {
     expect(e.retry(chat)).toMatchObject({ state: "cancelled", why });
     expect(e.retry(chat)).not.toHaveProperty("triedAt");
     expect(e.messages(chat)).toHaveLength(before);
+  });
+
+  it("#7387: one the engine didn't send leaves its chat unread, and one a person cancelled or that went doesn't", async () => {
+    const TOO_LATE = RESET + 2 * 24 * 60 * 60_000;
+    for (const how of ["missed", "moved", "cancelled", "went"]) {
+      const e = engine();
+      await serve(e.record());
+      const chat = e.stopped();
+      const unread = () =>
+        e
+          .record()
+          .shell(2000)
+          .tasks.find(({ id }) => id === chat.taskId)?.unread;
+      expect(e.press(chat).error).toBeNull();
+      expect(unread()).toBe(false);
+      if (how === "cancelled") e.ok("turn.retry.cancel", { turnId: chat.turnId });
+      else if (how === "moved")
+        e.ok("bot.update", { botId: "ada", subscription: "claude", agent: "claude" });
+      else await e.fire(chat, how === "missed" ? TOO_LATE : RESET);
+      expect(e.retry(chat)?.state).toBe(how === "went" ? "queued" : "cancelled");
+      expect(unread(), how).toBe(how === "missed" || how === "moved");
+    }
   });
 
   it("#5276: is tried once: used up again, it waits for another press", async () => {

@@ -776,6 +776,9 @@ interface Connection {
   appSettings: ReadonlySet<string>;
 }
 
+/** Why the engine itself gave a promised try up (`RetryWhy`), as its row says it (`GIVEN_UP`). */
+const NOT_TRIED: ReadonlySet<string> = new Set(["missed", "not-runnable", "folder", "moved"]);
+
 /** The most agent kinds a connection may name, and the longest name of one. */
 const MAX_KINDS_NAMED = 64;
 const MAX_KIND_CHARS = 64;
@@ -4681,9 +4684,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   tools?.listening(`http://${local}${MCP_PATH}`);
 
   /**
-   * A bot's whole message or an open request, in a task no socket follows, or only one that said
-   * no one reads it (`task.unseen`), leaves it unread. With a team it is so for the person whose chat
-   * it is, and only their own sockets count.
+   * A bot's whole message, an open request or a promised try that wasn't made
+   * (`ShellTask.notTriedAgain`), in a task no socket follows, or only one that said no one reads it
+   * (`task.unseen`), leaves it unread. With a team it is so for the person whose chat it is, and only
+   * their own sockets count.
    */
   const markUnread = (event: StoredEvent): void => {
     const { taskId } = event;
@@ -4692,7 +4696,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       (typeof event.payload.fromTask === "string" &&
         (event.kind === "file.sent" ||
           (event.kind === "message.sent" && event.payload.role === "bot"))) ||
-      (event.kind === "request.changed" && event.payload.status === "open");
+      (event.kind === "request.changed" && event.payload.status === "open") ||
+      (event.kind === "turn.retry.cancelled" && NOT_TRIED.has(String(event.payload.why)));
     if (!arrived || taskId === null) return;
     try {
       const whose = record.view((state) =>
