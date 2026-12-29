@@ -1,9 +1,22 @@
 // The apps open in a window (packages/ui/src/apps/open-apps.ts): which places share a session, when
 // one is made anew, and what lasts when the last place goes.
-import type { AppSource, BridgeCommand, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type {
+  AppSummary,
+  AppSource,
+  BridgeCommand,
+  ClawtrateBridge,
+  ClawtrateState,
+} from "@clawtrate/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { drawApp, openAlready, openApp, pendingAppWrites } from "../src/apps/open-apps.ts";
 import { forgetAppWrites } from "../src/kept-drafts.ts";
+
+import { AppSurface } from "../src/apps/AppSurface.tsx";
+import { BridgeProvider } from "../src/bridge.tsx";
+
+vi.mock("../src/work/InteractivePage.tsx", () => ({ PageSurface: () => null }));
 
 const kept = new Map<string, string>();
 Object.assign(globalThis, {
@@ -78,6 +91,31 @@ beforeEach(() => {
 });
 
 describe("the apps open in a window", () => {
+  it("#7139: reopening a refused deletion offers Discard without Try again", async () => {
+    const change = { ops: [{ op: "remove", id: "set", collection: "sets", revision: 1 }] };
+    kept.set(
+      `clawtrate.app-writes.eng.${id}:delete`,
+      JSON.stringify({ id: "delete", change, refused: "The entry changed." }),
+    );
+    const app = await open();
+    await settled();
+    const summary = { id, version: 1, name: "Sets", saved: true } as AppSummary;
+    const bar = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(AppSurface, { app: summary }),
+      }),
+    );
+    expect(bar).toContain("The entry changed");
+    expect(bar).toContain("Discard");
+    expect(bar).not.toContain("Try again");
+    app.session.retry();
+    await settled();
+    expect(sent.some((command) => command.type === "writeApp")).toBe(false);
+    app.session.discard();
+    expect(kept.size).toBe(0);
+  });
+
   it("#6634: two places that open an app at once share its session, and a new version keeps it", async () => {
     const [one, other] = await Promise.all([open(), open()]);
     expect(other).toBe(one);

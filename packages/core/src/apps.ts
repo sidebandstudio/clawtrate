@@ -114,7 +114,7 @@ export type AppOp =
    */
   | { op: "update"; id: string; set: AppValues; was: AppValues }
   /** Refused once the record has another revision. */
-  | { op: "remove"; id: string; revision: number };
+  | { op: "remove"; id: string; revision: number; collection?: string };
 
 /** An app as the state lists it. */
 export interface AppSummary {
@@ -203,7 +203,7 @@ export interface AppSource {
  * went. `unknown`: it went and no answer came, so only the same write under the same id is safe.
  */
 export type AppWriteOutcome =
-  | { outcome: "taken" }
+  | { outcome: "taken"; revision?: number }
   | {
       outcome: "refused";
       why: string;
@@ -337,7 +337,9 @@ export function appOpsOf(value: unknown): AppOp[] | null {
       ops.push({ op, id, set, was });
     } else if (op === "remove") {
       if (!Number.isSafeInteger(each.revision)) return null;
-      ops.push({ op, id, revision: each.revision as number });
+      const { collection } = each;
+      if (collection !== undefined && !isAppKey(collection)) return null;
+      ops.push({ op, id, revision: each.revision as number, ...(collection && { collection }) });
     } else return null;
   }
   return utf8Length(JSON.stringify(ops)) <= MAX_APP_WRITE_BYTES ? ops : null;

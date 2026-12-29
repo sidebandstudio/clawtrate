@@ -286,11 +286,6 @@ function Running({
               <span key={index}>{detail}</span>
             ))}
             {(why || waiting) && <span>{why ?? "Saves when you’re back online"}</span>}
-            {why &&
-              status !== "failed" &&
-              state.review?.items.some(({ op }) => op.op === "remove") && (
-                <span>Discard this change, then check the entry before deleting it.</span>
-              )}
           </p>
           {unsaved > 0 && (
             <button
@@ -305,19 +300,22 @@ function Running({
               Discard
             </button>
           )}
-          {connected && unsaved > 0 && (status === "failed" || state.review?.canRetry) && (
-            <button
-              type="button"
-              className="button"
-              data-variant="primary"
-              data-size="sm"
-              onClick={(event) => {
-                if (event.detail <= 1) session.retry(state);
-              }}
-            >
-              Try again
-            </button>
-          )}
+          {connected &&
+            unsaved > 0 &&
+            (status === "failed" || state.review?.canRetry) &&
+            !state.discardOnly && (
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                data-size="sm"
+                onClick={(event) => {
+                  if (event.detail <= 1) session.retry(state);
+                }}
+              >
+                Try again
+              </button>
+            )}
         </div>
       ) : status === "failed" ? (
         <div className="app-surface-bar">

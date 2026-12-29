@@ -124,7 +124,7 @@ export type AppOp =
   | { op: "add"; id: string; collection: string; values: AppValues }
   /** `was`: the values the writer saw in the fields it sets. */
   | { op: "update"; id: string; set: AppValues; was: AppValues }
-  | { op: "remove"; id: string; revision: number };
+  | { op: "remove"; id: string; revision: number; collection?: string };
 
 /** An app as the shell carries it to a client that follows it with `apps`. */
 export interface AppSummary {
