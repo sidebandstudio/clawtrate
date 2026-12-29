@@ -44,6 +44,7 @@ type FakeWindow = {
   closed: boolean;
   close(): void;
   destroy(): void;
+  hide(): void;
   show(): void;
   listeners: Map<string, Listener>;
 };
