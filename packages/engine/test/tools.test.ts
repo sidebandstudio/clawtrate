@@ -2621,7 +2621,7 @@ if (process.argv[2] === "serve") {
       status: "open",
     });
     expect(await told()).toMatch(/^Ada is using .+\. Answer or stop Ada first\.$/);
-    e.commit("turn.request", { ...request, status: "answered" });
+    e.commit("request.answer", { ...request, answer: { optionId: "yes" } });
     expect(await told()).toMatch(/^Ada is using .+\. Stop Ada first\.$/);
   });
 
