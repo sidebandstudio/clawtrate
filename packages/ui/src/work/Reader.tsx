@@ -143,6 +143,7 @@ export function Reader({
   bridge,
   source,
   visible = true,
+  revision,
   bot,
   transcript,
   list,
@@ -164,6 +165,8 @@ export function Reader({
   bridge: ClawtrateBridge;
   source: ReaderSource;
   visible?: boolean;
+  /** A reader outside Library can hear of changes without a task file list. */
+  revision?: string;
   bot: string;
   transcript: Transcript | undefined;
   list: TaskFileList | null;
@@ -297,7 +300,7 @@ export function Reader({
       live = false;
       generation.current += 1;
     };
-  }, [load, shouldRead]);
+  }, [load, shouldRead, revision]);
 
   // While a file tool writes this path: say so; when its result lands, read it again.
   const path = source.path;
