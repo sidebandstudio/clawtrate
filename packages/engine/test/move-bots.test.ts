@@ -1682,7 +1682,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     },
   );
 
-  it("#7249: a routine deleted after arrival stays deleted on a later import", async () => {
+  it("#7249: a deletion after arrival survives replacing a later unfinished copy", async () => {
     const at = await thisComputerAndHome({ joined: true });
     const leaving = at.mac.running.own!.read(at.wren);
     if (typeof leaving === "string") throw new Error(leaving);
@@ -1695,17 +1695,28 @@ describe("moving this computer's bots to the engine it joined", () => {
     await removeLanding(at);
     // The source computer comes back from a backup made before the move.
     const part = await machineParts(at);
-    await at.allowed();
     const key = { from: at.wren, born: leaving.born };
     const { bot, tasks, routines } = leaving;
-    const made = await part({ ...key, part: "bot", fresh: true, bot, tasks });
-    expect(made.ok).toBe(true);
-    const next = (made.value as { botId: string }).botId;
+    const bring = async () => {
+      await at.allowed();
+      const made = await part({ ...key, part: "bot", fresh: true, bot, tasks });
+      expect(made.ok).toBe(true);
+      expect(await part({ ...key, part: "routine", routine: routines[0] })).toMatchObject({
+        ok: true,
+      });
+      return (made.value as { botId: string }).botId;
+    };
+    const next = await bring();
     expect(next).not.toBe(botId);
-    expect(await part({ ...key, part: "routine", routine: routines[0] })).toMatchObject({
+    expect(await routinesOf(at.home.me, next)).toEqual([]);
+    // This unfinished copy never owned the deletion. Replacing it can't undo it.
+    expect(await removeLanding(at)).toBe(next);
+    const last = await bring();
+    expect(last).not.toBe(next);
+    expect(await part({ ...key, part: "arrived", on: [routines[0]!.from] })).toMatchObject({
       ok: true,
     });
-    expect(await routinesOf(at.home.me, next)).toEqual([]);
+    expect(await routinesOf(at.home.me, last)).toEqual([]);
   });
 
   it("#7260: an older destination that ignores fresh can still finish a move", async () => {

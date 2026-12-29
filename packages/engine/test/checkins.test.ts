@@ -910,6 +910,39 @@ describe("check-ins", () => {
     expect(checkIn(e.record, id)).toMatchObject({ nextRunAt: T0 + HOUR, enabled: true });
   });
 
+  it("#7249: purging an unfinished bot releases only its own expired routine deletion", () => {
+    const path = recordPath();
+    const e = engine(path);
+    const botId = "bot-1";
+    const landing = "machine:office:wren:1";
+    const source = `${landing}:routine:morning`;
+    const older = `${landing}:routine:evening`;
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare("UPDATE bots SET source = ? WHERE id = ?").run(landing, botId);
+      db.prepare("INSERT INTO removed_check_in_sources (source_id) VALUES (?)").run(older);
+    } finally {
+      db.close();
+    }
+    const schedule = { kind: "every", ms: HOUR, anchor: T0 };
+    const made = e.record.commit({
+      id: "effect:move:morning",
+      kind: "checkin.create",
+      payload: { botId, name: "Morning", text: "Plan.", schedule, target: "new-task", source },
+      at: T0,
+    });
+    const checkInId = (made.events[0]?.payload.checkIn as CheckIn).id;
+    e.command("checkin.remove", { checkInId });
+    e.clock.set(T0 + HOUR + 1);
+    e.scheduler.tick();
+    expect(e.record.view((state) => state.removedCheckIn(checkInId))).toBeUndefined();
+    expect(e.record.view((state) => state.checkInSourceRemoved(source))).toBe(true);
+    e.bot("remove");
+    e.bot("purge");
+    expect(e.record.view((state) => state.checkInSourceRemoved(source))).toBe(false);
+    expect(e.record.view((state) => state.checkInSourceRemoved(older))).toBe(true);
+  });
+
   it("a removed bot's check-ins stop and come back on restore with a run from then; purged, they go", () => {
     const e = engine();
     const on = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });

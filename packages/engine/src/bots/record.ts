@@ -29,7 +29,7 @@ import {
   TOOLS_MAX,
 } from "@clawtrate/agents";
 import { forgetBotChat, keepOthersFiles } from "../chat/tables.ts";
-import { botChanged } from "../checkins/state.ts";
+import { botChanged, endRoutineLanding } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
@@ -375,17 +375,13 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 /** How the source of a bot that came from a machine starts (`moveLander`). */
 export const MACHINE_SOURCE = "machine:";
 
-/** Only when an unfinished copy gives up its source for good. Its removed routines may
- * already have been purged, leaving just their source keys. */
+/** Only when an unfinished copy gives up its source for good. */
 export function forgetLandingRoutineRemovals(db: DatabaseSync, id: string): void {
   const source = db
     .prepare("SELECT source FROM bots WHERE id = ? AND status = 'removed' AND arrived IS NOT 1")
     .get(id)?.source;
-  if (typeof source === "string" && source.startsWith(MACHINE_SOURCE)) {
-    db.prepare("DELETE FROM removed_check_in_sources WHERE instr(source_id, ?) = 1").run(
-      `${source}:routine:`,
-    );
-  }
+  if (typeof source === "string" && source.startsWith(MACHINE_SOURCE))
+    endRoutineLanding(db, id, source);
 }
 
 /** Whether a bot is one a move here can still finish: its machine's session hasn't ended. */
