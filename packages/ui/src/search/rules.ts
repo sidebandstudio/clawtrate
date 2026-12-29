@@ -33,8 +33,6 @@ export const FIRST_ROWS = 5;
 export const EACH_BOTS = 24;
 /** Requests one lane keeps in flight. */
 export const POOL = 4;
-/** Tasks the device's list keeps (`MAX_LISTED_TASKS`). */
-export const LISTED = 500;
 /** The live region speaks this long after the last source in view answers. */
 export const SAY_AFTER_MS = 400;
 /** The gateway's message search reported its index still catching up (`indexing`). */
@@ -553,7 +551,7 @@ export function unheldLine(
     return null;
   return wasListed
     ? "This task is no longer in this device's task list."
-    : `This task isn't in this device's task list, which keeps up to ${LISTED} tasks.`;
+    : "This task isn't in this device's task list.";
 }
 
 /**

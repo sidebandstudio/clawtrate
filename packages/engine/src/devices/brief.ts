@@ -73,7 +73,7 @@ const hkdf = (salt: Buffer, ikm: Buffer, info: Buffer, length: number): Buffer =
  */
 export function sealBrief(
   key: PushKey,
-  text: string,
+  text: string | Buffer,
   own: Ecdh = freshKey(),
   salt: Buffer = randomBytes(16),
 ): string {
@@ -91,7 +91,9 @@ export function sealBrief(
   const cipher = createCipheriv("aes-128-gcm", cek, nonce);
   // 0x02 marks the last record, with no padding after it.
   const sealed = Buffer.concat([
-    cipher.update(Buffer.concat([Buffer.from(text, "utf8"), Buffer.from([2])])),
+    cipher.update(
+      Buffer.concat([typeof text === "string" ? Buffer.from(text) : text, Buffer.from([2])]),
+    ),
     cipher.final(),
     cipher.getAuthTag(),
   ]);
