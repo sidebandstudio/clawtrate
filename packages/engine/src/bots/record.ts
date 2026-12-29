@@ -139,6 +139,7 @@ import {
   shownWeekLimit,
   WEEK_LIMIT_NOT_HELD,
   weekLimitKept,
+  WEEK_OVER,
   type KeptWeekLimit,
 } from "../turns/week-limit.ts";
 import { forgetRunsBot } from "../turns/use.ts";
@@ -1757,6 +1758,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         );
       }
       const weekAsked = weekly ? (payload.weekLimit as WeekLimitAsked | null) : null;
+      // The end that a one-week limit had, to put it back: refused once that has passed.
+      const { weekLimitUntil: ends } = payload;
+      if (ends !== undefined && !(weekAsked?.once && Number.isSafeInteger(ends))) {
+        throw new BotError("invalid", "weekLimitUntil is the end of a limit for one week");
+      }
       const weekLimited = {
         kind: "bot.week-limited",
         payload: { botId: botIdOf(command), weekLimit: weekLimitKept(weekAsked, command.at) },
@@ -1765,6 +1771,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (row === undefined) return { refused: "That bot does not exist." };
       // `madeAt`, when the bot the person chose for was made: one remade under its id is another.
       if ("madeAt" in payload && payload.madeAt !== row.createdAt) return { refused: BOT_REPLACED };
+      if (ends !== undefined && command.at >= (ends as number)) return WEEK_OVER;
       // Only Remove: an action gets on the list by a person's "Always allow" alone (`putOnAllowed`).
       const allowing = "allowed" in payload;
       const allowed = allowing ? checkAllowed(payload.allowed, row.allowed) : [];
