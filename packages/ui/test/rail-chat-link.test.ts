@@ -253,7 +253,7 @@ const touch = (type = "pointerdown", key?: string) =>
 /** The words the window hands out, listened to only for the app launched last. */
 let stopListening = () => {};
 
-async function launch(first: ClawtrateState) {
+async function launch(first: ClawtrateState, options?: unknown) {
   const host = scriptedHost(first);
   const handed: { gatewayId: string; taskKey: string; text: string }[] = [];
   stopListening();
@@ -277,6 +277,7 @@ async function launch(first: ClawtrateState) {
           children: createElement(RailOnState),
         }),
       }),
+      options,
     );
   });
   const notices = () =>
@@ -374,6 +375,75 @@ describe("A chat link taken while another computer connects", () => {
     delete (window as { dispatchEvent?: unknown }).dispatchEvent;
     keyboardIn(null);
     stopListening();
+  });
+
+  const listEvent = (tree: Renderer, name: string) =>
+    act(async () => {
+      const list = tree.root.findAllByProps({ "data-testid": "bot-list" })[0]!;
+      (list.props[name] as (event: unknown) => void)({ pointerType: "mouse" });
+    });
+  const offlineRows = (tree: Renderer) => tree.root.findAllByProps({ className: "rail-offline" });
+
+  it("#7077: a computer going offline announces it at once but moves no row until the pointer leaves", async () => {
+    const boxes: { height: string }[] = [];
+    const app = await launch(windowOn("here", "connected"), {
+      createNodeMock({ props }: { props: Record<string, unknown> }) {
+        if (props.className !== "bot-chats") return null;
+        const style = { height: "" };
+        boxes.push(style);
+        return { style, firstElementChild: { getBoundingClientRect: () => ({ height: 96 }) } };
+      },
+    });
+    await listEvent(app.tree, "onPointerMove");
+    const dropped = { ...hereOffline("connected"), bots: [], tasksByBot: {} };
+    await app.step(dropped);
+    expect(offlineRows(app.tree)).toHaveLength(0);
+    expect(app.said()).toContain("This PC offline");
+    expect(boxes[0]?.height).toBe("96px");
+    const otto = app.tree.root.findAllByProps({ "data-testid": "bot" })[0]!;
+    expect(otto.props["aria-disabled"]).toBe(true);
+    await listEvent(app.tree, "onPointerLeave");
+    expect(boxes[0]?.height).toBe("");
+    expect(offlineRows(app.tree)).toHaveLength(1);
+    expect(app.tree.root.findAllByProps({ "aria-label": "Retry this PC" })).toHaveLength(1);
+  });
+
+  it("#7077: a reconnected computer keeps its space but no live Retry until the next key", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    expect(offlineRows(app.tree)).toHaveLength(1);
+    await listEvent(app.tree, "onPointerMove");
+    await app.step(windowOn("here", "connected"));
+    const [space] = offlineRows(app.tree);
+    expect(space?.props.inert).toBe(true);
+    expect(space?.findAllByProps({ "aria-label": "Retry Studio" })[0]?.props.disabled).toBe(true);
+    await listEvent(app.tree, "onKeyDownCapture");
+    expect(offlineRows(app.tree)).toHaveLength(0);
+    await app.step(windowOn("here", "connecting"));
+    expect(offlineRows(app.tree)).toHaveLength(1);
+  });
+
+  it("#7077: two pending rows stay put when the pointer has just moved to another bot", async () => {
+    const app = await launch(windowOn("here", "connected"));
+    await listEvent(app.tree, "onPointerMove");
+    await app.step(windowOn("here", "connecting"));
+    await app.wait(1400);
+    await app.step(windowOn("here", "connecting", "connecting"));
+    await listEvent(app.tree, "onPointerMove");
+    await app.wait(100);
+    expect(offlineRows(app.tree)).toHaveLength(0);
+    await listEvent(app.tree, "onPointerLeave");
+    expect(offlineRows(app.tree)).toHaveLength(2);
+  });
+
+  it("#7077: an offline row appears even under a resting mouse and further updates do not defer it", async () => {
+    const app = await launch(windowOn("here", "connected"));
+    await listEvent(app.tree, "onPointerMove");
+    await app.step(windowOn("here", "connecting"));
+    expect(offlineRows(app.tree)).toHaveLength(0);
+    await app.wait(1000);
+    await app.step(windowOn("here", "connecting", "connecting"));
+    await app.wait(500);
+    expect(offlineRows(app.tree)).toHaveLength(2);
   });
 
   it("#103: a link for a computer still connecting at launch opens on it once it connects, once and unsent", async () => {

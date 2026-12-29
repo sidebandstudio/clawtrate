@@ -1374,13 +1374,20 @@ export function Shell({
     setAtHide({ key: hiddenTask.key, updatedAt: hiddenTask.updatedAt, onCall: true });
   // Only tasks of the bots the sidebar lists (F-562): a count always has something to open.
   // This window's own call: its replies are heard, so they count for nothing, hidden or not.
-  const badge = badgeCount(
-    listedTasksOf(state, selection.kept),
-    selection.unreadSeen,
-    conversationVisible ? (task?.key ?? null) : null,
-    atHide,
-    calling,
-  );
+  const countHere = () =>
+    badgeCount(
+      listedTasksOf(state, selection.kept),
+      selection.unreadSeen,
+      conversationVisible ? (task?.key ?? null) : null,
+      atHide,
+      calling,
+    );
+  // Bot and chat keys can be the same on two computers. Only this one has the window's read marks.
+  let badge = botHomes ? 0 : countHere();
+  for (const home of botHomes ?? []) {
+    if (!home.connected) continue;
+    badge += home.current ? countHere() : badgeCount(listedTasksOf(home), {}, null);
+  }
   useEffect(() => {
     onUnreadCount?.(badge);
   }, [badge, onUnreadCount]);
