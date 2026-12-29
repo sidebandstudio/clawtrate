@@ -172,7 +172,9 @@ export function planCards(
     if (use === undefined) return null;
     if (use.counted + use.unreported === 0) continue;
     const key = JSON.stringify([use.worksOn ?? null, use.account]);
-    plans.set(key, [...(plans.get(key) ?? []), { ...row, use }]);
+    const plan = plans.get(key);
+    if (plan) plan.push({ ...row, use });
+    else plans.set(key, [{ ...row, use }]);
   }
   return [...plans]
     .map(([key, rows]) => {

@@ -437,10 +437,10 @@ describe("what still waits when notifications come on again by the clock", () =>
     run.has([asks(OTTO, 1)], OTHER);
     await run.until(at(20));
     expect(run.shown).toHaveLength(1);
-    // It opens where it counted, whatever waits elsewhere or longer.
+    // The computer in front has changed since the summary was shown.
     run.app.home = OTHER;
     run.shown[0]!.press();
-    expect(run.app.opened).toEqual(["list on a"]);
+    expect(run.app.opened).toEqual(["list on b"]);
   });
 
   it("#5081: a later end takes the place of an earlier notification only when it covers what still waits of it", async () => {
@@ -482,7 +482,7 @@ describe("what still waits when notifications come on again by the clock", () =>
     expect(run.shown).toHaveLength(1);
   });
 
-  it("#5081: over several computers it says on how many, and opens the one in the window or the one that waits the longest", async () => {
+  it("#5081 #6432: a summary opens the list without changing computers, even if only one has requests", async () => {
     const run = await host({ computers: [HOME, OTHER] });
     await run.notifications.setOffFor("device", "hour");
     run.has([asks(OTTO, 9), asks(PIP, 5)]);
@@ -497,7 +497,7 @@ describe("what still waits when notifications come on again by the clock", () =>
     await run.until(at(22));
     expect(run.said().slice(1)).toEqual(["Clawtrate: 2 things need you."]);
     run.shown[1]!.press();
-    expect(run.app.opened).toEqual(["list on a", "list on b"]);
+    expect(run.app.opened).toEqual(["list on a", "list on a"]);
   });
 
   it("#5081: a Mac that slept through the end says it once a computer has answered", async () => {

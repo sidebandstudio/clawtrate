@@ -586,6 +586,11 @@ describe("#6711: a routine its bot scheduled, on its chat's line", () => {
   });
 });
 
+it("#6307: when the bot was given a message that waited stays with it", () => {
+  const told = { timestamp: 1_000, wentAt: 4_000 };
+  expect(enforce(TRANSCRIPT, { items: [told] }).items).toEqual([told]);
+});
+
 it("#4319: the runs a chat's line says are used stay with it", () => {
   const kept = enforce(TRANSCRIPT, { items: [{ runsUsed: 20 }] });
   expect(kept.items[0]?.runsUsed).toBe(20);

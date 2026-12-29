@@ -205,11 +205,11 @@ test.describe(() => {
     await expect(view(page).getByTestId("routine-facts")).not.toContainText(
       "The gateway's own time zone",
     );
-    const yours = new Intl.DateTimeFormat("en-US", {
-      timeZone: ELSEWHERE,
-      hour: "numeric",
-      minute: "2-digit",
-    }).format(made.nextRunAt!);
+    const inZone = (timeZone: string, options: Intl.DateTimeFormatOptions) =>
+      new Intl.DateTimeFormat("en-US", { timeZone, ...options }).format(made.nextRunAt!);
+    // The viewer's day is said only where it isn't the schedule's.
+    const day = inZone(ELSEWHERE, { weekday: "short" });
+    const yours = `${day === inZone(HERE, { weekday: "short" }) ? "" : `${day} `}${inZone(ELSEWHERE, { hour: "numeric", minute: "2-digit" })}`;
     await expect(view(page).getByTestId("routine-next")).toHaveText(
       `${spelled(made.nextRunAt!, HERE)}${yours} your time`,
     );
