@@ -56,17 +56,6 @@ private struct Entry: TimelineEntry {
   let choice: Choice?
 }
 
-private extension ShownBlock {
-  var changesAtMidnight: Bool {
-    switch self {
-    case .time(_, let show, _, _): show == "day" || show == "days"
-    case .stack(_, let items, _, _, _, _, _), .grid(_, let items, _):
-      items.contains(where: \.changesAtMidnight)
-    default: false
-    }
-  }
-}
-
 private struct Provider: AppIntentTimelineProvider {
   func placeholder(in context: Context) -> Entry { Entry(date: .now, choice: nil) }
 
@@ -80,37 +69,10 @@ private struct Provider: AppIntentTimelineProvider {
   func timeline(for configuration: PickWidget, in context: Context) async -> Timeline<Entry> {
     await WidgetRefresh.fetch()
     let first = await snapshot(for: configuration, in: context)
-    var entries = [first]
-    var policy = TimelineReloadPolicy.never
-    if let choice = first.choice {
-      var times = Set(choice.widget.moments.map(\.at))
-      if let stale = choice.widget.staleAt { times.insert(stale) }
-      let size = context.family.place.rawValue
-      let layouts = choice.widget.moments.compactMap { $0.sizes[size] }
-      let now = first.date.timeIntervalSince1970 * 1000
-      var steps = Set<Double>()
-      for span in Set(layouts.flatMap(\.spans)) where span.to > now {
-        for index in 1...48 {
-          let time = span.from + (span.to - span.from) * Double(index) / 48
-          if time > now { steps.insert(time) }
-        }
-      }
-      times.formUnion(steps.sorted().prefix(100))
-      if layouts.contains(where: \.changesAtMidnight) {
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: first.date)
-        for day in 1...14 {
-          if let date = calendar.date(byAdding: .day, value: day, to: today) {
-            times.insert(date.timeIntervalSince1970 * 1000)
-            policy = .after(date)
-          }
-        }
-      }
-      for time in times.sorted() where time > now {
-        entries.append(Entry(date: Date(timeIntervalSince1970: time / 1000), choice: choice))
-      }
-    }
-    return Timeline(entries: entries, policy: policy)
+    guard let choice = first.choice else { return Timeline(entries: [first], policy: .never) }
+    let timeline = choice.widget.timeline(for: context.family.place.rawValue, after: first.date)
+    let entries = timeline.dates.map { Entry(date: $0, choice: choice) }
+    return Timeline(entries: [first] + entries, policy: timeline.reload.map(TimelineReloadPolicy.after) ?? .never)
   }
 }
 

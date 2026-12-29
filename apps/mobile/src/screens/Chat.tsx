@@ -51,6 +51,7 @@ import {
   type ReplyQuote as SentQuote,
   type Step,
   type Task,
+  type WidgetSummary,
 } from "@clawtrate/core";
 import { runningTurn } from "@clawtrate/engine-client";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
@@ -2492,7 +2493,15 @@ export function Chat({
     drawn.keep(activeKeys);
     messaged.view.keep(activeKeys);
   }
-  const widgetRuns = state.widgets?.length ? transcript?.runs : undefined;
+  const byName = useMemo(() => {
+    if (!state.widgets?.length) return;
+    const entries = new Map<string, WidgetSummary>();
+    for (const entry of state.widgets) {
+      if (entry.botId === task.botId) entries.set(entry.widget.name, entry);
+    }
+    return entries;
+  }, [state.widgets, task.botId]);
+  const widgetRuns = byName?.size ? transcript?.runs : undefined;
   const widgets = useMemo(() => widgetRuns && widgetsByRun(widgetRuns), [widgetRuns]);
   const renderRowRef = useRef<(row: ConversationRow, index: number) => ReactNode>(() => null);
   renderRowRef.current = (row: ConversationRow, index: number): ReactNode => {
@@ -2705,7 +2714,12 @@ export function Chat({
           widgets
             ?.get(row.id)
             ?.map((name) => (
-              <WidgetCard key={name} name={name} botId={task.botId} readOnly={!may.writes} />
+              <WidgetCard
+                key={name}
+                entry={byName?.get(name)}
+                connection={state.connection}
+                readOnly={!may.writes}
+              />
             ))}
         {parentId && count > 0 && (
           <Button
@@ -2775,6 +2789,7 @@ export function Chat({
       state.tasksByBot,
       transcript?.runs,
       widgets,
+      byName,
       transcript?.sessionId,
     ],
     () => ({}),
