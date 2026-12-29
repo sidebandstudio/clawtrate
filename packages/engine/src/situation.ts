@@ -218,7 +218,7 @@ export const SKILL_TEXT =
  * with the chat until that was quiet for `SESSION_IDLE_MS` (`turns/runner.ts`).
  */
 export const TOOL_SERVER_TEXT =
-  "A tool server you add works in a new chat at once, and in this one after it was quiet for ten minutes. Tell the person so.";
+  "Tell the person new tool servers work in new chats at once and here after ten quiet minutes.";
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
 export const SITUATION_MAX_BYTES = 6000;

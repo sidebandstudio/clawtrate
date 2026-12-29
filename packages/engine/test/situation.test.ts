@@ -130,8 +130,7 @@ describe("the text a bot's session starts with", () => {
   it("#7435: tells a bot that may run commands when a tool server it adds works, by when its session really ends", () => {
     expect(SESSION_IDLE_MS).toBe(10 * 60_000);
     expect(TOOL_SERVER_TEXT).toBe(
-      "A tool server you add works in a new chat at once, and in this one after it was quiet for " +
-        "ten minutes. Tell the person so.",
+      "Tell the person new tool servers work in new chats at once and here after ten quiet minutes.",
     );
     expect(count(buildSituation(FACTS), TOOL_SERVER_TEXT)).toBe(1);
     expect(buildSituation({ ...FACTS, runsCommands: false })).not.toContain(TOOL_SERVER_TEXT);
