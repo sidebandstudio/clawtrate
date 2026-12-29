@@ -421,7 +421,7 @@ it("#7172: Save again keeps the unanswered create's key until the entry changes"
   await press("routine-editor-save");
   await press("routine-editor-check");
   expect(send).toHaveBeenCalledWith(
-    expect.objectContaining({ type: "checkRoutineCreate", key: keys[0] }),
+    expect.objectContaining({ type: "checkRoutineCreate", key: keys[0], reuseKey: true }),
   );
   await press("routine-editor-save-again");
   await press("routine-editor-save");
@@ -757,6 +757,7 @@ it("#3473: Save waits until the routine can be saved, then sends what it sent be
     [
       {
         type: "createRoutine",
+        reuseKey: true,
         input: {
           botId: alder.id,
           name: "Garden notes",

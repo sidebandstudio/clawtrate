@@ -422,7 +422,7 @@ export function RoutineEditor({
       const form = JSON.stringify([stamp.gatewayId, input]);
       if (tried.current?.form !== form) tried.current = { key: randomId(), form };
       asked = { key: tried.current.key };
-      request = send({ type: "createRoutine", input, key: asked.key, stamp });
+      request = send({ type: "createRoutine", input, key: asked.key, reuseKey: true, stamp });
     }
     void request
       .then(settle, (error: unknown) => settle({ status: "unknown", error: errorText(error) }))
@@ -449,6 +449,7 @@ export function RoutineEditor({
           ? await send({
               type: "checkRoutineCreate",
               key: asked.key,
+              reuseKey: true,
               input: sent,
               stamp,
             })
