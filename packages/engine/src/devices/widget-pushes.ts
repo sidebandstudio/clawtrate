@@ -31,7 +31,7 @@ interface Activity {
   address?: string;
   sent?: Status;
   sending?: boolean;
-  retry?: { status: Status; cancel(): void };
+  retry?: { status: Status; cancel?(): void };
   attempts: number;
 }
 interface Run {
@@ -64,7 +64,7 @@ export function widgetPushes(options: {
   let closed = false;
 
   const drop = (run: Run, id: string) => {
-    run.phones.get(id)?.retry?.cancel();
+    run.phones.get(id)?.retry?.cancel?.();
     if (run.phones.delete(id)) devices.keepActivity(id, run.turnId);
   };
   const forgetActivities = (id: string) => {
@@ -80,7 +80,8 @@ export function widgetPushes(options: {
     const status = await notifier.post(body);
     if (closed || !phone.choices || (status !== 400 && status !== 404 && status !== 410))
       return status;
-    if (phoneOf(phone.id)?.choices !== phone.choices) return status;
+    const current = phoneOf(phone.id);
+    if (current?.choices !== phone.choices) return status;
     const choices = { ...phone.choices };
     if (status !== 410) {
       // An older sender rejects both new kinds. Leave alerts alone until registration.
@@ -91,7 +92,7 @@ export function widgetPushes(options: {
     } else if (body.sealed !== undefined) delete choices.widgets;
     else if (body.event === "start") delete choices.activityStart;
     else return status;
-    devices.setPush(phone.id, phone.address, choices, phone.key);
+    devices.setPush(phone.id, current.address, choices, phone.key);
     return status;
   };
 
@@ -185,7 +186,7 @@ export function widgetPushes(options: {
     }
     if (activity.sending || activity.retry?.status === status) return true;
     if (activity.retry) {
-      activity.retry.cancel();
+      activity.retry.cancel?.();
       delete activity.retry;
       activity.attempts = 0;
     }
@@ -229,7 +230,6 @@ export function widgetPushes(options: {
           activity.sent = status;
           activity.attempts = 0;
           save(run, id, activity);
-          again();
         } else if (transient(result) && activity.attempts < 5) {
           const delay = result === 429 ? 60_000 : 1000 * 2 ** activity.attempts;
           activity.attempts++;
@@ -242,8 +242,12 @@ export function widgetPushes(options: {
           };
         } else {
           if (result !== 410) failed();
-          drop(run, id);
+          if (start || end) return drop(run, id);
+          // Exhaust this update only. A later end still needs the address.
+          activity.retry = { status };
         }
+        // The turn may have changed while this request was in flight.
+        again();
       })
       .catch(failed);
     return true;
@@ -332,7 +336,7 @@ export function widgetPushes(options: {
       for (const { cancel } of cooling.values()) cancel();
       for (const run of runs.values()) {
         run.cancel?.();
-        for (const activity of run.phones.values()) activity.retry?.cancel();
+        for (const activity of run.phones.values()) activity.retry?.cancel?.();
       }
       runs.clear();
       cooling.clear();

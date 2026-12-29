@@ -136,8 +136,8 @@ async function pair(port: number, me: Peer) {
   const phone = await connectPeer(port);
   phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code: value.code, name: "Phone" } });
   const welcome = await phone.next();
-  expect(welcome).toMatchObject({ t: "welcome", pushWidgets: true });
-  return { phone, token: (welcome.device as { token: string }).token };
+  expect(welcome).toMatchObject({ t: "welcome", pushActivities: true });
+  return { phone, welcome, token: (welcome.device as { token: string }).token };
 }
 
 describe("the engine through the push sender", () => {
@@ -182,7 +182,8 @@ describe("the engine through the push sender", () => {
     let kept = [item("a", "Private"), item("b", "Also private")];
     const server = await serve(record, { clock, push: { url, widgets: () => kept } });
     const me = await owner(server.port);
-    const { phone } = await pair(server.port, me);
+    const { phone, welcome } = await pair(server.port, me);
+    expect(welcome.pushWidgets).toBe(true);
     const own = createECDH("prime256v1");
     own.generateKeys();
     const auth = randomBytes(16);
@@ -231,12 +232,13 @@ describe("the engine through the push sender", () => {
     const record = testRecord();
     const { port } = await serve(record, { clock, push: { url } });
     const me = await owner(port);
-    const { phone, token } = await pair(port, me);
+    const { phone, token, welcome } = await pair(port, me);
+    expect(welcome).not.toHaveProperty("pushWidgets");
     const activityStart = await registerFor(url, "activity-start");
     const address = await registerFor(url, "activity");
-    expect(
-      await ask(phone, "call", "device.push.set", { address: "alerts", activityStart }),
-    ).toMatchObject({ ok: true });
+    expect(await ask(phone, "call", "device.push.set", { activityStart })).toMatchObject({
+      ok: true,
+    });
     const taskId = await command(me, "task.create", { botId: "bot-1" });
     const commit = (kind: string, payload: Frame) => {
       const { receipt } = record.commit({ id: String(++ids), kind, payload, at: clock.now() });
@@ -253,7 +255,12 @@ describe("the engine through the push sender", () => {
     });
     clock.advance(29_999);
     expect(apnsStandIn.pushed).toHaveLength(0);
+    const after = vi.spyOn(clock, "after");
+    apnsStandIn.answerNext(503, "ServiceUnavailable");
     clock.advance(1);
+    await vi.waitFor(() => expect(after).toHaveBeenCalledWith(1000, expect.any(Function)));
+    expect(apnsStandIn.pushed).toHaveLength(1);
+    clock.advance(1000);
     const check = async (n: number, event: string, state: string) => {
       await vi.waitFor(() => expect(apnsStandIn.pushed).toHaveLength(n));
       expect(apnsStandIn.pushed.at(-1)?.payload).toMatchObject({
@@ -265,10 +272,10 @@ describe("the engine through the push sender", () => {
       });
       clock.advance(1_000);
     };
-    await check(1, "start", "working");
+    await check(2, "start", "working");
     const again = await connectPeer(port);
     again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
-    expect(await again.next()).toMatchObject({ t: "welcome", pushWidgets: true });
+    expect(await again.next()).toMatchObject({ t: "welcome", pushActivities: true });
     const requestId = "choice";
     commit("turn.request", {
       turnId,
@@ -284,11 +291,11 @@ describe("the engine through the push sender", () => {
     expect(await ask(again, "call", "device.activity.set", { turnId, address })).toMatchObject({
       ok: true,
     });
-    await check(2, "update", "needsYou");
+    await check(3, "update", "needsYou");
     commit("request.answer", { turnId, requestId, answer: { text: "Yes" } });
-    await check(3, "update", "working");
+    await check(4, "update", "working");
     commit("turn.end", { turnId, status: "finished" });
-    await check(4, "end", "done");
+    await check(5, "end", "done");
     expect(JSON.stringify(apnsStandIn.pushed)).not.toContain("Private");
   });
 
