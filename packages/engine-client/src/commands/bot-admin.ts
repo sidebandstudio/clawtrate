@@ -17,7 +17,7 @@ import {
   type BotRoutinesNow,
   type ChangedReason,
 } from "@clawtrate/core";
-import type { BotTeamLeft, ShellBot } from "@clawtrate/engine/wire";
+import type { BotTeamLeft, BotWaitedFor, ShellBot } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { pictureUrl, type PictureRead } from "../pictures.ts";
@@ -87,6 +87,7 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
     folder: "own",
     sharedWith: [],
     sharedOmitted: 0,
+    ...(listed && { seen: client.seen() }),
     ...(listed && bot.arriving === true && { arriving: true }),
     ...(listed &&
       apps.length > 0 && {
@@ -98,15 +99,17 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
   };
 }
 
-/** The same, with the bot teams it leads, which the engine is asked for. */
+/** The same, with the bot teams it leads and who waits for it, which the engine is asked for. */
 async function withTeams(client: EngineClient, read: BotDeleteRead): Promise<BotDeleteRead> {
   if (!read.listed || client.state.connection.botTeams !== true) return read;
-  const { teams, appCount } = (await client.read("bot.teams", {
+  const { teams, waiting, appCount } = (await client.read("bot.teams", {
     botId: read.botId,
     ...(client.state.connection.apps && { deleting: true }),
   })) as {
     appCount?: number;
     teams: BotTeamLeft[];
+    /** Absent from an engine before it. */
+    waiting?: BotWaitedFor[];
   };
   const leads = teams.filter((team) => team.leads);
   return {
@@ -115,6 +118,12 @@ async function withTeams(client: EngineClient, read: BotDeleteRead): Promise<Bot
       apps: { count: appCount, names: read.apps?.names.slice(0, appCount) ?? [] },
     }),
     leads: leads.map(({ name, chats }) => ({ team: name, chats })),
+    ...(waiting && {
+      waiting: waiting.flatMap(({ botId, by, team }) => {
+        const bot = client.bot(botId)?.name;
+        return bot === undefined ? [] : [{ bot, by, team: team?.name ?? null }];
+      }),
+    }),
   };
 }
 
@@ -180,28 +189,32 @@ const answered = (
 });
 
 /**
- * Sends a removal command; a refusal sent nothing, anything else leaves the outcome open.
+ * Sends a removal command; a refusal sent nothing, anything else leaves the outcome open. With
+ * `seen`, the engine removes no bot with messages after it; one from before that ignores it.
  * `reviewedApps`: how many apps the dialog said go with the bot, where its folder goes too.
  */
 async function removal(
   client: EngineClient,
   kind: "bot.remove" | "bot.purge",
   botId: string,
+  seen?: number,
   reviewedApps?: number,
-): Promise<"done" | BotDeleteOutcome> {
+): Promise<"done" | "new-messages" | BotDeleteOutcome> {
   try {
     // The engine stops the bot's own turns, then removes it; one before `stopWork` refuses a bot
     // at work instead, so nothing of another bot's is ever stopped.
+    const upTo = seen !== undefined && { seen };
     await client.command(
       kind,
       kind === "bot.remove"
-        ? { botId, stopWork: true, ...(reviewedApps !== undefined && { reviewedApps }) }
+        ? { botId, stopWork: true, ...upTo, ...(reviewedApps !== undefined && { reviewedApps }) }
         : { botId, ...(reviewedApps && { reviewedApps }) },
     );
     return "done";
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (error instanceof EngineRefusal) return { kind: "not-sent", message };
+    if (error instanceof EngineRefusal)
+      return error.kind === "new-messages" ? error.kind : { kind: "not-sent", message };
     return { kind: "unconfirmed", message, deleteFiles: kind === "bot.purge", listed: null };
   }
 }
@@ -225,7 +238,14 @@ export const BOT_ADMIN_COMMANDS = {
     const before = client.bot(botId)?.failure ?? null;
     // The engine holds the number of apps to this before anything of the bot goes.
     const apps = reviewed.reviewedApps ?? 0;
-    const removed = await removal(client, "bot.remove", botId, deleteFiles ? apps : undefined);
+    const removed = await removal(
+      client,
+      "bot.remove",
+      botId,
+      command.seen,
+      deleteFiles ? apps : undefined,
+    );
+    if (removed === "new-messages") return changed(client, "messages", deleteRead(client, botId));
     if (removed !== "done") {
       if (!deleteFiles || removed.kind !== "not-sent") return removed;
       const now = await changed(client, "apps", read);
@@ -247,8 +267,8 @@ export const BOT_ADMIN_COMMANDS = {
       if (purged.botId === botId) folder = purged.folder;
     });
     try {
-      const purged = await removal(client, "bot.purge", botId, apps);
-      if (purged !== "done") return purged;
+      const purged = await removal(client, "bot.purge", botId, undefined, apps);
+      if (purged !== "done" && purged !== "new-messages") return purged;
       const gone = await untilBot(
         client,
         botId,

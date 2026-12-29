@@ -50,6 +50,7 @@ import {
   takeArrival,
   takeReturnPoint,
 } from "./MessagedCard.tsx";
+import { waitingMachine } from "../bots/works-on-words.ts";
 import { mayDispatch, routineMessage, sentToTask } from "./model.ts";
 import { Announcer } from "./parts.tsx";
 import { cardDomId, placeCards, refKey, type CardRef } from "./placement.ts";
@@ -176,6 +177,14 @@ export function CardScope({
   // In another person's chat an approval is still given by those who may; what is said there is theirs.
   const othersChat = task?.cantWrite === true;
   const whose = othersChat ? task?.whose : undefined;
+  const awayMachine = waitingMachine(state.workMachines, task?.waitsFor)?.name;
+  // As words, so a list read again with the same times draws no card again.
+  const duesNow = JSON.stringify(
+    state.routines.routines.flatMap(({ waitsTurn, waitsDue }) =>
+      waitsTurn === undefined || waitsDue === undefined ? [] : [[waitsTurn, waitsDue]],
+    ),
+  );
+  const dues = useMemo(() => new Map(JSON.parse(duesNow) as [string, number][]), [duesNow]);
   const connection = useMemo(
     () =>
       othersChat ? { ...state.connection, canOperate: false, canAnswer: false } : state.connection,
@@ -190,6 +199,8 @@ export function CardScope({
       connection,
       othersChat,
       whose,
+      awayMachine,
+      dues,
       connected: connection.status === "connected",
       // The one place cards send commands: a decision or an answer this connection may not give never leaves.
       invoke: (command) =>
@@ -212,6 +223,8 @@ export function CardScope({
       connection,
       othersChat,
       whose,
+      awayMachine,
+      dues,
       state.transcripts,
       bridge,
       runOf,

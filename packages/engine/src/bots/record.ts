@@ -45,6 +45,7 @@ import { asksFirstWritten } from "./ask-first.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
+import { unseenMessages } from "../tasks/new-messages.ts";
 import type {
   Command,
   Decider,
@@ -1378,13 +1379,35 @@ function startsFree(state: StateView, model: string | null | undefined) {
   return selected !== undefined && freeModelLine(selected) !== undefined;
 }
 
-/** Recheck the choice where the destination is committed. Existing bots keep their models. */
+/** Why a bot stays where it is: `agent` runs only on a chosen model, and has listed none yet. */
+export const noModelYetLine = (agent: BotAgent, bot: string): string =>
+  `${AGENT_NAMES[agent]} needs a model before ${bot} can switch. Try again once its models have loaded.`;
+
+/** That line, where `events` leave a bot on this computer on another agent with no model it needs. */
+function noModelYet(state: StateView, events: readonly NewEvent[]): string | undefined {
+  const { botId, set } = (events.find(({ kind }) => kind === "bot.set")?.payload ?? {}) as Payload;
+  const row = set === undefined ? undefined : state.bot(String(botId));
+  if (row === undefined) return undefined;
+  const { agent = row.agent, model = row.model } = set as { agent?: BotAgent; model?: unknown };
+  const goes = events.find(({ kind }) => kind === "bot.relocated")?.payload;
+  // Another computer's programs list their own models.
+  const here = (goes ?? row).worksOn === null;
+  return here && agent !== row.agent && CHOICE_REQUIRED[agent] && model === null
+    ? noModelYetLine(agent, row.name)
+    : undefined;
+}
+
+/**
+ * Recheck the choice where the destination is committed. Existing bots keep their models, and none
+ * goes to an agent it has no model for.
+ */
 export const onceChosen =
   (decide: Decider, onlyFree: (agent: unknown) => boolean | undefined): Decider =>
   (state, command, newId) => {
     const decided = decide(state, command, newId);
-    if ("refused" in decided || state.settings().freeModels === true) return decided;
-    for (const { agent, model } of newOn(state, decided)) {
+    if ("refused" in decided) return decided;
+    const chosen = state.settings().freeModels === true;
+    for (const { agent, model } of chosen ? [] : newOn(state, decided)) {
       if (onlyFree(agent) ?? keptOnlyFree(state, agent))
         return { refused: notSetUpLine(agent as BotAgent) };
       if (agent === "opencode" && startsFree(state, model))
@@ -1393,7 +1416,8 @@ export const onceChosen =
             "This OpenCode model needs the owner's yes first. Enable free models or choose another model.",
         };
     }
-    return decided;
+    const none = noModelYet(state, decided.events);
+    return none === undefined ? decided : { refused: none };
   };
 
 /** The commands that can start a bot on an agent, or move one to it, beside `bot.create` and `bot.update`. */
@@ -1797,12 +1821,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // Moved to a subscription of an agent that needs a model chosen, with none named: it starts
       // on that one's own, as a new bot does, since a choice made elsewhere is no choice there. With
       // none known, another agent's model goes too: it is none of this one's. A bot of that agent
-      // with no model gets none by itself: the person chooses.
+      // with no model gets none by itself: the person chooses. Nor does Undo take one it had none of.
       const hasNone = agent === row.agent && row.model === null;
+      const unnamed = change.model === null && command.kind !== "bot.runs-on.undo";
       if (
         CHOICE_REQUIRED[agent] &&
         subscription !== undefined &&
-        !("model" in payload) &&
+        (!("model" in payload) || (agent !== row.agent && unnamed)) &&
         !hasNone
       ) {
         const starting = startingModel(state, subscription);
@@ -1858,6 +1883,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
           payload: { botId: row.id, set, ...(chosen !== undefined && { chosen }) },
         });
       }
+      // Another agent has none of the models its chats chose for themselves: they go by the bot again.
+      if (agent !== row.agent)
+        for (const taskId of state.tasksOnTheirOwn(row.id))
+          events.push({ kind: "task.model.set", taskId, payload: { model: null, effort: null } });
       // A card asking to turn it off stands for the setting as it was.
       if ("permissions" in change && change.permissions !== row.permissions)
         events.push(...closedByChange(state, row.id));
@@ -1881,7 +1910,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * A person moves the bot `botId` to work on the machine `worksOn` (null: this engine), on the
-   * subscription `subscription` there, from its next task. `there` is what the server found there
+   * subscription `subscription` there, from its next message on. `there` is what the server found there
    * as the command came, never the client's: a machine gone, not connected, or without that
    * subscription signed in changes nothing, and the refusal says why. A machine runs only its own
    * sign-in of each agent, named by the agent's kind, so a name matching one here never chooses.
@@ -2000,21 +2029,28 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
-   * to be stopped first. An engine before `stopWork` ignores it and refuses. With `reviewedApps` its
-   * folder is to go right after it: another number of apps is refused here, so it stays listed.
+   * to be stopped first. An engine before `stopWork` ignores it and refuses. With `seen`, one with
+   * a message after it in any of its tasks is refused too, before anything stops.
+   * With `reviewedApps` the folder goes too. A different number of apps keeps the bot listed.
    */
   "bot.remove": (state, command) =>
     decide(() => {
       const botId = botIdOf(command);
+      const stops = command.payload.stopWork === true;
+      if (!stops && state.botTurnRunning(botId)) return { refused: WORKING };
+      const row = state.bot(botId);
+      const by = deletedBy(state, command);
+      const removed = stops
+        ? stoppingRemoval(state, row, command.at, by)
+        : removal(row, command.at, by);
+      if ("refused" in removed) return removed;
+      const unseen = unseenMessages(state, command, { botId });
+      if (unseen !== undefined) return unseen;
       if (command.payload.reviewedApps !== undefined) {
         const refused = unsaidApps(state, command, "bot", state.botAppCount(botId));
         if (refused !== undefined) return { refused };
       }
-      if (command.payload.stopWork === true) {
-        return stoppingRemoval(state, state.bot(botId), command.at, deletedBy(state, command));
-      }
-      if (state.botTurnRunning(botId)) return { refused: WORKING };
-      return removal(state.bot(botId), command.at, deletedBy(state, command));
+      return removed;
     }),
 
   "bot.restore": (state, command) => decide(() => restoration(state.bot(botIdOf(command)))),
