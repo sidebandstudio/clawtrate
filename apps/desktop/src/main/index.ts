@@ -2500,8 +2500,7 @@ const computer =
         (socket, ended) =>
           acceptComputer(
             socket,
-            (stop, waits) =>
-              botComputer(installedComputer(APP_ID, helpers(), stop, keyboard, waits)),
+            (stop) => botComputer(installedComputer(APP_ID, helpers(), stop, keyboard)),
             macActivity,
             ended,
           ),

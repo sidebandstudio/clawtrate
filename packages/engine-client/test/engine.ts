@@ -82,6 +82,7 @@ export async function engine(
   turns: (readonly ScriptStep[])[],
   options: {
     home?: string;
+    port?: number;
     agent?: Omit<ScriptedAgentOptions, "turns">;
     look?: AgentAdapter["look"];
     computer?: Computer;
@@ -114,6 +115,7 @@ export async function engine(
   const clock = manualClock();
   const started = await startEngine({
     home,
+    ...(options.port !== undefined && { port: options.port }),
     ownerSecret: SECRET,
     agents: options.agents ?? new Map([["codex", agent]]),
     env: options.env ?? OWN_HOME,

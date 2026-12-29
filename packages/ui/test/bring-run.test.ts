@@ -695,6 +695,34 @@ describe("a bringing over bound to its engine and its run", () => {
     }
   });
 
+  it("#7363: sends the bots seen here and offers Undo for a bot an older engine made anyway", async () => {
+    const steps: Step[] = [];
+    const bridge = {
+      getState: () => connectedTo(3, 7),
+      invoke(step: Step) {
+        steps.push(step);
+        if (step.type === "importStart") return Promise.resolve({ importId: "import-1" });
+        if (step.type === "importResult") {
+          const outcome = ended("done");
+          outcome.bots[0]!.made = true;
+          return Promise.resolve(outcome);
+        }
+        return Promise.resolve({ removed: 1, notRemoved: 0, unsure: 0 });
+      },
+    } as unknown as ClawtrateBridge;
+    let hold!: ReturnType<typeof useBringOver>;
+    harness.run(() => {
+      hold = useBringOver(bridge, undefined);
+    });
+    hold.start("home", "openclaw", [{ ...BOT, before: true }]);
+    await settle();
+    expect(steps.find((step) => step.type === "importStart")).toMatchObject({
+      existing: [BOT.source],
+    });
+    await hold.undo();
+    expect(steps.find((step) => step.type === "importUndo")?.sources).toEqual([BOT.source]);
+  });
+
   it("sends each start and undo with the connection it was asked on", async () => {
     const steps: Step[] = [];
     const bridge = {

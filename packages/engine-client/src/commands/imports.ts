@@ -205,7 +205,7 @@ export const IMPORT_COMMANDS = {
     return { product, bots: bots.slice(0, MAX_IMPORT_BOTS) };
   },
   async importStart(
-    { home, path, bots, agent, pictures, stamp, ref: requested },
+    { home, path, bots, existing, agent, pictures, stamp, ref: requested },
     { client, signal, recovery },
   ) {
     onThisConnection(client, stamp, signal);
@@ -222,6 +222,7 @@ export const IMPORT_COMMANDS = {
         home,
         ...(path === undefined ? {} : { path }),
         bots,
+        ...(existing && { existing }),
         agent,
         ...(pictures === undefined ? {} : { pictures }),
       };
@@ -293,24 +294,27 @@ export const IMPORT_COMMANDS = {
       status: result.status,
       // A bot the run made but that isn't ready (`left` has its `bot<Status>`) isn't here to open,
       // though the engine gives its id for Undo.
-      bots: result.bots.map(({ source, botId: given, came, left, items, added, refused }, at) => {
-        const botId = notReady(left) ? null : given;
-        const chats = Object.keys(added ?? {}).length;
-        return {
-          source,
-          botId,
-          came,
-          left,
-          ...(items === undefined ? {} : { items }),
-          // Not read, it is left out rather than said as none.
-          ...(paused === undefined
-            ? {}
-            : { paused: botId === null ? 0 : (paused.get(botId) ?? 0) }),
-          ...(chats > 0 ? { added: chats } : {}),
-          ...(refused ? { refused } : {}),
-          ...(at >= finished ? { unfinished: true as const } : {}),
-        };
-      }),
+      bots: result.bots.map(
+        ({ source, botId: given, came, left, items, added, refused, made }, at) => {
+          const botId = notReady(left) ? null : given;
+          const chats = Object.keys(added ?? {}).length;
+          return {
+            source,
+            botId,
+            came,
+            left,
+            ...(items === undefined ? {} : { items }),
+            // Not read, it is left out rather than said as none.
+            ...(paused === undefined
+              ? {}
+              : { paused: botId === null ? 0 : (paused.get(botId) ?? 0) }),
+            ...(chats > 0 ? { added: chats } : {}),
+            ...(refused ? { refused } : {}),
+            ...(made === true && { made: true as const }),
+            ...(at >= finished ? { unfinished: true as const } : {}),
+          };
+        },
+      ),
     };
   },
   // The bots of `sources` the run made, each removed with its chats and routines. Made by the run

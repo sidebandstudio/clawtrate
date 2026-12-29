@@ -733,6 +733,15 @@
   font-size: var(--text-sm);
 }
 
+.r-file-choice .button[data-size="sm"] {
+  height: auto;
+  min-height: 30px;
+  max-width: 100%;
+  padding-block: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .r-file-choice p {
   flex-basis: 100%;
   margin: 0;

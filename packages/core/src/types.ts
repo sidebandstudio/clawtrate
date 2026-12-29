@@ -1879,6 +1879,8 @@ export type ImportResult = {
     items?: ImportLeftItem[];
     paused?: number;
     added?: number;
+    /** The engine confirms this run made the bot, even if the preview said it was here. */
+    made?: true;
     /** Why no bot was made for it, in the engine's words. */
     refused?: string;
     unfinished?: true;

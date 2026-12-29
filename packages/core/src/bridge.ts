@@ -1322,6 +1322,8 @@ export type BridgeCommand =
       home: string;
       path?: string;
       bots: string[];
+      /** Sources shown as already here at the time of selection, to update only. */
+      existing?: string[];
       /** One agent for all bots, or one per source, with what the person saw each would run on. */
       agent: EngineAgentKind | Record<string, EngineAgentKind | ReviewedStart>;
       /** For some of `bots`, by source: the picture the list showed, base64 of a PNG. */
@@ -5093,11 +5095,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "importPreview", home: importHome(command.home), ...importPath(command.path) };
     case "importStart": {
       const bots = importSources(command.bots);
+      const existing = command.existing === undefined ? undefined : importSources(command.existing);
+      const chosen = new Set(bots);
+      if (existing?.some((source) => !chosen.has(source))) throw new Error("invalid bots");
       let agent: Extract<BridgeCommand, { type: "importStart" }>["agent"];
       if (isEngineAgent(command.agent)) agent = command.agent;
       else {
         const choices = record(command.agent, "agent");
-        if (Object.keys(choices).length !== new Set(bots).size) throw new Error("invalid agent");
+        if (Object.keys(choices).length !== chosen.size) throw new Error("invalid agent");
         agent = Object.fromEntries(
           bots.map((source) => {
             const choice = choices[source];
@@ -5112,6 +5117,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         home: importHome(command.home),
         ...importPath(command.path),
         bots,
+        ...(existing && { existing }),
         agent,
         ...(command.pictures === undefined ? {} : { pictures: importPictures(command.pictures) }),
         ...(command.stamp === undefined ? {} : { stamp: readStampOf(command.stamp) }),

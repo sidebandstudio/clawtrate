@@ -3,7 +3,12 @@
 import { once } from "node:events";
 import { duplexPair } from "node:stream";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { macTime, type ComputerAction, type ComputerActivity } from "../src/computer.ts";
+import {
+  macTime,
+  type ComputerAction,
+  type ComputerActivity,
+  type ComputerHost,
+} from "../src/computer.ts";
 import { acceptComputer } from "../src/mac/accept.ts";
 import { linkedComputer } from "../src/mac/linked.ts";
 import { inputUse } from "../src/mac/person.ts";
@@ -104,8 +109,11 @@ describe("#4626: a bot using the Mac waits for the person", () => {
     expect(landed).toHaveLength(2);
     now += 1000;
     expect(await does(type(line.slice(32)))).toEqual(person);
-    // In the last piece all of the text went in. Only what comes next waits.
+    // Quiet again, but what they typed isn't in the bot's picture (#7296).
     now += 3000;
+    expect(await does(type(line.slice(32)))).toEqual({ status: "stale" });
+    expect(await does(shot)).toMatchObject({ status: "picture" });
+    // In the last piece all of the text went in. Only what comes next waits.
     mac.typing = () => use("key");
     expect(await does(type("the rest"))).toEqual(sent);
     expect(await does(key)).toEqual(person);
@@ -135,6 +143,8 @@ describe("#4626: a bot using the Mac waits for the person", () => {
       done: () => void,
       ms: number,
     ) => {
+      // The host's look at the keyboard while a piece is typed (#7296): each piece is in before it.
+      if (ms === 20) return 0;
       waits.push(ms);
       meanwhile();
       now += ms;
@@ -510,6 +520,9 @@ describe("#4830: macOS drops all input as a screen sharing session opens or clos
     mac.sessions = 1;
     expect(await does(key)).toEqual(person);
     lose(mac);
+    // What was known before that isn't forgotten: the bot looks once (#7296).
+    for (const action of every) expect(await does(action)).toEqual({ status: "stale" });
+    expect(await does(shot)).toMatchObject({ status: "picture" });
     for (const action of every) expect(await does(action)).toEqual(sent);
     // Known again, with nothing to compare it with: no change was seen.
     Object.assign(mac, { sessions: 0, silent: undefined });
@@ -574,8 +587,8 @@ async function app() {
   onTestFinished(
     acceptComputer(
       near,
-      (_, waits) => {
-        const stand = standInMac("cG5n", undefined, waits);
+      () => {
+        const stand = standInMac("cG5n");
         stand.mac.focus = "TextEdit";
         use = stand.use;
         return stand.host;
@@ -597,13 +610,55 @@ describe("#4626: an app and an added Mac's engine of different ages", () => {
     say({ op: "show", actor: { kind: "bot", name: "Ada" } });
     say({ op: "bot", id: 1, action: shot });
     expect(await next()).toMatchObject({ id: 1, result: { status: "picture" } });
-    for (const [index, action] of [key, click, type("a text of two pieces"), key].entries()) {
+    let id = 1;
+    const says = async (action: ComputerAction) => {
+      say({ op: "bot", id: ++id, action });
+      return next();
+    };
+    const again = () => ({ id, result: { status: "stale" } });
+    for (const action of [key, click, type("a text of two pieces"), key]) {
       use("key");
-      say({ op: "bot", id: index + 2, action });
-      expect(await next()).toEqual({ id: index + 2, result: sent });
+      // It is told to look again, however long the person goes on (#7296).
+      expect(await says(action)).toEqual(again());
+      now += 1;
+      expect(await says(shot)).toMatchObject({ result: { status: "picture" } });
+      expect(await says(action)).toEqual(again());
+      now += 3000;
+      expect(await says(action)).toEqual({ id, result: sent });
+      now += 20_000;
     }
     expect(ended).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [7, "person", "stale"],
+    [7, "old", "failed"],
+    [1_000_007, "person", "person"],
+    [1_000_007, "old", "failed"],
+    [2_000_007, "person", "person"],
+    [2_000_007, "old", "old"],
+  ] as const)(
+    "#7296: an engine that numbers its question %i and is answered %s hears %s, and how much of a text is in",
+    async (id, status, heard) => {
+      const [far, near] = duplexPair();
+      const ended = vi.fn();
+      const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status, typed: { count: 3 } }));
+      onTestFinished(acceptComputer(near, () => ({ perform, close() {} }), vi.fn(), ended));
+      const read = lines(far);
+      await read.next();
+      for (const message of [
+        { op: "show", actor: { kind: "bot", name: "Ada" } },
+        { op: "bot", id, action: key },
+      ])
+        far.write(JSON.stringify(request.parse(message)) + "\n");
+      const { value } = await read.next();
+      expect(value).toMatchObject({ id, result: { status: heard } });
+      // The strict rule of the engine that asked.
+      if (id < 1_000_000) response.parse(value);
+      if (heard === "stale") expect(value).toMatchObject({ result: { typed: { count: 3 } } });
+      expect(ended).not.toHaveBeenCalled();
+    },
+  );
 
   it("#4626: with an older app a newer engine sends only what that app knows", async () => {
     const [near, far] = duplexPair();

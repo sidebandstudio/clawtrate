@@ -224,6 +224,29 @@ describe("bringing bots over through the client", () => {
     await until(me.client, (state) => state.bots.length === 0);
   });
 
+  it("#7363: bringing over what's new leaves a bot removed after the preview in Removed Bots", async () => {
+    const { me, home, importId, result } = await broughtOver();
+    const preview = await me.apply({ type: "importPreview", home });
+    const bot = preview.bots[0]!;
+    expect(bot.before).toBe(true);
+    const bots = [bot.source];
+    await me.apply({ type: "importUndo", importId, sources: bots });
+    await until(me.client, (state) => !state.bots.some((each) => each.id === bot.botId));
+    const run = await me.apply({ type: "importStart", home, bots, existing: bots, agent: "codex" });
+    if (run.importId === null) throw new Error("the start was not confirmed");
+    await until(me.client, (state) => state.engineImport === undefined);
+    const again = await me.apply({ type: "importResult", importId: run.importId });
+    expect(again.bots).toEqual([
+      expect.objectContaining({
+        source: bot.source,
+        botId: null,
+        refused: "The bot that was here was removed since. Look again before you choose.",
+      }),
+    ]);
+    expect(me.client.state.bots).toHaveLength(1);
+    expect(result.bots[0]?.made).toBe(true);
+  });
+
   it("undoes only the bots that run made", async () => {
     const { me, importId, result } = await broughtOver();
     const [pebble, scout] = result.bots.map((bot) => bot.botId!);
