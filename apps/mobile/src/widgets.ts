@@ -4,6 +4,7 @@ import {
   avatarVariation,
   WIDGET_COLORS,
   WIDGET_TEXT_MAX_CHARS,
+  WIDGET_BUTTON_CONTROLS,
   type AvatarChoice,
   type AvatarState,
 } from "@clawtrate/core";
@@ -52,10 +53,7 @@ export function widgetTap(url: string): Tap | null {
     const tap = tapOf({ engineId, botId, taskId });
     if (!tap || !match[4]) return tap;
     const say = decodeURIComponent(match[4]);
-    if (
-      /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(say) ||
-      Array.from(say).length > WIDGET_TEXT_MAX_CHARS
-    )
+    if (WIDGET_BUTTON_CONTROLS.test(say) || Array.from(say).length > WIDGET_TEXT_MAX_CHARS)
       return null;
     return { ...tap, say };
   } catch {
