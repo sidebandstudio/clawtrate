@@ -155,7 +155,10 @@ describe("replies in a thread", () => {
   it("#7782: the bot's answer to a question sent in a thread counts there and stays in the chat", () => {
     let sequence = 0;
     const event = (kind: string, payload: Record<string, unknown>) => ({
-      ...{ taskId: "t1", sequence: ++sequence, occurredAt: 1000 + sequence, kind, payload },
+      sequence: ++sequence,
+      eventId: `e${sequence}`,
+      commandId: `c${sequence}`,
+      ...{ taskId: "t1", occurredAt: 1000 + sequence, kind, payload },
     });
     const person = (messageId: string, ordinal: number, more: Record<string, unknown>) =>
       event("message.sent", { messageId, role: "person", text: messageId, ordinal, ...more });
