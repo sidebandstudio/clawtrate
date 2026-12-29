@@ -1671,6 +1671,7 @@ export function ArtifactBodyView({
           <OpenablePicture
             url={url!}
             alt={name}
+            name={name}
             onError={onCannotDraw}
             inPane
             {...(picturePlace ? { place: picturePlace } : {})}
