@@ -130,7 +130,15 @@ export type WidgetTint = (typeof WIDGET_TINTS)[number];
 export const WIDGET_TONES = ["plain", "quiet", "tint", "good", "warn", "bad"] as const;
 export type WidgetTone = (typeof WIDGET_TONES)[number];
 
-export const WIDGET_TEXT_STYLES = ["hero", "figure", "title", "body", "note", "label"] as const;
+export const WIDGET_TEXT_STYLES = [
+  "hero",
+  "figure",
+  "headline",
+  "title",
+  "body",
+  "note",
+  "label",
+] as const;
 export type WidgetTextStyle = (typeof WIDGET_TEXT_STYLES)[number];
 
 /** What is behind it: light or dark with a breath of the widget's colour, with none, or the colour itself. */
@@ -627,7 +635,7 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
 
 function smaller(block: ShownBlock): ShownBlock {
   if ("items" in block) return { ...block, items: block.items.map(smaller) };
-  return "style" in block && (block.style === "hero" || block.style === "figure")
+  return "style" in block && ["hero", "figure", "headline"].includes(block.style)
     ? { ...block, style: "title" }
     : block;
 }
