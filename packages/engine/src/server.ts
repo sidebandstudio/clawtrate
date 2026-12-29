@@ -3923,6 +3923,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       replyQuotes: true,
       ...(Object.hasOwn(callers, "agent.sign-in.away.stop") && { signInAttempts: true as const }),
       pushKinds: true,
+      pushOffUntil: true,
       pushBotCode: true,
       routineRestore: true,
       sendsAtReset: true,

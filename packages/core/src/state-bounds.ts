@@ -1734,6 +1734,7 @@ const connection = object<ConnectionState>()({
   savedAnswers: NUMBER,
   signInAttempts: FLAG,
   pushKinds: FLAG,
+  pushOffUntil: FLAG,
   pushBotCode: FLAG,
   apps: FLAG,
   engineStartId: ID,
