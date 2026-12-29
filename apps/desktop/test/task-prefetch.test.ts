@@ -143,7 +143,7 @@ describe("#3461: reading a likely next chat on the desktop", () => {
   it("#3461: timers from a previous machine can neither read nor close a task here", async () => {
     const { prepare, show, commands } = await windowBridge();
     const switchTo = (target: number) =>
-      show({ ...state, connection: { ...state.connection, target } });
+      show({ ...starting, connection: { ...starting.connection, target } });
     prepare(first, 150);
     switchTo(22);
     vi.runAllTimers();
@@ -186,9 +186,9 @@ describe("#3461: reading a likely next chat on the desktop", () => {
   it("#3461: only listed tasks on a connected engine are eligible", async () => {
     const { prepare, show, commands } = await windowBridge();
     prepare("not-listed", 0)();
-    show({ ...state, connection: { ...state.connection, status: "connecting" } });
+    show({ ...starting, connection: { ...starting.connection, status: "connecting" } });
     prepare(first, 0)();
-    show({ ...state, connection: { ...initialState.connection, status: "connected" } });
+    show({ ...starting, connection: { ...initialState.connection, status: "connected" } });
     prepare(first, 0)();
     vi.runAllTimers();
     expect(commands).toEqual([]);
