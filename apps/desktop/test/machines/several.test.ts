@@ -1764,7 +1764,7 @@ describe("#4082: remove any computer in the list", () => {
   });
 
   it.each(["machineRemove", "machineForget"] as const)(
-    "#4082: after a relaunch, %s lets the person take a stopped computer off the list here",
+    "#4082: after a relaunch, %s of a machine Clawtrate was removed from but still listed takes it out",
     async (type) => {
       const { fakes, transport, files, runtime, id, answer } = await removedThereOnly();
       expect(answer).toEqual({ state: "save-failed" });
@@ -1774,14 +1774,9 @@ describe("#4082: remove any computer in the list", () => {
       const again = await app(await thisMac(), transport, files);
       expect(entries(again).map((each) => each.id)).toContain(id);
       const before = fakes.box.calls.length;
-      if (type === "machineRemove")
-        expect(await press(again, { type, homeId: id })).toEqual({
-          state: "installation-unverified",
-        });
-      expect(await press(again, { type: "machineForget", homeId: id })).toMatchObject({
-        state: "removed",
-      });
-      expect(fakes.box.calls.slice(before)).not.toContain("remove");
+      expect(await press(again, { type, homeId: id })).toMatchObject({ state: "removed" });
+      // Nothing is installed there to remove: done all the same, and nothing paired again.
+      if (type === "machineRemove") expect(fakes.box.calls.slice(before)).toContain("remove");
       expect(fakes.box.calls.slice(before)).not.toContain("pair");
       expect(entries(again).map((each) => each.name)).toEqual(["mini"]);
       await again.written();
@@ -3466,17 +3461,14 @@ describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
     expect(runtime.client.state.connection.machine?.run?.name).not.toBe("box");
   });
 
-  it("#4227: after a removal whose last write failed, a relaunch lets the person remove the entry here", async () => {
+  it("#4227: after a removal whose last write failed, a relaunch lists it as one only Remove is left for", async () => {
     const { transport, files, id } = await removedUnwritten();
     const again = await app(await thisMac(), transport, files);
     expect(listed(again).box).toMatchObject({ unfinished: true, current: false });
     expect(listed(again).mini).not.toHaveProperty("unfinished");
     // Not connected, never offered as one that is only offline.
     expect(homeOf(again, id)).toMatchObject({ connected: false, ended: true });
-    expect(await press(again, { type: "machineRemove", homeId: id })).toEqual({
-      state: "installation-unverified",
-    });
-    expect(await press(again, { type: "machineForget", homeId: id })).toMatchObject({
+    expect(await press(again, { type: "machineRemove", homeId: id })).toMatchObject({
       state: "removed",
     });
     expect(entries(again).map((each) => each.name)).toEqual(["mini"]);
@@ -3496,7 +3488,6 @@ describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
       await again.close();
     }
     fakes.box.say.down = false;
-    fakes.box.restartService();
     // Reached, and Clawtrate couldn't be taken off: it is there, so Connect again is offered.
     fakes.box.say.remove = { result: "remove-failed", at: "program" };
     const again = await app(await thisMac(), transport, files);
@@ -3524,7 +3515,6 @@ describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
     expect(listed(again).box).not.toHaveProperty("unfinished");
     // Reached, and Clawtrate couldn't be taken off: it is there, and a later try says nothing else.
     fakes.box.say.down = false;
-    fakes.box.restartService();
     fakes.box.say.remove = { result: "remove-failed", at: "program" };
     expect(await remove(again)).toEqual({ state: "remove-failed", at: "program" });
     fakes.box.say.down = true;

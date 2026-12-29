@@ -40,7 +40,6 @@ import {
   DEVICE_SESSION_ENDED,
   ENGINE_SEND_LIMITS,
   engineLink,
-  engineUrl,
   RESTART_RETRY_MS,
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
@@ -91,7 +90,7 @@ import {
   revokeCancelled,
   type RemovalSlot,
 } from "./cancelled-devices.ts";
-import { windowSession } from "./engine-runtime.ts";
+import { loopbackEngineUrl, windowSession } from "./engine-runtime.ts";
 import { deviceJoins, deviceMarks, markedAlready } from "./device-marks.ts";
 import type { JoinedDevice } from "./paired-devices.ts";
 import { keyedSocket, keyUrl, showsKey } from "./key-way.ts";
@@ -1963,7 +1962,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       return { state: "installation-unverified" };
     }
     const way = wayIn(made, watching);
-    const url = engineUrl(`127.0.0.1:${made.enginePort}`);
+    const url = loopbackEngineUrl(made.enginePort);
     const openMs = pair === undefined ? joinWaitMs : FORWARD_TIMEOUT_MS;
     const held: Held = {
       close: made.close,
@@ -2313,11 +2312,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     watching: Watching,
     engineId: string | null,
     key?: string,
-  ) => {
+  ): Promise<"same" | "other" | "no-answer"> => {
     try {
       if (there.engineId !== engineId) return "other";
       if (key === undefined) return "same";
-      const url = engineUrl(`127.0.0.1:${there.enginePort}`);
+      const url = loopbackEngineUrl(there.enginePort);
       let found: KeyFound | null = null;
       const shown = await showsKey(wayIn(there, watching)(url, key, (what) => (found = what)));
       return found !== null ? "other" : shown ? "same" : "no-answer";
@@ -3087,7 +3086,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (!machine.revoked && machine.client?.state.connection.status !== "connected")
         unreached = await connectOver(machine, signal, "remove");
       // This check also covers a session that ended and a stale, still connected client.
-      // A stopped engine cannot confirm which installation the SSH name leads to.
       if (unreached?.state === "installation-unverified") {
         machine.removal = unreached;
         refresh();
@@ -3100,10 +3098,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           code: false,
           onCheck: watching.onCheck,
         });
-        const same =
-          there.state === "connected" &&
-          (await checkInstallation(there, watching, engineId, expected.key)) === "same";
-        if (!same || signal.aborted) {
+        // A stopped service can still be uninstalled. A running engine must identify itself.
+        const canRemove =
+          there.state === "not-running" ||
+          (there.state === "connected" &&
+            (await checkInstallation(there, watching, engineId, expected.key)) === "same");
+        if (!canRemove || signal.aborted) {
           machine.removal =
             there.state === "connect-failed"
               ? machine.unsure

@@ -1651,6 +1651,23 @@ describe("a machine reached over SSH", () => {
     expect(await box.devices()).toHaveLength(1);
   });
 
+  it("#7436: Remove still uninstalls a stopped engine without starting or pairing it", async () => {
+    const { fake, runtime } = await inUse({}, 60_000);
+    await runtime.useMachine("this");
+    fake.say.stopped = true;
+    await fake.drop();
+    await until(runtime.client.store, (state) =>
+      state.botHomes?.some((home) => home.kind === "ssh" && !home.connected),
+    );
+    const before = fake.calls.length;
+    expect(await runtime.remove()).toEqual(REMOVED);
+    const calls = fake.calls.slice(before);
+    expect(calls.slice(-4)).toEqual(["tunnel-off", "uninstall", "status", "remove"]);
+    expect(calls).not.toContain("service");
+    expect(calls).not.toContain("pair");
+    expect(keptOf(runtime)).toBeNull();
+  });
+
   it("removes: revokes this Mac there first, then removes Clawtrate, then forgets the machine", async () => {
     const { fake, path, runtime } = await inUse();
     expect(await runtime.remove()).toEqual(REMOVED);
@@ -1689,18 +1706,13 @@ describe("a machine reached over SSH", () => {
     });
     await until(runtime.client.store, (state) => botNames(state).join() === "Mia");
 
-    // A stopped installation can't identify itself. Try again once it is running.
-    expect(await runtime.remove()).toEqual({ state: "installation-unverified" });
     delete say.remove;
-    fake.restartService();
     const before = fake.calls.length;
     expect(
       await answerMachineCommand({ type: "machineRemove" }, runtime, () => true, noOpen),
     ).toEqual(REMOVED);
     expect(fake.calls.slice(before)).toEqual([
       "status",
-      "forward",
-      "close",
       "tunnel-off",
       "uninstall",
       "status",
