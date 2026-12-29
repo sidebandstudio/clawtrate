@@ -323,7 +323,7 @@ export const LEFT_GROUPS: readonly {
   },
   {
     title: "Pictures and files inside messages",
-    line: "The messages came over without them.",
+    line: "Only the words come over. Messages with just pictures or files stay behind.",
     codes: ["messagePictures", "messageFiles"],
   },
   {

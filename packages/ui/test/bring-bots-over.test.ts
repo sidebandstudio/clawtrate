@@ -370,6 +370,18 @@ describe("bring-over rough spots (#2931)", () => {
     undoing: false,
   });
 
+  it("#7898: a chat with only pictures keeps its name and count without promising messages", () => {
+    const album = run("openclaw", [
+      result(OTTO.source, "otto", [{ code: "messagePictures", where: "Album", count: 2 }]),
+    ]);
+    expect(text(sheet({ run: album, left: true }))).toContain(
+      "\nOnly the words come over. Messages with just pictures or files stay behind.\n2\n",
+    );
+    expect(text(sheet({ run: album, every: true }))).toContain(
+      "\nPictures and files inside messages\nAlbum\n2\n",
+    );
+  });
+
   it("names the source the person chose in messages not read this time", () => {
     const line = (product: "openclaw" | "hermes") =>
       leftGroups({ messagesNotReadYet: 2 }, product).groups[0]!.line;
