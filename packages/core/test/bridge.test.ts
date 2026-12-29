@@ -4,7 +4,7 @@ import { MAX_MESSAGE_LINE_CHARS } from "../src/state-bounds.ts";
 import { WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "../src/types.ts";
 
 describe("parseBridgeCommand", () => {
-  it("#6499: a team review accepts only an exact chat and a plain message with a zoned schedule", () => {
+  it("#6499: a team review accepts only an exact chat and a plain message with a schedule it can repeat", () => {
     const where = {
       taskId: "invoices",
       teamId: "team-a",
@@ -35,7 +35,17 @@ describe("parseBridgeCommand", () => {
       guard: "b".repeat(64),
       input,
     };
-    for (const good of [read, create, { ...create, again: true }])
+    const every = { ...schedule, kind: "every", expr: null, tz: null, everyMs: 3_600_000 };
+    const once = { ...every, kind: "at", everyMs: null, at: "2026-12-29T13:00:00.000Z" };
+    for (const good of [
+      read,
+      create,
+      { ...create, again: true },
+      ...[{ ...every, anchorMs: 1 }, once].map((each) => ({
+        ...create,
+        input: { ...input, schedule: each },
+      })),
+    ])
       expect(parseBridgeCommand(good)).toEqual(good);
     for (const bad of [
       { ...read, teamRevision: 0 },
@@ -55,6 +65,9 @@ describe("parseBridgeCommand", () => {
         { text: "é".repeat(32769) },
         { schedule: { ...schedule, tz: null } },
         { schedule: { ...schedule, staggerMs: 1 } },
+        { schedule: { ...schedule, kind: "other" } },
+        // With no first time of its own, a second try would be another routine.
+        { schedule: every },
       ].map((patch) => ({ ...create, input: { ...input, ...patch } })),
     ])
       expect(() => parseBridgeCommand(bad)).toThrow();

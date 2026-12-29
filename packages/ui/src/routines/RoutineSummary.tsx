@@ -140,6 +140,7 @@ export function RoutineSummary({
   newTask,
   taskKey,
   routine,
+  saving = false,
   disabled,
   leave = (go) => go(),
   openTask,
@@ -151,6 +152,8 @@ export function RoutineSummary({
   newTask: boolean;
   taskKey: string | undefined;
   routine?: Routine | undefined;
+  /** A new one, saved in this very chat from its form: as short as a saved one's line. */
+  saving?: boolean;
   disabled?: boolean;
   leave?: (go: () => void) => void;
   openTask?: ((botId: string, key: string) => void) | undefined;
@@ -211,11 +214,12 @@ export function RoutineSummary({
   }
 
   // The line above Save is short; an approval in a chat has room for the whole of it.
-  const title = task && (routine ? shortTitle(railTaskTitle(task)) : railTaskTitle(task));
+  const short = saving || routine !== undefined;
+  const title = task && (short ? shortTitle(railTaskTitle(task)) : railTaskTitle(task));
   const members =
     task &&
     team &&
-    (routine
+    (short
       ? membersOf(state, task)
       : teamBotNames(
           team.botIds,
@@ -229,7 +233,7 @@ export function RoutineSummary({
       ? asked && !clear
         ? `It uses ${place}.`
         : // One not made yet: the engine makes none once the team isn't as it was at the ask.
-          `The next answer will be in ${place}${!routine && team ? `, if the team is still as it was when ${bot.name} asked` : ""}.`
+          `The next answer will be in ${place}${!short && team ? `, if the team is still as it was when ${bot.name} asked` : ""}.`
       : taskKey
         ? "The destination chat isn't available here."
         : `Runs use the same task under ${bot.name}, created on the first run.`;

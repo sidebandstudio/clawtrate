@@ -949,7 +949,7 @@ export const ROUTINE_COMMANDS = {
   },
   async createTeamRoutine(command, { client, signal }) {
     const { taskId, teamId, teamRevision, stamp, guard, input, commandId, again } = command;
-    const { botId, schedule } = input;
+    const { botId } = input;
     const { hello } = client.state.connection;
     const held = notSent(client, stamp, "canManage");
     if (held) return held;
@@ -965,10 +965,7 @@ export const ROUTINE_COMMANDS = {
       signal.aborted ||
       notSent(client, stamp, "canManage", hello) ||
       input.target !== "other" ||
-      input.delivery !== "none" ||
-      schedule.kind !== "cron" ||
-      !schedule.expr ||
-      !schedule.tz
+      input.delivery !== "none"
     )
       return { status: "not-sent", reason: "changed" };
     let id: string | undefined;

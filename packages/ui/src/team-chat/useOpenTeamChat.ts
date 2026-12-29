@@ -9,6 +9,15 @@ type Shown = Pick<ClawtrateState, "bots" | "connection"> & { botHomeId?: string 
 /** How long an opened chat may stay out of this window's list before the open is refused. */
 const LIST_WAIT_MS = 5_000;
 
+/** The chat has the team's lead, route and bots as they are in `team`. */
+export const isTeams = (chat: Task["teamChat"], team: BotTeam): boolean =>
+  chat?.teamId === team.id &&
+  chat.route === team.route &&
+  chat.botIds[0] === team.leadBotId &&
+  chat.botIds.length === team.members.length &&
+  new Set(chat.botIds).size === chat.botIds.length &&
+  team.members.every(({ botId }) => chat.botIds.includes(botId));
+
 /**
  * Only the chat that still belongs to the team shown at the press can take its example. A first
  * chat is `unlisted` while the command's answer is ahead of the list the host sends this window.
@@ -71,17 +80,7 @@ function matchesChat(
   const listed = (tasks?: readonly Task[]) => tasks?.find((each) => each.key === current.chatKey);
   const task = listed(tasksByBot[lead.id]);
   if (!task && first && !Object.values(tasksByBot).some(listed)) return "unlisted";
-  const chat = task?.teamChat;
-  return (
-    task?.botId === lead.id &&
-    !(example && task.cantWrite) &&
-    chat?.teamId === team.id &&
-    chat.route === team.route &&
-    chat.botIds[0] === lead.id &&
-    chat.botIds.length === team.members.length &&
-    new Set(chat.botIds).size === chat.botIds.length &&
-    team.members.every(({ botId }) => chat.botIds.includes(botId))
-  );
+  return task?.botId === lead.id && !(example && task.cantWrite) && isTeams(task.teamChat, team);
 }
 
 /** Both Settings and the previous chat can start the team's first chat. */

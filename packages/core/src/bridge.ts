@@ -4708,15 +4708,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         !commandId.isWellFormed() ||
         fields.target !== "other" ||
         fields.delivery !== "none" ||
-        schedule.kind !== "cron" ||
-        !schedule.tz ||
-        !schedule.expr ||
-        schedule.at !== null ||
-        schedule.everyMs !== null ||
-        schedule.name !== null ||
-        Object.keys(record(input.schedule, "schedule")).some(
-          (key) => !["kind", "expr", "tz", "everyMs", "at", "name"].includes(key),
-        ) ||
+        schedule.kind === "other" ||
+        (schedule.kind === "cron" && (!schedule.tz || !schedule.expr)) ||
+        // Sent again after a lost answer, it has to be the same: its first time can't be the engine's.
+        (schedule.kind === "every" && schedule.anchorMs === undefined) ||
+        schedule.staggerMs !== undefined ||
         !fields.text.trim() ||
         fields.text.includes("\0") ||
         !fields.text.isWellFormed() ||
