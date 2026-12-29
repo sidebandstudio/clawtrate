@@ -9,9 +9,9 @@ export function useUsedUpClock(accounts: readonly GatewayAccount[]): number {
   const [now, setNow] = useState(() => Date.now());
   const next = Math.min(
     ...accounts.flatMap((each) =>
-      each.out?.until !== undefined && each.out.until !== null && each.out.until > now
-        ? [each.out.until]
-        : [],
+      [each.out?.until, each.fullUntil].filter(
+        (at): at is number => typeof at === "number" && at > now,
+      ),
     ),
   );
   useEffect(() => {

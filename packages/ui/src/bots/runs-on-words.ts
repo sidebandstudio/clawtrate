@@ -26,6 +26,7 @@ import {
   NOT_SET_UP,
   ownSignedOut,
   PLAN_SERVICES,
+  planUsedUp,
   PROVIDER_ROW_WORDS as R,
   stateWord,
   uncheckedLine,
@@ -426,10 +427,12 @@ export function usedUpOf(
  * when its own look confirms it, or found its program missing.
  */
 export function canStartOn(account: GatewayAccount, now: number): boolean {
-  const usedUp =
-    (account.out !== undefined && (account.out.until === null || account.out.until > now)) ||
-    (account.fullUntil !== undefined && account.fullUntil > now);
-  return !usedUp && !signedOut(account) && !ownSignedOut(account) && !account.homeChanged;
+  return (
+    !planUsedUp(account, now) &&
+    !signedOut(account) &&
+    !ownSignedOut(account) &&
+    !account.homeChanged
+  );
 }
 
 /**
