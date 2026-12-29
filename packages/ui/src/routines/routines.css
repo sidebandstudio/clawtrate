@@ -1215,6 +1215,11 @@
   white-space: nowrap;
 }
 
+/* When a run was due and what it waits for, whole at every width. */
+.r-history .r-row-line[data-waits] {
+  white-space: normal;
+}
+
 .r-history .r-older {
   margin-top: var(--space-4);
 }

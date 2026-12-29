@@ -262,7 +262,8 @@ function macResult(
   if (reinstallFor !== undefined) {
     if (card.status === "denied") return "Computer use stopped.";
     if (card.status !== "allowed" || macAccess !== "granted") return null;
-    return `Clawtrate is installed on ${machine}. ${reinstallFor} can still ${use} it in every task.`;
+    // It may have been turned off since: what the bot could do then, never that it still can.
+    return `Clawtrate was installed on ${machine} again. ${reinstallFor} could already ${use} it in every task.`;
   }
   if (card.status === "denied")
     return `Access to ${machine} wasn't allowed. To change that, ${askAgain(env, bot)}.`;

@@ -1,4 +1,5 @@
 import type {
+  AppActor,
   AppChange,
   AppCollection,
   AppFieldType,
@@ -78,6 +79,10 @@ export const deleteBody = (entries: number | "page" | null) =>
             ? "Its 1 entry goes"
             : `Its ${entries.toLocaleString("en-US")} entries go`
   } for good after 30 days.`;
+
+export const who = (actor: AppActor) =>
+  actor.kind === "bot" ? actor.name : actor.you ? "You" : (actor.name ?? "Someone");
+export const verb = { add: "Added", update: "Changed", remove: "Removed" };
 
 export function activityValue(type: AppFieldType, value: AppValue, other?: AppValue): string {
   if (value === null || value === "") return "Empty";

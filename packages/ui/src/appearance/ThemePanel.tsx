@@ -95,7 +95,12 @@ export function startingDraft(view: PanelView): PanelDraft {
     side: store.shownMode(),
     palettes: { light: from.light, dark: from.dark },
     changed: false,
-    ...(view.kind === "edit" && from.saved ? { version: store.savedVersion(from, false) } : {}),
+    ...(view.kind === "edit" && from.saved
+      ? {
+          version: store.savedVersion(from, false),
+          used: { light: store.get().light === from.id, dark: store.get().dark === from.id },
+        }
+      : {}),
   };
 }
 
@@ -253,15 +258,12 @@ function Editor({
     if (!conflict && revision !== undefined && revision !== store.themeRevision())
       return setError("The selection changed. I kept your latest theme.");
     // A copy of a gallery theme keeps the picture, look and weather of the theme the panel opened on.
-    const kept =
-      editing && !editing.saved
-        ? store.saveCopy(editing, { ...next, name: clean }, side)
-        : store.saveTheme(
-            conflict && editing
-              ? store.conflictCopy(editing, next, clean)
-              : { ...next, name: clean },
-            side,
-          );
+    const edit = { ...next, name: clean };
+    const kept = !editing
+      ? store.saveTheme(edit, side)
+      : editing.saved
+        ? store.saveEdit(editing, edit, side, conflict, first.used ?? { light: false, dark: false })
+        : store.saveCopy(editing, edit, side);
     if ("refused" in kept) return setError(kept.refused);
     themePanel.close();
     if (importing) {
