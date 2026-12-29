@@ -161,6 +161,7 @@ export type MessagesState =
       each: { bots: EachBot[] } | null;
       /** On the engine, what was read after `reply`, older each time, and whether more is on its way. */
       older?: SearchedOlder;
+      settledMore?: "loading" | "failed" | null;
     };
 
 /** Some of a reply's hits, under the line that goes with them. */

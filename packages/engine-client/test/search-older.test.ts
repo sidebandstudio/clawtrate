@@ -2,7 +2,7 @@
 // part of it read, and the next part goes on from there.
 import { DatabaseSync } from "node:sqlite";
 import { onTestFinished, expect, it } from "vitest";
-import type { MessageSearch, SearchedTo } from "@clawtrate/core";
+import { parseBridgeCommand, type MessageSearch, type SearchedTo } from "@clawtrate/core";
 import { recordPath, testRecord } from "../../engine/test/helpers.ts";
 import { SECRET, serve } from "../../engine/test/socket.ts";
 import { peer, until, type Peer } from "./engine.ts";
@@ -37,12 +37,21 @@ async function filled(
     insert.run(`m-${ago}`, task, text, (COUNT - ago) * 1000, COUNT - ago);
   }
   db.exec("COMMIT");
+  const me = await connect(record, reshape);
+  await until(me.client, (state) => state.tasksByBot["bot-1"]?.length);
+  return me;
+}
+
+async function connect(
+  record: ReturnType<typeof testRecord>,
+  reshape?: (frame: Record<string, unknown>) => void,
+) {
   const { port } = await serve(record);
   const me = await peer(`ws://127.0.0.1:${port}/ws`, {
     credential: SECRET,
     ...(reshape && { reshape }),
   });
-  await until(me.client, (state) => state.tasksByBot["bot-1"]?.length);
+  await until(me.client, (state) => state.bots.some((bot) => bot.id === "bot-1"));
   return me;
 }
 
@@ -162,4 +171,32 @@ it("#5364: an engine that can't look for settled chats answers the rest of the s
   });
   expect(found(reply)).toEqual(["m-2"]);
   expect(reply).toMatchObject({ settled: [], archivedExcluded: 1 });
+});
+
+it("#7162: Search can read matching settled titles after the first 50 without rereading messages", async () => {
+  const path = recordPath();
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  const insert = db.prepare(
+    `INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence, archived_at)
+       VALUES (?, 'bot-1', ?, 'idle', 0, 0, 0, 5)`,
+  );
+  // Every chat settled together. Only the engine's tie-breaker separates the pages.
+  for (let n = 100; n <= 150; n++) insert.run(`chat-${n}`, `Plum ${n}`);
+  const me = await connect(record);
+  const command = { type: "searchMessages", query: "plum", botId: null, settled: true } as const;
+  const first = await me.apply(command);
+  expect(first.settled).toHaveLength(50);
+  expect(first.settledNext).toEqual({ at: 5, id: "chat-101" });
+  const next = { ...command, settledAfter: first.settledNext! };
+  expect(parseBridgeCommand(next)).toEqual(next);
+  expect(() => parseBridgeCommand({ ...next, settledAfter: { at: -1, id: "chat" } })).toThrow();
+  const second = await me.apply(next);
+  expect(second.settled?.map((chat) => chat.title)).toEqual(["Plum 100"]);
+  expect(second.settledNext).toBeUndefined();
+  const reads = me.sockets
+    .flatMap((socket) => socket.sent)
+    .filter((frame) => frame.kind === "messages.search");
+  expect(reads).toHaveLength(1);
 });
