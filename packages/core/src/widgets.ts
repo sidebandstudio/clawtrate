@@ -702,3 +702,9 @@ function smaller(block: ShownBlock): ShownBlock {
     ? { ...block, style: "title" }
     : block;
 }
+
+/** Widget calls keep the id before the name in the recorded title so replacing a widget can't redirect its card. */
+export function widgetCall(title: string) {
+  const match = /^\[([^\]]+)\] (.+)$/s.exec(title);
+  return { id: match?.[1], name: match?.[2] ?? title };
+}
