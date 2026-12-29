@@ -4,7 +4,7 @@
 import type { ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { onDraftReturned } from "./Composer.tsx";
-import { listsRead } from "./gone-chat.ts";
+import { listsRead } from "./whole-lists.ts";
 import { draftKeys, isSecretDraft, wordsNow } from "./kept-drafts.ts";
 import type { RailNotice } from "./RailActions.tsx";
 import { boxOf, type Place } from "./unsent-message.ts";

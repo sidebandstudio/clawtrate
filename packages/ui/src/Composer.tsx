@@ -72,6 +72,7 @@ import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
 import { useAnswerMask } from "./answer-mask.tsx";
 import { useDraftsFull } from "./draft-copy.ts";
+import { arrivedAt, draftHome } from "./draft-home.ts";
 import { NextRun } from "./NextRun.tsx";
 import {
   givenBack,
@@ -317,6 +318,7 @@ import {
   withThemeRow,
 } from "./appearance/designer/theme-command.ts";
 
+export { draftHome } from "./draft-home.ts";
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
 /** How long a touch on Send is held before its menu opens. */
@@ -339,16 +341,6 @@ function writeDraftTasks(key: string, keys: string[]): void {
   writeDraftList(`clawtrate.draft-tasks.${key}`, keys);
 }
 
-/**
- * Where a stand-in's draft went once its conversation arrived (`followDraft`), by draft key: what
- * the stand-in's composer writes after that, an answer or a recognised word it was still waiting
- * for, goes there. A stand-in whose draft stayed apart, for one kept there already, has none. While
- * the browser's storage has no room for the move, it is the other way round: the arrived
- * conversation's draft is the one kept at the stand-in.
- */
-const arrivedAt = new Map<string, string>();
-/** The draft key a write for `key` lands under now. */
-export const draftHome = (key: string): string => arrivedAt.get(key) ?? key;
 /**
  * The drafts whose press waits for what it reads before its message can go. A second press is the
  * same one, also in a box drawn anew as the chat was left and opened again.
