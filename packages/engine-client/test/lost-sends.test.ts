@@ -621,6 +621,7 @@ describe("a message whose connection is lost before its answer", () => {
     await back(me);
     expect(await again()).toBeNull();
     expect(settles(me)[1]).toEqual(settles(me)[0]);
+    await until(me.client, () => said(me, key)?.length === 2);
     expect(said(me, key)).toEqual(["Hi", "Hi"]);
   });
 
