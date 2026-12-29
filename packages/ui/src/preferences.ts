@@ -2,15 +2,20 @@
 // can be missing or throw (private windows, blocked site data), and the app must
 // work without it.
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { appearanceStore, useAppearance } from "./appearance/store.ts";
 
-export function readPreference(key: string): string | null {
+/** An absent key is null. With no access to storage even that isn't known. */
+function storedPreference(key: string): string | null | undefined {
   try {
-    return globalThis.localStorage?.getItem(`clawtrate.${key}`) ?? null;
+    return globalThis.localStorage?.getItem(`clawtrate.${key}`);
   } catch {
-    return null;
+    return undefined;
   }
+}
+
+export function readPreference(key: string): string | null {
+  return storedPreference(key) ?? null;
 }
 
 export function writePreference(key: string, value: string | null): void {
@@ -44,14 +49,17 @@ export const BUBBLE_CHOICES = [
 ] as const;
 export type BubbleChoice = (typeof BUBBLE_CHOICES)[number][0];
 
+export type SwitchSave = "saved" | "failed" | "unknown";
+type SwitchState = { shown: boolean; save: SwitchSave };
+
 /** A device switch as a server draws it: off, its default, with nothing stored read. */
-const offOnServer = (): boolean => false;
+const offOnServer: SwitchState = { shown: false, save: "saved" };
 
 /**
  * A device switch's hook, its value and its write outside a view, which says whether this device
  * kept it, and a way to hear it change in the same change, before anything draws.
  */
-type DeviceSwitch = (() => [boolean, (shown: boolean) => void]) & {
+type DeviceSwitch = (() => [boolean, (shown: boolean) => SwitchSave, SwitchSave]) & {
   get(): boolean;
   set(shown: boolean): boolean;
   onChange(heard: (shown: boolean) => void): () => void;
@@ -65,38 +73,40 @@ type DeviceSwitch = (() => [boolean, (shown: boolean) => void]) & {
 function deviceSwitch(key: string): DeviceSwitch {
   const listeners = new Set<() => void>();
   const changes = new Set<(shown: boolean) => void>();
-  let value: boolean | null = null;
-  const read = (): boolean => {
+  // Keep a failed save with its switch even if the person leaves Advanced and comes back.
+  let value: SwitchState | null = null;
+  const read = (): SwitchState => {
     if (value === null) {
       const fromUrl = new URLSearchParams(globalThis.location?.search ?? "").get(key);
-      value = (fromUrl ?? readPreference(key)) === "show";
+      value = { shown: (fromUrl ?? readPreference(key)) === "show", save: "saved" };
     }
     return value;
   };
-  const set = (next: boolean): boolean => {
+  const choose = (next: boolean): SwitchSave => {
     const was = read();
-    const kept = next ? "show" : null;
-    writePreference(key, kept);
-    value = next;
-    if (was !== next) for (const heard of changes) heard(next);
+    writePreference(key, next ? "show" : null);
+    const stored = storedPreference(key);
+    const save =
+      stored === undefined ? "unknown" : (stored === "show") === next ? "saved" : "failed";
+    value = { shown: next, save };
+    if (was.shown !== next) for (const heard of changes) heard(next);
     for (const listener of listeners) listener();
-    return readPreference(key) === kept;
+    return save;
   };
-  function useDeviceSwitch(): [boolean, (shown: boolean) => void] {
-    const shown = useSyncExternalStore(
+  function useDeviceSwitch(): ReturnType<DeviceSwitch> {
+    const { shown, save } = useSyncExternalStore(
       (listener) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
       read,
-      offOnServer,
+      () => offOnServer,
     );
-    const choose = useCallback((next: boolean) => void set(next), []);
-    return [shown, choose];
+    return [shown, choose, save];
   }
   return Object.assign(useDeviceSwitch, {
-    get: read,
-    set,
+    get: () => read().shown,
+    set: (next: boolean) => choose(next) === "saved",
     onChange(heard: (shown: boolean) => void) {
       changes.add(heard);
       return () => {
