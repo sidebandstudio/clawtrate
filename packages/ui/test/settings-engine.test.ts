@@ -687,6 +687,19 @@ describe("#4654: what has moved is found by its old words", () => {
     expect(html).toContain(row);
   });
 
+  it.each([
+    ["light", "appearance"],
+    ["dark", "appearance"],
+    ["dark mode", "appearance"],
+    ["color", "appearance"],
+    ["account", "accounts"],
+    ["sign in", "accounts"],
+    ["cost", "usage"],
+    ["tokens", "usage"],
+  ])("#7779: searching %s on the engine finds %s", (query, section) => {
+    expect(found(true, query)).toEqual([[section, null]]);
+  });
+
   it("#4654: every heading and row a page draws on the engine is found by its own name, at that page", () => {
     // A row's title, past the tags it starts with.
     const titles = (html: string) =>
