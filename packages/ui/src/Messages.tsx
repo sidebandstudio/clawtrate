@@ -1704,7 +1704,7 @@ export function ThreadView({
         <div className="thread-reply">
           {error && (
             <p className="thread-error" role="alert">
-              Couldn't send this reply: {error}
+              {error}
             </p>
           )}
           {why.map(({ id, title, reason }) => (

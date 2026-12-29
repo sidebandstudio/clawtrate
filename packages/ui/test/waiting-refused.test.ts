@@ -1,11 +1,19 @@
 // A waiting message's buttons, when the engine refuses the press: the person reads why (#7252).
-import type { BridgeCommand, ClawtrateBridge, OutgoingMessage } from "@clawtrate/core";
-import { HostReplyLost } from "@clawtrate/core";
+import {
+  emptyActivity,
+  HostReplyLost,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type OutgoingMessage,
+  type Transcript,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ShelfRow } from "../src/Composer.tsx";
 import { OutgoingBubble } from "../src/LiveTurn.tsx";
+import { MessageProvider, ThreadView } from "../src/Messages.tsx";
+import { PRESS_UNANSWERED } from "../src/press-unanswered.ts";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -16,8 +24,25 @@ const waiting = (extra: Partial<OutgoingMessage> = {}): OutgoingMessage => ({
   ...extra,
 });
 
+/** The chat whose first message `message` answers in a thread. */
+const threadOf = (message: OutgoingMessage) =>
+  ({
+    ...emptyActivity,
+    ...{ sessionKey: "garden", status: "ready", outbox: [message] },
+    items: [
+      {
+        ...{ id: "m-0", messageId: "m-0", role: "assistant", timestamp: 1 },
+        blocks: [{ kind: "text", text: "The beds are dry." }],
+      },
+    ],
+  }) as unknown as Transcript;
+
 /** The message drawn with its buttons, each press answered with `error`. */
-async function drawn(message: OutgoingMessage, error: Error, where: "shelf" | "chat" = "shelf") {
+async function drawn(
+  message: OutgoingMessage,
+  error: Error,
+  where: "shelf" | "chat" | "thread" = "shelf",
+) {
   const sent: BridgeCommand[] = [];
   const onNotice = vi.fn();
   const bridge = {
@@ -29,15 +54,24 @@ async function drawn(message: OutgoingMessage, error: Error, where: "shelf" | "c
     },
   } as unknown as ClawtrateBridge;
   const taskKey = "garden";
+  const none = () => {};
   const row =
     where === "chat"
       ? createElement(OutgoingBubble, { message, taskKey, connected: false })
-      : createElement(ShelfRow, {
-          ...{ message, taskKey, stopping: false, asking: false, steers: true, engine: true },
-          act: (action) => void action(),
-          onTakenBack: () => {},
-          onNotice,
-        });
+      : where === "thread"
+        ? createElement(MessageProvider, {
+            env: {
+              ...{ taskKey, transcript: threadOf(message), botName: "Sol", canOperate: true },
+              ...{ connected: true, openThread: none, announce: none },
+            },
+            children: createElement(ThreadView, { draftKey: "t", messageId: "m-0", onClose: none }),
+          })
+        : createElement(ShelfRow, {
+            ...{ message, taskKey, stopping: false, asking: false, steers: true, engine: true },
+            act: (action) => void action(),
+            onTakenBack: () => {},
+            onNotice,
+          });
   let tree!: Renderer;
   await act(async () => {
     tree = create(createElement(BridgeProvider, { bridge, children: row }));
@@ -80,8 +114,35 @@ it("#7252: Take back on a message on its way says why it wasn't taken back, on t
   expect(chat.words()).toContain(`${title} ${error.message}`);
 });
 
-it("#7252: a press whose answer was lost with the window's host isn't called refused", async () => {
-  const at = await drawn(waiting(), new HostReplyLost());
+it.each([
+  [
+    "as the engine's client names it",
+    Object.assign(new Error("Lost."), { name: "OutcomeUnknownError" }),
+  ],
+  [
+    "by its words alone, as the preview's host passes it",
+    new Error("The engine didn't confirm it."),
+  ],
+  ["with the window's host", new HostReplyLost()],
+])(
+  "#7252: a press whose answer was lost, %s, may have been done, and is never called failed",
+  async (_, lost) => {
+    for (const name of ["Tell it now", "Cancel"]) {
+      const shelf = await drawn(waiting(), lost);
+      await shelf.press(name);
+      expect(shelf.onNotice.mock.calls, name).toEqual([[PRESS_UNANSWERED]]);
+    }
+    const failed = await drawn(waiting({ mode: "new", status: "failed" }), lost, "chat");
+    await failed.press("Resend");
+    expect(failed.words()).toContain(`${PRESS_UNANSWERED.title} ${PRESS_UNANSWERED.reason}`);
+    expect(failed.words()).not.toContain("Couldn't send this message.");
+  },
+);
+
+it("#7252: a refused Cancel in a reply thread says that alone, not that a reply couldn't be sent", async () => {
+  const error = new Error("That message is not waiting.");
+  const at = await drawn(waiting({ replyToId: "m-0" }), error, "thread");
   await at.press("Cancel");
-  expect(at.onNotice).not.toHaveBeenCalled();
+  expect(at.words()).toContain(`Couldn't cancel this message. ${error.message}`);
+  expect(at.words()).not.toContain("Couldn't send this reply");
 });

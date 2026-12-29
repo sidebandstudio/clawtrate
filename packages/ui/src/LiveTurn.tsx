@@ -38,7 +38,6 @@ import {
   chatsOwnModel,
   echoesRunError,
   gatewayStamp,
-  HostReplyLost,
   modelsThere,
   withModelsOf,
   type ComputerUseChange,
@@ -89,6 +88,7 @@ import {
   STILL_SENDING_MS,
   type Resend,
 } from "./live.ts";
+import { PRESS_UNANSWERED, pressUnanswered } from "./press-unanswered.ts";
 import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
 import { draftHome } from "./Composer.tsx";
 import { beforeAgain } from "./edit-waiting.ts";
@@ -145,9 +145,10 @@ export function OutgoingBubble({
     try {
       await bridge.send({ type, key: taskKey, messageId: message.id });
     } catch (error) {
-      if (error instanceof HostReplyLost) return;
-      const why = error instanceof Error ? error.message : String(error);
-      setRefused({ status: message.status, words: `${title} ${why}` });
+      const said = pressUnanswered(error)
+        ? PRESS_UNANSWERED
+        : { title, reason: error instanceof Error ? error.message : String(error) };
+      setRefused({ status: message.status, words: `${said.title} ${said.reason}` });
     }
   };
   const retry = () => void press("retryMessage", "Couldn't send this message.");

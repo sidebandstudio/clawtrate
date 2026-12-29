@@ -218,6 +218,7 @@ import {
   type ComposerView,
   type SendMode,
 } from "./live.ts";
+import { PRESS_UNANSWERED, pressUnanswered } from "./press-unanswered.ts";
 import {
   AnswersNext,
   TEAM_BOX_WORDS,
@@ -5123,14 +5124,17 @@ export function ShelfRow({
     }
   }, [waits]);
   const writes = (type: string) => type !== "deleteMessage";
-  /** A press on the row: refused, or never answered, it says why (#7252). */
+  /** A press on the row: refused, it says why; never answered, that it may have been done (#7252). */
   const press = (type: keyof typeof NOT_DONE, title: string = NOT_DONE[type]) =>
     act(async () => {
       try {
         await bridge.send({ type, key: taskKey, messageId: message.id });
       } catch (error) {
-        if (error instanceof HostReplyLost) return;
-        onNotice({ title, reason: error instanceof Error ? error.message : String(error) });
+        onNotice(
+          pressUnanswered(error)
+            ? PRESS_UNANSWERED
+            : { title, reason: error instanceof Error ? error.message : String(error) },
+        );
       }
     });
   const send = (type: keyof typeof NOT_DONE) => {
