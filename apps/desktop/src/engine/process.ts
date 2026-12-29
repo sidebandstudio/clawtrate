@@ -16,6 +16,7 @@ import type {
   EngineReady,
   EngineStart,
   EngineStop,
+  KeepAwake,
   PauseRuns,
   RunsPaused,
 } from "./utility.ts";
@@ -43,6 +44,11 @@ export interface EngineProcessOptions<Port> {
   /** Whether it reaches the person's own home, the same at every start (`engineReachesHome`). */
   reachesHome?: boolean;
   computerHost?: ComputerHost;
+  /**
+   * Told when the engine wants this computer kept awake, and when no longer: at the latest once its
+   * process has ended, whether or not the engine said so. Without it the engine has no such setting.
+   */
+  keepAwake?(on: boolean): void;
   /** Starts the utility process, with no arguments of ours. */
   fork(): EngineChild<Port>;
   /** A new channel: the first port stays here, the second goes to the engine. */
@@ -257,6 +263,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       if (child?.process === forked) child = null;
       up = null;
       endComputer?.();
+      options.keepAwake?.(false);
       port1.close();
       if (stopping !== null) return;
       if (!listened) return first.reject(new Error("The engine stopped before it listened."));
@@ -288,6 +295,12 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       // whenever it comes, before the engine listens too.
       if (isFileNotRemoved(data)) return sayFileNotRemoved();
       if ((data as Partial<RunsPaused> | null)?.type === "runs-paused") return paused();
+      const awake = data as Partial<KeepAwake> | null;
+      if (awake?.type === "keep-awake") {
+        // A word still on its way from a process that has ended holds nothing.
+        if (child?.process === forked) options.keepAwake?.(awake.on === true);
+        return;
+      }
       if (isHeld(data) && child?.process === forked) {
         heldWhy = data;
         if (!listened) first.reject(new EngineHeldError(data.why, heldFields(data)));
@@ -318,6 +331,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         agents: options.agents,
         ...(options.computerHost && { useComputer: true as const }),
         ...(options.computerHost?.activity && { computerActivity: true as const }),
+        ...(options.keepAwake && { keepsAwake: true as const }),
         reachesHome: options.reachesHome === true,
       },
       [port2],

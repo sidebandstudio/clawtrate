@@ -117,6 +117,7 @@ import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/fil
 import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, notGivenTo, T3_CHANGES, type ToolEndpoint } from "./tools/server.ts";
+import { followKeepAwake } from "./keep-awake.ts";
 import { keepWork, moveWords, type KeptWork } from "./keep-work.ts";
 import { MOVE_NOT_JOINED, moveLander, moveSaid, ownBots, type OwnBots } from "./move.ts";
 import {
@@ -222,6 +223,11 @@ export interface StartEngineOptions {
   computer?: Computer;
   /** The app or packaged engine’s private channel to this Mac. */
   computerHost?: ComputerHost;
+  /**
+   * Told when this computer should be kept awake, a bot working on it, and when no longer (#6095).
+   * With it, the person has the setting that turns that off.
+   */
+  keepAwake?: (awake: boolean) => void;
   /** Whether calls can be started here: `CALLS`, and only a test says otherwise. */
   calls?: boolean;
   /** Whether the people of a shared engine are managed here: `PEOPLE`, and only a test says otherwise. */
@@ -596,6 +602,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   // What the control socket says of this start (`ControlEngine`).
   const start = randomUUID();
   let running = false;
+  let letSleep = (): void => {};
   let stopLooking = (): void => {};
   /** Stops a start held for an update's decision from looking again (`activation.ts`). */
   let stopWaiting = (): void => {};
@@ -623,6 +630,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   const shutDown = async (): Promise<void> => {
     folderChecks.abort();
     running = false;
+    letSleep();
     stopLooking();
     stopWaiting();
     asked?.close();
@@ -1105,6 +1113,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
       ...(screen && { virtualScreen: true as const }),
+      ...(options.keepAwake && { keepsAwake: true as const }),
       ...(options.calls === undefined ? {} : { calls: options.calls }),
       ...(options.people === undefined ? {} : { people: options.people }),
       lowOnSpace: () => lowOnSpace(folder),
@@ -1448,6 +1457,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         });
         for (const changed of chatsChanged) changed();
       }
+      if (options.keepAwake) letSleep = followKeepAwake(record, options.keepAwake);
       markWorking();
     };
     if (mayRunWork(folder, version, options.programRoot)) runWork();

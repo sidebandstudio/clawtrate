@@ -2757,6 +2757,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   turnLimitMinutes: NUMBER,
   freeModelChoice: ENUM,
   t3Code: FLAG,
+  staysAwake: FLAG,
   // One row for each agent kind the engine knows, with room for the ones still to come.
   engineAgents: list(
     8,

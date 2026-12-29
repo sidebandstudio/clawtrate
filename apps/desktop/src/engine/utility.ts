@@ -39,6 +39,8 @@ export interface EngineStart {
   useComputer?: true;
   /** Only a desktop host that owns the session can answer its local Stop. */
   computerActivity?: true;
+  /** The main process keeps this computer awake when told to (`KeepAwake`). */
+  keepsAwake?: true;
 }
 
 /** Where it listens, sent back once the engine has started. */
@@ -88,6 +90,12 @@ export interface EngineFileNotRemoved {
   type: "file-not-removed";
 }
 
+/** Sent each time this computer should be kept awake, a bot working on it, or no longer (#6095). */
+export interface KeepAwake {
+  type: "keep-awake";
+  on: boolean;
+}
+
 /** Sent back once no run starts any more, after a `PauseRuns` that is on. */
 export interface RunsPaused {
   type: "runs-paused";
@@ -104,6 +112,7 @@ export interface MainPort {
       | EngineHeld
       | EngineFileNotRemoved
       | ComputerRequest
+      | KeepAwake
       | RunsPaused,
   ): void;
   start(): void;
@@ -136,8 +145,8 @@ function readAgents(agents: unknown): EngineAgents {
 }
 
 function readStart(data: unknown): EngineStart | null {
-  const { home, secret, port, agents, reachesHome, useComputer, computerActivity } = (data ??
-    {}) as Partial<Record<keyof EngineStart, unknown>>;
+  const { home, secret, port, agents, reachesHome, useComputer, computerActivity, keepsAwake } =
+    (data ?? {}) as Partial<Record<keyof EngineStart, unknown>>;
   if (typeof home !== "string" || home === "" || typeof secret !== "string") return null;
   if (port !== undefined && !(Number.isInteger(port) && (port as number) > 0)) return null;
   return {
@@ -147,6 +156,7 @@ function readStart(data: unknown): EngineStart | null {
     agents: readAgents(agents),
     ...(useComputer === true && { useComputer: true as const }),
     ...(useComputer === true && computerActivity === true && { computerActivity: true as const }),
+    ...(keepsAwake === true && { keepsAwake: true as const }),
     reachesHome: reachesHome === true,
   };
 }
@@ -157,6 +167,7 @@ export type FromThisComputer = Pick<
   | "google"
   | "chat"
   | "computerHost"
+  | "keepAwake"
   | "computer"
   | "importFrom"
   | "setUp"
@@ -259,6 +270,17 @@ export const fileNotRemovedTo =
     }
   };
 
+/** The engine's word that its computer should be kept awake, to the main process while it listens. */
+const keepAwakeTo =
+  (main: { postMessage(message: KeepAwake): void }) =>
+  (on: boolean): void => {
+    try {
+      main.postMessage({ type: "keep-awake", on });
+    } catch {
+      // Its port has closed: the main process lets go by itself then.
+    }
+  };
+
 function listen(
   start: EngineStart,
   agents: ReadonlyMap<string, AgentAdapter>,
@@ -311,6 +333,7 @@ export function serveEngine(
         {
           ...machine(start.reachesHome, programs, start.home),
           ...(start.useComputer && { computerHost: computerOnPort(main, start.computerActivity) }),
+          ...(start.keepsAwake && { keepAwake: keepAwakeTo(main) }),
         },
         fileNotRemovedTo(main),
       );
