@@ -206,6 +206,12 @@ export function useRoster(
     /** This connection may change the arrangement: always for its own, only when it writes for the gateway's. */
     editable: !synced || sync?.interactive === true,
     setSort: useCallback((sort: SortOrder) => update((p) => ({ ...p, sort })), [update]),
+    /** Puts the sort and this device's own order back as they were. */
+    putBack: useCallback(
+      ({ sort, manual }: Pick<RosterPrefs, "sort" | "manual">) =>
+        update((p) => ({ ...p, sort, manual })),
+      [update],
+    ),
     togglePin: useCallback(
       (id: string) => apply({ op: "pin", botId: id, pinned: !prefs.pinned.includes(id) }),
       [apply, prefs.pinned],

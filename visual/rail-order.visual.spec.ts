@@ -78,6 +78,34 @@ const LIST = [
 test.describe("your order, desktop", () => {
   test.use(contextFor(WIDE, "dark"));
 
+  test("#7424: a bot dragged while sorted by name can be undone, which brings your earlier order back", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    const choose = async (name: string) => {
+      await sort(page).click();
+      await page.getByRole("menuitemradio", { name }).click();
+    };
+    await choose("Your order");
+    await dragTo(page, bot(page, "Pip"), bot(page, "Juniper"), "top");
+    const own = await listOrder(page);
+    // In your order already: nothing to say.
+    await expect(page.getByTestId("rail-notice")).toHaveCount(0);
+    await choose("Name");
+    const byName = await listOrder(page);
+    expect(byName).not.toEqual(own);
+    await dragTo(page, bot(page, "Otto"), bot(page, "Juniper"), "top");
+    const notice = page.getByTestId("rail-notice");
+    await expect(notice).toContainText("Bots are in your order now.");
+    await expect(sort(page)).toHaveAccessibleName("Sort bots: Your order, this device only");
+    await notice.getByRole("button", { name: "Undo" }).click();
+    await expect(notice).toHaveCount(0);
+    await expect(sort(page)).toHaveAccessibleName("Sort bots: Name");
+    await expect.poll(() => listOrder(page)).toEqual(byName);
+    await choose("Your order");
+    await expect.poll(() => listOrder(page)).toEqual(own);
+  });
+
   test("F-624: a row pressed and dragged follows the pointer, the others make room where it lands, and the drop puts it there, kept after a reload; the sort shows Your order", async ({
     page,
   }) => {
