@@ -37,6 +37,7 @@ import { createInlinePictures } from "./inline-pictures.ts";
 import { documentThumbnails } from "./presentation/document-previews.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
+import { followWidgets } from "./widgets.ts";
 import { createPush, type Push } from "./push.ts";
 import type { MarkEngine } from "./own-mark.ts";
 import { answerApproval } from "./approval-answers.ts";
@@ -308,6 +309,7 @@ function createRuntime(
   const forgetKept = (engineId: string | null) => {
     if (engineId === null) return;
     push?.forget(engineId);
+    void ios.widgets?.forget(engineId).catch(() => {});
     try {
       phoneReads.forget(engineId);
     } catch {
@@ -408,6 +410,7 @@ function createRuntime(
   };
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
+  if (engine && ios.widgets) followWidgets(engine, ios.widgets, () => ended, ios.widgetSample);
   const push =
     engine && ios.push ? createPush(ios.push, engine, READS_STORE, joined?.engineId) : null;
   if (push) {

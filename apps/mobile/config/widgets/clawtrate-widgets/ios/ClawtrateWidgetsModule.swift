@@ -22,9 +22,13 @@ public final class ClawtrateWidgetsModule: Module {
     }
 
     AsyncFunction("forget") { (engineId: String?) async in
-      for account in BriefKeychain.accounts() {
-        for prefix in ["widgets.", "working."] where account.hasPrefix(prefix) {
-          if engineId == nil || account == prefix + engineId! { BriefKeychain.delete(account) }
+      if let engineId {
+        BriefKeychain.delete("widgets.\(engineId)")
+        BriefKeychain.delete("working.\(engineId)")
+      } else {
+        for account in BriefKeychain.accounts()
+          where account.hasPrefix("widgets.") || account.hasPrefix("working.") {
+          BriefKeychain.delete(account)
         }
       }
       WidgetCenter.shared.reloadAllTimelines()
@@ -34,6 +38,14 @@ public final class ClawtrateWidgetsModule: Module {
     }
 
     AsyncFunction("reload") { WidgetCenter.shared.reloadAllTimelines() }
+
+    // A run may have finished while the app was closed.
+    Function("activities") { (engineId: String) -> [[String: Any]] in
+      Run.activities.filter { $0.attributes.engineId == engineId }.map {
+        ["botId": $0.attributes.botId, "taskId": $0.attributes.taskId,
+          "state": $0.content.state.state.rawValue, "since": $0.content.state.since]
+      }
+    }
 
     AsyncFunction("activity") { (engineId: String, botId: String, taskId: String, state: String, since: Double) async throws in
       guard #available(iOS 17, *), let state = BotActivity.State(rawValue: state) else { return }

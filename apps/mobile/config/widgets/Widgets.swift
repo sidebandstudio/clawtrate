@@ -52,7 +52,8 @@ private struct Kept: Decodable {
 private struct Choice: AppEntity {
   static var typeDisplayRepresentation: TypeDisplayRepresentation = "Widget"
   static var defaultQuery = Choices()
-  let id, name: String
+  let id: String
+  let name: String
   let task: BotActivity
   let widget: ShownWidget
   var displayRepresentation: DisplayRepresentation {
