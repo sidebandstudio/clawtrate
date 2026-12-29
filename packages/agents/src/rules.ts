@@ -49,8 +49,8 @@ const ALL: readonly RuleKind[] = ["shell", "web", "server", "tool", "builtin", "
 /**
  * What each agent program's adapter enforces. Claude Code: its hook before each tool, which runs
  * in every mode, sub-agents' tools included. Codex: only settings it reads at start, which turn its
- * shell, its web search, a whole tool server or one of its tools off; it has no hook the engine can
- * answer per call.
+ * shell, its web search, a whole tool server or one of its tools off; the hook it calls for a bot that
+ * asks before changes holds no rule.
  * A rule about the engine's own tools is held on every program, listed here or not (`heldByEngine`).
  */
 export const RULES_ENFORCED: Readonly<Record<string, readonly RuleKind[]>> = {
@@ -126,9 +126,9 @@ export type AskKind = "own" | "connected" | "shell" | "web";
 /**
  * Which of them a bot on each agent program can be held to ask about. The engine asks about its own
  * tools as a call comes to it, on a program that waits for the answer. Of the rest only Claude
- * Code's are asked about, by the hook it calls before each tool is used. Codex has no such hook:
- * its approval policy decides by itself which commands and tool calls ask, and its web search never
- * does, so it can only turn them off.
+ * Code's are asked about, by the hook it calls before each tool is used. Codex calls one only for a
+ * bot that asks before changes. Its approval policy decides by itself which commands and tool calls
+ * ask, and its web search never does, so it can only turn them off.
  */
 export const ASKS_HELD: Readonly<Record<string, readonly AskKind[]>> = {
   claude: ["own", "connected", "shell", "web"],

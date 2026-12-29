@@ -16,7 +16,6 @@ import {
   reachesComputer,
   type BotClosedTo,
   type BotTeam,
-  type BotTeamLeft,
   type BotTeamMember,
   type BotTeamRoute,
   type ShellBotTeam,
@@ -449,26 +448,4 @@ export function shellBotTeams(db: DatabaseSync): ShellBotTeam[] {
 
 export const BOT_TEAM_READERS: Record<string, Reader> = {
   "botTeams.list": (db) => ({ value: { teams: shownTeams(db) } }),
-
-  /** What deleting the bot for good would change: the question before it names these. */
-  "bot.teams"(db, { botId }) {
-    if (typeof botId !== "string") return { refused: "Bad read." };
-    const teams = db
-      .prepare(
-        `SELECT id, name, lead_bot_id IS :bot AS leads,
-           (SELECT COUNT(*) FROM bot_team_chats JOIN tasks ON tasks.id = bot_team_chats.task_id
-              WHERE team_id = bot_teams.id AND tasks.bot_id = :bot) AS chats
-         FROM bot_teams WHERE removed_at IS NULL AND (chats > 0
-           OR id IN (SELECT team_id FROM bot_team_members WHERE bot_id = :bot))
-         ORDER BY rowid`,
-      )
-      .all({ bot: botId })
-      .map((row): BotTeamLeft => ({
-        id: String(row.id),
-        name: String(row.name),
-        leads: row.leads === 1,
-        chats: Number(row.chats),
-      }));
-    return { value: { teams } };
-  },
 };

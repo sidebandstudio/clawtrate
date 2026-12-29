@@ -1608,7 +1608,7 @@
   color: var(--text-muted);
 }
 
-.card .own-answer .icon-button {
+.card .own-answer .icon-button:where(:not([data-variant="quiet"])) {
   background: var(--bg-inverse);
   box-shadow: none;
   color: var(--text-inverse);
@@ -1707,6 +1707,18 @@
     grid-column: 1 / -1;
     grid-row: 2;
     margin-top: 2px;
+  }
+
+  /* When a queued run was due and what it waits for: a line of its own, whole. */
+  .messaged[data-due] > summary > .state {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-top: 2px;
+    white-space: normal;
+  }
+
+  .messaged[data-due] .messaged-first {
+    grid-row: 3;
   }
 
   .messaged[open] .messaged-first {
