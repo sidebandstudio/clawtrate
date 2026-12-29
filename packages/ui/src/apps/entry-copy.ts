@@ -7,6 +7,7 @@ import {
   utf8Bytes,
   type DraftChange,
 } from "@clawtrate/core";
+import type { Kept } from "../kept-drafts.ts";
 
 type Entry = { value: string; saved: string | null; token: string };
 export const fingerprint = (value: string) => sha256Hex(utf8Bytes(value));
@@ -42,6 +43,9 @@ function retry() {
   for (const [name, { value, token, saved }] of entries) {
     if (copied.has(token)) continue;
     try {
+      // Page notes also load this module on devices without browser storage.
+      const { localStorage } = globalThis as { localStorage?: Kept };
+      if (!localStorage) break;
       if (localStorage.getItem(name) !== saved) {
         dropEntry(name);
         continue;

@@ -3,7 +3,7 @@ import { dropEntry, extraEntries } from "./apps/entry-copy.ts";
 // Drafts are the person's unsent words: kept per gateway and task for this
 // viewer, in memory and, where the browser allows it, across reloads.
 const drafts = new Map<string, string>();
-type Kept = {
+export type Kept = {
   readonly length: number;
   key(at: number): string | null;
   getItem(key: string): string | null;
