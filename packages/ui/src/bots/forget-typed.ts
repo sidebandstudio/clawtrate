@@ -80,9 +80,7 @@ export function endGone(engineId: string, bots: readonly Pick<Bot, "id" | "creat
   const replied = repliedIn(engineId);
   for (const botId of new Set([...botsTypedFor(engineId), ...replied.keys()]))
     if (!there(botId)) forgetBot(engineId, botId, replied.get(botId) ?? []);
-  forgetInstructionsOf(engineId, (id, made) =>
-    bots.some((bot) => bot.id === id && (made === undefined || bot.createdAt === made)),
-  );
+  forgetInstructionsOf(engineId, there);
 }
 
 /** The engine of a computer in the list, for `forgetComputer` once it is removed. */

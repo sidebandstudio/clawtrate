@@ -181,6 +181,30 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     expect(writes).toEqual([]);
   });
 
+  it("#7413: going back a version keeps instructions visible through cleanup, editing and another update", async () => {
+    await open(20);
+    await type("Plans my week.");
+    // The released app discards everything whose whole suffix isn't a bot on its list.
+    const prefix = "clawtrate.instructions-draft.engine-a\n";
+    for (const key of storage.keys())
+      if (key.startsWith(prefix) && key.slice(prefix.length) !== "pip") storage.delete(key);
+    const old = prefix + "pip";
+    const draft = JSON.parse(storage.get(old) ?? "{}")["AGENTS.md"];
+    expect(draft).toMatchObject({ text: "Plans my week.", base: { name: "AGENTS.md" } });
+    // An edit made in that version writes only the fields it knows.
+    storage.set(
+      old,
+      JSON.stringify({ "AGENTS.md": { text: "Plans next week.", base: draft.base } }),
+    );
+    await open(20);
+    const { endGone } = await import("../src/bots/forget-typed.ts");
+    await act(async () => endGone("engine-a", [{ id: "pip", createdAt: 20 }]));
+    expect(field().props.value).toBe("Plans next week.");
+    await open(30);
+    expect(field().props.value).toBe("Waters the beds.");
+    expect(writes).toEqual([]);
+  });
+
   it("#7413: the first bot list after an update keeps both undated drafts with that bot alone", async () => {
     const old = "clawtrate.instructions-draft.engine-a\npip";
     storage.set(
@@ -199,7 +223,7 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     expect(button("Save")!.props.disabled).toBe(false);
     const { endGone } = await import("../src/bots/forget-typed.ts");
     await act(async () => endGone("engine-a", [{ id: "pip", createdAt: 20 }]));
-    expect(storage.has(old)).toBe(false);
+    expect(JSON.parse(storage.get(old)!)["SOUL.md"].createdAt).toBe(20);
     expect(page.hasUnsaved("engine-a", "pip", "SOUL.md", 20)).toBe(true);
     expect(page.hasUnsaved("engine-a", "pip")).toBe(false);
     await open(20);
@@ -226,7 +250,7 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     const page = await open(20);
     const { endGone } = await import("../src/bots/forget-typed.ts");
     await act(async () => endGone("engine-a", [{ id: "pip", createdAt: 20 }]));
-    expect(storage.has(old)).toBe(false);
+    expect(JSON.parse(storage.get(old)!)["SOUL.md"].createdAt).toBe(20);
     expect(field().props.value).toBe("Waters the beds.");
     expect(page.hasUnsaved("engine-a", "pip", "AGENTS.md", 20)).toBe(false);
     expect(page.hasUnsaved("engine-a", "pip", "SOUL.md", 20)).toBe(true);
@@ -245,7 +269,7 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     const { endGone } = await import("../src/bots/forget-typed.ts");
     const others = Array.from({ length: MAX_BOTS - 1 }, (_, n) => ({ id: `bot-${n}` }));
     endGone("engine-a", [{ id: "pip", createdAt: 20 }, ...others]);
-    expect(storage.has(old + "pip")).toBe(false);
+    expect(JSON.parse(storage.get(old + "pip")!)["AGENTS.md"].createdAt).toBe(20);
     expect(storage.get(old + "moss")).toBe(draft);
     await open(30);
     expect(field().props.value).toBe("Waters the beds.");
