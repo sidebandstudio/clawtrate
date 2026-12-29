@@ -1,8 +1,8 @@
 // A question's unsent answers, by connection, task and question, kept while its card is away
 // (another bot, Settings) and across a restart (`keepWords`). They go once the question is answered
-// or dismissed from here, or drawn closed, and with its task, bot or computer. An answer the bot's
-// program says is a secret stays in memory.
-import { keepWords, keptWords } from "../kept-drafts.ts";
+// or dismissed from here, or with its task, bot or computer. An unsent answer can still be copied
+// when another device answers. A secret stays in memory only while its question waits.
+import { isSecretWords, keepWords, keptWords } from "../kept-drafts.ts";
 
 /** Those of one kind of card. `holds`: whether any were given; `is`: whether a card wrote them. */
 export function keptAnswers<T>(
@@ -23,6 +23,7 @@ export function keptAnswers<T>(
     /** `secret`: kept while the app runs alone, never in the browser's storage. */
     set: (key: string, answers: T, secret = false) =>
       keepWords(at(key), holds(answers) ? JSON.stringify(answers) : "", secret),
+    isSecret: (key: string) => isSecretWords(at(key)),
     delete: (key: string) => keepWords(at(key), ""),
   };
 }

@@ -9,6 +9,7 @@ import { openBotSettings } from "./bot-settings-page.ts";
 import { startGapsEngine, type GapsEngine } from "./gaps-engine.ts";
 import { seedBot } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
+import { openMain, openViewer } from "./viewer.ts";
 
 let own: GapsEngine;
 test.beforeAll(async () => {
@@ -106,6 +107,7 @@ test("#4124: what was typed and not sent is back after a restart, only where it 
   await ownAnswer(page).press("Enter");
   await answeredAs(page, QUESTION, "Coast path");
   await expect.poll(() => kept(page)).not.toContain("Coast path");
+  await expect(page.getByRole("region", { name: "Your unsent answer" })).toHaveCount(0);
   const left = await kept(page);
   expect(left).not.toContain("Fern");
   expect(left).not.toContain("Waters the beds");
@@ -141,6 +143,98 @@ test("#4124: what was typed for a bot goes with it: at once when it can't come b
       await page.reload();
     }
     for (const each of words) await expect.poll(() => kept(page)).not.toContain(each);
+  }
+});
+
+test("#7284: an answer on another device leaves my words to copy or discard and typing on sends nothing", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const botId = await seedBot(own.url, "Betony");
+  const other = await openViewer(own.url);
+  try {
+    await page.goto(own.url);
+    await asks(page, "Betony");
+    const key = await openMain(other, botId);
+    const question = () => other.state().transcripts[key]?.questions[0];
+    await expect.poll(() => question()?.status).toBe("pending");
+    const box = page.getByTestId("composer-input");
+    await box.fill("A separate message");
+    const words = "Along the river\n  past the mil";
+    await ownAnswer(page).fill(words);
+    await expect(ownAnswer(page)).toBeFocused();
+    await other.call({
+      type: "answerQuestion",
+      key,
+      questionId: question()!.id,
+      answers: { answer: [{ option: 0 }] },
+    });
+
+    const unsent = page.getByRole("region", { name: "Your unsent answer" });
+    await expect(unsent).toContainText("This question was answered on another device.");
+    await expect(page.getByTestId("transcript")).toBeFocused();
+    await page.keyboard.type("l");
+    await page.keyboard.press("Enter");
+    await expect(box).toHaveValue("A separate message");
+    await expect(card(page)).toHaveCount(0);
+    await answeredAs(page, QUESTION, "Lake loop");
+    await unsent.getByRole("button", { name: "Copy" }).click();
+    await expect(unsent.locator("[data-copied]")).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(words);
+    await expect(unsent.locator(".unsent-answer")).toHaveText(words);
+    await page.reload();
+    await openBot(page, "Betony");
+    await expect(unsent.locator(".unsent-answer")).toHaveText(words);
+    await unsent.getByRole("button", { name: "Discard" }).click();
+    await expect(unsent).toHaveCount(0);
+    expect(await kept(page)).not.toContain("Along the river");
+    await expect(box).toHaveValue("A separate message");
+  } finally {
+    other.close();
+  }
+});
+
+test("#7284: Stop leaves an open answer in place and neither Stop nor an answer elsewhere exposes a secret", async ({
+  page,
+}) => {
+  const other = await openViewer(own.url);
+  try {
+    for (const [name, secret, stop] of [
+      ["Teasel", false, true],
+      ["Cowslip", true, true],
+      ["Foxglove", true, false],
+    ] as const) {
+      const botId = await seedBot(own.url, name);
+      await page.goto(own.url);
+      await asks(page, name, secret ? "Please ask for the gate key" : undefined);
+      const key = await openMain(other, botId);
+      const question = () => other.state().transcripts[key]?.questions[0];
+      await expect.poll(() => question()?.status).toBe("pending");
+      const words = secret ? "made-up-fern-key" : "Follow the stream";
+      await ownAnswer(page).fill(words);
+      if (stop) await other.call({ type: "stopRun", key, runId: question()!.runId });
+      else
+        await other.call({
+          type: "answerQuestion",
+          key,
+          questionId: question()!.id,
+          answers: { answer: ["another-made-up-key"] },
+        });
+      if (secret) {
+        await expect(ownAnswer(page)).toHaveCount(0);
+        await expect(page.getByTestId("composer-input")).not.toBeFocused();
+        await expect(page.locator("body")).not.toContainText(words);
+        expect(await kept(page)).not.toContain(words);
+      } else {
+        await expect(card(page)).toContainText("This run was stopped.");
+        await expect(ownAnswer(page)).toBeFocused();
+        await expect(ownAnswer(page)).toHaveValue(words);
+      }
+      await expect(page.getByTestId("composer-input")).toHaveValue("");
+      await expect(page.getByRole("region", { name: "Your unsent answer" })).toHaveCount(0);
+    }
+  } finally {
+    other.close();
   }
 });
 

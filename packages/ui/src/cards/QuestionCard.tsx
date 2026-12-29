@@ -6,7 +6,7 @@
 
 import { questionKind, type QuestionCard as Question, type QuestionItem } from "@clawtrate/core";
 import { severalSentences } from "@clawtrate/engine/question-words";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCardEnv } from "./context.tsx";
 import { keptAnswers, recordOf } from "./kept-answers.ts";
 import { answeredRows, LETTERS, questionName, questionNote } from "./model.ts";
@@ -16,6 +16,7 @@ import {
   CloseIcon,
   focusField,
   Glyph,
+  useAnnounce,
   useRawDisclosure,
   type RawContent,
 } from "./parts.tsx";
@@ -50,7 +51,10 @@ import { secretOver } from "./placement.ts";
 import { settlingRaw } from "./raw.ts";
 import { useAnswerMask } from "../answer-mask.tsx";
 import { useBridge } from "../bridge.tsx";
+import { CopyFace, useCopied } from "../copied.tsx";
+import { GONE_WORDS } from "../gone-chat.ts";
 import { QuestionText } from "../Markdown.tsx";
+import { SECRET_WORDS } from "../secret-draft.ts";
 import { shownStamp } from "../stamp.ts";
 import { clockTime, engineMachine } from "../format.ts";
 import { draftScopeOf } from "../legacy-drafts.ts";
@@ -119,6 +123,117 @@ const keptDrafts = keptAnswers<Drafts>(
 );
 const draftKeyOf = ({ connection, taskKey }: ReturnType<typeof useCardEnv>, id: string) =>
   `${draftScopeOf(connection) ?? ""}|${taskKey}|${id}`;
+
+// The record can arrive before the reply to a press here. A refused press leaves the
+// draft in place, even when another device answered while the press was on its way.
+const presses = new Map<string, Promise<string | null>>();
+const STOPPED = "This run was stopped.";
+
+/** The engine keeps a closed question in the record, even when withOpenQuestions
+ * leaves it out of the chat. Only this device's unsent words still need a place. */
+export function UnsentAnswers() {
+  const env = useCardEnv();
+  if (!env.connection.engine || env.othersChat || !draftScopeOf(env.connection)) return null;
+  return env.transcripts[env.taskKey]?.questions.map((card) => {
+    if (card.status === "pending" || (card.raw as { kind?: string } | null)?.kind !== "question")
+      return null;
+    const draftKey = draftKeyOf(env, card.id);
+    return <UnsentAnswer key={draftKey} draftKey={draftKey} card={card} />;
+  });
+}
+
+function UnsentAnswer({ draftKey, card }: { draftKey: string; card: Question }) {
+  const env = useCardEnv();
+  const title = useId();
+  const announce = useAnnounce();
+  const { copied, copy } = useCopied();
+  const [words, setWords] = useState("");
+  const hidden =
+    keptDrafts.isSecret(draftKey) ||
+    card.delivery !== undefined ||
+    card.questions.some((item) => item.secret);
+  useLayoutEffect(() => {
+    if (hidden) {
+      keptDrafts.delete(draftKey);
+      return;
+    }
+    let here = true;
+    const read = () => {
+      if (!here) return;
+      const drafts = keptDrafts.get(draftKey);
+      if (!drafts) return setWords("");
+      const own = card.questions
+        .map(({ id }) => draftOf(drafts, id).own)
+        .filter((text) => text.trim() !== "")
+        .join("\n\n");
+      setWords(own);
+      if (!own) keptDrafts.delete(draftKey);
+    };
+    const press = presses.get(draftKey);
+    if (press) void press.then(read);
+    else read();
+    return () => {
+      here = false;
+    };
+  }, [card, draftKey, hidden]);
+
+  if (hidden || !words) return null;
+  const line =
+    card.status === "answered"
+      ? "This question was answered on another device."
+      : env.runOf(card.runId)?.state === "stopped" || card.status === "cancelled"
+        ? STOPPED
+        : SECRET_WORDS.closed.title;
+  return (
+    <section className="card request" aria-labelledby={title}>
+      <h2 id={title} className="request-title">
+        Your unsent answer
+      </h2>
+      <p className="request-foot" role="status">
+        {line}
+      </p>
+      <p className="unsent-answer" tabIndex={0}>
+        {words}
+      </p>
+      <div className="request-actions">
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          onClick={() =>
+            void copy(words).then((result) =>
+              announce(result === "copied" ? "Copied." : "Couldn't copy."),
+            )
+          }
+        >
+          <CopyFace copied={copied}>{GONE_WORDS.copy}</CopyFace>
+        </button>
+        <button
+          type="button"
+          className="button"
+          onClick={(event) => {
+            event.currentTarget.closest<HTMLElement>(".transcript")?.focus({ preventScroll: true });
+            keptDrafts.delete(draftKey);
+            setWords("");
+          }}
+        >
+          {GONE_WORDS.discard}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+// Before the field disappears, give its keyboard to the transcript. Otherwise both the
+// card and the chat try to restore lost focus to the message box. A press here makes
+// the field read-only and keeps the usual return to the message box.
+function answerField(field: HTMLTextAreaElement | null) {
+  if (!field) return;
+  return () => {
+    if (!field.readOnly && field === document.activeElement)
+      field.closest<HTMLElement>(".transcript")?.focus({ preventScroll: true });
+  };
+}
 
 export function QuestionCardView({
   card,
@@ -308,7 +423,8 @@ function PendingQuestion({
   const plain = asksApproval(card);
   const instant = answersAtOnce(items);
   // Only the run that asked takes a private answer: once it is over, the card takes none.
-  const over = secretOver(card, env.runOf(card.runId));
+  const run = env.runOf(card.runId);
+  const over = secretOver(card, run);
   const draftKey = draftKeyOf(env, card.id);
   const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey) ?? {});
   const setDrafts = (next: Drafts) => {
@@ -345,7 +461,10 @@ function PendingQuestion({
     setRefused(null);
     const over = card.error;
     // Sent through the card's own `invoke`, which sends nothing this connection may not answer.
-    void pressQuestion(bridge, env.invoke, shown, command).then((reason) => {
+    const result = pressQuestion(bridge, env.invoke, shown, command);
+    presses.set(draftKey, result);
+    void result.then((reason) => {
+      if (presses.get(draftKey) === result) presses.delete(draftKey);
       if (reason === null) keptDrafts.delete(draftKey);
       setRefused(reason === null ? null : { words: reason, over });
       setPressing(false);
@@ -491,6 +610,13 @@ function PendingQuestion({
           </button>
         )}
       </header>
+      {!over &&
+        run?.state === "stopped" &&
+        items.some((item) => !item.secret && draftFor(item.id).own.trim()) && (
+          <p className="request-ended" role="status">
+            {STOPPED}
+          </p>
+        )}
       {over && !readOnly && (
         <p className="request-ended">
           {QUESTION_WORDS.asksAgain(name, card.delivery === "not-given")}
@@ -550,6 +676,7 @@ function PendingQuestion({
             {item.allowsOther && !readOnly && (
               <div className="own-answer" data-keeps-words="" onMouseDown={focusField}>
                 <textarea
+                  ref={answerField}
                   {...answer.field}
                   rows={1}
                   aria-label={ownAnswerName(several, number)}

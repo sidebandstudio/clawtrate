@@ -430,6 +430,8 @@ export function keepWords(key: string, words: string, memoryOnly = false): void 
   if (keptWords(key) !== words)
     writeDraft(WORDS + key, words && `${Date.now()} ${words}`, memoryOnly);
 }
+/** Whether these words were typed as a secret, even if the question is no longer shown. */
+export const isSecretWords = (key: string): boolean => isSecretDraft(WORDS + key);
 /** The keys words are kept under. Those past their time go: read as the app opens (`Shell`). */
 export const wordKeys = (): string[] =>
   draftKeys(WORDS)
