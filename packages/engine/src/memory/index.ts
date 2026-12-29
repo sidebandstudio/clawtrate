@@ -469,6 +469,16 @@ export function remember(
       const added = after.length === items.length + 1 ? after.at(-1)!.text : undefined;
       const there = items.find((item) => oneLine(item.text) === oneLine(added ?? line));
       if (there !== undefined) {
+        // Knowledge gives the existing note a new source below. Its visible words alone can
+        // match a different link, and one source label would apply to every copy of those words.
+        if (
+          source.by === "person" &&
+          source.from !== undefined &&
+          (asTyped(memoryItemSource(content, there)).trim() !== asTyped(text).trim() ||
+            items.some((item) => item !== there && item.text === there.text))
+        ) {
+          throw new BotError("invalid", asMessage(SAME_WORDS));
+        }
         saved = { text: there.text, existed: true };
         return undefined;
       }

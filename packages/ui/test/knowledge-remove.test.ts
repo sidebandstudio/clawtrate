@@ -82,6 +82,7 @@ async function page() {
     await act(async () => (found.props.onClick as () => void)());
   };
   return {
+    root: tree.root,
     said,
     until,
     press,
@@ -101,6 +102,25 @@ async function page() {
     },
   };
 }
+
+it("#7152: Knowledge keeps the proposed link in the form when its words are taken", async () => {
+  const e = await page();
+  const remember = e.root.findAll(
+    (node) => node.props.role === "radio" && words(node).includes("Remember this"),
+  )[0]!;
+  await act(async () => (remember.props.onClick as () => void)());
+  const field = () => e.root.findAll((node) => node.type === "textarea")[0]!;
+  const value = MOVED.slice(2).trim();
+  const change = field().props.onChange as (event: { target: { value: string } }) => void;
+  await act(async () => change({ target: { value } }));
+  await e.press("Remember for Ada");
+  const why = "Another note already has these words";
+  await e.until(() => e.said.length > 0 || e.text().includes(why));
+  expect(e.said).toEqual([]);
+  expect(e.text()).toContain(why);
+  expect(field().props.value).toBe(value);
+  expect(e.file()).toBe(PLAN + OTHER);
+});
 
 describe("#6390: Remove on a memory in Knowledge", () => {
   it("#6390: a link changed elsewhere stays when the page lists it before the answer", async () => {
