@@ -6,7 +6,10 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { BOT_DECIDERS, onceChosen } from "../src/bots/record.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { ENGINE_PROTOCOL } from "../src/index.ts";
+import { EVENT_RETENTION_MS } from "../src/log.ts";
+import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
+import { connect, owner, serve, type Frame } from "./socket.ts";
 
 type Given = Record<string, unknown>;
 
@@ -61,7 +64,7 @@ function pip() {
     tasks: db.prepare("SELECT * FROM tasks").all(),
     events: db.prepare("SELECT MAX(sequence) AS last FROM events").get(),
   });
-  return { record, commit, chat, lists, own, bot, all };
+  return { record, db, commit, chat, lists, own, bot, all };
 }
 const NONE = { model: null, effort: null };
 
@@ -164,6 +167,34 @@ describe("#5918: the chats of a bot that changes to another program", () => {
     expect(e.own(taskId)).toEqual(NONE);
   });
 
+  it("#7831: have theirs again after Undo of a bot's own move, but for one chosen for since or deleted", () => {
+    const e = pip();
+    const [both, effort, archived, since, plain, deleted] = [
+      e.chat({ model: "gpt-y", effort: "high" }),
+      e.chat({ effort: "low" }),
+      e.chat({ model: "gpt-z" }),
+      e.chat({ model: "gpt-y" }),
+      e.chat(),
+      e.chat({ model: "gpt-y" }),
+    ];
+    e.commit("task.archive", { taskId: archived });
+    const move = { ...CLAUDE, by: "bot", taskId: plain };
+    expect(e.commit("bot.update", move, "effect:move").receipt.error).toBeNull();
+    for (const taskId of [both, effort, archived, since]) expect(e.own(taskId)).toEqual(NONE);
+    e.commit("task.model.set", { taskId: since, model: "sonnet" });
+    expect(e.commit("task.delete", { taskId: deleted }).receipt.error).toBeNull();
+    // What the chats had is still known once the move's events are gone.
+    e.record.prune(5000 + 3 * EVENT_RETENTION_MS);
+    expect(e.commit("bot.runs-on.undo", { changeId: "effect:move" }).receipt.error).toBeNull();
+    expect(e.bot()).toMatchObject({ agent: "codex", model: "gpt-x" });
+    expect(e.own(both)).toEqual({ model: "gpt-y", effort: "high" });
+    expect(e.own(effort)).toEqual({ model: null, effort: "low" });
+    expect(e.own(archived)).toEqual({ model: "gpt-z", effort: null });
+    // Chosen on the program it leaves, so that goes back to the bot's as with any move.
+    for (const taskId of [since, plain]) expect(e.own(taskId)).toEqual(NONE);
+    expect(e.record.shell().bots[0]!.ownModels).toEqual({ chats: 3, effort: true });
+  });
+
   it("#5918: a move whose answer was lost is made once, and a model chosen in a chat since stays", () => {
     const e = pip();
     const taskId = e.chat({ model: "gpt-y" });
@@ -175,5 +206,85 @@ describe("#5918: the chats of a bot that changes to another program", () => {
     // Pressed again as a new request: the bot is there already, so its chats are left alone.
     expect(e.commit("bot.update", CLAUDE).receipt.error).toBeNull();
     expect(e.own(taskId)).toEqual({ model: "sonnet", effort: null });
+  });
+});
+
+describe("#7831: what a bot's move keeps of its chats for Undo is the engine's alone", () => {
+  /** A move of Pip's that took a chat's own model, said in `said`, and an app on `said`'s engine. */
+  async function moved(role: string) {
+    const e = pip();
+    const said = e.chat();
+    const other = e.chat({ model: "gpt-own", effort: "high" });
+    const member = role === "a Member";
+    if (member) addPerson(e.db, "Sam", "member", Date.now());
+    const token = member && addDevice(e.record, e.db, "Sam", ["read", "operate", "manage"]);
+    const { port } = await serve(e.record);
+    const peer = token ? await connect(port) : await owner(port);
+    if (token) peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    const next = async (match: (frame: Frame) => boolean) => {
+      for (;;) {
+        const frame = await peer.next();
+        if (match(frame)) return frame;
+      }
+    };
+    const move = () => {
+      const to = { agent: "claude", subscription: "claude", model: null, effort: null };
+      const change = { ...to, by: "bot", taskId: said };
+      expect(e.commit("bot.update", change, "effect:move").receipt.error).toBeNull();
+      expect(e.own(other)).toEqual(NONE);
+    };
+    const follow = (after?: number) =>
+      peer.send({
+        t: "follow",
+        stream: "task",
+        taskId: said,
+        ...(after !== undefined && { after }),
+      });
+    /** The frame has the line, and nothing in it of the other chat. */
+    const holdsBack = (frame: Frame) => {
+      const text = JSON.stringify(frame);
+      expect(text).toContain('"kind":"runs-on-changed"');
+      for (const kept of ['"chats"', other, "gpt-own"]) expect(text).not.toContain(kept);
+      const { line } = e.record.snapshot(said).messages.find((each) => each.line != null)!;
+      expect(line).toMatchObject({ chats: [{ taskId: other, model: "gpt-own", effort: "high" }] });
+    };
+    return { ...e, said, peer, next, move, follow, holdsBack };
+  }
+
+  describe.each([["the owner"], ["a Member"]])("%s", (role) => {
+    it("#7831: isn't sent it as the bot moves", async () => {
+      const s = await moved(role);
+      s.follow();
+      await s.next(({ t }) => t === "task.snapshot");
+      s.move();
+      const live = (frame: Frame) =>
+        frame.t === "task.events" && JSON.stringify(frame).includes("runs-on-changed");
+      s.holdsBack(await s.next(live));
+    });
+
+    it("#7831: isn't sent it with the chat as it opens", async () => {
+      const s = await moved(role);
+      s.move();
+      s.follow();
+      s.holdsBack(await s.next(({ t }) => t === "task.snapshot"));
+    });
+
+    it("#7831: isn't sent it on catching up after being away", async () => {
+      const s = await moved(role);
+      const before = s.record.snapshot(s.said).sequence;
+      s.move();
+      s.follow(before);
+      s.holdsBack(await s.next(({ t }) => t === "task.events" || t === "task.snapshot"));
+    });
+
+    it("#7831: isn't sent it with a page of earlier messages", async () => {
+      const s = await moved(role);
+      s.move();
+      s.commit("message.send", { taskId: s.said, text: "Thanks." });
+      const before = s.record.snapshot(s.said).messages.at(-1)!.id;
+      const payload = { taskId: s.said, before };
+      s.peer.send({ t: "read", id: "page", kind: "task.history", payload });
+      s.holdsBack(await s.next(({ id }) => id === "page"));
+    });
   });
 });

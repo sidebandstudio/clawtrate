@@ -144,6 +144,21 @@ describe("Get help on the engine", () => {
     expect(lines(true)[1]).toEqual(["computer", "ok", "Spare laptop is connected."]);
   });
 
+  it("#7464: Get help says a signed-in program needs a plan without offering sign-in again", () => {
+    const checks = engineHelpChecks(
+      {
+        agents: [{ agent: "claude", state: "needs-plan", signInCommand: null }],
+      },
+      OWNER,
+    );
+    const program = checks.find((each) => each.id === "program");
+    expect(program).toMatchObject({
+      outcome: "problem",
+      reason: "It needs a paid plan to run bots.",
+    });
+    expect(program).not.toHaveProperty("fix");
+  });
+
   it("#1649: a subscription goes by the name Providers shows, in each of its lines", () => {
     const line = (subscription: { id: string; name: string }, more: object = {}) =>
       engineHelpChecks(

@@ -240,7 +240,7 @@ describe("the engine through the push sender", () => {
     const { port } = await serve(record, { clock, push: { url } });
     const me = await owner(port);
     const { phone, token, welcome } = await pair(port, me);
-    expect(welcome).not.toHaveProperty("pushWidgets");
+    expect(welcome).toMatchObject({ pushWidgets: true, pushActivities: true });
     const activityStart = await registerFor(url, "activity-start");
     const address = await registerFor(url, "activity");
     expect(await ask(phone, "call", "device.push.set", { activityStart })).toMatchObject({

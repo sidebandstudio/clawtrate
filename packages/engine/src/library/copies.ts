@@ -42,6 +42,8 @@ import {
   removeSkill,
   restoreSkill,
   skillBackTaken,
+  skillToArchive,
+  type ListedSkillRemoval,
 } from "../bots/skill-edits.ts";
 import { isOther, readSkillFiles, type Room } from "../bots/skill-files.ts";
 import { splitSkill } from "../bots/skill-file.ts";
@@ -75,8 +77,8 @@ import { linkTo, sameId, type SeenLink } from "./shared-link.ts";
 export const LIBRARY_PLACE_MAX_MS = 2_000;
 
 // These are read in an app, on any computer: "the bot's computer" is the one this engine runs on.
-export const LIBRARY_COPY_TAKEN =
-  "This bot has its own skill with this name. Rename or remove it to get the shared one.";
+const nameTaken = "This bot has its own skill with this name.";
+export const LIBRARY_COPY_TAKEN = `${nameTaken} Rename or remove it to get the shared one.`;
 export const LIBRARY_COPY_DISK_FULL =
   "The bot's computer has no disk space left, so this skill wasn't copied. The next run tries again.";
 export const LIBRARY_COPY_UNWRITABLE =
@@ -115,6 +117,7 @@ const notUpToDate = "This skill isn't up to date for this bot";
 const notRemoved = "This skill couldn't be removed";
 /** Why a skill waits, in short, for a person who may not change the bot. */
 export const inShort = (why: string): string => {
+  if (why === LIBRARY_COPY_TAKEN) return nameTaken;
   const begins = [ownIsKept, notUpToDate, notRemoved].find((each) =>
     why.startsWith(`${each}, because `),
   );
@@ -280,7 +283,13 @@ export interface LibraryCopies {
    * An app's Remove of the bot's skill `name`, when it is a shared one's copy: off for the bot, and out
    * of its folder, a changed copy to its archive. Answers what `restore` takes, or undefined.
    */
-  remove(botId: string, name: string, at: number, from?: From): string | undefined;
+  remove(
+    botId: string,
+    name: string,
+    at: number,
+    from?: From,
+    listed?: ListedSkillRemoval,
+  ): string | undefined;
   /** Undoes that: on again, or a changed copy back as the bot's own. Answers its name, or undefined. */
   restore(botId: string, archived: string, at: number, from?: From): string | undefined;
   /** The bot's `skills/<name>` went to its archive as `archived` by Undo: off for it, if shared. */
@@ -1538,7 +1547,7 @@ export function createCopies(options: {
       return work;
     },
     ownWaiting,
-    remove(botId, name, at, from) {
+    remove(botId, name, at, from, listed) {
       const copy = rows
         .copyIds(botId)
         .map((skillId) => rows.copy(skillId, botId))
@@ -1548,11 +1557,13 @@ export function createCopies(options: {
       // Nothing there to remove: refused as any skill the bot hasn't got.
       if (seen === "none" || seen === "empty") return undefined;
       const given = givenOf(copy);
-      const gone = isOneOf(seen, given)
-        ? moveAside(botId, skillsOf(botId), name, given)
-        : undefined;
+      let gone: string | undefined;
+      if (isOneOf(seen, given)) {
+        if (listed) skillToArchive(botsRoot, botId, name, listed);
+        gone = moveAside(botId, skillsOf(botId), name, given);
+      }
       let archived = `${name}-${Math.floor(at)}`;
-      if (gone === undefined) archived = removeSkill(botsRoot, botId, name, at);
+      if (gone === undefined) archived = removeSkill(botsRoot, botId, name, at, listed);
       else {
         unlink(botId, name);
         remove(gone);

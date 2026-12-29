@@ -10,7 +10,7 @@
 // in its words; a skill's, a setting's and a deleted bot's carry `undo-unfinished` when pressing Undo
 // again may work.
 import type { EngineLine } from "@clawtrate/core";
-import { SETTING_UNDO_UNFINISHED, type ShellBot } from "@clawtrate/engine/wire";
+import { FAULT_UNKNOWN, SETTING_UNDO_UNFINISHED, type ShellBot } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
@@ -36,8 +36,8 @@ async function undoCall(client: EngineClient, kind: string, payload: Record<stri
     await client.call(kind, payload);
   } catch (error) {
     const kind = "undo-unfinished";
-    // An engine that has no such kind for it says only "failed" when its record or a file failed.
-    if (error instanceof EngineRefusal && error.reason === "failed") {
+    // An engine that has no such kind for it says only that it failed when its record or a file did.
+    if (error instanceof EngineRefusal && error.reason === FAULT_UNKNOWN) {
       throw new EngineRefusal(SETTING_UNDO_UNFINISHED, undefined, undefined, kind);
     }
     if (error instanceof EngineRefusal || error instanceof NotAvailable) throw error;
