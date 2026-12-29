@@ -29,7 +29,7 @@ export function AllowedList({
   mac,
   from,
 }: {
-  bot: Pick<Bot, "allowed" | "allowedAt">;
+  bot: Pick<Bot, "allowed" | "allowedAt" | "worksOn">;
   label: string;
   className: string;
   testId: string;
@@ -43,7 +43,8 @@ export function AllowedList({
   const machines = useClawtrateSelector((state) => state.workMachines);
   const home = useClawtrateSelector((state) => machineName(state.connection));
   const allowed = bot.allowed ?? [];
-  const several = allowed.some((action) => action.on !== undefined);
+  const showComputer =
+    bot.worksOn !== undefined || allowed.some((action) => action.on !== undefined);
   // Two can read the same once this device's own credential is hidden in them.
   const keys = rowKeys(allowed.map((action) => JSON.stringify(action)));
   const remove = from === undefined ? "Remove" : `Remove from ${from}:`;
@@ -63,7 +64,7 @@ export function AllowedList({
         const row = allowedRow(action);
         const at = bot.allowedAt?.[index];
         const { on } = action;
-        const only = !several
+        const only = !showComputer
           ? undefined
           : allowedOnlyOn(
               on === undefined ? home : machines?.find((machine) => machine.id === on)?.name,

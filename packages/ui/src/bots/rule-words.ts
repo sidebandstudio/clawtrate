@@ -293,7 +293,7 @@ export function rulesSummary(rules: Rules | undefined): string {
 /** Under the rules, what the bot does without asking. */
 export const ALLOWED_LABEL = "Allowed without asking";
 export const allowedLead = (name: string, asks = true, decides?: string, ruled = false) =>
-  `You answered Always allow for these. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name, ruled)}`;
+  `Answered with Always allow. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name, ruled)}`;
 /** Said once one is removed. `ruled`: the bot has a rule to ask (`hasAskRule`). */
 export const allowedRemoved = (name: string, asks: boolean, decides?: string, ruled = false) =>
   decides !== undefined
@@ -357,7 +357,7 @@ export function allowedRow(action: AllowedAction): { title: string; detail: stri
   };
 }
 
-/** Under each action of a bot allowed something on another computer: each counts only where it was. */
+/** A saved answer counts only on its original computer, even after the bot moves. */
 export const allowedOnlyOn = (computer: string | undefined): string =>
   `Only on ${computer ?? "another computer"}`;
 

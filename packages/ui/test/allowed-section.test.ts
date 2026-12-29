@@ -223,6 +223,13 @@ describe("#4315: Settings › Allowed without asking", () => {
     ]);
   });
 
+  it("#7292: a bot working elsewhere still names the home computer on its only saved answer", () => {
+    const away = draw([bot("pip", "Pip", { allowed: [COMMAND], worksOn: "other" })]);
+    expect(away.text).toContain("Run a command git status Only on studio Remove");
+    expect(away.removes).toEqual([["Pip: Run a command: git status (Only on studio)", true]]);
+    expect(draw([bot("pip", "Pip", { allowed: [COMMAND] })]).text).not.toContain("Only on");
+  });
+
   it("#4315: a bot that may use the Mac has a row for it, which only the owner can remove", () => {
     const bots = [bot("pip", "Pip", { canUseMac: true, allowed: [COMMAND], allowedAt: [AT] })];
     expect(draw(bots).removes).toEqual([
@@ -389,7 +396,7 @@ describe("#4315: Settings › Allowed without asking", () => {
         }),
       );
     expect(rules("kiro")).toContain(
-      "You answered Always allow for these. Kiro decides by itself when it asks, whatever is on this list.",
+      "Answered with Always allow. Kiro decides by itself when it asks, whatever is on this list.",
     );
     expect(rules("kiro")).not.toContain("asks again");
     expect(rules(undefined)).toContain("Remove one and Otto asks again.");
