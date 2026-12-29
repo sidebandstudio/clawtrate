@@ -29,7 +29,7 @@ export function notSentDelete(reason: NotSentReason): string {
  * "Not confirmed", never "Couldn't": it may have landed.
  */
 export function switchNote(
-  word: "pause" | "resume" | "confirm the team",
+  word: "pause" | "resume" | "confirm the team" | "skip this run" | "undo the skip",
   result: RoutineWrite,
   subject?: string,
 ): string | null {

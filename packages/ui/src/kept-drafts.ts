@@ -1,7 +1,9 @@
+import { dropEntry, extraEntries } from "./apps/entry-copy.ts";
+
 // Drafts are the person's unsent words: kept per gateway and task for this
 // viewer, in memory and, where the browser allows it, across reloads.
 const drafts = new Map<string, string>();
-type Kept = {
+export type Kept = {
   readonly length: number;
   key(at: number): string | null;
   getItem(key: string): string | null;
@@ -212,6 +214,8 @@ function write(
  */
 const unkept = new Map<string, number>();
 export const unkeptDrafts = (): ReadonlyMap<string, number> => unkept;
+/** What is written for `key` next is for this page alone, until it is empty. */
+export const keepHere = (key: string): void => void unkept.set(key, Date.now());
 const unkeptReaders = new Set<() => void>();
 export function onUnkept(listener: () => void): () => void {
   unkeptReaders.add(listener);
@@ -321,6 +325,17 @@ export const holdsKept = (key: string): boolean =>
 export const isSecretDraft = (key: string): boolean => (unkept.get(key) ?? Infinity) < Infinity;
 /** Whether this window wrote the words of `key`: it reads any other from the browser each time. */
 export const typedHere = (key: string): boolean => drafts.has(key);
+/**
+ * What the message box on screen shows: another window that ends the chat ends what the browser keeps
+ * of its words too, also of a draft this window has only read (`unsent-message.ts`).
+ */
+let onScreen = { key: "", words: "" };
+export const showsWords = (key: string, words: string): void => void (onScreen = { key, words });
+/** The words of `key` now: another window's where it wrote them last, else those shown here. */
+export function wordsNow(key: string): string {
+  const kept = unkept.has(key) ? "" : keptDraft(key);
+  return kept || readDraft(key) || (onScreen.key === key ? onScreen.words : "");
+}
 /** The words of `key` that the browser refused are kept there after all, as another window wrote them. */
 export function keptAfterAll(key: string): void {
   if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
@@ -440,6 +455,7 @@ export function forgetWords(engineId: string | null, taskKey?: string): void {
 /** The entries waiting for that app, or for any app of an engine that was removed, go for good. */
 export function forgetAppWrites(engineId: string, appId?: string): void {
   const start = `clawtrate.app-writes.${engineId}.${appId === undefined ? "" : `${appId}:`}`;
+  for (const [name] of extraEntries()) if (name.startsWith(start)) dropEntry(name);
   try {
     const local = storage();
     const keys = Array.from({ length: local.length }, (_, i) => local.key(i));

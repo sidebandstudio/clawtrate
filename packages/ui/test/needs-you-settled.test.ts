@@ -3,6 +3,7 @@
 import type { Bot, Task, TaskAsking } from "@clawtrate/core";
 import { createElement } from "react";
 import { expect, it } from "vitest";
+import { needsYouRows } from "../src/needs-you/fold.ts";
 import { NeedsYou } from "../src/needs-you/NeedsYou.tsx";
 import { act, create, setUpRailWorld } from "./rail-harness.ts";
 
@@ -31,7 +32,7 @@ async function list() {
   let left = 0;
   const drawn = (moss: Task[], lark: Task[]) =>
     createElement(NeedsYou, {
-      ...{ bots: BOTS, tasksByBot: { moss, lark }, teams: undefined },
+      open: needsYouRows(BOTS, { moss, lark }),
       ...{ on: undefined, asked: false },
       onOpen: (botId: string, key: string) => went.push(`${botId}/${key}`),
       onLeft: () => void (left += 1),

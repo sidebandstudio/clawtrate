@@ -16,12 +16,7 @@ export function endRoutineDraft(on: string, key: string): boolean {
   return !keptDraft(at) || keptDraft(at) === "null";
 }
 
-export function storeRoutine(
-  on: string,
-  key: string,
-  left: Left,
-  pending = false,
-): string | undefined {
+export function storeRoutine(on: string, key: string, left: Left): string | undefined {
   const { original, accepted, mine, opening, draft } = left;
   let missingFiles = left.missingFiles;
   const strip = (d: Draft, base = original) => {
@@ -32,7 +27,8 @@ export function storeRoutine(
   };
   // Keep the version seen before editing, without run history or access decisions.
   const row = {
-    pending,
+    pending: !!left.commandId,
+    commandId: left.commandId,
     original,
     accepted: accepted && {
       ...fieldsOf(accepted),

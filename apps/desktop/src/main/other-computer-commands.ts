@@ -24,6 +24,7 @@ export type OtherComputerCommand = Extract<
       | "otherComputerCancel"
       | "otherComputerUse"
       | "otherComputerForget"
+      | "otherComputerSave"
       | "otherComputerRename"
       | "otherComputerPhoneCode"
       | "otherComputerLocalNetwork";
@@ -75,7 +76,9 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
   type Answer = BridgeResultFor<C>;
   // Refused, as a value of the command's own kind.
   const refused = () =>
-    (command.type === "useBotHome" || command.type === "otherComputerCancel"
+    (command.type === "useBotHome" ||
+    command.type === "otherComputerCancel" ||
+    command.type === "otherComputerSave"
       ? false
       : command.type === "otherComputerRead"
         ? { kind: "invalid" }
@@ -103,6 +106,8 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
         return (await computers.use(command.computer)) as Answer;
       case "otherComputerForget":
         return (await computers.forget(command.homeId)) as Answer;
+      case "otherComputerSave":
+        return (await computers.savePairing(command.homeId)) as Answer;
       case "otherComputerRename":
         return (await computers.rename(command.homeId, command.name)) as Answer;
       case "otherComputerLocalNetwork":

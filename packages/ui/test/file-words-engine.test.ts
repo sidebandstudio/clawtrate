@@ -8,6 +8,7 @@ import {
   ENGINE_EXPORT_INTRO,
   ENGINE_MODELS_READING,
   importUnavailable,
+  importAgentLine,
   MODELS_READING,
   engineChangedSince,
   engineNoAccountLine,
@@ -44,7 +45,10 @@ describe("a bot file's words on the engine", () => {
       LABEL_CUT,
     ];
     for (const line of words) expect(line).not.toMatch(/gateway/i);
-    expect(exportFacts(engine, [], null)).toContainEqual(["Model", "Codex picks"]);
+    expect(exportFacts(engine, [], null)).toContainEqual([
+      "Model",
+      "The other computer chooses a ready agent and its default model.",
+    ]);
     expect(exportFileLine("SOUL.md", { state: "missing" }, true)).toBe("Personality · none");
     expect(exportFileLine("AGENTS.md", { state: "missing" }, true)).toBe("How it works · none");
     expect(ENGINE_DROP_LIMIT).toBe("At most 5 MB. Reading it changes nothing here.");
@@ -54,6 +58,20 @@ describe("a bot file's words on the engine", () => {
       "Personality · not on the gateway",
     );
     expect(DROP_LIMIT).toBe("At most 5 MB. Reading it changes nothing on the gateway.");
+  });
+
+  it("#7411: the review names the selected agent or says how to get one ready", () => {
+    const check: ImportModelCheck = { model: "none", effort: "none", defaultModel: null };
+    expect(importAgentLine(check, null)).toBe(
+      "Set up an agent in Subscriptions before adding this bot.",
+    );
+    expect(importAgentLine(check, "claude/example")).toBe(
+      "Set up Claude Code in Subscriptions before adding this bot.",
+    );
+    const runsOn = { agent: "claude", model: null, effort: null };
+    expect(importAgentLine({ ...check, runsOn }, null)).toBe(
+      "This bot will run on Claude Code with its default model.",
+    );
   });
 
   it("say a label longer than the engine keeps is cut, counted as a person sees it", () => {

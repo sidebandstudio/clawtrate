@@ -69,7 +69,7 @@ const COPY_NAME = new RegExp(String.raw`^record\.before-schema-\d{1,9}\.until-${
 /** A record set aside by a restore, schema `schema`, kept until `until`. */
 export const asideName = (schema: number, until: number): string =>
   `record.after-schema-${schema}.until-${stamp(until)}.sqlite`;
-/** A record set aside, with the write-ahead and shared-memory files that went with it. */
+/** A record set aside, with the write-ahead and shared-memory files that went with it before #7351. */
 const ASIDE_NAME = new RegExp(
   String.raw`^record\.after-schema-\d{1,9}\.until-${STAMP}\.sqlite(?:-wal|-shm)?$`,
 );
@@ -754,6 +754,17 @@ export const restoreSeam: {
 /** A restore refused for want of its copy: gone, or not the very file made. Nothing has moved. */
 export class CopyGoneError extends Error {}
 
+const NOT_FOLDED = "The record's newest changes are not in its one file yet.";
+
+/**
+ * Folds the write-ahead file of the record `db` holds into its one file, or throws: SQLite can
+ * answer that it was busy, with the file left as it was, and throw nothing.
+ */
+function foldIn(db: DatabaseSync): void {
+  const said = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+  if (Number(said?.busy) !== 0) throw new Error(NOT_FOLDED);
+}
+
 /**
  * Puts the copy `name` back as the record in `home`, which no engine holds, and which the caller
  * holds the home's lock on (`record-switch.ts`) for all of it. Before anything moves, under the
@@ -764,10 +775,12 @@ export class CopyGoneError extends Error {}
  * The copy itself is never opened or written: the restore works on a file of its own, a clone of it
  * where the file system makes one and a whole copy where it does not, so the copy stays as it was
  * made, for a restore tried again, and no write-ahead or shared-memory file by its name is ever
- * opened, read or removed. The record in place, schema `migrated`, is set aside with its
- * write-ahead and shared-memory files under `asideName(migrated, <until>)`, kept `KEPT_MS` from
- * `at`. Devices removed and machines ended since the copy stay removed and ended, and the events'
- * counter never goes back, so no sequence is given out twice.
+ * opened, read or removed. The record in place, schema `migrated`, has its write-ahead file folded
+ * in first: while it can't be, the restore is refused with nothing moved, as that file apart from
+ * its record leaves an older one that opens as if it were whole (#7351). Then it is set aside under
+ * `asideName(migrated, <until>)`, kept `KEPT_MS` from `at`. A run stopped anywhere leaves the
+ * migrated record or the copy, whole. Devices removed and machines ended since the copy stay
+ * removed and ended, and the events' counter never goes back, so no sequence is given out twice.
  */
 export function restoreRecord(
   home: string,
@@ -789,21 +802,10 @@ export function restoreRecord(
     try {
       db.exec("BEGIN IMMEDIATE; COMMIT");
       check(db);
+      foldIn(db);
     } finally {
       db.close();
     }
-  }
-  // The migrated record's write-ahead file folded in first, so the record set aside is one file;
-  // one that can't be folded in goes aside with its files.
-  try {
-    const db = openStopped(path);
-    try {
-      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    } finally {
-      db.close();
-    }
-  } catch {
-    // Set aside as it is.
   }
   // A file of this restore's own, made from the copy, with nothing beside it: its write-ahead file
   // is this restore's too. Where there is no room for it, nothing has moved, and the copy waits.
@@ -864,7 +866,7 @@ export function restoreRecord(
       }
       db.exec("DETACH DATABASE aside");
       // Folded into its one file before it is renamed: a write-ahead file would keep its name.
-      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      foldIn(db);
     } finally {
       db.close();
     }
@@ -899,38 +901,20 @@ export function restoreRecord(
     }
   }
   const aside = asideName(migrated, until);
-  const made: string[] = [aside];
-  const moved: [string, string][] = [];
   try {
     noteWritten(home, [{ name: aside, until, kind: "aside", id: idOf(home, aside)! }]);
-    // A write-ahead file left goes with the record it belongs to, never onto the copy.
-    for (const suffix of ["-wal", "-shm"]) {
-      const from = `${path}${suffix}`;
-      if (!exists(from)) continue;
-      const to = join(home, `${aside}${suffix}`);
-      linkSync(from, to);
-      made.push(`${aside}${suffix}`);
-      noteWritten(home, [
-        { name: `${aside}${suffix}`, until, kind: "aside", id: idOf(home, `${aside}${suffix}`)! },
-      ]);
-      rmSync(from);
-      moved.push([from, to]);
-    }
+    // Nothing of the record's is in its write-ahead file, so without it the record is as whole. It
+    // is gone on the disk before the copy takes its place, and is never read as the copy's.
+    if (sizeOf(`${path}-wal`) > 0) throw new Error(NOT_FOLDED);
+    for (const suffix of ["-wal", "-shm"]) rmSync(`${path}${suffix}`, { force: true });
+    flushFolder(home);
     renameSync(work, path);
   } catch (error) {
-    // As it was: the migrated record in place with its files, and no second name for it.
-    for (const [from, to] of moved.reverse()) {
-      try {
-        linkSync(to, from);
-      } catch {
-        // Kept under the name it was given, which the record set aside names.
-        made.splice(made.indexOf(to.slice(home.length + 1)), 1);
-      }
-    }
-    for (const each of made) rmSync(join(home, each), { force: true });
+    // As it was: the migrated record in place, and no second name for it.
+    rmSync(join(home, aside), { force: true });
     workFiles();
     try {
-      noteWritten(home, [], [...made, workName]);
+      noteWritten(home, [], [aside, workName]);
     } catch {
       // Names of files that are gone: removing them again is nothing.
     }

@@ -260,6 +260,16 @@ describe("an app's page", () => {
       .findAll(ofType("ChatMenuButton"))
       .flatMap((button) => button.props.menu.rows.map((row: { title: string }) => row.title));
 
+  it("#7785: a saved app without its bot still opens and offers both answers to a design", async () => {
+    await page(withApps([app("Sets", { botId: "", proposed: 2 })]));
+    expect(JSON.stringify(view.toJSON())).toContain("The bot that made this app was deleted.");
+    expect(byId("app-edit")).toEqual([]);
+    expect(view.root.find(ofType("AppFrame")).props.version).toBe(1);
+    expect(menu()).toEqual([W.pin, W.designs, W.activity, W.rename, W.who, W.delete]);
+    expect(byId("app-design-use")).toHaveLength(1);
+    expect(byId("app-design-discard")).toHaveLength(1);
+  });
+
   it("#7033: using an earlier design leaves the proposal preview even when the proposal still waits", async () => {
     const sets = app("Sets", { version: 2, proposed: 3 });
     await page(withApps([sets]));
