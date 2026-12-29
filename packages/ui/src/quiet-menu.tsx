@@ -18,7 +18,7 @@ import {
   type ReadStamp,
   type Task,
 } from "@clawtrate/core";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { offForRows } from "./bots/OffForAWhile.tsx";
 import { useBridge } from "./bridge.tsx";
 import { useMinuteClock } from "./cards/context.tsx";
@@ -52,6 +52,8 @@ export const QUIET_WORDS = {
   off: "Notifications off",
   offUntil: (end: string) => `Notifications off until ${end}`,
   noTime: "Choose a time.",
+  /** A time that has passed by the press: nothing is kept, and it says when it would be now. */
+  passed: "That time has passed. Choose again.",
 } as const;
 
 /** Its words inside a row's name, after others. */
@@ -66,8 +68,13 @@ function quietBot(
   id: string,
   home: BotHome | undefined,
 ): Quiet | null {
-  if (home && !home.current)
-    return snapshot.elsewhere?.find((each) => each.homeId === home.id && each.id === id) ?? null;
+  if (home && !home.current) {
+    const its = snapshot.elsewhere?.filter(
+      (each) => each.id === id && (each.homeId === home.id || each.homeId === null),
+    );
+    // Off for a while goes before its switch, as in the computer on screen.
+    return its?.find(({ until }) => until !== null) ?? its?.[0] ?? null;
+  }
   return botNotifyOff(snapshot, id) ? { until: botOffUntil(snapshot, id) } : null;
 }
 
@@ -81,6 +88,20 @@ function quietTask(
   const task = { gatewayId, taskKey, sessionId };
   const until = taskOffUntil(snapshot, taskIdentity(task));
   return until !== null || taskNotifyChoice(snapshot, task) === "off" ? { until } : null;
+}
+
+/** Whether `bot`'s own lasts past the chat's `own`, which follows it again from its end on. */
+function outlasts(
+  snapshot: NotificationsSnapshot,
+  bot: Quiet | null,
+  own: Quiet,
+  { key: taskKey, sessionId }: Task,
+  gatewayId: string | null | undefined,
+): bot is Quiet {
+  if (bot === null || own.until === null || !gatewayId || !sessionId) return false;
+  const task = { gatewayId, taskKey, sessionId };
+  if (taskNotifyChoice(snapshot, task) !== "bot") return false;
+  return bot.until === null || bot.until > own.until;
 }
 
 /**
@@ -107,30 +128,41 @@ export function useQuiet({
 
   /** What its crossed bell says; null while it has none. */
   const words = (bot: Bot, home?: BotHome, task?: Task): string | null => {
-    const away = home && !home.current;
+    if (!snapshot) return null;
+    const gatewayId = home && !home.current ? home.gatewayId : connection.gatewayId;
+    const ofBot = quietBot(snapshot, bot.id, home);
+    const own = task && quietTask(snapshot, task, gatewayId);
+    // A chat is quiet until the later of the two ends.
     const quiet =
-      snapshot &&
-      (task
-        ? quietTask(snapshot, task, away ? home.gatewayId : connection.gatewayId)
-        : quietBot(snapshot, bot.id, home));
+      task && own
+        ? outlasts(snapshot, ofBot, own, task, gatewayId)
+          ? ofBot
+          : own
+        : !task && ofBot;
     if (!quiet) return null;
     return quiet.until === null
       ? QUIET_WORDS.off
       : QUIET_WORDS.offUntil(endWords(quiet.until, at, snapshot.clock));
   };
 
-  /** Why a bot or a chat in the computer on screen is quiet, as its menu says it; null while it isn't. */
-  const line = (bot: Bot, task?: Task): string | null => {
+  /** Why a bot or a chat in the computer on screen is quiet, and until when; null while it isn't. */
+  const why = (bot: Bot, task?: Task): (Quiet & { bots?: true }) | null => {
     if (!snapshot) return null;
-    const said = ({ until }: Quiet) =>
-      until === null ? "Off" : OFF_FOR_A_WHILE.off(until, at, snapshot.clock);
     const ofBot = quietBot(snapshot, bot.id, undefined);
-    if (!task) return ofBot && said(ofBot);
+    if (!task) return ofBot;
     const own = quietTask(snapshot, task, connection.gatewayId);
-    if (own) return said(own);
+    if (own && !outlasts(snapshot, ofBot, own, task, connection.gatewayId)) return own;
     const target = taskNotifyTarget(task, tasksRead ?? null, connection);
-    const follows = !target || taskNotifyChoice(snapshot, target) === "bot";
-    return ofBot && follows ? `${bot.name}'s own (${said(ofBot)})` : null;
+    const follows = own !== null || !target || taskNotifyChoice(snapshot, target) === "bot";
+    return ofBot && follows ? { until: ofBot.until, bots: true } : null;
+  };
+  /** The same as its menu says it. */
+  const line = (bot: Bot, task?: Task): string | null => {
+    const quiet = why(bot, task);
+    if (!quiet) return null;
+    const { until, bots } = quiet;
+    const said = until === null ? "Off" : OFF_FOR_A_WHILE.off(until, at, snapshot?.clock);
+    return bots ? `${bot.name}'s own (${said})` : said;
   };
 
   /** "Notifications" in its menu, which `open`s the choices. */
@@ -158,8 +190,8 @@ export function useQuiet({
   };
 
   /**
-   * The choices, in the menu's place. `name` is what is said of the change, `close` closes the menu
-   * and `ask` opens a dialog in its place.
+   * The choices, in the menu's place, whose rows stay where they are as an end comes (`inPlace`).
+   * `name` is what is said of the change, `close` closes the menu and `ask` opens a dialog in its place.
    */
   const choices = (
     bot: Bot,
@@ -195,6 +227,7 @@ export function useQuiet({
       );
     };
     const quiet = line(bot, task);
+    const morning = offUntil("morning", at, hours);
     const own = task
       ? quietTask(snapshot, task, connection.gatewayId)
       : quietBot(snapshot, bot.id, undefined);
@@ -204,17 +237,28 @@ export function useQuiet({
         ? []
         : ([
             { kind: "line", text: quiet },
-            { kind: "item", label: OFF_FOR_A_WHILE.turnOn, onSelect: () => turn(true) },
+            {
+              kind: "item",
+              label: OFF_FOR_A_WHILE.turnOn,
+              // One that ended, or another in its place, isn't the one it was pressed for.
+              about: String(why(bot, task)?.until),
+              onSelect: () => turn(true),
+            },
             { kind: "rule" },
           ] satisfies MenuEntry[])),
       ...offForRows(at, hours, clock, (offFor, timed) => {
         if (timed) return ask(untilDialog(bot, name, hours, clock, pause));
         close();
-        void pause(offFor).catch((failure: Error) => refuse(failure.message));
+        // The morning its row says, though another one is next by the press.
+        const until = offFor === "morning" ? morning : null;
+        if (until !== null && until <= Date.now()) return refuse(QUIET_WORDS.passed);
+        void pause(until === null ? offFor : { until }).catch((failure: Error) =>
+          refuse(failure.message),
+        );
       }).map(({ label, note, onSelect }): MenuEntry => ({
         kind: "item",
         label,
-        ...(note !== undefined && { note }),
+        ...(note !== undefined && { note, about: String(morning) }),
         onSelect,
       })),
       ...(own?.until === null
@@ -233,44 +277,54 @@ export function useQuiet({
 
 type UntilDialog = Omit<DialogSpec, "returnTo">;
 
-/** "Until…": the time is kept once it is confirmed, and not before. */
+/** "Until…": the end it says is kept once it is confirmed, and not before. */
 function untilDialog(
   bot: Bot,
   name: string,
   quiet: QuietHours,
   clock: ClockStyle | undefined,
-  pause: (time: ClockTime) => Promise<void>,
+  pause: (end: { until: number }) => Promise<void>,
 ): UntilDialog {
-  const first = untilFirst(new Date());
-  let time: ClockTime | null = first;
+  /** The end on screen, null while no time is chosen; and what has it read the clock again. */
+  const shown: ShownEnd = { until: null, look: () => {} };
   return {
     botId: bot.id,
     title: `Turn off notifications for ${name}`,
-    body: (
-      <UntilField first={first} quiet={quiet} clock={clock} onChange={(next) => (time = next)} />
-    ),
+    body: <UntilField first={untilFirst(new Date())} quiet={quiet} clock={clock} shown={shown} />,
     confirm: { label: "Turn off" },
     onConfirm: async () => {
-      if (time === null) throw new Error(QUIET_WORDS.noTime);
-      await pause(time);
+      const { until } = shown;
+      if (until === null) throw new Error(QUIET_WORDS.noTime);
+      if (until <= Date.now()) {
+        shown.look();
+        throw new Error(QUIET_WORDS.passed);
+      }
+      await pause({ until });
     },
   };
 }
+type ShownEnd = { until: number | null; look: () => void };
 
 function UntilField({
   first,
   quiet,
   clock,
-  onChange,
+  shown,
 }: {
   first: ClockTime;
   quiet: QuietHours;
   clock: ClockStyle | undefined;
-  onChange: (time: ClockTime | null) => void;
+  shown: ShownEnd;
 }) {
   const [text, setText] = useState(clockText(first));
+  const [looked, setLooked] = useState(0);
   const time = parseClockText(text);
-  const now = new Date(useMinuteClock());
+  const now = new Date(Math.max(useMinuteClock(), looked));
+  const until = time && offUntil(time, now, quiet);
+  // As it is on screen: what is confirmed is what was read there.
+  useLayoutEffect(() => {
+    Object.assign(shown, { until, look: () => setLooked(Date.now()) });
+  }, [shown, until]);
   return (
     <div className="rail-dialog-field">
       <label htmlFor="quiet-until-time">Until</label>
@@ -280,14 +334,11 @@ function UntilField({
         value={text}
         aria-describedby="quiet-until"
         data-testid="quiet-until-time"
-        onChange={(event) => {
-          setText(event.target.value);
-          onChange(parseClockText(event.target.value));
-        }}
+        onChange={(event) => setText(event.target.value)}
       />
       {/* A time that has passed today is tomorrow's: it says so. */}
       <span id="quiet-until" className="rail-dialog-hint">
-        {time ? OFF_FOR_A_WHILE.off(offUntil(time, now, quiet), now, clock) : QUIET_WORDS.noTime}
+        {until === null ? QUIET_WORDS.noTime : OFF_FOR_A_WHILE.off(until, now, clock)}
       </span>
     </div>
   );

@@ -5,8 +5,11 @@
 
 import type { ClockTime, NotifyTask, QuietHours } from "./notifications.ts";
 
-/** For how long: an hour, until tomorrow morning, or until the next time the clock shows a time. */
-export type OffFor = "hour" | "morning" | ClockTime;
+/**
+ * For how long: an hour, until tomorrow morning, or until the next time the clock shows a time; or
+ * until the very moment a screen said, whatever the clock shows by the press.
+ */
+export type OffFor = "hour" | "morning" | ClockTime | { until: number };
 
 /** What is turned off: this device, one bot, or one task. */
 export type OffWhat = "device" | { botId: string } | { task: NotifyTask };
@@ -72,8 +75,9 @@ export function quietEnds(
   };
 }
 
-/** The moment `offFor` ends when chosen at `now`: always later than it. */
+/** The moment `offFor` ends when chosen at `now`: later than it, but for one named that has passed. */
 export function offUntil(offFor: OffFor, now: Date, quiet: QuietHours): number {
+  if (typeof offFor === "object" && "until" in offFor) return offFor.until;
   if (offFor === "hour") return now.getTime() + HOUR_MS;
   if (offFor === "morning")
     return onDay(now, now.getHours() < DAY_STARTS ? 0 : 1, morningTime(quiet)).getTime();

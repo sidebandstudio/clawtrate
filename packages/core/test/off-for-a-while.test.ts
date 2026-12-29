@@ -31,6 +31,12 @@ describe("#5081: when notifications off for a while end", () => {
     expect(offUntil("hour", at(23, 40), QUIET_HOURS_DEFAULT)).toBe(at(0, 40, 24).getTime());
   });
 
+  it("#7234: an end a screen said is that very moment, whatever the clock shows by the press", () => {
+    const until = at(18).getTime();
+    for (const now of [at(17, 40), at(18, 1)])
+      expect(offUntil({ until }, now, QUIET_HOURS_DEFAULT)).toBe(until);
+  });
+
   it("#5081: tomorrow morning is 8 AM, or when quiet hours end while they are on", () => {
     expect(offUntil("morning", at(17, 40), QUIET_HOURS_DEFAULT)).toBe(at(8, 0, 24).getTime());
     expect(offUntil("morning", at(17, 40), quiet(22, 7))).toBe(at(7, 30, 24).getTime());

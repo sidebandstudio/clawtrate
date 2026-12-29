@@ -7,3 +7,16 @@
   height: 14px;
   color: var(--text-faint);
 }
+
+/* In the sidebar of pictures it is on the picture, away from the bot's state and its unread dot. */
+.rail[data-width="pictures"] .rail-quiet {
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  padding: 1px;
+  border-radius: 50%;
+  background: var(--bg-rail);
+  color: var(--text-muted);
+}

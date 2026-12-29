@@ -3559,6 +3559,7 @@ export const Rail = memo(function Rail({
             >
               <Presence bot={bot} state={summary.state} primary={bot.isDefault} />
               {pictures && summary.unread && <span className="unread-dot rail-unread" />}
+              {pictures && quietNow !== null && <BellOffIcon className="rail-quiet" />}
               {/* The name and a larger picture: no preview and no time (#790). The picture carries
               the state; the dot says something is unread. */}
               <span className="bot-line">
@@ -4107,6 +4108,8 @@ export const Rail = memo(function Rail({
           const { trigger } = menu;
           return (
             <Menu
+              key={`${bot.id} ${menu.key ?? ""}`}
+              inPlace="close"
               label={task ? QUIET_WORDS.ofTask(name) : QUIET_WORDS.ofBot(name)}
               className="rail-menu"
               style={{

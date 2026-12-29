@@ -83,7 +83,11 @@ const at = {
   stopPropagation() {},
 };
 
-async function open(host: FixtureNotifications | undefined, first = state()) {
+async function open(
+  host: FixtureNotifications | undefined,
+  first = state(),
+  more: Partial<Parameters<typeof Rail>[0]> = {},
+) {
   let now = first;
   const listeners = new Set<(state: ClawtrateState) => void>();
   const bridge = {
@@ -106,6 +110,7 @@ async function open(host: FixtureNotifications | undefined, first = state()) {
       ...{ catchingUp: false, onePane: false, inert: false, interactive: true },
       ...{ onOpen: () => {}, onShowList: () => {}, onShowWaiting: () => false },
       ...{ onOpenSettings: () => {}, onNewBot: () => {} },
+      ...more,
     });
   }
   let tree!: Renderer;
@@ -117,6 +122,8 @@ async function open(host: FixtureNotifications | undefined, first = state()) {
   const rowOf = (testId: string, key: string, value: string) =>
     all((node) => node.props["data-testid"] === testId && node.props[key] === value)[0]!;
   const otto = () => rowOf("bot", "data-bot", "otto");
+  const ottos = () =>
+    all((node) => node.props["data-testid"] === "bot" && node.props["data-bot"] === "otto");
   const disk = () => rowOf("task", "data-key", DISK);
   const items = () => all((node) => node.props["role"] === "menuitem");
   const item = (name: string) => items().find((node) => textOf(node).startsWith(name));
@@ -126,7 +133,7 @@ async function open(host: FixtureNotifications | undefined, first = state()) {
     await act(async () => (button!.props.onClick as (event: unknown) => void)(at));
   };
   return {
-    ...{ otto, disk, items, item, press },
+    ...{ otto, ottos, disk, items, item, press },
     set: (next: ClawtrateState) =>
       act(async () => {
         now = next;
@@ -175,9 +182,16 @@ it("#7234: a bot's menu turns its notifications off for an hour; its row says un
   expect(textOf(shown.item("Notifications")!)).toBe("NotificationsOff until 6:40 PM");
   await shown.press("Notifications");
   expect(shown.choices()).toEqual(["Turn on now", ...OFF, FOR_GOOD]);
-  // The time is over while the menu is open: the host tells the window.
+  // The time is over while the menu is open, as the host tells the window: every row stays where it
+  // is under the keyboard, and the one that is over presses nothing but the menu closed.
   await act(async () => void (await host.setBot("otto", true)));
-  expect(shown.choices()).toEqual([...OFF, FOR_GOOD]);
+  expect(shown.choices()).toEqual(["Turn on now", ...OFF, FOR_GOOD]);
+  expect(shown.item("Turn on now")!.props["aria-disabled"]).toBe(true);
+  expect(shown.item("For an hour")!.props["aria-disabled"]).toBeUndefined();
+  const kept = vi.spyOn(host, "setBot");
+  await shown.press("Turn on now");
+  expect(kept).not.toHaveBeenCalled();
+  expect(shown.items()).toEqual([]);
   expect(shown.bells()).toBe(0);
   expect(shown.otto().props["title"]).toBeUndefined();
   await shown.close();
@@ -259,6 +273,49 @@ it("#7234: Until… asks for a time, says when that is, and turns nothing off be
   await shown.close();
 });
 
+it("#7234: the end that was read is the one that is kept, and one that has passed by the press asks again", async () => {
+  const host = stand();
+  const shown = await open(host);
+  const kept = vi.spyOn(host, "setOffFor");
+  await shown.menu(shown.otto);
+  await shown.press("Notifications");
+  await shown.press("Until…");
+  await shown.time("17:45");
+  expect(textOf(shown.dialog()!)).toContain("Off until 5:45 PM");
+  vi.setSystemTime(new Date(2026, 11, 28, 17, 46));
+  await shown.press("Turn off");
+  expect(kept).not.toHaveBeenCalled();
+  expect(textOf(shown.dialog()!)).toContain("That time has passed. Choose again.");
+  expect(textOf(shown.dialog()!)).toContain("Off until tomorrow, 5:45 PM");
+  await shown.press("Turn off");
+  const until = new Date(2026, 11, 29, 17, 45).getTime();
+  expect(kept.mock.calls).toEqual([[{ botId: "otto" }, { until }]]);
+  await shown.close();
+});
+
+it("#7234: a chat quiet for less long than its bot says its bot's end, on its row and in its menu", async () => {
+  const host = stand();
+  await host.setOffFor({ botId: "otto" }, "morning");
+  const shown = await open(host);
+  await shown.menu(shown.disk);
+  await shown.press("Notifications");
+  await shown.press("For an hour");
+  expect(shown.says(shown.disk())).toBe("Disk space, notifications off until tomorrow, 8 AM");
+  await shown.menu(shown.disk);
+  expect(textOf(shown.item("Notifications")!)).toBe(
+    "NotificationsOtto's own (Off until tomorrow, 8 AM)",
+  );
+  await shown.press("Notifications");
+  await shown.press("Turn on now");
+  expect((await host.get()).tasks).toMatchObject([{ taskKey: DISK, on: true }]);
+  // On by itself afterwards, only its own end counts.
+  await shown.menu(shown.disk);
+  await shown.press("Notifications");
+  await shown.press("For an hour");
+  expect(shown.says(shown.disk())).toBe("Disk space, notifications off until 6:40 PM");
+  await shown.close();
+});
+
 it("#7234: a choice this device couldn't keep says so and leaves the row as it was", async () => {
   const shown = await open(stand("failing"));
   for (const choice of ["For an hour", FOR_GOOD]) {
@@ -313,7 +370,8 @@ it("#7234: a quiet bot on another computer has its bell too, until its end", asy
   const snapshot = await host.get();
   const listeners = new Set<(next: NotificationsSnapshot) => void>();
   const until = NOW.getTime() + 3_600_000;
-  host.get = async () => ({ ...snapshot, elsewhere: [{ homeId: "studio", id: "otto", until }] });
+  let elsewhere: NotificationsSnapshot["elsewhere"] = [{ homeId: "studio", id: "otto", until }];
+  host.get = async () => ({ ...snapshot, elsewhere });
   host.subscribe = (listener) => {
     listeners.add(listener);
     return () => void listeners.delete(listener);
@@ -322,10 +380,31 @@ it("#7234: a quiet bot on another computer has its bell too, until its end", asy
     host,
     state({ bots: [homes[0]!.bots[0]!], botHomes: homes, botHomeId: "here" }),
   );
-  expect(shown.bells()).toBe(1);
-  await act(async () => {
-    for (const listener of listeners) listener(snapshot);
-  });
-  expect(shown.bells()).toBe(0);
+  // The other computer's row alone, not the bot of the same id here.
+  const quiet = () => shown.ottos().filter((row) => /notifications off/.test(shown.says(row)));
+  const tell = (next: NotificationsSnapshot) =>
+    act(async () => {
+      for (const listener of listeners) listener(next);
+    });
+  expect(quiet().map((row) => shown.says(row))).toEqual([
+    expect.stringMatching(/, notifications off until 6:40 PM, .*Studio/),
+  ]);
+  await tell(snapshot);
+  expect(quiet()).toEqual([]);
+  // One kept before computers were told apart is off on each of them.
+  elsewhere = [{ homeId: null, id: "otto", until: null }];
+  await tell({ ...snapshot, off: ["otto"], elsewhere });
+  expect(quiet()).toHaveLength(2);
+  await shown.close();
+});
+
+it("#7234: in the sidebar of pictures a quiet bot has its bell on its picture", async () => {
+  const host = stand();
+  const shown = await open(host, state(), { pictures: true });
+  const bell = () =>
+    shown.otto().findAll((node) => node.props["className"] === "rail-quiet").length > 0;
+  expect(bell()).toBe(false);
+  await act(async () => void (await host.setBot("otto", false)));
+  expect(bell()).toBe(true);
   await shown.close();
 });

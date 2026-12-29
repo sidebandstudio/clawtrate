@@ -163,19 +163,37 @@ describe("#5081: notifications off for a while on the desktop host", () => {
     const saved = { off: [`${OTHER}:pip`, `${HOME}:pip`, "older"] };
     const run = await host({ file: JSON.stringify(saved) });
     const pip = { homeId: OTHER, id: "pip", until: null };
-    expect((await run.notifications.get()).elsewhere).toEqual([pip]);
+    // One an older version kept names no computer, and is off on each: here, and on the others.
+    const older = { homeId: null, id: "older", until: null };
+    expect((await run.notifications.get()).elsewhere).toEqual([pip, older]);
+    expect((await run.notifications.get()).off).toEqual(["pip", "older"]);
     await run.notifications.setOffFor({ botId: "otto" }, "hour", HOME);
     // The other computer's own bot, turned off while it was in the window.
-    const kept = JSON.parse(run.disk.text!) as { offFor: { id: string; until: number }[] };
+    const kept = JSON.parse(run.disk.text!) as { offFor: { bot: string; until: number }[] };
     const [own] = kept.offFor;
-    const there = { ...own!, id: `${OTHER}:otto` };
+    const there = { ...own!, bot: `${OTHER}:otto` };
     const next = await host({ file: JSON.stringify({ ...kept, offFor: [own, there] }) });
     expect((await next.notifications.get()).elsewhere).toEqual([
       pip,
+      older,
       { homeId: OTHER, id: "otto", until: own!.until },
     ]);
     await next.later(own!.until);
-    expect(next.changes.at(-1)!.elsewhere).toEqual([pip]);
+    expect(next.changes.at(-1)!.elsewhere).toEqual([pip, older]);
+  });
+
+  it("#7234: the end the window said is the one that is kept, and one that has passed keeps nothing", async () => {
+    const run = await host();
+    const said = { until: at(21, 30) };
+    expect(
+      (await run.notifications.setOffFor({ botId: "otto" }, said, HOME)).forAWhile?.bots,
+    ).toEqual([{ id: "otto", until: at(21, 30) }]);
+    const before = run.disk.text;
+    for (const until of [at(17, 40), at(17, 40, 26), -1, 0.5])
+      await expect(
+        run.notifications.setOffFor({ botId: "pip" }, { until }, HOME),
+      ).rejects.toThrow();
+    expect(run.disk.text).toBe(before);
   });
 
   it("#5081: a task set to On still notifies while its bot is off for a while, and not while this device is", async () => {
