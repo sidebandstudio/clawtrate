@@ -1550,6 +1550,8 @@ export const Rail = memo(function Rail({
       ],
     [matches, combined],
   );
+  // Filtering reveals hidden matches without changing the fold the person chose.
+  const hidden = allBots.needle ? combined.hidden.filter(allBots.accepts) : combined.hidden;
   const openBot = selection.bot;
   const inline = !pictures && query === null && !allBots.needle;
   const selectedKey = selection.task?.key ?? null;
@@ -3845,35 +3847,41 @@ export const Rail = memo(function Rail({
                         </ul>
                       </li>
                     ))}
-                  {combined.hidden.some(allBots.accepts) && (
+                  {hidden.length > 0 && (
                     <li className="rail-hidden">
-                      <button
-                        type="button"
-                        className="hidden-toggle"
-                        aria-expanded={showHidden}
-                        aria-label={pictures ? `Hidden bots, ${combined.hidden.length}` : undefined}
-                        title={pictures ? "Hidden bots" : undefined}
-                        onClick={() => setShowHidden((open) => !open)}
-                      >
-                        <ChevronIcon />
-                        Hidden bots
-                        <span className="hidden-count">{combined.hidden.length}</span>
-                      </button>
+                      {allBots.needle ? (
+                        <p className="rail-section">
+                          Hidden bots <span className="hidden-count">{hidden.length}</span>
+                        </p>
+                      ) : (
+                        <button
+                          type="button"
+                          className="hidden-toggle"
+                          aria-expanded={showHidden}
+                          aria-label={
+                            pictures ? `Hidden bots, ${combined.hidden.length}` : undefined
+                          }
+                          title={pictures ? "Hidden bots" : undefined}
+                          onClick={() => setShowHidden((open) => !open)}
+                        >
+                          <ChevronIcon />
+                          Hidden bots
+                          <span className="hidden-count">{combined.hidden.length}</span>
+                        </button>
+                      )}
                       {inline &&
                         !showHidden &&
                         openBot &&
                         combined.hidden.includes(openBot) &&
                         renderChats(openBot, false)}
-                      {showHidden && (
+                      {(showHidden || allBots.needle) && (
                         <ul className="hidden-list" aria-label="Hidden bots">
-                          {combined.hidden
-                            .filter(allBots.accepts)
-                            .map((bot) => renderRow(bot, "hidden"))}
+                          {hidden.map((bot) => renderRow(bot, "hidden"))}
                         </ul>
                       )}
                     </li>
                   )}
-                  {allBots.needle && !ordered.some(allBots.accepts) && (
+                  {allBots.needle && !hidden.length && !ordered.some(allBots.accepts) && (
                     <li className="rail-empty" role="status">
                       <strong>No bots match</strong>
                     </li>
