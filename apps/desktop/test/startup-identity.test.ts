@@ -113,10 +113,10 @@ vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
   const { SANDBOX_SWITCHES } = await import("../src/setup/world.ts");
   return {
     ...actual,
-    resolveSetupLaunch: (options: Parameters<typeof actual.resolveSetupLaunch>[0]) => {
+    resolveSetupLaunch: vi.fn((options: Parameters<typeof actual.resolveSetupLaunch>[0]) => {
       recorded.switchesGiven = SANDBOX_SWITCHES.filter((name) => options.switches(name));
       return actual.resolveSetupLaunch(options);
-    },
+    }),
   };
 });
 
@@ -328,6 +328,7 @@ vi.mock("electron", () => {
   return {
     app,
     BrowserWindow,
+    Notification: { isSupported: () => false },
     screen: {
       getAllDisplays: () => [
         { workArea: { x: 0, y: 24, width: 1440, height: 840 } },
@@ -3319,6 +3320,19 @@ describe("#4760: the window the person closes on a Mac is put away", () => {
   });
 
   it("#7266: after an update the Dock counts a new request before any window opens", async () => {
+    // Only the packaged app starts closed. Keep the test's engine, paths and Electron doubles.
+    const { resolveSetupLaunch } = await import("../src/setup/sandbox.ts");
+    vi.mocked(resolveSetupLaunch).mockReturnValueOnce({ kind: "production" });
+    recorded.chromiumSwitches.push("use-mock-keychain");
+    const resources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+    Object.defineProperty(process, "resourcesPath", {
+      configurable: true,
+      value: join(dataDir, "Contents", "Resources"),
+    });
+    onTestFinished(() => {
+      if (resources) Object.defineProperty(process, "resourcesPath", resources);
+      else Reflect.deleteProperty(process, "resourcesPath");
+    });
     writeFileSync(join(dataDir, "closed-for-update"), `closed ${Date.now()} dock`);
     await startUp("darwin", true);
     expect(recorded.windows).toHaveLength(0);
