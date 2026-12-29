@@ -342,6 +342,36 @@ it("#6514: a changed team cancels its pending change even if the empty chat arri
   expect(view.commands).toEqual([{ type: "newTask", botId: "pip", label: null }]);
 });
 
+it("#7307: a team change that ends after its new chat was asked for says that the chat may be there, and before that that nothing was sent", async () => {
+  const look = "A new chat may be there already, so look in Pip's chats before trying again.";
+  const said = (view: ReturnType<typeof world>) => view.find({ role: "alert" }).props.children;
+  const changed = { ...chosen, revision: chosen.revision + 1 };
+
+  // The team changed while the chat was being made.
+  const during = world();
+  await during.settings();
+  await during.click(during.byId("ask-team-new-chat"));
+  await during.publish(changed);
+  expect(during.commands).toHaveLength(1);
+  expect(said(during)).toBe(`The computer, bot or team changed. ${look}`);
+
+  // The chat came with a message in it, so it isn't known to be the one asked for.
+  const filled = world();
+  await filled.settings();
+  await filled.click(filled.byId("ask-team-new-chat"));
+  await filled.publish(chosen, { key: "proposal", botId: "pip", status: "idle" } as Task);
+  expect(said(filled)).toBe(`Couldn't confirm a new chat with Pip. ${look}`);
+
+  // The team changed before the press was taken: no chat was asked for.
+  const before = world();
+  await before.settings();
+  const press = before.byId("ask-team-new-chat").props.onClick as (event: unknown) => void;
+  await before.publish(changed);
+  await act(async () => press({ detail: 1 }));
+  expect(before.commands).toEqual([]);
+  expect(said(before)).toContain("Nothing was sent.");
+});
+
 /** The message box of a task of Pip's, by its key, and what is typed in it. */
 function messageBox(view: ReturnType<typeof world>) {
   const compose = async (key: string) => {

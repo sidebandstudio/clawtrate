@@ -213,13 +213,16 @@ function useProposalChat(
           live.botTeams?.some((each) => each.id === team.id && each.revision === team.revision))
       );
     };
-    const changed =
-      "The computer, bot or team changed. Check your choice before trying again. Nothing was sent.";
     if (!current()) {
-      setError(changed);
+      setError(
+        "The computer, bot or team changed. Check your choice before trying again. Nothing was sent.",
+      );
       return;
     }
-    const unconfirmed = `Couldn't confirm a new chat with ${bot.name}. Nothing was sent. Check the bot's chats before trying again.`;
+    // From here the chat is asked for, so it may be there however this ends.
+    const look = `A new chat may be there already, so look in ${bot.name}'s chats before trying again.`;
+    const changed = `The computer, bot or team changed. ${look}`;
+    const unconfirmed = `Couldn't confirm a new chat with ${bot.name}. ${look}`;
     setOpening(true);
     setError(null);
     let wake: (() => void) | undefined;
