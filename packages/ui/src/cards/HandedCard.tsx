@@ -14,6 +14,7 @@ import { SentLinksContext, ThreadLinkChip } from "../ThreadLink.tsx";
 import { writtenBy } from "../whose.ts";
 import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
 import { useCardEnv, type CardEnv } from "./context.tsx";
+import { HANDED_WORDS } from "./handed-words.ts";
 import { BotWords, LineSummary, NoteItem, rememberReturn, useLanded } from "./MessagedCard.tsx";
 import {
   botFor,
@@ -46,18 +47,6 @@ const WORDS: Record<HandedKey, [string, "accent" | "warn" | "danger" | null]> = 
   "no-reply": ["Finished", null],
   settled: ["Sent", null],
 };
-
-export const HANDED_WORDS = {
-  /** A bot's own message to another reads "Messaged": the person's is told apart. */
-  messaged: (who: string) => `${who} messaged`,
-  you: "You",
-  sent: "sent",
-  replied: "replied",
-  failed: (bot: string) => `${bot}'s run for this message failed.`,
-  stopped: (bot: string) => `${bot}'s run for this message was stopped before it replied.`,
-  noReply: (bot: string) => `${bot}'s run finished without a reply.`,
-  open: (bot: string) => `Open in ${bot}`,
-} as const;
 
 /** What a task's status is while something works in it, or is about to. */
 const WORKS: ReadonlySet<Task["status"]> = new Set(["queued", "running", "waiting"]);

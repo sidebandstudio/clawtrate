@@ -2,7 +2,7 @@
 // screen reader hears as that changes. Each from the engine's record, a bot by its own name.
 import type { TeamAtWork, TeamMember, TeamMemberState } from "@clawtrate/core";
 import { joinNames } from "../format.ts";
-import { HANDED_WORDS } from "../cards/HandedCard.tsx";
+import { HANDED_WORDS } from "../cards/handed-words.ts";
 
 /** The most faces one line shows before it counts the rest. */
 export const TEAM_FACES = 5;
