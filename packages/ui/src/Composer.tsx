@@ -804,7 +804,10 @@ export type Notice = {
    * Refused at a bot's weekly limit: Change limit, and Send once anyway, which is `again`, or
    * what the composer holds sent as it was (`how`).
    */
-  week?: { refused: WeekLimitRefused } & ({ again: () => void } | { how: SendMode | "new-task" });
+  week?: { refused: WeekLimitRefused } & (
+    | { again: () => void }
+    | { how: SendMode | "new-task"; file?: Pick<Attached, "key" | "name"> }
+  );
   /** A page's edits that weren't sent, by the message whose version they were made on. */
   edits?: string;
   /** Said of words that are back in the box: kept with them (`draft-why.ts`). */
@@ -1234,7 +1237,11 @@ export function Composer({
   const quotes = useQuotes(place);
   // A file open in the reading view over this conversation: the field asks about it (its page as a
   // chip), and a message takes the file with it.
-  const reading = useReadingAsk(gatewayId, taskKey);
+  const openFile = useReadingAsk(gatewayId, taskKey);
+  // After a weekly refusal the file is already in the box, even if another one is open now.
+  const returned = files.find((file) => file.reading);
+  const reading = returned ? null : openFile;
+  const page = returned?.reading ? returned.reading.page : reading?.chip ? reading.page : null;
   // Focus a visible field at once. Only a drawer has to give the window back
   // first, and its delayed focus must not steal a selection after a quick send.
   useEffect(() => {
@@ -2603,7 +2610,7 @@ export function Composer({
       // A command typed by hand whose kind isn't known yet: the "/" menu's rows are read first, so
       // quotes and tasks never go behind one of the gateway's own commands, which would drop them,
       // and a page's line goes with a skill and not with one of those.
-      const paging = how !== "new-task" && reading?.chip === true && reading.page !== null;
+      const paging = how !== "new-task" && page !== null;
       let rows = slashRows;
       if (
         (quotes.length > 0 || linked.length > 0 || paging) &&
@@ -2759,24 +2766,25 @@ export function Composer({
       setPicker(null);
       keptSend?.emptied();
       /** Its files after a refusal, as they go back to the box. */
-      const refusedWith = (error: unknown): Attached[] => {
+      const refusedWith = (error: unknown, reader?: Attached): Attached[] => {
         // What the engine keeps of them now is named by its ids, and what is gone says so.
         const became = refusedFiles(error);
-        const back = taken.map((file): Attached => {
+        const returning = reader ? [...taken, reader] : taken;
+        const back = returning.map((file): Attached => {
           const now = became?.kept.find((each) => each.id === file.info?.id);
           if (now) return { ...file, info: now.file, onEngine: true };
           const lost = became?.missing.find((each) => each.id === file.info?.id);
           return lost ? { ...file, missing: lost.why } : file;
         });
-        // The reading view's own file is attached anew by the next send, so this one goes.
-        const drawn = new Set(taken.map((file) => file.info?.id));
+        // Release only what isn't going back to the box.
+        const drawn = new Set(returning.map((file) => file.info?.id));
         const extra = became?.kept.filter((each) => !drawn.has(each.id)) ?? [];
         if (extra.length > 0)
           void bridge.send({
             type: "releaseAttachments",
             attachmentIds: extra.map((each) => each.file.id),
           });
-        else if (asked) letGoFiles([attachedAs(asked)], bridge);
+        else if (asked && !reader) letGoFiles([attachedAs(asked)], bridge);
         return back;
       };
       // A send that doesn't go puts back what it took where the draft is now: the field as it was
@@ -2841,10 +2849,9 @@ export function Composer({
         if (inBox) onNotice(said);
         return;
       }
-      const body =
-        asking?.chip && asking.page !== null
-          ? pagedText(composed, pageChip(asking.page), leadingCommand(chips, linkedWords, rows))
-          : composed;
+      const body = paging
+        ? pagedText(composed, pageChip(page), leadingCommand(chips, linkedWords, rows))
+        : composed;
       const attachmentIds = [
         ...taken.flatMap((file) => (file.info ? [file.info.id] : [])),
         ...(asked ? [asked.id] : []),
@@ -2923,13 +2930,12 @@ export function Composer({
         // file is still the one open. A step to another file meanwhile keeps that one.
         const open = currentReadingAsk();
         if (
-          asking &&
-          open?.taskKey === asking.taskKey &&
-          open.gatewayId === asking.gatewayId &&
-          open.file.key === asking.file.key
+          open?.taskKey === taskKey &&
+          open.gatewayId === gatewayId &&
+          open.file.key === (asking?.file.key ?? returned?.reading?.key)
         ) {
           readingSent(taskKey);
-          asking.onSent();
+          open.onSent();
         }
         if (view.mode === "hold") onAnnounce(engine ? "Message accepted" : "Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Sends when it's done");
@@ -2944,8 +2950,14 @@ export function Composer({
         const cut = error instanceof HostReplyLost;
         if (cut && keptSend?.leaves()) return;
         if (!cut && !unsureSend(error)) neverWent();
-        const back = refusedWith(error);
         const week = refusedWeekLimit(error);
+        const reader =
+          week && asking && asked
+            ? { ...attachedAs(asked), reading: { key: asking.file.key, page } }
+            : undefined;
+        const back = refusedWith(error, reader);
+        const original = reader ?? returned;
+        const file = original && { key: original.key, name: original.name };
         // Beside the limit's buttons stands its own sentence: a missing file says so on its chip.
         const reason =
           (week ? null : missingFilesReason(back)) ??
@@ -2966,7 +2978,9 @@ export function Composer({
         else
           onNotice({
             ...said,
-            ...(week ? { week: { refused: week, how } } : { back: true as const }),
+            ...(week
+              ? { week: { refused: week, how, ...(file && { file }) } }
+              : { back: true as const }),
             ...(isPrivate && { private: true as const }),
           });
       } finally {
@@ -2982,6 +2996,9 @@ export function Composer({
       transcript,
       focusRef,
       reading,
+      returned,
+      page,
+      gatewayId,
       ready,
       holding,
       engineAway,
@@ -4043,14 +4060,19 @@ export function Composer({
     const { week } = notice;
     if (week) {
       const drop = () => onDismissNotice(notice.id);
+      const removed =
+        "how" in week && week.file && week.file.key !== returned?.key ? week.file : null;
       noticeRows.push(
         <WeekLimitRefusal
           key={notice.id}
           shelf
-          at={{ refused: week.refused, reason: notice.reason ?? "" }}
+          at={{
+            refused: week.refused,
+            reason: removed ? `${removed.name} is no longer attached.` : (notice.reason ?? ""),
+          }}
           title={notice.title}
           // Nothing is written while the connection is away or this chat not caught up.
-          disabled={!connected || ("how" in week && !canSend)}
+          disabled={!connected || removed !== null || ("how" in week && !canSend)}
           announce={onAnnounce}
           fallbackFocus={focusRef}
           onSend={() => {
@@ -4253,7 +4275,7 @@ export function Composer({
 
   return (
     <footer className="composer" data-testid="composer" data-keeps-words="">
-      {connected && quoteWrap && gatewayId && !reading && (
+      {connected && quoteWrap && gatewayId && !openFile && (
         <QuoteAction
           wrap={quoteWrap}
           place={place}
@@ -4691,15 +4713,23 @@ export function Composer({
                 {holding}
               </span>
             )}
-            {reading?.chip && reading.page !== null && (
+            {page !== null && (
               <span className="chip page-chip" data-testid="page-chip">
-                {pageChip(reading.page)}
+                {pageChip(page)}
                 <button
                   type="button"
                   className="chip-remove"
-                  aria-label={`Remove ${pageChip(reading.page)}`}
+                  aria-label={`Remove ${pageChip(page)}`}
                   onClick={() => {
-                    dropReadingChip();
+                    if (returned)
+                      setFiles((current) =>
+                        current.map((file) =>
+                          file.key === returned.key && file.reading
+                            ? { ...file, reading: { ...file.reading, page: null } }
+                            : file,
+                        ),
+                      );
+                    else dropReadingChip();
                     focusRef.current?.focus();
                   }}
                 >
