@@ -127,7 +127,15 @@ function menuVersion(row: Routine) {
   return JSON.stringify([
     ...[row.id, row.change, row.updatedAt, row.botId, row.name, row.text, row.textCut],
     ...[row.schedule, row.enabled, row.pausedReason, row.payload, row.target, row.sharedSessionKey],
-    ...[row.files, row.delivery, row.deliveryChannel, row.purpose, row.reads, row.deliver],
+    ...[
+      row.fileIds,
+      row.lostFiles,
+      row.delivery,
+      row.deliveryChannel,
+      row.purpose,
+      row.reads,
+      row.deliver,
+    ],
     ...[row.cantReword, row.whose, row.lastRunAt],
   ]);
 }
