@@ -6,7 +6,7 @@
   - button "Switch to this Mac": Switch
   - text: Name This Mac
   - button "Rename this Mac": Rename
-  - heading "Bots" [level=4]
+  - heading "Bots Last reported" [level=4]
   - list "Bots":
     - listitem: Pip
   - button "Remove this Mac from this app…"
