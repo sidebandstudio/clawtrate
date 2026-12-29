@@ -3538,10 +3538,10 @@ export function Composer({
       !event.altKey &&
       !command(event) &&
       !event.nativeEvent.isComposing &&
-      text === "" &&
-      tokens.length === 0 &&
-      files.length === 0 &&
-      quotes.length === 0
+      boxEmpty &&
+      handTo === null &&
+      !app &&
+      readingFile === null
     ) {
       // A sent message not in history yet is the newest; one on the shelf keeps its own Edit.
       const shelf = shelfMessages(transcript);
@@ -3724,11 +3724,18 @@ export function Composer({
         else changeFiles(settled);
       };
       handing.current.add(key);
+      // The host keeps a file for the computer in front. One read as another came there waits with
+      // its draft: the composer drawn once its chat is open again hands it over.
+      const { botHomeId } = bridge.getState();
       void file
         .arrayBuffer()
-        .then((data) => bridge.attach({ name: file.name, type: chip.mimeType, data }))
+        .then((data) =>
+          bridge.getState().botHomeId === botHomeId
+            ? bridge.attach({ name: file.name, type: chip.mimeType, data })
+            : null,
+        )
         .then(
-          (info) => settle({ info, file: null, error: null }, info),
+          (info) => info && settle({ info, file: null, error: null }, info),
           (error: unknown) =>
             settle({ error: error instanceof Error ? error.message : String(error) }),
         );
