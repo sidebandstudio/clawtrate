@@ -4030,9 +4030,10 @@ export interface ShellTask extends Task {
    */
   runsOn?: { id: string; removed?: { agent: BotAgent; name: string } };
   /**
-   * While a turn of it runs: its bot's or its own computer, subscription, model, effort or speed was
-   * changed since that turn began, so a message sent now waits for a run of its own
-   * (`message.send`). Absent while one can join, and from an engine before it.
+   * While a turn of it runs: a message this connection sends now waits for a run of its own
+   * (`message.send`). Its bot's or its own computer, subscription, model, effort or speed was changed
+   * since that turn began, or the turn holds words that aren't this person's alone, which is said
+   * only to who may write in the task. Absent while one can join, and from an engine before it.
    */
   sendsApart?: true;
   /**

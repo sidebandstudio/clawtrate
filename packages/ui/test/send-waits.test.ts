@@ -2,7 +2,7 @@
 // "After" where it waits for its own. The real message field on a real engine, held against what each
 // scripted agent was then given.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { stamp } from "../../engine-client/test/engine.ts";
+import { connected, peer, stamp } from "../../engine-client/test/engine.ts";
 import { setUpRailWorld, storage } from "./rail-harness.ts";
 import { ASKS, chat, world, type World } from "./send-identity.ts";
 
@@ -19,6 +19,7 @@ afterEach(() => {
 type Chat = Awaited<ReturnType<typeof chat>>;
 type Change = (at: World, here: Chat) => Promise<unknown>;
 const TEXT = "And the pots";
+const PEAS = "And the peas";
 const NOTE = ["beds.txt", "Bed 3 is dry.\n"] as const;
 const NOW = ["Now", "Tell it now"];
 const AFTER = ["After", "Send when it's done"];
@@ -136,4 +137,57 @@ it.each([
   await here.press();
   const [got, ...more] = await here.receipts(TEXT);
   expect([got?.how, got?.files, more]).toEqual([how, [[...NOTE]], []]);
+});
+
+/** Another device of the owner's, which nobody marked as theirs. */
+async function unmarked(at: World) {
+  const { code } = (await at.owner.client.call("device.code.create", {})) as { code: string };
+  const phone = await peer(at.e.address, { pair: { code, name: "Phone" } });
+  await connected(phone.client);
+  return phone;
+}
+
+it("#6968: once someone joins the engine, the owner's field says After beside a run begun on a device nobody marked, and the message waits", async () => {
+  const at = await world({ people: true });
+  // The owner is known by what they send first.
+  await (await chat(at, at.owner)).begin();
+  at.got.length = 0;
+  const mine = await chat(at, at.owner);
+  const there = await chat(at, await unmarked(at), mine.key);
+  await there.begin();
+  await mine.write(TEXT);
+  await shows(mine, NOW);
+  await at.person("Sam", "member");
+  await shows(mine, AFTER);
+  at.quick();
+  await mine.press();
+  expect((await mine.receipts(TEXT)).map(({ how }) => how)).toEqual(["run"]);
+  expect(mine.kept(TEXT)).toBe(1);
+  expect(mine.notices).toEqual([]);
+});
+
+it("#6968: beside a run the owner speaks in on a call, another device's field says After, and the owner's Now", async () => {
+  const at = await world();
+  const { client } = at.owner;
+  const mine = await chat(at, at.owner);
+  const there = await chat(at, await unmarked(at), mine.key);
+  const call = await client.command("call.start", { taskId: mine.key, speech: "local" });
+  const said = { taskId: mine.key, text: "Start", call: { id: call.made[0]! } };
+  await client.command("message.send", said);
+  await mine.settled(() => at.got.length > 0, "the run");
+  // Both fields keep their words in this one process: one is written in after the other.
+  await there.write(PEAS);
+  await shows(there, AFTER);
+  at.quick();
+  await there.press();
+  await there.settled(() => there.turns().at(-1)?.status === "queued", "it to wait");
+  await mine.write(TEXT);
+  await shows(mine, NOW);
+  await mine.press();
+  await mine.settled(() => at.got.length === 3, "all to be given");
+  expect(at.got.map(({ how, text }) => [how, text])).toEqual([
+    ["run", expect.stringContaining("Start")],
+    ["told", expect.stringContaining(TEXT)],
+    ["run", expect.stringContaining(PEAS)],
+  ]);
 });

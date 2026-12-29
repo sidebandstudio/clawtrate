@@ -71,6 +71,8 @@ export interface CallView {
     messageIds: readonly string[],
     turnIds: readonly string[],
   ): { spoken: boolean; by: string | null | undefined }[];
+  /** Whether the task ever had a call. */
+  hadCall(taskId: string): boolean;
   /** Whether ending this turn will finish a reply that belongs to a call. */
   hasStreamingCallReply(taskId: string, turnId: string): boolean;
 }
@@ -152,20 +154,22 @@ export function callView(db: DatabaseSync): CallView {
       return row === undefined ? undefined : String(row.call_id);
     },
     saidBy(taskId, messageIds, turnIds) {
-      return db
-        .prepare(
-          `SELECT call_id IS NOT NULL AS spoken,
+      return stmt(
+        db,
+        `SELECT call_id IS NOT NULL AS spoken,
              (SELECT json_extract(payload_json, '$.speaker') FROM events
               WHERE events.command_id = messages.command_id AND kind = 'message.sent') AS speaker
            FROM messages WHERE task_id = ? AND (id IN (SELECT value FROM json_each(?))
              OR (role = 'person' AND turn_id IN (SELECT value FROM json_each(?))))`,
-        )
+      )
         .all(taskId, JSON.stringify(messageIds), JSON.stringify(turnIds))
         .map((row) => ({
           spoken: row.spoken === 1,
           by: sentBy(row.speaker == null ? undefined : JSON.parse(String(row.speaker))),
         }));
     },
+    hadCall: (taskId) =>
+      stmt(db, "SELECT 1 FROM calls WHERE task_id = ? LIMIT 1").get(taskId) !== undefined,
   };
 }
 
