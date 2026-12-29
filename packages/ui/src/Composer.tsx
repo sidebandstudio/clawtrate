@@ -227,7 +227,8 @@ import {
   type OpenChatBox,
 } from "./team-chat/at-team.tsx";
 import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
-import { Menu, menuInSight, type MenuEntry } from "./Menu.tsx";
+import { Menu, menuInSight } from "./Menu.tsx";
+import { rowsInPlace, type SendRow, type SendRows } from "./send-menu.ts";
 import {
   chipTag,
   chosenText,
@@ -1360,6 +1361,8 @@ export function Composer({
     caretAt.current = null;
   });
   const [menu, setMenuState] = useState<null | "mode" | "send">(null);
+  /** The open menu's rows as they were when it opened. */
+  const [menuOpened, setMenuOpened] = useState<(SendRows & { menu: typeof menu }) | null>(null);
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
   /** Open a menu; focus returns to `from` when it closes (Send, for a long press). */
   const setMenu = (next: null | "mode" | "send", from?: HTMLElement | null) => {
@@ -4140,65 +4143,79 @@ export function Composer({
 
   const queues = view.mode === (view.asMessage ? "send" : "queue");
   // To another bot the message is only sent: this task's run is neither steered nor waited for.
-  const menuEntries: MenuEntry[] =
+  const newTaskRow: SendRow = {
+    id: "new-task",
+    entry: {
+      kind: "item",
+      label: "Start as new task",
+      hint: "⇧⌘↵",
+      onSelect: () => pick("new-task"),
+    },
+  };
+  const sendRows: SendRow[] =
     menu === "send" || view.menu === "idle" || handTo !== null
       ? [
-          { kind: "item", label: "Send", hint: "↵", onSelect: () => pick("send") },
-          ...(handTo !== null || !newTasks
-            ? []
-            : [
-                {
-                  kind: "item" as const,
-                  label: "Start as new task",
-                  hint: "⇧⌘↵",
-                  onSelect: () => pick("new-task"),
-                },
-              ]),
+          {
+            id: "send",
+            entry: { kind: "item", label: "Send", hint: "↵", onSelect: () => pick("send") },
+          },
+          ...(handTo !== null || !newTasks ? [] : [newTaskRow]),
         ]
       : [
           ...(view.menu === "hold"
             ? [
                 {
-                  kind: "radio" as const,
-                  label: holdLabel,
-                  hint: view.mode === "hold" ? "↵" : "",
-                  checked: view.mode === "hold",
-                  onSelect: () => pick("hold"),
+                  id: "hold" as const,
+                  entry: {
+                    kind: "radio" as const,
+                    label: holdLabel,
+                    hint: view.mode === "hold" ? "↵" : "",
+                    checked: view.mode === "hold",
+                    onSelect: () => pick("hold"),
+                  },
                 },
               ]
             : decided === "queue"
               ? []
               : [
                   {
-                    kind: "radio" as const,
-                    label: sendName("steer"),
-                    hint: "↵",
-                    checked: view.mode === "steer",
-                    onSelect: () => pick("steer"),
+                    id: "steer" as const,
+                    entry: {
+                      kind: "radio" as const,
+                      label: sendName("steer"),
+                      hint: "↵",
+                      checked: view.mode === "steer",
+                      onSelect: () => pick("steer"),
+                    },
                   },
                 ]),
           ...(decided === "steer"
             ? []
             : [
                 {
-                  kind: "radio" as const,
-                  label: view.asMessage ? "Send as message" : sendName("queue"),
-                  hint: queues && (asking || decided === "queue") ? "↵" : "⌥↵",
-                  checked: queues,
-                  onSelect: () => pick("queue"),
+                  id: "queue" as const,
+                  entry: {
+                    kind: "radio" as const,
+                    label: view.asMessage ? "Send as message" : sendName("queue"),
+                    hint: queues && (asking || decided === "queue") ? "↵" : "⌥↵",
+                    checked: queues,
+                    onSelect: () => pick("queue"),
+                  },
                 },
               ]),
-          ...(newTasks
-            ? [
-                {
-                  kind: "item" as const,
-                  label: "Start as new task",
-                  hint: "⇧⌘↵",
-                  onSelect: () => pick("new-task"),
-                },
-              ]
-            : []),
+          ...(newTasks ? [newTaskRow] : []),
         ];
+  const rowsNow = {
+    menu,
+    kind: handTo === null ? view.menu : `to ${handTo.botId}`,
+    rows: sendRows,
+  };
+  // As the menu opens, its rows are kept, and go with it.
+  if ((menuOpened?.menu ?? null) !== menu) setMenuOpened(menu === null ? null : rowsNow);
+  const menuEntries = rowsInPlace(menuOpened, rowsNow, () => {
+    setMenu(null);
+    focusRef.current?.focus();
+  });
 
   function pick(how: SendMode | "new-task") {
     setMenu(null);
@@ -4217,10 +4234,11 @@ export function Composer({
 
   const closeMenu = useCallback(
     (refocus: boolean) => {
-      if (refocus) trigger?.focus();
+      // What opened it may have gone with the run: the words are in the box.
+      if (refocus) (reachable(trigger) ? trigger : focusRef.current)?.focus();
       setMenuState(null);
     },
-    [trigger],
+    [trigger, focusRef],
   );
 
   const showMode = view.modeWord !== null && text.trim().length > 0 && handTo === null;
