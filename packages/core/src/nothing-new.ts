@@ -27,13 +27,17 @@ export const nothingNewWords = (minutes: number) => `nothing new for ${minutes} 
 /**
  * Whether the run can be called quiet: it is running and waits on no one. A run waiting for an
  * approval or an answer, and a run stopping, never is. Nor is one that waits for another bot while
- * what it asked there is under way (#7314): that bot's chat says how it goes.
+ * what it asked there is under way (#7314): that bot's chat says how it goes. While that is only
+ * queued nothing is done, and it may wait for a computer that is away.
  */
 export function canGoQuiet(run: Run, transcript: Pick<Transcript, "questions">): boolean {
   return (
     run.state === "running" &&
     run.pendingCards.length === 0 &&
-    !run.steps.some(({ status, messaged }) => status === "running" && messaged?.going === true) &&
+    !run.steps.some(
+      ({ status, messaged }) =>
+        status === "running" && messaged?.going === true && messaged.queued !== true,
+    ) &&
     !transcript.questions.some((card) => card.status === "pending" && card.runId === run.id)
   );
 }
@@ -59,7 +63,7 @@ export function heardOf(run: Run, transcript: Pick<Transcript, "items" | "questi
     run.text.length,
     run.steps.map(
       ({ id, status, output, messaged }) =>
-        `${id}:${status}:${status === "running" ? (output?.totalChars ?? 0) : ""}:${messaged?.going ?? ""}`,
+        `${id}:${status}:${status === "running" ? (output?.totalChars ?? 0) : ""}:${messaged?.queued ? "queued" : (messaged?.going ?? "")}`,
     ),
     run.preambles?.length ?? 0,
     run.phase,

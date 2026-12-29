@@ -459,9 +459,15 @@ describe("#7314: a run of the engine's, which numbers no events", () => {
     expect(draw(over)).toBeNull();
     vi.advanceTimersByTime(NOTHING_NEW_AFTER_MS);
     expect(draw(over)).toBe(2);
+    // While that is only queued the wait is said, and its start is something new.
+    const queued = asked({ going: true, queued: true });
+    expect(draw(queued)).toBeNull();
+    vi.advanceTimersByTime(3 * MINUTE);
+    expect(draw(queued)).toBe(3);
+    expect(draw(works)).toBeNull();
     // A bot it asked and doesn't wait for says nothing of this run.
     const sent = asked({ going: true }, { status: "done", endedAt: START - 5 * MINUTE });
-    expect(watching().draw(sent)).toBe(17);
+    expect(watching().draw(sent)).toBe(20);
   });
 
   it("#7314: time this device was asleep isn't counted", () => {
