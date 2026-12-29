@@ -291,7 +291,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.tasks":
     "static, an empty list copied on write",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
-    "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix, further switches refused",
+    "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix and a creation time of up to 17 characters, further switches refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
     "at most `MAX_TASK_NOTIFY_CHOICES` tasks' own settings, three ids of at most `MAX_NOTIFY_GATEWAY_ID_CHARS` and `MAX_NOTIFY_TASK_ID_CHARS` each; a new one beyond it is refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>shown":

@@ -42,8 +42,8 @@ const HOME_PREFIX_BYTES = 33;
  * `MAX_NOTIFICATIONS_OFF` bot ids with their home prefixes, quotes and commas, quiet
  * hours, and `MAX_TASK_NOTIFY_CHOICES` tasks' own settings with their ids at their longest (plain
  * characters only, so nothing in an id is escaped), and the brackets and names around them. The ends
- * of what is off for a while (#5081) take room it doesn't count: raised, an app from before would
- * leave the whole file out, so a change past it is refused instead.
+ * of what is off for a while (#5081) and bots' creation times (#7391) count towards the same limit.
+ * A change past it is refused so that an older app can still read the file.
  */
 export const MAX_NOTIFICATION_FILE_BYTES =
   ENABLED_BYTES +

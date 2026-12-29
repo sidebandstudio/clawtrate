@@ -326,6 +326,61 @@ it("#3721: a background approval opens only its own home even when the same bot 
   expect(app.notifications.take()).toBeNull();
 });
 
+it("#7391: a new bot starts with notifications on even if its old id was muted", async () => {
+  const key = "agent:marlow:a";
+  const home = "a".repeat(32);
+  const listed = (createdAt: number, chat = task(key)) => {
+    const read = state([chat]);
+    return { ...read, botHomeId: home, bots: read.bots.map((bot) => ({ ...bot, createdAt })) };
+  };
+  const client = { state: listed(10), handlingEvent: () => true };
+  const homes = { homeClients: () => new Map([[home, client]]), useBotHome: () => true };
+  const app = await host({ homes });
+  app.notifications.update(client.state, false);
+  await app.notifications.setBot("marlow", false, home);
+  await app.notifications.setOffFor({ botId: "pip" }, "hour", home);
+
+  const file = app.written.at(-1)!;
+  const again = await host({ homes, file });
+  again.notifications.update(client.state, false);
+  expect(again.notifications.offIn(home)).toEqual([
+    { id: "marlow", until: null },
+    { id: "pip", until: CLOCK + 60 * 60 * 1000 },
+  ]);
+
+  // The engine can replace both bots between reads, without ever showing an empty list.
+  client.state = listed(20);
+  again.notifications.update(client.state, false);
+  expect(again.changes.at(-1)?.off).toEqual([]);
+  expect(again.changes.at(-1)?.forAWhile).toBeUndefined();
+  expect(again.notifications.offIn(home)).toEqual([]);
+  client.state = listed(20, asking(key));
+  again.notifications.update(client.state, true);
+  expect(again.shown).toHaveLength(1);
+
+  const reopened = await host({ homes, file });
+  reopened.notifications.update(client.state, false);
+  expect((await reopened.notifications.get()).off).toEqual([]);
+  expect(await reopened.notifications.setBotIn(home, "marlow", false)).toMatchObject({
+    off: ["marlow"],
+  });
+  expect(readOff(reopened.written.at(-1)!)).toHaveLength(1);
+  expect((await reopened.notifications.setBot("marlow", true, home)).off).toEqual([]);
+});
+
+it("#7391: a switch saved without a creation time cannot silence a dated bot", async () => {
+  const app = await host({ file: fileOf(["marlow", "pip"]) });
+  const read = state([]);
+  app.notifications.update(
+    {
+      ...read,
+      bots: read.bots.map((bot) => (bot.id === "marlow" ? { ...bot, createdAt: 20 } : bot)),
+    },
+    false,
+  );
+  expect((await app.notifications.get()).off).toEqual(["pip"]);
+});
+
 it("#3721: a bot's notification switch follows its home across a restart with matching bot IDs", async () => {
   const key = "agent:marlow:a";
   const a = "a".repeat(32);
