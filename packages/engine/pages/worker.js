@@ -1129,6 +1129,7 @@ env.addEventListener("message", ({ data }) => {
   const toggle =
     data.type === "click" &&
     node.closest('input[type="checkbox"],input[type="radio"],[role="switch"]');
+  // shortcut: an unrelated write counts as saving the toggle, use an explicit save signal when pages provide one.
   savingField = !!toggle || data.type === "input" || data.type === "change";
   try {
     node.dispatchEvent(event);

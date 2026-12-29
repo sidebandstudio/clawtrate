@@ -794,24 +794,30 @@ export default function App() {
   </main>;
 }`;
 
-for (const id of ["note", ""]) {
-  test(`#7032: redrawing the form keeps the edit and its first value by ${id ? "id" : "place"}`, async ({
+for (const [change, before, after] of [
+  ["the same id", '<input id="note">', '<input><input id="note">'],
+  ["the same place", "<input>", "<input>"],
+  ["an unnamed input removed", "<input><input>", "<input>"],
+  ["swapped ids", '<input id="a"><input id="b">', '<input id="b"><input id="a">'],
+] as const) {
+  test(`#7032: redrawing the form with ${change} keeps the edit and its first value`, async ({
     page,
   }) => {
-    const html = `<form><input id="${id}" value="First"></form><button type="button">Redraw</button>
-      <script>document.querySelector("button").onclick = () => {
-        const field = document.querySelector("input");
-        const form = document.createElement("form");
-        const next = field.cloneNode();
-        next.value = field.value;
-        next.setAttribute("aria-label", "Redrawn");
-        if (field.id) form.appendChild(document.createElement("input"));
-        form.appendChild(next);
-        document.querySelector("form").replaceWith(form);
-      }</script>`;
+    const html = `<form>${before}</form><button>Redraw</button>
+      <script>
+        const field = document.querySelector("form").lastElementChild;
+        field.value = "First";
+        document.querySelector("button").onclick = () => {
+          const form = document.createElement("form");
+          form.innerHTML = '${after}';
+          form.lastElementChild.value = field.value;
+          form.lastElementChild.setAttribute("aria-label", "Redrawn");
+          document.querySelector("form").replaceWith(form);
+        };
+      </script>`;
     const app = await mount(page, { html }, [], { app: { connected: true } });
     const host = page.locator("body");
-    await app.getByRole("textbox").fill("Still typing");
+    await app.getByRole("textbox").last().fill("Still typing");
     await app.getByRole("button").click();
     const next = app.getByLabel("Redrawn");
     await expect(next).toHaveValue("Still typing");
@@ -821,6 +827,22 @@ for (const id of ["note", ""]) {
     await expect(host).toHaveAttribute("data-edited", "false");
   });
 }
+
+test("#7032: a checkbox with the same id as a removed text field does not inherit its edit", async ({
+  page,
+}) => {
+  const html = `<form><input id="note"></form><button>Redraw</button>
+    <script>document.querySelector("button").onclick = () => {
+      document.querySelector("form").innerHTML = '<input type="checkbox" id="note" value="Draft">';
+    }</script>`;
+  const app = await mount(page, { html }, [], { app: { connected: true } });
+  const host = page.locator("body");
+  await app.getByRole("textbox").fill("Draft");
+  await expect(host).toHaveAttribute("data-edited", "true");
+  await app.getByRole("button").click();
+  await expect(app.getByRole("checkbox")).not.toBeChecked();
+  await expect(host).toHaveAttribute("data-edited", "false");
+});
 
 for (const control of ["checkbox", "radio", "switch"]) {
   test(`#7032: a ${control} that saves itself on click is clean`, async ({ page }) => {
