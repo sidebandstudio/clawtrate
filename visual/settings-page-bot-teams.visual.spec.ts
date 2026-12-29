@@ -2,7 +2,7 @@
 // team, Remove team with its Undo, and the team's chat. Wide and at phone width, dark and light.
 import { test, type Locator, type Page } from "@playwright/test";
 import { RAIL_NOTICE_MS } from "../packages/ui/src/task-menu.ts";
-import type { ClawtrateState } from "../packages/core/src/index.ts";
+import type { ClawtrateState, NoticeTarget } from "../packages/core/src/index.ts";
 import {
   contextFor,
   escapeSettings,
@@ -764,6 +764,46 @@ test.describe("bot teams, one size", () => {
     await settings.getByTestId("choose-team").click();
     await expect(page.getByRole("menuitemradio")).toHaveText(["Second", "Third"]);
   });
+
+  for (const way of ["⌘, again", "a notification"])
+    test(`#5912: a new team at Set roles is there whole after ${way} took its sheet away`, async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark", "one&notify=on");
+      const sheet = page.getByTestId("bot-team-sheet");
+      await settings.getByTestId("new-team").click();
+      await sheet.getByLabel("Team name").fill("Release check");
+      await sheet.getByLabel("Shared goal").fill("Say whether this week's version is ready.");
+      for (const name of ["Otto", "Marlow"]) await sheet.getByRole("checkbox", { name }).check();
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      const role = sheet.getByRole("textbox", { name: "Marlow" });
+      await role.fill("Reads the notes.");
+      if (way === "a notification")
+        await page.evaluate(() => {
+          const { clawtrateFixture, clawtrateNotifications } = window as unknown as {
+            clawtrateFixture: { getState(): ClawtrateState };
+            clawtrateNotifications: { choose(target: NoticeTarget): void };
+          };
+          const { connection, tasksByBot } = clawtrateFixture.getState();
+          const { key, sessionId } = tasksByBot.otto!.find((task) => task.sessionId)!;
+          clawtrateNotifications.choose({
+            ...{ gatewayId: connection.gatewayId!, botId: "otto", taskKey: key },
+            ...{ sessionId: sessionId!, card: null },
+          });
+        });
+      else await page.keyboard.press("ControlOrMeta+,");
+      await expect(sheet).toHaveCount(0);
+      await toTeams(page);
+      await settings.getByTestId("new-team").click();
+      await expect(sheet.getByRole("heading", { name: "Set roles" })).toBeVisible();
+      await expect(role).toHaveValue("Reads the notes.");
+      await sheet.getByRole("button", { name: "Back" }).click();
+      await expect(sheet.getByLabel("Team name")).toHaveValue("Release check");
+      await expect(sheet.getByLabel("Shared goal")).toHaveValue(
+        "Say whether this week's version is ready.",
+      );
+      await expect(sheet.getByText("2 selected")).toBeVisible();
+    });
 
   const describe = async (settings: Locator, goal = "") => {
     await settings.getByTestId("describe-team").click();

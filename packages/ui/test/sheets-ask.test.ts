@@ -147,7 +147,7 @@ async function show(
         node.type === "button" && (node.props["aria-label"] === name || textOf(node) === name),
     ).at(-1);
   return {
-    ...{ sent, byId, button },
+    ...{ sent, all, byId, button, call },
     drawn: (component: unknown) => tree.root.findAll(({ type }) => type === component)[0]!,
     press: (name: string) => call(button(name), "onClick"),
     /** Escape in the dialog on top. */
@@ -497,6 +497,57 @@ describe("a bot team's sheet", () => {
       await back.escape();
       expect(back.asks()).toBe(false);
     });
+
+  it.each(["draws Settings afresh, as ⌘, does", "closes Settings, as a notification does"])(
+    "#5912: a new team at Set roles is there whole after something %s, and is made as it was entered",
+    async (what) => {
+      let opened = 1;
+      const section = () =>
+        createElement(BotTeamsSection, { key: opened, announce: () => {}, onOpenTask: null });
+      let page = await show(section);
+      const example = () =>
+        page.all(({ type, props }) => type === "textarea" && props.placeholder === undefined)[0];
+      const open = () =>
+        page.all(({ type, props }) => type === "input" && props.value === "open")[0];
+      await page.press("New team");
+      await page.type(NAME, "Orchard");
+      await page.type("What should the team deliver?", "Pick the pears");
+      await page.call(example(), "onChange", { target: { value: "Which row is ripe?" } });
+      await page.press("Select all");
+      await page.submit();
+      await page.type("Give June a job", "Climbs");
+      await page.call(open(), "onChange");
+      if (what.startsWith("draws")) {
+        opened += 1;
+        await page.now(stateOf());
+      } else {
+        await leaveAll();
+        page = await show(section);
+      }
+      expect(page.byId("bot-team-sheet")).toHaveLength(0);
+      await page.press("New team");
+      // On the step it was left on, and the one before.
+      expect(page.value("Give June a job")).toBe("Climbs");
+      expect(open()!.props.checked).toBe(true);
+      await page.press("Back");
+      expect(page.value(NAME)).toBe("Orchard");
+      expect(example()!.props.value).toBe("Which row is ripe?");
+      await page.submit();
+      await page.submit();
+      expect(page.sent.filter(({ type }) => type === "createBotTeam")).toMatchObject([
+        {
+          team: {
+            ...{ name: "Orchard", goal: "Pick the pears", example: "Which row is ripe?" },
+            ...{ leadBotId: "pip", route: "open" },
+            members: [
+              { botId: "pip", role: "" },
+              { botId: "june", role: "Climbs" },
+            ],
+          },
+        },
+      ]);
+    },
+  );
 
   it("#5912: what was left of one team is in no other team's sheet, nor on another engine", async () => {
     const shown = await settings();
