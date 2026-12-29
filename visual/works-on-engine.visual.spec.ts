@@ -484,7 +484,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("#7086: deleting a bot says its working files on another computer stay, with its folder kept or not", async ({
       page,
     }) => {
-      await openFixture(page, CHAT);
+      await openFixture(page, PANE);
       await onEngine(page, { worksOn: "m-air", isDefault: false });
       await page.getByRole("button", { name: "Delete bot…" }).click();
       const dialog = page.getByTestId("delete-bot");
