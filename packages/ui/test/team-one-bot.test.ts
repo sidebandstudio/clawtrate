@@ -13,7 +13,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { keepSheet, sheetKey } from "../src/kept-sheets.ts";
 import { OpenNewBot } from "../src/settings-close.ts";
 import { BotTeamsSection } from "../src/settings/BotTeams.tsx";
-import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
+import { act, create, drawnText, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
 setUpRailWorld();
 
@@ -67,7 +67,7 @@ async function page(
   const button = (words: string) =>
     tree.root.findAll((node) => node.type === "button" && textOf(node) === words)[0];
   return {
-    text: () => textOf(tree.root),
+    text: () => drawnText(tree.root).replace(/\s+/g, " "),
     has: (words: string) => button(words) !== undefined,
     press: (words: string) => act(async () => (button(words)!.props.onClick as () => void)()),
     asked: () => asked,
