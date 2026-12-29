@@ -1035,7 +1035,7 @@ it.each([
     await act(async () => read.reject(new Error("Not now.")));
     await looked();
     expect(sends(at.sent)).toEqual([]);
-    const reason = "Its tasks couldn't be read. Send it again.";
+    const reason = "Its linked chats couldn't be read. Send it again.";
     expect(at.said).toEqual([{ title: "Couldn't send this message.", reason }]);
     if (!handTo) {
       expect(at.words()).toBe("First\nSecond");

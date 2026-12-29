@@ -164,6 +164,13 @@ function subscribe(listener: () => void) {
   };
 }
 
+/** A missing list or a bot that can be restored doesn't establish that a task was deleted. */
+const waiting = (): "gone" | "elsewhere" | null =>
+  typeof recording === "string" ? (gone.has(recording) ? "gone" : "elsewhere") : null;
+export function useWaitingRecording() {
+  return useSyncExternalStore(subscribe, waiting, waiting);
+}
+
 const read = () => `${[...onlyHere.values()].reduce((a, b) => a + b, 0)}|${heldQuoteCount()}`;
 
 /** How many files and passages a restart would discard, drawn again as they change. */

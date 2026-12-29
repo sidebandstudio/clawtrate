@@ -798,6 +798,7 @@ export const RUN: Bound = flagged<Run>()({
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
   steers: list(MAX_STEERS_PER_RUN, ID),
   steerable: FLAG,
+  filesWait: FLAG,
   endReadWhole: FLAG,
   reasoningAnchor: ID,
   nextReasoning: NUMBER,
@@ -1738,6 +1739,7 @@ const connection = object<ConnectionState>()({
   savedAnswers: NUMBER,
   signInAttempts: FLAG,
   pushKinds: FLAG,
+  pushOffUntil: FLAG,
   pushBotCode: FLAG,
   apps: FLAG,
   engineStartId: ID,
@@ -2151,6 +2153,7 @@ const task = flagged<Task>()({
   // digest as `asking.requestId`.
   openRequests: list(MAX_OPEN_REQUEST_IDS, id(MAX_ASKING_ID_CHARS)),
   liveHiddenQuestion: FLAG,
+  liveApproval: FLAG,
   serviceWaits: list(
     MAX_SERVICE_WAITS,
     object<TaskServiceWait>()({

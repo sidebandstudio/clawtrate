@@ -637,6 +637,30 @@ describe("a routine's sheet", () => {
       expect((await schedule()).value("e-text")).toBe("");
     });
 
+  it("#7172: Save again keeps the first command and interval through an interrupted retry", async () => {
+    const from = { ...newDraft("pip", [], Date.now()), when: "every" as const };
+    const target = { mode: "new" as const, botId: "pip", from };
+    const state = stateOf({ routineGuards: true });
+    const page = await editor(target, state, async () => ({ status: "unknown", error: "Away" }));
+    await page.type("e-name", "Beds");
+    await page.type("e-text", "Water.");
+    await page.press("Create routine");
+    const first = page.sent.find((each) => each.type === "createRoutine")!;
+    await leaveAll();
+    const back = await editor(target, state, async ({ type }) =>
+      type === "checkRoutineCreate"
+        ? { status: "missing" }
+        : { status: "not-sent", reason: "offline" },
+    );
+    await back.press("Check now");
+    expect(back.sent.some((each) => each.type === "createRoutine")).toBe(false);
+    await back.press("Save again");
+    expect(back.sent.find((each) => each.type === "createRoutine")).toEqual(first);
+    expect(first.input.schedule.anchorMs).toEqual(expect.any(Number));
+    expect(back.button("Create routine")).toBeUndefined();
+    expect(back.byId("editor-unknown")).toHaveLength(1);
+  });
+
   it("#7036: a create is marked before sending and comes back only to copy or discard", async () => {
     let marked = false;
     const page = await editor(NEW, stateOf(), async () => {
@@ -655,6 +679,26 @@ describe("a routine's sheet", () => {
     await back.press("Discard");
     await restart();
     expect((await editor(NEW)).value("e-text")).toBe("");
+  });
+
+  it("#7172: after restarting, only this create’s receipt can confirm it and nothing is resent", async () => {
+    const state = stateOf({ routineGuards: true });
+    const page = await editor(NEW, state);
+    await page.type("e-name", "Beds");
+    await page.type("e-text", "Water.");
+    await page.press("Create routine");
+    const first = page.sent.find((each) => each.type === "createRoutine")!;
+    await restart();
+    const back = await editor(NEW, state, async () => null);
+    expect(back.text()).toContain("Clawtrate closed while this was being saved.");
+    expect(back.sent).toEqual([
+      { type: "readRoutineCreate", commandId: first.key, stamp: first.stamp },
+    ]);
+    await restart();
+    const confirmed = await editor(NEW, state, async () => "r9");
+    expect(confirmed.text()).toContain("This routine was created.");
+    expect(confirmed.sent).toEqual(back.sent);
+    expect(confirmed.button("Save again") ?? confirmed.button("Create routine")).toBeUndefined();
   });
 
   it("#7036: an unwritable create marker leaves no draft to send again", async () => {
@@ -863,7 +907,7 @@ describe("a message scheduled in a bot team's chat", () => {
     // A new name and a new goal: another revision, whose guard is another one.
     await page.now(inTeam({ name: "Flats", goal: "Sell two flats", revision: 2 }));
     await page.press("Check now");
-    expect(page.text()).toContain("Saving again sends the same one, so there won't be two.");
+    expect(page.text()).toContain("Saving again won’t make a second routine.");
     await page.press("Save again");
     const [first, again] = madeBy(page);
     expect(first).toMatchObject({ teamRevision: 1, guard: guardOf(1) });

@@ -31,6 +31,7 @@ import {
   MAX_SHOWN_NAME_CHARS,
   MAX_STEP_BODY_CHARS,
   MAX_TEAM_STOPPED,
+  NO_SUCH_TASK,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
   type PersonShown,
@@ -74,7 +75,7 @@ import { earlierFrom, onAttempt, type ShownMessage, type TaskRecord } from "./re
 import { type Messaged, recoveryReplies, type ReplyInfo, runOf } from "./runs.ts";
 
 /** The words a transcript has for a task the engine does not have. */
-export const NO_SUCH_TASK = "This task no longer exists.";
+export { NO_SUCH_TASK };
 
 /** How long what `sendAgainPrefix` gives is, the same for every message. */
 const SEND_AGAIN_PREFIX_CHARS = sendAgainPrefix("").length;

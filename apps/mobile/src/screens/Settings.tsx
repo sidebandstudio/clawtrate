@@ -1,6 +1,7 @@
 import { barAction } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import {
+  OFF_FOR_A_WHILE,
   gatewayStamp,
   listedBots,
   type ClawtrateState,
@@ -124,6 +125,7 @@ import { machineLabel, sharedMachineLabel, useMachines } from "../machine.ts";
 import { mainRoute, type Route } from "../navigation.ts";
 import { profileWords } from "../profile-read.ts";
 import { RuntimeContext, useRuntime, type Runtime } from "../runtime.ts";
+import { NotificationsRow, useDeviceNotifications } from "../components/NotificationsRow.tsx";
 import type { Push, PushKind } from "../push.ts";
 import { NOT_YET } from "../not-available.ts";
 import { Providers, PROVIDERS_TITLE, type Rename } from "./Providers.tsx";
@@ -151,7 +153,7 @@ import { computersWords } from "../../../../packages/ui/src/settings/computers-w
 import { NOTIFICATIONS_PAGE_WORDS as N } from "../../../../packages/ui/src/settings/notifications-words.ts";
 import { noPlanLimits, planCard, PLAN_SECTION } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
-import { toldPlans } from "../presentation/usage.ts";
+import { listNames, toldPlans } from "../presentation/usage.ts";
 import { useSheetAnimation } from "../components/motion.ts";
 import { FONTS, S, stacked, type Appearance, useTheme } from "../theme/index.ts";
 import type { ModifierConfig } from "@expo/ui/swift-ui/modifiers";
@@ -471,7 +473,16 @@ function SwitchLine({
 }
 
 /** What iOS says about Clawtrate's notifications (docs/design/push.md, 4.2), once it has said. */
-function NotificationsGroup({ push, permission }: { push: Push; permission: Permission }) {
+function NotificationsGroup({
+  push,
+  permission,
+  supported,
+}: {
+  push: Push;
+  permission: Permission;
+  supported: boolean;
+}) {
+  const { device: on, now } = useDeviceNotifications(push, supported);
   if (permission === "denied")
     return (
       <Group>
@@ -490,7 +501,7 @@ function NotificationsGroup({ push, permission }: { push: Push; permission: Perm
           to="notifications"
           icon="bell"
           label={NOTIFICATIONS}
-          value="On"
+          value={typeof on === "number" ? OFF_FOR_A_WHILE.off(on, now) : on ? "On" : "Off"}
           testID="notifications"
         />
       ) : (
@@ -526,16 +537,24 @@ function ShowWordsRow({ showWords }: { showWords: NonNullable<Push["showWords"]>
 function NotificationSwitches({
   push,
   pushKinds,
+  pause,
   results,
 }: {
   push: Push;
   pushKinds: boolean;
-  results?: { kinds: typeof NOTIFICATION_KINDS; showWords: boolean; quiet: boolean };
+  pause: { supported: boolean; update: string; waiting: string };
+  results?: {
+    device: boolean;
+    kinds: typeof NOTIFICATION_KINDS;
+    showWords: boolean;
+    quiet: boolean;
+  };
 }) {
   const { offKinds } = useSyncExternalStore(push.choices.subscribe, push.choices.get);
   const kinds = results?.kinds ?? NOTIFICATION_KINDS;
   return (
     <>
+      {(!results || results.device) && <NotificationsRow push={push} {...pause} />}
       {(!results || results.showWords) && push.showWords && (
         <ShowWordsRow showWords={push.showWords} />
       )}
@@ -1222,7 +1241,21 @@ export function Settings({
     push?.permission.subscribe ?? idle,
     () => push?.permission.get() ?? null,
   );
+  const older = machines.filter((each) => each.client.state.connection.pushOffUntil === false);
+  const waiting = machines.filter((each) => each.push?.waiting.get() && !older.includes(each));
+  const pause = {
+    supported:
+      connection.pushOffUntil === true ||
+      machines.some((each) => each.client.state.connection.pushOffUntil),
+    update: older.length ? `${updateOn(listNames(older.map(machineLabel)))} to pause alerts.` : "",
+    waiting: waiting.length
+      ? `${listNames(waiting.map(machineLabel))} will pause alerts when ${waiting.length === 1 ? "it reconnects" : "they reconnect"}.`
+      : "",
+  };
   const alertTerms = `${NOTIFICATIONS} alerts`;
+  const device = matches(
+    `${alertTerms} on this iPhone${pause.supported && !pause.update ? " off for a while" : ""}`,
+  );
   const kinds = NOTIFICATION_KINDS.filter(({ kind, label }) =>
     matches(`${alertTerms} ${label} ${kind === "approval" ? "approvals" : ""}`),
   );
@@ -1381,16 +1414,22 @@ export function Settings({
     ),
     push &&
       permission &&
-      (kinds.length > 0 || showWords || quiet) &&
+      (device || kinds.length > 0 || showWords || quiet) &&
       (searching && permission === "granted" ? (
         <NotificationSwitches
           key="alerts"
           push={push}
           pushKinds={connection.pushKinds === true}
-          results={{ kinds, showWords, quiet }}
+          pause={pause}
+          results={{ device, kinds, showWords, quiet }}
         />
       ) : (
-        <NotificationsGroup key="alerts" push={push} permission={permission} />
+        <NotificationsGroup
+          supported={pause.supported}
+          key="alerts"
+          push={push}
+          permission={permission}
+        />
       )),
     chats.length > 0 && (
       <Group key="chats" title="Chats">
@@ -1642,7 +1681,11 @@ export function Settings({
       titled(
         titles.notifications,
         <Form testID="notifications-settings" modifiers={look}>
-          <NotificationSwitches push={push} pushKinds={connection.pushKinds === true} />
+          <NotificationSwitches
+            pause={pause}
+            push={push}
+            pushKinds={connection.pushKinds === true}
+          />
         </Form>,
       ),
     conversation: () =>

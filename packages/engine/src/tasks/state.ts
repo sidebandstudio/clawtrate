@@ -274,10 +274,12 @@ function openRequests(db: DatabaseSync): {
   asks: Map<string, ShellAsking>;
   open: Map<string, ShellOpenRequest[]>;
   hidden: Set<string>;
+  approvals: Set<string>;
 } {
   const picked = new Map<string, { row: Row; running: boolean; asks: boolean }>();
   const open = new Map<string, ShellOpenRequest[]>();
   const hidden = new Set<string>();
+  const approvals = new Set<string>();
   // Each change refreshes the shell. Start with the tasks at work so looking for open requests
   // never scans the full history of answered requests in row order.
   const rows = db
@@ -302,13 +304,14 @@ function openRequests(db: DatabaseSync): {
     const running = row.turn_status === "running";
     // The first question can be ordinary even when a later one ends with the run.
     if (running && row.hidden === 1) hidden.add(taskId);
+    if (running && row.kind === "approval") approvals.add(taskId);
     const held = picked.get(taskId);
     if (held === undefined || (running && !held.running) || (asks && !held.asks))
       picked.set(taskId, { row, running, asks });
   }
   const asks = new Map<string, ShellAsking>();
   for (const [taskId, { row, running }] of picked) asks.set(taskId, askingOf(row, running));
-  return { asks, open, hidden };
+  return { asks, open, hidden, approvals };
 }
 
 /** How the last run of a task with these open requests ended (`ShellTask.lastRun`). */
@@ -504,7 +507,7 @@ function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
  * `computer` says that the engine has a Mac to use, which a yes given in a task is for.
  */
 export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
-  const { asks, open, hidden } = openRequests(db);
+  const { asks, open, hidden, approvals } = openRequests(db);
   const routines = routineTasks(db);
   const runs = routineRuns(db);
   return stmt(
@@ -559,6 +562,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       filesRev: Number(row.files_rev),
       ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
       ...(hidden.has(String(row.id)) && { liveHiddenQuestion: true as const }),
+      ...(approvals.has(String(row.id)) && { liveApproval: true as const }),
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
       ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),

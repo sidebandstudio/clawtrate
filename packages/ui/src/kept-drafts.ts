@@ -323,6 +323,17 @@ export const holdsKept = (key: string): boolean =>
 export const isSecretDraft = (key: string): boolean => (unkept.get(key) ?? Infinity) < Infinity;
 /** Whether this window wrote the words of `key`: it reads any other from the browser each time. */
 export const typedHere = (key: string): boolean => drafts.has(key);
+/**
+ * What the message box on screen shows: another window that ends the chat ends what the browser keeps
+ * of its words too, also of a draft this window has only read (`unsent-message.ts`).
+ */
+let onScreen = { key: "", words: "" };
+export const showsWords = (key: string, words: string): void => void (onScreen = { key, words });
+/** The words of `key` now: another window's where it wrote them last, else those shown here. */
+export function wordsNow(key: string): string {
+  const kept = unkept.has(key) ? "" : keptDraft(key);
+  return kept || readDraft(key) || (onScreen.key === key ? onScreen.words : "");
+}
 /** The words of `key` that the browser refused are kept there after all, as another window wrote them. */
 export function keptAfterAll(key: string): void {
   if (unkept.delete(key)) for (const tell of unkeptReaders) tell();

@@ -7,6 +7,7 @@ import type { ScriptStep } from "@clawtrate/agents";
 import {
   AttachmentStore,
   fieldsOf,
+  parseBridgeCommand,
   reviewOf,
   type NewRoutine,
   type Routine,
@@ -814,43 +815,150 @@ describe("routines on the engine", () => {
     expect(writes(me)).toHaveLength(before);
   });
 
-  it('finds an "every" routine with no anchor whose create answer was lost, so a retry makes none', async () => {
+  for (const [client, reuseKey] of [
+    ["a client sending reuseKey", true],
+    ["a client omitting reuseKey", undefined],
+  ] as const)
+    it(`#7172: the bridge checks the right receipt after two presses and a rename for ${client}`, async () => {
+      const { address } = await engine([]);
+      const me = await peer(address);
+      const input = { ...routine(await bot(me)), schedule: { ...HOURLY, anchorMs: Date.now() } };
+      const key = randomUUID();
+      const form = { key, input, stamp: stamp(me.client), ...(reuseKey && { reuseKey }) };
+      const create = parseBridgeCommand({ type: "createRoutine", ...form });
+      const check = parseBridgeCommand({ type: "checkRoutineCreate", ...form });
+      if (create.type !== "createRoutine" || check.type !== "checkRoutineCreate")
+        throw new Error("Unexpected routine command");
+      expect(create.reuseKey).toBe(reuseKey);
+      expect(check.reuseKey).toBe(reuseKey);
+      const first = await me.apply(create);
+      const second = await me.apply(create);
+      if (first.status !== "saved" || second.status !== "saved") throw new Error("Not saved");
+      const id = second.routine.id;
+      const ids = writes(me).map((frame) => frame.id);
+      if (reuseKey) {
+        expect(ids).toEqual([key, key]);
+        expect(id).toBe(first.routine.id);
+      } else {
+        expect(ids).not.toContain(key);
+        expect(new Set(ids).size).toBe(2);
+        expect(id).not.toBe(first.routine.id);
+      }
+      expect(await me.apply(check)).toMatchObject({ status: "matches", routine: { id } });
+      await me.client.command("checkin.update", { checkInId: id, name: "Renamed" });
+      expect(await me.apply(check)).toMatchObject({
+        status: "changed",
+        routine: { id, name: "Renamed" },
+      });
+    });
+
+  it("#7172: a lost create finds only its own routine after another device renames it", async () => {
     const { address } = await engine([]);
     const me = await peer(address);
+    const other = await peer(address);
     const botId = await bot(me);
+    const second = await bot(me, "Other");
     await until(me.client, (state) => state.routines.status === "loaded");
-
-    // The write goes; the connection drops as it is read back, and does not come back.
+    const input = routine(botId);
+    const key = randomUUID();
     me.cut.after = (frame) => frame.kind === "checkin.get";
     const creating = me.apply({
       type: "createRoutine",
-      input: routine(botId),
-      key: "draft-4",
+      input,
+      key,
+      reuseKey: true,
       stamp: stamp(me.client),
     });
     await until(me.client, (state) => state.connection.status === "reconnecting");
     me.client.disconnect();
     expect(await creating).toMatchObject({ status: "unknown" });
+    await until(other.client, (state) => state.routines.routines.length === 1);
+    const id = listed(other)[0]!.id;
+    await other.client.command("checkin.update", { checkInId: id, name: "Renamed" });
+    await other.apply({
+      type: "createRoutine",
+      input: routine(second),
+      key: randomUUID(),
+      stamp: stamp(other.client),
+    });
 
     await me.client.connect({ url: address });
     await connected(me.client);
-    const check = (input: NewRoutine) =>
-      me.apply({ type: "checkRoutineCreate", input, key: "draft-4", stamp: stamp(me.client) });
-    const checked = await check(routine(botId));
-    expect(checked).toMatchObject({ status: "matches", routine: { name: "Morning check" } });
-    // As the editor does: it makes the routine again only when the check finds none.
-    if (checked.status === "missing")
-      await me.apply({
-        type: "createRoutine",
-        input: routine(botId),
-        key: "draft-5",
-        stamp: stamp(me.client),
-      });
-    await until(me.client, (state) => state.routines.status === "loaded");
+    const check = { type: "checkRoutineCreate" as const, input, key, stamp: stamp(me.client) };
+    expect(await me.apply({ ...check, reuseKey: true })).toMatchObject({
+      status: "changed",
+      routine: { id, botId, name: "Renamed" },
+    });
+    expect(
+      await me.apply({ type: "readRoutineCreate", commandId: key, stamp: stamp(me.client) }),
+    ).toBe(id);
+    expect(writes(me)).toHaveLength(1);
+  });
+
+  it("#7172: reconnecting after a lost create answer sends nothing again by itself", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const key = randomUUID();
+    me.cut.after = (frame) => frame.kind === "checkin.create";
+    const saving = me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      reuseKey: true,
+      key,
+      stamp: stamp(me.client),
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await connected(me.client);
+    expect(await saving).toMatchObject({ status: "unknown" });
+    expect(writes(me).map((frame) => frame.id)).toEqual([key]);
+  });
+
+  it("#7172: a late create and a second press make one routine and keep a later edit", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const key = randomUUID();
+    const input = { ...routine(botId), schedule: { ...HOURLY, anchorMs: Date.now() } };
+    const create = () =>
+      me.apply({ type: "createRoutine", input, key, reuseKey: true, stamp: stamp(me.client) });
+    const first = await create();
+    if (first.status !== "saved") throw new Error("not saved");
+    const id = first.routine.id;
+    await me.client.command("checkin.update", { checkInId: id, name: "Renamed" });
+    expect(await create()).toMatchObject({ status: "saved", routine: { id, name: "Renamed" } });
     expect(listed(me)).toHaveLength(1);
-    // An anchor the draft names is held to.
-    const anchored = { ...routine(botId), schedule: { ...HOURLY, anchorMs: 5 } };
-    expect(await check(anchored)).toEqual({ status: "missing" });
+    const sent = writes(me).filter((frame) => frame.kind === "checkin.create");
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+  });
+
+  it("#7172: no receipt never matches identical fields and only a stable key can be retried", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const input = routine(botId);
+    const stampHere = stamp(me.client);
+    await me.apply({ type: "createRoutine", input, key: randomUUID(), stamp: stampHere });
+    const check = {
+      type: "checkRoutineCreate" as const,
+      input,
+      key: randomUUID(),
+      stamp: stampHere,
+    };
+    expect(await me.apply({ ...check, reuseKey: true })).toEqual({ status: "missing" });
+    await expect(me.apply(check)).rejects.toThrow(/Routines/);
+    const old = await peer(address, {
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.routineGuards;
+      },
+    });
+    await connected(old.client);
+    await expect(old.apply({ ...check, reuseKey: true, stamp: stamp(old.client) })).rejects.toThrow(
+      /Routines/,
+    );
+    expect(writes(old)).toEqual([]);
   });
 
   it("#6571: a routine is saved with the files confirmed for it, and a lost answer is settled by those alone", async () => {
@@ -894,7 +1002,7 @@ describe("routines on the engine", () => {
         ...{ input: { ...input, files }, key: "draft-files", stamp: stamp(me.client) },
       });
     // Its namesake of the same size is not what was saved.
-    expect(await check([second])).toEqual({ status: "missing" });
+    expect(await check([second])).toMatchObject({ status: "changed" });
     const found = await check([first]);
     if (found.status !== "matches") throw new Error("not found");
     const made = found.routine;

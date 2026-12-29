@@ -1268,7 +1268,7 @@ export function startNotifications(options: {
       else showOwn(waitingWords(0, 1, routines), () => openNotice(newest.notice));
       return;
     }
-    // The number is of all that Needs you lists there: what opens has as many.
+    // Count requests on the computers that answered.
     const said =
       more.length === 0 && ran.length === 0
         ? [only]
@@ -1282,32 +1282,14 @@ export function startNotifications(options: {
       show(only);
       return;
     }
-    const homeIds = news.map(({ homeId }) => homeId);
     const end = showOwn(waitingWords(said.length, news.length, routines), () => {
       several = several.filter((each) => each.requests !== said);
-      openWaiting(homeIds);
+      dropChoice();
+      options.showWaiting?.();
     });
     if (end === null) return;
     several.push({ requests: said, routines: ran.length > 0, end });
     if (several.length > MAX_NOTICES_SHOWN) several.shift()!.end();
-  };
-  /**
-   * Opens what waits on the computers a notification counted, or on another once nothing waits
-   * there: the one in the window if it is one of them, else the one with what waits the longest.
-   */
-  const openWaiting = (homeIds: string[]) => {
-    dropChoice();
-    const homes = waitingNow().flatMap(({ homeId, things }) =>
-      things?.[0] ? [{ homeId, since: things[0].at }] : [],
-    );
-    const counted = homes.filter(({ homeId }) => homeIds.includes(homeId));
-    const among = counted.length > 0 ? counted : homes;
-    const here = options.current().botHomeId;
-    if (options.homes && !among.some(({ homeId }) => homeId === here)) {
-      const [first] = among.sort((a, b) => a.since - b.since);
-      if (first) options.homes.useBotHome(first.homeId);
-    }
-    options.showWaiting?.();
   };
   /**
    * One for several goes once none of them waits any more, but for those `covered` by the next. One

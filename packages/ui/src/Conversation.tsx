@@ -1,4 +1,6 @@
 import { keepTabInside } from "./chat-focus.ts";
+import { GONE_WORDS, type GoneChat } from "./gone-chat.ts";
+import { SettledChat } from "./SettledChat.tsx";
 import { BesideAppContext } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
@@ -31,6 +33,7 @@ import {
   provenLegacyScope,
 } from "./legacy-drafts.ts";
 import {
+  THREAD_DRAG_TYPE,
   cutRow,
   echoesError,
   gatewayStamp,
@@ -132,7 +135,6 @@ import { useOpenChat, useSameSet } from "./team-chat/useOpenChat.ts";
 import { OPEN_CHAT_WORDS } from "./team-chat/words.ts";
 import { spokenReply, useAnnouncer } from "./announcer.ts";
 import { shallowEqual, useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
-import { modalOver } from "./bots/on-top.ts";
 import { Avatar, Presence } from "./Avatar.tsx";
 import { useClippedText } from "./clipped-text.ts";
 import {
@@ -254,6 +256,7 @@ import { routineWords } from "./message-words.ts";
 import { routineBotOf } from "./routines/runnable.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
+import { draggedThread, LINK_CHAT_WORDS, linkBox } from "./thread-links.ts";
 import { ReplyFiles } from "./ReplyFiles.tsx";
 import { AnswerFiles } from "./AnswerFiles.tsx";
 import { CitedOpen } from "./CitedOpen.tsx";
@@ -2645,6 +2648,7 @@ export function Conversation({
   onOpenPanel,
   onBack,
   beside,
+  gone = null,
   onReload,
   onDeleteBot,
   onNewChat,
@@ -2727,6 +2731,8 @@ export function Conversation({
   onBack: () => void;
   /** The chat is with an open app, not a place of its own: its bar closes it. */
   beside?: { id: string; close: () => void; over: boolean } | undefined;
+  /** The open chat left the engine's lists by no press here (#7283): it stays, and Send waits. */
+  gone?: GoneChat | null;
   /** Reload the open task's transcript. */
   onReload: () => void;
   onDeleteBot?: (bot: Bot) => void;
@@ -2826,41 +2832,51 @@ export function Conversation({
   const addDraft = useRef<AddDraft>(null);
   const attachFiles = useRef<AttachFiles>(null);
   const pageRequest = useRef<PageRequest>(null);
-  // A file held over the conversation, while it has a composer to take it (F-074).
-  const [fileOver, setFileOver] = useState(false);
+  // A file or another chat held over the conversation, while it has a composer to take it (F-074).
+  const [over, setOver] = useState<"file" | "chat" | null>(null);
   const carriesFiles = (event: DragEvent) =>
     attachFiles.current !== null && event.dataTransfer.types.includes("Files");
+  const carriesChat = (event: DragEvent) => event.dataTransfer.types.includes(THREAD_DRAG_TYPE);
   const onDragOver = (event: DragEvent) => {
-    if (!carriesFiles(event)) return;
+    const chat = carriesChat(event);
+    // This chat's own row, or one linked already, is not taken.
+    if (chat ? !linkBox()?.takes(draggedThread()) : !carriesFiles(event)) return;
     event.preventDefault();
     // A form over the chat takes none, and neither does the chat behind it (#6499).
     const covered = Boolean((event.target as Element).closest?.("dialog"));
-    event.dataTransfer.dropEffect = covered ? "none" : "copy";
-    setFileOver(!covered);
+    event.dataTransfer.dropEffect = covered ? "none" : chat ? "link" : "copy";
+    setOver(covered ? null : chat ? "chat" : "file");
   };
   // Moving between the conversation's own elements leaves one and enters another: only a leave
   // to somewhere else ends the target. The composer may be over the reading view, outside it.
   const onDragLeave = (event: DragEvent) => {
     const to = event.relatedTarget as Node | null;
-    if (!sectionRef.current?.contains(to) && !composerHost.contains(to)) setFileOver(false);
+    if (!sectionRef.current?.contains(to) && !composerHost.contains(to)) setOver(null);
   };
   const onDrop = (event: DragEvent) => {
-    setFileOver(false);
+    setOver(null);
+    if (carriesChat(event)) {
+      // Never its link as text in a field under the pointer.
+      event.preventDefault();
+      if (linkBox()?.takes(draggedThread()))
+        linkBox()!.link(event.dataTransfer.getData(THREAD_DRAG_TYPE));
+      return;
+    }
     if (!carriesFiles(event) || event.dataTransfer.files.length === 0) return;
     event.preventDefault();
     attachFiles.current!(event.dataTransfer.files);
   };
   // A cancelled drag or a drop elsewhere may end with no leave here, from an element since redrawn.
   useEffect(() => {
-    if (!fileOver) return;
+    if (over === null) return;
     const end = (event: Event) => {
-      if (!(event instanceof KeyboardEvent) || event.key === "Escape") setFileOver(false);
+      if (!(event instanceof KeyboardEvent) || event.key === "Escape") setOver(null);
     };
     for (const name of ["keydown", "drop", "dragend"]) window.addEventListener(name, end);
     return () => {
       for (const name of ["keydown", "drop", "dragend"]) window.removeEventListener(name, end);
     };
-  }, [fileOver]);
+  }, [over]);
   const composerPlace = useRef<HTMLDivElement>(null);
   // After a question from the view, the composer has focus once it is back in its place here.
   const focusAfterAsk = useRef(false);
@@ -2907,7 +2923,7 @@ export function Conversation({
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       if (event.key.toLowerCase() !== "f" || inert || !findKey) return;
-      if (!sectionRef.current?.checkVisibility() || modalOver(sectionRef.current)) return;
+      if (!sectionRef.current || !reachable(sectionRef.current)) return;
       event.preventDefault();
       if (!finding) findOpener.current = document.activeElement as HTMLElement | null;
       setFindingIn(findKey);
@@ -2972,7 +2988,10 @@ export function Conversation({
   // Why Send waits while the engine is away, also in a chat not confirmed: the composer holds Send
   // by it, and the line over the box says it.
   const away = awayReason(connection, restarting);
-  const held = task ? (syncHold(connection, task.key, transcript) ?? reconnecting) : null;
+  const waitsFor = gone && (gone.how === "settled" ? GONE_WORDS.waits : GONE_WORDS.unknown);
+  const held = task
+    ? (syncHold(connection, task.key, transcript) ?? reconnecting ?? waitsFor)
+    : null;
   // On the engine, while it is tried: a chat with nothing kept shows its bot at work.
   const { stage } = useWait(connection);
   const engineWait =
@@ -3714,6 +3733,15 @@ export function Conversation({
     };
   const notes = task && !firstRun && bot && (
     <>
+      {gone && (
+        <SettledChat
+          key={task.key}
+          gone={gone}
+          connection={connection}
+          canReopen={operates && !othersChat && !task.cantChange}
+          onAnnounce={onAnnounce}
+        />
+      )}
       <UsageNotes bot={bot} />
       {/* The main chat has the engine's own line. */}
       {hasComposer && task.isMain !== true && (
@@ -3994,6 +4022,7 @@ export function Conversation({
               focusRef={fieldRef}
               addDraft={addDraft}
               attachFiles={attachFiles}
+              chatOver={over === "chat"}
               onLateFiles={onLateFiles}
               pageRequest={pageRequest}
               holding={held}
@@ -4026,11 +4055,17 @@ export function Conversation({
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
         {announcement}
       </p>
-      {fileOver && bot && (
-        <div className="file-drop" data-testid="file-drop">
-          <p>
-            Drop to attach to your message to <bdi>{bot.name}</bdi>
-          </p>
+      {over && bot && (
+        <div className="file-drop" data-testid={`${over}-drop`}>
+          {over === "chat" ? (
+            <p>
+              {LINK_CHAT_WORDS.let} <bdi>{linkBox()?.bot ?? bot.name}</bdi> {LINK_CHAT_WORDS.read}
+            </p>
+          ) : (
+            <p>
+              Drop to attach to your message to <bdi>{bot.name}</bdi>
+            </p>
+          )}
         </div>
       )}
       {task && bot && !firstRun && (
