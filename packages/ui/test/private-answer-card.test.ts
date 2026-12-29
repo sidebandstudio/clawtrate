@@ -120,6 +120,7 @@ async function app() {
     const none = () => {};
     const at = {
       field: () => tree.root.findAll((node) => node.type === "textarea")[0]!.props,
+      reveals: () => tree.root.findAllByProps({ "aria-label": "Show answer" }).length,
       toggle: (name: string) =>
         act(() => {
           const button = tree.root.findAllByProps({ "aria-label": name })[0]!;
@@ -151,6 +152,21 @@ async function app() {
   };
 }
 const kept = () => JSON.stringify([...storage]);
+
+it("#7038: an empty answer reopened after a failed delivery has nothing to reveal", async () => {
+  const here = await app();
+  const at = await here.card(chat([asks(), answered, came("not-given", { reopened: true })]));
+  expect(at.fields()).toEqual([""]);
+  expect(at.reveals()).toBe(0);
+  await at.type(WORDS);
+  await at.toggle("Show answer");
+  await at.type("");
+  expect(at.reveals()).toBe(0);
+  await at.type(WORDS);
+  expect(at.field().style).toMatchObject({ WebkitTextSecurity: "disc" });
+  expect(at.reveals()).toBe(1);
+  await at.close();
+});
 
 it("#7038: the card hides a multiline secret again on send, including when the answer comes back", async () => {
   const here = await app();

@@ -291,6 +291,7 @@ async function box(
             (value) => typeof value === "string" && value.includes(KEY),
           ),
       ).length,
+    reveals: () => tree.root.findAllByProps({ "aria-label": "Show answer" }).length,
     toggle: (name: string) =>
       act(() => {
         const button = tree.root.findAllByProps({ "aria-label": name })[0]!;
@@ -330,6 +331,22 @@ async function box(
     end: () => act(() => tree.unmount()),
   };
 }
+
+it("#7038: the box offers to show a retained answer after its question closes, until cleared", async () => {
+  const record = asked(true);
+  const on = await box(record);
+  expect(on.reveals()).toBe(0);
+  await on.type(KEY);
+  expect(on.reveals()).toBe(1);
+  await on.show(applyEvents(record, [skipped]));
+  expect(on.canSend()).toBe(false);
+  await on.toggle("Show answer");
+  expect(on.value()).toBe(KEY);
+  expect(on.props().style).toBeUndefined();
+  await on.type("");
+  expect(on.reveals()).toBe(0);
+  await on.end();
+});
 
 it("#7038: secret answers stay masked through corrections, refusal, a new question and Undo", async () => {
   const record = asked(true);

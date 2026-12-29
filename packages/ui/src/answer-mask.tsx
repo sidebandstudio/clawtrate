@@ -17,9 +17,9 @@ export function useAnswerMask(scope: string, busy: boolean) {
   const hide = useCallback(() => setShown(null), []);
   useLayoutEffect(hide, [hide, scope, busy]);
 
-  function mask(item: string | null, number?: number, describedBy?: string) {
+  function mask(item: string | null, value: string, number?: number, describedBy?: string) {
     if (item === null) return { field: { "aria-describedby": describedBy }, control: null };
-    const visible = !busy && shown === item;
+    const visible = value !== "" && !busy && shown === item;
     const description = id + "-" + (number ?? 0);
     const label =
       (visible ? "Hide answer" : "Show answer") +
@@ -39,18 +39,20 @@ export function useAnswerMask(scope: string, busy: boolean) {
             {visible ? "Secret answer visible." : "Secret answer hidden on screen."} A screen reader
             may read what you type aloud.
           </span>
-          <button
-            type="button"
-            className="icon-button"
-            data-variant="quiet"
-            aria-label={label}
-            title={label}
-            disabled={busy}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => setShown(visible ? null : item)}
-          >
-            {visible ? <HideIcon /> : <EyeIcon />}
-          </button>
+          {value !== "" && (
+            <button
+              type="button"
+              className="icon-button"
+              data-variant="quiet"
+              aria-label={label}
+              title={label}
+              disabled={busy}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => setShown(visible ? null : item)}
+            >
+              {visible ? <HideIcon /> : <EyeIcon />}
+            </button>
+          )}
         </>
       ),
     };

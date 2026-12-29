@@ -4226,6 +4226,7 @@ export function Composer({
 
   const answerMask = mask(
     privateAnswer,
+    text,
     undefined,
     holding !== null ? holdingId : missingFiles.length ? missingId : undefined,
   );
