@@ -1257,7 +1257,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const move = card.getByTestId("move-to");
       await expect(move).toHaveText("Move to Claude Code · Work");
       await expect(card.getByRole("button")).toHaveText([
-        "Try again at 7:20 PM",
+        "Try again at 7:20 PM, if this Mac is awake",
         "Move to Claude Code · Work",
         "View in Providers",
         "Get help",
@@ -1290,7 +1290,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const card = page.getByTestId("used-up");
       await card.getByTestId("try-at-reset").click();
       const waits = card.getByTestId("waits-for-reset");
-      await expect(waits.getByRole("status")).toHaveText("Trying again at 7:20 PM");
+      await expect(waits.getByRole("status")).toHaveText(
+        "Trying again at 7:20 PM, if this Mac is awake",
+      );
       await expect(card.getByTestId("try-at-reset")).toHaveCount(0);
       await expect(waits.getByRole("button", { name: "Cancel" })).toBeFocused();
       await picture(page, `used-up-waits-dark-${size.name}.png`);
@@ -1547,7 +1549,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           `OpenCode's free models are used up ${forNow ? "for now" : "until 7:20 PM"}.`,
         );
         await expect(card.getByRole("button")).toHaveText([
-          ...(forNow ? [] : ["Try again at 7:20 PM"]),
+          ...(forNow ? [] : ["Try again at 7:20 PM, if this Mac is awake"]),
           "View in Providers",
           "Get help",
         ]);
@@ -1639,7 +1641,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const card = page.getByTestId("used-up");
       await expect(card.locator(".fr-name")).toHaveText("Claude Code is used up until 7:20 PM.");
       await expect(card.getByRole("button")).toHaveText([
-        "Try again at 7:20 PM",
+        "Try again at 7:20 PM, if this Mac is awake",
         "View in Providers",
         "Get help",
       ]);
@@ -1797,7 +1799,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const card = page.getByTestId("used-up");
       await expect(card.locator(".fr-name")).toHaveText("Claude Code is used up until 7:20 PM.");
       await expect(card.getByRole("button")).toHaveText([
-        "Try again at 7:20 PM",
+        "Try again at 7:20 PM, if this Mac is awake",
         "View in Providers",
         "Get help",
       ]);

@@ -511,6 +511,31 @@ describe("#5276: a message sent again when the plan resets", () => {
     expect(read.atReset).toEqual({ at, state: "sent" });
   });
 
+  it("#7387: goes late once the computer is awake again, once, and says when on every device", async () => {
+    const { address, clock, me, key, runId, run } = await stopped();
+    const other = await peer(address);
+    await other.apply({ type: "openSession", key });
+    const at = clock.now() + HOUR;
+    await me.apply({ type: "sendAtReset", key, runId });
+    await until(me.client, () => run().atReset?.state === "waiting");
+    // Asleep for eight hours: the next time anything runs, the reset is long past.
+    clock.advance(8 * HOUR);
+    const sent = { at, state: "sent", triedAt: clock.now() };
+    await until(me.client, () => run().atReset?.state === "sent" && persons(me, key).length === 3);
+    expect(run().atReset).toEqual(sent);
+    const there = () =>
+      other.client.state.transcripts[key]?.runs.find((each) => each.id === runId)?.atReset;
+    await until(other.client, () => there()?.state === "sent");
+    expect(there()).toEqual(sent);
+    expect(persons(other, key)).toHaveLength(3);
+    const again = await peer(address);
+    await again.apply({ type: "openSession", key });
+    const read = await until(again.client, () =>
+      again.client.state.transcripts[key]?.runs.find((each) => each.id === runId),
+    );
+    expect(read.atReset).toEqual(sent);
+  });
+
   it("#5276: Cancel and a message of the person's end the wait, and it can be asked for again", async () => {
     const { clock, me, key, runId, run, send } = await stopped();
     await me.apply({ type: "sendAtReset", key, runId });
@@ -534,7 +559,7 @@ describe("#5276: a message sent again when the plan resets", () => {
     expect(persons(me, key)).toHaveLength(4);
   });
 
-  it("#5276: a move to another plan ends the wait, and nothing goes at the reset", async () => {
+  it("#7448: a move to another plan ends the wait, says so, and nothing goes at the reset", async () => {
     const { clock, me, key, botId, runId, run, send } = await stopped();
     const { made } = await me.client.command("subscription.add", {
       ...{ agent: "codex", name: "Work" },
@@ -549,7 +574,7 @@ describe("#5276: a message sent again when the plan resets", () => {
       ...{ type: "changeBotAccount", botId, account, provider: "codex", model: DEFAULT_MODEL },
       ...{ effort: null, stamp: stamp(me.client) },
     });
-    await until(me.client, () => run().atReset === undefined);
+    await until(me.client, () => run().atReset?.state === "moved");
     clock.advance(HOUR);
     await send("Later");
     await until(me.client, () => persons(me, key).at(-1)!.text === "Later");

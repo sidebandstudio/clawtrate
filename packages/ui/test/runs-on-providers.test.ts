@@ -1348,7 +1348,7 @@ describe("a bot whose subscription is used up", () => {
     expect(carryOnWith(byId(state, "codex:side"), state.accounts.accounts, NOW)).toBeUndefined();
   });
 
-  const retry = { send: () => {}, busy: false, error: null };
+  const retry = { word: "Try again", send: () => {}, busy: false, error: null };
   const card = (
     state: ClawtrateState,
     {
@@ -1509,7 +1509,7 @@ describe("the agent's own and a named one of the same name (#2631)", () => {
         binding: bound(state, botId, to),
         accounts: state.accounts,
         connection,
-        retry: { send: () => {}, busy: false, error: null },
+        retry: { word: "Try again", send: () => {}, busy: false, error: null },
       }),
     );
   const text = (html: string) => html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");

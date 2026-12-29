@@ -13,6 +13,7 @@ import { addPerson, recordPath, testRecord } from "./helpers.ts";
 
 const RESET = 50_000;
 const GRACE = 10 * 60_000;
+const LATE = 12 * 60 * 60_000;
 const ME: From = { allowed: "owner", owner: true };
 const NOOR: From = { allowed: "manage", owner: false, person: "noor" };
 
@@ -269,21 +270,71 @@ describe("#5276: a message sent again when the plan resets", () => {
     expect(e.messages(chat)).toHaveLength(2);
   });
 
-  it("#5276: is not sent later when the engine wasn't running at the reset", async () => {
+  it("#7387: is sent within twelve hours when the engine wasn't running at the reset, and says when; later it isn't", async () => {
     const e = engine();
-    const [late, missed] = [e.stopped(), e.stopped()];
-    e.press(late);
-    e.press(missed);
+    const [soon, late, last, missed] = [e.stopped(), e.stopped(), e.stopped(), e.stopped()];
+    for (const chat of [soon, late, last, missed]) e.press(chat);
     e.restart();
-    await e.fire(late, RESET + GRACE);
-    await e.fire(missed, RESET + GRACE + 1);
-    expect([e.messages(late).length, e.retry(late)?.state]).toEqual([2, "queued"]);
+    await e.fire(soon, RESET + GRACE);
+    await e.fire(late, RESET + GRACE + 1);
+    await e.fire(last, RESET + LATE);
+    await e.fire(missed, RESET + LATE + 1);
+    const sent = { at: RESET, subscriptionId: "codex", state: "queued" };
+    expect(e.retry(soon)).toEqual(sent);
+    expect(e.retry(late)).toEqual({ ...sent, triedAt: RESET + GRACE + 1 });
+    expect(e.retry(last)).toEqual({ ...sent, triedAt: RESET + LATE });
+    for (const chat of [soon, late, last]) expect(e.messages(chat)).toHaveLength(2);
     expect(e.messages(missed)).toHaveLength(1);
     expect(e.retry(missed)).toMatchObject({ state: "cancelled", why: "missed" });
     // Nothing waits there any more, and it never comes back.
     expect(e.record().view((state) => state.pendingRetries({ taskId: missed.taskId }))).toEqual([]);
     e.restart();
     expect(await e.fire(missed, RESET)).toBeUndefined();
+    expect(e.retry(late)).toEqual({ ...sent, triedAt: RESET + GRACE + 1 });
+  });
+
+  it("#7387: a late try goes once, also when the worker asks again after a restart", async () => {
+    const e = engine();
+    const chat = e.stopped();
+    e.press(chat);
+    await e.fire(chat, RESET + LATE / 2);
+    e.restart();
+    expect(await e.fire(chat, RESET + LATE / 2 + 1)).toBeUndefined();
+    const again = e.ok("message.at-reset.send", { turnId: chat.turnId }, RESET + LATE / 2 + 2);
+    expect(again.events).toEqual([]);
+    expect(e.messages(chat)).toHaveLength(2);
+    // Deleted with its chat, nothing of it is kept.
+    e.ok("task.delete", { taskId: chat.taskId });
+    const kept = "SELECT count(*) AS n FROM meta WHERE key LIKE 'tried-turn:%'";
+    expect(e.db.prepare(kept).get()).toEqual({ n: 0 });
+  });
+
+  it.each<[string, string, (e: ReturnType<typeof engine>, taskId: string) => unknown]>([
+    [
+      "its bot can't run",
+      "not-runnable",
+      (e) => e.db.prepare("UPDATE bots SET status = 'failed' WHERE id = 'ada'").run(),
+    ],
+    [
+      "somebody wrote there",
+      "message",
+      (e, taskId) => e.ok("message.send", { taskId, text: "Never mind" }, RESET + 1),
+    ],
+    [
+      "its bot moved to another plan",
+      "moved",
+      (e) => e.ok("bot.update", { botId: "ada", subscription: "claude", agent: "claude" }),
+    ],
+  ])("#7387: no late try once %s", async (_, why, change) => {
+    const e = engine();
+    const chat = e.stopped();
+    e.press(chat);
+    change(e, chat.taskId);
+    const before = e.messages(chat).length;
+    await e.fire(chat, RESET + LATE / 2);
+    expect(e.retry(chat)).toMatchObject({ state: "cancelled", why });
+    expect(e.retry(chat)).not.toHaveProperty("triedAt");
+    expect(e.messages(chat)).toHaveLength(before);
   });
 
   it("#5276: is tried once: used up again, it waits for another press", async () => {
@@ -369,11 +420,7 @@ describe("#5612: the list says that a chat's message waits for the reset", () =>
       (e) => e.ok("bot.update", { botId: "ada", subscription: "claude", agent: "claude" }),
       FAILED,
     ],
-    [
-      "the engine wasn't running at the reset",
-      (e, chat) => e.fire(chat, RESET + GRACE + 1),
-      FAILED,
-    ],
+    ["the engine wasn't running at the reset", (e, chat) => e.fire(chat, RESET + LATE + 1), FAILED],
     [
       "its bot can't run at the reset",
       (e, chat) => {
@@ -558,7 +605,7 @@ describe("#6472: a retry its bot's weekly limit stops says so", () => {
     });
     const missed = heldBot();
     missed.e.press(missed.chat);
-    await missed.e.fire(missed.chat, RESET + GRACE + 1);
+    await missed.e.fire(missed.chat, RESET + LATE + 1);
     expect(missed.e.retry(missed.chat)).toEqual({
       ...{ at: RESET, subscriptionId: "codex", state: "cancelled", why: "missed" },
     });

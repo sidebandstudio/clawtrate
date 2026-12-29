@@ -787,6 +787,7 @@ export const RUN: Bound = flagged<Run>()({
   atReset: object<NonNullable<Run["atReset"]>>()({
     at: NUMBER,
     state: ENUM,
+    triedAt: NUMBER,
     week: object<NonNullable<NonNullable<Run["atReset"]>["week"]>>()({
       tokens: NUMBER,
       resetsAt: NUMBER,
