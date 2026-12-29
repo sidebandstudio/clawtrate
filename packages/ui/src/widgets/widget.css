@@ -180,6 +180,20 @@
   justify-content: center;
 }
 
+/* What follows a time or a short word lines up. */
+.widget-column[data-leads] {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 7px;
+}
+
+.widget-led {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+}
+
 .widget-grid {
   display: grid;
   column-gap: 10px;

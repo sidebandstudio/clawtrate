@@ -78,11 +78,14 @@ const reaches = (block: ShownBlock): boolean =>
 const tall = (block: ShownBlock) => block.type === "column" && block.items.length > 1;
 
 /** Whether it takes all the height it can get. */
+const isList = (block: ShownBlock) => block.type === "column" && block.list === true;
 const grows = (block: ShownBlock): boolean =>
   block.type === "chart" ||
   block.type === "space" ||
   (block.type === "meter" && block.shape === "ring") ||
-  (block.type === "column" && (block.list === true || block.items.some(grows))) ||
+  // A card fits its list: grown past it, the card would have an empty end.
+  (block.type === "column" &&
+    (isList(block) || block.items.some((item) => grows(item) && !(block.card && isList(item))))) ||
   (block.type === "row" && block.items.some((item) => item.type !== "space" && grows(item)));
 
 function Chart({ block }: { block: Extract<ShownBlock, { type: "chart" }> }) {
@@ -137,6 +140,7 @@ function Block({ block, now }: { block: ShownBlock; now: number }): ReactNode {
           data-align={block.type === "row" && block.items.some(reaches) ? "start" : block.align}
           data-card={block.card}
           data-list={block.list}
+          data-leads={block.type === "column" ? block.leads : undefined}
           data-fills={fills(block) || undefined}
           data-grows={grows(block) || undefined}
           style={
@@ -145,9 +149,16 @@ function Block({ block, now }: { block: ShownBlock; now: number }): ReactNode {
               : undefined
           }
         >
-          {block.items.map((item, index) => (
-            <Block key={index} block={item} now={now} />
-          ))}
+          {block.items.map((item, index) =>
+            block.type === "column" && block.leads && item.type === "row" ? (
+              <div key={index} className="widget-led">
+                <Block block={item.items[0]!} now={now} />
+                <Block block={{ ...item, items: item.items.slice(1) }} now={now} />
+              </div>
+            ) : (
+              <Block key={index} block={item} now={now} />
+            ),
+          )}
         </div>
       );
     case "grid":
