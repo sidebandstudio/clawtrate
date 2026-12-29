@@ -1959,6 +1959,7 @@ export const Rail = memo(function Rail({
     notSettling(task.key);
     void runner.run(TASK_FAILED.restore(task.title), async () => {
       await bridge.invoke({ type: "restoreTask", key: task.key });
+      if (bridge.getState().botHomeId !== botHomeId) return;
       haptic("return");
       goneFromArchive(task);
       if (open) openTask(task.botId, task.key);

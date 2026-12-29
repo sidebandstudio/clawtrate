@@ -44,7 +44,12 @@ async function settled(count: number, answer?: (read: () => Promise<unknown>) =>
       return answer ? answer(go) : go();
     }) as Peer["apply"],
   };
-  const tree = await drawRail(seen);
+  let opened = 0;
+  const tree = await drawRail(seen, {
+    onOpen: () => {
+      opened += 1;
+    },
+  });
   onTestFinished(() => act(async () => tree.unmount()));
   await pressBot(tree, botId);
   await act(async () => {
@@ -58,6 +63,12 @@ async function settled(count: number, answer?: (read: () => Promise<unknown>) =>
   const older = () => block().findAllByProps({ "data-testid": "archived-older" })[0];
   return {
     ...{ me, botId, keys, reads, settle, rows, older, clock },
+    opened: () => opened,
+    reopen: () =>
+      act(async () => {
+        const [row] = block().findAllByProps({ "data-testid": "archived-task" });
+        (row!.props.onClick as () => void)();
+      }),
     press: () => act(async () => (older()!.props.onClick as () => void)()),
     shows: (many: number) => waitUntil(() => rows().length === many, `${many} settled tasks`),
     alert: () => block().findAllByProps({ role: "alert" }).map(textOf),
@@ -242,4 +253,29 @@ it("#5364: an answer that comes after a newer one is left out", async () => {
   await act(async () => go());
   await act(async () => new Promise((resolve) => setImmediate(resolve)));
   expect(list.rows()).toHaveLength(1);
+});
+
+it("#7558: a late Reopen leaves the other computer's conversation in front", async () => {
+  const list = await settled(1);
+  await list.shows(1);
+  const { me } = list;
+  const answer = Promise.withResolvers<void>();
+  const sent = Promise.withResolvers<void>();
+  const apply = me.apply.bind(me);
+  me.apply = (async (command: BridgeCommand) => {
+    const result = await apply(command as never);
+    if (command.type === "restoreTask") {
+      sent.resolve();
+      await answer.promise;
+    }
+    return result;
+  }) as Peer["apply"];
+  const before = list.opened();
+  await list.reopen();
+  await act(async () => {
+    await sent.promise;
+    me.client.store.update((state) => ({ ...state, botHomeId: "studio" }));
+    answer.resolve();
+  });
+  expect(list.opened()).toBe(before);
 });
