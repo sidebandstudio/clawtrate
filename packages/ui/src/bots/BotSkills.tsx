@@ -308,6 +308,7 @@ export function SkillPage({
 }) {
   const bridge = useBridge();
   const [read, setRead] = useState<BotSkillRead | null>(null);
+  const [since, setSince] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [described, setDescribed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -316,7 +317,9 @@ export function SkillPage({
   useEffect(() => {
     let live = true;
     bridge.invoke({ type: "readBotSkill", botId, name: skill }).then(
-      (answer) => live && (setRead(answer), setDraft(null), setDescribed(null), setError(null)),
+      (answer) =>
+        live &&
+        (setRead(answer), setSince(false), setDraft(null), setDescribed(null), setError(null)),
       (failure: unknown) => live && setError(message(failure)),
     );
     return () => {
@@ -349,14 +352,29 @@ export function SkillPage({
       announce("Skill saved");
       setReads((n) => n + 1);
     });
-  const remove = () =>
+  const remove = (seen: BotSkillRead) =>
     run(async () => {
-      const { archived } = await bridge.invoke({
-        type: "removeBotSkill",
-        botId,
-        name: skill,
-        stamp: await screenStamp(bridge, shownStamp(connection)),
-      });
+      const { archived } = await bridge
+        .invoke({
+          type: "removeBotSkill",
+          botId,
+          name: skill,
+          hash: seen.hash,
+          ...(seen.made !== undefined && { made: seen.made }),
+          stamp: await screenStamp(bridge, shownStamp(connection)),
+        })
+        .catch(async (failure: unknown) => {
+          const now = await bridge
+            .invoke({ type: "readBotSkill", botId, name: skill })
+            .catch(() => null);
+          if (now && (now.hash !== seen.hash || now.made !== seen.made)) {
+            setRead(now);
+            setSince(changed);
+            setDraft(changed ? text : null);
+            setDescribed(changed ? description : null);
+          }
+          throw failure;
+        });
       announce(`Removed ${nameInWords(skill)}`);
       onRemoved({ name: skill, archived, botId, on: connection.gatewayId });
     });
@@ -372,6 +390,14 @@ export function SkillPage({
       {read && (
         <>
           {unused && <p className="b-hint">{unusedLine(name)}</p>}
+          {since && changed && (
+            <div className="sk-since" data-testid="skill-since">
+              <p>{SKILLS_WORDS.changedSince}</p>
+              <p>{read.description}</p>
+              <pre className="md-plain">{read.text}</pre>
+              {editable && <p>{SKILLS_WORDS.overIt}</p>}
+            </div>
+          )}
           {!read.editable && (
             <p className="b-hint">
               {`${name} wrote this skill where ${agent} keeps skills, so only ${name} changes it.`}
@@ -418,7 +444,7 @@ export function SkillPage({
                 className="button"
                 data-size="sm"
                 disabled={!editable || busy}
-                onClick={() => void remove()}
+                onClick={() => void remove(read)}
               >
                 Remove
               </button>

@@ -336,6 +336,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // A skill of the bot's own made, or archived, from its settings.
   "bot.skill.add": "manage",
   "bot.skill.remove": "manage",
+  "bot.skill.remove-checked": "manage",
   // A skill a bot made or changed in a turn, archived, or put back as it was; or one removed, put back.
   "bot.skill.undo": "manage",
   // A skill shared and switched on for bots, edited, renamed, switched, deleted or brought back: what
@@ -345,6 +346,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "library.rename": "manage",
   "library.switch": "manage",
   "library.delete": "manage",
+  "library.delete-checked": "manage",
   "library.restore": "manage",
   "library.undo": "manage",
   // A change a bot made to its own job, instructions or Ask before changes, put back as it was.

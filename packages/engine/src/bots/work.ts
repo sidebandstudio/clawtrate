@@ -1347,18 +1347,27 @@ function botReferences(
   }
   const steps = skills.flatMap((name) => {
     const path = `skills/${name}/SKILL.md`;
-    let text: string;
     try {
-      text = readBotFile(botsRoot, botId, path).text;
+      const { text, hash } = readBotFile(botsRoot, botId, path);
+      const from = skillFrom(text);
+      if (from === undefined || hash === null) return [];
+      const made = skillMade(botsRoot, botId, path);
+      const addedAt = Math.floor(
+        lstatSync(join(folder, path), { throwIfNoEntry: false })?.mtimeMs ?? 0,
+      );
+      return [
+        {
+          name,
+          description: splitSkill(text).description,
+          from,
+          addedAt,
+          hash,
+          ...(made !== undefined && { made }),
+        },
+      ];
     } catch {
       return [];
     }
-    const from = skillFrom(text);
-    if (from === undefined) return [];
-    const addedAt = Math.floor(
-      lstatSync(join(folder, path), { throwIfNoEntry: false })?.mtimeMs ?? 0,
-    );
-    return [{ name, description: splitSkill(text).description, from, addedAt }];
   });
   return { files, memory, steps };
 }
@@ -1409,6 +1418,32 @@ export function botCallers(options: {
     const id = `bot-file-written:${randomUUID()}`;
     record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
   };
+  // Archives one of the bot's own skills, never deleting it; `bot.skill.undo` puts it back.
+  const archiveSkill = (checked: boolean) =>
+    aboutReadyBot(record, (botId, payload, caller) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      const name = payloadText(payload, "name");
+      const listed =
+        checked || payload.hash !== undefined || payload.made !== undefined
+          ? {
+              hash: payloadText(payload, "hash"),
+              ...(payload.made !== undefined && { made: payloadText(payload, "made") }),
+            }
+          : undefined;
+      const at = Date.now();
+      const archived =
+        shared?.remove(botId, name, at, caller?.from, listed) ??
+        removeSkill(botsRoot, botId, name, at, listed);
+      record.commit({
+        id: removalId(botId, archived),
+        kind: "bot.skill.removed",
+        payload: { botId, name },
+        at,
+      });
+      return { archived };
+    });
   const callers: Record<string, DirectRequest> = {
     "bot.file.write": aboutReadyBot(record, (botId, payload, caller) => {
       // Never in the folder of a bot a newer build made on an agent this one doesn't offer.
@@ -1621,23 +1656,8 @@ export function botCallers(options: {
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return {};
     }),
-    // Archives one of the bot's own skills, never deleting it; `bot.skill.undo` puts it back.
-    "bot.skill.remove": aboutReadyBot(record, (botId, payload, caller) => {
-      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
-        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
-      }
-      const name = payloadText(payload, "name");
-      const at = Date.now();
-      const archived =
-        shared?.remove(botId, name, at, caller?.from) ?? removeSkill(botsRoot, botId, name, at);
-      record.commit({
-        id: removalId(botId, archived),
-        kind: "bot.skill.removed",
-        payload: { botId, name },
-        at,
-      });
-      return { archived };
-    }),
+    "bot.skill.remove": archiveSkill(false),
+    "bot.skill.remove-checked": archiveSkill(true),
     // Archives a skill the bot made or changed in a turn, or puts back one Remove archived (by the
     // `archived` it answered): nothing outside the bot's folder changes.
     "bot.skill.undo": aboutReadyBot(record, (botId, payload, caller) => {
