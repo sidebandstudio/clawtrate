@@ -220,7 +220,7 @@ export function electronNotifier(
 
 /** Where the switches are kept on this device: the file's text, or null when there is none. */
 export type NotificationFile = {
-  read(): Promise<string | null>;
+  read(modified?: (time: number) => void): Promise<string | null>;
   write(text: string): Promise<void>;
 };
 
@@ -310,6 +310,8 @@ const parseEnd = (raw: unknown): number | null =>
 export type NotificationSettings = {
   enabled: boolean;
   off: string[];
+  /** Original file time while another computer's switches still lack creation times. */
+  offSavedAt?: number;
   quiet: QuietHours;
   tasks: TaskNotifyChoice[];
   forAWhile?: OffForAWhile;
@@ -360,11 +362,11 @@ export function readNotificationFile(text: string | null): NotificationSettings 
   } catch {
     return settings;
   }
-  const { enabled, off, quiet, quietSaid, tasks, until, offFrom, offFor } = (value ?? {}) as Record<
-    string,
-    unknown
-  >;
+  const { enabled, off, offSavedAt, quiet, quietSaid, tasks, until, offFrom, offFor } = (value ??
+    {}) as Record<string, unknown>;
   const forAWhile: OffForAWhile = { device: parseEnd(until), bots: [], tasks: [] };
+  const saved = parseEnd(offSavedAt);
+  if (saved !== null) settings.offSavedAt = saved;
   const from = parseEnd(offFrom);
   if (forAWhile.device !== null && from !== null) settings.offFrom = from;
   if (typeof enabled === "boolean") settings.enabled = enabled;
@@ -445,6 +447,7 @@ export function notificationFileText(settings: NotificationSettings): string {
   return JSON.stringify({
     enabled: settings.enabled,
     off: settings.off,
+    offSavedAt: settings.offSavedAt,
     quiet: settings.quiet,
     ...(settings.quiet.on && settings.quietSaid !== undefined && { quietSaid: settings.quietSaid }),
     tasks: [
@@ -549,6 +552,7 @@ export function startNotifications(options: {
 }) {
   let enabled = true;
   let off: string[] = [];
+  let savedAt: number | undefined;
   let quiet: QuietHours = QUIET_HOURS_DEFAULT;
   // At most `MAX_TASK_NOTIFY_CHOICES`; a choice beyond it is refused.
   let tasks: TaskNotifyChoice[] = [];
@@ -599,13 +603,57 @@ export function startNotifications(options: {
     homeId && options.homes
       ? (options.homes.homeClients().get(homeId)?.state.bots ?? [])
       : options.current().bots;
-  // An old switch with no time can only identify a bot that also has no creation time.
+  // Switches from before creation times belong to the bots present at the first read,
+  // unless they are newer than the file. Keep the original cutoff across unrelated writes
+  // while a computer is away. A switch from before separate homes covered every home.
+  const undated = (key: string) => !key.includes("@");
+  const hasUndated = (ids: string[], pauses: OffForAWhile) =>
+    ids.some(undated) || pauses.bots.some(({ id }) => undated(id));
+  const bindSwitches = () => {
+    if (!hasUndated(off, forAWhile)) return false;
+    const homes = options.homes?.homeClients();
+    let spare = MAX_NOTIFICATIONS_OFF - off.length - forAWhile.bots.length;
+    let changed = false;
+    const bind = (key: string): string[] => {
+      if (!undated(key)) return [key];
+      const colon = key.indexOf(":");
+      const id = key.slice(colon + 1);
+      const home = colon < 0 ? undefined : key.slice(0, colon);
+      const targets = !home && homes ? [...homes.keys()] : [home];
+      let matched = false;
+      const keys = targets.flatMap((target) => {
+        const made = botsOf(target).find((bot) => bot.id === id)?.createdAt;
+        const slot = botKey(id, target);
+        if (made === undefined) return [slot];
+        matched = true;
+        return savedAt !== undefined && made > savedAt ? [] : [slot + "@" + made];
+      });
+      if (!matched || keys.length > 1 + spare) return [key];
+      spare += 1 - keys.length;
+      changed = true;
+      return keys;
+    };
+    const next = off.flatMap(bind);
+    const bots = forAWhile.bots.flatMap(({ id, until }) =>
+      bind(id).map((key) => ({ id: key, until })),
+    );
+    if (changed) {
+      off = next;
+      forAWhile = { ...forAWhile, bots };
+    }
+    return changed;
+  };
   // The window and the notifier still take plain bot ids.
   const inHome = (key: string, homeId: string | undefined, bots: NoticeState["bots"]) => {
     const colon = key.indexOf(":");
     if (colon >= 0 && key.slice(0, colon) !== homeId) return [];
     const saved = key.slice(colon + 1);
     const id = withoutTime(saved);
+    // At the file limit a shared switch may not fit once per home. Still honour its cutoff.
+    if (id === saved) {
+      const made = bots.find((bot) => bot.id === id)?.createdAt;
+      return made !== undefined && savedAt !== undefined && made > savedAt ? [] : [id];
+    }
     return switchId(id, bots) === saved ? [id] : [];
   };
   const offFor = (homeId: string | undefined) => {
@@ -1222,11 +1270,14 @@ export function startNotifications(options: {
       else for (const [id, client] of options.homes.homeClients()) withdraw(id, client.state);
       return;
     }
+    const bound = bindSwitches();
+    if (bound) keep();
     const { botHomeId: focused, bots } = options.current();
     const before = notifiers.get(focused ?? "")?.state.bots;
     const changed = (key: string) =>
       inHome(key, focused, before ?? []).length !== inHome(key, focused, bots).length;
     if (
+      bound ||
       focused !== showingHome ||
       (before !== bots && (off.some(changed) || forAWhile.bots.some(({ id }) => changed(id))))
     ) {
@@ -1341,9 +1392,13 @@ export function startNotifications(options: {
    */
   const takeFile = (text: string | null) => {
     const settings = readNotificationFile(text);
+    savedAt = hasUndated(settings.off, settings.forAWhile ?? NONE_FOR_A_WHILE)
+      ? (settings.offSavedAt ?? savedAt)
+      : undefined;
     takeSettings(settings);
+    const bound = bindSwitches();
     const ended = takeEnds(options.startedAway === true);
-    if (ended || (quiet.on && settings.quietSaid === undefined)) keep();
+    if (bound || ended || (quiet.on && settings.quietSaid === undefined)) keep();
   };
 
   // Nothing is compared until the switches are read: a bot switched off stays off from the start.
@@ -1372,24 +1427,28 @@ export function startNotifications(options: {
   // quiet hours whole, so a press made before such a read would put back the times it showed.
   let quietRead = 0;
   const readFile = () =>
-    (reading ??= options.file.read().then(
-      (text) => {
-        reading = null;
-        unread = false;
-        if (!loaded) {
-          load(text);
-          return;
-        }
-        const shown = quiet;
-        takeFile(text);
-        if (!sameQuiet(shown, quiet)) quietRead += 1;
-        options.changed(snapshot());
-      },
-      () => {
-        reading = null;
-        load(null);
-      },
-    ));
+    (reading ??= options.file
+      .read((time) => {
+        savedAt = time;
+      })
+      .then(
+        (text) => {
+          reading = null;
+          unread = false;
+          if (!loaded) {
+            load(text);
+            return;
+          }
+          const shown = quiet;
+          takeFile(text);
+          if (!sameQuiet(shown, quiet)) quietRead += 1;
+          options.changed(snapshot());
+        },
+        () => {
+          reading = null;
+          load(null);
+        },
+      ));
   void readFile();
 
   if (mac) {
@@ -1431,9 +1490,17 @@ export function startNotifications(options: {
       const now = { enabled, off, quiet, tasks, quietSaid, offFrom };
       const settings = next(withForAWhile(now, forAWhile));
       if (settings !== null) {
+        if (
+          savedAt !== undefined &&
+          hasUndated(settings.off, settings.forAWhile ?? NONE_FOR_A_WHILE)
+        )
+          settings.offSavedAt = savedAt;
         await options.file.write(notificationFileText(settings));
         const before = silent();
+        savedAt = settings.offSavedAt;
         takeSettings(settings);
+        // A computer may have sent its first list during this write.
+        if (bindSwitches()) keep();
         // Turned on by hand: the person is at it, and nothing is said of what waited.
         if (before && !silent()) oweNothing();
         options.changed(snapshot());
@@ -1749,7 +1816,7 @@ export function notificationFileAt(path: string): NotificationFile {
   return {
     // Opened without following a link and without waiting on a pipe; anything but an ordinary
     // file is as no file.
-    async read() {
+    async read(modified) {
       let file;
       try {
         file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -1761,6 +1828,7 @@ export function notificationFileAt(path: string): NotificationFile {
       try {
         const info = await file.stat();
         if (!info.isFile() || info.size > MAX_NOTIFICATION_FILE_BYTES) return null;
+        modified?.(Math.floor(info.mtimeMs));
         return await file.readFile("utf8");
       } finally {
         await file.close();

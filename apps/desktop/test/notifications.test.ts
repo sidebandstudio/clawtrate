@@ -205,7 +205,7 @@ async function host(
   options: {
     file?: string | null;
     /** In place of `file`: each read of it. */
-    read?: () => Promise<string | null>;
+    read?: ReturnType<typeof notificationFileAt>["read"];
     /** The first read doesn't end in time. */
     late?: boolean;
     write?: (text: string) => Promise<void>;
@@ -368,17 +368,89 @@ it("#7391: a new bot starts with notifications on even if its old id was muted",
   expect((await reopened.notifications.setBot("marlow", true, home)).off).toEqual([]);
 });
 
-it("#7391: a switch saved without a creation time cannot silence a dated bot", async () => {
-  const app = await host({ file: fileOf(["marlow", "pip"]) });
-  const read = state([]);
-  app.notifications.update(
-    {
-      ...read,
-      bots: read.bots.map((bot) => (bot.id === "marlow" ? { ...bot, createdAt: 20 } : bot)),
-    },
-    false,
+it("#7391: the first list after an update keeps old mutes and pauses only for bots already made", async () => {
+  const path = join(tempDir("clawtrate-notify-"), "notifications.json");
+  const home = "a".repeat(32);
+  const other = "b".repeat(32);
+  const until = CLOCK + 60 * 60 * 1000;
+  const file = notificationFileAt(path);
+  await file.write(
+    fileOf([home + ":marlow", other + ":marlow"], {
+      forAWhile: {
+        device: null,
+        tasks: [],
+        bots: [
+          { id: home + ":pip", until },
+          { id: other + ":pip", until },
+        ],
+      },
+    }),
   );
-  expect((await app.notifications.get()).off).toEqual(["pip"]);
+  const saved = Math.floor((await lstat(path)).mtimeMs);
+  const listed = (id: string, createdAt: number) => {
+    const read = state([]);
+    return { ...read, botHomeId: id, bots: read.bots.map((bot) => ({ ...bot, createdAt })) };
+  };
+  const here = { state: listed(home, saved), handlingEvent: () => false };
+  const clients = new Map([[home, here]]);
+  const homes = { homeClients: () => clients, useBotHome: () => true };
+  const app = await host({ homes, read: file.read });
+  app.notifications.update(here.state, false);
+  expect(app.notifications.offIn(home)).toEqual([
+    { id: "marlow", until: null },
+    { id: "pip", until },
+  ]);
+  // A write for one computer must not move the cutoff for a computer still away.
+  await app.notifications.setEnabled(false);
+  const kept = app.written.at(-1)!;
+  expect(readOff(kept)).toContain(home + ":marlow@" + saved);
+  expect(readNotificationFile(kept).forAWhile?.bots).toContainEqual({
+    id: home + ":pip@" + saved,
+    until,
+  });
+
+  const there = { state: listed(other, saved + 1), handlingEvent: () => false };
+  clients.set(other, there);
+  const again = await host({
+    homes,
+    read: async (modified) => {
+      modified?.(saved + 1000);
+      return kept;
+    },
+  });
+  again.notifications.update(here.state, false);
+  expect(again.notifications.offIn(home)).toEqual(app.notifications.offIn(home));
+  expect(again.notifications.offIn(other)).toEqual([]);
+  here.state = listed(home, saved + 1);
+  again.notifications.update(here.state, false);
+  expect(again.notifications.offIn(home)).toEqual([]);
+});
+
+it("#7391: a switch from before separate homes follows the bot on each computer", async () => {
+  const homes = ["a".repeat(32), "b".repeat(32)];
+  const clients = new Map(
+    homes.map((id, index) => {
+      const read = state([]);
+      return [
+        id,
+        {
+          state: {
+            ...read,
+            botHomeId: id,
+            bots: read.bots.map((bot) => ({ ...bot, createdAt: 10 + index })),
+          },
+          handlingEvent: () => false,
+        },
+      ] as const;
+    }),
+  );
+  const app = await host({
+    homes: { homeClients: () => clients, useBotHome: () => true },
+    file: fileOf(["marlow"]),
+  });
+  app.notifications.update(clients.get(homes[0]!)!.state, false);
+  await app.notifications.setEnabled(true);
+  expect(readOff(app.written.at(-1)!)).toEqual([homes[0] + ":marlow@10", homes[1] + ":marlow@11"]);
 });
 
 it("#3721: a bot's notification switch follows its home across a restart with matching bot IDs", async () => {
@@ -1839,7 +1911,10 @@ describe("#1414: the saved notification choices after a read of them failed", ()
     expect(await readFile(path, "utf8")).toBe(notificationFileText(SAVED));
     const expected = { ...SAVED, off: ["marlow", "pip"] };
     expect(await notifications.setBot("pip", false)).toMatchObject(expected);
-    expect(choicesIn(await readFile(path, "utf8"))).toEqual(expected);
+    expect(choicesIn(await readFile(path, "utf8"))).toEqual({
+      ...expected,
+      offSavedAt: expect.any(Number),
+    });
   });
 });
 
