@@ -1,4 +1,6 @@
 import { keepTabInside } from "./chat-focus.ts";
+import { GONE_WORDS, type GoneChat } from "./gone-chat.ts";
+import { SettledChat } from "./SettledChat.tsx";
 import { BesideAppContext } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
@@ -2644,6 +2646,7 @@ export function Conversation({
   onOpenPanel,
   onBack,
   beside,
+  gone = null,
   onReload,
   onDeleteBot,
   onNewChat,
@@ -2726,6 +2729,8 @@ export function Conversation({
   onBack: () => void;
   /** The chat is with an open app, not a place of its own: its bar closes it. */
   beside?: { id: string; close: () => void; over: boolean } | undefined;
+  /** The open chat left the engine's lists by no press here (#7283): it stays, and Send waits. */
+  gone?: GoneChat | null;
   /** Reload the open task's transcript. */
   onReload: () => void;
   onDeleteBot?: (bot: Bot) => void;
@@ -2969,7 +2974,10 @@ export function Conversation({
   // Why Send waits while the engine is away, also in a chat not confirmed: the composer holds Send
   // by it, and the line over the box says it.
   const away = awayReason(connection, restarting);
-  const held = task ? (syncHold(connection, task.key, transcript) ?? reconnecting) : null;
+  const waitsFor = gone && (gone.how === "settled" ? GONE_WORDS.waits : GONE_WORDS.unknown);
+  const held = task
+    ? (syncHold(connection, task.key, transcript) ?? reconnecting ?? waitsFor)
+    : null;
   // On the engine, while it is tried: a chat with nothing kept shows its bot at work.
   const { stage } = useWait(connection);
   const engineWait =
@@ -3711,6 +3719,15 @@ export function Conversation({
     };
   const notes = task && !firstRun && bot && (
     <>
+      {gone && (
+        <SettledChat
+          key={task.key}
+          gone={gone}
+          connection={connection}
+          canReopen={operates && !othersChat && !task.cantChange}
+          onAnnounce={onAnnounce}
+        />
+      )}
       <UsageNotes bot={bot} />
       {/* The main chat has the engine's own line. */}
       {hasComposer && task.isMain !== true && (

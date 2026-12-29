@@ -10,6 +10,7 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
   type GatewayAccount,
+  type Task,
   type UsageHistory,
   type UsageHistoryRow,
   type UsageRange,
@@ -57,6 +58,7 @@ export async function openUsage({
   weekLimit = null,
   saveLimit,
   work = [],
+  tasks = [],
 }: {
   accounts: GatewayAccount[];
   /** Each bot's id, which is its name too, and the subscription it is on. */
@@ -71,6 +73,8 @@ export async function openUsage({
   saveLimit?: Promise<void>;
   /** What each finished run went to; no work unless given. */
   work?: WorkCounts["rows"];
+  /** The first bot's tasks in the sidebar; none unless given. */
+  tasks?: Task[];
 }) {
   const state = {
     ...initialState,
@@ -80,6 +84,7 @@ export async function openUsage({
       ...{ canOperate: true, canManage: true, scopes: ["read", "operate", "manage", "owner"] },
     },
     bots: Object.keys(bots).map((id) => ({ id, name: id, weekLimit }) as unknown as Bot),
+    tasksByBot: { [Object.keys(bots)[0]!]: tasks },
     accounts: {
       ...initialAccountsState,
       status: "ready",

@@ -113,6 +113,7 @@ import {
   keptAfterAll,
   keptDraft,
   letGoTyped,
+  showsWords,
   markArrived,
   moveKept,
   needsRecipient,
@@ -172,7 +173,7 @@ import {
   movePrivate,
   privateSent,
 } from "./private-files.ts";
-import { holdRecording } from "./unsent-here.ts";
+import { holdRecording, useWaitingRecording } from "./unsent-here.ts";
 import { attachedSize, DEFAULT_LIMITS, messageRefusal, refusalFor } from "./file-limits.ts";
 import { atStart } from "./format.ts";
 import {
@@ -191,6 +192,7 @@ import {
   DICTATION_WORDS,
   OFF,
   placeWords,
+  type Dictation,
   type KeptLine,
   type DictationView,
 } from "./dictation.ts";
@@ -343,10 +345,39 @@ type SaidFor = { answers: string | null; begun: string | null };
  * The recording that waits for a draft while its composer isn't drawn. One at most, as the host
  * holds one.
  */
-let keptRecording: ({ home: string; line: KeptLine } & SaidFor) | null = null;
+let keptRecording:
+  | ({ home: string; line: KeptLine; drop: (() => void) | undefined } & SaidFor)
+  | null = null;
+let shownDictation: { home: () => string; session: Dictation } | null = null;
+
+/** The question names the recording. Only a successful deletion gives it up, wherever it waits then. */
+export function recordingIn(engineId: string | null, taskKey: string): (() => void) | null {
+  if (!engineId) return null;
+  const home = draftHome(`engine:${engineId}|${taskKey}`);
+  const shown = () =>
+    shownDictation?.home() === home && shownDictation.session.hasRecording()
+      ? shownDictation.session
+      : null;
+  const waiting = () =>
+    keptRecording && draftHome(keptRecording.home) === home ? keptRecording : null;
+  if (!shown() && !waiting()) return null;
+  return () => {
+    const here = shown();
+    if (here) {
+      here.discard();
+      here.drop();
+    }
+    const parked = waiting();
+    if (parked) {
+      keptRecording = null;
+      parked.drop?.();
+      holdRecording(!!shownDictation && shownDictation.session.view().phase !== "off");
+    }
+  };
+}
 /** The composers drawn for each draft key, told when its words or tasks are written for them. */
 const draftReaders = new Map<string, Set<() => void>>();
-function onDraftWritten(key: string, read: () => void): () => void {
+export function onDraftWritten(key: string, read: () => void): () => void {
   const readers = draftReaders.get(key) ?? new Set();
   draftReaders.set(key, readers);
   readers.add(read);
@@ -1219,6 +1250,11 @@ export function Composer({
     },
     [homeToWrite, appId, besideApp, restoredApp],
   );
+  // An answer meant as a secret is shown nowhere else.
+  useLayoutEffect(() => {
+    const home = draftHome(draftKey);
+    showsWords(home, secretAnswerTo(home) === null ? text : "");
+  }, [draftKey, text]);
   // A chip whose thread the engine refused to link, with its words, until it is removed or the
   // composer moves to another task.
   const [refusedLinks, setRefusedLinks] = useState<
@@ -1948,6 +1984,7 @@ export function Composer({
     if (!dictation) return;
     const at = dictatedAt;
     const now = draftNow;
+    shownDictation = { home: () => draftHome(now.current), session: dictation };
     if (keptRecording && draftHome(keptRecording.home) === draftHome(now.current)) {
       dictation.restore(keptRecording.line);
       const { answers, begun } = keptRecording;
@@ -1955,6 +1992,7 @@ export function Composer({
       keptRecording = null;
     }
     return () => {
+      if (shownDictation?.session === dictation) shownDictation = null;
       const unsure = dictation.provisional();
       const words = dictation.leave();
       const left = dictation.view();
@@ -1963,6 +2001,7 @@ export function Composer({
         keptRecording = {
           home: listedAs.get(now.current) ?? now.current,
           line: left.kept,
+          drop: speech?.drop?.bind(speech),
           ...recordedFor.current,
         };
       if (!words) return;
@@ -1984,7 +2023,7 @@ export function Composer({
       draftWritten(home);
       if (unsure) sayWhy(home, checkDictated(replacedIn(home, draft, at.current)));
     };
-  }, [dictation]);
+  }, [dictation, speech]);
   const listening = dictating.phase !== "off";
   const dictationLine = dictating.phase === "off" ? dictating.line : null;
   // What Done says of words never settled holds for the draft as it left it: a change of the words,
@@ -1997,6 +2036,7 @@ export function Composer({
   const kept = (dictation && dictating.phase === "off" && dictating.kept) || null;
   const listensWith = useSpeechServices(bridge.speech?.services)?.dictation;
   const keptRef = useRef<HTMLDivElement>(null);
+  const waitingRecording = useWaitingRecording();
   const [keptElsewhere, setKeptElsewhere] = useState(false);
   // An update doesn't install by itself over one, nor over a dictation under way.
   useEffect(() => {
@@ -2134,8 +2174,15 @@ export function Composer({
   // one that takes it, both are offered once the engine takes `queue`; an engine from before steers
   // it whatever is asked, so there only that is offered, as on the iPhone.
   const queueSends = useClawtrateSelector((state) => state.connection.queueSends === true);
-  const decided =
-    live?.steerable === undefined ? null : !live.steerable ? "queue" : queueSends ? null : "steer";
+  // The running turn decides, even if the bot has moved since it began. Each waiting
+  // message has its own files, independent of what's in the box.
+  const canJoin = (withFiles: boolean) =>
+    live?.steerable !== false && !(withFiles && live?.filesWait);
+  const decided = !canJoin(files.length > 0 || reading !== null)
+    ? "queue"
+    : live?.steerable && !queueSends
+      ? "steer"
+      : null;
   // The engine keeps no message for later: while it is away, Send waits as a held chat's does,
   // its reason on Send alone (`holding` is the chat's own, with its line).
   const engineAway = away !== null && holding === null;
@@ -3950,7 +3997,7 @@ export function Composer({
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
-        steers={decided !== "queue"}
+        steers={canJoin(message.attachments.length > 0)}
         act={act}
         engine={engine}
         offline={!connected}
@@ -4412,6 +4459,7 @@ export function Composer({
           place={place}
           bot={bot.name}
           empty={ready && !hasContent && !text && !missingFiles.length && !taskKeys.length}
+          reason={handTo === null ? null : HAND_TO_WORDS.carriesOnly}
           full={quotes.length >= MAX_QUOTES}
           tags={quoteTags}
           send={() => (listening ? finishDictation() : void sendAs(view.mode, true))}
@@ -5081,9 +5129,9 @@ export function Composer({
             )}
           </div>
         )}
-        {dictation && keptElsewhere && !listening && !onCall && (
+        {dictation && keptElsewhere && waitingRecording && !listening && !onCall && (
           <DictationNote
-            line={{ kind: "failed", message: DICTATION_WORDS.elsewhere, started: false }}
+            line={{ kind: "failed", message: DICTATION_WORDS[waitingRecording], started: false }}
             openSettings={undefined}
             onDiscard={() => {
               keptRecording = null;

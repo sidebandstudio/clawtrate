@@ -736,6 +736,12 @@ async function saved(client: EngineClient, id: string) {
   return now === null ? { status: "deleted" as const } : { status: "saved" as const, routine: now };
 }
 
+// Older editors reuse a form key after a refusal and replace it when retrying. Give each
+// press its own id. Only their most recent create can be checked, never offered for replay.
+const lastCreate = new WeakMap<EngineClient, { key: string; commandId: string }>();
+const UNCONFIRMED =
+  "Clawtrate couldn’t confirm this save. Look in Routines before creating it again.";
+
 const sameFields = (a: RoutineFields, b: RoutineFields) => changedFields(a, b).length === 0;
 
 /**
@@ -993,10 +999,10 @@ export const ROUTINE_COMMANDS = {
     try {
       const keys = withFiles ? ([...EVERY_FIELD, "files"] as const) : EVERY_FIELD;
       const fields = checkInFields(command.input, keys);
-      const committed = await client.command("checkin.create", {
-        botId: command.input.botId,
-        ...fields,
-      });
+      const commandId = command.reuseKey ? command.key : randomId();
+      if (!command.reuseKey) lastCreate.set(client, { key: command.key, commandId });
+      const payload = { botId: command.input.botId, ...fields };
+      const committed = await client.commandOnce("checkin.create", payload, commandId);
       made = committed.made[0]!;
     } catch (error) {
       return failed(error);
@@ -1087,20 +1093,25 @@ export const ROUTINE_COMMANDS = {
       ? { ...back, change: change ?? null }
       : back;
   },
-  // The engine keeps no draft's key: a create in doubt is the routine that reads as its fields.
-  // An "every" with no anchor was given the time it was made: then any anchor matches.
-  async checkRoutineCreate(command, { client }) {
-    heldTo(client, command.stamp);
-    const { input } = command;
-    const asKept = { ...input, schedule: scheduleOf(engineSchedule(input.schedule, 0)) };
-    const anchor = input.schedule.kind === "every" ? (input.schedule.anchorMs ?? null) : null;
-    const { routines } = await readAll(client);
-    const routine = routines.findLast(
-      (each) =>
-        sameFields(fieldsOf(each), asKept) &&
-        (anchor === null || each.schedule.anchorMs === anchor),
-    );
-    return routine === undefined ? { status: "missing" } : { status: "matches", routine };
+  // Only the create's receipt identifies a routine. Its fields tell us if it changed since.
+  async checkRoutineCreate({ stamp, input, key, reuseKey }, { client }) {
+    heldTo(client, stamp);
+    const last = lastCreate.get(client);
+    const commandId = reuseKey ? key : last?.key === key ? last.commandId : undefined;
+    if (!commandId || !client.state.connection.routineGuards || notSent(client, stamp, "canManage"))
+      throw new Error(UNCONFIRMED);
+    const id = await client.readNow("checkin.created", { commandId });
+    if (notSent(client, stamp, "canManage")) throw new Error(UNCONFIRMED);
+    if (id === null && reuseKey) return { status: "missing" };
+    if (typeof id !== "string" || !id) throw new Error(UNCONFIRMED);
+    const checkIn = await readOne(client, id);
+    if (notSent(client, stamp, "canManage")) throw new Error(UNCONFIRMED);
+    if (!checkIn) throw new Error("This routine was created but is no longer available.");
+    const routine = routineOf(checkIn);
+    const schedule = scheduleOf(engineSchedule(input.schedule, 0));
+    if (input.schedule.anchorMs != null && input.schedule.anchorMs !== routine.schedule.anchorMs)
+      return { status: "changed", routine };
+    return savedAs(routine, checkIn.text, { input: { ...input, schedule } });
   },
   async readRoutineFiles(command, { client }) {
     heldTo(client, command.stamp);

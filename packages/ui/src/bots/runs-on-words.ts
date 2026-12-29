@@ -143,6 +143,9 @@ export const RUNS_ON_WORDS = {
   /** The same while a job still runs on the one removed. */
   newWorkTo: (bots: readonly string[], to: string) =>
     `New work for ${namesInLine(bots)} goes to ${to}.`,
+  /** After either, where that one is signed out. `one`: one bot moves, or only new work does. */
+  waitsForSignIn: (to: string, one: boolean) =>
+    `${to} is signed out, so ${one ? "it waits" : "they wait"} until you sign in.`,
   /** "Moss's main task and task “Plan” keep running on Codex · Work until they end." */
   keepsRunning: (bot: string, tasks: readonly JobTask[], subscription: string) =>
     `${bot}'s ${namesInLine(tasks.map((task) => (task.isMain ? "main task" : `task “${task.title}”`)))} ${

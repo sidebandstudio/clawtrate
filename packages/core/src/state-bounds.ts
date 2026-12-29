@@ -798,6 +798,7 @@ export const RUN: Bound = flagged<Run>()({
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
   steers: list(MAX_STEERS_PER_RUN, ID),
   steerable: FLAG,
+  filesWait: FLAG,
   endReadWhole: FLAG,
   reasoningAnchor: ID,
   nextReasoning: NUMBER,
@@ -1520,6 +1521,7 @@ const item = flagged<TranscriptItem>()({
   id: ID,
   role: ENUM,
   timestamp: NUMBER,
+  wentAt: NUMBER,
   blocks: list(MAX_BLOCKS_PER_ITEM, block, { pool: "blocks" }),
   model: NAME,
   pictures: list(MAX_PICTURES_PER_ITEM, picture, { pool: "pictures" }),
@@ -1591,6 +1593,7 @@ const item = flagged<TranscriptItem>()({
     answer: object<NonNullable<HandedTo["answer"]>>()({
       messageId: BRIEF_ID,
       at: NUMBER,
+      theirId: BRIEF_ID,
     }),
   }),
 });
@@ -2148,6 +2151,7 @@ const task = flagged<Task>()({
   // digest as `asking.requestId`.
   openRequests: list(MAX_OPEN_REQUEST_IDS, id(MAX_ASKING_ID_CHARS)),
   liveHiddenQuestion: FLAG,
+  liveApproval: FLAG,
   serviceWaits: list(
     MAX_SERVICE_WAITS,
     object<TaskServiceWait>()({

@@ -348,6 +348,8 @@ export const CHECKIN_READERS: Record<string, Reader> = {
    * A page of one check-in's runs, newest first; `next` is the cursor of the page after, or null.
    * A cursor that is not one of this check-in's runs is refused. Each run has its turn as the
    * turn's row says now, all read at once, or null when it started none or the turn is gone.
+   * Runs are recorded as they fire, so their rowids are in that order, and a page reads its own
+   * runs only, not all the routine ever had (#7460).
    * `toCome`, while any of its runs is under way, is what `turnsToCome` says of all of them.
    */
   "checkin.runs"(db, payload) {
@@ -360,25 +362,26 @@ export const CHECKIN_READERS: Record<string, Reader> = {
       db
         .prepare("SELECT 1 FROM check_ins WHERE id = ? AND removed_at IS NOT NULL")
         .get(checkInId) !== undefined;
+    let before = Number.MAX_SAFE_INTEGER;
     if (after !== null) {
       const known = removed
         ? undefined
         : db
             .prepare(
-              "SELECT 1 FROM check_in_runs WHERE id = ? AND check_in_id = ? AND fired_at = ?",
+              "SELECT rowid FROM check_in_runs WHERE id = ? AND check_in_id = ? AND fired_at = ?",
             )
             .get(after.id, checkInId, after.at);
       if (known === undefined) return { refused: "That run is not in the routine." };
+      before = Number(known.rowid);
     }
     if (removed) return { value: { runs: [], next: null } };
     const rows = db
       .prepare(
         `SELECT *, ${BY_HAND} AS by_hand FROM check_in_runs WHERE check_in_id = ?
-           AND (? = 0 OR status = 'sent')
-           AND (? IS NULL OR fired_at < ? OR (fired_at = ? AND id < ?))
-         ORDER BY fired_at DESC, id DESC LIMIT ?`,
+           AND (? = 0 OR status = 'sent') AND rowid < ?
+         ORDER BY rowid DESC LIMIT ?`,
       )
-      .all(checkInId, payload.sentOnly === true ? 1 : 0, ...afterValues(after), pages.limit + 1);
+      .all(checkInId, payload.sentOnly === true ? 1 : 0, before, pages.limit + 1);
     const runs: ListedRun[] = withTurns(db, rows.slice(0, pages.limit).map(runIn));
     const last = runs.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
@@ -415,24 +418,34 @@ export const CHECKIN_READERS: Record<string, Reader> = {
   /**
    * A page of every check-in's runs, or one bot's, newest first, each with its check-in's name and
    * bot and its turn as `checkin.runs` gives it; `next` is the cursor of the page after, or null.
-   * A check-in whose bot was removed is not listed, and neither are its runs.
+   * A check-in whose bot was removed is not listed, and neither are its runs. The runs are walked
+   * back from the newest recorded, as `checkin.runs` does, until the page is full.
    */
   "checkins.runs"(db, payload) {
     const botId = payload.botId === undefined ? null : text(payload, "botId");
     const pages = paging(payload);
     if (botId === undefined || pages === undefined) return { refused: "Bad read." };
+    const { after } = pages;
+    // The cursor's run may be gone with its routine since: then from the last one fired by its time.
+    const place =
+      after === null
+        ? undefined
+        : db
+            .prepare(
+              `SELECT coalesce((SELECT rowid FROM check_in_runs WHERE id = ?),
+                 (SELECT MAX(rowid) + 1 FROM check_in_runs WHERE fired_at <= ?), 0) AS before`,
+            )
+            .get(after.id, after.at);
     const rows = db
       .prepare(
         `SELECT check_in_runs.*, check_ins.bot_id, check_ins.name, ${BY_HAND} AS by_hand
          FROM check_in_runs
-           JOIN check_ins ON check_ins.id = check_in_runs.check_in_id
+           CROSS JOIN check_ins ON check_ins.id = check_in_runs.check_in_id
          WHERE check_ins.paused_reason IS NOT 'bot-removed' AND check_ins.removed_at IS NULL
-           AND (? IS NULL OR check_ins.bot_id = ?)
-           AND (? IS NULL OR check_in_runs.fired_at < ?
-             OR (check_in_runs.fired_at = ? AND check_in_runs.id < ?))
-         ORDER BY check_in_runs.fired_at DESC, check_in_runs.id DESC LIMIT ?`,
+           AND (? IS NULL OR check_ins.bot_id = ?) AND check_in_runs.rowid < ?
+         ORDER BY check_in_runs.rowid DESC LIMIT ?`,
       )
-      .all(botId, botId, ...afterValues(pages.after), pages.limit + 1);
+      .all(botId, botId, Number(place?.before ?? Number.MAX_SAFE_INTEGER), pages.limit + 1);
     const page = rows.slice(0, pages.limit).map((row) => ({
       ...runIn(row),
       botId: String(row.bot_id),

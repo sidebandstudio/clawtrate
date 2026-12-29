@@ -40,7 +40,7 @@ import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
 import { isPageTooLarge, SIZED } from "./page-size.ts";
-import { LAST_SAID, LAST_SHOWN, TIMES_ITS_TASK } from "./shown.ts";
+import { LAST_ROWS, LAST_SAID, LAST_SHOWN, LAST_SHOWN_AT, TIMES_ITS_TASK } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
@@ -274,10 +274,12 @@ function openRequests(db: DatabaseSync): {
   asks: Map<string, ShellAsking>;
   open: Map<string, ShellOpenRequest[]>;
   hidden: Set<string>;
+  approvals: Set<string>;
 } {
   const picked = new Map<string, { row: Row; running: boolean; asks: boolean }>();
   const open = new Map<string, ShellOpenRequest[]>();
   const hidden = new Set<string>();
+  const approvals = new Set<string>();
   // Each change refreshes the shell. Start with the tasks at work so looking for open requests
   // never scans the full history of answered requests in row order.
   const rows = db
@@ -302,13 +304,14 @@ function openRequests(db: DatabaseSync): {
     const running = row.turn_status === "running";
     // The first question can be ordinary even when a later one ends with the run.
     if (running && row.hidden === 1) hidden.add(taskId);
+    if (running && row.kind === "approval") approvals.add(taskId);
     const held = picked.get(taskId);
     if (held === undefined || (running && !held.running) || (asks && !held.asks))
       picked.set(taskId, { row, running, asks });
   }
   const asks = new Map<string, ShellAsking>();
   for (const [taskId, { row, running }] of picked) asks.set(taskId, askingOf(row, running));
-  return { asks, open, hidden };
+  return { asks, open, hidden, approvals };
 }
 
 /** How the last run of a task with these open requests ended (`ShellTask.lastRun`). */
@@ -434,17 +437,18 @@ function routineTasks(db: DatabaseSync): Map<string, ShellRoutine> {
 }
 
 /**
- * When the task's last message came that is no routine's run's, as SQL on the tasks row. Past
+ * When the task's newest message came that is no routine's run's, as SQL on the tasks row. Past
  * `ACTIVITY_SCAN_ROWS`, when the task was made; null for one a routine made that holds no other.
  */
 const ACTIVITY_AT = `COALESCE(
-  (SELECT recent.created_at FROM (SELECT created_at, check_in_id, turn_id, ordinal FROM messages
+  (SELECT MAX(created_at) FROM (SELECT recent.created_at FROM (
+      SELECT created_at, check_in_id, turn_id, ordinal FROM messages
       WHERE task_id = tasks.id AND ${TIMES_ITS_TASK}
       ORDER BY ordinal DESC LIMIT ${ACTIVITY_SCAN_ROWS}) AS recent
     WHERE recent.check_in_id IS NULL AND NOT EXISTS (SELECT 1 FROM turns
       JOIN messages AS asked ON asked.id = turns.message_id
       WHERE turns.id = recent.turn_id AND asked.check_in_id IS NOT NULL)
-    ORDER BY recent.ordinal DESC LIMIT 1),
+    ORDER BY recent.ordinal DESC LIMIT ${LAST_ROWS})),
   CASE WHEN (SELECT check_in_id FROM messages WHERE task_id = tasks.id
     ORDER BY ordinal LIMIT 1) IS NULL THEN tasks.created_at END)`;
 
@@ -503,12 +507,12 @@ function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
  * `computer` says that the engine has a Mac to use, which a yes given in a task is for.
  */
 export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
-  const { asks, open, hidden } = openRequests(db);
+  const { asks, open, hidden, approvals } = openRequests(db);
   const routines = routineTasks(db);
   const runs = routineRuns(db);
   return stmt(
     db,
-    `SELECT tasks.*, last.created_at AS last_message_at, last.status AS last_status,
+    `SELECT tasks.*, ${LAST_SHOWN_AT} AS last_message_at, last.status AS last_status,
          ${shown("said")} AS last_said,
          CASE WHEN said.role = 'system' THEN said.check_in_id END AS missed_id,
          CASE WHEN json_extract(said.missed_run_json, '$.kind') = 'routine-missed'
@@ -534,7 +538,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
          AND last.ordinal = ${LAST_SHOWN}
          LEFT JOIN messages AS said ON said.task_id = tasks.id AND said.ordinal = ${LAST_SAID}
        WHERE tasks.archived_at IS NULL
-       ORDER BY tasks.pinned DESC, COALESCE(last.created_at, tasks.created_at) DESC,
+       ORDER BY tasks.pinned DESC, COALESCE(last_message_at, tasks.created_at) DESC,
          tasks.rowid DESC`,
   )
     .all()
@@ -558,6 +562,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       filesRev: Number(row.files_rev),
       ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
       ...(hidden.has(String(row.id)) && { liveHiddenQuestion: true as const }),
+      ...(approvals.has(String(row.id)) && { liveApproval: true as const }),
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
       ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),

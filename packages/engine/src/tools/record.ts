@@ -20,7 +20,7 @@ import { keptFromBot, notSentTo, passGoogleRead } from "../connections/google-mo
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
-import { LAST_SHOWN } from "../tasks/shown.ts";
+import { LAST_SHOWN_AT } from "../tasks/shown.ts";
 import { personBegan, startPastLimit } from "../turns/run-limit.ts";
 import { startPastWeek } from "../turns/week-limit.ts";
 import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
@@ -257,10 +257,9 @@ export function toolView(
       const own = from === undefined ? [botId] : [botId, from, from, from];
       // Each task with the time it is ordered by: its last message's, else its own making.
       const listed = `WITH listed AS (
-          SELECT tasks.id AS id, tasks.rowid AS row_id, last.created_at AS last_at,
-            COALESCE(last.created_at, tasks.created_at) AS sort_at
-          FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
-            AND last.ordinal = ${LAST_SHOWN}
+          SELECT tasks.id AS id, tasks.rowid AS row_id, ${LAST_SHOWN_AT} AS last_at,
+            COALESCE(${LAST_SHOWN_AT}, tasks.created_at) AS sort_at
+          FROM tasks
           WHERE tasks.bot_id = ? AND tasks.archived_at IS NULL
             ${from === undefined ? "" : reached})`;
       const after = before === undefined ? "" : "WHERE sort_at < ? OR (sort_at = ? AND row_id < ?)";

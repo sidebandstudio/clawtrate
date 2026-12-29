@@ -188,9 +188,13 @@ type Going = Sent & {
   botId: string | undefined;
   shown: Shown;
   row: OutgoingMessage;
-  /** Whether this client had read its task at the press, and the newest message it held then. */
+  /**
+   * Whether this client had read its task at the press, the newest message it held then that didn't
+   * wait, and the ones that did: each of those stands lower once it goes to its bot (#6307).
+   */
   read: boolean;
   after: string | undefined;
+  waits: ReadonlySet<string>;
   /** This client's messages to the task pressed before it and still on their way then. */
   before: readonly Going[];
   messageId: string | null;
@@ -1799,6 +1803,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           message.role === "person" &&
           message.checkInId === null &&
           message.fromBot === null &&
+          !going.waits.has(message.id) &&
           !before.has(message.commandId ?? ""),
       );
     // Where it was pressed isn't in what was read: never told by the time, as two clocks may differ.
@@ -2038,7 +2043,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       // Where the engine will put it, by what the record holds now: into the running turn, after
       // the turns waiting, or a turn of its own.
       const turns = records.get(taskId)?.turns ?? [];
-      const after = records.get(taskId)?.messages.at(-1)?.id;
+      const waits = new Set(
+        turns.flatMap(({ status, messageId }) => (status === "queued" ? [messageId] : [])),
+      );
+      const after = records.get(taskId)?.messages.findLast(({ id }) => !waits.has(id))?.id;
       const running = runningTurn(records.get(taskId));
       const steer = running?.steers && !shown.queue && !shown.handTo ? running.turn : undefined;
       const busy =
@@ -2094,6 +2102,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         shown,
         read: records.has(taskId),
         after,
+        waits,
         before,
         row: behind || (queues && ahead.length > 0) ? waiting : row,
         messageId: null,

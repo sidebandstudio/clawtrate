@@ -53,6 +53,16 @@ it.each<[string, string[], string, string[], boolean]>([
   expect(from.text).toBe(pasted);
 });
 
+it("#7406: a note's embedded picture comes with its words, while a copied table stays text", () => {
+  const note = pastedFrom(clipboard(["image.png"], "Check this line\n\uFFFC"));
+  expect(note.text).toBe(true);
+  expect(note.files.map((each) => each.name)).toEqual(["image.png"]);
+  expect(pastedFrom(clipboard(["image.png"], "Beds\t12\nPots\t30"))).toEqual({
+    files: [],
+    text: true,
+  });
+});
+
 it("#7026: the message box leaves copied cells to the browser's paste, and adds a copied file itself", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", () => {});
