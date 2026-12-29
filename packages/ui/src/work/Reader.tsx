@@ -199,13 +199,27 @@ export function Reader({
   // alone, which one in the folder may share.
   const outside = engine && source.kind === "task" && source.folder === null;
   const worksOn = source.kind === "task" ? source.worksOn : undefined;
-  const listed = list?.files.find(
+  const match = list?.files.find(
     (file) =>
       file.path === source.path &&
       file.worksOn === worksOn &&
       (!outside || file.workspacePath === null) &&
       (source.kind !== "workspace" || file.workspacePath !== null),
   );
+  // A clipped list can lose the row. The first matching row, even if late, only
+  // establishes the task's clock. The workspace read itself reports disk time.
+  const workspace = engine && source.kind === "workspace";
+  const [revision, setRevision] = useState({ row: workspace ? match : undefined, edits: 0 });
+  const previous = revision.row;
+  if (workspace && match) {
+    const dated = match.updatedAt !== null && match.updatedAt !== previous?.updatedAt;
+    if (!previous || dated || match.missing !== previous.missing) {
+      const changed =
+        previous && (match.missing !== previous.missing || previous.updatedAt !== null);
+      setRevision({ row: match, edits: changed ? revision.edits + 1 : revision.edits });
+    }
+  }
+  const listed = match ?? revision.row;
   const name = source.name ?? (engine ? listed?.name : undefined) ?? nameOf(source.path);
   /** The file's name in the head, which names its preview: "<name>, region". */
   const nameId = `reader-name-${useId()}`;
@@ -293,9 +307,7 @@ export function Reader({
   // moving that time, so check the open file itself when Library returns.
   const shouldRead = !outside && (!engine || visible);
   const listedMissing = engine && !outside && listed?.missing === true;
-  // A workspace read reports the disk time. The task lists the time of its own edit,
-  // which can be earlier. Follow changes to the matching row, never compare those clocks.
-  const workspaceEdit = engine && source.kind === "workspace" ? listed?.updatedAt : undefined;
+  const taskMissing = !workspace && listedMissing;
   useEffect(() => {
     let live = true;
     queueMicrotask(() => {
@@ -305,7 +317,7 @@ export function Reader({
       live = false;
       generation.current += 1;
     };
-  }, [load, shouldRead, listedMissing, workspaceEdit]);
+  }, [load, shouldRead, taskMissing, revision.edits]);
 
   // While a file tool writes this path: say so; when its result lands, read it again.
   const path = source.path;

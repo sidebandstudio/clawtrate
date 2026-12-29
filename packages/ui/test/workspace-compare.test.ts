@@ -31,7 +31,7 @@ type Held = { text: string; at: number; large?: true; missing?: true; picture?: 
 
 let tasks = 0;
 /** The pane on a task whose bot's folder holds `held`, with a copy of beds.md sent in its chat. */
-async function library(held: Record<string, Held>) {
+async function library(held: Record<string, Held>, clip?: (files: TaskFile[]) => TaskFile[]) {
   tasks += 1;
   const taskKey = `task-${tasks}`;
   let refused = false;
@@ -67,8 +67,16 @@ async function library(held: Record<string, Held>) {
           ...{ path: each, workspacePath: each, name: each.split("/").pop()!, kind: "modified" },
           ...{ missing: !!missing, size: missing ? null : 9, updatedAt: at },
         }));
+        const rows = clip?.(files) ?? files;
         return {
-          ...{ key: taskKey, root: null, files, omitted: 0, checkedAt: 1, gitCheckout: null },
+          ...{
+            key: taskKey,
+            root: null,
+            files: rows,
+            omitted: files.length - rows.length,
+            checkedAt: 1,
+            gitCheckout: null,
+          },
           folder: { kind: "workspace", sameAsWorkspace: true },
         };
       }
@@ -381,6 +389,42 @@ it("#7510: a recorded workspace edit refreshes the open file, Copy and Save whil
   await pane.changed();
   expect(pane.missing()).toEqual([expect.stringContaining("Showing what was loaded at")]);
   expect(pane.content()).toContain("Radishes");
+});
+
+it("#7510: a clipped list leaves the open comparison alone and a matching edit is ready when it closes", async () => {
+  const held = folder();
+  let clipped = true;
+  const pane = await library(held, (files) =>
+    clipped ? [{ ...files[0]!, worksOn: "studio", updatedAt: at(30) }, files[1]!] : files,
+  );
+  await pane.press(/^Parcel's workspace/);
+  await pane.press(/^plans/);
+  await pane.press(/^beds\.md, .*changed/);
+  await pane.press(/^Compare beds\.md with another file$/);
+  await pane.press(/^paths\.md/);
+  const reads = () =>
+    pane.asked.filter((each) => each === "readWorkspaceFile plans/beds.md").length;
+  const initial = reads();
+  // The first local row arrives late, drops out and comes back unchanged.
+  clipped = false;
+  await pane.changed();
+  expect(reads()).toBe(initial);
+  clipped = true;
+  await pane.changed();
+  expect(reads()).toBe(initial);
+  clipped = false;
+  await pane.changed();
+  expect(reads()).toBe(initial);
+
+  const text = "Beans\nRadishes\n";
+  held["plans/beds.md"] = { text, at: at(35) };
+  await pane.changed();
+  expect(reads()).toBe(initial + 1);
+  expect(pane.lines()).toEqual(["del Peas", "add Gravel"]);
+  await pane.press(/^Close comparison$/);
+  expect(pane.content()).toContain("Radishes");
+  await pane.press(/^Save beds\.md$/);
+  expect(pane.saved).toEqual([{ name: "beds.md", text }]);
 });
 
 it("#7375: returning to Library refreshes a changed task file and marks the last copy when it is gone", async () => {
