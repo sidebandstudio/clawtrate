@@ -352,11 +352,13 @@ export type ReplyInfo = {
 /** Its message to go again at its plan's reset; nothing once something else ended that wait. */
 function atResetOf({ retry }: Turn): Pick<Run, "atReset"> {
   if (retry === undefined) return {};
-  const { at, state, why } = retry;
+  const { at, state, why, week } = retry;
   if (state !== "cancelled")
     return { atReset: { at, state: state === "queued" ? "sent" : "waiting" } };
   if (why === "missed") return { atReset: { at, state: "missed" } };
-  return why === "not-runnable" || why === "folder" ? { atReset: { at, state: "not-sent" } } : {};
+  return why === "not-runnable" || why === "folder"
+    ? { atReset: { at, state: "not-sent", ...(week && { week }) } }
+    : {};
 }
 
 /**

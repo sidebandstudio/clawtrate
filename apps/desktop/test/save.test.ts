@@ -90,6 +90,8 @@ const electron = vi.hoisted(() => ({
   userData: [] as string[],
   /** The engine's answer for a handed file a page asks to save. */
   handed: null as null | ((stamp: unknown, taskId: string, fileId: string) => unknown),
+  /** The same for a workspace file, named by where it is. */
+  workFile: null as null | ((stamp: unknown, file: unknown) => unknown),
 }));
 // Startup reads no Low Power Mode here: the watch runs no tool, even on a Mac.
 vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
@@ -219,6 +221,7 @@ vi.mock("../src/host/runtime.ts", async () => {
       }),
       handedFile: (stamp: unknown, taskId: string, fileId: string) =>
         electron.handed!(stamp, taskId, fileId),
+      workFile: async (stamp: unknown, file: unknown) => electron.workFile!(stamp, file),
     }),
   };
 });
@@ -1406,6 +1409,64 @@ describe("the main process's save handler", () => {
       await expect(saveHanded(await opened(), { ...named(), fileId: 7 })).rejects.toThrow(
         "invalid file",
       );
+      expect(electron.dialogs).toHaveLength(0);
+    });
+
+    it("#6742: a file of the workspace, or of a task the page has open, saves whole from the engine by where it is, never by what the page holds", async () => {
+      const pieces = [piece(512 * 1024, 1), piece(512 * 1024, 2), piece(33, 3)];
+      const whole = Buffer.concat(pieces);
+      const asked: unknown[] = [];
+      electron.workFile = (stamp, file) => {
+        asked.push({ stamp, file });
+        return {
+          name: "counts.csv",
+          size: whole.length,
+          async *pieces() {
+            yield* pieces;
+          },
+        };
+      };
+      const saveWork = (sender: EventEmitter, file: unknown) =>
+        Promise.resolve().then(
+          () =>
+            electron.handlers.get("clawtrate:saveWorkFile")!(
+              { sender },
+              { file, stamp: STAMP, name: "../counts.csv", data: piece(9, 9).buffer },
+            ) as Promise<unknown>,
+        );
+      const sender = await opened();
+      const places = [
+        { kind: "workspace", botId: "ada", path: "out/counts.csv" },
+        { kind: "task", key: TASK, path: "out/counts.csv" },
+      ];
+      for (const place of places) {
+        const dir = folder();
+        const pending = saveWork(sender, place);
+        await dialogOpened();
+        expect(electron.dialogs[0]!.options.defaultPath).toBe(join(electron.appDir, "counts.csv"));
+        // A second press while this one is under way fails nothing.
+        expect(await saveWork(sender, place)).toEqual({ status: "busy", message: ALREADY_SAVING });
+        answer({ canceled: false, filePath: join(dir, "counts.csv") });
+        expect(await pending).toEqual({ status: "saved", name: "counts.csv" });
+        expect(readFileSync(join(dir, "counts.csv")).equals(whole)).toBe(true);
+        expect(asked.shift()).toEqual({ stamp: STAMP, file: place });
+        asked.length = 0;
+      }
+      await expect(saveWork(sender, { ...places[1], key: "task-2" })).rejects.toThrow(
+        NOT_OPEN_IN_VIEW,
+      );
+      for (const wrong of [null, { kind: "workspace", path: "a" }, { kind: "task", key: TASK }])
+        await expect(saveWork(sender, wrong)).rejects.toThrow("invalid file");
+      expect(asked).toEqual([]);
+      // Why the engine gives no such file, before any dialog.
+      electron.workFile = () => {
+        throw new Error("That file is gone.");
+      };
+      expect(await saveWork(sender, places[0])).toEqual({
+        status: "failed",
+        message: "That file is gone.",
+        target: "absent",
+      });
       expect(electron.dialogs).toHaveLength(0);
     });
 

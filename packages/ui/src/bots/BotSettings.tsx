@@ -884,6 +884,7 @@ export function BotSettings({
             <BotAskFirst
               key={`ask-first-${bot.id}`}
               name={name}
+              agent={mainProvider}
               permissions={bot.permissions}
               admin={admin}
               // What is known of its program is of the one on this computer.

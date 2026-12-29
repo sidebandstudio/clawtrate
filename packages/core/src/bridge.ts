@@ -1239,6 +1239,9 @@ export type BridgeCommand =
    * the named subscription of `agent` to sign in, as its account; absent, the agent's own.
    * `account`: the kind of account chosen, for an agent whose row has `signInAccounts`.
    * `ref`: the screen's own reference, so leaving it can stop only its own start.
+   * `attempt`: for one on the engine's own computer, a fresh UUID that becomes the sign-in's mark,
+   * where the agent's row has `signingInId`, or a named one's account `ownSigningInId`. A stop with
+   * one ends that sign-in or none.
    */
   | {
       type: "signInAgent";
@@ -1247,6 +1250,7 @@ export type BridgeCommand =
       profileId?: string;
       account?: SignInAccount;
       ref?: string;
+      attempt?: string;
     }
   | {
       type: "stopAgentSignIn";
@@ -1254,6 +1258,7 @@ export type BridgeCommand =
       away?: true;
       profileId?: string;
       ref?: string;
+      attempt?: string;
     }
   /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
   | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string; profileId?: string }
@@ -2904,6 +2909,16 @@ export type ClawtrateBridge = {
     stamp: GatewayStamp;
   }): Promise<HandedSaveResult>;
   /**
+   * Save a file of a bot's folder on the engine, as it is there now, to a file the person chooses:
+   * named by where it is and the stamp of the engine it was opened from, never by its bytes, which
+   * the host reads from the engine itself. Absent where the host has none.
+   */
+  saveWorkFile?(file: {
+    file: WorkFilePlace;
+    name: string;
+    stamp: GatewayStamp;
+  }): Promise<HandedSaveResult>;
+  /**
    * Save several files a bot handed over in one task on the engine into one folder the person
    * chooses, each under the name the engine gives it, never over a file that is there. Named by
    * the task's and the files' ids and the stamp of the engine their rows were drawn from, never by
@@ -3035,6 +3050,11 @@ export type SaveResult =
       message: string;
       target: "unchanged" | "absent" | "saved-anyway" | "unknown";
     };
+
+/** A file of a bot's folder: by a task that changed it, or by its path in that folder. */
+export type WorkFilePlace =
+  | { kind: "task"; key: string; path: string }
+  | { kind: "workspace"; botId: string; path: string };
 
 /**
  * How a save of a file a bot handed over ended: as any save, or `busy` when that file is still being
@@ -4903,7 +4923,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const named = account === undefined ? {} : { profileId: account };
       if (command.type === "sendAgentSignInCode")
         return { type: command.type, agent, code: secretText(command.code), ...named };
-      if (command.away !== true) return { type: command.type, agent, ...named };
+      if (command.away !== true)
+        return {
+          ...{ type: command.type, agent, ...named },
+          ...(command.attempt !== undefined && { attempt: id(command.attempt, "sign-in attempt") }),
+        };
       const ref = command.ref === undefined ? {} : { ref: id(command.ref, "sign-in reference") };
       if (command.type === "signInAgent" && command.account !== undefined) {
         const kind = command.account;

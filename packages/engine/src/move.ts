@@ -18,6 +18,7 @@ import { existsSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { checkAskFirst, checkRules } from "@clawtrate/agents";
+import { APPS_OFF } from "./apps/on.ts";
 import { ANOTHER_COMPUTER, botMovedLine, type CantAskYet } from "./bots/ask-words.ts";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { BotError, hashText, isDeviceName, isOwnName, PLAIN_NAME } from "./bots/files.ts";
@@ -71,9 +72,14 @@ export const NOT_OURS = "That bot isn't one this engine can move.";
 /** Until a subscription on a machine is recorded, a machine runs only its agent's own sign-in. */
 export const OTHER_SIGN_IN =
   "That bot runs on another sign-in of its agent, and a bot moved to another engine can only run on its agent's own sign-in here.";
-/** Its apps' records are in this engine's record alone, and a move would leave them behind. */
+/**
+ * Its apps' records are in this engine's record alone, and a move would leave them behind. With apps
+ * off (`apps/on.ts`) the person can't see or delete one, so it names none.
+ */
 export const HAS_APPS =
-  "Apps can't move with this bot. To move it, delete all its apps for good, including those in chats and those you recently removed.";
+  APPS_OFF === undefined
+    ? "Apps can't move with this bot. To move it, delete all its apps for good, including those in chats and those you recently removed."
+    : "This bot can't move. It keeps something that this version of Clawtrate doesn't show, and a move would leave that behind.";
 /** Its folder is neither here nor where `work` runs it. */
 export const FOLDER_GONE = "That bot's folder isn't on this computer.";
 /** Its folder couldn't go where `work` runs the home's bots, such as to another disk. */

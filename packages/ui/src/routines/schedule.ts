@@ -36,6 +36,12 @@ export function viewerZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
+/** The zone a routine's own times are in, where it isn't the viewer's: "London time". */
+export function otherZone({ schedule }: Routine): string | null {
+  const tz = schedule.kind === "cron" ? schedule.tz : null;
+  return tz === null || tz === viewerZone() ? null : `${zoneCity(tz)} time`;
+}
+
 type Parts = {
   year: number;
   month: number;

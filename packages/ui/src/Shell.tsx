@@ -89,6 +89,7 @@ import type { NeedsYouRow } from "./needs-you/words.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
 import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
+import { leaveDraft, messageBox, resumeDraft, takeCaret } from "./draft-caret.ts";
 import {
   CATCHING_UP,
   engineRestart,
@@ -226,7 +227,7 @@ import {
   type ReturnPlace,
   type WayBack,
 } from "./return-place.ts";
-import { onComposerSent } from "./Composer.tsx";
+import { draftHome, onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
@@ -242,7 +243,7 @@ import { botRestored, holdWords, listEngines } from "./unsent-here.ts";
 import { followGoneChats } from "./gone-chats.ts";
 import { followHeldFiles } from "./kept-files.ts";
 import { endGone } from "./bots/forget-typed.ts";
-import { wordKeys } from "./kept-drafts.ts";
+import { isSecretDraft, wordKeys } from "./kept-drafts.ts";
 import { availableScreen, engineMachine, hereOf } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
@@ -1714,6 +1715,7 @@ export function Shell({
       ? visited(onHere, { botId: bot.id, key: task.key })
       : onHere;
   if (visits !== visitsHeld) setVisits(visits);
+  const scopeHere = draftScopeOf(state.connection);
   /** Back (-1) or forward (1) to the nearest place that is still there. False when there is none. */
   const goThrough = (direction: -1 | 1): boolean => {
     const exists = (place: Place) => {
@@ -1736,9 +1738,21 @@ export function Shell({
       return true;
     }
     const { botId, key } = next.place;
-    if (botMainConversation(botId, state.tasksByBot[botId]).key === key) selection.selectBot(botId);
-    else selection.selectTask(botId, key);
-    openDetail();
+    const open = () => {
+      if (botMainConversation(botId, state.tasksByBot[botId]).key === key)
+        selection.selectBot(botId);
+      else selection.selectTask(botId, key);
+      openDetail();
+    };
+    const caret = takeCaret(chatOn(scopeHere, key));
+    if (!caret) {
+      open();
+      return true;
+    }
+    // Within the press, never later: what is typed next goes where the person was.
+    flushSync(open);
+    const conversation = mainRef.current?.querySelector(".conversation") ?? null;
+    resumeDraft(messageBox(mainRef.current), caret, conversation);
     return true;
   };
   const historyKeys = useRef({ go: goThrough, blocked: false });
@@ -1792,7 +1806,6 @@ export function Shell({
     },
     [notifyHost],
   );
-  const scopeHere = draftScopeOf(state.connection);
   const { selectTask } = selection;
   /** A link in a chat opens the task it leads to at its latest message, not where it was left. */
   const openLinked = useCallback<typeof selectTask>(
@@ -2548,15 +2561,35 @@ export function Shell({
     () => ({
       gatewayId: (tasksRead ?? shownStamp(state.connection)).gatewayId,
       tasks: listedThreads(listed, state.tasksByBot),
-      open: (botId, key) => {
+      open: (botId, key, from) => {
+        if (taskKey !== null && key !== taskKey) {
+          // A secret answer is in its own draft alone: nothing of it is kept for the way back.
+          const secret = isSecretDraft(draftHome(`${scopeHere ?? ""}|${taskKey}`));
+          const box = secret ? null : (from ?? messageBox(mainRef.current));
+          leaveDraft(chatOn(scopeHere, taskKey), box, !!from);
+        }
         openLinked(botId, key);
         openDetail();
       },
       bot: (botId) => state.bots.find((each) => each.id === botId) ?? null,
       engine: state.connection.engine === true,
     }),
-    [tasksRead, state.connection, listed, state.tasksByBot, state.bots, openLinked, openDetail],
+    [
+      tasksRead,
+      state.connection,
+      listed,
+      state.tasksByBot,
+      state.bots,
+      openLinked,
+      openDetail,
+      scopeHere,
+      taskKey,
+    ],
   );
+  // Shown again some other way, a chat has no place to come back to from before.
+  useEffect(() => {
+    if (taskKey !== null) takeCaret(chatOn(scopeHere, taskKey));
+  }, [scopeHere, taskKey]);
   const openExchange = useCallback(
     (request: ExchangeRequest) => {
       choose();

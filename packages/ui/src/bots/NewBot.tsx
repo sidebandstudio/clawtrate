@@ -1150,7 +1150,7 @@ export function NewBot({
         ? DECIDES_WORDS.text(agentWord(provider))
         : permitted === "full"
           ? "It can change or delete files and run commands without asking."
-          : askFirstLine(name)
+          : askFirstLine(name, provider, true)
       : null;
   /** Whether the bot asks before changes, and why it can't where that is so. */
   const askFirstChoice = (disabled: boolean) => {
@@ -1642,7 +1642,7 @@ export function NewBot({
       ? DECIDES_WORDS.text(agentWord(provider))
       : permitted === "full"
         ? worksFreeLine(runsOn)
-        : (cantAsk ?? askFirstLine(name));
+        : (cantAsk ?? askFirstLine(name, provider, true));
   const missingJob = jobMissing && !jobGiven(draft.job);
   // New bot's job field. First setup offers the same one, which may be left empty there.
   const jobField = (optional: boolean) => (

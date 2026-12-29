@@ -310,6 +310,8 @@ export function fixtureRoutineList(now: number, params: RoutineParams): Routine[
       ...(params.files ? { files: [digestFile(params.files === "lost")] } : {}),
       nextRunAt: nextWeekday8(now),
       lastRunAt: lastDigest,
+      // As long as its run took (`run`).
+      lastEndedAt: lastDigest + 2_600,
       lastStatus: "ok",
       runningAt: params.state === "running" ? now - 2 * MINUTE : null,
     }),

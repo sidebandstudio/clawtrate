@@ -719,11 +719,11 @@ describe("#6634: a bot makes an app", () => {
     );
   });
 
-  it("#6634: with no browser it is made, and the bot is told to say it was not checked", async () => {
+  it("#6634: with no browser it is made, and the bot is told what the look says of that", async () => {
     const e = await tools();
-    check.answer = { problems: [], unchecked: "Preview needs Chrome." };
+    check.answer = { problems: [], unchecked: "The app is there." };
     const { text } = await e.call(e.asked(), makeApp, WORKOUT);
-    expect(text).toContain("It was not checked: Preview needs Chrome. Say so");
+    expect(text).toMatch(/save it to Apps\. The app is there\.$/);
   });
 });
 
