@@ -357,11 +357,15 @@ describe("the bot's own folder, on the engine", () => {
 
   it("#7321: preview and Save still read every piece from an older engine", async () => {
     const started = await engine([]);
-    const me = await peer(started.address, {
-      reshape(frame) {
-        if (frame.t === "answer") delete (frame.value as { version?: string } | null)?.version;
-      },
-    });
+    const me = await peer(started.address);
+    // A large answer arrives in parts. Omit the version after the client has joined them,
+    // both for the one-byte probe before Save and for every full piece.
+    const original = me.client.read.bind(me.client);
+    me.client.read = async (kind, payload) => {
+      const value = await original(kind, payload);
+      if (kind === "bot.workspace.file") delete (value as { version?: string }).version;
+      return value;
+    };
     const botId = await bot(me);
     const path = "draft.txt";
     const contents = "a".repeat(600_000);
