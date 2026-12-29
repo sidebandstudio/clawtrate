@@ -38,11 +38,15 @@ let bridge: ClawtrateBridge;
 vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
 const { SearchPalette } = await import("../src/search/SearchPalette.tsx");
 
-// The palette scrolls its active row into view by id: no page here, so nothing to scroll.
+// No row to scroll here. Result avatars have their styles and the clock can watch visibility.
 const hadDocument = "document" in globalThis;
 beforeAll(() => {
   if (!hadDocument)
-    (globalThis as { document?: unknown }).document = { getElementById: () => null };
+    (globalThis as { document?: unknown }).document = {
+      getElementById: (id: string) => (id === "avatar-keyframes" ? {} : null),
+      addEventListener() {},
+      removeEventListener() {},
+    };
 });
 afterAll(() => {
   if (!hadDocument) delete (globalThis as { document?: unknown }).document;
