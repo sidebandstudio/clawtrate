@@ -2552,6 +2552,7 @@ const routine = object<Routine>()({
   pausedReason: ENUM,
   unconfirmedTeam: FLAG,
   importedFrom: ENUM,
+  movedHere: FLAG,
   purpose: ENUM,
   reads: list(BRIEF_READS.length, object<BriefRead>()({ kind: ENUM })),
   deliver: object<BriefDelivery>()({ chat: FLAG, phone: FLAG }),

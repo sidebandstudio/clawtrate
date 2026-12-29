@@ -460,6 +460,19 @@ describe("the Routines page on the engine", () => {
     expect(page({ ...on, enabled: false, pausedReason: "team" })).not.toContain("The next answer");
   });
 
+  it("#7013: a routine that came here off with its bot says so, and never names a program it isn't from", () => {
+    const page = (each: Routine) => view(stateOf([each]), { routine: each.id });
+    const words = "It came here turned off with its bot. Check its chat before you turn it on.";
+    const brought = { ...LISTED[1]!, pausedReason: "imported" as const };
+    const came = page({ ...brought, movedHere: true });
+    expect(came).toContain(words);
+    expect(came).not.toContain("OpenClaw");
+    expect(came).toContain("Resume");
+    expect(page({ ...LISTED[0]!, movedHere: true })).not.toContain(words);
+    // One brought over from another program keeps its own words.
+    expect(page(brought)).toContain("once it&#x27;s off in OpenClaw.");
+  });
+
   /** Noon on Wed, Dec 16, 2026 here, a one-time routine due at 9:00 that day, and its bot's folder. */
   const folderGone = () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 16, 12) });

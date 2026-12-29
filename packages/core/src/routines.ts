@@ -176,6 +176,8 @@ export type Routine = {
   unconfirmedTeam?: true;
   /** On the engine: brought over from OpenClaw or Hermes, which the app may name. */
   importedFrom?: "openclaw" | "hermes";
+  /** On the engine: it came with its bot from another computer. */
+  movedHere?: true;
   /**
    * On an engine that keeps briefs: `brief`, a routine whose runs write the person a brief in its
    * bot's chat. Absent on every other routine, as are `reads` and `deliver`.
