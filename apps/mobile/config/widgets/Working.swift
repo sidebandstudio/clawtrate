@@ -81,17 +81,11 @@ private struct RunList: View {
   var body: some View {
     let dark = scheme == .dark
     let plain = mode != .fullColor
-    // Accented rendering turns the entire creature, including its eyes, into one solid shape.
-    let rows = mode == .accented ? runs.rows.map { run in
-      var symbol = run
-      symbol.face = nil
-      return symbol
-    } : runs.rows
     Group {
       if family == .accessoryRectangular {
         RunLine(runs: runs.rows)
       } else {
-        RunBoard(runs: rows, idle: mode == .accented ? nil : runs.idle, small: family == .systemSmall,
+        RunBoard(runs: runs.rows, idle: runs.idle, small: family == .systemSmall,
           rows: family == .systemLarge ? 6 : 3, dark: dark, plain: plain)
       }
     }
