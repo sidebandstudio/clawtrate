@@ -152,7 +152,7 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
       </SettingsRow>
       <InfoCard id="turn-limit-note">
         {engine
-          ? `At the limit Clawtrate stops the reply so it doesn't hang. The reply ends with a note naming the limit; send a message to pick up where it left off. It applies to every reply on ${machineName(state.connection)}, whichever device started it.`
+          ? `At the limit Clawtrate stops the reply so it doesn't hang. The reply ends with a note naming the limit; send a message to pick up where it left off. It applies to every reply on ${machineName(state.connection)}, whichever device started it, also to one that is running now: a lower limit can stop it at once.`
           : "At the limit Clawtrate asks the gateway to stop the reply, so it doesn't hang. Once the gateway confirms, the reply ends with a note naming the limit. Send a message to pick up where it left off. It applies to replies this device starts."}
       </InfoCard>
       {error && (

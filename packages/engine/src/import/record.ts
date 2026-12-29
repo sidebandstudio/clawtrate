@@ -1,12 +1,19 @@
 // Imports in the record. One row per import, with its counts. Each bot, task and message it
 // brings over carries the source id it came from, and `imported_files` keeps the hash of each
-// file as it was copied, so a second run adds only what is new. Only `import.start` and
-// `import.stop` are on the wire; the rest are the import's own, written by its effect.
+// file as it was copied, so a second run adds only what is new.
 import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import { checkLabel, checkPicture } from "../bots/bot.ts";
-import { botWorkWaitingSql, createBot, namedOther, pictureInput, WORKING } from "../bots/record.ts";
+import { hashText } from "../bots/files.ts";
+import {
+  botWorkWaitingSql,
+  createBot,
+  namedOther,
+  pictureInput,
+  removal,
+  WORKING,
+} from "../bots/record.ts";
 import { importChoice, isHere } from "../bots/reviewed.ts";
 import { othersWrote } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
@@ -273,6 +280,9 @@ export const importCommandId = (importId: string, key: string): string =>
 /** Whether a commit is one of an import's own work, by its command's id. */
 export const isOfImport = (commandId: string): boolean => commandId.startsWith(IMPORT_ID_PREFIX);
 
+/** The key of the receipt Undo checks, even after the import's events have gone. */
+export const importBotKey = (source: string): string => `bot:${hashText(source)}`;
+
 /**
  * An import as recorded. Of `bots`, the first `progress.bots.done` are finished. Once it ended
  * without being done, one after those with a `botId` may be missing something, and one with none
@@ -527,7 +537,21 @@ export function importView(db: DatabaseSync): ImportView {
       const row = one(RUNNING);
       return row === undefined ? undefined : toImport(row);
     },
-    importLeftBy: (row) => leftBy(db, view, row),
+    importLeftBy(row) {
+      try {
+        return leftBy(db, view, row);
+      } catch (error) {
+        // Both SQLite and JSON.parse read the history. If an entry is broken, keep the
+        // last saved report intact, including exactly which chats Undo may remove.
+        if (
+          error instanceof SyntaxError ||
+          error instanceof TypeError ||
+          (error instanceof Error && error.message === "malformed JSON")
+        )
+          return { progress: row.progress, bots: row.bots };
+        throw error;
+      }
+    },
     unfinishedBots(product, ids) {
       const waiting = new Set(ids);
       const unfinished = new Set<string>();
@@ -809,7 +833,18 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     }
     if (state.runningImport() !== undefined) return { refused: "An import is running." };
     // A bot already here keeps what it runs on: what its choice says is of nothing new.
-    const here = [...sources].filter((source) => isHere(state, source));
+    // A bot shown as already here was chosen only for updates. Keep that decision
+    // even if another device removed it before the person pressed Bring over.
+    const { existing = [] } = command.payload;
+    if (
+      !Array.isArray(existing) ||
+      existing.length > MAX_IMPORT_BOTS ||
+      existing.some((source) => !sources.has(source))
+    ) {
+      return { refused: "Choose the bots to bring over." };
+    }
+    const seen = new Set(existing);
+    const here = [...sources].filter((source) => seen.has(source) || isHere(state, source));
     for (const source of sources) {
       if (here.includes(source)) continue;
       // OpenCode's name alone says nothing of the model: its default can be a free one nobody saw.
@@ -846,6 +881,32 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     if (row?.status !== "running") return { refused: "That import is not running." };
     if (row.stopRequested) return NOTHING;
     return { events: [{ kind: "import.stopping", payload: { importId } }], effects: [] };
+  },
+
+  /** A later bot can have both the same id and the same source, even in the same clock tick. */
+  "import.undo.bot"(state, command) {
+    const { importId, botId } = command.payload;
+    const run = typeof importId === "string" ? state.importRow(importId) : undefined;
+    if (run === undefined) return { refused: "No such import." };
+    if (run.status === "running") return { refused: "That import is still running." };
+    const made = run.bots.find((bot) => bot.made && bot.botId === botId);
+    if (typeof botId !== "string" || made === undefined)
+      return { refused: "That import made no such bot." };
+    const bot = state.bot(botId);
+    if (bot === undefined || bot.status === "removed") return NOTHING;
+    const receipt = state.receipt(importCommandId(run.id, importBotKey(made.source)));
+    if (
+      receipt?.kind !== "import.bot" ||
+      receipt.status !== "accepted" ||
+      receipt.made[0] !== botId
+    )
+      return { refused: "That import made no such bot." };
+    if (bot.createdAt !== receipt.acceptedAt || bot.botSequence > receipt.resultSequence)
+      return NOTHING;
+    if (state.botOfSource(made.source) !== botId)
+      return { refused: "That bot no longer belongs to this import." };
+    if (state.botTurnRunning(botId)) return { refused: WORKING };
+    return removal(bot, command.at, { removalSequence: bot.botSequence });
   },
 
   /**

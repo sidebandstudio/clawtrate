@@ -9,6 +9,7 @@
 import { useSyncExternalStore } from "react";
 import { RECORDING_DRAFT } from "@clawtrate/core";
 import { atRisk, onEntryCopy } from "./apps/entry-copy.ts";
+import { isPageDraft } from "./bots/page-drafts.ts";
 import { onUnkept, unkeptDrafts } from "./kept-drafts.ts";
 import { heldQuoteCount, onQuotes, quotePlaces } from "./quotes.ts";
 import { followTyped } from "./typed-words.ts";
@@ -21,6 +22,8 @@ const onlyHere = new Map<string, number>();
 const words = new Map<string, number>();
 /** Those of them that the disk has too, as a routine's. */
 const onDisk = new Set<string>();
+const HOUR_MS = 60 * 60_000;
+const pages = new Map<symbol, number>();
 /** The draft a recording waits for. A live dictation can be in a different chat. */
 let recording: string | null = null;
 let dictating = false;
@@ -62,6 +65,26 @@ export function holdSend(id: string, key: string | null): void {
   if (key === null) sends.delete(id);
   else sends.set(id, key);
   tellAll();
+}
+
+/** One frame, even when two show the same page. Main waits 24 hours from the reported hour.
+ * Bound that wait to 72 hours from the first uncleared edit, even for a noisy frame. */
+export function pageEditsHere() {
+  const key = Symbol();
+  let first: number | null = null;
+  return (edited: boolean) => {
+    if (edited) {
+      const now = Date.now();
+      first ??= now;
+      const at = Math.min(now, first + 48 * HOUR_MS);
+      if (pages.get(key) === at) return;
+      pages.set(key, at);
+    } else {
+      first = null;
+      if (!pages.delete(key)) return;
+    }
+    tellAll();
+  };
 }
 
 /** A recording that waits, on screen or elsewhere, and whether dictation is under way. */
@@ -176,13 +199,16 @@ export function useWaitingRecording() {
   return useSyncExternalStore(subscribe, waiting, waiting);
 }
 
-const read = () => `${[...onlyHere.values()].reduce((a, b) => a + b, 0)}|${heldQuoteCount()}`;
+const read = () =>
+  `${[...onlyHere.values()].reduce((a, b) => a + b, 0)}|${heldQuoteCount()}|${pages.size}`;
 
 /** What a restart would discard, drawn again as it changes. */
 export function useUnsentHere() {
-  const [count, passages] = useSyncExternalStore(subscribe, read, read).split("|").map(Number);
+  const [count, passages, edited] = useSyncExternalStore(subscribe, read, read)
+    .split("|")
+    .map(Number);
   const waiting = useSyncExternalStore(subscribe, waitingKey, waitingKey);
-  return { files: count!, passages: passages!, recording: waiting };
+  return { files: count!, passages: passages!, page: Boolean(edited), recording: waiting };
 }
 
 /** Of `words`: a sheet's, until they are saved or discarded, and a bot's instructions with no room. */
@@ -190,11 +216,18 @@ const hasPlace = (key: string) =>
   /^(?:sheet |suggested-bot$|engine:)/.test(key) && !onDisk.has(key);
 
 /**
+ * The drafts this window alone holds, and since when: `Infinity` for one with no room to be kept, as
+ * is a text on a page of Settings that is too long (`NOT_KEPT`). No secret is ever typed there.
+ */
+const unkeptHere = () =>
+  [...unkeptDrafts()].map(([key, at]) => [key, isPageDraft(key) ? Infinity : at] as const);
+
+/**
  * What a quit loses: words and passages that only this window keeps, and the draft key of a
  * waiting recording. A secret answer, never kept on purpose, isn't among them.
  */
 const lostHere = (): string[] => {
-  const drafts = [...unkeptDrafts()].flatMap(([key, at]) => (at === Infinity ? [key] : []));
+  const drafts = unkeptHere().flatMap(([key, at]) => (at === Infinity ? [key] : []));
   const passages = quotePlaces().map(({ gatewayId, taskKey }) => engineKey(gatewayId, taskKey));
   const lost = [
     ...new Set([...drafts, ...passages, ...sends.values(), ...[...words.keys()].filter(hasPlace)]),
@@ -204,7 +237,6 @@ const lostHere = (): string[] => {
   return lost;
 };
 
-const HOUR_MS = 60 * 60_000;
 /**
  * Tells what a restart would lose now, then each change: `true` while files, passages, a recording
  * or words the browser's storage didn't take wait to be sent; else the hour words were last typed
@@ -221,8 +253,8 @@ export function followUnsent(
   let toldEntries = 0;
   const typed = doc && followTyped(doc, () => look());
   const look = () => {
-    const unkept = [...unkeptDrafts()].flatMap(([key, at]) => (reachable(key) ? [at] : []));
-    const since = Math.max(typed?.since() ?? 0, ...words.values(), ...unkept);
+    const unkept = unkeptHere().flatMap(([key, at]) => (reachable(key) ? [at] : []));
+    const since = Math.max(typed?.since() ?? 0, ...words.values(), ...pages.values(), ...unkept);
     const lost = lostHere();
     const entries = atRisk();
     const unsent =

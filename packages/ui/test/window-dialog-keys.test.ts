@@ -109,7 +109,7 @@ async function press(key: string, more: object = command) {
   return event.defaultPrevented;
 }
 
-async function chat() {
+async function chat(kind: "desktop" | "web" = "desktop") {
   const on = { gatewayId: "engine-one", target: 1, connectedAt: 9 };
   const state = {
     ...initialState,
@@ -176,7 +176,7 @@ async function chat() {
       return new Promise(() => {});
     },
     desktopUpdates: { subscribe: () => () => {}, get: () => new Promise(() => {}) },
-    info: { kind: "desktop", version: "0.0.0-test", readOnly: false },
+    info: { kind, version: "0.0.0-test", readOnly: false },
   } as unknown as ClawtrateBridge;
   await act(async () => {
     tree = create(
@@ -249,7 +249,8 @@ const shortcuts: [string, Partial<KeyboardEvent>][] = [
 it.each(shortcuts)(
   "#7097: a sheet keeps %s %j until it closes, even before focus returns",
   async (key, more) => {
-    const asks = await chat();
+    // Only a browser takes ⌥T: the desktop app has ⌘T, and there ⌥T types its character (#7181).
+    const asks = await chat(key === "t" && more.altKey ? "web" : "desktop");
     modal = new Part();
     expect(await press(key, more)).toBe(false);
     expect(asks).not.toContain("newTask");

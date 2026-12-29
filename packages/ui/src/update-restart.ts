@@ -183,7 +183,10 @@ const isOver = (message: OutgoingMessage, engine: boolean) =>
  */
 export function restartWaitingMessages(
   state: Outboxes & Partial<Pick<ClawtrateState, "connection" | "botHomes">>,
-  here: { files: number; passages: number; recording?: string | null } = { files: 0, passages: 0 },
+  here: { files: number; passages: number; page?: boolean; recording?: string | null } = {
+    files: 0,
+    passages: 0,
+  },
   isKept: (id: string) => boolean = () => false,
 ) {
   const engine = state.connection?.engine === true;
@@ -249,6 +252,7 @@ export function restartWaitingMessages(
     );
   if (here.recording)
     warnings.push(`${waitingRecording(here.recording, state)} Restart and lose it?`);
+  if (here.page) warnings.push("Restarting may discard changes in an app or on a page.");
   return warnings.join(" ");
 }
 
