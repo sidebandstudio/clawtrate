@@ -89,6 +89,7 @@ async function show(element: (state: ClawtrateState) => unknown, start: Clawtrat
     subscribe: (watcher: () => void) => (watchers.add(watcher), () => watchers.delete(watcher)),
     invoke: async (command: BridgeCommand) => {
       if (command.type === "listBotChangers") return [];
+      if (command.type === "listDeletedBots") return { bots: [], wait: false };
       sent.push(command);
       return command.type === "setGoogleAccess" ? undefined : new Promise(() => {});
     },
@@ -251,7 +252,10 @@ describe("its form", () => {
   });
 
   it("#6762: once dismissed the calendar isn't offered again, also in the next form", async () => {
-    vi.stubGlobal("document", { ...document, getElementById: () => null });
+    vi.stubGlobal("document", {
+      ...document,
+      getElementById: (id: string) => (id === "avatar-keyframes" ? {} : null),
+    });
     const page = await form(stateOf([account()]));
     await page.press("Don't offer the calendar again");
     expect(page.row()).toBeUndefined();

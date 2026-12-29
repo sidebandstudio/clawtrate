@@ -14,13 +14,15 @@ import { createRequire } from "node:module";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as AvatarParts from "../src/Avatar.tsx";
+import type * as DialogParts from "../src/bots/Dialog.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { forgetSheets } from "../src/kept-sheets.ts";
 import { Editor } from "../src/routines/Editor.tsx";
 import { newDraft, nextRuns, problems, type Draft } from "../src/routines/draft.ts";
 
 // The dialog's own focus and layer need a page; what the editor puts in it doesn't.
-vi.mock("../src/bots/Dialog.tsx", () => ({
+vi.mock("../src/bots/Dialog.tsx", async (actual) => ({
+  ...(await actual<typeof DialogParts>()),
   Dialog: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("../src/Avatar.tsx", async (actual) => ({
