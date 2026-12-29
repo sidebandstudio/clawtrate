@@ -436,6 +436,8 @@ export function Shell({
   const routinesOpen = routines !== null;
   // An open app can have its bot's chat with it.
   const appChat = apps?.chat === true;
+  const keepApps =
+    !waitsForMark(state.connection) && (apps || (state.connection.apps && !!state.apps?.length));
   /** Routines or Apps has the main pane: no Work under it. */
   const paged = routinesOpen || apps !== null;
   const paneCovered = paged && !appChat;
@@ -538,6 +540,7 @@ export function Shell({
   // Nor is there Work of a bot that went with the open chat: it never changes to another bot's.
   const workless = paged || deletedChat?.botToo === true;
   const drawerOpen = panelOpen && overlay && !workless && !settingsShown;
+  const appsCovered = settingsShown || (onePane && view !== "detail");
   const appChatOver = appChat && layout !== "split" && layout !== "docked" && !settingsShown;
   // The same once a file gives the whole window back: over all of it, the pane measures as docked.
   const drawerBack = drawerOpen || (panelOpen && workWide && drawerAfter);
@@ -3257,6 +3260,46 @@ export function Shell({
           data-app-chat={appChat || undefined}
         >
           {settingsShown && <div className="settings-pane" ref={setSettingsPane} />}
+          {keepApps && !cover && (
+            <div
+              className="a-place"
+              hidden={!apps || appsCovered}
+              inert={!apps || appsCovered || appChatOver}
+            >
+              <PanelBoundary
+                key={`apps:${lastVerified}`}
+                shows={apps?.app ?? (apps ? "" : "closed")}
+                back={{ label: "Close Apps", onClick: () => closePage("Apps") }}
+              >
+                <AppsView
+                  request={appRequest}
+                  onRequest={setAppRequest}
+                  state={state}
+                  nav={apps}
+                  covered={appsCovered}
+                  onNav={setApps}
+                  onClose={() => closePage("Apps")}
+                  onChat={openAppChat}
+                  onCloseChat={closeAppChat}
+                  onMade={(botId, key) => {
+                    selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
+                    openDetail({ composer: true });
+                  }}
+                  interactive={interactive}
+                  narrow={onePane || layout === "narrow"}
+                  phone={onePane}
+                  openBot={bot?.id ?? null}
+                  strip={
+                    state.connection.status === "connected"
+                      ? null
+                      : statusStrip(
+                          strip?.more === SHOWING_SAVED ? { ...strip, more: null } : strip,
+                        )
+                  }
+                />
+              </PanelBoundary>
+            </div>
+          )}
           {cover && !onePane ? (
             cover
           ) : routines ? (
@@ -3288,41 +3331,6 @@ export function Shell({
             </PanelBoundary>
           ) : (
             <>
-              {apps && (
-                <PanelBoundary
-                  key={`apps:${lastVerified}`}
-                  shows={apps.app ?? ""}
-                  back={{ label: "Close Apps", onClick: () => closePage("Apps") }}
-                >
-                  <div className="a-place" inert={appChatOver}>
-                    <AppsView
-                      request={appRequest}
-                      onRequest={setAppRequest}
-                      state={state}
-                      nav={apps}
-                      onNav={setApps}
-                      onClose={() => closePage("Apps")}
-                      onChat={openAppChat}
-                      onCloseChat={closeAppChat}
-                      onMade={(botId, key) => {
-                        selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
-                        openDetail({ composer: true });
-                      }}
-                      interactive={interactive}
-                      narrow={onePane || layout === "narrow"}
-                      phone={onePane}
-                      openBot={bot?.id ?? null}
-                      strip={
-                        state.connection.status === "connected"
-                          ? null
-                          : statusStrip(
-                              strip?.more === SHOWING_SAVED ? { ...strip, more: null } : strip,
-                            )
-                      }
-                    />
-                  </div>
-                </PanelBoundary>
-              )}
               {appChat && (
                 <AppChatEdge
                   mainRef={mainRef}

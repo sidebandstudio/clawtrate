@@ -15,7 +15,7 @@ import { APP_WORDS } from "./words.ts";
 
 export type AppPreview = { n: number; proposed: boolean };
 
-/** One app, open: its bar, what waits for the person, and the app to the pane's edges. */
+/** An open app’s bar, pending decisions and design preview. AppsView keeps the running app. */
 export function AppPage({
   app,
   stamp,
@@ -23,9 +23,9 @@ export function AppPage({
   heading,
   chat,
   preview,
+  covered,
   connected,
   onPreview,
-  onUnsaved,
   interactive,
   manages,
   narrow,
@@ -44,8 +44,8 @@ export function AppPage({
   /** Whether its bot's chat is shown with it. */
   chat: boolean;
   preview: AppPreview | null;
+  covered: boolean;
   connected: boolean;
-  onUnsaved: (count: number) => void;
   onPreview: (preview: AppPreview | null) => void;
   interactive: boolean;
   manages: boolean;
@@ -220,13 +220,9 @@ export function AppPage({
           </div>
         </div>
       )}
-      {/* The app stays as it is under a design being tried, for going back to it. */}
-      <div className="a-surface" hidden={trial !== undefined}>
-        <AppSurface app={app} onUnsaved={onUnsaved} />
-      </div>
       {trial !== undefined && (
         <div className="a-surface">
-          <AppSurface app={app} trial={trial} />
+          <AppSurface app={app} trial={trial} resting={covered} />
         </div>
       )}
     </>

@@ -95,6 +95,7 @@
   let writes = 0;
   // The host gives the page a place of one size, which it fills and scrolls in.
   let fills = false;
+  let resting = false;
   let errors = 0;
   let painted;
   const identity = new WeakMap();
@@ -324,7 +325,7 @@
   let moving;
   let wasMoving = false;
   const measure = () => {
-    if (!worker || !nodes.size) return;
+    if (resting || !worker || !nodes.size) return;
     const rect = body.getBoundingClientRect();
     const full = Math.ceil(rect.bottom + parseFloat(getComputedStyle(body).marginBottom || "0"));
     // The frame is made as tall as its page, so it scrolls only past the limit. A scrollbar
@@ -900,6 +901,7 @@
   function start(data) {
     asApp = typeof data.app === "object" && data.app !== null;
     fills = data.fills === true;
+    resting = asApp && data.resting === true;
     // The page, and what a component draws it in, reach every edge of the place, however little
     // they have to show. A rule of the page's own wins. Its end scrolls clear of what a phone draws
     // over the foot of the place (`--inset-bottom`, from the host).
@@ -925,7 +927,7 @@
       dark: data.dark,
       reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
       kept: pageValuesOf(data.kept) ?? [],
-      ...(asApp && { app: { connected: data.app.connected === true } }),
+      ...(asApp && { app: { connected: data.app.connected === true, resting: data.resting } }),
     };
     if (
       template.content.querySelector('script[src],script[type="module"],link[rel="stylesheet"]')
@@ -1031,9 +1033,9 @@
           tell({ appWrite });
         } else worker.postMessage({ appReply: { n, error } });
       }
-      if (msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
+      if (!resting && msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
       if (msg.blur) nodes.get(msg.blur)?.blur();
-      if (asApp && fills && Number.isSafeInteger(msg.scrollIntoView)) {
+      if (!resting && asApp && fills && Number.isSafeInteger(msg.scrollIntoView)) {
         nodes.get(msg.scrollIntoView)?.scrollIntoView();
         measure();
       }
@@ -1083,6 +1085,11 @@
     if (data.stop) {
       stop();
       return;
+    }
+    if (asApp && typeof data.resting === "boolean" && resting !== data.resting) {
+      resting = data.resting;
+      worker?.postMessage({ resting });
+      if (!resting) requestAnimationFrame(measure);
     }
     if (typeof data.mark === "boolean") mark(data.mark);
     if (Array.isArray(data.pins)) {

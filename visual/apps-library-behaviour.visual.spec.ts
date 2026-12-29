@@ -163,6 +163,53 @@ test.describe("apps, desktop", () => {
     await expect(heading(page, "Workouts")).toBeVisible();
   });
 
+  test("#7050: an unfinished entry stays in its frame through the library, a chat and another app", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&apps=some&${OTTO_DISK}`);
+    await row(page, "Workouts").click();
+    const weight = surface(page).frameLocator("iframe").getByLabel("Weight, kg", { exact: true });
+    await weight.fill("87,5");
+    await view(page).getByRole("button", { name: "Back to apps" }).click();
+    await expect(view(page).locator(".a-surface[hidden][inert] iframe")).toHaveCount(1);
+    await view(page).getByRole("button", { name: "Back to conversation" }).click();
+    await expect(view(page)).toHaveCount(0);
+    await row(page, "Groceries").click();
+    await row(page, "Workouts").click();
+    await expect(weight).toHaveValue("87,5");
+    await page.getByRole("button", { name: "Routines", exact: true }).click();
+    await expect(view(page)).toHaveCount(0);
+    await row(page, "Workouts").click();
+    await expect(weight).toHaveValue("87,5");
+    await row(page, "Groceries").click();
+    await row(page, "Workouts").click();
+    await expect(weight).toHaveValue("87,5");
+  });
+
+  test("#7050: switching access to Off closes a hidden app", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await row(page, "Workouts").click();
+    await expect(surface(page).locator("iframe")).toBeVisible();
+    const access = (level: "read" | "none") =>
+      page.evaluate((level) => {
+        const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+        const { gatewayId, target } = fixture.getState().connection;
+        return fixture.invoke({
+          type: "setAppAccess",
+          appId: "app-workouts",
+          botId: "otto",
+          level,
+          stamp: { gatewayId, target },
+        });
+      }, level);
+    await access("read");
+    await view(page).getByRole("button", { name: "Back to apps" }).click();
+    const resting = view(page).locator(".a-surface[hidden] iframe");
+    await expect(resting).toHaveCount(1);
+    await access("none");
+    await expect(resting).toHaveCount(0);
+  });
+
   test("#6634: an app open as the window closes is open again in the next, and one left is not", async ({
     page,
   }) => {
