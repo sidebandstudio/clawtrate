@@ -14,7 +14,7 @@ import {
   TASKS_STAY,
 } from "../bots/delete-words.ts";
 import { nameInLine } from "../bots/make.ts";
-import { BOT_DELETED, sameName, type BotRow } from "../bots/record.ts";
+import { BOT_DELETED, neverMade, sameName, type BotRow } from "../bots/record.ts";
 import type { SettingWords } from "../setting-changes.ts";
 import { settingKey } from "../setting-written.ts";
 import type { Payload } from "../types.ts";
@@ -33,9 +33,12 @@ const FOLDER_AFTER =
 /** The one bot called `named`, removed ones left out; or a refusal. */
 function theBot(context: ToolContext, named: string) {
   const name = named.trim();
-  const [first, second] = context.record.view((state) =>
+  const called = context.record.view((state) =>
     state.bots().filter((bot) => bot.status !== "removed" && sameName(bot.name, name)),
   );
+  // One that was never made is meant only when no other has the name.
+  const there = called.filter((bot) => !neverMade(bot));
+  const [first, second] = there.length > 0 ? there : called;
   if (first === undefined) return refuse("No bot has that name. Nothing was changed.");
   if (second === undefined) return first;
   return refuse(

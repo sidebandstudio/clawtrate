@@ -146,16 +146,26 @@ it("#7094: a new bot on a full disk isn't made, whether its record or its folder
   disk.folders = true;
   expect(await why(bot(me, "Moss"))).toBe(
     "The computer your bots live on is full. Make some room there. " +
-      "Its folder couldn't be made. Delete the bot, then make it again.",
+      "Its folder couldn't be made. Try again.",
   );
+});
+
+it("#7095: Create pressed again on a full disk lists one bot, and with room makes that one, with the chat it had", async () => {
+  const { me } = await chat([SAYS]);
+  const moss = () => me.client.state.bots.filter(({ name }) => name === "Moss");
+  const chatOf = () => me.client.state.tasksByBot[moss()[0]!.id]?.map(({ key }) => key);
+  disk.folders = true;
+  expect(await why(bot(me, "Moss"))).not.toBeNull();
+  const [failed] = moss();
+  const keys = chatOf();
+  expect(keys).toHaveLength(1);
+  expect(await why(bot(me, "Moss"))).not.toBeNull();
+  expect(moss().map(({ id }) => id)).toEqual([failed!.id]);
   disk.folders = false;
-  // It is listed and has its name, so what it says to do is what helps.
-  const failed = me.client.state.bots.find(({ name }) => name === "Moss")!;
+  expect(await bot(me, "Moss")).toBe(failed!.id);
+  // What an app keeps for that chat, such as words not sent yet, is still its own.
+  expect([moss().length, chatOf()]).toEqual([1, keys]);
   expect(await why(bot(me, "Moss"))).toBe("Another bot is already called Moss.");
-  await me.client.command("bot.remove", { botId: failed.id });
-  await until(me.client, () => !names().includes("Moss"));
-  expect(await why(bot(me, "Moss"))).toBeNull();
-  expect(names()).toEqual(["Ada", "Moss"]);
 });
 
 it("#7094: a routine on a full disk isn't saved, and is saved once with room", async () => {

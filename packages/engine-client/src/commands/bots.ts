@@ -241,9 +241,7 @@ export async function made(
     throw new Error(MADE_THEN_REMOVED);
   }
   if (bot?.status !== "ready") {
-    throw new Error(
-      bot === undefined ? "The bot was not made." : botNotMadeLine(bot.failure, true),
-    );
+    throw new Error(bot === undefined ? "The bot was not made." : botNotMadeLine(bot.failure));
   }
 }
 
