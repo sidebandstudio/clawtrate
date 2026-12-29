@@ -2,7 +2,8 @@
 // takes the row back to its icon, never leaving the earlier version's picture. Mounted through
 // the real component on a stand-in bridge, with the page's decoder and canvas stood in for.
 // Every name is made up.
-import type { ClawtrateBridge } from "@clawtrate/core";
+import { initialState, type ClawtrateBridge } from "@clawtrate/core";
+import { FilesTab } from "../src/work/FilesTab.tsx";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -35,7 +36,8 @@ vi.stubGlobal("document", {
     width: 0,
     height: 0,
     getContext: () => ({ drawImage: () => {} }),
-    toDataURL: () => "data:image/png;base64,c21hbGw=",
+    toDataURL: () =>
+      bytes === PNG ? "data:image/png;base64,c21hbGw=" : "data:image/png;base64,bmV3",
   }),
 });
 afterAll(() => vi.unstubAllGlobals());
@@ -108,4 +110,84 @@ describe("F-783: a picture row drawn again", () => {
     expect(reads).toBe(before);
     await act(() => again!.unmount());
   });
+});
+
+it("#7511: Refresh replaces the picture at the same task time and drops it if the new read fails", async () => {
+  const taskKey = "task-one";
+  const state = { ...initialState, connection: { ...initialState.connection, engine: true } };
+  const file = {
+    path: "a.png",
+    name: "a.png",
+    workspacePath: "a.png",
+    missing: false,
+    kind: "modified",
+    size: 8,
+    updatedAt: 20,
+  };
+  const answers = {
+    ...bridge,
+    getState: () => state,
+    subscribe: () => () => {},
+    invoke: async (command: { type: string }) =>
+      command.type === "listTaskFiles"
+        ? {
+            key: taskKey,
+            root: null,
+            folder: { kind: "workspace", sameAsWorkspace: true },
+            files: [file],
+            omitted: 0,
+            checkedAt: 30,
+            gitCheckout: null,
+          }
+        : bridge.invoke({ type: "readTaskFile", key: taskKey, path: "a.png" }),
+  } as unknown as ClawtrateBridge;
+  let view!: Renderer;
+  bytes = PNG;
+  await act(async () => {
+    view = create(
+      createElement(FilesTab, {
+        bridge: answers,
+        taskKey,
+        botId: "fern",
+        bot: "Fern",
+        bots: [],
+        visible: true,
+        online: true,
+        connectedAt: 1,
+        now: 50,
+        request: null,
+        drawer: false,
+        announce() {},
+        onShowInChat: null,
+        onPathChange() {},
+        transcript: undefined,
+      }),
+    );
+  });
+  const current = () =>
+    view.root
+      .findAll((node) => node.type === "img" && node.props.className === "file-thumb")
+      .map((img) => img.props.src);
+  const refresh = async () => {
+    const button = view.root.findAll(
+      (node) => node.props["aria-label"] === "Refresh the file list",
+    )[0]!;
+    await act(async () => {
+      (button.props.onClick as () => void)();
+    });
+    await settle();
+  };
+  try {
+    await settle();
+    expect(current()).toEqual(["data:image/png;base64,c21hbGw="]);
+    bytes = PNG.slice();
+    await refresh();
+    expect(current()).toEqual(["data:image/png;base64,bmV3"]);
+    bytes = BROKEN;
+    await refresh();
+    expect(current()).toEqual([]);
+  } finally {
+    bytes = PNG;
+    await act(() => view.unmount());
+  }
 });
