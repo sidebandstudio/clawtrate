@@ -24,6 +24,7 @@ import {
   type ArchivedList,
   type ArchivedTask,
   type Bot,
+  type BridgeResultByType,
   type ClawtrateState,
   type GatewayStamp,
   type Store,
@@ -56,6 +57,7 @@ import { ScreenFrame } from "./ScreenFrame.tsx";
 import { SheetHeader } from "./SheetHeader.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
+import { takeBackWaiting } from "../../../../packages/ui/src/take-back-waiting.ts";
 import {
   deleteQuestion,
   isActive,
@@ -107,6 +109,7 @@ import type { MenuActions } from "../presentation/chat-menu.ts";
 import { useRuntime } from "../runtime.ts";
 import type { PhoneClient } from "../engine.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
+import { putEditBack, takeOut } from "../take-out.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ChevronIcon, SettleIcon } from "./icons.tsx";
@@ -599,6 +602,30 @@ export function useTaskActions({
   };
 
   /**
+   * The person's own messages waiting in a task on the engine, for Stop and settle to put back
+   * (#6319). Null elsewhere. An engine from before that read refuses unless the open chat shows that
+   * none wait: settling would lose them.
+   */
+  const waitingIn = async (key: string, at: GatewayStamp) =>
+    engine ? send({ type: "waitingToSettle", key, stamp: at }) : null;
+  /** Each ahead of the task's box, as a send that came back: words, tasks, files and quotes. */
+  const putBack = async (
+    key: string,
+    at: GatewayStamp,
+    waiting: BridgeResultByType["waitingToSettle"],
+  ) => {
+    const draft = draftKey(at, key);
+    const place = { gatewayId: at.gatewayId, taskKey: key };
+    await takeBackWaiting({ invoke: send }, key, at, waiting, async (command) => {
+      const { editId } = await takeOut({ send, drafts }, draft, command);
+      // With another's answer lost, the chat asks for both once it is open, and has them back in the
+      // order they were written.
+      if (drafts.lostEdits(draft).length > 0) return drafts.editLost(editId);
+      putEditBack({ drafts, attached }, draft, place, editId);
+    });
+  };
+
+  /**
    * Settle a task. From the menu or a swipe, one with something running, queued or waiting asks
    * "Stop and settle" first; from the circle (`fromCircle`) it settles nothing, stops nothing and
    * says why.
@@ -636,16 +663,29 @@ export function useTaskActions({
       await afterRemoval(held, at, null);
     };
     // The question says the task is working: its answer acts only while the list says so too.
-    const askStop = () => {
-      const held = { ...heldListed(task), active: true };
-      ask(
-        stopAndSettleQuestion(task.title, bot.name),
-        at,
-        held,
-        null,
-        () => void run(TASK_FAILED.archive(task.title), () => act(true, held)),
-      );
-    };
+    // It says how many of the person's messages wait, and those go back in the box first; one that
+    // can't, or one come since, leaves the task as it is, and the question is asked again.
+    const askStop = () =>
+      void run(TASK_FAILED.archive(task.title), async () => {
+        const waiting = await waitingIn(task.key, at);
+        const held = { ...heldListed(task), active: true };
+        ask(
+          stopAndSettleQuestion(task.title, bot.name, waiting?.count),
+          at,
+          held,
+          null,
+          () =>
+            void run(TASK_FAILED.archive(task.title), async () => {
+              try {
+                if (waiting) await putBack(task.key, at, waiting);
+                await act(true, held);
+              } catch (failure) {
+                if (waiting) askStop();
+                throw failure;
+              }
+            }),
+        );
+      });
     // Nothing failed: the ordinary line says why, and goes by itself.
     // The circle shows the working ring again, not its check.
     const busyLine = () => {

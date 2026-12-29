@@ -133,6 +133,7 @@ import {
 } from "../wire/frames.ts";
 import type { LimitReads } from "../subscriptions/limit-reads.ts";
 import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers.ts";
+import { APP_GONE } from "../apps/apps.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import {
   canAskEveryTime,
@@ -3651,6 +3652,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     watchHeld();
   };
 
+  const appGone = (message: Message) =>
+    message.app !== undefined && record.view((state) => state.app(message.app) === undefined);
+
   const run = async (turn: Running): Promise<void> => {
     const { queuedTask, messages, waiting, attempt } = record.view((state) => ({
       queuedTask: state.task(turn.taskId),
@@ -3665,6 +3669,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const message = messages.find((each) => each.id === queued?.messageId);
     // Stopped or cancelled while it waited.
     if (queuedTask === undefined || message === undefined) return;
+    if (appGone(message)) return finish(turn, "failed", { kind: "other" }, APP_GONE);
     // Sent for a machine bots work on: it runs there or nowhere, on the subscription it was sent
     // for, never one chosen here. While that machine isn't linked, the turn waits queued, holding
     // no running slot, until the machine is back (`machine.back`) or the person cancels it.
@@ -4075,6 +4080,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // came into the record decides, never how it reads: a task a bot started, a bot's message and
       // a check-in's run are never the person's command.
       const command = record.view((state) => isCommand(state, message, task.botId));
+      // The app could have gone while the program was starting.
+      if (appGone(message)) return finish(turn, "failed", { kind: "other" }, APP_GONE);
       const elsewhere = worksElsewhere(held.machine);
       const onlyAnswers = message.via !== undefined && work === undefined;
       const changed = changedText(held.given, held.text);
@@ -4414,7 +4421,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         }
         const stirred = turn.stirred;
         try {
+          // Let the steer take its own turn below if its app went away.
+          const message = record.view((state) => state.message(messageId));
           if (
+            message !== undefined &&
+            !appGone(message) &&
             !turn.ended &&
             !turn.stopRequested &&
             !turn.delegated &&
@@ -4423,22 +4434,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ) {
             // A steer carries its message's files and links into the turn: both agents take them
             // mid-turn.
-            const message = record.view((state) => state.message(messageId));
-            const steered = message === undefined ? [] : given(turn, message, givenBefore);
-            const links = turnLinks(record, held, message?.links ?? []);
-            const quoted = withQuotes(text, message?.quotes);
+            const steered = given(turn, message, givenBefore);
+            const links = turnLinks(record, held, message.links);
+            const quoted = withQuotes(text, message.quotes);
             const botId = record.view((state) => state.task(turn.taskId)?.botId);
             // A command keeps its words as written here too. The program runs none mid-turn, but a
             // message it doesn't take gets a turn of its own.
             const words = guardMark(
-              message === undefined ||
-                (botId !== undefined && record.view((state) => isCommand(state, message, botId)))
+              botId !== undefined && record.view((state) => isCommand(state, message, botId))
                 ? quoted
                 : record.view((state) => withRepliedPage(state, message, quoted)),
             );
             const input = {
               // A steer that answers an earlier run, or said on a call, carries its turn's notes.
-              text: [message && lateNote(message, turn.id), message?.call && SPOKEN_NOTE, words]
+              text: [lateNote(message, turn.id), message.call && SPOKEN_NOTE, words]
                 .filter((part) => part)
                 .join("\n\n"),
               ...(steered.length > 0 && { files: steered }),
