@@ -119,6 +119,7 @@ export function withExtension(config, name, suffix, minimum, files, extension, f
         CODE_SIGN_ENTITLEMENTS: `${name}/${name}.entitlements`,
         INFOPLIST_FILE: `${name}/Info.plist`,
         IPHONEOS_DEPLOYMENT_TARGET: minimum,
+        ...(name !== EXTENSION && { PRODUCT_MODULE_NAME: `${name}Extension` }),
         SWIFT_VERSION: "5.0",
         TARGETED_DEVICE_FAMILY: "1",
       });

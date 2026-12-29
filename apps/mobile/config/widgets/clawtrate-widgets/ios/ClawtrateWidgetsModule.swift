@@ -51,7 +51,10 @@ public final class ClawtrateWidgetsModule: Module {
       guard #available(iOS 17, *), let state = BotActivity.State(rawValue: state) else { return }
       let attributes = BotActivity(engineId: engineId, botId: botId, taskId: taskId)
       let content = ActivityContent<BotActivity.ContentState>(state: .init(state: state, since: since), staleDate: nil)
-      let run = Run.activities.first { $0.attributes == attributes }
+      // A push may name the bot by a code. The task alone identifies its chat on the engine.
+      let run = Run.activities.first {
+        $0.attributes.engineId == engineId && $0.attributes.taskId == taskId
+      }
       if state == .working || state == .needsYou {
         if let run {
           await run.update(content)
@@ -63,30 +66,33 @@ public final class ClawtrateWidgetsModule: Module {
       }
     }
 
-    OnStartObserving {
+    OnStartObserving { [weak self] in
       if #available(iOS 17.2, *) {
-        self.observers.append(Task { [weak self] in
+        self?.observers.append(Task { [weak self] in
           for await token in Run.pushToStartTokenUpdates {
             self?.token(token)
           }
         })
       }
-      self.observers.append(Task { [weak self] in
+      self?.observers.append(Task { [weak self] in
         await withTaskGroup(of: Void.self) { group in
           var seen = Set<String>()
-          for await run in Run.activityUpdates where seen.insert(run.id).inserted {
+          func follow(_ run: Run) {
+            guard seen.insert(run.id).inserted else { return }
             group.addTask { [weak self] in
               for await token in run.pushTokenUpdates {
                 self?.token(token, run: run)
               }
             }
           }
+          for run in Run.activities { follow(run) }
+          for await run in Run.activityUpdates { follow(run) }
         }
       })
     }
-    OnStopObserving {
-      self.observers.forEach { $0.cancel() }
-      self.observers.removeAll()
+    OnStopObserving { [weak self] in
+      self?.observers.forEach { $0.cancel() }
+      self?.observers.removeAll()
     }
   }
 
