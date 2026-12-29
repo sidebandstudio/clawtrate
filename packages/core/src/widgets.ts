@@ -3,7 +3,6 @@
 // layout. `showWidget` puts the two together into blocks with no paths left in them
 // (`ShownBlock`), which is all that a screen draws: the widget extension in Swift, and the
 // interface's own preview.
-import { AVATAR_COLOR_NAMES } from "./avatar.ts";
 import { utf8Length } from "./encoding.ts";
 
 export const WIDGET_SIZES = [
@@ -123,14 +122,33 @@ export const WIDGET_ICONS = {
 } as const;
 export type WidgetIcon = keyof typeof WIDGET_ICONS;
 
-export const WIDGET_TINTS = AVATAR_COLOR_NAMES;
-export type WidgetTint = (typeof WIDGET_TINTS)[number];
+/** The bots' first eight colours, each a step darker on light, so that words in it can be read. */
+export const WIDGET_COLORS = {
+  green: { light: "#1f7a38", dark: "#58c26f" },
+  blue: { light: "#2f5fd6", dark: "#7da4ff" },
+  orchid: { light: "#9a3fb8", dark: "#cf7ee8" },
+  violet: { light: "#6b49d1", dark: "#b49aff" },
+  yellow: { light: "#8a5b00", dark: "#f6bd3b" },
+  pink: { light: "#c2305f", dark: "#ff7fa7" },
+  sky: { light: "#0a6e9e", dark: "#45bdf5" },
+  lime: { light: "#4c7a10", dark: "#a5d955" },
+} as const;
+export type WidgetTint = keyof typeof WIDGET_COLORS;
+export const WIDGET_TINTS = Object.keys(WIDGET_COLORS) as WidgetTint[];
 
 /** `tint` is the widget's own colour. `warn` means something needs the person; `bad` went wrong. */
 export const WIDGET_TONES = ["plain", "quiet", "tint", "good", "warn", "bad"] as const;
 export type WidgetTone = (typeof WIDGET_TONES)[number];
 
-export const WIDGET_TEXT_STYLES = ["hero", "figure", "title", "body", "note", "label"] as const;
+export const WIDGET_TEXT_STYLES = [
+  "hero",
+  "figure",
+  "headline",
+  "title",
+  "body",
+  "note",
+  "label",
+] as const;
 export type WidgetTextStyle = (typeof WIDGET_TEXT_STYLES)[number];
 
 /** What is behind it: light or dark with a breath of the widget's colour, with none, or the colour itself. */
@@ -627,7 +645,7 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
 
 function smaller(block: ShownBlock): ShownBlock {
   if ("items" in block) return { ...block, items: block.items.map(smaller) };
-  return "style" in block && (block.style === "hero" || block.style === "figure")
+  return "style" in block && ["hero", "figure", "headline"].includes(block.style)
     ? { ...block, style: "title" }
     : block;
 }
