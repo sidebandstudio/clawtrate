@@ -635,6 +635,7 @@ export function foldShell(
   const botTeams = botTeamsOf(shell);
   const sameTeams = JSON.stringify(botTeams) === JSON.stringify(state.botTeams);
   const apps = appsOf(shell);
+  const widgets = shell.changed ? (shell.widgets ?? state.widgets) : shell.widgets;
   const sameApps = JSON.stringify(apps) === JSON.stringify(state.apps);
   const taskNews = shell.changed?.news;
   if (
@@ -644,6 +645,7 @@ export function foldShell(
     people === state.people &&
     sameTeams &&
     sameApps &&
+    widgets === state.widgets &&
     bots === state.bots &&
     sameTasks &&
     sameDiscovery &&
@@ -672,7 +674,13 @@ export function foldShell(
     reviewsStarts: _reviews,
     ...known
   } = others;
-  const { people: _people, apps: _apps, freeModelChoice: _choice, ...rest } = known;
+  const {
+    people: _people,
+    apps: _apps,
+    widgets: _widgets,
+    freeModelChoice: _choice,
+    ...rest
+  } = known;
   const {
     lan: _gone,
     tunnel: _tunnel,
@@ -690,6 +698,7 @@ export function foldShell(
     ...(serviceLinks && { serviceLinks }),
     ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
     ...(apps && { apps: sameApps ? state.apps! : apps }),
+    ...(widgets && { widgets }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
     ...(makesNone && { cantMakeBots: true as const }),

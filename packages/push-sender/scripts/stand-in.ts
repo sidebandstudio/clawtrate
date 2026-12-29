@@ -7,9 +7,7 @@ import { startSender } from "../src/main.ts";
 import { standInApns } from "../test/apns-stand-in.ts";
 
 const log = (line: string) => process.stdout.write(`${line}\n`);
-const apns = await standInApns(({ token, payload }) =>
-  log(`The stand-in APNs took a push for ${token.slice(0, 8)}…: ${JSON.stringify(payload)}`),
-);
+const apns = await standInApns(() => log("The stand-in APNs took a push."));
 const dir = mkdtempSync(join(tmpdir(), "push-sender-"));
 writeFileSync(join(dir, "key.p8"), apns.key.pem);
 const sender = await startSender(

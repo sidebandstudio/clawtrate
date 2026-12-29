@@ -17,6 +17,7 @@ import { askedUpdateView } from "./asked-update.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView, saidWithoutOf } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
+import { WIDGET_PROJECTORS, widgetView } from "./widgets.ts";
 import { APP_PROJECTORS, appView } from "./apps/apps.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { anewFrom } from "./import/anew.ts";
@@ -986,6 +987,7 @@ export function stateView(
     ...botTeamView(db),
     ...botTeamChatView(db),
     ...appView(db),
+    ...widgetView(db),
     ...importView(db),
     ...toolView(db),
     ...putView(db),
@@ -1339,6 +1341,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_TEAM_PROJECTORS,
   ...BOT_TEAM_CHAT_PROJECTORS,
   ...APP_PROJECTORS,
+  ...WIDGET_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...MOVE_PROJECTORS,
   ...TOOL_PROJECTORS,

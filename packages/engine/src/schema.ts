@@ -2716,6 +2716,23 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE files ADD COLUMN for_routine INTEGER;
     `,
   },
+  {
+    version: 132,
+    sql: `
+      CREATE TABLE widgets (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL REFERENCES bots (id) ON DELETE CASCADE,
+        task_id TEXT NOT NULL,
+        design_json TEXT NOT NULL,
+        data_json TEXT NOT NULL,
+        summary_json TEXT NOT NULL,
+        as_of INTEGER NOT NULL,
+        made_at INTEGER NOT NULL,
+        changed_at INTEGER NOT NULL
+      );
+      CREATE INDEX widgets_by_bot ON widgets (bot_id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

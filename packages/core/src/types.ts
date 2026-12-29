@@ -9,6 +9,7 @@ import type {
   TeamChat,
   TeamStopped,
 } from "./bot-teams.ts";
+import type { ShownWidget } from "./widgets.ts";
 import type { AppSummary } from "./apps.ts";
 import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
@@ -122,6 +123,8 @@ export type ConnectionState = {
   pushKinds?: boolean;
   /** And `botCode`, a code for the bot in a notification (its welcome's `pushBotCode`). */
   pushBotCode?: boolean;
+  pushWidgets?: boolean;
+  pushActivities?: boolean;
   /**
    * The engine keeps a deleted routine to put back (its welcome's `routineRestore`): Delete goes at
    * once with Undo. False on a gateway and on an engine from before: Delete asks first.
@@ -208,6 +211,7 @@ export type ConnectionState = {
   askFirst?: { tools: string[]; on: Record<string, string[]> };
   /** The engine keeps apps (its welcome's `apps`). False on an engine from before. */
   apps?: boolean;
+  widgets?: boolean;
   engineStartId?: string;
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
@@ -2602,6 +2606,14 @@ export type BotHome = {
  */
 export type T3CodeLook = { found: boolean; why?: string } | null;
 
+export interface WidgetSummary {
+  id: string;
+  botId: string;
+  taskId: string;
+  widget: ShownWidget;
+  madeAt: number;
+}
+
 export type ClawtrateState = {
   connection: ConnectionState;
   /** Stable across reconnects, including when this is the only home. */
@@ -2697,6 +2709,7 @@ export type ClawtrateState = {
   botTeams?: BotTeam[];
   /** On an engine that keeps them, the apps this person may see (`apps.ts`), in the order they were made. */
   apps?: AppSummary[];
+  widgets?: WidgetSummary[];
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**
