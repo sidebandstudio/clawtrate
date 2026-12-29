@@ -178,6 +178,12 @@ describe("#7283: what became of it is what the engine says now", () => {
     const bots = Array.from({ length: MAX_BOTS }, (_, at) => ({ id: `b${at}` }) as Bot);
     expect(how(says({ bots }))).toBeNull();
     expect(how(says({ bots, ...missing }))).toBe("deleted");
+    const { tasksRead } = says().discovery;
+    const discovery = { ...initialState.discovery, status: "ready" as const, tasksRead };
+    const earlier = { ...tasksRead!, connectedAt: 8 };
+    expect(how(says({ bots, discovery: { ...discovery, botsRead: earlier } }))).toBeNull();
+    const partial = { ...discovery, botsRead: tasksRead, partial: true };
+    expect(how(says({ bots, discovery: partial }))).toBeNull();
   });
 
   it("one opened from Search or a link and never listed is as ever, until it is deleted while open", () => {
@@ -242,6 +248,7 @@ async function windowOf(me: Peer) {
   const shows = () => [now.bot?.name ?? null, now.task?.title ?? null, gone?.how ?? null];
   return {
     shows,
+    gone: () => gone,
     now: () => now,
     open: (botId: string, key: string) => act(async () => now.selectTask(botId, key)),
     openBot: (botId: string) => act(async () => now.selectBot(botId)),
@@ -308,6 +315,27 @@ describe("#7283: the chat a person has open, as another device takes it off the 
     await here.becomes("deleted");
     expect(here.shows()).toEqual(["Fern", "Beds", "deleted"]);
     expect(JSON.parse(storage.get("clawtrate.tasks") ?? "{}")).toEqual({ [botId]: key });
+    await here.close();
+  });
+
+  it("#7788: a large live list shows the open bot is gone while its chat is still ready", async () => {
+    const { me, botId, key, here } = await twoDevices();
+    const state = me.client.state;
+    const opened = state.bots.find((each) => each.id === botId)!;
+    for (const count of [MAX_BOTS, MAX_BOTS + 4]) {
+      const bots = Array.from({ length: count }, (_, i) => ({
+        ...opened,
+        id: `other-${i}`,
+        name: `Other ${i}`,
+      }));
+      await act(() => me.client.store.set({ ...state, bots: [opened, ...bots] }));
+      expect(here.shows()).toEqual(["Fern", "Beds", null]);
+      // The shell replaces the list and drops Fern's tasks. Beds is still ready.
+      await act(() => me.client.store.set({ ...state, bots, tasksByBot: {} }));
+      expect(me.client.state.transcripts[key]?.status).toBe("ready");
+      expect(here.shows()).toEqual(["Fern", "Beds", "deleted"]);
+      expect(here.gone()?.botToo).toBe(true);
+    }
     await here.close();
   });
 

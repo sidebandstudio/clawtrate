@@ -8,7 +8,6 @@ import type { Payload, StateView } from "../types.ts";
 import {
   APP_KEEP_DAYS,
   APP_RECORDS_PAGE,
-  MAX_APP_RECORDS,
   type AppAccess,
   type AppActivity,
   type AppActor,
@@ -33,6 +32,7 @@ import {
   toChange,
   toRecord,
   toSummary,
+  undoRefusal,
   type KeptActor,
   type KeptApp,
   type KeptRecord,
@@ -219,7 +219,8 @@ const READS: Record<string, AppReader> = {
     const changes: AppChange[] = [];
     let bytes = 0;
     for (const row of rows.slice(0, ACTIVITY_PAGE)) {
-      const { change, at, by, op, before: was, after } = toChange(row);
+      const edit = toChange(row);
+      const { change, at, by, op, before: was, after } = edit;
       const record = (after ?? was)!;
       const collection = collectionOf(app.collections, record);
       const prior = was && after && filled(collection, was.values, was.defaulted);
@@ -240,7 +241,7 @@ const READS: Record<string, AppReader> = {
         ...{ change, at, by: actorShown(state, by, who), op, fields },
         ...{ recordId: record.id, collection: record.collection, title: String(row.title) },
         ...(op === "add" && record.revision > 1 && { restored: true as const }),
-        undoable: row.last === 1 && (op !== "remove" || app.recordCount < MAX_APP_RECORDS),
+        undoable: row.last === 1 && undoRefusal(app, edit) === undefined,
       };
       bytes += Buffer.byteLength(JSON.stringify(entry));
       if (changes.length && bytes > PAGE_BYTES) break;
