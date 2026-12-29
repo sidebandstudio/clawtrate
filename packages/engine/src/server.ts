@@ -1210,7 +1210,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // What bots may do without asking is on no page of a Member's, so none of it is sent there.
     const bots = member
       ? listed.map(({ allowed: _, allowedAt: _at, allowedReads: _reads, ...bot }) => bot)
-      : connection.allowedReads
+      : managing && connection.allowedReads
         ? listed
         : listed.map(({ allowedReads: _reads, ...bot }) => bot);
     const viewer = viewerOf(connection);
@@ -1246,7 +1246,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                 ...(you !== undefined && old && { membersCantChat: "needs-update" as const }),
               };
             })
-          : bots.map(({ worksOn, allowedOn: _, allowedReads: _reads, ...bot }) => ({
+          : bots.map(({ worksOn, allowedOn: _, ...bot }) => ({
               ...bot,
               ...(member &&
                 cant({ id: bot.id, agent: bot.agent, worksOn }) && {

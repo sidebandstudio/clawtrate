@@ -238,6 +238,11 @@ describe("#5718: file reads", () => {
     await snapshotWhen(peer, taskId, turnsEnded(1));
     expect(await bot()).not.toHaveProperty("allowed");
     expect((await bot()).allowedReads).toMatchObject([folder]);
+    await understandsReads(operator);
+    operator.send({ t: "follow", stream: "shell" });
+    const limited = await until(operator, (each) => each.t === "shell");
+    expect((limited.bots as Frame[])[0]).not.toHaveProperty("allowedReads");
+    operator.send({ t: "unfollow", stream: "shell" });
     for (const [n, id] of ["next", "one", "other", "unknown", "old"].entries()) {
       await send(id);
       const now = await snapshotWhen(peer, taskId, asking);
