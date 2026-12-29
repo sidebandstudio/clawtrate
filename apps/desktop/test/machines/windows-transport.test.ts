@@ -14,7 +14,7 @@ import {
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { type AddressInfo, createServer } from "node:net";
+import { type AddressInfo, connect, createServer } from "node:net";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -61,6 +61,14 @@ async function server(reply: string) {
   return (made.address() as AddressInfo).port;
 }
 const MISSING = "HTTP/1.1 404 Not Found\r\n\r\n";
+
+/** A port nothing answers at: a connection holds it, so the system gives it to no server meanwhile. */
+async function nobody() {
+  const holder = connect(await server(""), "127.0.0.1");
+  onTestFinished(() => void holder.destroy());
+  await once(holder, "connect");
+  return holder.localPort!;
+}
 
 async function forwarded(transport: Transport, port: number, options: CallOptions = call) {
   const held = await transport.forward("box", port, options);
@@ -122,12 +130,8 @@ describe("the forward on Windows", () => {
   });
 
   it("#2195: is no forward when `ssh` fails, or anything but an engine answers", async () => {
-    const free = createServer().listen(0, "127.0.0.1");
-    await once(free, "listening");
-    const { port: nobody } = free.address() as AddressInfo;
-    await new Promise((resolve) => free.close(resolve));
     for (const [what, port, ssh] of [
-      ["nobody there", nobody, {}],
+      ["nobody there", await nobody(), {}],
       ["nothing said", await server(""), {}],
       ["another program", await server("SSH-2.0-OpenSSH_9.6\r\n"), {}],
       ["another web server", await server("HTTP/1.1 200 OK\r\n\r\n"), {}],
