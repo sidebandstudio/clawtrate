@@ -26,9 +26,13 @@ export function AppSurface(props: SurfaceProps) {
 
 function Surface({ app, trial, height, onHeight, onUnsaved }: SurfaceProps) {
   const bridge = useBridge();
-  const { connected, engine } = useClawtrateSelector(
+  const { connected, engine, canUndo } = useClawtrateSelector(
     ({ connection }) => ({
       connected: connection.status === "connected",
+      canUndo:
+        connection.status === "connected" &&
+        connection.canOperate &&
+        connection.saved === undefined,
       engine: connection.gatewayId ?? connection.saved?.engineId ?? null,
     }),
     shallowEqual,
@@ -85,6 +89,7 @@ function Surface({ app, trial, height, onHeight, onUnsaved }: SurfaceProps) {
           name={app.name}
           source={running.sources.get(shown.n)!.source}
           session={running.session}
+          canUndo={app.saved && canUndo}
           onUnsaved={onUnsaved}
           {...(trial === undefined &&
             !running.keepsValues && { result: pageResult("app", app.id) })}
@@ -122,6 +127,7 @@ function Running({
   name,
   source,
   session,
+  canUndo,
   result,
   height,
   onHeight,
@@ -130,6 +136,7 @@ function Running({
   name: string;
   source: string;
   session: AppSession;
+  canUndo: boolean;
   result?: string;
   height?: number;
   onHeight?: (height: number) => void;
@@ -140,7 +147,11 @@ function Running({
     () => session.state,
     () => session.state,
   );
-  const { status, connected, pending, unsaved, why } = state;
+  const { status, connected, pending, unsaved } = state;
+  const why =
+    state.needsRestore && canUndo
+      ? "An entry was deleted. In Apps, check What changed for Undo."
+      : state.why;
   useEffect(() => {
     onUnsaved?.(pending);
     return () => onUnsaved?.(0);
@@ -183,7 +194,7 @@ function Running({
           >
             Discard
           </button>
-          {connected && (
+          {connected && state.canRetry && (
             <button
               type="button"
               className="button"

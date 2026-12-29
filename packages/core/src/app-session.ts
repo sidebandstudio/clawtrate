@@ -59,6 +59,8 @@ export interface AppSessionState {
   /** All unconfirmed writes, including those still on their way. */
   pending: number;
   unsaved: number;
+  needsRestore: boolean;
+  canRetry: boolean;
   why: string | null;
 }
 
@@ -156,15 +158,23 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   }
   function stateNow(): AppSessionState {
     const stalled = writes.filter(waiting);
+    const needsRestore =
+      loaded && !failed && stalled.some((each) => held(each) && missingEntry(each.change));
+    const refusal = stalled.find(({ refused }) => refused !== null)?.refused;
     return {
       status: closed ? "closed" : failed ? "failed" : loaded ? "ready" : "loading",
       connected,
       valuesVersion,
       pending: writes.length - (active?.taken ? 1 : 0),
       unsaved: stalled.length,
+      needsRestore,
+      canRetry:
+        failed || stalled.some((each) => each.stands === "held" && !missingEntry(each.change)),
       why: failed
         ? "The records didn’t load"
-        : (stalled.find(({ refused }) => refused !== null)?.refused ?? null),
+        : loaded && !needsRestore && refusal === NO_RECORD
+          ? "The entry is back. Check it before trying again."
+          : (refusal ?? null),
     };
   }
   const keep = (record: AppRecord): PageRecord => {
@@ -392,7 +402,10 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         // The person sees what it is now before they press Try again.
         if (said.outcome === "refused" && said.record) {
           const { id, now } = said.record;
-          if (now === null) records.delete(id);
+          if (now === null) {
+            records.delete(id);
+            if (missingEntry(write.change)) write.refused = NO_RECORD;
+          }
           const changed = now === null ? [] : [keep(now)];
           send({ appRecords: { changed, removed: now === null ? [id] : [] } });
         }
@@ -401,8 +414,9 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     }
   }
 
-  const missingEntry = (change: AppWriteChange) =>
-    "ops" in change && change.ops.some((op) => op.op === "update" && !records.has(op.id));
+  function missingEntry(change: AppWriteChange) {
+    return "ops" in change && change.ops.some((op) => op.op === "update" && !records.has(op.id));
+  }
 
   function write(change: AppWriteChange, reply: Write["reply"]): void {
     if (trial) {

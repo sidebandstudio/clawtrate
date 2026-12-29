@@ -1,8 +1,21 @@
 // The apps open in a window (packages/ui/src/apps/open-apps.ts): which places share a session, when
 // one is made anew, and what lasts when the last place goes.
-import type { AppSource, BridgeCommand, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type {
+  AppSummary,
+  AppSource,
+  BridgeCommand,
+  ClawtrateBridge,
+  ClawtrateState,
+} from "@clawtrate/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { drawApp, openAlready, openApp, pendingAppWrites } from "../src/apps/open-apps.ts";
+
+import { AppSurface } from "../src/apps/AppSurface.tsx";
+import { BridgeProvider } from "../src/bridge.tsx";
+
+vi.mock("../src/work/InteractivePage.tsx", () => ({ PageSurface: () => null }));
 
 const kept = new Map<string, string>();
 Object.assign(globalThis, {
@@ -310,4 +323,29 @@ describe("the apps open in a window", () => {
     expect(again.session.values()).toEqual([["deposit", "on"]]);
     expect(app.session.state.status).toBe("closed");
   });
+});
+
+it("#7132: only a saved app with changes allowed points to What changed for a deleted entry", async () => {
+  const app = await open();
+  await settled();
+  app.session
+    .open(() => {})
+    .receive({
+      appWrite: { n: 1, ops: [{ op: "update", id: "gone", set: { reps: 2 }, seen: { reps: 1 } }] },
+    });
+  const bar = (saved: boolean, canOperate: boolean) => {
+    now = { ...now, connection: { ...now.connection, canOperate } };
+    const summary = { id, version: 1, name: "Sets", saved } as AppSummary;
+    return renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(AppSurface, { app: summary }),
+      }),
+    );
+  };
+  expect(bar(true, true)).toContain("What changed");
+  expect(bar(true, true)).not.toContain("Try again");
+  expect(bar(true, true)).toContain("Discard");
+  expect(bar(false, true)).not.toContain("What changed");
+  expect(bar(true, false)).not.toContain("What changed");
 });
