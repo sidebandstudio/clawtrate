@@ -510,6 +510,8 @@ export interface EngineClient extends HostClient {
   hideOwnExcerpt(text: string): string;
   /** A bot as the engine's latest shell has it, whatever its status. */
   bot(botId: string): ShellBot | undefined;
+  /** How far in the engine's record its latest shell goes: what a person who looks now has seen. */
+  seen(): number;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
   subscriptions(): readonly ShellSubscription[] | null;
   /** The engine's own key, as its welcome on this connection named it; null when it named none. */
@@ -2440,6 +2442,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     hideOwnExcerpt,
     bot: (botId) => bots.find((bot) => bot.id === botId),
+    seen: () => shellSequence,
     subscriptions: () => subscriptions,
     toldLimits: () => toldLimits(bots),
     offers: (value): value is BotAgent => offered(value),
