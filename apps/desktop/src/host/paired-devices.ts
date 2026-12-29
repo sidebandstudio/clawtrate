@@ -23,11 +23,12 @@ import {
   type EngineClient,
 } from "@clawtrate/engine-client";
 import { MARK_WORDS } from "@clawtrate/engine/mark-words";
+import { NO_SUCH_DEVICE } from "@clawtrate/engine/wire";
 
 /** The engine's refusals of a device command, by their exact words: only their kind crosses. */
 const NOT_ALLOWED = "not allowed";
 const REFUSALS: Record<string, DeviceRefusal> = {
-  "No such device.": "gone",
+  [NO_SUCH_DEVICE]: "gone",
   "That name can't be used.": "name",
   [MARK_WORDS.wrongCode]: "code",
   [NOT_ALLOWED]: "not-allowed",

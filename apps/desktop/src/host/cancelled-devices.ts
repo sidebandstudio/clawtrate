@@ -2,7 +2,12 @@
 // apart from the machines the app can use. It can only end itself, on the engine that made it.
 import type { SecretBox } from "@clawtrate/core/node";
 import { PIN_PATTERN, type EngineSocket } from "@clawtrate/engine-client";
-import { ENGINE_PROTOCOL, type ClientFrame, type ServerFrame } from "@clawtrate/engine/wire";
+import {
+  ENGINE_PROTOCOL,
+  NO_SUCH_DEVICE,
+  type ClientFrame,
+  type ServerFrame,
+} from "@clawtrate/engine/wire";
 import { createHash, randomUUID } from "node:crypto";
 import { open, readdir, readFile, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -27,8 +32,6 @@ const kept = (list: Saved[], entry: Pick<Cancelled, "engineId" | "deviceId">) =>
       (engineId === undefined || engineId === entry.engineId),
   );
 const MAX_PENDING = 100;
-/** The engine's answer when the device has already gone. */
-export const NO_SUCH_DEVICE = "No such device.";
 export type RemovalSlot = {
   remember(entry: Cancelled): void;
   release(): void;

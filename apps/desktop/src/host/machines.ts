@@ -59,6 +59,7 @@ import {
 } from "@clawtrate/engine-client";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { compareVersions } from "@clawtrate/engine/version";
+import { NO_SUCH_DEVICE } from "@clawtrate/engine/wire";
 import {
   CHECK_WAIT_MS,
   connect,
@@ -85,12 +86,7 @@ import {
   type StepId,
   type Transport,
 } from "@clawtrate/machines";
-import {
-  cancelledDevices,
-  NO_SUCH_DEVICE,
-  revokeCancelled,
-  type RemovalSlot,
-} from "./cancelled-devices.ts";
+import { cancelledDevices, revokeCancelled, type RemovalSlot } from "./cancelled-devices.ts";
 import { windowSession } from "./engine-runtime.ts";
 import { deviceJoins, deviceMarks, markedAlready } from "./device-marks.ts";
 import type { JoinedDevice } from "./paired-devices.ts";

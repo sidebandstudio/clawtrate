@@ -55,11 +55,11 @@ import {
   workFileForSave,
 } from "@clawtrate/engine-client";
 import { shownComputer } from "@clawtrate/engine/computer-name";
-import { isDeviceName, NO_PHONE_HOST } from "@clawtrate/engine/wire";
+import { isDeviceName, NO_PHONE_HOST, NO_SUCH_DEVICE } from "@clawtrate/engine/wire";
 import { createHash } from "node:crypto";
 import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
-import { cancelledDevices, NO_SUCH_DEVICE, revokeCancelled } from "./cancelled-devices.ts";
+import { cancelledDevices, revokeCancelled } from "./cancelled-devices.ts";
 import { asksForLan } from "./held-back.ts";
 import { showsKey } from "./key-way.ts";
 import { lanSocket, waysIn, type LanWays, type Missed } from "./lan-way.ts";

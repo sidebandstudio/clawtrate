@@ -13,7 +13,14 @@ import {
   type ImportProduct,
   type ReadStamp,
 } from "@clawtrate/core";
-import { CHAT_CHANGED, CHAT_WRITTEN_IN, settleIdOf } from "@clawtrate/engine/wire";
+import {
+  BOT_REMOVED,
+  CHAT_CHANGED,
+  CHAT_WRITTEN_IN,
+  NO_SUCH_BOT,
+  NO_SUCH_TASK,
+  settleIdOf,
+} from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
@@ -27,13 +34,7 @@ type Counts = Record<string, number>;
  * The engine's refusals of `bot.remove` for a bot it no longer has (`request` in its bots record):
  * only these count a bot as gone. A bot at work, or any other refusal, is still there.
  */
-export const BOT_GONE_REFUSALS: readonly string[] = [
-  "That bot does not exist.",
-  "That bot is removed.",
-];
-
-/** The engine's refusal of a task it no longer has: a chat Undo finds already gone. */
-const TASK_GONE = "That task does not exist.";
+const BOT_GONE_REFUSALS: readonly string[] = [NO_SUCH_BOT, BOT_REMOVED];
 
 /** Why an Undo removed nothing: its import is still running, and adds bots as it goes. */
 export const IMPORT_STILL_RUNNING = "That import is still running, so nothing was removed.";
@@ -369,7 +370,7 @@ export const IMPORT_COMMANDS = {
           const reason = error instanceof EngineRefusal ? error.reason : undefined;
           if (reason === CHAT_WRITTEN_IN) written += 1;
           else if (reason === CHAT_CHANGED) altered += 1;
-          else if (!taken && reason !== TASK_GONE) return stoppedAt(0);
+          else if (!taken && reason !== NO_SUCH_TASK) return stoppedAt(0);
         }
       }
       kept += written;
