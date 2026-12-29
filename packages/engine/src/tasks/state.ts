@@ -588,6 +588,29 @@ function openRequestsOf(
   return { openRequests: list };
 }
 
+/** Each bot with how many of its tasks have a model or an effort of their own; omitted when none. */
+export function withOwnModels<T extends { id: string }>(
+  db: DatabaseSync,
+  bots: T[],
+): (T & Pick<ShellBot, "ownModels">)[] {
+  const rows = db
+    .prepare(
+      `SELECT bot_id, COUNT(*) AS chats, MAX(model IS NULL) AS effort_alone FROM tasks
+       WHERE model IS NOT NULL OR effort IS NOT NULL GROUP BY bot_id`,
+    )
+    .all();
+  const own = new Map(
+    rows.map((row) => [
+      String(row.bot_id),
+      { chats: Number(row.chats), ...(row.effort_alone === 1 && { effort: true as const }) },
+    ]),
+  );
+  return bots.map((bot) => {
+    const ownModels = own.get(bot.id);
+    return ownModels === undefined ? bot : { ...bot, ownModels };
+  });
+}
+
 /**
  * Each bot with how many archived tasks it has, and those whose own yes to this engine's Mac still
  * stands where it has one (`computer`), the last archived first and one page of them at most. Each is

@@ -319,6 +319,39 @@ describe("a routine's sheet", () => {
     expect(page.button("Save changes")).toBeUndefined();
   });
 
+  for (const [target, action, write, check] of [
+    [NEW, "Create routine", "createRoutine", "checkRoutineCreate"],
+    [EDIT, "Save changes", "updateRoutine", "checkRoutineUpdate"],
+  ] as const)
+    it(`#7049: ${action} and Check now follow the same engine across new connections`, async () => {
+      const page = await editor(target, stateOf(), async ({ type }) =>
+        type === write ? { status: "unknown", error: "Offline" } : { status: "missing" },
+      );
+      if (target.mode === "new") await page.type("e-name", "Beds");
+      await page.type("e-text", "Water only bed three.");
+      await page.now(stateOf(AWAY));
+      await page.now(stateOf({ target: 2, connectedAt: 2 }));
+      await page.press(action);
+      expect.soft(page.sent.find((each) => each.type === write)).toMatchObject({
+        stamp: { gatewayId: "e1", target: 2 },
+        ...(target.mode === "edit" && { expected: { text: ROUTINE.text } }),
+      });
+      await page.now(stateOf({ target: 3, connectedAt: 3 }));
+      await page.press("Check now");
+      expect(page.sent.find((each) => each.type === check)).toMatchObject({
+        stamp: { gatewayId: "e1", target: 3 },
+      });
+    });
+
+  it("#7049: another engine at the new connection closes the editor without a save", async () => {
+    const page = await editor(EDIT);
+    await page.type("e-text", "Water only bed three.");
+    await page.now(stateOf({ gatewayId: "e2", target: 2, connectedAt: 2 }));
+    expect(page.gone.closed).toBe(1);
+    expect(page.button("Save changes")).toBeUndefined();
+    expect(page.sent).toEqual([]);
+  });
+
   it("#5912: a save leaves nothing kept, also when its answer comes after something else closed the sheet", async () => {
     let answer: (result: unknown) => void = () => {};
     const page = await editor(EDIT, stateOf(), ({ type }) =>

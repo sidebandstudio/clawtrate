@@ -222,7 +222,8 @@ export function useRoutineActions(
             : {
                 status: "failed",
                 error: result.status === "not-sent" ? notSentNote(result.reason) : result.error,
-                ...(result.status === "refused" && result.weekLimit && { week: result.weekLimit }),
+                ...(result.status === "refused" &&
+                  result.weekLimit && { week: result.weekLimit, ...(runGuard && { runGuard }) }),
               },
       );
       if (result.status === "already-running") {
@@ -303,7 +304,7 @@ export function routineEntries(
       label: routine.enabled ? "Pause" : "Resume",
       onSelect: () => {
         close();
-        void actions.setEnabled(routine, !routine.enabled);
+        void actions.setEnabled(routine, !routine.enabled, false, routine.change);
       },
     });
   if (want("run") && !routine.cantReword)
@@ -346,7 +347,7 @@ export function RunAtLimit({ routine, actions }: { routine: Routine; actions: Ro
       at={{ refused: note.week, reason: note.error }}
       title="Couldn't start a run."
       once={WEEK_LIMIT_WORDS.runOnce}
-      onSend={() => void actions.runNow(routine, true)}
+      onSend={() => void actions.runNow(routine, true, note.runGuard)}
       onOver={() => actions.clearRun(routine.id)}
     />
   );
