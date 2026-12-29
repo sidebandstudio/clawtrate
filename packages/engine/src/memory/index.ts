@@ -2361,6 +2361,8 @@ interface Removed {
   words: string;
   before: string;
   after: string;
+  /** Forgetting the same note again can leave the same file as the first removal. */
+  used: boolean;
   saved: KeptItem;
 }
 const removals = new WeakMap<EngineRecord, Map<string, Removed>>();
@@ -2426,7 +2428,10 @@ export function removeItem(
         const saved = keptOf(place, key, content, item, at);
         const [words, after] = [hashText(text), hashText(next)];
         const made = madeAt(place, botId);
-        cut = { text, removed: { botId, made, file, start, words, before, after, saved } };
+        cut = {
+          text,
+          removed: { botId, made, file, start, words, before, after, saved, used: false },
+        };
         return next;
       },
       PERSON,
@@ -2480,7 +2485,11 @@ export function putItemBack(
   const save = appSave(place, botId);
   save?.candidates([key]);
   save?.reserve(key);
-  if (read(place, botId, file).hash === removed.before) return false;
+  if (read(place, botId, file).hash === removed.before) {
+    removed.used = true;
+    return false;
+  }
+  if (removed.used) throw changed();
   change(
     place,
     botId,
@@ -2496,6 +2505,7 @@ export function putItemBack(
     true,
     () => saved.entryId,
   );
+  removed.used = true;
   return true;
 }
 

@@ -150,6 +150,23 @@ describe("#6390: Undo of a Forget", () => {
     expect(e.text()).toBe(content);
   });
 
+  it.each(FILES)("#7911: an old Undo leaves a second Forget in %s alone", (file) => {
+    const content = "- Likes tea.\n- Runs.\n";
+    const e = setUp(file, content);
+    const first = e.forget(e.notes()[0]!);
+    expect(e.undo(first)).toEqual({ value: {} });
+    const events = e.record.eventsAfter(0).length;
+    expect(e.undo(first)).toEqual({ value: {} });
+    expect(e.record.eventsAfter(0)).toHaveLength(events);
+    expect(e.text()).toBe(content);
+
+    const second = e.forget(e.notes()[0]!);
+    expect(e.undo(first)).toEqual(CHANGED);
+    expect(e.text()).toBe("- Runs.\n");
+    expect(e.undo(second)).toEqual({ value: {} });
+    expect(e.text()).toBe(content);
+  });
+
   it("#6390: other words than the forgotten ones are never put in", () => {
     const e = setUp("MEMORY.md", "- Likes tea.\n- Runs.\n");
     const cut = e.forget(e.notes()[0]!);
