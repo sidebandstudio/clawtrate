@@ -1045,12 +1045,14 @@ export const TASK_READERS: Record<string, Reader> = {
   },
 
   // The count for the question, and at most one message to put ahead of the draft. The question before
-  // a delete asks too: `unsavedApps`, absent for none, go with the task, by their ids too.
-  "task.waiting"(_db, { taskId, messageId }, state) {
+  // a delete asks too: `unsavedApps`, absent for none, go with the task, by their ids too for who may
+  // delete it (`mayDelete`, the engine's word for who asks, never the app's).
+  "task.waiting"(_db, { taskId, messageId, mayDelete }, state) {
     if (typeof taskId !== "string") return { refused: "Bad read." };
     const waiting = waitingToSettle(state, taskId);
     const last = waiting[0] ?? null;
-    const summary = { count: waiting.length, last, ...unsavedOf(state.unsavedApps(taskId)) };
+    const unsaved = unsavedOf(state.unsavedApps(taskId), mayDelete === true);
+    const summary = { count: waiting.length, last, ...unsaved };
     if (last === null || last !== messageId) return { value: summary };
     const { id, text, files, links, quotes, app, createdAt, commandId } = state.message(last)!;
     const said = { id, text, files, links, quotes, createdAt, commandId };

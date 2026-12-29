@@ -193,6 +193,11 @@ const answered = (
   listed: false,
 });
 
+/** A refused purge whose bot the engine puts back on the list. */
+type Kept = { kind: "not-sent"; message: string; kept: true };
+/** How long the app waits for that. */
+const KEPT_WAIT_MS = 5_000;
+
 /**
  * Sends a removal command; a refusal sent nothing, anything else leaves the outcome open. With
  * `seen`, the engine removes no bot with messages after it; one from before that ignores it.
@@ -204,7 +209,7 @@ async function removal(
   botId: string,
   seen?: number,
   reviewed?: { reviewedApps: number; reviewedAppIds?: string[] },
-): Promise<"done" | "new-messages" | BotDeleteOutcome> {
+): Promise<"done" | "new-messages" | BotDeleteOutcome | Kept> {
   try {
     // The engine stops the bot's own turns, then removes it; one before `stopWork` refuses a bot
     // at work instead, so nothing of another bot's is ever stopped.
@@ -218,29 +223,15 @@ async function removal(
     return "done";
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (error instanceof EngineRefusal)
-      return error.kind === "new-messages" ? error.kind : { kind: "not-sent", message };
+    if (error instanceof EngineRefusal) {
+      if (error.kind === "new-messages") return error.kind;
+      return {
+        kind: "not-sent",
+        message,
+        ...(error.kind === "bot-kept" && { kept: true as const }),
+      };
+    }
     return { kind: "unconfirmed", message, deleteFiles: kind === "bot.purge", listed: null };
-  }
-}
-
-/** After a refused purge: the engine puts a bot that still has unsaved apps back on the list. */
-async function keptForApps(client: EngineClient, botId: string): Promise<boolean> {
-  try {
-    const { appCount } = (await client.read("bot.teams", { botId, deleting: true })) as {
-      appCount?: number;
-    };
-    if (!appCount) return false;
-    // One whose folder couldn't be put back stays removed, and says why.
-    const bot = await untilBot(
-      client,
-      botId,
-      (each) => each === undefined || each.status !== "removed" || each.failure !== null,
-      true,
-    );
-    return bot !== undefined && bot.status !== "removed";
-  } catch {
-    return false;
   }
 }
 
@@ -303,8 +294,15 @@ export const BOT_ADMIN_COMMANDS = {
     try {
       const purged = await removal(client, "bot.purge", botId, undefined, apps);
       if (purged !== "done" && purged !== "new-messages") {
-        if (purged.kind !== "not-sent" || !read.restorable) return purged;
-        return (await keptForApps(client, botId)) ? ((await othersNow()) ?? purged) : purged;
+        if (!("kept" in purged)) return purged;
+        // One whose folder couldn't be put back stays removed, and says why.
+        const back = (bot?: ShellBot) => bot?.status !== "removed" || bot.failure !== null;
+        await untilBot(client, botId, back, true, KEPT_WAIT_MS).catch(() => undefined);
+        if (!deleteRead(client, botId).listed) {
+          const message = "Its unsaved apps have changed, and it isn't back on the list.";
+          return { kind: "unconfirmed", message, deleteFiles, listed: false };
+        }
+        return (await othersNow()) ?? { kind: "not-sent", message: purged.message };
       }
       const gone = await untilBot(
         client,

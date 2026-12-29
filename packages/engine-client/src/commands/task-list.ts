@@ -268,7 +268,10 @@ export const TASK_LIST_COMMANDS = {
     await client.command("task.delete", {
       taskId,
       ...(seen !== undefined && { seen }),
-      ...(reviewedApps && { reviewedApps, ...(reviewedAppIds && { reviewedAppIds }) }),
+      ...(reviewedApps !== undefined && {
+        reviewedApps,
+        ...(reviewedAppIds && { reviewedAppIds }),
+      }),
     });
   },
   async listArchived({ botId, after, stamp }, { client }) {

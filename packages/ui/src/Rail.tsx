@@ -225,6 +225,8 @@ import { railTaskTitles } from "./rail-task-title.ts";
 
 /** The longest the question before a delete waits to hear of apps that go with the chat. */
 const APPS_WAIT_MS = 2_000;
+/** How long Delete, refused for them, waits for that answer before it says to try again. */
+const APPS_LATE_MS = 10_000;
 
 /** Where a chat link's notice floats in one pane: under the header. */
 const LINK_FLOAT: CSSProperties = {
@@ -1923,20 +1925,23 @@ export const Rail = memo(function Rail({
    * The apps that go with the task because nobody saved them. The engine alone knows: null when it
    * keeps apps and doesn't say, as an older one, on a dropped connection, or with no answer soon.
    */
-  const unsavedApps = async (key: string, shown: ShownStamp): Promise<UnsavedApps | null> => {
+  const askApps = async (key: string, shown: ShownStamp): Promise<UnsavedApps | null> => {
     if (!connection.engine) return {};
-    const unknown = connection.apps ? null : {};
-    if (connection.status !== "connected") return unknown;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>((done) => {
-      timer = setTimeout(() => done(null), APPS_WAIT_MS);
-    });
-    const asked = screenStamp(bridge, shown)
+    if (connection.status !== "connected") return null;
+    const said = await screenStamp(bridge, shown)
       .then((stamp) => bridge.invoke({ type: "waitingToSettle", key, stamp }))
       .catch(() => null);
+    return said && !said.older ? said : null;
+  };
+  /** That answer, or null when it isn't there within `ms`. */
+  const within = async (asked: Promise<UnsavedApps | null>, ms: number) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((done) => {
+      timer = setTimeout(() => done(null), ms);
+    });
     const said = await Promise.race([asked, late]);
     clearTimeout(timer);
-    return said && !said.older ? said : unknown;
+    return said;
   };
 
   const remove = async (
@@ -1953,7 +1958,9 @@ export const Rail = memo(function Rail({
     // then says why.
     again?: readonly Task[],
     nth = (asking.current += 1),
-    /** The apps that go are others by now. */
+    /** The apps that go now, where the question comes again for them. */
+    appsNow?: UnsavedApps,
+    /** Another question told of others. */
     appsChanged = false,
   ): Promise<void> => {
     const tasks = again ?? tasksByBot[bot.id] ?? [];
@@ -1970,14 +1977,15 @@ export const Rail = memo(function Rail({
       : Promise.resolve({});
     // One that failed is said once Delete is pressed.
     opened.catch(() => {});
-    const reviewed = await unsavedApps(task.key, shown);
+    const asked = appsNow ? Promise.resolve(appsNow) : askApps(task.key, shown);
+    const reviewed = await within(asked, APPS_WAIT_MS);
     const discardRecording = recordingIn(shown.gatewayId, task.key);
     const question = deleteQuestion(
       title,
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
       engineMachine(connection),
-      reviewed && (reviewed.unsavedApps ?? 0),
+      reviewed || !connection.apps ? (reviewed?.unsavedApps ?? 0) : null,
       task.cantWrite === true,
       !!discardRecording,
     );
@@ -1996,6 +2004,8 @@ export const Rail = memo(function Rail({
           try {
             await bridge.invoke({
               type: "deleteTask",
+              // None told of is said too: an engine that would take one then asks to check again.
+              ...(connection.engine && { reviewedApps: 0 }),
               ...(reviewed && reviewedAppsOf(reviewed)),
               key: task.key,
               stamp: await screenStamp(bridge, shown),
@@ -2012,10 +2022,13 @@ export const Rail = memo(function Rail({
             }
             // One was made or saved while this stood: it is asked again, with those that go now.
             else {
-              const apps = await unsavedApps(task.key, shown);
+              const reread = () => askApps(task.key, shown);
+              // An answer the question didn't wait for is the first to go by.
+              const late = asked.then((said) => (said?.unsavedApps ? said : reread()));
+              const apps = await within(reviewed ? reread() : late, APPS_LATE_MS);
               if (apps?.unsavedApps && !sameApps(reviewed ?? {}, apps)) {
                 const its = bridge.getState().tasksByBot[bot.id] ?? [];
-                await remove(bot, task, trigger, listed, shown, its, nth, true);
+                await remove(bot, task, trigger, listed, shown, its, nth, apps, !!reviewed);
                 throw new Error(CHECK_APPS, { cause: failure });
               }
             }

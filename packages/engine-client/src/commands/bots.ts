@@ -199,9 +199,12 @@ export function untilBot(
   botId: string,
   done: (bot: ShellBot | undefined) => boolean,
   now = false,
+  ms?: number,
 ): Promise<ShellBot | undefined> {
   return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const stop = () => {
+      clearTimeout(timer);
       unshell();
       unstate();
     };
@@ -218,6 +221,11 @@ export function untilBot(
     };
     const unshell = client.onShell(check);
     const unstate = client.store.subscribe(check);
+    if (ms !== undefined)
+      timer = setTimeout(() => {
+        stop();
+        resolve(client.bot(botId));
+      }, ms);
     check();
   });
 }

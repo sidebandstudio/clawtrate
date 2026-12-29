@@ -183,7 +183,6 @@ it("#6634: Delete on another person's chat says that its app hasn't been saved, 
 
 it.each([
   ["can't be read", () => Promise.reject(new Error("unknown read"))],
-  ["come too late", () => new Promise(() => {})],
   ["are unknown to an older engine", async () => ({ count: 0, last: null, older: true })],
 ])("#7342: the question says unsaved apps may go when they %s", async (_, answer) => {
   const s = await chats();
@@ -196,13 +195,51 @@ it.each([
   expect((await s.question(s.one)).slice(1)).toEqual([
     "Apps made here that you haven't saved may go too. Saved apps stay in Apps.",
   ]);
-  // No number was shown, so none is sent: this engine keeps the chat and its app.
+  // It told of none, so this engine keeps the chat and its app, and asks no one to update.
   await s.press("Delete");
-  await waitUntil(() => textOf(s.dialog()[0]!).includes("1 unsaved app"), "the refusal");
-  expect(sent).toEqual([expect.not.objectContaining({ reviewedApps: expect.anything() })]);
+  await waitUntil(() => textOf(s.dialog()[0]!).includes("Check what goes"), "the refusal");
+  expect(textOf(s.dialog()[0]!)).not.toContain("Update Clawtrate");
+  expect(sent).toEqual([expect.objectContaining({ reviewedApps: 0 })]);
   expect(s.me.client.state.apps!.some((app) => app.id === s.lone)).toBe(true);
   await s.close();
 });
+
+it("#7342: apps that are told too late for the question are in the next one, however late", async () => {
+  const s = await chats();
+  const apply = s.me.apply.bind(s.me);
+  let asked = 0;
+  let answer = () => {};
+  const late = new Promise<void>((go) => (answer = go));
+  s.me.apply = (async (command: Parameters<typeof apply>[0]) => {
+    if (command.type === "waitingToSettle") {
+      asked += 1;
+      await late;
+    }
+    return apply(command);
+  }) as typeof apply;
+  const words = () =>
+    s
+      .dialog()[0]!
+      .findAll(({ type }) => type === "p")
+      .map(textOf);
+  expect((await s.question(s.one)).slice(1)).toEqual([
+    "Apps made here that you haven't saved may go too. Saved apps stay in Apps.",
+  ]);
+  await s.press("Delete");
+  // Longer than the question itself waits.
+  await act(() => new Promise((done) => setTimeout(done, 2_500)));
+  expect(textOf(s.dialog()[0]!)).not.toContain("Update Clawtrate");
+  await act(async () => answer());
+  await waitUntil(() => textOf(s.dialog()[0]!).includes("Check what goes"), "why it asks again");
+  expect(words().slice(1, 2)).toEqual([ONE]);
+  expect(words()).not.toContain("The apps made here have changed since you looked.");
+  expect(asked).toBe(1);
+  const has = () => s.me.client.state.apps!.some((app) => app.id === s.lone);
+  expect(has()).toBe(true);
+  await s.press("Delete");
+  await waitUntil(() => !has(), "the app to go with its chat");
+  await s.close();
+}, 15_000);
 
 for (const [order, first, second] of [
   ["in the order they were asked", "one", "two"],

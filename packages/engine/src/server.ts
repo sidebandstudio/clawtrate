@@ -3056,11 +3056,26 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     role: Standing | undefined,
   ): ServerFrame | Promise<ServerFrame> => {
     const { id, kind } = frame;
+    // Which apps would go with a chat or a bot is told only to who may delete it.
+    const deletes =
+      kind === "task.waiting" ? "task.delete" : kind === "bot.teams" ? "bot.purge" : undefined;
+    let mayDelete = false;
+    if (deletes !== undefined) {
+      const viewer = viewerOf(connection);
+      const own = names.own();
+      mayDelete =
+        scopes.includes(commandScope(deletes)!) &&
+        roleRefusal(role, deletes) === undefined &&
+        record.view((state) => notWritten(state, viewer, deletes, frame.payload, own)) ===
+          undefined;
+    }
     // What runs used isn't a Member's to see: they get the counts alone, as from an engine before it.
     const payload =
       role === "member" && kind === "work.counts"
         ? { ...frame.payload, use: false }
-        : frame.payload;
+        : deletes !== undefined
+          ? { ...frame.payload, mayDelete }
+          : frame.payload;
     const [needs, table] =
       frame.t === "read"
         ? [readScope(kind), readTable]
@@ -3100,7 +3115,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     ) {
       // Nothing of theirs waits there. One who may delete it is still told what goes with it.
       const apps = record.view((state) => state.unsavedApps(String(payload.taskId)));
-      const value = { count: 0, last: null, ...unsavedOf(apps) };
+      const value = { count: 0, last: null, ...unsavedOf(apps, mayDelete) };
       return { t: "answer", id, ok: true, value };
     }
     // A routine takes files only from a chat of its person's (`chosenFiles`): none is offered

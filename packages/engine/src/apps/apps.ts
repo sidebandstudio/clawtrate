@@ -248,9 +248,12 @@ export const botUnsavedApps = (db: DatabaseSync, botId: string): string[] =>
     .all(botId)
     .map(({ id }) => String(id));
 
-/** What a question before a delete is told of the unsaved apps that go: nothing for none. */
-export const unsavedOf = (ids: string[]) =>
-  ids.length > 0 ? { unsavedApps: ids.length, unsavedAppIds: ids } : {};
+/**
+ * What a question before a delete is told of the unsaved apps that go: nothing for none, and which
+ * ones only where the asker may delete (`mayDelete`).
+ */
+export const unsavedOf = (ids: string[], mayDelete: boolean) =>
+  ids.length > 0 ? { unsavedApps: ids.length, ...(mayDelete && { unsavedAppIds: ids }) } : {};
 
 export const appView = (db: DatabaseSync): AppView => {
   const one = (sql: string, ...values: (string | number)[]) => stmt(db, sql).get(...values);

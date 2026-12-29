@@ -481,6 +481,52 @@ describe("apps, against an engine", () => {
     expect(await send(reviewOf(again.read))).toMatchObject({ kind: "answered" });
   });
 
+  it("#7342: a refused purge that brings no bot back is said at once", async () => {
+    const { address, appId } = await setUp();
+    // Refused before the engine comes to the apps, as for someone whose role changed meanwhile.
+    const other = await peer(address, {
+      rewrite: ({ kind, payload }) => {
+        if (kind === "bot.purge") Object.assign(payload as object, { botId: "none" });
+      },
+    });
+    await until(other.client, () => app(other, appId));
+    const { botId } = app(other, appId)!;
+    const read = await other.apply({ type: "readBotDelete", botId });
+    expect(
+      await other.apply({
+        ...{ type: "deleteBot", botId, reviewed: reviewOf(read), deleteFiles: true },
+        ...{ stamp: read.stamp, typed: read.confirm.text },
+      }),
+    ).toEqual({ kind: "not-sent", message: "That bot does not exist." });
+  });
+
+  it("#7342: a bot that doesn't come back within a few seconds of a refused purge is said to be off the list", async () => {
+    const { address, appId } = await setUp();
+    let isRefused = false;
+    const other = await peer(address, {
+      rewrite: ({ kind, payload }) => {
+        if (kind === "bot.purge") Object.assign(payload as object, { reviewedAppIds: ["gone"] });
+      },
+      // The list it would be back on never comes.
+      drop: (frame) => {
+        if (frame.kind === "bot-kept") isRefused = true;
+        return isRefused && frame.t === "shell";
+      },
+    });
+    await until(other.client, () => app(other, appId));
+    const { botId } = app(other, appId)!;
+    const read = await other.apply({ type: "readBotDelete", botId });
+    expect(
+      await other.apply({
+        ...{ type: "deleteBot", botId, reviewed: reviewOf(read), deleteFiles: true },
+        ...{ stamp: read.stamp, typed: read.confirm.text },
+      }),
+    ).toEqual({
+      ...{ kind: "unconfirmed", deleteFiles: true, listed: false },
+      message: "Its unsaved apps have changed, and it isn't back on the list.",
+    });
+  }, 15_000);
+
   it("#7342: a bot whose folder is gone comes back on the list with its unsaved app after a refused purge", async () => {
     const { me, address, home, appId } = await setUp();
     const { botId } = app(me, appId)!;

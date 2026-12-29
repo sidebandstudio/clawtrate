@@ -2126,7 +2126,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const botId = botIdOf(command);
       if (state.botTurnRunning(botId)) return { refused: WORKING };
       const refused = unsaidApps(state, command, "bot", state.botUnsavedApps(botId));
-      if (refused !== undefined) return { refused };
+      if (refused !== undefined)
+        // The server puts it back on the list then (`bot.kept`), and the app waits for it.
+        return state.bot(botId)?.status === "removed"
+          ? { refused, refusedKind: "bot-kept" }
+          : { refused };
       return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
         payload: { botId: id, entry: removedEntry, ...deletedBy(state, command) },

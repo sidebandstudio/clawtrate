@@ -16,6 +16,7 @@ import { TOOLS_RULES_ELSEWHERE, TOOLS_RULES_SENDING } from "../src/tools/index.t
 import { NOT_ELSEWHERE, TOOLS } from "../src/tools/server.ts";
 import { withRepliedPage } from "../src/turns/quotes.ts";
 import { appSetUp } from "./app-record.ts";
+import { addDevice, addPerson } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 // As a build has it (`scripts/build.ts`), before any module of the engine is read.
@@ -53,6 +54,31 @@ describe("an engine packaged with apps off", () => {
     const shell = await nextOf(peer, "shell");
     expect(shell).not.toHaveProperty("apps");
     expect(JSON.stringify(shell)).not.toContain("Lifts");
+  });
+
+  it("#7342: tells a Member how many unsaved apps go with a chat or a bot, but not which", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    const credential = addDevice(s.record(), s.db, "sam", ["read", "operate", "manage"]);
+    addPerson(s.db);
+    const { port } = await serve(s.record(), { readers: s.record().readers() });
+    const sam = await connect(port);
+    sam.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+    await nextOf(sam, "welcome");
+    const told = async (peer: Peer) => [
+      await ask(peer, { t: "read", kind: "task.waiting", payload: { taskId: s.taskId } }),
+      await ask(peer, {
+        ...{ t: "read", kind: "bot.teams" },
+        payload: { botId: "pip", deleting: true },
+      }),
+    ];
+    const said = await told(sam);
+    expect(said).toMatchObject([{ value: { unsavedApps: 1 } }, { value: { appCount: 1 } }]);
+    expect(JSON.stringify(said)).not.toContain(appId);
+    expect(await told(await owner(port))).toMatchObject([
+      { value: { unsavedAppIds: [appId] } },
+      { value: { appIds: [appId] } },
+    ]);
   });
 
   it("refuses each command and read of an app with the same plain reason, and changes nothing", async () => {

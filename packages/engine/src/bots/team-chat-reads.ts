@@ -152,9 +152,9 @@ export const BOT_TEAM_CHAT_READERS: Record<string, Reader> = {
   },
   /**
    * What deleting the bot would change for its teams, for good, and who waits for its answer now:
-   * the question before it names these.
+   * the question before it names these. `mayDelete` is the engine's word for who asks, never the app's.
    */
-  "bot.teams"(db, { botId, deleting }) {
+  "bot.teams"(db, { botId, deleting, mayDelete }) {
     if (typeof botId !== "string") return { refused: "Bad read." };
     const teams = db
       .prepare(
@@ -177,7 +177,7 @@ export const BOT_TEAM_CHAT_READERS: Record<string, Reader> = {
     const value = {
       teams,
       waiting: waitingFor(db, botId),
-      ...(appIds && { appCount: appIds.length, appIds }),
+      ...(appIds && { appCount: appIds.length, ...(mayDelete === true && { appIds }) }),
     };
     return { value };
   },
