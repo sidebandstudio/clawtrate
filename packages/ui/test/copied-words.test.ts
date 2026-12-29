@@ -7,7 +7,8 @@ import {
   type ClawtrateState,
 } from "@clawtrate/core";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
-import { COPIED_ENTRY, followCopied, localHomeOf, moveCopiedWords } from "../src/copied-words.ts";
+import { COPIED_ENTRY, followCopied, moveCopiedWords } from "../src/copied-words.ts";
+import { localHomeOf } from "../src/local-home.ts";
 
 const FROM = "0d9c1f7e-1111-4f1e-9a55-aaaaaaaaaaaa";
 const TO = "7b2e4c10-2222-4a7d-8c11-bbbbbbbbbbbb";

@@ -2,9 +2,10 @@
 // there, so what the page kept under the id of the first one moves: drafts, forms and what is set for
 // its bots. What would go to the engine by itself waits for a press from then on, as the first Mac may
 // have sent it since.
-import { isStoredAppWrite, sha256Hex, utf8Bytes, type ClawtrateBridge } from "@clawtrate/core";
+import { isStoredAppWrite, type ClawtrateBridge } from "@clawtrate/core";
 import { isPressedForm } from "./bots/bot-forms.ts";
 import { storage } from "./kept-drafts.ts";
+import { localHomeOf } from "./local-home.ts";
 
 /** Which move is through. The first engine's words kept here later are of a computer in the list. */
 const MOVED = "clawtrate.copied-words";
@@ -31,10 +32,6 @@ function held(name: string, value: string): string {
   }
   return value;
 }
-
-/** The id of this computer's own bots in the list, as the host makes it from their engine's (`pairingId`). */
-export const localHomeOf = (engineId: string): string =>
-  sha256Hex(utf8Bytes(`local\n${engineId}`)).slice(0, 32);
 
 /** Moves all that is kept under the engine id `from` to `to`, once. */
 export function moveCopiedWords(from: string, to: string): void {

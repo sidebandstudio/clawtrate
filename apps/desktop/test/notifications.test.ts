@@ -46,7 +46,7 @@ import {
   systemNotifierFor,
   type SystemNotifier,
 } from "../src/main/notifications.ts";
-import { localHomeOf } from "../../../packages/ui/src/copied-words.ts";
+import { localHomeOf } from "../../../packages/ui/src/local-home.ts";
 import { pairingId } from "../src/host/saved-view.ts";
 import { notificationCenter } from "./notification-center.ts";
 

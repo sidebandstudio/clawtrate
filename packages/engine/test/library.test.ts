@@ -358,15 +358,18 @@ describe("shared skills", () => {
     expect(swept).toBe(2);
     let cleaned = 0;
     const rows = record.libraryRows();
-    const busy = Object.assign(Object.create(record) as typeof record, {
-      libraryRows: () => ({
-        ...rows,
-        clean() {
-          cleaned++;
-          throw new Error("busy");
-        },
-      }),
-    });
+    const busy = Object.create(record, {
+      isOpen: { get: () => record.isOpen },
+      libraryRows: {
+        value: () => ({
+          ...rows,
+          clean() {
+            cleaned++;
+            throw new Error("busy");
+          },
+        }),
+      },
+    }) as typeof record;
     const store = createFileStore(home, { under: "library" });
     const library = createLibrary({ record: busy, botsRoot, store, now: () => 0 });
     onTestFinished(() => library.close());
