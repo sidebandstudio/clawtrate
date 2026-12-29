@@ -38,6 +38,7 @@ import {
   folderOption,
   keepsHeading,
   leadLine,
+  listUnread,
   mainBotLine,
   newestOnly,
   removesHeading,
@@ -215,7 +216,7 @@ export function DeleteBot({
       (error: unknown) => {
         if (!live.current || !newest()) return;
         setPhase({ at: "result", read: facts, outcome, checkError: message(error) });
-        setSaid(`Couldn't read the gateway's bot list: ${message(error)}`);
+        setSaid(`${listUnread(on)}: ${message(error)}`);
       },
     );
   };
@@ -433,7 +434,7 @@ export function DeleteBot({
         {phase.finishing && <li>Asking the gateway to finish removing {name}…</li>}
         {phase.checkError && (
           <li data-tone="warn">
-            Couldn&apos;t read the gateway&apos;s bot list: {phase.checkError}
+            {listUnread(on)}: {phase.checkError}
           </li>
         )}
         {phase.finishError && (

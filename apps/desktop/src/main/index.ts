@@ -200,6 +200,7 @@ import {
   markDownloaded,
   safeFileName,
   untilStopped,
+  saveFailure,
   writeExactly,
   writeNew,
   writePieces,
@@ -1041,16 +1042,20 @@ async function saveHanded(
  * Show the system's folder picker once, starting in Downloads, for several files a bot handed over
  * on the engine, then save each there, one after another, a piece at a time: under its own name or
  * the next one free, never over a file that is there (`writeNew`). A file that fails leaves nothing
- * and the next goes on; one the engine didn't give (null) has failed already. The window or its page
+ * and the next goes on; one the engine didn't give has failed already, for the reason that stands in
+ * its place. The window or its page
  * going stops it; what was saved by then stays. Each file's end, in the order given.
  */
 async function saveHandedFiles(
   contents: WebContents,
-  files: ReadonlyArray<{
-    name: string;
-    size: number;
-    pieces(): AsyncGenerator<Uint8Array>;
-  } | null>,
+  files: ReadonlyArray<
+    | {
+        name: string;
+        size: number;
+        pieces(): AsyncGenerator<Uint8Array>;
+      }
+    | string
+  >,
 ): Promise<HandedFilesSaveResult> {
   const gone = new AbortController();
   const drop = () => gone.abort();
@@ -1087,7 +1092,7 @@ async function saveHandedFiles(
     for (const file of files) {
       if (gone.signal.aborted) return { status: "cancelled" };
       try {
-        if (file === null) throw new Error("not given");
+        if (typeof file === "string") throw new Error(file);
         const name = await writeNew(
           { readFile, writeFile, rename, rm, stat, open, link },
           folder,
@@ -1097,8 +1102,8 @@ async function saveHandedFiles(
           mark,
         );
         ends.push({ status: "saved", name });
-      } catch {
-        ends.push({ status: "failed" });
+      } catch (error) {
+        ends.push({ status: "failed", message: saveFailure(error) });
       }
     }
     return { status: "done", files: ends };
@@ -2043,14 +2048,17 @@ async function startInterface(): Promise<void> {
       const files = fileIds.map((fileId) => {
         try {
           const file = runtime.handedFile(stamp, taskId, fileId);
-          return file.size > MAX_SENT_FILE_BYTES ? null : file;
-        } catch {
-          return null;
+          return file.size > MAX_SENT_FILE_BYTES ? fileTooLarge(file.name) : file;
+        } catch (error) {
+          return saveFailure(error);
         }
       });
       // None of them can be read: said before any picker.
-      if (files.every((file) => file === null))
-        return { status: "done", files: files.map(() => ({ status: "failed" })) };
+      if (files.every((file) => typeof file === "string"))
+        return {
+          status: "done",
+          files: files.map((message) => ({ status: "failed", message })),
+        };
       const keys = new Set(fileIds.map((fileId) => JSON.stringify([taskId, fileId])));
       if ([...keys].some((key) => handedSaves.has(key)))
         return { status: "busy", message: ALREADY_SAVING };

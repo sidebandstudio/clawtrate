@@ -42,6 +42,18 @@ export const RULES_APART = "Instructions only ask. Each rule says how well it ho
 export const toolsLater = (name: string) => `${name}'s tool servers show here after its next run.`;
 /** Under "Only these files". */
 export const ONLY_FILES_LINE = "A folder covers what's in it. Nothing chosen: no file changes.";
+/** Why a folder couldn't be read, where the app or the engine says it in words for a person. */
+const UNREAD_WHY = ["Not connected to the engine.", "Another folder is still being read."];
+/**
+ * In place of the files to choose from, where the bot's folder couldn't be read. Any other reason
+ * is left out: the engine's can be "Bot moss: EACCES.", which names a folder and the system's code.
+ */
+export const folderUnread = (name: string, reason: string): string => {
+  const why = UNREAD_WHY.find((each) => reason.endsWith(each));
+  return `Couldn't read ${name}'s folder, so there is nothing to choose from.${why ? ` ${why}` : ""}`;
+};
+export const folderEmpty = (name: string): string =>
+  `${name}'s folder has nothing in it to choose from.`;
 
 const kindOf = (pattern: string): Kind => {
   if (pattern === "shell" || pattern === "web") return pattern;

@@ -3070,14 +3070,14 @@ export type HandedSaveResult = SaveResult | { status: "busy"; message: string };
  * How a save of several handed files into one folder ended: the folder picker closed, nothing
  * written; `busy` when one of them is still being saved from an earlier press, nothing written;
  * or each file's own end, in the order asked, saved under the name it took in the folder. A failed
- * one carries no reason: a file system's own names the folder.
+ * one says why and what to do, never in a file system's own words, which name the folder.
  */
 export type HandedFilesSaveResult =
   | { status: "cancelled" }
   | { status: "busy"; message: string }
   | {
       status: "done";
-      files: Array<{ status: "saved"; name: string } | { status: "failed" }>;
+      files: Array<{ status: "saved"; name: string } | { status: "failed"; message: string }>;
     };
 
 /** How opening a picture in the default app ended: opened, or refused with the reason. */
