@@ -134,7 +134,9 @@ export function useReaderTools({
   }, [bodyRef]);
 
   const onKeyDown = (event: KeyboardEvent): boolean => {
-    if (!scope || !isFindKey(event, isMac()) || menuHasKeyboard()) return false;
+    if (!scope || !isFindKey(event, isMac())) return false;
+    // Find belongs to this reader's outline too. Other menus keep the shortcut.
+    if (menuHasKeyboard() && !document.activeElement?.closest(".reader-outline-list")) return false;
     // The reader's own: the conversation's Find, which takes the key elsewhere, never sees it.
     event.preventDefault();
     event.stopPropagation();
