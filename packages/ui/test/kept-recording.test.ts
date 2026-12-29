@@ -14,8 +14,9 @@ import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import type { CallScope } from "../src/Call.tsx";
-import { Composer } from "../src/Composer.tsx";
+import { Composer, keepTakenBack } from "../src/Composer.tsx";
 import { DICTATION_WORDS } from "../src/dictation.ts";
+import { writeEntry } from "../src/kept-drafts.ts";
 import { followUnsent } from "../src/unsent-here.ts";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
@@ -42,16 +43,18 @@ const REFUSED: SpeechStep[] = [
 let worlds = 0;
 /** A window with one composer at a time, for the task named, on a host that listens with OpenAI. */
 function world({
+  heardWhileListening = [],
   finish = REFUSED,
   again = [WORDS],
 }: {
+  heardWhileListening?: readonly SpeechStep[];
   finish?: readonly SpeechStep[];
   /** What comes of each Try again, in turn. */
   again?: readonly (readonly SpeechStep[])[];
 } = {}) {
   const answers = [...again];
   const number = ++worlds;
-  const source = scriptedSpeech([{ after: 0, event: { kind: "ready" } }], {
+  const source = scriptedSpeech([{ after: 0, event: { kind: "ready" } }, ...heardWhileListening], {
     onFinish: () => finish,
     onAgain: () => answers.shift() ?? WORDS,
   });
@@ -92,6 +95,8 @@ function world({
     speech: source,
   } as unknown as ClawtrateBridge;
   let tree: Renderer;
+  const focusRef = { current: null as unknown };
+  const scope = `engine:${number}`;
   const draw = (task: string) =>
     createElement(BridgeProvider, {
       bridge,
@@ -112,7 +117,7 @@ function world({
         onDismissNotice: () => {},
         onClearNotices: () => {},
         onAnnounce: () => {},
-        focusRef: { current: null },
+        focusRef,
         limits: null,
         canAnswer: true,
       } as unknown as ComponentProps<typeof Composer>),
@@ -139,6 +144,19 @@ function world({
     press,
     line,
     text: () => found("composer-input")!.props.value,
+    draft: (text: string) => writeEntry(`${scope}|beds`, text, false, "", null),
+    select: (selectionStart: number, selectionEnd: number) => {
+      focusRef.current = { selectionStart, selectionEnd, focus() {}, setSelectionRange() {} };
+    },
+    takeBack: (text: string) =>
+      act(() =>
+        keepTakenBack(
+          scope,
+          { gatewayId: String(number), taskKey: "beds" },
+          { id: text },
+          { text, attachments: [] },
+        ),
+      ),
     open: (task = "beds") =>
       act(() => {
         tree = create(draw(task));
@@ -176,6 +194,49 @@ const FOR = (name: string) =>
   `Dictation stopped. This recording is for ${name}. To transcribe it, choose ${name} in Settings › Voice. Discard`;
 
 describe("a recording that waits", () => {
+  it("#7380: a late transcription replaces only the selection below messages returned while settling", async () => {
+    const at = world({
+      finish: [{ after: 100, event: { kind: "words", text: "Water bed 3.", final: true } }],
+    });
+    at.draft("Today: weed. Then rest.");
+    await at.open();
+    at.select(7, 12);
+    await at.press("dictate");
+    await at.run(2_000);
+    await at.press("dictation-done");
+    await at.takeBack("Second message");
+    await at.takeBack("First message");
+    await at.run(100);
+    expect(at.text()).toBe("First message\n\nSecond message\n\nToday: Water bed 3. Then rest.");
+    await at.close();
+  });
+
+  it("#7380: words begun in an empty box go after the message that comes back", async () => {
+    const at = world({ finish: WORDS });
+    await at.open();
+    await at.press("dictate");
+    await at.run(2_000);
+    await at.takeBack("First.");
+    await at.press("dictation-done");
+    expect(at.text()).toBe("First. Water bed 3.");
+    await at.close();
+  });
+
+  it("#7380: leaving a settling chat puts words heard on the Mac after the returned message", async () => {
+    const at = world({ heardWhileListening: WORDS });
+    at.draft("weed.");
+    await at.open();
+    await at.choose("device");
+    at.select(0, 5);
+    await at.press("dictate");
+    await at.takeBack("Leave this intact.");
+    await at.go("roses");
+    expect(at.text()).toBe("");
+    await at.go("beds");
+    expect(at.text()).toBe("Leave this intact.\n\nWater bed 3.");
+    await at.close();
+  });
+
   it("#4658: the line under a failure says how long it waits, once, and one that kept none doesn't", async () => {
     const at = world();
     await at.open();

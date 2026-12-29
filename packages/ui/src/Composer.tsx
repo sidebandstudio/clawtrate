@@ -341,8 +341,9 @@ let keptRecording: {
   begun: string | null;
 } | null = null;
 /** The composers drawn for each draft key, told when its words or tasks are written for them. */
-const draftReaders = new Map<string, Set<() => void>>();
-function onDraftWritten(key: string, read: () => void): () => void {
+type DraftReader = (returnedAbove?: number | null) => void;
+const draftReaders = new Map<string, Set<DraftReader>>();
+function onDraftWritten(key: string, read: DraftReader): () => void {
   const readers = draftReaders.get(key) ?? new Set();
   draftReaders.set(key, readers);
   readers.add(read);
@@ -351,8 +352,8 @@ function onDraftWritten(key: string, read: () => void): () => void {
     if (readers.size === 0) draftReaders.delete(key);
   };
 }
-const draftWritten = (key: string): void => {
-  for (const read of [...(draftReaders.get(key) ?? [])]) read();
+const draftWritten = (key: string, returnedAbove?: number | null): void => {
+  for (const read of [...(draftReaders.get(key) ?? [])]) read(returnedAbove);
 };
 
 /** Whether a chat's message field holds no words, followed as they are typed or put there. */
@@ -632,7 +633,11 @@ export function keepTakenBack(
   ]);
   endPrivate(home, message.id);
   // A box already open, or drawn again meanwhile, reads the draft before the chat closes.
-  draftWritten(home);
+  // The earlier draft is now below the message and possibly a bot's name. A blank one was replaced.
+  draftWritten(
+    home,
+    typed.text.trim() ? front.length + kept.typed.length - typed.text.length : null,
+  );
   draftWritten(`files:${home}`);
 }
 
@@ -1398,11 +1403,24 @@ export function Composer({
     },
     [homeToWrite],
   );
+  // `begun`: the question the box was for as it began, which words that find the box empty answer.
+  const dictatedAt = useRef({
+    ...{ start: 0, end: 0, answers: null as string | null, begun: null as string | null },
+    field: null as HTMLTextAreaElement | null,
+  });
   // What is written for this draft from elsewhere is drawn here: its words, its bot, its chips and
   // its tasks.
   useEffect(() => {
-    const read = () => {
+    const read: DraftReader = (returnedAbove) => {
       const words = readDraft(draftKey);
+      if (returnedAbove !== undefined) {
+        // Move both together. A speech result or the chat closing can precede the next drawing.
+        const at = dictatedAt.current;
+        const moved = (offset: number) =>
+          returnedAbove === null ? words.length : returnedAbove + offset;
+        dictatedAt.current = { ...at, start: moved(at.start), end: moved(at.end) };
+        boxNow.current = words;
+      }
       setTextState((current) => (current === words ? current : words));
       setRestoredApp(readDraftApp(draftKey));
       const goesTo = readDraftHandTo(draftKey);
@@ -1527,11 +1545,6 @@ export function Composer({
   const speech = useSpeechOn(bridge.speech) ? bridge.speech : undefined;
   const [dictating, setDictating] = useState<DictationView>(OFF);
   const doneRef = useRef<HTMLButtonElement>(null);
-  // `begun`: the question the box was for as it began, which words that find the box empty answer.
-  const dictatedAt = useRef({
-    ...{ start: 0, end: 0, answers: null as string | null, begun: null as string | null },
-    field: null as HTMLTextAreaElement | null,
-  });
   // A queued Edit or a refused send can come back after listening starts. Move the selection
   // with the draft it belongs to, before a speech result or a task switch can use it.
   const restoreWords = useCallback(
