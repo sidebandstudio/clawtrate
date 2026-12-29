@@ -636,6 +636,30 @@ describe("what a recording was said for", () => {
     },
   );
 
+  it.each(between)(
+    "#4124: a recording made while the run that asks for a secret is being stopped is the person's to send once its card has closed, after %s",
+    async (name, happens) => {
+      storage.clear();
+      const stopping = applyEvents(SECRET, [event(4, "turn.stopping", { turnId: "u1" })]);
+      const at = world({ chat: stopping, again: tries(name) });
+      await at.open();
+      await at.fail();
+      await at.tell(
+        applyEvents(stopping, [
+          event(5, "request.skipped", { turnId: "u1", requestId: "q1" }),
+          event(6, "turn.ended", { turnId: "u1", status: "stopped" }),
+        ]),
+      );
+      await happens(at);
+      await at.press("dictate-again");
+      expect([at.text(), at.found("secret-stays")]).toEqual([SAID, undefined]);
+      expect(JSON.stringify([...storage])).not.toContain(SAID);
+      await at.enter();
+      expect(at.sent).toMatchObject([{ type: "sendMessage", text: SAID }]);
+      await at.close();
+    },
+  );
+
   it.each(
     between.flatMap(([name, happens]) =>
       [true, false].map((secret) => ({ name, happens, secret })),
