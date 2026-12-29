@@ -1,3 +1,4 @@
+import { gatewayStamp } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
 import { rosterScope } from "../src/roster.ts";
@@ -157,19 +158,22 @@ describe("the rail's structure", () => {
       const { key } = await me.apply({ type: "createTask", botId, text: label, label });
       const of = () => me.client.state.tasksByBot[botId]?.find((task) => task.key === key);
       await until(me.client, () => of()?.status === "done");
+      await me.apply({ type: "closeSession", key });
       return { key, unread: () => of()?.unread === true };
     };
-    const chats = [];
+    const chats: Awaited<ReturnType<typeof chat>>[] = [];
     for (const label of labels) chats.push(await chat(otto, label));
     const away = await chat(pip, "Hidden");
+    const stamp = gatewayStamp(me.client.state.connection);
     const mark = async ({ key, unread: is }: (typeof chats)[number], unread: boolean) => {
-      await me.apply({ type: "markTask", key, unread, opened: false });
+      await me.apply({ type: "markTask", key, unread, opened: false, stamp });
       await until(me.client, () => is() === unread);
     };
     // Main and three pinned chats fill what is shown.
     for (const each of chats) await mark(each, false);
     await mark(away, false);
-    for (const { key } of chats.slice(0, 3)) await me.apply({ type: "pinTask", key, pinned: true });
+    for (const { key } of chats.slice(0, 3))
+      await me.apply({ type: "pinTask", key, pinned: true, stamp });
     await until(
       me.client,
       (state) => state.tasksByBot[otto]!.filter((task) => task.pinned).length === 3,
