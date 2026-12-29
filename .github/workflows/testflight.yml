@@ -116,13 +116,15 @@ jobs:
           for name in ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID DIST_CERT_P12 DIST_CERT_PASSWORD APP_PROFILE NOTIFICATIONS_PROFILE; do
             [ -n "${!name}" ] || { echo "::error::Add $name to the testflight environment."; exit 1; }
           done
+          set -o pipefail
           umask 077
           # altool finds the key by this name in the folder it is told.
           export API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/keys"
           mkdir "$API_PRIVATE_KEYS_DIR"
           key="$API_PRIVATE_KEYS_DIR/AuthKey_$ASC_KEY_ID.p8"
           keychain="$RUNNER_TEMP/signing.keychain-db"
-          trap 'rm -f "$key" "$RUNNER_TEMP/cert.p12"; security delete-keychain "$keychain"' EXIT
+          profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          trap 'rm -f "$key" "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/profile" "$profiles/$app.mobileprovision" "$profiles/$notifications.mobileprovision"; security delete-keychain "$keychain"' EXIT
           printf '%s\n' "$ASC_KEY_P8" > "$key"
           base64 -d <<< "$DIST_CERT_P12" > "$RUNNER_TEMP/cert.p12"
           password=$(uuidgen)
@@ -133,17 +135,17 @@ jobs:
           # Without this, codesign waits for somebody to allow it in a window.
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" login.keychain-db
-          profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
           mkdir -p "$profiles"
+          # Bash doesn't stop at an error inside $(...), and plutil prints its own where the ID goes.
           install_profile() {
-            base64 -d <<< "$1" > "$RUNNER_TEMP/profile"
-            id=$(security cms -D -i "$RUNNER_TEMP/profile" | plutil -extract UUID raw -)
-            [ -n "$id" ] || { echo "::error::A provisioning profile can't be read." >&2; return 1; }
-            mv "$RUNNER_TEMP/profile" "$profiles/$id.mobileprovision"
-            echo "$id"
+            base64 -d <<< "$1" > "$RUNNER_TEMP/profile" &&
+              id=$(security cms -D -i "$RUNNER_TEMP/profile" | plutil -extract UUID raw -) &&
+              [[ "$id" =~ ^[0-9A-Fa-f-]{36}$ ]] &&
+              mv "$RUNNER_TEMP/profile" "$profiles/$id.mobileprovision" &&
+              echo "$id"
           }
-          app=$(install_profile "$APP_PROFILE")
-          notifications=$(install_profile "$NOTIFICATIONS_PROFILE")
+          app=$(install_profile "$APP_PROFILE") || { echo "::error::APP_PROFILE can't be installed."; exit 1; }
+          notifications=$(install_profile "$NOTIFICATIONS_PROFILE") || { echo "::error::NOTIFICATIONS_PROFILE can't be installed."; exit 1; }
           cat > "$RUNNER_TEMP/export.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -174,5 +176,7 @@ jobs:
           codesign --verify --deep --strict "$signed"
           push=$(codesign -d --entitlements - --xml "$signed" | plutil -extract aps-environment raw - || true)
           [ "$push" = production ] || { echo "::error::The signed app can't get notifications."; exit 1; }
+          internal=$(plutil -extract TFInternalTestingOnly raw "$signed/Info.plist" || true)
+          [ "$internal" = true ] || { echo "::error::The signed app isn't marked for internal testing only."; exit 1; }
           xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
           echo "Uploaded. Apple usually takes a few minutes to process it." >> "$GITHUB_STEP_SUMMARY"
