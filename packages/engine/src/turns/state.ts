@@ -270,6 +270,20 @@ function serviceOfRow(row: Row): Pick<WorkItem, "service"> {
  */
 const REFUSED = 2;
 
+/**
+ * items.detail_json: the call's detail. On a call of the engine's own whose row says other words than
+ * its bot was told (`ToolRefusal.forPerson`), both, `{ shown, told }`.
+ */
+function detailOf(row: Row): { shown: unknown; told?: string } {
+  const kept = JSON.parse(String(row.detail_json)) as unknown;
+  return row.engine_tool != null && typeof kept === "object" && kept !== null && "told" in kept
+    ? (kept as { shown: unknown; told: string })
+    : { shown: kept };
+}
+
+/** What the bot was told, where the item's row says something else to the person. */
+export const toldOf = (row: Row): string | undefined => detailOf(row).told;
+
 /** A row of `ITEMS`. */
 export const toItem = (row: Row): WorkItem => ({
   id: String(row.id),
@@ -278,7 +292,7 @@ export const toItem = (row: Row): WorkItem => ({
   kind: String(row.kind),
   status: String(row.status),
   title: String(row.title),
-  detail: JSON.parse(String(row.detail_json)) as unknown,
+  detail: detailOf(row).shown,
   ordinal: Number(row.ordinal),
   ...(row.started_task_id == null ? {} : { startedTaskId: String(row.started_task_id) }),
   ...destination(row),
@@ -1265,7 +1279,7 @@ function forgetConversation(db: DatabaseSync, { taskId }: StoredEvent): void {
 }
 
 /** Each changes its rows, then the task's status. */
-const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void> = {
+const projectors: Record<string, Projector> = {
   "turn.queued"(db, event) {
     const messageId = value(event, "messageId");
     const { forwardedAnswer, ordinal } = event.payload;
@@ -1657,7 +1671,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     for (const id of event.payload.messageIds as string[])
       mark.run(event.payload.progress === true ? 1 : null, id, event.taskId);
   },
-  "item.changed"(db, event) {
+  "item.changed"(db, event, { told }) {
     const turnId = value(event, "turnId");
     attemptTo(db, turnId, "accepted", event.occurredAt);
     db.prepare(
@@ -1683,7 +1697,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       value(event, "kind"),
       value(event, "status"),
       value(event, "title"),
-      JSON.stringify(event.payload.detail ?? null),
+      JSON.stringify(
+        told === undefined ? (event.payload.detail ?? null) : { shown: event.payload.detail, told },
+      ),
       event.payload.inputCut === true
         ? "null"
         : event.payload.input === undefined
@@ -1890,8 +1906,8 @@ export const givenLate = (late: string) => `(${late}.from_task IS NOT NULL
 export const TURN_PROJECTORS: Record<string, Projector> = Object.fromEntries(
   Object.entries(projectors).map(([kind, project]) => [
     kind,
-    (db: DatabaseSync, event: StoredEvent) => {
-      project(db, event);
+    (db: DatabaseSync, event: StoredEvent, beside: Payload) => {
+      project(db, event, beside);
       refreshTask(db, event);
     },
   ]),

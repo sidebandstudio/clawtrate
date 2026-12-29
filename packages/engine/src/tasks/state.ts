@@ -34,7 +34,7 @@ import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
 import { titlePerson } from "../turns/speaker.ts";
 import { STILL_ASKS } from "../turns/still-asks.ts";
-import { dropHeldIn, ITEMS, toItem } from "../turns/state.ts";
+import { dropHeldIn, ITEMS, toItem, toldOf } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
@@ -947,8 +947,9 @@ export const TASK_READERS: Record<string, Reader> = {
 
   /**
    * One work item of a task's turn, as a snapshot carries it, whatever page its turn is on: its
-   * detail as it was kept, cut when past `ITEM_DETAIL_MAX_BYTES`; and its call's input when one
-   * was kept, or `inputCut` when the program gave one too long to keep.
+   * detail as it was kept, or what the bot was told where its row says something else to the person
+   * (`toldOf`), cut when past `ITEM_DETAIL_MAX_BYTES`; and its call's input when one was kept, or
+   * `inputCut` when the program gave one too long to keep.
    */
   "task.item"(db, payload) {
     const taskId = optionalText(payload, "taskId");
@@ -966,7 +967,8 @@ export const TASK_READERS: Record<string, Reader> = {
       .prepare(`${ITEMS} WHERE turn_id = ? AND id = ? AND task_id = ?`)
       .get(turnId, itemId, taskId);
     if (row === undefined) return { refused: "That step is not in the turn." };
-    const answer = itemForWire(toItem(row));
+    const told = toldOf(row);
+    const answer = itemForWire({ ...toItem(row), ...(told !== undefined && { detail: told }) });
     if (row.input_json == null) return { value: answer };
     const input = JSON.parse(String(row.input_json)) as unknown;
     if (input === null) return { value: { ...answer, inputCut: true } };
