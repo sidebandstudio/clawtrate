@@ -146,14 +146,16 @@ export function CodeBlock({
             <ChevronIcon className="unfold-chevron" />
           </button>
         )}
-        <button
-          type="button"
-          className="link-button code-copy"
-          aria-label={`Copy the text of ${name}`}
-          onClick={() => void copy()}
-        >
-          <CopyFace copied={copied}>Copy</CopyFace>
-        </button>
+        {whole !== "" && (
+          <button
+            type="button"
+            className="link-button code-copy"
+            aria-label={`Copy the text of ${name}`}
+            onClick={() => void copy()}
+          >
+            <CopyFace copied={copied}>Copy</CopyFace>
+          </button>
+        )}
         {children}
         {said !== null && (
           <span className="code-card-said" role="status">

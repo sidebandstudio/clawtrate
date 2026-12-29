@@ -665,7 +665,7 @@ export function Reader({
                 {office.shown && <WideButton wide={whole} onWide={onWide} />}
               </>
             )}
-            {shown?.text !== null && shown?.text !== undefined && (
+            {shown?.text ? (
               <button
                 type="button"
                 className="icon-button"
@@ -678,7 +678,7 @@ export function Reader({
                   <CopyIcon />
                 </CopyFace>
               </button>
-            )}
+            ) : null}
           </div>
           <p className="reader-meta">
             {[
