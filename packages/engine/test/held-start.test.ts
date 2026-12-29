@@ -416,7 +416,7 @@ describe("the changed record, checked before it opens to apps", () => {
       )
       .join("\n");
 
-  it("#5901: a start says the copy, the change and the check as it does each, and one that does none says none", async () => {
+  it("#7265: a start says the copy, the change and the check as it does each, and one that does none says none", async () => {
     const { home, record } = oldHome();
     changed(record, chats());
     expect(await started(home)).toEqual({
@@ -429,13 +429,13 @@ describe("the changed record, checked before it opens to apps", () => {
     expect(await started(home)).toEqual({ failure: undefined, steps: [] });
   });
 
-  it("#5901: a start that goes on from a killed one's change only checks it", async () => {
+  it("#7265: a start that goes on from a killed one's change only checks it", async () => {
     const { home } = oldHome();
     await killedAt(home, "settling");
     expect((await started(home)).steps).toEqual(["checking", null]);
   });
 
-  it("#5901: a table that can't be read as this version reads it puts the record back", async () => {
+  it("#7265: a table that can't be read as this version reads it puts the record back", async () => {
     const { home, record } = oldHome();
     const before = changed(record, "ALTER TABLE retries RENAME TO retries_lost;");
     const { failure, steps } = await started(home);
@@ -445,7 +445,7 @@ describe("the changed record, checked before it opens to apps", () => {
     expect(readAttempt(home)).toMatchObject({ failures: 1, reason: failure });
   });
 
-  it("#5901: a write the record doesn't keep puts it back", async () => {
+  it("#7265: a write the record doesn't keep puts it back", async () => {
     const { home, record } = oldHome();
     const before = changed(
       record,
@@ -458,7 +458,7 @@ describe("the changed record, checked before it opens to apps", () => {
     expect(rowsAt(record)).toEqual(before);
   });
 
-  it("#5901: with no chat that opens the record goes back, with none of its words said; one that opens is enough", async () => {
+  it("#7265: with no chat that opens the record goes back, with none of its words said; one that opens is enough", async () => {
     const none = oldHome();
     const before = changed(none.record, chats("ada", "bo"));
     expect((await started(none.home)).failure).toBe(

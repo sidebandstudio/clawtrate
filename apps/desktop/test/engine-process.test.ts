@@ -562,7 +562,7 @@ describe("the engine's process, from the main process", () => {
     expect(engine.running()).toMatchObject({ port: 4100 });
   });
 
-  it("#5901: the first start's steps are told as they come, and nothing else is taken for one", async () => {
+  it("#7265: the first start's steps are told as they come, and nothing else is taken for one", async () => {
     const { port1, port2 } = fakeChannel();
     const steps: unknown[] = [];
     const engine = startEngineProcess({

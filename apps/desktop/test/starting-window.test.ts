@@ -107,7 +107,7 @@ describe("the small window while a start takes long", () => {
     expect(long.windows).toHaveLength(1);
   });
 
-  it("#5901: the page has a line for each step, and shows only the one its address names", () => {
+  it("#7265: the page has a line for each step, and shows only the one its address names", () => {
     const page = startingPage(Buffer.from("a picture"));
     const lines = [...page.matchAll(/<span id="(\w+)">([^<]*)<\/span>/gu)].map(([, id, line]) => [
       id,
@@ -122,7 +122,7 @@ describe("the small window while a start takes long", () => {
     expect(page).toContain(".now span:not(:target) { display: none; }");
   });
 
-  it("#5901: a start that changes the record shows it after a second, with the step it is at", () => {
+  it("#7265: a start that changes the record shows it after a second, with the step it is at", () => {
     const { slow, windows, standing } = followed();
     slow.opened();
     slow.step("copying");
@@ -142,7 +142,7 @@ describe("the small window while a start takes long", () => {
     expect(windows).toHaveLength(1);
   });
 
-  it("#5901: one that begins to change it later shows it at once, and one that never does has no line", () => {
+  it("#7265: one that begins to change it later shows it at once, and one that never does has no line", () => {
     const late = followed();
     late.slow.opened();
     vi.advanceTimersByTime(CHANGING_START_MS + 1);
@@ -156,7 +156,7 @@ describe("the small window while a start takes long", () => {
     expect(plain.windows[0]!.line).toBe("");
   });
 
-  it("#5901: it stands a second at least when the record was changed; any other start waits for nothing", async () => {
+  it("#7265: it stands a second at least when the record was changed; any other start waits for nothing", async () => {
     const { slow } = followed();
     slow.opened();
     slow.step("checking");
