@@ -180,6 +180,7 @@ type Props = {
   onChange(event: unknown): void;
   onKeyDown(event: unknown): void;
   onClick(): void;
+  onClose(refocus: boolean): void;
   entries: Row[];
 };
 const none = () => {};
@@ -243,6 +244,7 @@ async function box(first: Transcript) {
     openMenu: (label: string) =>
       act(() => all({ "aria-label": `How to send: ${label}` })[0]!.onClick()),
     menu: () => all({ label: "How to send" })[0]!.entries,
+    closeMenu: () => act(() => all({ label: "How to send" })[0]!.onClose(false)),
     /** The props of the first `part` drawn that has them. */
     part: <P>(name: string) =>
       tree.root.findAll((each) => name in each.props)[0]!.props as unknown as P,
@@ -369,7 +371,7 @@ it("#7407: a file waits for a run on another computer, in the queue and when tak
   expect(at.word()).toBe("After");
   await at.openMenu("After");
   expect(at.menu().map(({ label }) => label)).not.toContain("Tell it now");
-  await at.enter({ key: "Escape" });
+  await at.closeMenu();
   await at.now(chat());
   expect(at.word()).toBe("Now");
   await at.now(chat(...running));
