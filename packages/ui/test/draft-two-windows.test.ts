@@ -161,3 +161,16 @@ it("#5866: a message taken back goes in once with what another window keeps ther
   there.keepTakenBack("engine:e1", { gatewayId: "e1", taskKey: "t1" }, { id: "m1" }, back);
   expect(await opened()).toEqual(["Pick the beans\n\nWater the beds", null]);
 });
+
+it("#5866: a message taken back with its chat closed and no room for it takes nothing that came there since", async () => {
+  const [here, there] = [await openWindow(), await openWindow()];
+  there.drawnNoMore(HOME);
+  here.type("Water the beds");
+  room = 30;
+  const back = { text: "Pick the beans", attachments: [] };
+  there.keepTakenBack("engine:e1", { gatewayId: "e1", taskKey: "t1" }, { id: "m1" }, back);
+  expect(there.unkeptDrafts().get(HOME)).toBe(Infinity);
+  here.type(" today");
+  there.set("");
+  expect(await opened()).toEqual(["Water the beds today", null]);
+});

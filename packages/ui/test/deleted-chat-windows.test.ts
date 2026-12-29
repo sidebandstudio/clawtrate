@@ -68,3 +68,27 @@ it("#5866: Discard takes the words of both windows that the page shows, in one p
   expect(here.unsentOf(chat).text).toBe("");
   expect((await open()).unsentOf(chat).text).toBe("");
 });
+
+it("#5866: with no room for this window's words, Discard leaves the other window's, and they are shown", async () => {
+  const [here, there] = [await open(), await open()];
+  for (const window of [here, there]) window.drawnWith(BOX, "");
+  there.type("Water the beans");
+  const { setItem } = globalThis.localStorage;
+  globalThis.localStorage.setItem = () => {
+    throw new Error("QuotaExceededError");
+  };
+  try {
+    here.type("Pick the peas");
+    const shown = here.unsentOf(chat);
+    expect(shown.text).toBe("Pick the peas");
+    here.discard(chat, shown);
+    expect(there.keptDraft(BOX)).toBe("Water the beans");
+    const now = here.unsentOf(chat);
+    expect(now.text).toBe("Water the beans");
+    // Seen now, they go with the next press.
+    here.discard(chat, now);
+    expect([there.keptDraft(BOX), here.unsentOf(chat).text]).toEqual(["", ""]);
+  } finally {
+    globalThis.localStorage.setItem = setItem;
+  }
+});

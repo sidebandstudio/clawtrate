@@ -213,6 +213,8 @@ export function writeEntry(
   const read = !drafts.has(key);
   write(key, text, secret, earlier, (words) => {
     const kept = keptEntry(key);
+    // With no box drawn, what is read now is what goes in, also where storage refuses the write.
+    if (!mine.has(key)) mine.set(key, kept.words);
     let [above, below] = around(key, kept.words);
     // Written from what was read here: another window's words are in them already.
     if (read && goesOn(words, both(above, below))) above = below = "";
