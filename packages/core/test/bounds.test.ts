@@ -27,6 +27,7 @@ import {
   MAX_TRACKED_TASKS,
   STATE,
   TRANSCRIPT,
+  ROUTINES,
   enforceState,
   storedRunPrefix,
   WORST_STATE_CHARS,
@@ -49,6 +50,20 @@ describe("the totals", () => {
     expect(worstCase(bound)).toBe(2 + (3 + 1 + 10 + 1) + (3 + 1 + 4 + 1));
     expect(JSON.stringify({ a: "12345678", b: "12" }).length).toBeLessThanOrEqual(worstCase(bound));
   });
+});
+
+it("#6571: all 200 routines keep ten files with full names and both ids", () => {
+  const routines = Array.from({ length: 200 }, (_, r) => ({
+    files: Array.from({ length: 10 }, (_, f) => ({
+      id: "00000000-0000-4000-8000-" + String(r * 10 + f).padStart(12, "0"),
+      from: "00000000-0000-4000-9000-" + String(r * 10 + f).padStart(12, "0"),
+      name: '"'.repeat(255),
+      type: "application/vnd.clawtrate.page",
+      size: 25 * 1024 * 1024,
+      lost: true,
+    })),
+  }));
+  expect(enforce(ROUTINES, { routines })).toEqual({ routines });
 });
 
 describe("a model's row", () => {

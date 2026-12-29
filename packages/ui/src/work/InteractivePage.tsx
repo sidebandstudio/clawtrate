@@ -475,6 +475,7 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
       latest={versions.at(-1)?.artifactId ?? null}
       transcript={transcript}
       revises={connection.pageRevisions === true}
+      hasApps={connection.apps === true}
       {...(keepsApps && !props.onStop && { onSaveAsApp: saveAsApp })}
     />
   );
@@ -544,6 +545,7 @@ function PageSheet({
   latest,
   transcript,
   revises,
+  hasApps,
   onSaveAsApp,
   ...tools
 }: {
@@ -560,6 +562,8 @@ function PageSheet({
   transcript: Transcript | undefined;
   /** The engine gives a bot the page its edits are for. Without that they can't be applied. */
   revises: boolean;
+  /** The engine has apps. Without them one saved as an app has nowhere to open. */
+  hasApps: boolean;
   /** Makes an app of a version. */
   onSaveAsApp?: (version: string) => Promise<unknown>;
 } & PageTools) {
@@ -660,7 +664,8 @@ function PageSheet({
   const title = titleOf(shownFile);
   const version = shownFile.artifactId;
   // The first version saved is drawn as its app; this is one of the others.
-  const appId = [...earlier, file].find((each) => each.artifactId === version)?.app;
+  const savedAs = [...earlier, file].find((each) => each.artifactId === version)?.app;
+  const appId = hasApps ? savedAs : undefined;
   const result = version === null ? undefined : pageResult(taskKey, version);
   const live = useLiveFrame((visible || expanded) && drawn !== null, expanded, true);
   const inline = useRef<HTMLDivElement>(null);

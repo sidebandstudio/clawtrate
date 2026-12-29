@@ -90,6 +90,7 @@ import {
 } from "./devices/writes.ts";
 import { tells } from "./devices/waits.ts";
 import type { ListedRun } from "./checkins/state.ts";
+import { heldOfRead } from "./checkins/reads.ts";
 import { teamCheck } from "./checkins/team-check.ts";
 import type { UnreadRoutine } from "./checkins/unread.ts";
 import {
@@ -127,6 +128,7 @@ import { createKeyWay, KEY_PATH } from "./key-way.ts";
 import { noKeyOf, type EngineKey } from "./lan/key.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { readHelp, type HelpThere } from "./help.ts";
+import { APPS_OFF } from "./apps/on.ts";
 import { compiledSources } from "./apps/source.ts";
 import type { KeptAppSource } from "./apps/reads.ts";
 import type { HelpReach } from "./tools/check-bot.ts";
@@ -394,6 +396,8 @@ export interface EngineServerOptions {
   /** Gives every scope; at least `MIN_SECRET_CHARS` long. Never logged, never sent. */
   ownerSecret: string;
   host?: string;
+  /** The ids of a routine's files whose bytes are gone, of those not known to be; none without it. */
+  lostFiles?: (checkInId: string) => string[];
   /** The engine's own key: `/key` answers with it, and every `welcome` names it. */
   key?: EngineKey;
   /** 0, the default, lets the system pick. */
@@ -601,6 +605,8 @@ const UNDERSTANDS = "connection.understands";
 /** The call by which a connection says no one reads a task it follows, or reads it again. */
 const UNSEEN = "task.unseen";
 const PRESENT = "task.present";
+/** Whether `kind` is a command or a read of apps, which a build without them refuses (`apps/on.ts`). */
+const isOfApps = (kind: string): boolean => kind.startsWith("app.") || kind === "apps.removed";
 /** How long somebody counts as at a chat after the connection last said so (`task.present`). */
 const PRESENT_MS = 45_000;
 /** The call by which a carrier says what it did with a request the engine sent it (#3873). */
@@ -2453,6 +2459,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (refused !== undefined) return { t: "result", id, ok: false, reason: refused };
     // The rest of a call's commands still work, so one from before calls went off can be ended.
     if (kind === "call.start" && !callsOn) return { t: "result", id, ok: false, reason: CALLS_OFF };
+    if (APPS_OFF !== undefined && isOfApps(kind))
+      return { t: "result", id, ok: false, reason: APPS_OFF };
     if (!peopleManaged && PEOPLE_REQUESTS.has(kind))
       return { t: "result", id, ok: false, reason: PEOPLE_OFF };
     // With no team yet there is no role to go by, and none of these is anyone's but the owner's.
@@ -2688,6 +2696,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // owner's own, by their credential or a device they marked as theirs. A repeat of an earlier
       // command keeps who sent that one.
       const from = fromOf(scopes, deviceId);
+      // Run now never starts without a file of the routine: one gone is found and named first.
+      const lost =
+        kind === "checkin.run" || kind === "checkin.run.reviewed"
+          ? (options.lostFiles?.(String(payload.checkInId)) ?? [])
+          : [];
+      if (lost.length > 0)
+        record.commit({
+          id: `${REPORT_ID_PREFIX}checkin-lost:${randomUUID()}`,
+          kind: "checkin.lost",
+          payload: { checkInId: payload.checkInId, lost },
+          at: clock.now(),
+        });
       const { committed, receipt, events } = record.commit({
         isTheirs: (device) => isTheirCall(device, scopes, deviceId),
         id,
@@ -2862,6 +2882,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const refused =
       needs === undefined || leaves ? undefined : roleRefusal(role, kind, names.own());
     if (refused !== undefined) return { t: "answer", id, ok: false, reason: refused };
+    if (APPS_OFF !== undefined && isOfApps(kind))
+      return { t: "answer", id, ok: false, reason: APPS_OFF };
     if (
       (kind === "device.revoke" || kind === "device.rename") &&
       isKeptFrom(role, String(payload.deviceId))
@@ -2871,6 +2893,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "answer", id, ok: false, reason: PEOPLE_OFF };
     if (frame.t === "read" && kind === "task.waiting" && caller.cantWrite?.(String(payload.taskId)))
       return { t: "answer", id, ok: true, value: { count: 0, last: null } };
+    // A routine takes files only from a chat of its person's (`chosenFiles`): none is offered
+    // elsewhere, and it is told only whether its bot can run with those of theirs it was given.
+    if (
+      frame.t === "read" &&
+      kind === "checkin.files" &&
+      caller.cantWrite?.(String(payload.taskId))
+    ) {
+      const viewer = viewerOf(connection);
+      const held = record.view((state) => heldOfRead(state, payload, viewer));
+      return { t: "answer", id, ok: true, value: { uses: [], choose: [], ...(held && { held }) } };
+    }
     // A copy kept for an email's card opens only for its person, in an app that is sent the email
     // whole.
     if (
@@ -2941,7 +2974,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                       ? record.savedAnswers(who, connection.kinds, given)
                       : record.saveAnswer(who, connection.kinds, given, clock.now());
                   }
-                : kind.startsWith("app.") || kind === "apps.removed"
+                : isOfApps(kind)
                   ? (given: Payload) => {
                       const who = { viewer: viewerOf(connection), kinds: connection.kinds };
                       const read = record.readApp(kind, given, who);
@@ -3409,7 +3442,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (frame.stream === "shell") {
       connection.shell = true;
       connection.botTeams = frame.botTeams === true;
-      connection.apps = frame.apps === true;
+      connection.apps = APPS_OFF === undefined && frame.apps === true;
       connection.changes = frame.changes === true;
       connection.rows = undefined;
       connection.nth = 0;
@@ -3887,6 +3920,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefs: true,
       briefRoutines: true,
       routineGuards: true,
+      routineFiles: true,
       checksBots: true,
       proposalReceipts: true,
       pageRevisions: true,
@@ -3897,7 +3931,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       waitsAsSent: true,
       ...(given.includes("operate") && { handTo: {} }),
       botTeams: { proposals: true, open: true },
-      apps: true,
+      ...(APPS_OFF === undefined && { apps: true as const }),
       shellChanges: true,
       // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.
       // One moved here keeps its weekly limit, and arrives with all that limits it.

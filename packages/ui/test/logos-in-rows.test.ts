@@ -261,9 +261,8 @@ describe("the note above the composer for a limit near its end", () => {
   };
 
   it("#4656: names the engine's subscription by its program and given name, and a gateway's as before", () => {
-    expect(note(true)).toMatch(
-      /^Codex\u00a0·\u00a0Work reports 92% of its weekly limit used, [^.]*\.$/,
-    );
+    // #6734: with no time known for its reading, none is said.
+    expect(note(true)).toBe("Codex\u00a0·\u00a0Work reports 92% of its weekly limit used.");
     expect(note(false)).toMatch(
       /^OpenAI reports 92% .*\. It doesn&#x27;t say which of your OpenAI accounts\.$/,
     );

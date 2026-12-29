@@ -1150,6 +1150,9 @@ describe("#3617: a routine is the person's its words are from", () => {
         const said = who === "nobody" ? UNMARKED : routineOf(name);
         expect(await request(peer, "checkin.update", words), who).toMatchObject(said);
         expect(await request(peer, "checkin.run", { checkInId }), who).toMatchObject(said);
+        // #6571: nor what its runs are given to read.
+        const files = { checkInId, files: [] };
+        expect(await request(peer, "checkin.update", files), who).toMatchObject(said);
         // The words as they are, sent along with a new time, change nothing of them.
         const time = {
           checkInId,
@@ -1167,6 +1170,101 @@ describe("#3617: a routine is the person's its words are from", () => {
       expect(await request(e.peers.kit, "checkin.remove", { checkInId })).toMatchObject({
         ok: true,
       });
+    }
+  });
+
+  it("#6571: the files of a chat are offered to a routine only by whom its save takes them from", async () => {
+    const e = await engine();
+    const NAME = "Delivery.xlsx";
+    /** A chat of `from`'s with a file they sent there. */
+    const chatWith = (from: From) => {
+      const taskId = e.chat(from);
+      const { made } = e.done("message.send", { taskId, text: "Here." }, from).receipt;
+      const id = randomUUID();
+      e.db
+        .prepare(
+          `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
+           VALUES (?, ?, ?, ?, 'text/plain', 1, ?, 1)`,
+        )
+        .run(id, taskId, made[0]!, NAME, "a".repeat(64));
+      return { taskId, id };
+    };
+    const find = (peer: Peer, taskId: string) =>
+      request(peer, "checkin.files", { taskId, text: `Count ${NAME}.` }, "read");
+    const create = (peer: Peer, files: string[]) => {
+      const words = { botId: "ada", name: "Stock", text: "Count it.", target: "new-task" };
+      const schedule = { kind: "every", ms: 3_600_000, anchor: 0 };
+      return request(peer, "checkin.create", { ...words, schedule, files });
+    };
+    const NOTHING = { ok: true, value: { uses: [], choose: [] } };
+    const NOT_HERE = { ok: false, reason: "That file is not in this task." };
+
+    // With no team, every device that may change routines is the one person's.
+    const alone = chatWith(FROM.me);
+    for (const who of ["me", "kit", "nobody"] as const)
+      expect(await find(e.peers[who], alone.taskId), who).toMatchObject({
+        value: { uses: [{ id: alone.id, name: NAME }] },
+      });
+
+    e.team();
+    const chats = { me: alone, noor: chatWith(FROM.noor), kit: chatWith(FROM.kit) };
+    const sams = chatWith(FROM.sam);
+    for (const [who, peer] of Object.entries(e.peers)) {
+      for (const [whose, { taskId, id }] of Object.entries({ ...chats, sam: sams })) {
+        const at = `${who} in ${whose}'s`;
+        const found = await find(peer, taskId);
+        // A Member makes no routine, and so asks for none of this, in their own chat either.
+        if (who === "sam") {
+          expect(found, at).toMatchObject({ ok: false, reason: "not allowed" });
+          continue;
+        }
+        const theirs = who === whose || (who === "marked" && whose === "me");
+        if (!theirs) expect(found, at).toMatchObject(NOTHING);
+        else expect(found, at).toMatchObject({ value: { uses: [{ id, name: NAME }], choose: [] } });
+        // What isn't offered isn't taken either, also by its id.
+        const saved = await create(peer, [id]);
+        if (theirs) expect(saved, `${at}: ${String(saved.reason)}`).toMatchObject({ ok: true });
+        else expect(saved, at).toMatchObject(who === "nobody" ? UNMARKED : NOT_HERE);
+      }
+    }
+    // Where there is no such chat, it says so, as for anyone.
+    expect(await find(e.peers.kit, "none")).toMatchObject({
+      ...{ ok: false, reason: "That task does not exist." },
+    });
+
+    // Everyone reads what a routine keeps by name, as its words, and only its person copies it.
+    const checkInId = String(((await create(e.peers.kit, [chats.kit.id])).made as string[])[0]);
+    for (const [who, peer] of Object.entries(e.peers)) {
+      const { value } = await request(peer, "checkin.get", { checkInId }, "read");
+      const [kept, ...more] = (value as { files: Frame[] }).files;
+      expect(more).toEqual([]);
+      expect(kept, who).toEqual({
+        ...{ id: expect.any(String), name: NAME, type: "text/plain", size: 1 },
+        from: chats.kit.id,
+      });
+      const copy = await create(peer, [String(kept!.id)]);
+      if (who === "kit") expect(copy).toMatchObject({ ok: true });
+      else expect(copy.ok, who).toBe(false);
+    }
+
+    // Whether the bot can run with a file is told in any chat, but only of one that is the asker's.
+    const mark = e.db.prepare("INSERT INTO meta (key, value) VALUES (?, 'mail')");
+    for (const key of ["-in:" + chats.kit.taskId, "-in:" + checkInId, ":ada"])
+      mark.run("google-read" + key);
+    e.db.exec("UPDATE bots SET agent = 'opencode', model = NULL WHERE id = 'ada'");
+    const [{ id: keptId }] = (await request(e.peers.kit, "checkin.get", { checkInId }, "read").then(
+      ({ value }) => (value as { files: { id: string }[] }).files,
+    )) as [{ id: string }];
+    for (const [who, peer] of Object.entries(e.peers)) {
+      for (const { taskId } of [chats.me, chats.kit]) {
+        const asked = { taskId, text: "", files: [keptId, chats.kit.id] };
+        const { value } = await request(peer, "checkin.files", asked, "read");
+        const held = (value as { held?: { why: string; files: string[] } } | undefined)?.held;
+        if (who !== "kit") expect(held, who).toBeUndefined();
+        else expect(held?.files.sort()).toEqual([keptId, chats.kit.id].sort());
+        if (who === "kit")
+          expect(held?.why).toMatch(/^\S+ can't run on OpenCode\. Choose another /);
+      }
     }
   });
 

@@ -131,6 +131,11 @@ export type ConnectionState = {
   sendsAtReset?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
+  /**
+   * The engine keeps the files a routine's runs are given (its welcome's `routineFiles`). False on an
+   * engine from before, which would ignore them: none is offered or sent there.
+   */
+  routineFiles?: boolean;
   /** A bot here can find out why another can't answer (its welcome's `checksBots`). */
   checksBots?: boolean;
   /**

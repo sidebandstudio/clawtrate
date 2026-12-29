@@ -10,6 +10,7 @@ import {
   utf8Bytes,
   type Routine,
   type RoutineFields,
+  type RoutineFile,
   type RoutineSchedule,
 } from "@clawtrate/core";
 import { nextRun } from "@clawtrate/engine/schedule";
@@ -123,6 +124,10 @@ export type Draft = {
    * a new name never moves a saved time.
    */
   from: { key: string; schedule: RoutineSchedule } | null;
+  /** The files the person confirmed, and those the routine has; absent for none yet. */
+  files?: RoutineFile[];
+  /** Names the instruction has that the person left out, in lower case. */
+  without?: string[];
 };
 
 const scheduleKey = (draft: Draft) =>
@@ -202,10 +207,14 @@ export function usualZone(routines: Routine[], botId: string, complete = true): 
   return leaders.length === 1 ? leaders[0]![0] : null;
 }
 
-/** The draft moved to another bot: an untouched zone follows the bot (F-196); a chosen one stays. */
+/**
+ * The draft moved to another bot: an untouched zone follows the bot (F-196); a chosen one stays. Its
+ * files are of the bot it leaves, so they go.
+ */
 export function forBot(draft: Draft, botId: string, routines: Routine[], complete = true): Draft {
+  const { files: _files, without: _without, ...rest } = draft;
   return {
-    ...draft,
+    ...(botId === draft.botId ? draft : rest),
     botId,
     ...(draft.tzChosen ? {} : { tz: usualZone(routines, botId, complete) ?? "auto" }),
   };
@@ -247,6 +256,7 @@ function readDraft(routine: Routine, now: number): Draft {
     delivery: routine.delivery,
     tz: routine.schedule.tz ?? "auto",
     tzChosen: true,
+    ...(routine.files === undefined ? {} : { files: routine.files }),
   };
   const { schedule } = routine;
   if (routine.gated) return { ...base, locked: schedule };
@@ -367,6 +377,7 @@ export function fieldsOfDraft(draft: Draft): RoutineFields {
     schedule: scheduleOf(draft),
     target: draft.target,
     delivery: draft.delivery,
+    ...(draft.files === undefined ? {} : { files: draft.files }),
   };
 }
 
@@ -431,7 +442,7 @@ export function shortestGap(expr: string, tz: string, now: number): number | nul
   return gap;
 }
 
-export type Problems = Partial<Record<"name" | "text" | "when" | "cron", string>>;
+export type Problems = Partial<Record<"name" | "text" | "files" | "when" | "cron", string>>;
 
 const FLOOR = "Routines run at least 5 minutes apart.";
 const NEVER = "This never runs in the next eight years.";
@@ -581,6 +592,7 @@ export function mineOver(theirs: Draft, mine: { draft: Draft; base: RoutineField
       ? { when, time, days, count, unit, date, tz, cron, locked }
       : {}),
     ...(changed.includes("delivery") ? { delivery: mine.draft.delivery } : {}),
+    ...(changed.includes("files") ? { files: mine.draft.files ?? [] } : {}),
   };
 }
 

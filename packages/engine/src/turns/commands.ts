@@ -15,6 +15,7 @@ import {
   sameAllowed,
 } from "@clawtrate/agents";
 import { APP_GONE } from "../apps/apps.ts";
+import { APPS_OFF } from "../apps/on.ts";
 import { runsCommand } from "../bots/agent-commands.ts";
 import { doesByItself } from "../bots/ask-words.ts";
 import { ownerTold } from "../bots/changes.ts";
@@ -363,6 +364,8 @@ export function sendToTask(
     /** A bot's reply that came back: the task it was written in. */
     fromTask?: string;
     files?: NamedFile[];
+    /** The routine that keeps the `files` it copies; without it, they are the task's own. */
+    copiedFromRoutine?: string;
     links?: TaskLink[];
     byClient?: true;
     replyTo?: MessageReply;
@@ -1695,7 +1698,8 @@ const PERSON: Record<string, Decider> = {
       };
     const replyTo = repliedTo(state, task, command.payload.replyTo);
     if (replyTo === null) return { refused: NOT_IN_TASK };
-    const { app } = command.payload;
+    // With apps off the words go all the same, about none.
+    const app = APPS_OFF === undefined ? command.payload.app : undefined;
     const about = app === undefined ? undefined : state.app(app);
     if (app !== undefined && (!about || state.appLevel(about, task.botId) === "none"))
       return { refused: APP_GONE };
@@ -2985,6 +2989,7 @@ const RUNNER: Record<string, Decider> = {
         agent: String(command.payload.agent),
         rules: bot.rules,
         askFirst: bot.askFirst,
+        kept: true,
       }),
       status: "whole",
       ordinal: nextOrdinal(state, taskId),

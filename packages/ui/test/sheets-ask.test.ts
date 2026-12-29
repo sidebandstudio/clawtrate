@@ -13,6 +13,7 @@ import {
   type EngineLine,
   type GatewayAccount,
   type Routine,
+  type Task,
 } from "@clawtrate/core";
 import { createElement, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -116,6 +117,7 @@ async function show(
     subscribe: (watcher: () => void) => (watchers.add(watcher), () => watchers.delete(watcher)),
     send: () => new Promise(() => {}),
     invoke: (command: BridgeCommand) => (sent.push(command), answer(command)),
+    attach: () => Promise.resolve({ id: "a1" }),
   } as unknown as ClawtrateBridge;
   const page = () => createElement(BridgeProvider, { bridge, children: element(state) as never });
   let tree!: Renderer;
@@ -327,6 +329,62 @@ describe("a routine's sheet", () => {
     await leaveAll();
     await act(async () => answer({ status: "saved", routine: ROUTINE }));
     expect((await editor(EDIT)).value("e-text")).toBe(ROUTINE.text);
+  });
+
+  const PLAN = { id: "f1", name: "Beds.txt", type: "text/plain", size: 4 };
+  /** The sheet on an engine that keeps a routine's files; `give` lets the one on its way arrive. */
+  const withFiles = async () => {
+    const main = { botId: "pip", key: "main", title: "Pip", isMain: true } as Task;
+    let give: (file: object) => void = () => {};
+    const page = await editor(
+      EDIT,
+      stateOf({ routineFiles: true }, { tasksByBot: { pip: [main] } }),
+      ({ type }) =>
+        type === "addRoutineFile"
+          ? new Promise((resolve) => (give = resolve))
+          : new Promise(() => {}),
+    );
+    const choose = () =>
+      act(async () => {
+        const [input] = page.byId("routine-file");
+        const file = new File(["beds"], PLAN.name, { type: PLAN.type });
+        (input!.props.onChange as (event: object) => void)({
+          target: { files: [file], value: "" },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    const arrive = () => act(async () => give(PLAN));
+    return { ...page, choose, arrive };
+  };
+
+  it("#5912: a file chosen for a routine counts as a change, is there when the sheet opens again, and none once it is taken out", async () => {
+    const page = await withFiles();
+    await page.choose();
+    await page.arrive();
+    await page.escape();
+    expect(page.asks()).toBe(true);
+    await page.press("Keep editing");
+    expect(page.button("Remove Beds.txt")).toBeDefined();
+    await leaveAll();
+    const back = await withFiles();
+    expect(back.button("Remove Beds.txt")).toBeDefined();
+    await back.press("Remove Beds.txt");
+    await back.escape();
+    expect(back.asks()).toBe(false);
+    expect(back.gone.closed).toBe(1);
+  });
+
+  it("#5912: a file still on its way is asked about, and one that arrives meanwhile is there after Keep editing, to save", async () => {
+    const page = await withFiles();
+    await page.choose();
+    expect(page.button("Save changes")!.props.disabled).toBe(true);
+    await page.escape();
+    expect(page.asks()).toBe(true);
+    await page.arrive();
+    expect(page.asks()).toBe(true);
+    await page.press("Keep editing");
+    expect(page.button("Remove Beds.txt")).toBeDefined();
+    expect(page.button("Save changes")!.props.disabled).toBe(false);
   });
 
   for (const [what, change] of [

@@ -58,7 +58,7 @@
     - paragraph:
       - text: Otto can use up to
       - strong: 5,000,000 tokens
-      - text: .
+      - text: across all its subscriptions.
     - text: 1.64M used 5M
     - paragraph: 3,360,000 tokens left this week.
     - text: Tokens a week

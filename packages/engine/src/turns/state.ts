@@ -82,7 +82,7 @@ export const latestAttempt = (h: string) => `(SELECT latest.id FROM turns AS fir
 
 /** The failed turn's retry, as one JSON object; null with none. */
 const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 'state', state,
-    'why', why, 'retryTurnId', retry_turn_id) FROM retries WHERE retries.turn_id = turns.id)`;
+    'why', why, 'retryTurnId', retry_turn_id, 'week', json(week_json)) FROM retries WHERE retries.turn_id = turns.id)`;
 /** On a retry's own turn, the failed turn it tries again; null on any other. */
 const RETRY_OF = `(SELECT retries.turn_id FROM retries WHERE retries.retry_turn_id = turns.id)`;
 /** The model the turn's latest attempt asked for; null with none. */
@@ -189,6 +189,7 @@ function retryOfRow(row: Row): { retry?: TurnRetry } {
     state: TurnRetry["state"];
     why: string | null;
     retryTurnId: string | null;
+    week: TurnRetry["week"] | null;
   };
   const why = whyOf(kept.state, kept.why);
   return {
@@ -197,6 +198,7 @@ function retryOfRow(row: Row): { retry?: TurnRetry } {
       subscriptionId: kept.subscriptionId,
       state: kept.state,
       ...(why === null ? {} : { why }),
+      ...(kept.week && { week: kept.week }),
       ...(kept.retryTurnId === null ? {} : { retryTurnId: kept.retryTurnId }),
     },
   };

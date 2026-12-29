@@ -78,8 +78,8 @@ for (const [size, theme] of scenes) {
     test.use(contextFor(size, theme));
     test("#6641: says what Otto does by itself and when it asks", async ({ page }) => {
       const words =
-        "Otto can answer by itself and read most files on the computer it runs on. " +
-        "It asks before it changes files or runs a command.";
+        "With Ask before changes on, Otto can answer by itself and read most files on the " +
+        "computer it runs on, and asks before it changes files or runs a command.";
       await withLine(page, theme, words);
       await expect(page.getByText(words)).toBeInViewport();
       await page.mouse.move(0, 0);

@@ -7,10 +7,11 @@
 // subscription's own page, the one the turn's record names: a way there, never a write.
 
 import type { AccountsState, BotBinding, ConnectionState, GatewayAccount } from "@clawtrate/core";
-import { useEffect, useId, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
+import { useWeekOutlasts } from "../usage/WeekRetry.tsx";
 import type { RunNowParts } from "../routines/RunNow.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
 import { changedSince, leftOut, movedEffort, reviewedStart } from "./reviewed-start.ts";
@@ -159,6 +160,7 @@ export function UsedUp({
   retry,
   atReset = null,
   runNow,
+  announce = () => {},
 }: {
   runId: string;
   /** The chat it is in. */
@@ -174,6 +176,7 @@ export function UsedUp({
   atReset?: AtReset | null;
   /** On a routine's run: Run now, where a person's message is sent again. */
   runNow?: RunNowParts | undefined;
+  announce?: ((text: string) => void) | undefined;
 }) {
   const bridge = useBridge();
   const now = useNow();
@@ -187,6 +190,15 @@ export function UsedUp({
     binding.account === used.account.id
       ? undefined
       : accounts.accounts.find((each) => each.id === binding.account);
+  // Paused for the week past that reset, the message would only be stopped again.
+  const outlastsId = useId();
+  const ownButton = useRef<HTMLButtonElement>(null);
+  const outlasts = useWeekOutlasts({
+    botId: binding.botId,
+    at: movedTo === undefined && atReset ? atReset.at : null,
+    ...{ now, announce },
+    fallbackFocus: atReset?.button ?? ownButton,
+  });
   // Its writes only on a connection that is connected and may manage, as the engine's other writes.
   const live = connection.status === "connected" && connection.canManage;
   // Try again only where it wouldn't just stop again: moved. Past the reset, the not-run card shows.
@@ -261,6 +273,12 @@ export function UsedUp({
       {movedTo === undefined && atReset && (
         <WaitsForReset atReset={atReset} now={now} className="fr-line" />
       )}
+      {outlasts.words && (
+        <p id={outlastsId} className="fr-line" data-testid="week-outlasts">
+          {outlasts.words}
+        </p>
+      )}
+      {outlasts.after}
       {other && effort && (
         <p className="fr-line" id={effortId}>
           {`${providerName(other, accounts.accounts)} · `}
@@ -277,14 +295,16 @@ export function UsedUp({
       {((canRetry && !retry.refusing) || runs || other || movedTo === undefined) && (
         <div className="fr-acts">
           {runs}
+          {outlasts.button}
           {again && (
             <button
               ref={again.button}
               type="button"
               className="button"
               data-size="sm"
-              data-variant="primary"
+              {...(outlasts.words === null && { "data-variant": "primary" })}
               data-testid="try-at-reset"
+              aria-describedby={outlasts.words === null ? undefined : outlastsId}
               disabled={again.busy}
               onClick={() => again.set(false)}
             >

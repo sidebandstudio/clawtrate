@@ -1,6 +1,7 @@
-import type { Bot, ConnectionState, Routine } from "@clawtrate/core";
+import type { Bot, ConnectionState, Routine, RoutineChatFile, RoutineFile } from "@clawtrate/core";
 import {
   fullWhen,
+  otherZone,
   routineZone,
   scheduleWords,
   viewerZone,
@@ -24,6 +25,38 @@ export const ROUTINE_SAID = {
   cantRestore: (name: string, bot: string) => `This engine can't bring back ${ofBot(name, bot)}.`,
   /** Undo of a delete after it was purged, an hour on. */
   gone: (name: string, bot: string) => `Couldn't put back ${ofBot(name, bot)}: it's gone for good.`,
+} as const;
+
+/** The files a routine keeps, in its editor and on its page. */
+export const ROUTINE_FILES = {
+  label: "Files",
+  add: "Add a file",
+  which: (name: string) => `Which ${name} should it use?`,
+  /** One of several files of a name, by who sent it, when, and its size. */
+  one: (file: RoutineChatFile, at: string, size: string) =>
+    `${file.by === "bot" ? "From the bot" : "From you"}, ${at}, ${size}`,
+  none: "Don't use one",
+  /** Files of one name past the newest the engine lists. */
+  older: (count: number) =>
+    count === 1
+      ? "1 older file with this name isn't shown."
+      : `${count} older files with this name aren't shown.`,
+  /** Names past the most the engine lists. */
+  more: (count: number) =>
+    `The instructions name ${count} more ${count === 1 ? "file" : "files"} than can be shown. Name fewer.`,
+  /** `chat`: the open chat's title, or null for the bot's own chat. */
+  from: (chat: string | null, bot: string) =>
+    `Named in the instructions, from ${chat === null ? `your chat with ${bot}` : `“${chat}”`}.`,
+  /** Said when a save finds files the person hasn't seen yet. */
+  look: "Check the files it will use, then save.",
+  failed: "Couldn't look for files in this chat. Add the ones it needs.",
+  /** Why it doesn't run, on its page. */
+  lost: (files: readonly RoutineFile[]) => {
+    const names = files.filter((file) => file.lost).map((file) => file.name);
+    return names.length === 1
+      ? `${names[0]} is missing. This routine won't run until you choose it again.`
+      : `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are missing. This routine won't run until you choose them again.`;
+  },
 } as const;
 
 /** The notice's way back. */
@@ -54,6 +87,8 @@ export const RUN_REVIEW = {
   /** The engine gave no guard: the chat it runs in is archived or gone, or it is an older engine. */
   noGuard:
     "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
+  /** The files its run is given, by name. */
+  files: (names: string) => `Files: ${names}`,
   newChat: (bot: string) => `Runs in a new chat with ${bot}`,
   firstChat: (bot: string) => `Runs in its own chat with ${bot}, made at its first run`,
   thisChat: (bot: string) => `Runs in this chat with ${bot}`,
@@ -102,6 +137,31 @@ export const zoneOf = (routine: Pick<Routine, "schedule">) =>
 /** "today at 8:00 AM", "Dec 15 at 8:00 AM", in `tz`. */
 const whenAt = (ms: number, now: number, tz: string) =>
   when(ms, now, tz).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1");
+
+/** `whenAt` in the routine's zone, named where it isn't the viewer's. */
+export function ownWhen(ms: number, now: number, routine: Routine): string {
+  return [whenAt(ms, now, zoneOf(routine)), otherZone(routine)].filter(Boolean).join(" ");
+}
+
+/** Two runs of a routine with one time of day are at least this far apart, as the clocks change. */
+const RUNS_APART_MS = 23 * 60 * 60_000;
+
+/**
+ * A one-time routine turns off after a miss. Pausing a repeating one hides its old miss.
+ * The engine names one time it was due and when it found nothing had run since. Where another run
+ * could have been due in between, both times are said, and no other time is made up.
+ */
+export function missedWords(routine: Routine, now: number): string | null {
+  if (routine.lastSkip !== "missed" || !(routine.enabled || routine.schedule.kind === "at"))
+    return null;
+  // An engine from before it kept the time names none.
+  const { lastDueAt: due, lastRunAt: found, schedule } = routine;
+  if (due === undefined) return "Missed its last run.";
+  const onceADay = schedule.kind !== "cron" || !scheduleWords(schedule).written;
+  if (found === null || found <= due || (onceADay && found - due < RUNS_APART_MS))
+    return `Didn't run ${ownWhen(due, now, routine)}.`;
+  return `Didn't run between ${whenAt(due, now, zoneOf(routine))} and ${ownWhen(found, now, routine)}.`;
+}
 
 /**
  * When a routine runs next, for a list or a sentence that says no schedule: "tomorrow at 8:15 AM",

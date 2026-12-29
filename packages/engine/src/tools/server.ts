@@ -94,6 +94,7 @@ import { RUN_SETTING_TOOLS } from "./run-settings.ts";
 import { ACCESS_TOOLS } from "./access-settings.ts";
 import { ASKED_BOT_TOOLS } from "./asked-bots.ts";
 import { removeSubscription, SETTING_CHANGE_TOOLS } from "./change-setting.ts";
+import { APPS_OFF } from "../apps/on.ts";
 import { APP_TOOLS } from "./apps.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
@@ -123,7 +124,13 @@ import {
 
 export const MCP_PATH = "/mcp";
 /** What may leave a stored file that nothing holds. */
-const SWEPT_AFTER = new Set(["task.deleted", "bot.purged", "turn.cancelled", "file.dropped"]);
+const SWEPT_AFTER = new Set([
+  "task.deleted",
+  "bot.purged",
+  "turn.cancelled",
+  "file.dropped",
+  "checkin.purged",
+]);
 /** A request's body is read up to this many bytes; a longer one is answered 413. */
 export const MAX_TOOL_REQUEST_BYTES = 256 * 1024;
 /**
@@ -152,7 +159,7 @@ export const TOOLS: readonly Tool[] = [
   messageTask,
   scheduleCheckIn,
   ...ROUTINE_TOOLS,
-  ...APP_TOOLS,
+  ...(APPS_OFF === undefined ? APP_TOOLS : []),
   makeBot,
   listBotTeams,
   proposeBotTeam,
@@ -353,6 +360,8 @@ export interface ToolEndpointOptions {
   /** The store in `home`, when the engine shares it; else the endpoint opens it. */
   files?: FileStore;
   clock?: { now(): number };
+  /** The engine's log, told why a page's temporary browser failed. */
+  log?: (line: string) => void;
 }
 
 /** A task that the engine's Mac is held for now, and each change of it. */
@@ -609,9 +618,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
 
   // A turn's end ends what waits on it, and so does a Stop of it: an answer given meanwhile is a
   // message, not one for a call being cut off. A question it asked stays open. The files of a deleted
-  // task, a purged bot, a cancelled message and a dropped file go.
+  // task, a purged bot or routine, a cancelled message and a dropped file go, and those a routine is
+  // given no more.
   const unsubscribe = record.subscribe((event) => {
-    if (SWEPT_AFTER.has(event.kind)) sweepFiles();
+    if (
+      SWEPT_AFTER.has(event.kind) ||
+      (event.payload.files !== undefined && event.kind === "checkin.changed")
+    )
+      sweepFiles();
     if (event.kind === "computer.changed" && event.payload.on === false) {
       const { botId, taskId } = event.payload;
       if (taskId === undefined) computer?.revoke(botId);
@@ -713,6 +727,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.help === undefined ? {} : { help: options.help }),
     checks,
     now: () => clock.now(),
+    ...(options.log === undefined ? {} : { log: options.log }),
     ...(options.skills === undefined ? {} : { skills: options.skills() }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),

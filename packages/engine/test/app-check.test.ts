@@ -657,6 +657,27 @@ it.skipIf(!browserPath())(
 );
 
 it.skipIf(!browserPath())(
+  "#6977: Enter in a field that has the focus sends an app's form once, also while the key is held",
+  { timeout: 60_000 },
+  async () => {
+    const result = await looked("jsx", LOG, {
+      check: `await fill("Exercise", "Row"); await fill("Weight", 95);
+        let sent = 0;
+        document.addEventListener("submit", () => sent++);
+        for (const field of document.querySelectorAll("form input")) {
+          field.focus();
+          field.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+          for (const repeat of [false, true, true])
+            field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, repeat }));
+        }
+        if (sent !== 2) throw new Error("Sent " + sent + " times.");
+        wrote(); await see("Row 95");`,
+    });
+    expect(result.problems).toEqual([]);
+  },
+);
+
+it.skipIf(!browserPath())(
   "#6634: Enter never presses Save where it is disabled, or from another button",
   { timeout: 60000 },
   async () => {

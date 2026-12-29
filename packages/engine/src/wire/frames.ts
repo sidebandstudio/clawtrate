@@ -821,6 +821,51 @@ export interface HandedFile {
   document?: TaskDocument;
 }
 
+/** A file a routine keeps, given to each of its runs. */
+export interface RoutineFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** Its bytes are gone: the routine doesn't run until it is chosen again or removed. */
+  lost?: true;
+  /** The file it was copied from, as `checkin.create` or `checkin.update` named it. */
+  from?: string;
+}
+
+/** A file of a chat, as `checkin.files` offers it to a routine. The id is of those exact bytes. */
+export interface ChatFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** When it came into the chat, in milliseconds since the epoch. */
+  at: number;
+  by: "person" | "bot";
+}
+
+/** `checkin.files` gives at most this many files of one name, the newest. */
+export const SAME_NAME_MAX = 20;
+/** `checkin.files` gives at most this many names, and this many files to choose among in all. */
+export const NAMED_FILES_MAX = 50;
+export const FILES_TO_CHOOSE_MAX = 200;
+
+/**
+ * What `checkin.files` answers of a chat and a routine's words: the files the words name, `uses`,
+ * and those they can't tell apart, `choose`: the files of one name that differ. What is past the
+ * most it gives is counted, never left out in silence: `more` names, and `more` older files of one.
+ */
+export interface FilesForRoutine {
+  uses: ChatFile[];
+  choose: { name: string; files: ChatFile[]; more?: number }[];
+  more?: number;
+  /**
+   * Those of these files and the ones the read names that may hold what was read of a Google account,
+   * where the bot can't run with that on what it runs on now, and `why`, as a run there would say.
+   */
+  held?: { why: string; files: string[] };
+}
+
 /** `task.exchange` answers at most this many messages a page, and this many when none is asked. */
 export const EXCHANGE_PAGE = 50;
 /**
@@ -2032,6 +2077,11 @@ export interface TurnRetry {
   subscriptionId: string;
   state: "scheduled" | "queued" | "cancelled";
   why?: RetryWhy;
+  /**
+   * With `not-runnable`, when it was its bot's weekly limit that refused the message at its time:
+   * that limit, and when new work can start. An app from before shows the `why` alone.
+   */
+  week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
   retryTurnId?: string;
 }
 
@@ -5098,6 +5148,12 @@ export type ServerFrame =
       briefs?: true;
       /** Brief routines can stay in a chosen chat and respect `deliver.phone: false`. */
       briefRoutines?: true;
+      /**
+       * `checkin.create` and `checkin.update` take `files`, the ids of the files each run is given,
+       * and `checkin.files` says which a chat has. An engine without it ignores them, so an app
+       * offers a routine's files only after this.
+       */
+      routineFiles?: true;
       /**
        * `checkin.create` and `checkin.update` take a `proposal`, the card of a proposed brief they
        * were pressed on, and write its receipt on its line or refuse whole. An engine without it

@@ -38,7 +38,7 @@ import { dropHeldIn, ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
-import { ANYONES, LAST_SAID, LAST_SHOWN } from "./shown.ts";
+import { LAST_SAID, LAST_SHOWN, TIMES_ITS_TASK } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
@@ -418,7 +418,7 @@ function routineTasks(db: DatabaseSync): Map<string, ShellRoutine> {
  */
 const ACTIVITY_AT = `COALESCE(
   (SELECT recent.created_at FROM (SELECT created_at, check_in_id, turn_id, ordinal FROM messages
-      WHERE task_id = tasks.id AND ${ANYONES}
+      WHERE task_id = tasks.id AND ${TIMES_ITS_TASK}
       ORDER BY ordinal DESC LIMIT ${ACTIVITY_SCAN_ROWS}) AS recent
     WHERE recent.check_in_id IS NULL AND NOT EXISTS (SELECT 1 FROM turns
       JOIN messages AS asked ON asked.id = turns.message_id
@@ -865,7 +865,12 @@ export const TASK_READERS: Record<string, Reader> = {
       const found = parts.get(String(row.id))!;
       const markdown = String(found.text);
       const most = Math.min(unread, EXCERPT_MESSAGE_CHARS);
-      const words = markdown.length <= most ? drawnWords(markdown) : null;
+      // A person's own, or a routine's, is drawn as a person's message is.
+      const typed =
+        row.role === "person" &&
+        row.brief !== 1 &&
+        (row.from_bot == null || row.check_in_id != null);
+      const words = markdown.length <= most ? drawnWords(markdown, typed) : null;
       if (words === null) return { excerpt: excerpt(String(row.hit), folded) };
       unread -= markdown.length;
       const plain = oneLine(`${words} ${String(found.file_names)}`);

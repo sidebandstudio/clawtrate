@@ -52,8 +52,10 @@ export function createCheckInScheduler(options: {
   away?: (botId: string) => { away: string; two?: true } | undefined;
   /** Whether the turn does nothing but wait for an answer, and may end for its routine's next run. */
   mayEnd?: (turnId: string) => boolean;
+  /** The ids of the routine's files whose bytes are gone, of those not known to be. */
+  lostFiles?: (checkInId: string) => string[];
 }): CheckInScheduler {
-  const { record, clock, recheckBot, away, mayEnd } = options;
+  const { record, clock, recheckBot, away, mayEnd, lostFiles } = options;
   let cancel: (() => void) | undefined;
   let lastError: unknown;
   /** The last time the computer slept: two ticks came much further apart than `TICK_MS`. */
@@ -75,6 +77,7 @@ export function createCheckInScheduler(options: {
         if (waits) continue;
         const payload = { checkInId: id, slot };
         const last = record.view((state) => state.lastSentRun(id)?.turnId) ?? undefined;
+        const lost = lostFiles?.(id) ?? [];
         const fired = record.commit({
           id: fireCommandId(id, slot),
           kind: "checkin.fire",
@@ -83,6 +86,7 @@ export function createCheckInScheduler(options: {
             ...away?.(botId),
             ...(last !== undefined && mayEnd?.(last) && { ends: last }),
             ...(slept && slot > slept.from && slot <= slept.to && { asleep: true }),
+            ...(lost.length > 0 && { lost }),
           },
           at: now,
         });

@@ -174,7 +174,9 @@ it("#6492: the line under Ask before changes says what the switch means now, tur
   let write = Promise.withResolvers<void>();
   const save = vi.fn(() => write.promise);
   const show = (permissions: "ask" | "full") =>
-    createElement(BotAskFirst, { name: "Ada", permissions, admin: true, changed: null, save });
+    createElement(BotAskFirst, {
+      ...{ name: "Ada", agent: "opencode", permissions, admin: true, changed: null, save },
+    });
   const open = async (permissions: "ask" | "full") => {
     if (tree) await act(() => tree!.unmount());
     await act(() => {
@@ -189,10 +191,7 @@ it("#6492: the line under Ask before changes says what the switch means now, tur
     one("bot-ask-first-switch").props["aria-checked"],
     text(one("bot-ask-first-line")),
   ];
-  const on = [
-    true,
-    "Ada asks you before it changes anything or runs a command that changes something.",
-  ];
+  const on = [true, "Ada asks you before it changes anything or runs a command."];
   const off = [false, "Ada can change or delete files and run commands without checking with you."];
   for (const [from, to, before, after] of [
     ["ask", "full", on, off],
@@ -241,7 +240,7 @@ it("#6492: with a rule to ask, what Ask before changes says follows the switch b
   const save = vi.fn(() => write.promise);
   const show = (permissions: "ask" | "full", ruled = true) =>
     createElement(BotAskFirst, {
-      ...{ name: "Ada", permissions, admin: true, changed: null, ruled, save },
+      ...{ name: "Ada", agent: "opencode", permissions, admin: true, changed: null, ruled, save },
     });
   const press = async () => {
     write = Promise.withResolvers<void>();
@@ -251,7 +250,7 @@ it("#6492: with a rule to ask, what Ask before changes says follows the switch b
     const { "aria-checked": on } = one("bot-ask-first-switch").props;
     return [on, text(one("bot-ask-first-line"))];
   };
-  const asks = "Ada asks you before it changes anything or runs a command that changes something.";
+  const asks = "Ada asks you before it changes anything or runs a command.";
   const free =
     "Ada can change or delete files and run commands without checking with you. A rule can still make it ask.";
   await act(() => {

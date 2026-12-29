@@ -1,6 +1,7 @@
 // The app's second copy of unsent messages (#6853), from the page's storage to the file and back.
 // Each start here is a page and a main process of its own, over the storage and folder it is given.
 import {
+  entryValue,
   forgetWords,
   keepWords,
   readDraftApp,
@@ -15,8 +16,10 @@ import {
   provenLegacyScope,
   SINCE,
 } from "../src/legacy-drafts.ts";
+import { writeWords } from "../src/secret-draft.ts";
 import { followStorageWrites } from "../src/storage-writes.ts";
-import type { DraftCopyHost, DraftCopyState } from "@clawtrate/core";
+import { isCopiedDraft, type DraftCopyHost, type DraftCopyState } from "@clawtrate/core";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import type * as Files from "node:fs";
 import { join } from "node:path";
@@ -626,3 +629,90 @@ it.skipIf(process.platform === "win32")(
     expect(statSync(join(dir, "words")).mode & 0o777).toBe(0o600);
   },
 );
+
+it("#6864: a draft and what it answers are in the copy as one entry, line for line, and back as that", async () => {
+  const dir = tempDir("unsent-words-");
+  const entry = `clawtrate.draft-entry.${CHAT}d`;
+  const { store } = await start(dir);
+  const text = 'North \n\n"u1:q2"\nsecond\r\nthird\n';
+  writeWords(`${CHAT}d`, text, { answers: null, meant: "u1:q1" });
+  await quiet();
+  const value = entryValue(text, "u1:q1");
+  expect([...store.items].filter(([name]) => isCopiedDraft(name))).toEqual([[entry, value]]);
+  expect(fileOf(dir)).toEqual({ [entry]: value });
+  expect((await start(dir)).store.getItem(entry)).toBe(value);
+  // Words an earlier version typed on a storage of its own stand alone.
+  const other = await start(dir, storageOf([[`${WORDS}d`, "Water the beds"]]));
+  expect([...other.store.items].filter(([name]) => isCopiedDraft(name))).toEqual([
+    [`${WORDS}d`, "Water the beds"],
+  ]);
+  expect(fileOf(dir)).toEqual({ [`${WORDS}d`]: "Water the beds" });
+});
+
+it("#6864: words of an earlier version become an entry without the copy holding a part of either", async () => {
+  const dir = tempDir("unsent-words-");
+  const entry = `clawtrate.draft-entry.${CHAT}e`;
+  const { words } = await start(dir, storageOf([[`${WORDS}e`, "Water the beds"]]));
+  const seen: object[] = [];
+  const change = words.change;
+  words.change = (...given) => {
+    change(...given);
+    words.now();
+    seen.push(fileOf(dir));
+  };
+  writeWords(`${CHAT}e`, "Water the beds today", { answers: null, meant: null });
+  await step();
+  expect(seen).toEqual([{ [entry]: entryValue("Water the beds today", null) }]);
+});
+
+it("#6864: a secret typed over an answer is in neither place, and the answer is in both with its question", async () => {
+  const dir = tempDir("unsent-words-");
+  const entry = `clawtrate.draft-entry.${CHAT}f`;
+  const { store, words } = await start(dir);
+  writeWords(`${CHAT}f`, "The north one", { answers: null, meant: "u1:q1" });
+  await quiet();
+  for (const secret of ["made-up", "made-up-gate-key"])
+    writeWords(`${CHAT}f`, secret, { answers: "u1:q2" });
+  await quiet();
+  words.now();
+  const value = entryValue("The north one", "u1:q1");
+  expect([store.getItem(entry), fileOf(dir)]).toEqual([value, { [entry]: value }]);
+  const all = readdirSync(dir).map((name) => readFileSync(join(dir, name), "utf8"));
+  expect([...all, ...store.items.values()].join()).not.toContain("made-up");
+  expect((await start(dir)).store.getItem(entry)).toBe(value);
+});
+
+it("#6864: a copy that still has questions kept apart gives back all its words, and those questions to nobody", async () => {
+  const dir = tempDir("unsent-words-");
+  const name = `clawtrate.draft-answers.${CHAT}`;
+  // As the version before wrote it.
+  const drafts = [
+    [WORDS, "Water the beds"],
+    [name, "u1:q1"],
+    [FILES, '[{"id":"a"}]'],
+  ];
+  const body = JSON.stringify({ id: "a", drafts });
+  const sha256 = createHash("sha256").update(body).digest("hex");
+  writeFileSync(join(dir, "words"), `${JSON.stringify({ sha256 })}\n${body}`);
+  const { store } = await start(dir);
+  expect(store.getItem(WORDS)).toBe("Water the beds");
+  expect(store.getItem(FILES)).toBe('[{"id":"a"}]');
+  expect(store.getItem(name)).toBeNull();
+  expect(readdirSync(dir)).toEqual(["words"]);
+  expect(fileOf(dir)).not.toHaveProperty([name]);
+});
+
+it("#6864: a copy with a kind of entry this version doesn't know is put by whole, and none of it is lost", async () => {
+  const dir = tempDir("unsent-words-");
+  const drafts = [
+    [WORDS, "Water the beds"],
+    [`clawtrate.draft-later.${CHAT}`, "Of a later version"],
+  ];
+  const body = JSON.stringify({ id: "a", drafts });
+  const sha256 = createHash("sha256").update(body).digest("hex");
+  const file = `${JSON.stringify({ sha256 })}\n${body}`;
+  writeFileSync(join(dir, "words"), file);
+  await start(dir, storageOf([[WORDS, "Still here"]]));
+  const by = readdirSync(dir).filter((name) => name.startsWith("words.aside-"));
+  expect(by.map((name) => readFileSync(join(dir, name), "utf8"))).toEqual([file]);
+});
