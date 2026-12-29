@@ -60,18 +60,19 @@ export function quitQuestion(engine: NonNullable<Engine>): string | null {
   return `${noticeName(bot?.name ?? "") ?? "A bot"} is still working. Quit and stop it?`;
 }
 
-/** The bots with a run the engine's stop ends: at work, or waiting for approval. */
+/** The bots with a run the engine's stop ends: at work, or waiting for approval or a hidden answer. */
 export const stoppedBotIds = ({ tasksByBot }: NonNullable<Engine>): string[] =>
   Object.keys(tasksByBot).filter((id) => tasksByBot[id]!.some(endsWithEngine));
 
-/** `quitQuestion`, and its words where a bot it stops isn't at work but waits for approval. */
+/** `quitQuestion`, and its words where quitting also ends a request. */
 function stopQuestion(engine: NonNullable<Engine>, stops: string[]): string | null {
   const working = workingBotIds(engine).length;
-  if (stops.length === working) return quitQuestion(engine);
+  const hidden = stops.some((id) => engine.tasksByBot[id]!.some((task) => task.liveHiddenQuestion));
+  if (!hidden && stops.length === working) return quitQuestion(engine);
   if (stops.length > 1)
-    return `${stops.length} bots are ${working ? "still working or " : ""}waiting for approval. Quit and stop them?`;
+    return `${stops.length} bots are ${working ? "still working or " : ""}waiting for ${hidden ? "you" : "approval"}. Quit and stop them?`;
   const bot = engine.bots.find((bot) => bot.id === stops[0]);
-  return `${noticeName(bot?.name ?? "") ?? "A bot"} is waiting for approval. Quit and stop it?`;
+  return `${noticeName(bot?.name ?? "") ?? "A bot"} is waiting for ${hidden ? "a hidden answer" : "approval"}. Quit and stop it?`;
 }
 
 /**

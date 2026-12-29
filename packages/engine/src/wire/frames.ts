@@ -1987,7 +1987,10 @@ export interface Turn {
    * `turn.began` too. Not there when it asked for none (the program's own default), or never began.
    */
   model?: string;
-  /** What the program reported for this run, independently of the requested model. */
+  /**
+   * What the program reported for this run, independently of the requested model. An id with a
+   * slash only as the list of its subscription had it, on the computer it ran on (`runReport`).
+   */
   ranModel?: string;
   ranEffort?: string;
   /**
@@ -3663,13 +3666,32 @@ export const MODEL_EFFORTS_MAX = 10;
 /** The longest text of a model; a longer name is cut, a longer id or effort left out. */
 export const MODEL_TEXT_MAX_CHARS = 100;
 
-/** Only plain model ids and effort levels belong in a run's details. No addresses or paths. */
-export function runReport(model: unknown, effort: unknown): Pick<Turn, "ranModel" | "ranEffort"> {
+/** A plain model id: a dot only before a digit, so no file or address. */
+const isPlainId = (id: string): boolean =>
+  /^[a-z0-9_-]+(?:\.\d[a-z0-9_-]*)*$/i.test(id) && !/^\d+\.\d+\.\d+\.\d+$/.test(id);
+
+/** An id with its maker before a slash, as OpenCode lists them. A folder can look the same. */
+function isMakersId(id: string): boolean {
+  const [maker, ...rest] = id.split("/");
+  const isPart = (part: string) =>
+    /^@?[\w.:+~-]+(?:@\w+)?$/.test(part) && !/^(?:\.+|\d+\.\d+\.\d+\.\d+(?::\d+)?)$/.test(part);
+  return isPlainId(maker!) && rest.length > 0 && rest.every(isPart);
+}
+
+/**
+ * Only model ids and effort levels belong in a run's details. No addresses or paths. One with a
+ * slash counts only with `listed`: to the engine, that the list of the run's own subscription has
+ * it; to what reads the record, that the run names its subscription, as the engine kept no other.
+ */
+export function runReport(
+  model: unknown,
+  effort: unknown,
+  listed: boolean,
+): Pick<Turn, "ranModel" | "ranEffort"> {
   return {
     ...(typeof model === "string" &&
     model.length <= MODEL_TEXT_MAX_CHARS &&
-    /^[a-z0-9_-]+(?:\.\d[a-z0-9_-]*)*$/i.test(model) &&
-    !/^\d+\.\d+\.\d+\.\d+$/.test(model)
+    (isPlainId(model) || (listed && isMakersId(model)))
       ? { ranModel: model }
       : {}),
     ...(typeof effort === "string" &&
@@ -3922,6 +3944,8 @@ export interface ShellTask extends Task {
    * `OPEN_REQUESTS_MAX`: a request it doesn't list may still be open.
    */
   openRequests?: ShellOpenRequest[];
+  /** A running turn has an open question that takes a hidden answer, even if it isn't first. */
+  liveHiddenQuestion?: true;
   /**
    * When its last message came that is no routine's run's, neither the routine's message nor what
    * its bot wrote in that run; null for a task that holds nothing else. Absent from an engine

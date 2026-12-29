@@ -13,6 +13,7 @@ import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 import { BackIcon, CloseIcon } from "../icons.tsx";
+import { forgetAppWrites } from "../kept-drafts.ts";
 import { browserDownload, hostSave } from "../work/download.ts";
 import { AppTile } from "./AppTile.tsx";
 import { activityValue, entryFacts } from "./words.ts";
@@ -114,6 +115,7 @@ export function AppHistory({
             ? { type: "purgeApp", appId: app.id, removedAt: app.removedAt, stamp }
             : { type: "restoreApp", appId: app.id, stamp },
         );
+        if (remove && gatewayId !== null) forgetAppWrites(gatewayId, app.id);
         setNotice(remove ? `Deleted ${app.name} for good` : `Restored ${app.name}`);
       } finally {
         refresh();

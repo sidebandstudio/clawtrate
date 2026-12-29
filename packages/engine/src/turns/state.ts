@@ -148,7 +148,7 @@ export const toTurn = (row: Row): Turn => ({
   resetsAt: orNull(row.resets_at, Number),
   ...(row.subscription_id == null ? {} : { subscriptionId: String(row.subscription_id) }),
   ...(row.model == null ? {} : { model: String(row.model) }),
-  ...runReport(row.ran_model, row.ran_effort),
+  ...runReport(row.ran_model, row.ran_effort, row.subscription_id != null),
   stopReason: row.stop_reason === "limit" ? "limit" : null,
   handed: row.handed === 1,
   ...handoffsOfRow(row),

@@ -826,6 +826,8 @@ export type Task = {
    * doesn't list them all: then a request it doesn't name may still be open.
    */
   openRequests?: string[];
+  /** One of the running turn's questions needs a hidden answer, which ends with the run. */
+  liveHiddenQuestion?: true;
   /**
    * On the engine, only for the person who linked the bot in Slack or Discord: what waits for them
    * there, or is going out for them, oldest first (#4187). Whatever the task's status is.
@@ -1803,6 +1805,11 @@ export type ImportCounts = Record<string, number>;
 export type ImportBotPreview = {
   source: string;
   name: string;
+  /**
+   * For one not here yet, while another bot here has its name: the label it comes over with, which
+   * tells them apart. Absent from an older engine, which gives it none.
+   */
+  namesakeLabel?: string;
   /** The model it ran on there, when the engine names it. */
   model?: string;
   skills: number;

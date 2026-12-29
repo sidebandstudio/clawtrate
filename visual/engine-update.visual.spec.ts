@@ -424,6 +424,42 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card(page)).toContainText("Updating Clawtrate on Devbox…");
     });
 
+    for (const [app, label] of [
+      ["offered", "Download"],
+      ["ready", "Restart"],
+    ] as const)
+      test(`#6922: Enter pressed three times on the wait never presses the app's own ${label}`, async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          `scene=main&engine=on&panel=closed&${OTTO_DISK}&updates=${app}&engineupdate=working`,
+        );
+        await showList(page);
+        const surface = await openPanel(page);
+        const own = surface.getByRole("button", { name: label, exact: true });
+        await expect(own).toBeFocused();
+        await surface.getByRole("button", { name: "Update when it finishes" }).press("Enter");
+        await expect(surface).toHaveCount(0);
+        await expect(button(page)).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(surface).toBeFocused();
+        await expect(surface).toHaveAccessibleName("Clawtrate 0.2.0");
+        await page.keyboard.press("Enter");
+        await expect(surface).toContainText("updates once Otto finishes");
+        // Pressed, it would have closed the panel and gone on to its next step.
+        await expect(own).toBeVisible();
+        expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+        await page.keyboard.press("Tab");
+        await expect(own).toBeFocused();
+
+        // Opened at any other time, the panel starts on the app's own button.
+        await page.keyboard.press("Escape");
+        await expect(button(page)).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(own).toBeFocused();
+      });
+
     test("older: an engine without the calls is asked, and the command is under Other ways", async ({
       page,
     }) => {

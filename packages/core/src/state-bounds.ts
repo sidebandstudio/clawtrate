@@ -737,6 +737,8 @@ export const RUN: Bound = flagged<Run>()({
   phase: NAME,
   model: NAME,
   reportedEffort: text(9), // The longest level, "minimal", with its quotes.
+  // At most 100 characters, none of them escaped (`askedOf` in the engine's client), and its quotes.
+  asked: object<NonNullable<Run["asked"]>>()({ model: text(102), unrecorded: FLAG }),
   text: text(MAX_RUN_TEXT_CHARS),
   textSource: ENUM,
   textItemId: ID,
@@ -2138,6 +2140,7 @@ const task = flagged<Task>()({
   // The engine lists at most 16 and leaves the list out past it. Each id is told apart by the same
   // digest as `asking.requestId`.
   openRequests: list(MAX_OPEN_REQUEST_IDS, id(MAX_ASKING_ID_CHARS)),
+  liveHiddenQuestion: FLAG,
   serviceWaits: list(
     MAX_SERVICE_WAITS,
     object<TaskServiceWait>()({

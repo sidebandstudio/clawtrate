@@ -931,7 +931,11 @@ export const PROJECT: Record<string, Projector> = {
         ? { failureDetail: payload.failureDetail }
         : {}),
       ...ranOn(payload, turn),
-      ...runReport(payload.ranModel, payload.ranEffort),
+      ...runReport(
+        payload.ranModel,
+        payload.ranEffort,
+        ranOn(payload, turn).subscriptionId !== undefined,
+      ),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,
       ...recoveryBy(payload, turn),
