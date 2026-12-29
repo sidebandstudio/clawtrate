@@ -119,6 +119,7 @@ import {
   writeEntry,
 } from "./kept-drafts.ts";
 import { asPressed, cameBack, inOrder } from "./came-back.ts";
+import { pastedFrom } from "./pasted.ts";
 import {
   attachedAs,
   heldOf,
@@ -3723,10 +3724,9 @@ export function Composer({
   }, [files, ceilings, bridge, setFiles, changeFiles]);
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (event.clipboardData.files.length > 0) {
-      event.preventDefault();
-      addFiles(event.clipboardData.files);
-    }
+    const { files, text } = pastedFrom(event.clipboardData);
+    if (!text) event.preventDefault();
+    if (files.length > 0) addFiles(files);
   };
   const carriesThread = (event: DragEvent<HTMLDivElement>) =>
     event.dataTransfer.types.includes(THREAD_DRAG_TYPE);
