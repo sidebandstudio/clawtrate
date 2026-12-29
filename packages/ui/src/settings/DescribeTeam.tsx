@@ -2,11 +2,12 @@
 // button only opens that bot's chat with the sentence written, unsent; the bot proposes the team
 // there, on a card (`bots/TeamProposal.tsx`).
 import type { Bot } from "@clawtrate/core";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Avatar } from "../Avatar.tsx";
-import { Dialog } from "../bots/Dialog.tsx";
+import { Confirm, Dialog } from "../bots/Dialog.tsx";
 import { Select } from "../bots/parts.tsx";
 import { CloseIcon } from "../icons.tsx";
+import { DISCARD_WORDS, keepSheet, keptSheet } from "../kept-sheets.ts";
 import { SettingsRow } from "./parts.tsx";
 
 export const DESCRIBE_TEAM_WORDS = {
@@ -29,13 +30,18 @@ export const DESCRIBE_TEAM_WORDS = {
   ],
   cancel: "Cancel",
   open: "Open chat",
+  unsaved: "Your description isn't in a chat yet.",
 } as const;
 const W = DESCRIBE_TEAM_WORDS;
 
 /** As long as a message stays a sentence or two. */
 const MAX_CHARS = 650;
 
+/** The sheet as something else closed it (`kept-sheets.ts`). */
+type LeftDescription = { goal: string; botId: string };
+
 export function DescribeTeam({
+  keptAs,
   bots,
   asked,
   onClose,
@@ -44,29 +50,53 @@ export function DescribeTeam({
   opening,
   problem,
 }: {
+  /** What the sheet is kept under. */
+  keptAs: string;
   /** The bots that can propose a team. */
   bots: readonly Bot[];
   /** The one the person was with last. */
   asked: string;
   onClose: () => void;
-  /** Opens that bot's chat with the description, empty where none was given. */
-  onFresh: ((bot: Bot, goal: string) => void) | null;
+  /** Opens a new chat with the description, empty where none was given, and tells once it is there. */
+  onFresh: ((bot: Bot, goal: string, onOpened: () => void) => void) | null;
   opening: boolean;
   problem: string | null;
+  /** Opens that bot's chat with the description, empty where none was given. */
   onAsk: (botId: string, goal: string) => void;
 }) {
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
-  const [chosen, setChosen] = useState(() => bots.find((each) => each.id === asked));
-  const [goal, setGoal] = useState("");
+  const [left] = useState(() => keptSheet<LeftDescription>(keptAs));
+  const [chosen, setChosen] = useState(() =>
+    bots.find((each) => each.id === (left?.botId ?? asked)),
+  );
+  const [goal, setGoal] = useState(left?.goal ?? "");
   const bot = bots.find((each) => each.id === chosen?.id && each.createdAt === chosen?.createdAt);
-  return (
-    <Dialog kind="copy" labelledBy={`${id}-title`} onClose={onClose} testId="describe-team-sheet">
+  // An example left as it is is one press away again.
+  const described = goal.trim() !== "" && !W.examples.some(([, words]) => words === goal);
+  // Something else may close it at any time. Once it is over it can still be drawn before it goes.
+  const isOver = useRef(false);
+  useEffect(() => {
+    if (isOver.current) return;
+    const now: LeftDescription = { goal, botId: chosen?.id ?? asked };
+    keepSheet(keptAs, described ? now : null);
+  });
+  /** In a chat, or discarded: nothing of it is kept. */
+  const over = () => {
+    isOver.current = true;
+    keepSheet(keptAs, null);
+  };
+  const [asking, setAsking] = useState(false);
+  const close = () => (described ? setAsking(true) : onClose());
+  const sheet = (
+    <Dialog kind="copy" labelledBy={`${id}-title`} onClose={close} testId="describe-team-sheet">
       <form
         className="b-sheet sp-team-sheet sp-describe-sheet"
         onSubmit={(event) => {
           event.preventDefault();
-          if (bot && !opening) onAsk(bot.id, goal.trim());
+          if (!bot || opening) return;
+          over();
+          onAsk(bot.id, goal.trim());
         }}
       >
         <header className="b-head">
@@ -79,7 +109,7 @@ export function DescribeTeam({
             data-variant="quiet"
             aria-label="Close"
             title="Close (Esc)"
-            onClick={onClose}
+            onClick={close}
           >
             <CloseIcon />
           </button>
@@ -147,7 +177,7 @@ export function DescribeTeam({
         </div>
         <footer className="b-foot">
           <div className="b-actions">
-            <button type="button" className="button" onClick={onClose}>
+            <button type="button" className="button" onClick={close}>
               {W.cancel}
             </button>
             {onFresh && (
@@ -156,7 +186,7 @@ export function DescribeTeam({
                 className="button"
                 data-testid="describe-new-chat"
                 disabled={!bot || opening}
-                onClick={() => bot && onFresh(bot, goal.trim())}
+                onClick={() => bot && onFresh(bot, goal.trim(), over)}
               >
                 {opening ? "Opening…" : "Open a new chat"}
               </button>
@@ -173,5 +203,23 @@ export function DescribeTeam({
         </footer>
       </form>
     </Dialog>
+  );
+  return (
+    <>
+      {sheet}
+      {asking && (
+        <Confirm
+          title={DISCARD_WORDS.title}
+          text={W.unsaved}
+          action={DISCARD_WORDS.action}
+          cancel={DISCARD_WORDS.cancel}
+          onCancel={() => setAsking(false)}
+          onAction={() => {
+            over();
+            onClose();
+          }}
+        />
+      )}
+    </>
   );
 }

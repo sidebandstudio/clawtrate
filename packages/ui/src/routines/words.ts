@@ -217,6 +217,10 @@ export const TEAM_HOLD = {
   },
 } as const;
 
+/** What the page of a routine says that landed off with its bot, from another computer. */
+export const CAME_OFF =
+  "It came here turned off with its bot. Check its chat before you turn it on.";
+
 /** Which of those a routine is held for; null for one that is on, or paused for anything else. */
 export const teamHold = ({ enabled, pausedReason }: Routine): keyof typeof TEAM_HOLD | null =>
   !enabled && (pausedReason === "team" || pausedReason === "team-lost") ? pausedReason : null;
