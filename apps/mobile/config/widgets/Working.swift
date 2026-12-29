@@ -131,11 +131,11 @@ struct LiveRun: Widget {
           RunBanner(run: run, ink: ink).padding(.horizontal, 8)
         }
       } compactLeading: {
-        RunFace(run: run, ink: ink).frame(width: 30, height: 30)
+        RunFace(run: run, ink: ink).frame(width: 26, height: 26).padding([.top, .trailing], 4)
       } compactTrailing: {
         RunStanding(run: run, ink: ink, size: 14).frame(maxWidth: 70)
       } minimal: {
-        RunFace(run: run, ink: ink).frame(width: 30, height: 30)
+        RunFace(run: run, ink: ink).frame(width: 26, height: 26).padding([.top, .trailing], 4)
       }
       .widgetURL(run.url)
       .keylineTint(ink.color(run.state.tone))
