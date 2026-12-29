@@ -6,7 +6,6 @@ import {
   userMessageAfter,
   type Bot,
   type ClawtrateBridge,
-  type SkillNoteItem,
   type Task,
   type Transcript,
   type TranscriptItem,
@@ -18,6 +17,7 @@ import { applyEvents, fromSnapshot, type TaskRecord } from "../../engine-client/
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { buildLive } from "../src/Conversation.tsx";
+import type { SkillNoteItem } from "../src/SkillNotes.tsx";
 
 type StoredEvent = Parameters<typeof applyEvents>[1][number];
 const TASK = "t1";
