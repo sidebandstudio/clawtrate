@@ -8,7 +8,7 @@ import {
   type ReviewedStart,
   type StarterBotId,
 } from "@clawtrate/core";
-import { keepWords, keptWords, wordKeys } from "../kept-drafts.ts";
+import { keepWords, keptWords, letGoTyped, unkeptDrafts, wordKeys } from "../kept-drafts.ts";
 import type { CreateAttempt } from "./first-request.ts";
 import { readMade } from "./first-request-window.ts";
 import type { StarterUse } from "./starter-make.ts";
@@ -29,6 +29,13 @@ export function keepStarters({ on, id, choices }: CreateAttempt): StarterPlan | 
 }
 export function forgetStarters(plan: StarterPlan | null) {
   if (plan) keepWords(prefix(plan.reviewed.engine) + plan.id, "");
+}
+/** Close in another window ends the offer even if this window still has a copy. */
+export function stillOffered(plan: StarterPlan): boolean {
+  const key = prefix(plan.reviewed.engine) + plan.id;
+  const at = `kept/${key}`;
+  if (!unkeptDrafts().has(at)) letGoTyped(at);
+  return keptWords(key) !== "";
 }
 function starterPlans(on: string): StarterPlan[] {
   const start = prefix(on);

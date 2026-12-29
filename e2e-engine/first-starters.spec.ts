@@ -2,10 +2,14 @@
 import { expect, test } from "@playwright/test";
 import { startAccountsEngine } from "./accounts-engine.ts";
 
-for (const after of ["first", "starter", "close"] as const)
-  test(`#7907: after a quit during Create, ${after === "first" ? "one press adds both missing starters" : after === "starter" ? "a starter already made is left out of the offer" : "closing the starter offer ends it"}`, async ({
-    page,
-  }) => {
+for (const [after, outcome] of [
+  ["first", "one press adds both missing starters"],
+  ["starter", "a starter already made is left out of the offer"],
+  ["close", "closing the starter offer ends it"],
+  ["elsewhere", "closing the offer in another window also ends it here"],
+  ["removed", "removing the first bot ends the offer even with another bot left"],
+] as const)
+  test(`#7907: after a quit during Create, ${outcome}`, async ({ page }) => {
     if (after === "starter") await page.setViewportSize({ width: 390, height: 844 });
     const engine = await startAccountsEngine({ claude: true, codex: true });
     const names: string[] = [];
@@ -66,20 +70,52 @@ for (const after of ["first", "starter", "close"] as const)
         after === "starter" ? "Sol wasn't added." : "Scout and Sol weren't added.",
       );
       if (after === "starter") expect(making).toBe(true);
+      if (after === "elsewhere") {
+        const other = await page.context().newPage();
+        try {
+          await other.goto(url);
+          const second = other.getByRole("alertdialog", { name: "Starter bots" });
+          await second.getByRole("button", { name: "Close" }).click();
+          await expect(second).toHaveCount(0);
+        } finally {
+          await other.close();
+        }
+      }
+      if (after === "removed") {
+        const { owner } = engine;
+        const wren = () => owner.state.bots.find((bot) => bot.name === "Wren");
+        await expect.poll(wren).toBeDefined();
+        const botId = wren()!.id;
+        await owner.command("bot.create", {
+          name: "Lark",
+          agent: "claude",
+          model: "default",
+          job: "Check the beds",
+          permissions: "ask",
+        });
+        await expect.poll(() => owner.state.bots.map((bot) => bot.name)).toContain("Lark");
+        await owner.command("bot.remove", { botId, stopWork: true });
+        await expect.poll(() => owner.bot(botId)?.status).toBe("removed");
+      }
       const add = offer.getByRole("button", {
         name: after === "close" ? "Close" : after === "starter" ? "Add Sol" : "Add them",
       });
       await add.click({ clickCount: 2 });
       await expect(offer).toHaveCount(0);
+      if (after === "first" || after === "elsewhere" || after === "close")
+        await expect(page.getByTestId("composer-input")).toHaveValue("Count the trays.");
       await page.goto(url);
       await expect(page.getByTestId("composer-input")).toBeVisible();
       await expect(offer).toHaveCount(0);
-      const expected = after === "close" ? ["Wren"] : ["Wren", "Scout", "Sol"];
-      expect(names).toEqual(expected);
+      const sent = after === "first" || after === "starter" ? ["Wren", "Scout", "Sol"] : ["Wren"];
+      expect(names).toEqual(sent);
+      const expected = after === "removed" ? ["Lark"] : sent;
       await engine.close();
-      expect(engine.record("SELECT name, agent, permissions FROM bots ORDER BY name")).toEqual(
-        expected.toSorted().map((name) => ({ name, agent: "claude", permissions: "ask" })),
-      );
+      expect(
+        engine.record(
+          "SELECT name, agent, permissions FROM bots WHERE status != 'removed' ORDER BY name",
+        ),
+      ).toEqual(expected.toSorted().map((name) => ({ name, agent: "claude", permissions: "ask" })));
       expect(engine.record("SELECT text FROM messages WHERE role='person'")).toEqual([]);
       expect(engine.turns).toEqual([]);
     } finally {

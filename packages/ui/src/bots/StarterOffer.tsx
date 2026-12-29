@@ -9,12 +9,13 @@ import { Creature } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { pictureFor } from "./AvatarPicker.tsx";
 import { Confirm } from "./Dialog.tsx";
-import { connectionKey } from "./first-request-window.ts";
+import { connectionKey, readMade } from "./first-request-window.ts";
 import {
   forgetStarters,
   missingStarters,
   starterLeft,
   starterUse,
+  stillOffered,
   type StarterOffer,
 } from "./starter-recovery.ts";
 import {
@@ -82,6 +83,7 @@ export function StarterOfferDialog({ offer, close }: { offer: StarterOffer; clos
   };
   const add = async () => {
     if (working.current || !here.current) return;
+    if (!stillOffered(plan)) return dismiss();
     working.current = true;
     setBusy(true);
     setFailure("");
@@ -98,6 +100,12 @@ export function StarterOfferDialog({ offer, close }: { offer: StarterOffer; clos
           pictures.current?.querySelector(`[data-starter="${starter.id}"] svg`),
         );
         if (!here.current) return;
+        // The first bot could have been removed, or the offer closed, while this was open.
+        const first = await readMade(bridge, stamp, plan.id);
+        if (!here.current) return;
+        if (first.kind === "removed" || first.kind === "refused" || !stillOffered(plan))
+          return dismiss();
+        if (first.kind !== "made") throw new Error(NOT_CONFIRMED);
         if (!avatar) throw new Error(PICTURE_NOT_DRAWN);
         const row = await makeStarter(bridge, starter, starterUse(plan, stamp), avatar, id);
         if (row.at !== "added") throw new Error(row.at === "failed" ? row.reason : NOT_CONFIRMED);
