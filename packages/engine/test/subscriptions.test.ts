@@ -219,6 +219,34 @@ describe("subscriptions in the record", () => {
     if (process.getuid?.() !== 0) expect(refused(join(closed, "inner"))).toBe(cannot);
   });
 
+  it("#7945: add and rename compare names as read, keeping the spelling on each subscription", () => {
+    const { record } = setUp();
+    const original = "Cafe\u0301  Oak";
+    const first = madeId(add(record, { name: original }));
+    const other = madeId(add(record, { name: "Cafe Oak" }));
+    const taken = "Another subscription of that agent has that name.";
+    for (const name of ["Cafe\u0301 Oak", "Café  Oak", "CAFÉ\u00a0Oak"]) {
+      expect(refusal(add(record, { name }))).toBe(taken);
+      expect(refusal(commit(record, "subscription.rename", { subscriptionId: other, name }))).toBe(
+        taken,
+      );
+    }
+    expect(refusal(add(record, { agent: "claude", name: "Café Oak" }))).toBeNull();
+    const saved = (id: string) => record.shell().subscriptions.find((each) => each.id === id)?.name;
+    expect(saved(first)).toBe(original);
+    expect(saved(other)).toBe("Cafe Oak");
+    expect(
+      refusal(
+        commit(record, "subscription.rename", {
+          subscriptionId: first,
+          name: "Café Oak",
+          was: original,
+        }),
+      ),
+    ).toBeNull();
+    expect(saved(first)).toBe("Café Oak");
+  });
+
   it("renames one to a free name", () => {
     const { record } = setUp();
     const work = madeId(add(record, { home: folder("codex-work-") }));
