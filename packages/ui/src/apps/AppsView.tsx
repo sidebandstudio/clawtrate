@@ -16,6 +16,7 @@ import {
   useState,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
@@ -352,6 +353,7 @@ export function AppsView({
       all={all}
       connection={state.connection}
       current={covered ? null : app}
+      heading={nav.chat ? undefined : heading}
       preview={preview !== null}
       onUnsaved={setUnsaved}
     />
@@ -550,19 +552,23 @@ function AppPages({
   all,
   connection,
   current,
+  heading,
   preview,
   onUnsaved,
 }: {
   all: readonly AppSummary[];
   connection: ClawtrateState["connection"];
   current: AppSummary | null;
+  heading: RefObject<HTMLHeadingElement | null> | undefined;
   preview: boolean;
   onUnsaved: (count: number) => void;
 }) {
   const [recent, setRecent] = useState<AppSummary[]>([]);
+  const [edited, setEdited] = useState<string[]>([]);
   const pages = recent.flatMap((old) => {
     const app = all.find(({ id }) => id === old.id);
-    if (!app || app.id === current?.id || app.version !== old.version) return [];
+    if (!app || app.id === current?.id || (app.version !== old.version && !edited.includes(app.id)))
+      return [];
     return [app];
   });
   // A preview must not reopen the hidden app after its access was reduced.
@@ -583,7 +589,18 @@ function AppPages({
               if (hidden) setRecent((list) => list.filter(({ id }) => id !== app.id));
             }}
           />
-          <AppSurface app={app} resting={hidden} onUnsaved={here ? onUnsaved : undefined} />
+          <AppSurface
+            app={app}
+            resting={hidden}
+            fallbackFocus={heading}
+            onUnsaved={here ? onUnsaved : undefined}
+            onEdited={(value) =>
+              setEdited((ids) => {
+                if (ids.includes(app.id) === value) return ids;
+                return value ? [...ids, app.id] : ids.filter((id) => id !== app.id);
+              })
+            }
+          />
         </div>
       );
     });

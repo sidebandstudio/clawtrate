@@ -152,6 +152,7 @@ export function PageSurface({
   app,
   fills = false,
   resting,
+  onEdited,
   start,
   marking = false,
   away = false,
@@ -171,6 +172,7 @@ export function PageSurface({
   fills?: boolean;
   /** A full app kept out of view between visits. */
   resting?: boolean | undefined;
+  onEdited?: (edited: boolean) => void;
   start?: PageValues;
   marking?: boolean;
   away?: boolean;
@@ -212,6 +214,7 @@ export function PageSurface({
   // Each Try again: a runtime that didn't load is loaded again, and the frame starts afresh.
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
+  const reportEdit = useEffectEvent((value: boolean) => onEdited?.(value));
   // What it is to start with wins over what it was left with: it is what the person saw last.
   const [carried] = useState(() => start ?? []);
   useLayoutEffect(() => {
@@ -258,7 +261,11 @@ export function PageSurface({
     const frame = element.current;
     if (!frame || !runtime) return;
     let started = false;
-    const edited = pageEditsHere();
+    const hold = pageEditsHere();
+    const edited = (value: boolean) => {
+      hold(value);
+      reportEdit(value);
+    };
     let records: AppFrame | null = null;
     const root = document.documentElement;
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");

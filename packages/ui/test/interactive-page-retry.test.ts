@@ -211,7 +211,7 @@ describe("a page still starting past its time, where it can't be seen", () => {
 
 describe("what was set on a page whose frame was removed", () => {
   /** A frame with the page of `result`, and what the app has said to it. */
-  async function open(result: string) {
+  async function open(result: string, onEdited = (_edited: boolean) => {}) {
     loads.failing = 0;
     const { PageSurface } = await import("../src/work/InteractivePage.tsx");
     const told: { source?: string; kept?: unknown }[] = [];
@@ -222,6 +222,7 @@ describe("what was set on a page whose frame was removed", () => {
           source: "<p>Hi</p>",
           title: "Budget",
           result,
+          onEdited,
           onClose: () => {},
           onHeight: () => {},
         }),
@@ -241,6 +242,20 @@ describe("what was set on a page whose frame was removed", () => {
     await act(async () => tree!.unmount());
     tree = null;
   };
+
+  it("#7316: the design follows only this frame's edit flag and lets go on restart", async () => {
+    const changes: boolean[] = [];
+    const frame = await open("design", (edited) => changes.push(edited));
+    await frame.say({ edited: true });
+    expect(changes.at(-1)).toBe(true);
+    await frame.say({ listening: true });
+    expect(changes.at(-1)).toBe(false);
+    await frame.say({ edited: true });
+    await leave();
+    expect(changes.at(-1)).toBe(false);
+    await frame.say({ edited: true });
+    expect(changes.at(-1)).toBe(false);
+  });
 
   it("#7011: a frame holds an idle update until cleared or closed, at most three days from the first edit", async () => {
     const { followUnsent, useUnsentHere } = await import("../src/unsent-here.ts");
@@ -505,10 +520,31 @@ function pageFields(...fields: object[]) {
     input(target: object): void;
     save(data: object): void;
     reply(data: object): void;
-    checkFields(): void;
+    checkFields(saved?: object, reset?: object): void;
   };
   return { input, save, reply, checkFields, redraw, flags, writes, click };
 }
+
+it.each(["save", "reset", "restore"])(
+  "#7316: clearing a prefilled note stays an edit through a redraw until %s",
+  (finish) => {
+    const note = textField("note", "Tea");
+    const { input, save, reply, redraw, flags, checkFields } = pageFields(note);
+    note.value = "";
+    input(note);
+    if (finish === "save") save({ type: "input", id: 1, edit: 1 });
+    const next = { ...textField("note"), form: {} };
+    redraw(next);
+    expect(flags).toEqual([true]);
+    if (finish === "save") reply({ appReply: { n: 1, ids: ["row"] } });
+    else if (finish === "reset") checkFields(undefined, next.form);
+    else {
+      next.value = "Tea";
+      input(next);
+    }
+    expect(flags.at(-1)).toBe(false);
+  },
+);
 
 const redrawBeforeReply = [
   "redrawn text",
@@ -631,6 +667,12 @@ it.each(["equal before", "equal after", "equal both times"])(
     expect(flags.at(-1)).toBe(when !== "equal before");
     right.value = "";
     input(right);
+    // A distinguishable second row started at "Other". Clearing it is a new edit.
+    if (when === "equal before") {
+      expect(flags.at(-1)).toBe(true);
+      right.value = "Other";
+      input(right);
+    }
     expect(flags.at(-1)).toBe(false);
   },
 );

@@ -23,12 +23,23 @@ vi.mock("../src/bots/Dialog.tsx", async (actual) => ({
 vi.mock("../src/apps/AppSurface.tsx", async () => {
   const { useState } = await import("react");
   return {
-    AppSurface({ app, resting }: { app: AppSummary; resting?: boolean }) {
+    AppSurface({
+      app,
+      resting,
+      onEdited,
+    }: {
+      app: AppSummary;
+      resting?: boolean;
+      onEdited?: (edited: boolean) => void;
+    }) {
       const [value, change] = useState("");
       return createElement("input", {
         name: app.id,
         value,
-        onChange: (event: { target: { value: string } }) => change(event.target.value),
+        onChange: (event: { target: { value: string } }) => {
+          change(event.target.value);
+          onEdited?.(!!event.target.value);
+        },
         disabled: resting,
       });
     },
@@ -452,3 +463,22 @@ it.each(["Off", "Can read"])(
     expect(window.page("garden")).toBeUndefined();
   },
 );
+
+it("#7316: a resting edited app survives a design change and still closes on removal", async () => {
+  const window = await start();
+  const garden = sample("garden");
+  await window.list([garden]);
+  await window.openApps("garden");
+  await act(async () =>
+    (window.page("garden")!.props.onChange as (event: object) => void)({
+      target: { value: "beans" },
+    }),
+  );
+  await window.openApps();
+  await window.list([{ ...garden, version: 2 }]);
+  expect(window.page("garden")?.props.value).toBe("beans");
+  await window.openApps("garden");
+  expect(window.page("garden")?.props.value).toBe("beans");
+  await window.list([]);
+  expect(window.page("garden")).toBeUndefined();
+});

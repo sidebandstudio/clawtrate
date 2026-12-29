@@ -144,7 +144,8 @@
   // Only the display sees browser edits. A worker's redraw can clear a field or remove it,
   // but cannot report an edit. Keep comparisons here and send only the flag.
   const originalFields = new WeakMap();
-  const editedFields = new Set();
+  // An empty value can be the person's edit, or the page clearing a field after Save.
+  const editedFields = new Map();
   const savingFields = new Map();
   function fieldState(field) {
     if (field.type === "checkbox" || field.type === "radio") return field.checked;
@@ -160,21 +161,22 @@
   function observeField(field) {
     if (!editedFields.has(field)) originalFields.set(field, fieldState(field));
   }
-  function checkFields(saved) {
+  function checkFields(saved, resetForm) {
     if (!editedFields.size) return;
-    for (const field of editedFields) {
+    for (const [field, cleared] of editedFields) {
       // A partial number such as "-" still shows in the field, but its value is empty.
       if (field.isConnected && field.type === "number" && field.validity.badInput) continue;
       const now = fieldState(field);
       if (
         field === saved ||
         !field.isConnected ||
-        now === "" ||
+        (resetForm && field.form === resetForm) ||
+        (now === "" && !cleared) ||
         now === originalFields.get(field)
       ) {
         editedFields.delete(field);
         observeField(field);
-      }
+      } else if (cleared && now !== "") editedFields.set(field, false);
     }
     if (!editedFields.size) tell({ edited: false });
   }
@@ -183,7 +185,7 @@
     const toggle = event.type === "click";
     const field = toggle ? event.target.closest?.('[role="switch"]:not(input)') : event.target;
     if (!originalFields.has(field)) return;
-    editedFields.add(field);
+    editedFields.set(field, fieldState(field) === "");
     // A custom switch changes on the worker's next draw. Native fields have changed already.
     if (!toggle) checkFields();
     if (editedFields.has(field)) tell({ edited: true });
@@ -260,7 +262,7 @@
     nodes = next;
     // Redrawing a list can change both the position and the id of a field.
     const removed = new Map();
-    for (const field of editedFields) {
+    for (const field of editedFields.keys()) {
       if (field.isConnected) continue;
       const key = fieldKey(field);
       const group = removed.get(key);
@@ -296,7 +298,7 @@
         for (const match of matches) {
           if (editedFields.has(match)) continue;
           originalFields.set(match, original);
-          editedFields.add(match);
+          editedFields.set(match, editedFields.get(field));
         }
       }
       for (const saved of savingFields.values()) {
@@ -656,7 +658,14 @@
   }
   document.addEventListener("input", editField, true);
   document.addEventListener("click", editField, true);
-  document.addEventListener("reset", () => queueMicrotask(checkFields), true);
+  document.addEventListener(
+    "reset",
+    (event) =>
+      queueMicrotask(() => {
+        if (!event.defaultPrevented) checkFields(undefined, event.target);
+      }),
+    true,
+  );
   document.addEventListener("submit", (event) => event.preventDefault());
   for (const type of [
     "click",
