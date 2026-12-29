@@ -94,6 +94,8 @@ export const RUNS_ON_WORDS = {
       `Subscription removed. Clawtrate couldn't confirm whether the folder on ${machine} was removed. You may still be signed in.`,
   },
   startsHere: "New bots start here",
+  /** Under it while it is on: it is turned off only by another one's. */
+  startsElsewhere: "To start them on another subscription, turn this on there.",
   homeChanged: "Its folder has moved or changed.",
   /** "Claude Code · Personal is used up until 4:20 PM." */
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
