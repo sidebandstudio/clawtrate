@@ -1,0 +1,27 @@
+.widget-card {
+  background: var(--bg-pane);
+}
+.widget-heading {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.widget-heading .app-card-name {
+  white-space: normal;
+  text-wrap: balance;
+}
+.widget-sizes {
+  display: flex;
+  gap: 18px;
+  padding: 12px 16px 16px;
+  overflow-x: auto;
+  border-top: 1px solid var(--border);
+  background: var(--bg-inset);
+}
+.widget-sizes figure {
+  flex: none;
+  margin: 0;
+}
+.widget-sizes figcaption {
+  margin-bottom: 6px;
+}

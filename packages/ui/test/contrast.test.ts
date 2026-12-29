@@ -1,7 +1,7 @@
 // C6: secondary text must reach 4.5:1 on every surface it is drawn on, in both themes.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { AVATAR_COLORS, AVATAR_EDGE } from "@clawtrate/core";
+import { AVATAR_COLORS, AVATAR_EDGE, WIDGET_COLORS } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 
 const css = readFileSync(join(import.meta.dirname, "../src/styles/tokens.css"), "utf8");
@@ -63,6 +63,15 @@ const themes = {
 };
 
 describe("text contrast (C6)", () => {
+  it("#7457: widget tints reach 4.5:1 on plain widgets in both themes", () => {
+    const light: Rgb = [255, 255, 255];
+    const dark: Rgb = [28, 29, 31];
+    for (const [name, tint] of Object.entries(WIDGET_COLORS)) {
+      expect(contrast(parse(tint.light, light), light), name).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(parse(tint.dark, dark), dark), name).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   for (const [name, tokens] of Object.entries(themes)) {
     for (const text of ["text-faint", "text-muted"]) {
       it(`${name} --${text} reaches 4.5:1 on every surface`, () => {

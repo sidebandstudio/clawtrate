@@ -98,6 +98,7 @@ import {
 import { useEngineMachine } from "../bridge.tsx";
 import { callSelector, type CallRef } from "../work/links.tsx";
 import { callsClawtrateTool, failedCallEndedOn, failedCallKept } from "../live.ts";
+import { WidgetCard, widgetsByRun } from "../widgets/WidgetCard.tsx";
 import { MemoryReceipts } from "../memory/MemoryReceipt.tsx";
 import { BriefReply } from "../brief/BriefReply.tsx";
 import { drawnBrief } from "../brief/words.ts";
@@ -131,6 +132,7 @@ type Groups = FeedGroup<FeedRef>[];
 type Placed = { pictures: ReadonlySet<string>; files: ReadonlySet<ChatFile> };
 
 type Feeds = {
+  widgets: Map<string, string[]>;
   /** The groups of each assistant history item, by item id, and the pictures drawn with a bubble. */
   items: Map<string, { groups: Groups; revision: number; placed: Placed }>;
   /** The groups of each run drawn from the engine, by run id. */
@@ -1071,6 +1073,7 @@ export function ActionScope({
       toolRuns,
       reasonsInView,
       keptCalls: endedOn,
+      widgets: widgetsByRun(transcript.runs),
     } satisfies Feeds;
   }, [
     transcript,
@@ -1506,6 +1509,9 @@ export function RunLine({
       {notes.length > 0 && <SkillNoteLine notes={notes} taskKey={taskKey} botName={botName} />}
       {ctx?.quiet && isTerminal(run.state) && <ChangeLines run={run} />}
       <MemoryReceipts run={run} />
+      {feeds?.widgets.get(run.id)?.map((name) => (
+        <WidgetCard key={name} name={name} readOnly={env?.readOnly ?? true} />
+      ))}
     </>
   );
   // Without commands shown there is no run line at all (#3888).
