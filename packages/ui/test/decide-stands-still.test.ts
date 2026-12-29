@@ -216,7 +216,7 @@ it("#7286: a shortcut in a card goes by the card, and one that has no such butto
 
 it("#7286: an email's Send doesn't go out by a click that came as its card did", async () => {
   const mail: ApprovalMail = {
-    ...{ from: "desk@example.com", to: ["seeds@example.com"], cc: [], bcc: [] },
+    ...{ from: "desk@example", to: ["seeds@example"], cc: [], bcc: [] },
     ...{ subject: "Seeds", body: "Two bags, please.", digest: "5f".repeat(32), state: "waiting" },
   };
   const card = {
