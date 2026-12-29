@@ -57,6 +57,7 @@ import {
   isNeeded,
   readBack,
   readSwitch,
+  RETURN_LOCK,
   retireBack,
   retireSwitch,
   switchedAt,
@@ -457,7 +458,7 @@ export function updateRuns(root: string): boolean {
  * `<root>/current` the version's own folder, or `inUse`, another version's beside it, as an update
  * or an install leaves it until the engine restarts. Anything else is refused `not-packaged`.
  */
-function packagedRoot(
+export function packagedRoot(
   node: string,
   entry: string,
   version: string,
@@ -1499,15 +1500,32 @@ function endSwitch(pending: PendingSwitch): void {
 }
 
 /** Finish the restore here. The version we are about to start may predate safe replacement. */
-function returnAfterInterruption(
+async function returnAfterInterruption(
   root: string,
   pending: PendingSwitch,
   options: UpdateOptions,
-): void {
+  held: boolean,
+): Promise<void> {
   const { home, from, to, schema: reads } = pending;
   try {
-    const lock = takeHomeLock(home);
+    // A held service owns the home lock. Prevent another start before asking it again,
+    // so even if it dies after answering, no migration can begin while the links move.
+    const lock = takeHomeLock(home, held ? RETURN_LOCK : undefined);
     try {
+      let schema: number | undefined;
+      if (held) {
+        const answer = await options.ask(home);
+        if (
+          answer.ok ||
+          answer.reason !== "held" ||
+          answer.service !== true ||
+          answer.version !== to ||
+          typeof answer.schema !== "number" ||
+          answer.schema > reads
+        )
+          throw new Error("The service no longer holds the previous record.");
+        schema = answer.schema;
+      } else schema = recordSchema(home);
       // The new engine could have committed while we waited for it.
       if (
         !isDeepStrictEqual(readSwitch(home) ?? readBack(home), pending) ||
@@ -1515,7 +1533,6 @@ function returnAfterInterruption(
         !existsSync(join(root, from))
       )
         throw installedMeanwhile();
-      const schema = recordSchema(home);
       if (schema === undefined || !Number.isSafeInteger(schema))
         throw new Error("The record's version could not be read.");
       if (schema > reads) {
@@ -1548,10 +1565,11 @@ async function goBackFrom(
   service: PackagedService,
   waits: typeof UPDATE_WAITS,
   pending: PendingSwitch,
+  held = false,
 ): Promise<{ running: boolean }> {
   const { from, to, kept } = pending;
   if (options.version === to && pending.migrates !== false)
-    returnAfterInterruption(root, pending, options);
+    await returnAfterInterruption(root, pending, options, held);
   else sendBack(root, pending);
   const upAgain = await committed(service, root, from, options, waits, true);
   if (upAgain === "committed" && sameFolder(join(root, CURRENT_LINK), join(root, from))) {
@@ -1605,7 +1623,8 @@ async function finishSwitch(
   waits: typeof UPDATE_WAITS,
   say: Say,
   note: UpdateNote,
-): Promise<void> {
+  backTo?: string,
+): Promise<string | undefined> {
   const service = serviceFor(options, root, undefined);
   if (service === undefined) return;
   // The switch, or, retired by `to` at its commit, this update's note of sending it back.
@@ -1633,7 +1652,14 @@ async function finishSwitch(
       return;
     }
     try {
-      const { running } = await goBackFrom(options, root, service, waits, pending);
+      const { running } = await goBackFrom(
+        options,
+        root,
+        service,
+        waits,
+        pending,
+        outcome === "held",
+      );
       if (running) {
         note.ended("updated");
         say(
@@ -1642,6 +1668,8 @@ async function finishSwitch(
       }
     } catch (error) {
       if (!(error instanceof Refusal) || error.reason !== "rolled-back") throw error;
+      // Go back already reached the version the person chose.
+      if (pending.from === backTo && pending.to === options.version) return backTo;
       throw new Refusal(
         `An update to ${pending.to} that did not finish was undone. ${error.message}`,
         error.reason,
@@ -1804,7 +1832,15 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     const letInstallsIn = takeInstallLock(root);
     try {
       // A switch a killed run left is finished first, before tidying removes what it needs.
-      await finishSwitch(options, root, waits, say, noted);
+      const backTo = values.back ? versionKept(root) : undefined;
+      const restored = await finishSwitch(options, root, waits, say, noted, backTo);
+      if (restored !== undefined) {
+        noted.goesBack(restored);
+        noted.ended("updated");
+        say(`Now running ${restored}, the version kept from before.`);
+        answer({ back: true, from: options.version, to: restored });
+        return;
+      }
       noted.starts();
       // A switch still unresolved keeps every version and lets no other start: nothing is tidied.
       const unresolved = serviceFor(options, root, undefined);

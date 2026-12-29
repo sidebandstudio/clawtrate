@@ -27,6 +27,7 @@ import { Writable } from "node:stream";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { serveProgramRoot } from "../src/bin.ts";
 import { mayRunWork } from "../src/activation.ts";
 import { NoEngineError, type ControlAnswer } from "../src/control.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
@@ -423,7 +424,13 @@ function stand(
           if (s.dead) return new Promise<ControlAnswer>(() => {});
           if (home === s.home && s.engine === undefined && s.heldOn !== undefined) {
             const { version, schema } = s.heldOn;
-            return Promise.resolve({ ok: false, reason: "held", version, schema } as ControlAnswer);
+            return Promise.resolve({
+              ok: false,
+              reason: "held",
+              service: true,
+              version,
+              schema,
+            } as ControlAnswer);
           }
           if (home === s.home && s.engine === undefined && s.settling !== undefined) {
             const version = s.settling;
@@ -2912,16 +2919,64 @@ describe("an update that migrates, killed part-way", () => {
     return { s, path, before, resume: () => s.update(["--json"], { version }) };
   }
 
+  for (const platform of ["darwin", "linux"] as const) {
+    it(`#7462: Go back after an interrupted update could not copy the chats on ${platform}`, async () => {
+      const { s, before } = await migrating(SCHEMA_VERSION, platform);
+      if (platform === "darwin") launchd(s);
+      const blocked = join(s.home, copyName(BEFORE, KEPT_MS));
+      mkdirSync(blocked);
+      s.killedAfter = (command) => command.includes("restart") || command[1] === "kickstart";
+      void s.update(["--json"]);
+      await s.killed;
+      s.revive();
+      expect(s.heldOn).toEqual({ version: "2.0.0", schema: BEFORE });
+      expect(() => takeHomeLock(s.home)).toThrow();
+      expect(heldRows(s)).toEqual(before);
+      // A service that dies after answering could be launched again before current moves.
+      // No second migration may start, even after the held process lets go.
+      switchSeam.betweenLinks = () => {
+        expect(s.heldOn?.schema).toBe(BEFORE);
+        if (platform === "darwin") return;
+        stopEngine(s);
+        s.heldOn = undefined;
+        rmdirSync(blocked);
+        expect(() =>
+          openForStart(s.home, { version: "2.0.0", root: s.root, now: s.now }),
+        ).toThrow();
+      };
+      onTestFinished(() => (switchSeam.betweenLinks = undefined));
+      // The app asks for JSON. A person in Terminal asks for the sentence.
+      const app = platform === "darwin";
+      const args = app ? ["--back", "--json"] : ["--back"];
+      expect(await s.update(args, { version: "2.0.0" })).toBeUndefined();
+      if (app) expect(JSON.parse(s.printed())).toEqual({ back: true, from: "2.0.0", to: "1.0.0" });
+      else expect(s.printed()).toContain("Now running 1.0.0");
+      expect(s.engine).toBe("1.0.0");
+      expect(heldRows(s)).toEqual(before);
+      expect(readSwitch(s.home)).toBeUndefined();
+      expect(readBack(s.home)).toBeUndefined();
+    });
+  }
+
   it("#7462: the next update puts the chats back before the old engine can start", async () => {
     const { s, path, before, resume } = await interrupted();
     const seen: unknown[] = [];
     const start = s.starter;
+    const entry = realpathSync(join(s.root, "current", "lib", "engine.mjs"));
+    const node = realpathSync(join(s.root, "current", "lib", "node"));
+    let delayed: unknown;
     s.starter = (command) => {
       if (command.includes("restart")) {
-        // A start that resolved current before the links moved gets the lock only now.
-        expect(() => openForStart(s.home, { version: "2.0.0", root: s.root, now: s.now })).toThrow(
-          "returned to its previous version",
-        );
+        // Node resolved the entry before rollback. The service checks its folder afterwards.
+        const version = "2.0.0";
+        const root = serveProgramRoot(node, entry, version);
+        try {
+          const opened = openForStart(s.home, { version, now: s.now, ...(root && { root }) });
+          opened.db.close();
+          opened.lock.release();
+        } catch (error) {
+          delayed = error;
+        }
       }
       return start(command);
     };
@@ -2931,6 +2986,7 @@ describe("an update that migrates, killed part-way", () => {
     };
     onTestFinished(() => (switchSeam.betweenLinks = undefined));
     expect(await resume()).toBe("rolled-back");
+    expect(delayed).toEqual(new Error("The engine has returned to its previous version."));
     expect(seen).toEqual([before, undefined]);
     expect(s.engine).toBe("1.0.0");
     expect(heldRows(s)).toEqual(before);

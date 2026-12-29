@@ -353,6 +353,10 @@ type Decided =
 /** The file every start and every restore in a home holds for all it does there. */
 export const HOME_LOCK = "engine.lock";
 
+/** While a service holds the unchanged record closed, keep a new start from
+ * migrating it between the service's last answer and the move of current. */
+export const RETURN_LOCK = "engine-return.lock";
+
 export interface HomeLock {
   release(): void;
 }
@@ -522,6 +526,8 @@ function pointLink(root: string, name: string, target: string): void {
 export function openForStart(home: string, options: StartOpen): Opened {
   const lock = takeHomeLock(home);
   try {
+    // After taking the home, before reading the links. A stopped updater holds nothing.
+    if (existsSync(join(home, RETURN_LOCK))) takeHomeLock(home, RETURN_LOCK).release();
     return { ...openLocked(home, options, lock), lock };
   } catch (error) {
     lock.release();
