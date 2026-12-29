@@ -8,7 +8,8 @@ export const OPEN_OVER_WINDOW = [
 ].join(", ");
 
 /** What covers the chat: a dialog, also one a message opens, as a picture in the viewer. Never a menu. */
-const OVER_CHAT = 'dialog[open], [aria-modal="true"]';
+// Shell accounts for the Work drawer separately. It covers the chat, never its own tab.
+const OVER_CHAT = 'dialog[open], [aria-modal="true"]:not(#work-panel)';
 
 // A removed popover may already be closed when the observer runs.
 const COVER = `${OPEN_OVER_WINDOW}, [popover]`;

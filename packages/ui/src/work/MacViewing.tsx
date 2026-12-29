@@ -8,6 +8,7 @@ import { atStart } from "../format.ts";
 import { BackIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
+  belongsToRun,
   macAsked,
   macKey,
   macViewer,
@@ -120,7 +121,7 @@ function MacViewer({
   const last = shown.view?.of === of ? shown.view : null;
   const view = givesBack
     ? ({ status: "failed", working: false, control: true, of, asked: 0 } satisfies ShownView)
-    : dead
+    : dead || (ofRun !== null && last?.status === "frame" && !belongsToRun(last, ofRun))
       ? null
       : last;
   const setView = useCallback(
@@ -215,16 +216,44 @@ function MacViewer({
       }
       reading = false;
       if (gone || document.hidden) return;
-      // Stop or lock takes precedence over a simultaneous handoff or key press.
+      // A lock invalidates even a read overtaken by a key or handoff. Never retain the
+      // previous pixels or input token. A local pause can still be handed back.
+      if (frame?.status === "locked") {
+        setFull(false);
+        if (paired) leave();
+        if (expanded && runId !== null && paired) {
+          setOver("locked");
+          setView(null);
+          return;
+        }
+        setView({
+          status: "locked",
+          working: false,
+          control: !paired && frame.control,
+          of,
+          asked: requested,
+        });
+        timer = setTimeout(() => void read(), 1000);
+        return;
+      }
       if (
-        expanded &&
         runId !== null &&
-        paired &&
         frame &&
-        (frame.status === "locked" || (!frame.working && frame.status === "failed"))
+        ((frame.status === "frame" && !belongsToRun(frame, runId)) ||
+          (frame.status === "failed" && !frame.working))
       ) {
-        setOver(frame.status === "locked" ? "locked" : "over");
+        setFull(false);
+        if (expanded) {
+          const held = !paired && (pending.current || macViewer.now().view?.control);
+          setOver(held ? "held" : "over");
+          setView(null);
+          return;
+        }
+        // No compatible picture for this chat. A new run, connection or independent
+        // Computer tab starts its own read. Do not poll an older engine for unseen JPEGs.
         setView(null);
+        if (frame.status === "frame") return;
+        timer = setTimeout(() => void read(), 1000);
         return;
       }
       if (pending.current) return;
@@ -310,7 +339,12 @@ function MacViewer({
     );
     return () => clearTimeout(timer);
   }, [last, setView]);
+  const canTake =
+    ofRun === null
+      ? view?.status !== "locked" && (!paired || full)
+      : full && !!view && belongsToRun(view, ofRun);
   const control = async (take: boolean) => {
+    if (take && !canTake) return;
     if (dead || pending.current || !view || (view.control && !view.occupied) === take) return;
     // A picture requested before this press may still report the previous handoff.
     // Read again only after this request settles, unless the view has already left.
@@ -331,6 +365,7 @@ function MacViewer({
         take,
         stamp,
         ...(remote && { remote }),
+        ...(take && !paired && ofRun !== null && { chat: { key: taskKey, runId: ofRun } }),
       });
       if (pending.current !== request) return;
       if (!held) claimed.current = null;
@@ -516,7 +551,7 @@ function MacViewer({
               <button
                 type="button"
                 aria-pressed={view?.control === true && !view.occupied}
-                disabled={busy || !view || (paired && !full)}
+                disabled={busy || !view || !canTake}
                 onClick={() => void control(true)}
               >
                 Take control

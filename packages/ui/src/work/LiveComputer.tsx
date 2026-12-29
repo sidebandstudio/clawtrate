@@ -14,7 +14,7 @@ import {
   type ComputerSession,
   type ComputerWord,
 } from "./live-computer.ts";
-import { useMacRun, useMacWatch } from "./mac-watch.ts";
+import { belongsToRun, useMacRun, useMacWatch } from "./mac-watch.ts";
 import "./mac-computer.css";
 import "./live-computer.css";
 
@@ -139,7 +139,7 @@ export function LiveComputer({
   }, [going]);
   const away = left && session?.word === null && !open;
   const seen = session && inSight && !hidden && !away && view && view.asked >= since ? view : null;
-  const picture = seen?.status === "frame" ? seen : null;
+  const picture = seen?.status === "frame" && belongsToRun(seen, run.id) ? seen : null;
   const nothing = showsNothing(seen);
   const said = session && computerWord(session, seen);
   // Scrolled out of sight the row keeps its place without the picture, so the chat doesn't move, and

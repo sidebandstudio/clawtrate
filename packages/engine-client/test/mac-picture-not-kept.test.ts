@@ -68,7 +68,8 @@ it("#7267: a live picture of the Mac is in no file, no log line and not in the a
     expect(JSON.stringify(me.client.state)).not.toContain(MARKS[0]);
     return view;
   };
-  for (const full of [false, true]) expect(await look(full)).toMatchObject({ jpeg: MARKS[0] });
+  for (const full of [false, true])
+    expect(await look(full)).toMatchObject({ jpeg: MARKS[0], turnId: expect.any(String) });
   await me.apply({ type: "controlMac", take: true, stamp: at });
   expect(await look(true)).toMatchObject({ control: true, jpeg: MARKS[0] });
   await me.apply({ type: "controlMac", take: false, stamp: at });

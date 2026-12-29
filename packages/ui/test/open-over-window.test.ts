@@ -4,13 +4,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { watchOpenOverWindow } from "../src/open-over-window.ts";
 
 class Node {
-  readonly kind: "message" | "menu" | "dialog";
-  constructor(kind: "message" | "menu" | "dialog") {
+  readonly kind: "message" | "menu" | "dialog" | "drawer";
+  constructor(kind: Node["kind"]) {
     this.kind = kind;
   }
   /** As the page's selectors find it: a menu lies over the window, only a dialog over the chat. */
   matches(selector: string) {
     if (this.kind === "message") return false;
+    if (this.kind === "drawer") return !selector.includes(":not(#work-panel)");
     return this.kind === "dialog" || selector.includes('[role="menu"]');
   }
   querySelector = () => null;
@@ -55,6 +56,18 @@ function page() {
     remove: (node: Node) => (open.delete(node), tell([], [node])),
   };
 }
+
+it("#7267: only a dialog over the Work drawer covers the Computer tab inside it", () => {
+  const { add, remove, marks, stop } = page();
+  add(new Node("drawer"));
+  expect(marks()).toEqual(["data-covered"]);
+  const modal = new Node("dialog");
+  add(modal);
+  expect(marks()).toContain("data-chat-covered");
+  remove(modal);
+  expect(marks()).toEqual(["data-covered"]);
+  stop();
+});
 
 const [MENU, DIALOG] = [new Node("menu"), new Node("dialog")];
 

@@ -41,7 +41,7 @@ const { create, act } = createRequire(import.meta.url)(
 type Ask = {
   full: boolean;
   view: string | undefined;
-  answer(view: Partial<MacView>): Promise<void>;
+  answer(view: Partial<MacView>, older?: boolean): Promise<void>;
 };
 const body = {};
 let tree: Renderer | null = null;
@@ -109,10 +109,10 @@ async function viewing(place: "tab" | "chat" = "tab", first = target(), take?: P
         asks.push({
           full: command.full,
           view: command.view,
-          answer: (view) =>
+          answer: (view, older) =>
             act(async () => {
               const frame = { status: "frame", jpeg: "p", working: true, control: false };
-              resolve({ ...frame, ...view });
+              resolve({ ...frame, ...(!older && { turnId: "turn-1" }), ...view });
               await vi.advanceTimersByTimeAsync(0);
             }),
         });
@@ -375,6 +375,81 @@ it("#7267: a lock reported while Take control is pending wins over its late answ
   await v.passes(5000);
   expect(v.asks).toHaveLength(asked);
   expect(macViewer.now().view).toBeNull();
+});
+
+it.each(["local", "paired"] as const)(
+  "#7267: a %s chat cannot show or take control from an older engine while its task still says running",
+  async (mode) => {
+    const v = await viewing("chat", target({ mode }));
+    await v.asks[0]!.answer({});
+    await v.open();
+    await v.asks.at(-1)!.answer({}, true);
+    await v.press("Take control");
+    expect(v.pictures()).toBe(0);
+    expect(v.sent.some((c) => c.type === "controlMac")).toBe(false);
+  },
+);
+
+it("#7267: the local chat names its turn when it pauses the Mac", async () => {
+  const v = await viewing("chat", target({ mode: "local" }));
+  await v.asks[0]!.answer({});
+  await v.open();
+  await v.asks.at(-1)!.answer({});
+  await v.press("Take control");
+  expect(v.sent.find((c) => c.type === "controlMac")).toMatchObject({
+    take: true,
+    chat: { key: "t1", runId: "turn-1" },
+  });
+});
+
+it.each([
+  ["chat", "local"],
+  ["tab", "paired"],
+  ["tab", "local"],
+] as const)(
+  "#7267: a lock clears the %s picture on a %s Mac before the pending handoff answers",
+  async (place, mode) => {
+    const gate = Promise.withResolvers<boolean>();
+    const v = await viewing(place, target({ mode }), gate.promise);
+    await v.asks[0]!.answer({});
+    await v.open();
+    await v.asks.at(-1)!.answer({});
+    await v.passes(180);
+    await v.press("Take control");
+    await v.asks.at(-1)!.answer({ status: "locked" });
+    expect(v.pictures()).toBe(0);
+    gate.resolve(true);
+    await v.passes(1);
+    expect(v.pictures()).toBe(0);
+    expect(macViewer.now().view?.frameId).toBeUndefined();
+  },
+);
+
+it("#7267: a late task update cannot keep another run’s full frame or keyboard in the chat", async () => {
+  const v = await controlling("chat");
+  await v.passes(180);
+  await v.asks.at(-1)!.answer({ turnId: "turn-2", control: true, frameId: "other" });
+  expect(v.pictures()).toBe(0);
+  expect(v.dialog.open).toBe(true);
+  expect(v.sent.at(-1)).toMatchObject({ type: "controlMac", take: false });
+});
+
+it("#7267: a chat alone stops asking an older engine after its first unverified picture", async () => {
+  const v = await viewing("chat");
+  await v.asks[0]!.answer({}, true);
+  await v.passes(10_000);
+  expect(macViewer.now().view).toBeNull();
+  expect(v.asks).toHaveLength(1);
+});
+
+it("#7267: the independent tab can still watch and take control on an older engine", async () => {
+  const v = await viewing();
+  await v.asks[0]!.answer({}, true);
+  await v.open();
+  await v.asks.at(-1)!.answer({}, true);
+  expect(v.pictures()).toBeGreaterThan(0);
+  await v.press("Take control");
+  expect(v.sent.find((c) => c.type === "controlMac")).toMatchObject({ take: true });
 });
 
 it("#7267: a stalled read cannot leave the last picture on screen or bring it back late", async () => {

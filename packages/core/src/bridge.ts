@@ -326,6 +326,8 @@ import {
 } from "./bot-copy.ts";
 
 export type MacView = {
+  /** Present only when the engine verified the same owner before and after capture. */
+  turnId?: string;
   working: boolean;
   /**
    * Beside `working`: the bot takes a picture of that Mac now, or just did. Absent while it does
@@ -1983,7 +1985,13 @@ export type BridgeCommand =
       runId?: string;
       stamp: HelloStamp;
     }
-  | { type: "controlMac"; take: boolean; remote?: MacTarget; stamp: HelloStamp }
+  | {
+      type: "controlMac";
+      take: boolean;
+      remote?: MacTarget;
+      chat?: { key: string; runId: string };
+      stamp: HelloStamp;
+    }
   | { type: "inputMac"; remote: MacTarget; frameId: string; input: MacInput; stamp: HelloStamp }
   /** A bot's usage, or every bot's (`botId` null), for a period in this person's time zone; read now. */
   | {
@@ -6811,14 +6819,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.runId === undefined ? {} : { runId: id(command.runId, "run id") }),
         stamp: phoneStampOf(command.stamp),
       };
-    case "controlMac":
+    case "controlMac": {
       if (typeof command.take !== "boolean") throw new Error("invalid control");
+      const chat = command.chat === undefined ? undefined : record(command.chat, "local Mac chat");
+      if (chat && (command.remote !== undefined || !command.take))
+        throw new Error("invalid control");
       return {
         type: "controlMac",
         take: command.take,
         stamp: phoneStampOf(command.stamp),
         ...(command.remote === undefined ? {} : { remote: macTarget(command.remote) }),
+        ...(chat && { chat: { key: sessionKey(chat.key), runId: id(chat.runId, "run id") } }),
       };
+    }
     case "inputMac":
       return {
         type: "inputMac",

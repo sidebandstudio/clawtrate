@@ -66,6 +66,7 @@ export const EXTRA_COMMANDS = {
       heldToHello(client, command.stamp);
       const result = await client.call("computer.control", {
         take,
+        ...(command.chat && { taskId: mine(command.chat.key), turnId: command.chat.runId }),
         ...(remote && { taskId: remote.key, view: remote.view }),
         ...(remote?.runId && { turnId: remote.runId }),
       });

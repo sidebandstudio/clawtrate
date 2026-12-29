@@ -44,7 +44,12 @@ function setup(route: "direct" | "linked" = "direct") {
     view.release();
     activity?.clear();
   });
-  const calls = view.callers(record, () => true);
+  const calls = view.callers(
+    record,
+    () => true,
+    undefined,
+    () => record.view((state) => state.runningTurn(taskId)?.id),
+  );
   const read = async (full = true, socket = peer.signal) => {
     const result = await calls["computer.view"]({ ...place, full }, socket, caller);
     if ("refused" in result) throw new Error(result.refused);
@@ -326,6 +331,39 @@ function running({ record, place, view }: ReturnType<typeof setup>) {
     end: () => commit("turn.end", { status: "finished" }),
   };
 }
+
+it("#7267: the tab and chat get the verified turn only when it owns the picture throughout capture", async () => {
+  const s = setup();
+  expect(await s.read()).not.toHaveProperty("turnId");
+  const first = running(s);
+  expect(await s.read(false)).toMatchObject({ turnId: first.turnId });
+  const gate = Promise.withResolvers<ComputerPreview>();
+  s.preview.mockReturnValueOnce(gate.promise);
+  const late = s.read();
+  first.end();
+  const next = running(s);
+  Object.assign(s.place, { turnId: next.turnId });
+  const joined = s.read();
+  gate.resolve({ status: "frame", jpeg: "previous run" });
+  expect(await late).not.toHaveProperty("turnId");
+  expect(await joined).toMatchObject({ status: "failed" });
+  expect(await s.set(true)).toEqual(denied);
+  expect(await s.read()).toMatchObject({ turnId: next.turnId });
+});
+
+it("#7267: an old local chat cannot pause the Mac after another run has taken it", async () => {
+  const s = setup();
+  const first = running(s);
+  first.end();
+  running(s);
+  expect(
+    await s.calls["computer.control"](
+      { ...s.place, turnId: first.turnId, take: true },
+      s.peer.signal,
+    ),
+  ).toEqual(denied);
+  expect(s.pause).not.toHaveBeenCalled();
+});
 
 it.each(["stop", "end"] as const)(
   "#7267: control taken from the chat goes at its run's %s, with every picture and key after it",

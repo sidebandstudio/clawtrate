@@ -1005,6 +1005,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
               return run?.taskId === taskId && !run.stop.signal.aborted && mayUse({ record }, run);
             },
             () => performance.now() < (owner?.looks ?? 0),
+            () => (owner?.saw ? owner.turnId : undefined),
           )),
         "computer.set"({ botId, on }: Payload) {
           const { receipt } = commit("computer.permission", { botId, on });

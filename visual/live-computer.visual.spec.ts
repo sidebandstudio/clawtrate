@@ -252,6 +252,14 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
         await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 1500)));
         return (await asks(page)).length - before;
       };
+      // A modal over both rows must stop the tab too.
+      await page.evaluate(() =>
+        document.body.appendChild(document.createElement("dialog")).showModal(),
+      );
+      await expect(page.locator(".mac-thumbnail img")).toHaveCount(0);
+      expect(await more()).toBe(0);
+      await page.evaluate(() => document.querySelector("body > dialog[open]")?.remove());
+      await expect(picture).toHaveCount(1);
       // Under Settings the chat and Work stay drawn, and nobody sees them.
       await page.getByRole("button", { name: "Settings", exact: true }).click();
       await expect(page.locator(".mac-thumbnail img")).toHaveCount(0);

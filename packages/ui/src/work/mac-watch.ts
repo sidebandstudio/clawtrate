@@ -13,6 +13,10 @@ import { availableScreen } from "../format.ts";
  */
 export type ShownView = MacView & { of: string; asked: number; until?: number };
 
+/** A tab can share a picture with a chat only when the engine verified its run. */
+export const belongsToRun = (view: MacView, run: string) =>
+  view.status === "frame" && view.working && view.turnId === run;
+
 /** Which computer the open chat's bot can use, and how this device may look at it. */
 export type MacTarget = {
   name: string;

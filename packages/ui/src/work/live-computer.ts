@@ -2,9 +2,9 @@
 // of the session and of each picture. Nothing here is read from a message or a call's words.
 
 import type { MacView, Run, Step, Task } from "@clawtrate/core";
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { StatusLineView } from "../live.ts";
-import { readIdSet, writeIdSet } from "../preferences.ts";
+import { readIdSet, readPreference, writePreference } from "../preferences.ts";
 
 export type ComputerWord = "Looking" | "Working" | "Waiting" | "Paused" | "Stopped";
 
@@ -77,33 +77,51 @@ export const LIVE_COMPUTER_WORDS = {
 
 // Hidden in this chat ---------------------------------------------------------------------------
 
-const KEY = "hiddenMac";
-/** The most chats kept: the oldest goes first, and its picture is back. */
-const MOST = 500;
+// Separate preferences let two windows hide different chats without replacing each other's
+// choices. Leave the earlier set intact. An explicit Show overrides a hide in that set.
 const listeners = new Set<() => void>();
-let held: Set<string> | null = null;
-const chats = () => (held ??= readIdSet(KEY));
+const unwritten = new Map<string, boolean>();
+const notify = () => {
+  for (const listener of listeners) listener();
+};
 
-/** Whether the picture is hidden in this chat, on this device, and the switch. */
 export function useHiddenMac(chat: string): [boolean, (hide: boolean) => void] {
-  const hidden = useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => void listeners.delete(listener);
+  const key = `hiddenMac.${chat}`;
+  const legacy = useMemo(() => readIdSet("hiddenMac").has(chat), [chat]);
+  const subscribe = useCallback(
+    (listen: () => void) => {
+      listeners.add(listen);
+      const changed = (event: StorageEvent) => {
+        if (event.key === null || event.key === `clawtrate.${key}`) {
+          unwritten.delete(key);
+          listen();
+        }
+      };
+      globalThis.window?.addEventListener("storage", changed);
+      return () => {
+        listeners.delete(listen);
+        globalThis.window?.removeEventListener("storage", changed);
+      };
     },
-    () => chats().has(chat),
+    [key],
+  );
+  const hidden = useSyncExternalStore(
+    subscribe,
+    () => {
+      const saved = readPreference(key);
+      return unwritten.get(key) ?? (saved === null ? legacy : saved === "1");
+    },
     () => false,
   );
   const choose = useCallback(
     (hide: boolean) => {
-      const next = new Set(chats());
-      next.delete(chat);
-      if (hide) next.add(chat);
-      held = new Set([...next].slice(-MOST));
-      writeIdSet(KEY, held);
-      for (const listener of listeners) listener();
+      const value = hide ? "1" : legacy ? "0" : null;
+      writePreference(key, value);
+      if (readPreference(key) === value) unwritten.delete(key);
+      else unwritten.set(key, hide);
+      notify();
     },
-    [chat],
+    [key, legacy],
   );
   return [hidden, choose];
 }

@@ -190,6 +190,7 @@ export function macScene(bridge: Bridge, name: string, paired: boolean): void {
     return {
       status: "frame",
       jpeg: drawScreen(clock, full),
+      ...(moment !== "ended" && { turnId: TURN }),
       ...said,
       ...(held && full && view && { frameId: String(++frames), validForMs: 1200 }),
     };

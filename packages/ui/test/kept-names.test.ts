@@ -112,6 +112,7 @@ const LEFT_OUT = {
     "work/FilesTab.tsx writePreference(`workspaceSort.${botId}`",
     "work/library-pins.ts writePreference(from",
     "work/library-pins.ts writePreference(key",
+    "work/live-computer.ts writePreference(key",
     "work/reader-find.ts writePreference(wrapKey(lines)",
   ],
   "What was open, seen or asked: the place in the app, and no words.": [

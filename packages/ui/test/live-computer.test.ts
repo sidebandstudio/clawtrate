@@ -47,7 +47,14 @@ const LIVE = { state: "working" } as const;
 const session = (task: Partial<Task> = USES, run = running(), status: object = LIVE) =>
   computerSession(task, run, status as never, true);
 const frame = (more: Partial<MacView> = {}) =>
-  ({ status: "frame", jpeg: "picture", working: true, control: false, ...more }) as MacView;
+  ({
+    status: "frame",
+    jpeg: "picture",
+    turnId: "run-1",
+    working: true,
+    control: false,
+    ...more,
+  }) as MacView;
 const none = (status: "locked" | "display" | "recording" | "failed") =>
   ({ status, working: true, control: false }) as MacView;
 
@@ -164,8 +171,7 @@ describe("#7267: the row", () => {
   const OF = "this chat on this connection";
   let chats = 0;
   type Now = { session?: ComputerSession | null; state?: Run["state"]; keepsLine?: boolean };
-  function row(first: Now = {}) {
-    const chat = `chat-${++chats}`;
+  function row(first: Now = {}, chat = `chat-${++chats}`) {
     const element = ({ session: held = session(), state = "running", keepsLine = false }: Now) =>
       createElement(LiveComputer, {
         ...{ bot: otto, mac: "this Mac", chat, of: OF, keepsLine },
@@ -236,6 +242,56 @@ describe("#7267: the row", () => {
     expect(r.pictures()).toBe(0);
     r.sees(frame());
     expect(r.pictures()).toBe(1);
+  });
+
+  it("#7267: while the task update is late the chat rejects an older engine and the tab’s next run", () => {
+    const r = row();
+    r.sees(frame());
+    expect(r.pictures()).toBe(1);
+    r.sees({ status: "frame", jpeg: "old engine", working: true, control: false });
+    expect([r.pictures(), r.line()]).toEqual([0, true]);
+    r.sees(frame({ turnId: "run-2" }));
+    expect(r.pictures()).toBe(0);
+    r.sees(frame({ working: false }));
+    expect(r.pictures()).toBe(0);
+  });
+
+  it("#7267: Hide survives reopening and follows another window without replacing other chats or older preferences", () => {
+    const stored = new Map([["clawtrate.hiddenMac", JSON.stringify(["older"])]]);
+    const events = new EventTarget();
+    vi.stubGlobal("window", events);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+    });
+    const r = row({}, "first");
+    r.sees(frame());
+    r.press(W.hide);
+    expect(stored.get("clawtrate.hiddenMac")).toBe(JSON.stringify(["older"]));
+    const key = "clawtrate.hiddenMac.first";
+    expect(stored.has(key)).toBe(true);
+    act(() => tree!.unmount());
+    const other = row({}, "older");
+    expect(other.names()).toEqual([W.show]);
+    other.press(W.show);
+    expect(stored.has(key)).toBe(true);
+    act(() => tree!.unmount());
+    const reopened = row({}, "first");
+    expect(reopened.names()).toEqual([W.show]);
+    const elsewhere = (hide: boolean) =>
+      act(() => {
+        if (hide) stored.set(key, "1");
+        else stored.delete(key);
+        events.dispatchEvent(Object.assign(new Event("storage"), { key }));
+      });
+    elsewhere(false);
+    reopened.sees(frame());
+    expect(reopened.pictures()).toBe(1);
+    elsewhere(true);
+    expect([reopened.pictures(), macViewer.now().chat]).toEqual([0, 0]);
+    reopened.press(W.show);
+    expect(stored.has(key)).toBe(false);
   });
 
   it("#7267: keeps the running line under it where that line says or opens to more", () => {

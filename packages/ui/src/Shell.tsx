@@ -2835,7 +2835,8 @@ export function Shell({
   // The host is told which bot is on screen, so a focused window silences that bot alone, and which
   // chat, so it can say whether somebody is at it (#5276). None is behind the Work pane as a drawer,
   // a file in the whole window, or a dialog, also one a message opened.
-  const chatCovered = useChatCovered() || dialogShown || drawerOpen || wideShown;
+  const modalCover = useChatCovered() || dialogShown;
+  const chatCovered = modalCover || drawerOpen || wideShown;
   // The chat and Work stay drawn under Settings and, on one pane, beside the list. Nobody sees them.
   const paneSeen = windowShown && !settingsShown && !(onePane && view === "list");
   const showingBot = botOnScreen({
@@ -3411,7 +3412,7 @@ export function Shell({
           <MacViewing
             target={macTarget(state.connection, bot, task)}
             chatSeen={paneSeen && !chatCovered}
-            tabSeen={paneSeen}
+            tabSeen={paneSeen && !modalCover}
           />
         </div>
         {shortcuts && (

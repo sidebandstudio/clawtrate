@@ -36,6 +36,8 @@ type Remote = View & {
 };
 type Hold = { stop: AbortController; remote?: Remote; ready: boolean; transferring: boolean };
 type Capture = {
+  /** The owner at the start of capture, including for a second viewer joining it. */
+  turnId: string | undefined;
   before: Hold | undefined;
   capturedAfter: number | undefined;
   until: number;
@@ -99,17 +101,22 @@ export function computerView(
     working: (taskId: string) => boolean,
     /** Whether the bot takes a picture there now, or just did. */
     looks?: () => boolean,
+    /** The bot that owns the Mac and has already seen its screen. */
+    owner?: () => string | undefined,
   ) {
-    /** A view opened from the chat names its run, and has nothing to show or hold once that ends. */
+    // Never echo the requested turn. The tab asks without one, and may share its picture with a chat.
+    const verified = (taskId: string) => {
+      const id = owner?.();
+      if (!id || !working(taskId)) return;
+      return record.view((state) => {
+        const turn = state.turn(id);
+        return turn?.taskId === taskId && turn.status === "running" && !turn.stopRequested
+          ? id
+          : undefined;
+      });
+    };
     const over = ({ taskId, turnId }: Payload) =>
-      turnId !== undefined &&
-      (typeof turnId !== "string" ||
-        typeof taskId !== "string" ||
-        !working(taskId) ||
-        record.view((state) => {
-          const turn = state.turn(turnId);
-          return turn?.taskId !== taskId || turn.status !== "running" || turn.stopRequested;
-        }));
+      turnId !== undefined && (typeof taskId !== "string" || turnId !== verified(taskId));
     const local = (taskId: string) =>
       record.view((state) => {
         const task = state.task(taskId);
@@ -128,7 +135,7 @@ export function computerView(
         const same = remote ? remote.socket === socket && matches(remote, payload) : !paired;
         if (same) {
           if (take && over(payload)) {
-            release();
+            if (remote) release();
             return refused;
           }
           if (!take) release();
@@ -139,6 +146,7 @@ export function computerView(
         if (!remote || !paired || !take) return refused;
       }
       if (!take) return { value: false };
+      if (over(payload)) return refused;
       // The bot waits on this same signal throughout a transfer, including driver startup.
       const hold: Hold = {
         stop: held?.stop ?? new AbortController(),
@@ -155,8 +163,7 @@ export function computerView(
           last.until <= performance.now() ||
           typeof taskId !== "string" ||
           typeof view !== "string" ||
-          !local(taskId) ||
-          over(payload)
+          !local(taskId)
         )
           return refused;
         live.delete(socket);
@@ -250,6 +257,7 @@ export function computerView(
       // joins the original read, including the time and control state it started with.
       const requested = performance.now();
       const capture = (full && current.full) || {
+        turnId: verified(taskId),
         before: held,
         capturedAfter: held?.ready && !held.remote?.busy ? held.remote?.inputs : undefined,
         until: requested + FRAME_MS,
@@ -265,6 +273,9 @@ export function computerView(
       }
       if (socket.aborted || !local(taskId)) return refused;
       if (session !== current || over(payload)) return ended;
+      const turnId =
+        capture.turnId && capture.turnId === verified(taskId) ? capture.turnId : undefined;
+      if (payload.turnId !== undefined && turnId !== payload.turnId) return ended;
       if (before?.remote && before === held && frame.status !== "frame") release();
       const remote = held?.remote;
       const mine = remote?.socket === socket && matches(remote, payload);
@@ -301,6 +312,7 @@ export function computerView(
       return {
         value: {
           ...frame,
+          ...(frame.status === "frame" && turnId && { turnId }),
           working: works,
           ...(works && looks?.() && { looks: true }),
           control,
