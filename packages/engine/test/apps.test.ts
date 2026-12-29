@@ -1078,6 +1078,28 @@ describe("what goes with an app's chat and bot", () => {
 });
 
 describe("a page kept as an app", () => {
+  it("#7785: a saved page still loads, takes values and exports them after its bot and folder go", async () => {
+    const s = await appSetUp();
+    const fileId = s.page();
+    const source = '<input name="rent"><input name="food">';
+    const appId = s.ok("app.save-page", { taskId: s.taskId, fileId, source });
+    s.ok("app.values.set", { appId, values: [["rent", "900"]] });
+    await s.settled("bot.remove", { botId: "pip" });
+    await s.settled("bot.purge", { botId: "pip" });
+    expect(s.record().view((state) => state.storedFile(fileId))).toBeUndefined();
+    expect(s.read("app.source", { appId })).toMatchObject({ kind: "html", source });
+    expect(s.get(appId).values).toEqual([["rent", "900"]]);
+    const values = [
+      ["rent", "900"],
+      ["food", "250"],
+    ];
+    s.ok("app.values.set", { appId, values });
+    expect(s.read("app.export", { appId })).toMatchObject({ app: { source, values } });
+    s.ok("app.remove", { appId });
+    s.ok("app.restore", { appId });
+    expect(s.get(appId).values).toEqual(values);
+  });
+
   it("#6634: making an app or saving a page carries the chat's Google mark in the same commit", async () => {
     const s = await appSetUp();
     s.record().markGmailRead("pip", s.taskId);
