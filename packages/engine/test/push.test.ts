@@ -1011,6 +1011,7 @@ describe("notifications to a closed device", () => {
     const other = await pairDevice(engine.port, me);
     const own = phoneKey();
     for (const phone of [mine, other]) {
+      phone.peer.send({ t: "follow", stream: "shell", widgets: true });
       const address = phone === mine ? "mine" : "other";
       const key = phone === mine ? own.key : phoneKey().key;
       expect(
