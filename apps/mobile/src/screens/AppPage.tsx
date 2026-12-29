@@ -2,7 +2,7 @@
 // design its bot proposes. The page is `AppFrame`'s and stays mounted through a fold.
 
 import { gatewayStamp, type AppSummary, type ClawtrateState } from "@clawtrate/core";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import type { AppActions } from "../app-actions.ts";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
@@ -75,6 +75,8 @@ export function AppPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once each time it opens
   }, [app.id]);
   const [preview, setPreview] = useState<number | null>(null);
+  // Using an earlier design can leave the proposal waiting.
+  useLayoutEffect(() => setPreview(null), [app.version]);
   const trying = preview !== null && preview === app.proposed;
   const rows = [
     ...(use

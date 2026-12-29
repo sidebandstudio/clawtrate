@@ -259,6 +259,20 @@ describe("an app's page", () => {
       .findAll(ofType("ChatMenuButton"))
       .flatMap((button) => button.props.menu.rows.map((row: { title: string }) => row.title));
 
+  it("#7033: using an earlier design leaves the proposal preview even when the proposal still waits", async () => {
+    const sets = app("Sets", { version: 2, proposed: 3 });
+    await page(withApps([sets]));
+    await act(async () => byId("app-design-preview")[0]!.props.onPress({ nativeEvent: {} }));
+    expect(byId("app-trial")).toHaveLength(1);
+    const state = withApps([{ ...sets, version: 1 }]);
+    await act(async () =>
+      view.update(createElement(ThemeContext.Provider, { value: themeFor("dark") }, screen(state))),
+    );
+    expect(byId("app-trial")).toHaveLength(0);
+    expect(view.root.find(ofType("AppFrame")).props.version).toBe(1);
+    expect(byId("app-design-preview")).toHaveLength(1);
+  });
+
   it("#6634: a disconnected preview still explains the copy and lets you leave it", async () => {
     const apps = [app("Sets", { proposed: 2 })];
     await page(withApps(apps));
