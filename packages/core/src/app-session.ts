@@ -62,6 +62,12 @@ export interface AppSessionState {
   needsRestore: boolean;
   canRetry: boolean;
   why: string | null;
+  /** One write, all or none of its operations. A page's filter can't hide it here. */
+  review?: {
+    id: string;
+    canRetry: boolean;
+    items: { op: AppOp; now: Pick<AppRecord, "collection" | "values"> | null }[];
+  };
 }
 
 export interface AppSession {
@@ -70,8 +76,8 @@ export interface AppSession {
   follow(state: ClawtrateState): void;
   open(send: (message: AppToPage) => void): AppFrame;
   values(): PageValues;
-  retry(): void;
-  discard(): void;
+  retry(shown?: AppSessionState): void;
+  discard(shown?: AppSessionState): void;
   close(): void;
 }
 
@@ -151,6 +157,11 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   let changed = 0;
   let newest = -1;
   const held = ({ stands }: Write) => stands === "held" || stands === "blocked";
+  // One write is atomic. Retrying any part of a refused deletion would resend it all.
+  const refusedDelete = ({ change, refused }: Write) =>
+    refused !== null && "ops" in change && change.ops.some((op) => op.op === "remove");
+  const retryable = (write: Write) =>
+    write.stands === "held" && !refusedDelete(write) && !missingEntry(write.change);
   let state = stateNow();
 
   function waiting(write: Write) {
@@ -158,9 +169,12 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   }
   function stateNow(): AppSessionState {
     const stalled = writes.filter(waiting);
+    const one =
+      stalled.find(retryable) ?? stalled.find((write) => write.stands === "held") ?? stalled[0];
     const needsRestore =
       loaded && !failed && stalled.some((each) => held(each) && missingEntry(each.change));
-    const refusal = stalled.find(({ refused }) => refused !== null)?.refused;
+    const refusal = one?.refused;
+    const canRetry = !!one && !reading && !asked && retryable(one);
     return {
       status: closed ? "closed" : failed ? "failed" : loaded ? "ready" : "loading",
       connected,
@@ -168,8 +182,20 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       pending: writes.length - (active?.taken ? 1 : 0),
       unsaved: stalled.length,
       needsRestore,
-      canRetry:
-        failed || stalled.some((each) => each.stands === "held" && !missingEntry(each.change)),
+      canRetry: failed || canRetry,
+      ...(one && {
+        review: {
+          id: one.id,
+          canRetry,
+          items:
+            "ops" in one.change
+              ? one.change.ops.map((op) => ({
+                  op,
+                  now: records.get(op.id) ?? null,
+                }))
+              : [],
+        },
+      }),
       why: failed
         ? "The records didn’t load"
         : loaded && !needsRestore && refusal === NO_RECORD
@@ -276,7 +302,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         const now = removalSnapshot(write.change);
         if (now !== undefined && now !== write.seen) {
           if (write !== active?.write) write.stands = "held";
-          write.refused = "An entry changed. Check it before trying again.";
+          write.refused = "An entry changed.";
         }
       }
       loaded = true;
@@ -466,14 +492,13 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   }
 
   // Include earlier changes so two quick edits of a field don't refuse each other.
-  function onRecord(op: Exclude<PageOp, { op: "add" }>, until?: Write): AppOp | null {
+  function onRecord(op: Exclude<PageOp, { op: "add" }>): AppOp | null {
     const { id } = op;
     const record = records.get(id);
     if (op.op === "remove") return record ? { op: "remove", id, revision: record.revision } : null;
     if (!record && (!op.seen || trial)) return null;
     const was = wasOf(op.set, op.seen ?? record!.values);
     for (const write of writes) {
-      if (write === until) break;
       if (!("ops" in write.change)) continue;
       for (const each of write.change.ops) {
         if (each.id !== id || each.op !== "update") continue;
@@ -591,33 +616,48 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       };
     },
     values: () => values,
-    retry() {
-      if (!connected) return;
+    retry(shown = state) {
+      if (shown !== state || !connected || reading || asked) return;
       if (failed) {
         failed = false;
         asked = true;
       } else {
-        for (const each of writes) {
-          if (!held(each) || missingEntry(each.change)) continue;
-          if (each.refused !== null || each.stands === "blocked") {
-            if (!current(each)) continue;
-            // The engine keeps its refusal under the first id.
-            each.id = randomId();
-            if ("ops" in each.change)
-              each.change.ops = each.change.ops.map((op) =>
-                op.op === "add" ? op : (onRecord(op, each) ?? op),
-              );
-            each.seen = removalSnapshot(each.change);
-            each.refused = null;
-          }
-          each.stands = "queued";
+        const one = writes.find((write) => write.id === shown.review?.id);
+        if (!one || !retryable(one) || !current(one)) return;
+        if (one.refused !== null) {
+          // Only the fields just shown can replace newer values. Other writes keep their
+          // original comparisons, including edits queued behind this one.
+          one.id = randomId();
+          if ("ops" in one.change)
+            one.change.ops = one.change.ops.map((op) => {
+              if (op.op === "update")
+                return { ...op, was: wasOf(op.set, records.get(op.id)!.values) };
+              return op;
+            });
+          one.seen = removalSnapshot(one.change);
+          one.refused = null;
         }
+        one.stands = "queued";
         keepWrites();
       }
       void drain();
     },
-    discard() {
-      for (const each of writes.filter(waiting)) settle(each, DISCARDED);
+    discard(shown = state) {
+      if (shown !== state) return;
+      const one = writes.find((write) => write.id === shown.review?.id);
+      if (!one || !waiting(one)) return;
+      // Discarding the first edit must not silently apply (or discard) a later one.
+      const ids = new Set("ops" in one.change ? one.change.ops.map((op) => op.id) : [""]);
+      for (const other of writes) {
+        if (other.stands !== "blocked") continue;
+        const overlaps =
+          "ops" in other.change ? other.change.ops.some((op) => ids.has(op.id)) : ids.has("");
+        if (overlaps) {
+          other.stands = "held";
+          other.refused = "An earlier change was discarded. Check this one.";
+        }
+      }
+      settle(one, DISCARDED);
     },
     close() {
       if (!closed) end();
@@ -659,6 +699,10 @@ function pageOpsOf(value: unknown): PageOp[] | null {
     return op === "remove" ? { op, id } : null;
   });
   return ops.includes(null) ? null : (ops as PageOp[]);
+}
+
+export function hasQueuedAppWrites(kept: string): boolean {
+  return restored(kept).some((write) => write.refused === null);
 }
 
 export function countStoredAppWrites(kept: string | null): number {

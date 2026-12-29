@@ -9,6 +9,7 @@ import {
   sendAgainPrefix,
   unsureSend,
   type BridgeCommand,
+  type RetryTarget,
   type RunRawRead,
 } from "@clawtrate/core";
 import type { Message } from "@clawtrate/engine/wire";
@@ -23,8 +24,13 @@ import { botOf, checkedLinks } from "./links.ts";
 /** A message to send again that is no longer in the task, or whose turn did start. */
 export const NOT_TO_RETRY = "That message is no longer available to retry.";
 
-/** What a send again also says: past the bot's weekly limit, or only as the run `asRun` ran. */
-type How = { pastWeekLimit?: true | undefined; asRun?: string | undefined; withoutApp?: string };
+/** A weekly exception never lifts a hold to a previous run or the destination shown now. */
+type How = {
+  pastWeekLimit?: true | undefined;
+  asRun?: string | undefined;
+  retryOn?: RetryTarget | undefined;
+  withoutApp?: string;
+};
 
 /** A copy sent; `kept` the engine's refusal to remove the one that never ran, `failed` a removal
  * that didn't go: either way the copy has gone out, so the press is never sent again. */
@@ -98,7 +104,7 @@ function sendCopy(
   client: EngineClient,
   key: string,
   message: Message,
-  { pastWeekLimit, asRun, withoutApp }: How,
+  { pastWeekLimit, asRun, retryOn, withoutApp }: How,
   id: string,
 ): Promise<string> {
   const attachments = message.files.map((file) => ({
@@ -137,6 +143,7 @@ function sendCopy(
         ...links,
         ...(pastWeekLimit && { pastWeekLimit }),
         ...(asRun !== undefined && { asRun }),
+        ...(retryOn !== undefined && { retryOn }),
       };
       const { made, committed } = await client.command("message.send", payload, outgoing);
       // Its event comes before its answer: a chat that lacks it by now has lost it.

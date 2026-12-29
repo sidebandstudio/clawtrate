@@ -65,6 +65,10 @@ const SENTENCES: Record<keyof ReturnType<typeof computerWords>, [string, string]
     "The person used studio meanwhile, so this wasn't sent.",
     "The person used the bot's computer meanwhile, so this wasn't sent.",
   ],
+  meanwhileTyped: [
+    "The person used studio while it was typed.",
+    "The person used the bot's computer while it was typed.",
+  ],
   meanwhileRest: [
     "The person used studio meanwhile, so the rest wasn't sent.",
     "The person used the bot's computer meanwhile, so the rest wasn't sent.",
