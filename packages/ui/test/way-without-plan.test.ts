@@ -77,6 +77,7 @@ interface Facts {
   /** What the bot runs on now. */
   on?: string;
   retryTargets?: boolean;
+  sendsAsRun?: boolean;
   removedApp?: string;
 }
 
@@ -97,7 +98,7 @@ async function card(first: Facts = {}) {
         ...{ ...initialState.connection, status: "connected", gatewayId: "gw", hello: 1 },
         ...{ engine: true, computer: "this Mac", canOperate: true, connectedAt: 9 },
         ...{ canManage: facts.canManage ?? true, scopes: ["read", "operate", "manage", "owner"] },
-        sendsAsRun: true,
+        sendsAsRun: facts.sendsAsRun ?? true,
         retryTargets: facts.retryTargets ?? true,
       },
       bots: [{ id: "pip", name: "Pip", permissions: "full", ...facts.bot }],
@@ -328,7 +329,7 @@ describe("what a press does", () => {
     await other.press("Try again");
     expect(other.sent).toMatchObject([{ retryOn: { subscription: "claude", worksOn: null } }]);
     // An engine that can't hold it there offers none, and nothing asks for a new sign-in.
-    const old = await card({ others, run: { error }, retryTargets: false });
+    const old = await card({ others, run: { error }, retryTargets: false, sendsAsRun: false });
     expect(old.buttons()).toEqual(["Use Codex instead", "View in Providers"]);
     expect(at.buttons()).not.toContain("Sign in");
   });
