@@ -4,8 +4,8 @@
 // when the person chose them, and the files the owner gave it that they chose (#3870); never an
 // account, a sign-in, tool settings or anything that grants access. A file is untrusted: it is
 // read in one order (its size, then the JSON, then the format and its version, then every field's
-// name at every level, then each field's type and limit, then the picture), and the first check
-// it fails refuses all of it, with only that reason.
+// name at every level, each there once, then each field's type and limit, then the picture), and
+// the first check it fails refuses all of it, with only that reason.
 // Export checks its own file the same way before it is written.
 
 // The two bounds below are the desktop host's save limit (`MAX_SAVE_BYTES`, files.ts) and what
@@ -273,6 +273,32 @@ export function pictureProblem(value: string): string | null {
 }
 
 /**
+ * The first field that a set of fields in `text`, which is JSON, has twice, or null. `JSON.parse`
+ * keeps only the last of two, so what the first one held would never be checked.
+ */
+function fieldTwice(text: string): string | null {
+  // The names so far in each set of fields that is open; a list has none.
+  const open: Set<string>[] = [];
+  for (let at = 0; at < text.length; at += 1) {
+    const char = text[at];
+    if (char === "{" || char === "[") open.push(new Set());
+    else if (char === "}" || char === "]") open.pop();
+    if (char !== '"') continue;
+    const from = at;
+    for (at += 1; text[at] !== '"'; at += 1) if (text[at] === "\\") at += 1;
+    let after = at + 1;
+    while (/\s/.test(text[after] ?? "")) after += 1;
+    // Only a field's name has a colon after it.
+    if (text[after] !== ":") continue;
+    const name = JSON.parse(text.slice(from, at + 1)) as string;
+    const names = open.at(-1)!;
+    if (names.has(name)) return name;
+    names.add(name);
+  }
+  return null;
+}
+
+/**
  * Read a Clawtrate file, in order. The first check that fails refuses the file with its reason,
  * and nothing in it is used. One refused only for its picture says what the rest of it is, for an
  * import that leaves the picture out.
@@ -284,10 +310,12 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
     return refuse(`It is ${megabytes(bytes.length)}, and a Clawtrate bot file holds at most 5 MB.`);
   // 2. The JSON, in UTF-8.
   let root: unknown;
+  let twice: string | null;
   try {
     const text = utf8Strict(bytes);
     if (text === null) throw new Error("not UTF-8");
     root = JSON.parse(text);
+    twice = fieldTwice(text);
   } catch {
     return refuse("It isn't JSON text.");
   }
@@ -305,7 +333,7 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
         : `Its format version isn't one Clawtrate reads. This ${read}`,
     );
   }
-  // 4. Every field's name, at every level.
+  // 4. Every field's name, at every level, each there once.
   const unknown = (fields: Record<string, unknown>, known: string[]) =>
     Object.keys(fields).find((key) => !known.includes(key));
   const bot = record(top.bot);
@@ -319,6 +347,7 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
       .find((field) => field !== undefined);
   if (extra !== undefined)
     return refuse(`It has a field Clawtrate doesn't read: ${quoted(extra)}.`);
+  if (twice !== null) return refuse(`It has the field ${quoted(twice)} more than once.`);
   // 5. Each field's type and limit.
   if (!bot)
     return refuse(
