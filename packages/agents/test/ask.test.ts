@@ -600,7 +600,13 @@ describe("protected skill samples", () => {
   const refused = { failure: { kind: "other", notLimited: true } };
   const context = { systemTools: [], mcpTools: [], memoryFiles: [], agents: [] };
   const init = { claude_code_version: "2.1.337", commands: [] };
-  function limited(overrides: Record<string, unknown> = {}, tools: string[] = []) {
+  const policy = { managedOnly: false, policyHookCount: 0 };
+  const noAnswer = { failure: { kind: "other" } };
+  function limited(
+    overrides: Record<string, unknown> = {},
+    tools: string[] = [],
+    during: object[] = [],
+  ) {
     const sent: unknown[] = [];
     const closed = vi.fn();
     const opened = Promise.withResolvers<void>();
@@ -619,6 +625,7 @@ describe("protected skill samples", () => {
             mcp_servers: [],
             permissionMode: "dontAsk",
           } as unknown as SDKMessage);
+          for (const event of during) out.push(event as SDKMessage);
           out.push(JSON.parse(claudeResult({ result: "Amber." })) as SDKMessage);
         }
       })();
@@ -627,7 +634,7 @@ describe("protected skill samples", () => {
         initializationResult: async () => init,
         mcpServerStatus: async () => [],
         getContextUsage: async () => context,
-        getHooksListing: async () => ({ hooks: [] }),
+        getHooksListing: async () => ({ hooks: [], policy }),
         close() {
           closed(options);
           out.end();
@@ -670,7 +677,7 @@ describe("protected skill samples", () => {
         }),
       }),
     );
-    expect(await limited({}, ["Read"]).agent.askOnce(sample)).toEqual(refused);
+    expect(await limited({}, ["Read"]).agent.askOnce(sample)).toEqual(noAnswer);
   });
 
   it("#94: refuses old, unexpected and incomplete Claude starts without sending a sample or retrying", async () => {
@@ -686,7 +693,13 @@ describe("protected skill samples", () => {
       { getContextUsage: async () => ({ ...context, memoryFiles: ["mine"] }) },
       { getContextUsage: async () => ({ ...context, systemTools: ["Read"] }) },
       { getContextUsage: async () => ({}) },
-      { getHooksListing: async () => ({ hooks: [{ event: "UserPromptSubmit" }] }) },
+      { getHooksListing: async () => ({ hooks: [{ event: "UserPromptSubmit" }], policy }) },
+      { getHooksListing: async () => ({ hooks: [] }) },
+      { getHooksListing: async () => ({ hooks: [], policy: { ...policy, managedOnly: true } }) },
+      { getHooksListing: async () => ({ hooks: [], policy: { ...policy, policyHookCount: 1 } }) },
+      {
+        getHooksListing: async () => ({ hooks: [], policy: { ...policy, policyUnreadable: true } }),
+      },
     ]) {
       const stand = limited(changed);
       expect(await stand.agent.askOnce(sample)).toEqual(refused);
@@ -710,6 +723,40 @@ describe("protected skill samples", () => {
     await Promise.resolve();
     expect(stand.sent).toEqual([]);
     expect(stand.closed).toHaveBeenCalledTimes(1);
+  });
+
+  it("#94: Claude can retry and think during a sample but a hook, task or tool rules out success", async () => {
+    const ask = (...events: object[]) => limited({}, [], events).agent.askOnce(sample);
+    const status = (subtype: string) => ({ type: "system", subtype });
+    expect(
+      await ask(
+        status("api_retry"),
+        status("thinking_tokens"),
+        status("notification"),
+        status("status"),
+        status("session_state_changed"),
+      ),
+    ).toEqual({ answer: "Amber." });
+    for (const event of [
+      status("init"),
+      status("hook_started"),
+      status("task_started"),
+      { type: "tool_progress" },
+      { type: "user" },
+      { type: "assistant", message: { content: [{ type: "tool_use" }] } },
+    ])
+      expect(await ask(event)).toEqual(noAnswer);
+  });
+
+  it("#94: a Codex sample disables notify and refuses a reported tool even with a final answer", async () => {
+    const answer = ADAPTERS.codex.answer("Amber");
+    const stand = standIn({ code: 0, stdout: codexItem("reasoning", "Thinking") + answer });
+    expect(await ADAPTERS.codex.adapter(stand.start).askOnce(sample)).toEqual({ answer: "Amber" });
+    expect(stand.asked()[0]!.args.join(" ")).toContain("-c notify=[]");
+    for (const event of ["item.started", "item.updated", "item.completed"]) {
+      const used = standIn({ code: 0, stdout: codexItem("command_execution", "", event) + answer });
+      expect(await ADAPTERS.codex.adapter(used.start).askOnce(sample)).toEqual(noAnswer);
+    }
   });
 
   it("#94: Codex never receives the sample after a failed, cut or unreadable tool server list", async () => {

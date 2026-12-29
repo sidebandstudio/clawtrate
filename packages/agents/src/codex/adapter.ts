@@ -458,6 +458,17 @@ export class CodexAdapter implements AgentAdapter {
       const lines = questionLines(
         signal,
         (event) => {
+          const item = fieldsOf(event.item);
+          if (
+            input.skillSample &&
+            typeof event.type === "string" &&
+            event.type.startsWith("item.") &&
+            item.type !== "agent_message" &&
+            item.type !== "reasoning" &&
+            item.type !== "todo_list" &&
+            item.type !== "error"
+          )
+            failed = true;
           if (completed || failed) return;
           // Exec can stay silent from the start of the turn until the final answer.
           if (event.type === "turn.started") {
@@ -467,7 +478,6 @@ export class CodexAdapter implements AgentAdapter {
           if (event.type === "turn.completed") completed = true;
           if (event.type === "turn.failed") failed = true;
           if (event.type !== "item.completed") return;
-          const item = fieldsOf(event.item);
           if (item.type === "agent_message" && typeof item.text === "string") {
             // Older exec versions have no phase. A progress message alone is never a result.
             answer =
@@ -477,6 +487,8 @@ export class CodexAdapter implements AgentAdapter {
           }
         },
         () => {
+          // A skipped item could have reported a tool.
+          if (input.skillSample) failed = true;
           if (!completed) answer = { failure: { kind: "answer_too_long" } };
         },
       );

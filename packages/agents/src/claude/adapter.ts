@@ -494,7 +494,7 @@ export class ClaudeAdapter implements AgentAdapter {
 
   // Only the skill page needs this start. The designer keeps its print-mode call.
   async #sample(input: AskOnceInput, signal: AbortSignal): Promise<AskOnceAnswer> {
-    const refused = { failure: { kind: "other", notLimited: true } } as const;
+    let refused: AskOnceAnswer = { failure: { kind: "other", notLimited: true } };
     const prompt = new AsyncQueue<SDKUserMessage>();
     let query: QueryLike | undefined;
     const stop = Promise.withResolvers<undefined>();
@@ -542,7 +542,11 @@ export class ClaudeAdapter implements AgentAdapter {
         !none(context.systemTools) ||
         (context.deferredBuiltinTools !== undefined && !none(context.deferredBuiltinTools)) ||
         (context.mcpInstructions !== undefined && !none(context.mcpInstructions)) ||
+        // Managed hooks can run without appearing in the list, even with disableAllHooks.
         !none(listing?.hooks) ||
+        listing?.policy?.policyHookCount !== 0 ||
+        listing.policy.managedOnly !== false ||
+        listing.policy.policyUnreadable !== undefined ||
         (context.skills !== undefined &&
           (context.skills.totalSkills !== 0 || !none(context.skills.skillFrontmatter)))
       )
@@ -554,6 +558,8 @@ export class ClaudeAdapter implements AgentAdapter {
         client_composed: true,
         message: { role: "user", content: askPrompt(input.prompt, input.schema) },
       });
+      // From here the program may have received the sample. Never say it was withheld.
+      refused = { failure: { kind: "other" } };
       const frame = await Promise.race([first, stop.promise]);
       if (
         !frame ||
@@ -569,9 +575,19 @@ export class ClaudeAdapter implements AgentAdapter {
         const message = next.value;
         if (message.type === "result") return claudeAskOf(fieldsOf(message));
         if (message.type === "rate_limit_event") continue;
+        if (message.type === "system") {
+          // A retry or thinking update can precede the answer. A second start or action cannot.
+          if (
+            /^(init$|hook_|task_|background_tasks_|local_command_|plugin_|memory_|files_|elicitation_|permission_)/.test(
+              message.subtype,
+            )
+          )
+            return refused;
+          continue;
+        }
         if (
           message.type !== "assistant" ||
-          message.message.content.some((block) => block.type === "tool_use")
+          message.message.content.some((block) => block.type.endsWith("tool_use"))
         )
           return refused;
       }

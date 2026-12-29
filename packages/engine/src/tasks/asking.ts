@@ -303,7 +303,7 @@ export function createAsker(options: AskerOptions): Asker {
       const { failure } = ended;
       if (failure.kind === "other" && failure.notLimited)
         return {
-          refused: "Claude Code couldn’t start without tools and chat history.",
+          refused: "Claude Code didn’t confirm a protected start. Your sample wasn’t sent.",
           kind: "unsupported",
         };
       switch (failure.kind) {

@@ -502,6 +502,8 @@ export function codexAskCall(
     ...CODEX_NO_TOOLS,
     "-c",
     "features.image_generation=false",
+    // Codex sends the prompt and reply to this command independently of hooks.
+    ...(input.skillSample ? ["-c", "notify=[]"] : []),
     ...(input.images ?? []).flatMap((_, index) => ["--image", previewName(index)]),
   ]);
   return codexCall(args, input, askPrompt(input.prompt, input.schema, input.images), codex);
