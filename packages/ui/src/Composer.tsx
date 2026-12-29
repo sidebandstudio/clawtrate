@@ -4925,6 +4925,7 @@ export function Composer({
                           <FileIcon />
                           <div className="chip-unread" role="alert">
                             <b title={named}>{named}</b>
+                            {twin?.changed && <span className="chip-apart">{twin.changed}</span>}
                             <span>{refusalOf(file)}</span>
                           </div>
                           <ChooseAgain

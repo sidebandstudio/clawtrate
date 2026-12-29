@@ -2040,6 +2040,9 @@ it.each([false, true])(
     expect(next.files().map(({ changed }) => changed)).toEqual(times);
     expect(back.removes()).toEqual(was);
     expect(back.chips()[0]).toContain(UNREAD);
+    // Both say it on their chips, not only to a screen reader.
+    for (const [place, chip] of back.chips().entries())
+      expect(chip).toContain(/Changed .*/.exec(was[place]!)![0]);
     await next.quit();
   },
 );
@@ -2233,6 +2236,31 @@ it("#6134: a file says nothing of it while it is being written", async () => {
   expect(at.chips()[0]).toContain("plan.txt");
   expect(at.chips()[0]).not.toContain(CLOSES);
   await app.quit();
+});
+
+it("#6648: a moved file that the browser has no room to name counts as lost by a restart, until it has", async () => {
+  const minute = minutes();
+  const [engine, dir] = [engineId(), folder()];
+  const app = await start(engine, dir);
+  const at = await app.chat();
+  await at.type("The map of the beds");
+  const { setItem } = localStorage;
+  localStorage.setItem = (name, value) => {
+    if (name.startsWith("clawtrate.draft-unread-files.")) throw new Error("no room in the storage");
+    setItem.call(localStorage, name, value);
+  };
+  await addMoved(at);
+  expect(at.chips()[0]).toContain(UNREAD);
+  await waitUntil(() => at.loses() === 1, "that a restart loses it");
+  // With room in the storage again, it is named by itself, and a restart has it.
+  localStorage.setItem = setItem;
+  await minute();
+  await waitUntil(() => at.loses() === 0, "that it is kept");
+  await app.quit();
+
+  const next = await start(engine, dir);
+  expect((await next.chat()).chips()[0]).toContain(UNREAD);
+  await next.quit();
 });
 
 /** Numbers from 0 up to 1 that are the same for each run of a seed. */
