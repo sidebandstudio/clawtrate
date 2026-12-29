@@ -23,7 +23,8 @@ export const forgotLine = (text: string) =>
 /** Under an item that stands in place of its Forget, before its file's name. */
 export const TOO_LARGE_TO_FORGET =
   "This note is too large to forget here. Edit the original file to remove it.";
-export const usesProfileLine = (bot: string) => `${bot} gets what you've shared in About you.`;
+export const usesProfileLine = (bot: string, on = true) =>
+  `${bot} ${on ? "gets" : "doesn't get"} what you've shared in About you.`;
 
 /** Over the page of a memory longer than a turn is given, beside Preview context. */
 export const tooLongLine = (bot: string) =>
