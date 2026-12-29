@@ -37,6 +37,7 @@ import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { atRest } from "./tasks/at-rest.ts";
+import { saidAfter } from "./tasks/said-after.ts";
 import { chainOf } from "./tasks/chain.ts";
 import {
   giverOf,
@@ -49,6 +50,7 @@ import {
 import { askingFrom, noBriefSql, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
+import { forgetAgain, keepAgain, sentAgain } from "./turns/again-kept.ts";
 import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
@@ -155,6 +157,11 @@ const linkStateOf = (link: KeptLink, states: ReadonlyMap<string, LinkState>): Li
 const PERSON_WROTE = `messages.role = 'person' AND messages.from_bot IS NULL
   AND messages.check_in_id IS NULL AND messages.source IS NULL`;
 
+/** A message row a person sent, from an app or a chat service, as SQL on the row `row`. */
+export const ownWords = (row: string): string => `${row}.role = 'person'
+  AND ${row}.from_bot IS NULL AND ${row}.check_in_id IS NULL AND ${row}.source IS NULL
+  AND (${row}.by_client = 1 OR ${row}.via IS NOT NULL)`;
+
 const EMPTY_LINKS: KeptLink[] = [];
 const EMPTY_STATES: ReadonlyMap<string, LinkState> = new Map();
 
@@ -180,7 +187,8 @@ const HANDED_ENDS_SQL = `SELECT h.task_id, latest.id AS latest_id, CASE
       THEN 'no-reply' END AS ended
   FROM handoffs h LEFT JOIN turns first ON first.id = h.turn_id
   LEFT JOIN turns latest ON latest.id = (SELECT attempt.id FROM turns attempt
-    WHERE attempt.message_id = first.message_id ORDER BY attempt.rowid DESC LIMIT 1)
+    WHERE attempt.task_id = first.task_id AND attempt.message_id = first.message_id
+    ORDER BY attempt.rowid DESC LIMIT 1)
   WHERE h.tool = 'person' AND h.task_id IN (SELECT value FROM json_each(?))`;
 
 /** `HANDED_ENDS_SQL` for the tasks `ids`, a failure on a plan's limit weighed as of now. */
@@ -338,6 +346,7 @@ const toMessage = (
   status: String(row.status),
   turnId: row.turn_id === null ? null : String(row.turn_id),
   ...(row.status === "steered" ? { handed: row.handed_at != null } : {}),
+  ...(row.status === "steered" && row.handed_at != null && { handedAt: Number(row.handed_at) }),
   fromBot: row.from_bot == null ? null : String(row.from_bot),
   ...(row.from_task == null ? {} : { fromTask: String(row.from_task) }),
   file: handedFile(row.file_json),
@@ -389,6 +398,8 @@ const toMessage = (
 const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";
 const SQL_TASK_CHAIN = "SELECT chain_json FROM tasks WHERE id = ?";
 const SQL_MAIN_TASK = "SELECT * FROM tasks WHERE bot_id = ? AND main = 1";
+const SQL_ON_THEIR_OWN =
+  "SELECT id FROM tasks WHERE bot_id = ? AND (model IS NOT NULL OR effort IS NOT NULL) ORDER BY rowid";
 const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal";
 // Found by the lines' own sources (`import/record.ts`), so no message above them is read.
 const OWN = `task_id = :taskId AND ordinal > COALESCE((SELECT MAX(ordinal) FROM messages
@@ -441,6 +452,19 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
              JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
+// The task's first message says what the task is, so it moves only when the next is a person's too.
+const SQL_OVERTAKEN = `SELECT 1 FROM messages AS own
+  WHERE own.id = ? AND ${ownWords("own")}
+    AND EXISTS (SELECT 1 FROM messages AS later
+      WHERE later.task_id = own.task_id AND later.ordinal > own.ordinal
+        AND later.source IS NULL
+        AND (later.turn_id IS NOT NULL OR EXISTS (SELECT 1 FROM turns
+          WHERE turns.task_id = own.task_id AND turns.message_id = later.id
+            AND turns.started_at IS NOT NULL)))
+    AND (EXISTS (SELECT 1 FROM messages AS earlier WHERE earlier.task_id = own.task_id
+        AND earlier.ordinal < own.ordinal AND earlier.role = 'person')
+      OR (SELECT ${ownWords("next")} FROM messages AS next WHERE next.task_id = own.task_id
+        AND next.ordinal > own.ordinal ORDER BY next.ordinal LIMIT 1))`;
 const SQL_BEGAN_WITH = `SELECT check_in_id FROM messages
            WHERE task_id = ? AND role = 'person' ORDER BY ordinal LIMIT 1`;
 /** `unknownSince` of a message, but for one brought over, which reads as the owner's. */
@@ -664,10 +688,15 @@ export function stateView(
       const row = stmt(db, SQL_MAIN_TASK).get(botId);
       return row === undefined ? undefined : toTask(row);
     },
+    tasksOnTheirOwn: (botId) =>
+      stmt(db, SQL_ON_THEIR_OWN)
+        .all(botId)
+        .map((row) => String(row.id)),
     messages(taskId) {
       const rows = stmt(db, SQL_MESSAGES_BY_TASK).all(taskId);
       return toMessages(db, rows);
     },
+    overtaken: (messageId) => stmt(db, SQL_OVERTAKEN).get(messageId) !== undefined,
     ownMessages: (taskId) => toMessages(db, stmt(db, SQL_OWN_MESSAGES).all({ taskId })),
     ownAsked: (taskId, except, most) =>
       Number(stmt(db, SQL_OWN_ASKED).get({ taskId, except, most })?.count),
@@ -853,6 +882,7 @@ export function stateView(
            AND kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed') LIMIT 1`,
       ).get(taskId, sequence) !== undefined,
     atRest: (taskIds, now) => atRest(db, taskIds, now),
+    saidAfter: (sequence, where) => saidAfter(db, sequence, where),
     reactionsOn: (messageIds) =>
       new Map(
         stmt(db, SQL_REACTIONS)
@@ -890,6 +920,7 @@ export function stateView(
           }),
       );
     },
+    sentAgain: (messageId) => sentAgain(db, messageId),
     broughtFrom: (taskId) => broughtFrom(db, taskId),
     anewFrom: (taskId) => anewFrom(db, taskId),
     membersIn: (taskId) =>
@@ -1203,6 +1234,8 @@ export const PROJECTORS: Record<string, Projector> = {
     passGoogleRead(db, event.payload.checkInId, event.taskId);
     if (handed !== undefined) handOff(db, event, handed);
     if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);
+    if (typeof event.payload.again === "string")
+      keepAgain(db, text(event, "messageId"), event.payload.again);
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
@@ -1321,10 +1354,17 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_PROJECTORS,
   "task.deleted"(db, event, beside) {
     keepTeamOrigins(db, "?", String(event.taskId));
+    forgetAgain(db, "SELECT id FROM messages WHERE task_id = ?", String(event.taskId));
     TASK_PROJECTORS["task.deleted"]!(db, event, beside);
   },
   "bot.purged"(db, event, beside) {
-    keepTeamOrigins(db, "SELECT id FROM tasks WHERE bot_id = ?", String(event.payload.botId));
+    const its = "SELECT id FROM tasks WHERE bot_id = ?";
+    keepTeamOrigins(db, its, String(event.payload.botId));
+    forgetAgain(
+      db,
+      `SELECT id FROM messages WHERE task_id IN (${its})`,
+      String(event.payload.botId),
+    );
     BOT_PROJECTORS["bot.purged"]!(db, event, beside);
   },
   ...MAKE_PROJECTORS,

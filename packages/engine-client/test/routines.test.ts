@@ -17,7 +17,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { openRecord } from "../../engine/src/record.ts";
-import { createEngineSession, RETRY_FIRST_MS } from "../src/index.ts";
+import { createEngineSession, EngineRefusal, RETRY_FIRST_MS } from "../src/index.ts";
 import { canRepeat } from "../src/requests.ts";
 import { runOutcome } from "../../ui/src/routines/schedule.ts";
 import { deleteGuard } from "../../ui/src/routines/words.ts";
@@ -28,13 +28,17 @@ const PNG = Buffer.from(
   "base64",
 );
 
-function withoutFileTurns(me: Peer, key: string) {
+function withoutFileTurns(me: Peer, key: string, places: Record<string, number> = {}) {
   const record = me.client.record(key)!;
   vi.spyOn(me.client, "record").mockReturnValue({
     ...record,
-    messages: record.messages.map((message) =>
-      message.file ? { ...message, turnId: null } : message,
-    ),
+    messages: record.messages
+      .map((message) => ({
+        ...message,
+        ...(message.file && { turnId: null }),
+        ordinal: places[message.text] ?? message.ordinal,
+      }))
+      .sort((a, b) => a.ordinal - b.ordinal),
   });
   return record;
 }
@@ -75,6 +79,134 @@ const writes = (me: Peer) =>
     .filter((frame) => frame.t === "command" && String(frame.kind).startsWith("checkin."));
 
 describe("routines on the engine", () => {
+  it("#7206: a changed routine and a running one refresh alone, while Undo and a new connection read all details", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const refresh = () => me.apply({ type: "refreshRoutines" });
+    const row = (id: string) => ({
+      id,
+      changeId: id,
+      name: id,
+      botId: "bot",
+      preview: "Look at…",
+      enabled: true,
+      pausedReason: null,
+      target: "new-task",
+      taskId: null,
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+      lastStatus: "sent",
+      lastRunAt: 100,
+      nextRunAt: 200,
+      lastError: null,
+      madeBy: "person",
+    });
+    const rows = [row("kept"), row("edited"), row("busy")];
+    let missing = false;
+    let running = true;
+    const details: string[] = [];
+    const runs: string[] = [];
+    const read = me.client.read.bind(me.client);
+    vi.spyOn(me.client, "read").mockImplementation(async (kind, payload) => {
+      if (kind === "checkins.list") return { checkIns: rows, next: null };
+      const id = String(payload?.checkInId);
+      if (kind === "checkin.get") {
+        details.push(id);
+        if (missing && id === "edited") throw new EngineRefusal("That routine does not exist.");
+        const item = rows.find((each) => each.id === id)!;
+        return { ...item, text: "Look at " + item.changeId };
+      }
+      if (kind === "checkin.runs") {
+        runs.push(id);
+        const state = id === "busy" && running ? "running" : "done";
+        return { runs: [{ turn: { state }, taskId: id }], next: null };
+      }
+      return read(kind, payload);
+    });
+    const checked = (...ids: string[]) => {
+      expect(details.splice(0)).toEqual(ids);
+      expect(runs.splice(0)).toEqual(ids);
+    };
+    await refresh();
+    checked("kept", "edited", "busy");
+    expect(listed(me)[2]?.lastTurn).toBe("running");
+    rows[1]!.changeId = "new words";
+    running = false;
+    await refresh();
+    checked("edited", "busy");
+    expect(listed(me)[1]?.text).toBe("Look at new words");
+    expect(listed(me)[2]?.lastTurn).toBe("done");
+    await refresh();
+    checked();
+
+    // The schedule can run again without changing the routine's instructions.
+    rows[0]!.lastRunAt++;
+    await refresh();
+    checked("kept");
+
+    // Gone when its details were asked for, then put back before the next list.
+    rows[1]!.changeId = "put back";
+    missing = true;
+    await refresh();
+    expect(details.splice(0)).toEqual(["edited"]);
+    expect(runs).toHaveLength(0);
+    missing = false;
+    await refresh();
+    checked("edited");
+    expect(listed(me)[1]?.text).toBe("Look at put back");
+
+    vi.spyOn(me.client, "command").mockResolvedValueOnce({ made: ["restored"], sequence: 1 });
+    await me.apply({
+      type: "restoreRoutine",
+      id: "edited",
+      listedOn: listedOn(me),
+      stamp: stamp(me.client),
+    });
+    checked("kept", "edited", "busy");
+    me.client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, hello: state.connection.hello + 1 },
+    }));
+    await refresh();
+    checked("kept", "edited", "busy");
+  });
+
+  it("#7206: a routine with earlier runs to come is read again while another one changes", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const row = (id: string) => ({
+      ...{ id, changeId: id, name: id, botId: "bot", preview: "Look", enabled: true },
+      ...{ pausedReason: null, target: "new-task", taskId: null, madeBy: "person" },
+      ...{ schedule: { kind: "every", ms: 3_600_000, anchor: 0 }, lastStatus: "sent" },
+      ...{ lastRunAt: 100, nextRunAt: 200, lastError: null },
+    });
+    const rows = [row("queued"), row("edited")];
+    let toCome: number | undefined = 2;
+    const read = me.client.read.bind(me.client);
+    vi.spyOn(me.client, "read").mockImplementation(async (kind, payload) => {
+      if (kind === "checkins.list") return { checkIns: rows, next: null };
+      const id = String(payload?.checkInId);
+      if (kind === "checkin.get") return { ...rows.find((each) => each.id === id)!, text: "Look" };
+      if (kind === "checkin.runs")
+        return {
+          runs: [{ turn: { state: "done" }, taskId: id }],
+          next: null,
+          ...(id === "queued" && toCome !== undefined && { toCome }),
+        };
+      return read(kind, payload);
+    });
+    const refresh = () => me.apply({ type: "refreshRoutines" });
+    await refresh();
+    expect(listed(me)[0]).toMatchObject({ lastTurn: "done", runsToCome: 2 });
+    for (const left of [1, undefined]) {
+      toCome = left;
+      rows[1]!.changeId += " again";
+      await refresh();
+      expect(listed(me)[0]?.runsToCome).toBe(left);
+    }
+  });
+
   it("#6708: a delete is told the bot's reports that stop and when each is due, and Undo after that leaves the missed run past", async () => {
     // One turn: the other bot's report, which goes on running.
     const { address, clock } = await engine([[{ type: "say", pieces: ["Done."] }]]);
@@ -932,10 +1064,21 @@ describe("routines on the engine", () => {
         conversation.items.flatMap((item) => item.pictures ?? []).map((picture) => picture.alt),
       ).toEqual(["garden.png"]);
     }
+    const sent = async () => {
+      const reply = await me.apply(read);
+      if (reply.status !== "kept") throw new Error("not kept");
+      return reply.items.flatMap((item) => [
+        ...(item.files ?? []).map((file) => file.name),
+        ...(item.pictures ?? []).map((picture) => picture.alt),
+      ]);
+    };
+    // The queued message stands where it began (#6307), so what is above it came from this run.
     withoutFileTurns(me, key);
-    const older = await me.apply(read);
-    if (older.status !== "kept") throw new Error("not kept");
-    expect(older.items.filter((item) => item.files || item.pictures)).toEqual([]);
+    expect(await sent()).toEqual(["AGENTS.md", "garden.png"]);
+    // From an engine before that, it stands where it was written, above the files: either could be.
+    vi.restoreAllMocks();
+    withoutFileTurns(me, key, { More: 2 });
+    expect(await sent()).toEqual([]);
   });
 
   it("leaves no task followed when a run's conversation is never read", async () => {

@@ -108,8 +108,17 @@ export interface SettingEntry {
   readonly personsOnly?: true;
   /** What is left now of a value a line keeps, for one that names what a person may delete since. */
   left?(state: StateView, value: unknown): unknown;
-  /** The sentences of a change of `of` from `from` to `to`; undefined when `to` isn't one there is. */
-  words(state: StateView, of: string, from: unknown, to: unknown): SettingWords | undefined;
+  /**
+   * The sentences of a change of `of` from `from` to `to`; undefined when `to` isn't one there is.
+   * `signedOut`: for the card, the ids of the subscriptions last found signed out.
+   */
+  words(
+    state: StateView,
+    of: string,
+    from: unknown,
+    to: unknown,
+    signedOut?: ReadonlySet<string>,
+  ): SettingWords | undefined;
 }
 
 const minutes = (count: number) => `${count} ${count === 1 ? "minute" : "minutes"}`;
@@ -195,7 +204,7 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
       const moves = found !== undefined && state.bots().some((bot) => bot.subscription === of);
       return { subscriptionId: of, ...(moves && { moveBotsTo: botsGoTo(state, found) }) };
     },
-    words(state, of, _from, to) {
+    words(state, of, _from, to, signedOut) {
       const found = state.subscription(of);
       const next = found && state.subscription(botsGoTo(state, found));
       if (found === undefined || next === undefined || to !== "gone") return undefined;
@@ -205,6 +214,8 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
       const bots = on.length === 1 ? "1 bot" : `${on.length} bots`;
       const agent = AGENT_NAMES[found.agent];
       const startsHere = state.newBotSubscription(found.agent) === of;
+      // A deleted one has nothing that waits.
+      const wait = signedOut?.has(next.id) ? on.length - deleted.length : 0;
       return {
         said: (bot) =>
           `${bot} removed ${name}${on.length === 0 ? "" : `; ${bots} moved to ${there}`}.`,
@@ -215,6 +226,9 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
           (on.length === 0
             ? ""
             : ` ${moving(on, deleted.length)} ${on.length === 1 ? "moves" : "move"} to ${there}.`) +
+          (wait === 0
+            ? ""
+            : ` ${there} is signed out, so ${on.length === 1 ? "it waits" : "they wait"} until you sign in.`) +
           (startsHere ? ` New ${agent} bots start on ${agent} again.` : "") +
           " This can't be undone. Sign-in data may stay on the bot's computer.",
         // Each by name where the sentence only counts it.
