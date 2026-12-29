@@ -2698,6 +2698,47 @@ describe("notifications across launches on macOS", () => {
     expect(center.bodies()).toEqual([QUESTION, APPROVAL]);
   });
 
+  it("#7278: a Mac history read that ends after removing a computer clears only its earlier notification", async () => {
+    const center = notificationCenter();
+    const clients = new Map(
+      ["here", "there"].map((id) => [
+        id,
+        { state: { ...state([task(A)]), botHomeId: id }, handlingEvent: () => true },
+      ]),
+    );
+    const homes = { homeClients: () => clients, useBotHome: () => true };
+    const first = await launch(center, { homes });
+    const here = clients.get("here")!;
+    first.notifications.update(here.state, false);
+    for (const [id, client] of clients)
+      client.state = { ...state([askingFor(A, "same")]), botHomeId: id };
+    first.notifications.update(here.state, true);
+    center.end(first.notifications.stop());
+    const [kept] = center.ids();
+    expect(center.ids()).toHaveLength(2);
+
+    const system = electronNotifier(center.launch(), center.asked);
+    const history = await system.delivered!();
+    let deliver!: () => void;
+    const next = await host({
+      homes,
+      system: {
+        ...system,
+        delivered: () =>
+          new Promise((resolve) => {
+            deliver = () => resolve(history);
+          }),
+      },
+    });
+    next.notifications.update(here.state, false);
+    clients.delete("there");
+    next.notifications.update(here.state, false);
+    expect(center.ids()).toHaveLength(2);
+    deliver();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(center.ids()).toEqual([kept]);
+  });
+
   it.each(["darwin", "win32"])(
     "#7278: only a confirmed removal closes the computer's notices, including one still being delivered (%s)",
     async (platform) => {

@@ -56,12 +56,16 @@ const failed = (key: string) => task(key, { status: "failed" });
 async function windowsHost(homes?: Parameters<typeof startNotifications>[0]["homes"]) {
   const windows = windowsToastCenter();
   const notifications = startNotifications({
-    system: electronNotifier(windows.Notification, {
-      added: () => false,
-      mark: () => {
-        throw new Error("Nothing on Windows marks a notification with an id");
+    system: electronNotifier(
+      windows.Notification,
+      {
+        added: () => false,
+        mark: () => {
+          throw new Error("Nothing on Windows marks a notification with an id");
+        },
       },
-    }),
+      windows.removeToasts,
+    ),
     file: { read: async () => null, write: async () => {} },
     platform: "win32",
     ...(homes && { homes }),
@@ -169,6 +173,30 @@ it("#3924: on Windows a request that stops waiting before its toast is made is c
   expect(windows.states()).toEqual(["gone", "banner", "coming"]);
   windows.fail(windows.toasts[2]!);
   expect(windows.states()).toEqual(["gone", "banner", "gone"]);
+});
+
+it("#7278: removing one computer as its banner reaches Action Center removes its tag alone", async () => {
+  const key = "agent:marlow:a";
+  const left = { state: state([task(key)]), handlingEvent: () => true };
+  const right = { ...left };
+  const clients = new Map([
+    ["left", left],
+    ["right", right],
+  ]);
+  const { windows, update } = await windowsHost({
+    homeClients: () => clients,
+    useBotHome: () => false,
+  });
+  update(left.state, false);
+  left.state = right.state = state([askingFor(key, "same")]);
+  update(left.state);
+  windows.make();
+  windows.away(windows.toasts[0]!);
+  windows.away(windows.toasts[1]!);
+  clients.delete("left");
+  update(right.state);
+  windows.hear(windows.toasts[0]!);
+  expect(windows.states()).toEqual(["gone", "center"]);
 });
 
 it("#3924: removing a computer after answering a question still closes its late Windows toast", async () => {
