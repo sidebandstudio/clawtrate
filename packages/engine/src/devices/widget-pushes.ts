@@ -72,14 +72,14 @@ export function widgetPushes(options: {
     run.phones.get(id)?.retry?.cancel?.();
     if (run.phones.delete(id)) devices.keepActivity(id, run.turnId);
   };
-  const forgetActivities = (id: string) => {
-    for (const run of runs.values()) drop(run, id);
-  };
-  const forget = (id: string) => {
+  const forgetWidgets = (id: string) => {
     cooling.get(id)?.cancel();
     cooling.delete(id);
     heard.delete(id);
-    forgetActivities(id);
+  };
+  const forget = (id: string) => {
+    forgetWidgets(id);
+    for (const run of runs.values()) drop(run, id);
   };
 
   const send = async (phone: Phone, body: { address: string; [key: string]: unknown }) => {
@@ -262,6 +262,7 @@ export function widgetPushes(options: {
       phones.set(id, activity);
       save(run, id, activity);
     }
+    if (!choices.activityStart && !end) return true;
     if (activity.sending || activity.retry?.status === status) return true;
     if (activity.retry) {
       activity.retry.cancel?.();
@@ -421,7 +422,7 @@ export function widgetPushes(options: {
       const phone = phoneOf(id);
       return !!run && !!phone && update(run, phone, address);
     },
-    forgetActivities,
+    forgetWidgets,
     forget,
     close() {
       closed = true;
