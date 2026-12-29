@@ -85,6 +85,21 @@ describe("Settings › Skills' commands", () => {
       expect(() => parseBridgeCommand(command), JSON.stringify(command).slice(0, 80)).toThrow();
   });
 
+  it("#7071: a bot skill save carries the folder identity when it was read", () => {
+    const save = {
+      type: "saveBotSkill",
+      botId: "otto",
+      name: "notes",
+      description: "Notes",
+      text: "Ask.",
+      hash: "a".repeat(64),
+      made: "123",
+      stamp,
+    };
+    expect(parseBridgeCommand(save)).toEqual(save);
+    expect(() => parseBridgeCommand({ ...save, made: 123 })).toThrow();
+  });
+
   it("#5249: a bot's skill is opened, saved, removed and put back under any name its folder has", () => {
     const commands = (name: string) => [
       { type: "readBotSkill", botId: "otto", name },

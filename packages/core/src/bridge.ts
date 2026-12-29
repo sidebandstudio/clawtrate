@@ -1787,6 +1787,8 @@ export type BridgeCommand =
       description: string;
       text: string;
       hash: string;
+      /** The identity of the skill folder, when the engine supplied it. */
+      made?: string;
       stamp: GatewayStamp;
     }
   /** On the engine: one of the bot's own skills archived; `restoreBotSkill` puts it back. */
@@ -2757,7 +2759,7 @@ export type BridgeResultByType = {
   readBotReference: { name: string; text: string };
   addBotReference: void;
   removeBotReference: void;
-  saveBotSkill: void;
+  saveBotSkill: { hash: string } | void;
   removeBotSkill: { archived: string };
   restoreBotSkill: void;
   listSharedSkills: SkillLibrary;
@@ -5493,6 +5495,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         description: skillDescription(command.description),
         text: skillFileText(command.text),
         hash: command.hash,
+        ...(command.made !== undefined && {
+          made: shortText(command.made, MAX_ID_CHARS, "skill folder"),
+        }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "removeBotSkill":
