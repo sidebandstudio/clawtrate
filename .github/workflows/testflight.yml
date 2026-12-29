@@ -117,7 +117,10 @@ jobs:
             [ -n "${!name}" ] || { echo "::error::Add $name to the testflight environment."; exit 1; }
           done
           umask 077
-          key="$RUNNER_TEMP/key.p8"
+          # altool finds the key by this name in the folder it is told.
+          export API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/keys"
+          mkdir "$API_PRIVATE_KEYS_DIR"
+          key="$API_PRIVATE_KEYS_DIR/AuthKey_$ASC_KEY_ID.p8"
           keychain="$RUNNER_TEMP/signing.keychain-db"
           trap 'rm -f "$key" "$RUNNER_TEMP/cert.p12"; security delete-keychain "$keychain"' EXIT
           printf '%s\n' "$ASC_KEY_P8" > "$key"
@@ -147,7 +150,7 @@ jobs:
           <plist version="1.0">
           <dict>
             <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>upload</string>
+            <key>destination</key><string>export</string>
             <key>teamID</key><string>$TEAM</string>
             <key>signingStyle</key><string>manual</string>
             <key>signingCertificate</key><string>Apple Distribution</string>
@@ -164,8 +167,12 @@ jobs:
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Clawtrate.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
-            -exportPath "$RUNNER_TEMP/export" \
-            -authenticationKeyPath "$key" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+            -exportPath "$RUNNER_TEMP/export"
+          ipa=$(ls "$RUNNER_TEMP"/export/*.ipa)
+          unzip -q "$ipa" -d "$RUNNER_TEMP/signed"
+          signed="$RUNNER_TEMP/signed/Payload/Clawtrate.app"
+          codesign --verify --deep --strict "$signed"
+          push=$(codesign -d --entitlements - --xml "$signed" | plutil -extract aps-environment raw - || true)
+          [ "$push" = production ] || { echo "::error::The signed app can't get notifications."; exit 1; }
+          xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
           echo "Uploaded. Apple usually takes a few minutes to process it." >> "$GITHUB_STEP_SUMMARY"
