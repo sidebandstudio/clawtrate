@@ -477,6 +477,8 @@ const OWNERS_CALLS: Record<string, Frame> = {
   turn_sharing_off: {},
   send_to_t3_thread: { thread: "thread-1", message: "Go on." },
   start_t3_thread: { project: "/work/site", message: "Go on." },
+  make_widget: { design: {}, values: {} },
+  update_widget: { widget: "one", values: {} },
 };
 
 it("#3617: a run that read a chat anyone else wrote in changes nothing that is the owner's alone to ask for, still reads all of it, and the next message can change it", async () => {
