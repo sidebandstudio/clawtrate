@@ -186,6 +186,8 @@ export interface RunServeOptions {
   lan?: LanSetUp;
   importFrom?: ImportFrom;
   serial?: ReadComputer;
+  /** The port of a home that has none of its own: `DEFAULT_SERVE_PORT`, but in a test. */
+  defaultPort?: number;
   /**
    * This computer's `work` home: the engine in its default home, the person's own, moves its bots
    * to the computer that home joined (`StartEngineOptions.workHome`). One given `--home` doesn't.
@@ -335,7 +337,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     // Its own unit's variable: the one thing that says no app holds this engine up.
     runsOnItsOwn: options.env[SERVICE_ENV] === "1",
     ...(port === undefined ? {} : { port }),
-    fixedPort: { fallback: DEFAULT_SERVE_PORT, free: portFree },
+    fixedPort: { fallback: options.defaultPort ?? DEFAULT_SERVE_PORT, free: portFree },
     agents,
     env,
     setUp,

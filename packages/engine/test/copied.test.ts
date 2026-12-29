@@ -1,7 +1,15 @@
 // A home that was copied to another Mac (#7319): it runs nothing until the person says that its bots
 // work here, and nothing it was copied with starts by itself after that. The serial numbers are made
 // up, and every engine's home is a folder of the test.
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
@@ -11,7 +19,9 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { COPIED_LINE, readSerial } from "../src/copied.ts";
 import { openRecord, startEngine, type StartEngineOptions } from "../src/index.ts";
 import { LAN_FOLDER, LAN_KEY_FILE } from "../src/lan/key.ts";
-import { runCopied, runLanOn, runPair, runStatus } from "../src/serve.ts";
+import { runCopied, runLanOn, runPair, runServe, runStatus } from "../src/serve.ts";
+import { PortTakenError } from "../src/start.ts";
+import { identityOf } from "../src/subscriptions/home.ts";
 import { addDevice } from "./helpers.ts";
 import { connect, freePort, listenOn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
@@ -107,7 +117,8 @@ async function oldHome() {
   const token = addDevice(record, db, null, ["read", "operate"]);
   db.exec("UPDATE devices SET name = 'iPhone'");
   db.prepare("UPDATE messages SET text = text || ?").run(
-    ` clawtrate://file/${engineId}/t/f and the id ${engineId}`,
+    ` clawtrate://file/${engineId}/t/f clawtrate://chat?bot=ada&gateway=${engineId}&task=t` +
+      ` https://example.com/?gateway=${engineId} and the id ${engineId}`,
   );
   const due = Date.now() - HOUR;
   db.prepare("UPDATE check_ins SET next_run_at = ?").run(due);
@@ -158,9 +169,11 @@ it("#7319: a copy on another Mac runs nothing, can be read, refuses the rest in 
     { status: "failed", failureMessage: COPIED_LINE },
   ]);
   const texts = (chat.messages as Frame[]).map(({ text }) => String(text));
-  // Only a link: words that name the first engine say what they said.
+  // Only Clawtrate's own links: other words that name the first engine say what they said.
+  const own = engine.engineId;
   expect(texts[0]).toBe(
-    `Post the news clawtrate://file/${engine.engineId}/t/f and the id ${engineId}`,
+    `Post the news clawtrate://file/${own}/t/f clawtrate://chat?bot=ada&gateway=${own}&task=t` +
+      ` https://example.com/?gateway=${engineId} and the id ${engineId}`,
   );
   for (const [kind, payload] of [
     ["message.send", { taskId, text: "Are you there?" }],
@@ -311,37 +324,155 @@ it("#7319: the first engine's port, taken by another program here, doesn't keep 
   expect((await shellOf(await owner(engine.port))).copied).toBe("asking");
 });
 
-it("#7319: only the folders that came with the home count as the ones they were", async () => {
+/** Rows long past their time, of each kind a start or its timers clear away, in a closed home. */
+function addPast(home: string, taskId: string): void {
+  const db = new DatabaseSync(join(home, "record.sqlite"));
+  const [hash, bot] = ["0".repeat(64), "(SELECT bot_id FROM tasks WHERE id = 'T')"];
+  const notes = `'bot/' || ${bot} || '/memory/tasks/gone.md'`;
+  db.exec(
+    `INSERT INTO files (id, task_id, name, type, size, hash, created_at)
+       VALUES ('past', 'T', 'Plan.pdf', 'application/pdf', 1, '${hash}', 1);
+     INSERT INTO apps (id, bot_id, name, icon, tint, saved, collections_json, version, updated_at,
+       removed_at) VALUES ('past', ${bot}, 'Plan', 'list', 'blue', 1, '[]', 1, 1, 1);
+     INSERT INTO memory_files (file, hash) VALUES (${notes}, '');
+     INSERT INTO meta (key, value) SELECT 'remove-notes:' || ${notes}, bot_sequence || ':archive'
+       FROM bots WHERE id = ${bot};
+     INSERT INTO unknown_account_log (bot_id, bot_sequence, agent, capability, occurred_at)
+       SELECT id, bot_sequence, agent, 'read', 1 FROM bots WHERE id = ${bot};
+     INSERT INTO library_skills (id, name, version_id) VALUES ('past', 'plan', 'now');
+     INSERT INTO library_versions (id, skill_id, sequence, change, name, hash, size, at)
+       VALUES ('before', 'past', 1, 'made', 'plan', '${hash}', 1, 1),
+         ('now', 'past', 2, 'edited', 'plan', '${hash}', 1, 2);
+     INSERT INTO library_files (version_id, path, hash, size, executable)
+       VALUES ('before', 'SKILL.md', '${hash}', 1, 0);`.replaceAll("'T'", `'${taskId}'`),
+  );
+  db.close();
+}
+/** Which of them a closed home still has. */
+const past = (home: string): string[] =>
+  Object.entries({
+    attachment: "files WHERE id = 'past'",
+    app: "apps WHERE id = 'past'",
+    notes: "memory_files WHERE file LIKE '%/gone.md'",
+    access: "unknown_account_log",
+    skill: "library_files WHERE version_id = 'before'",
+  }).flatMap(([kind, from]) => (rows(home, `SELECT 1 FROM ${from}`).length > 0 ? [kind] : []));
+
+it("#7319: nothing that is cleared away with its time goes before the answer, nor after a no", async () => {
+  const { home, taskId } = await oldHome();
+  addPast(home, taskId);
+  const every = ["attachment", "app", "notes", "access", "skill"];
+  expect(past(home)).toEqual(every);
+  const copy = copyOf(home);
+  // The same home on its own Mac: a start clears all of it away.
+  await (await on(home, OLD_MAC)).engine.close();
+  expect(past(home)).toEqual([]);
+
+  /** A start of the copy, up to the answer `here`, if one is given. */
+  const started = async (here?: boolean) => {
+    const { engine } = await on(copy, NEW_MAC);
+    const peer = await owner(engine.port);
+    if (here !== undefined) expect(await answer(peer, here)).toMatchObject({ ok: true });
+    await shellOf(peer);
+    await engine.close();
+    return past(copy);
+  };
+  expect(await started(), "before the answer").toEqual(every);
+  expect(await started(false), "after a no").toEqual(every);
+  expect(await started(), "at a start after a no").toEqual(every);
+  expect(await started(true), "after a yes").toEqual([]);
+});
+
+it("#7319: a copy with no window takes a free port when the usual one is taken, and keeps it", async () => {
+  const { home } = await oldHome();
+  const copy = copyOf(home);
+  const defaultPort = await freePort();
+  const taken = (await listenOn(defaultPort))!;
+  onTestFinished(() => void taken.close());
+  const serve = async (at: string, serial: string, more: readonly string[] = []) => {
+    const stop = new AbortController();
+    const { engine, closed } = await runServe({
+      ...{ argv: ["--home", at, ...more], env: {}, personHome: tempDir("copied-person-") },
+      agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
+      platform: process.platform,
+      setUp: {
+        home: at,
+        platform: "linux",
+        start: () => {
+          throw new Error("Nothing is set up here.");
+        },
+      },
+      ...{ stdout: new PassThrough(), stop: stop.signal, serial: async () => serial, defaultPort },
+    });
+    const end = async () => {
+      stop.abort();
+      await closed;
+    };
+    onTestFinished(end);
+    return { engine, end };
+  };
+  // Not a copy, or on a port it was given: a taken one is said, as devices may look for it there.
+  await expect(serve(home, OLD_MAC)).rejects.toThrow(PortTakenError);
+  const first = await serve(copy, NEW_MAC);
+  expect(first.engine.port).not.toBe(defaultPort);
+  expect((await shellOf(await owner(first.engine.port))).copied).toBe("asking");
+  await first.end();
+  await expect(serve(copy, NEW_MAC, ["--port", String(defaultPort)])).rejects.toThrow(
+    PortTakenError,
+  );
+  const again = await serve(copy, NEW_MAC);
+  expect(again.engine.port).toBe(first.engine.port);
+});
+
+it("#7319: only the folders that came with the home count as the ones they were, at their new path", async () => {
   const { home } = await oldHome();
   const elsewhere = tempDir("copied-own-");
   const first = await on(home, OLD_MAC);
   const me = await owner(first.engine.port);
-  for (const [name, at] of [
-    ["Work", undefined],
-    ["Mine", realpathSync(elsewhere)],
-  ] as const)
-    expect(
-      await command(me, "subscription.add", { agent: "codex", name, ...(at && { home: at }) }),
-      name,
-    ).toMatchObject({ ok: true });
+  const made = async (kind: string, payload: Frame) =>
+    ((await command(me, kind, payload)).made as string[])[0]!;
+  const work = await made("subscription.add", { agent: "codex", name: "Work" });
+  await made("subscription.add", { agent: "codex", name: "Mine", home: realpathSync(elsewhere) });
+  const botId = await made("bot.create", {
+    ...{ name: "Bo", job: "Helps.", agent: "codex", subscription: work },
+  });
+  me.send({ t: "follow", stream: "shell" });
+  await until(
+    me,
+    ({ t, bots }) =>
+      t === "shell" &&
+      (bots as Frame[]).some(({ id, status }) => id === botId && status === "ready"),
+  );
+  const taskId = await made("task.create", { botId, title: "Plan" });
   await first.engine.close();
-  const identities = (of: string) =>
-    Object.fromEntries(
-      rows(
-        of,
-        "SELECT name, home_identity AS identity FROM subscriptions WHERE home IS NOT NULL",
-      ).map(({ name, identity }) => [String(name), identity]),
-    );
-  const before = identities(home);
+  const named = (of: string, name: string) =>
+    rows(
+      of,
+      `SELECT home, home_identity AS identity, home_changed AS changed FROM subscriptions
+         WHERE name = '${name}'`,
+    )[0]!;
+  const before = named(home, "Work");
   // Another folder stands at the same place on the new Mac, with another sign-in in it.
   const db = new DatabaseSync(join(home, "record.sqlite"));
   db.exec("UPDATE subscriptions SET home_identity = '1:1' WHERE name = 'Mine'");
   db.close();
   const copy = copyOf(home);
-  const { engine } = await on(copy, NEW_MAC);
+  // The first Mac's path leads nowhere here, as where the account has another name.
+  rmSync(home, { recursive: true });
+  const { engine, given } = await on(copy, NEW_MAC);
+  const peer = await owner(engine.port);
+  await answer(peer, true);
+  expect(await command(peer, "message.send", { taskId, text: "Are you there?" })).toMatchObject({
+    ok: true,
+  });
+  await expect.poll(() => given().join("\n")).toContain("Are you there?");
   await engine.close();
-  expect(identities(copy).Mine).toBe("1:1");
-  expect(before.Work).toEqual(expect.any(String));
+  const at = join(realpathSync(copy), "subscriptions", work);
+  expect(named(copy, "Work")).toEqual({
+    ...{ home: at, identity: identityOf(statSync(at, { bigint: true })), changed: 0 },
+  });
+  expect(before.home).not.toBe(at);
+  expect(named(copy, "Mine")).toMatchObject({ home: realpathSync(elsewhere), identity: "1:1" });
 });
 
 it("#7319: a home that is another folder on the same Mac is the same engine: what waited in it runs", async () => {

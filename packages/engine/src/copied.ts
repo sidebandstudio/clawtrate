@@ -134,8 +134,9 @@ const command = (record: EngineRecord, kind: string, payload: Payload, at: numbe
 
 /**
  * The folders the engine made for subscriptions are in its home and were copied with it, so each is
- * another one than it was. One that stands elsewhere may be somebody else's there, and one the person
- * was to confirm before is still theirs to confirm.
+ * another one than it was, and at another path where the account has another name. One that stands
+ * elsewhere may be somebody else's there, and one the person was to confirm before is still theirs
+ * to confirm.
  */
 function confirmFolders(record: EngineRecord, at: number): void {
   for (const { id, homeMade, homeChanged } of record.view((state) => state.subscriptions()))

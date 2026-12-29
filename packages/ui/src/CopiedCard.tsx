@@ -13,7 +13,7 @@ export const COPIED_WORDS = {
   title: (on: string) => `Clawtrate was copied to ${on}. Should your bots work here now?`,
   /** For an engine this app reaches from elsewhere: "here" would be this computer. */
   titleThere: (on: string) => `Clawtrate was copied to ${on}. Should your bots work there now?`,
-  line: "On your other Mac they go on until you pause them there.",
+  line: "If your bots still run on your other Mac, they go on until you pause them there.",
   here: "Work here",
   there: "Work there",
   not: (on: string) => `Not on ${on}`,
@@ -25,6 +25,9 @@ export const COPIED_WORDS = {
   addPhone: "Add a phone",
   close: "Close",
   off: (on: string) => `These bots don't work on ${on}.`,
+  /** On Routines, so no routine there looks as if it ran. */
+  noneYet: (on: string) => `Nothing runs on ${on} yet.`,
+  none: (on: string) => `Nothing runs on ${on}.`,
   offHold: (on: string) =>
     `These bots don't work on ${on}. You can change that in Settings › Computers.`,
 } as const;
@@ -80,6 +83,12 @@ export const copiedHold = ({ connection, engineCopied }: State): string | null =
     : engineCopied.state === "asking" && connection.canManage
       ? W.hold
       : W.offHold(machineName(connection));
+
+/** What Routines says of a copied engine whose bots don't work there; null anywhere else. */
+export const copiedRoutines = ({ connection, engineCopied }: State): string | null =>
+  engineCopied?.state === undefined
+    ? null
+    : (engineCopied.state === "asking" ? W.noneYet : W.none)(machineName(connection));
 
 /** The answer's press: one at a time, and why it didn't go through. */
 function useAnswer() {

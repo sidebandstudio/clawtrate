@@ -265,11 +265,14 @@ export function keepMayHaveGone(db: DatabaseSync, taskId: string) {
   );
 }
 
-/** At most one timer per open record, only while there is history to expire. */
-export function expireAccess(db: DatabaseSync) {
+/**
+ * At most one timer per open record, only while there is history to expire. With `held` nothing of
+ * it goes before `begin`.
+ */
+export function expireAccess(db: DatabaseSync, held = false) {
   let timer: NodeJS.Timeout | undefined;
   function schedule() {
-    if (timer) return;
+    if (timer || held) return;
     const oldest = db
       .prepare(`SELECT MIN(occurred_at) AS at FROM
         (SELECT occurred_at FROM connection_log UNION ALL SELECT occurred_at FROM unknown_account_log)`)
@@ -287,9 +290,14 @@ export function expireAccess(db: DatabaseSync) {
       schedule();
     }, delay).unref();
   }
-  pruneAccess(db, Date.now());
-  schedule();
-  return { schedule, close: () => clearTimeout(timer) };
+  function begin() {
+    held = false;
+    if (!db.isOpen) return;
+    pruneAccess(db, Date.now());
+    schedule();
+  }
+  if (!held) begin();
+  return { schedule, begin, close: () => clearTimeout(timer) };
 }
 
 /** Each kept try on an account that isn't connected, newest first: at most `MAX_UNKNOWN`. */

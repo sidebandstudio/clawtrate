@@ -13,6 +13,7 @@ import {
   showList,
   SIZES,
 } from "./fixture.ts";
+import { onEngine } from "./routines-helpers.ts";
 
 const MAIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const ASKS = "Clawtrate was copied to this Mac. Should your bots work here now?";
@@ -23,17 +24,20 @@ type Fixture = {
   invoke(command: BridgeCommand): Promise<unknown>;
 };
 
-/** The app on its own engine, which says that it was copied. */
-async function copied(
-  page: Page,
-  engineCopied: NonNullable<ClawtrateState["engineCopied"]> = { state: "asking", from: "first" },
-) {
-  await openFixture(page, MAIN);
+type Copied = NonNullable<ClawtrateState["engineCopied"]>;
+const ASKING: Copied = { state: "asking", from: "first" };
+
+/** The app on its own engine, which says that it was copied; with null, one that wasn't. */
+async function copied(page: Page, engineCopied: Copied | null = ASKING, query = MAIN) {
+  await openFixture(page, query);
+  await says(page, engineCopied);
+}
+async function says(page: Page, engineCopied: Copied | null) {
   await page.evaluate((engineCopied) => {
     const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-    clawtrateFixture.setState((state) => ({
+    clawtrateFixture.setState(({ engineCopied: _before, ...state }) => ({
       ...state,
-      engineCopied,
+      ...(engineCopied && { engineCopied }),
       connection: {
         ...state.connection,
         engine: true,
@@ -56,9 +60,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(size.name, () => {
     test.use(contextFor(size));
 
-    test("#7319: the question stands above the chat, which stays readable, and the strip gives way", async ({
-      page,
-    }) => {
+    test("#7319: the question stands above the chat, which stays readable", async ({ page }) => {
       await copied(page);
       await expect(card(page)).toBeVisible();
       await expect(card(page)).toContainText(ASKS);
@@ -67,8 +69,50 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const [asks, chat] = [await card(page).boundingBox(), await transcript.boundingBox()];
       expect(asks!.y + asks!.height).toBeLessThanOrEqual(chat!.y + 1);
       expect(chat!.height).toBeGreaterThan(size.height / 4);
-      await expect(page.getByTestId("status-strip")).toHaveCount(0);
       await picture(page, `copied-asks-${size.name}.png`);
+    });
+
+    test("#7319: a strip above the chat gives way to the question, and is back after the answer", async ({
+      page,
+    }) => {
+      await copied(page, null);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          workMachines: [{ id: "studio", name: "Studio", connected: false, lastSeenAt: 1 }],
+          bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, worksOn: "studio" } : bot)),
+        }));
+      });
+      const strip = page.getByTestId("status-strip");
+      await expect(strip).toContainText("Studio");
+      await says(page, ASKING);
+      await expect(card(page)).toBeVisible();
+      await expect(strip).toHaveCount(0);
+      await card(page).getByRole("button", { name: "Work here", exact: true }).click();
+      await expect(page.getByTestId("copied-asks")).toHaveCount(0);
+      await expect(strip).toContainText("Studio");
+    });
+
+    test("#7319: Routines says that nothing runs there, before the answer and after a no", async ({
+      page,
+    }) => {
+      await copied(page, ASKING, "scene=main&routines=on&access=admin");
+      await onEngine(page);
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      const view = page.getByTestId("routines-view");
+      await expect(view.getByTestId("routine-row").first()).toBeVisible();
+      const line = view.getByTestId("routines-copied");
+      await expect(line).toHaveText("Nothing runs on this Mac yet.");
+      // What is said of a Mac whose routines run isn't said here.
+      await expect(view.getByTestId("routines-local")).toHaveCount(0);
+      await picture(page, `copied-routines-${size.name}.png`);
+      await says(page, { state: "not-here", from: "first" });
+      await expect(line).toHaveText("Nothing runs on this Mac.");
+      await says(page, { from: "first" });
+      await expect(line).toHaveCount(0);
+      await expect(view.getByTestId("routines-local")).toBeVisible();
     });
 
     test("#7319: after a yes it says that the phones stayed with the other Mac", async ({

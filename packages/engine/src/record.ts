@@ -107,6 +107,8 @@ export interface RecordOptions {
   projectors?: Record<string, Projector>;
   /** Makes event, effect and decider ids. */
   newId?: () => string;
+  /** Nothing of the access log goes with its time before `expireAccess` is called. */
+  holdsAccess?: true;
 }
 
 export type EventListener = (event: StoredEvent) => void;
@@ -124,12 +126,9 @@ const PORT = "port";
 /** The meta keys of whether the local network is on ("1") and of its port, kept once it had one. */
 const LAN_ON = "lan_on";
 const COPIED_FROM = "copied-from";
-/** How a link in a message names the engine of a file, or of a chat (`chat-link.ts`, `thread-link.ts`). */
-const OWN_LINKS: readonly ((engineId: string) => string)[] = [
-  (id) => `clawtrate://file/${id}/`,
-  (id) => `clawtrate://thread/${id}/`,
-  (id) => `gateway=${id}`,
-];
+/** Clawtrate's own links up to the engine they name (`reply-files.ts`, `thread-link.ts`, `chat-link.ts`). */
+const OWN_LINK =
+  "(clawtrate://(?:file/|thread/|chat\\?(?:(?:bot|task|text)=[A-Za-z0-9._~%-]*&)*gateway=))";
 const LAN_PORT = "lan_port";
 /** The meta key of the pin of the engine's own key. */
 const KEY_PIN = "key_pin";
@@ -226,7 +225,7 @@ export class EngineRecord {
 
   constructor(db: DatabaseSync, options: RecordOptions) {
     this.#db = db;
-    this.#accessExpiry = access.expireAccess(db);
+    this.#accessExpiry = access.expireAccess(db, options.holdsAccess);
     this.#botsRoot = options.botsRoot;
     const { botsRoot } = options;
     if (botsRoot !== undefined) {
@@ -260,10 +259,11 @@ export class EngineRecord {
       writeMeta(this.#db, ENGINE_ID, own);
       for (const key of [KEY_PIN, LAN_ON, LAN_PORT, PORT])
         this.#db.prepare("DELETE FROM meta WHERE key = ?").run(key);
-      const relink = this.#db.prepare(
-        "UPDATE messages SET text = replace(text, ?1, ?2) WHERE instr(text, ?1) > 0",
-      );
-      for (const link of OWN_LINKS) relink.run(link(before), link(own));
+      const link = new RegExp(`${OWN_LINK}${before}(?![0-9A-Za-z-])`, "g");
+      this.#db.function("relinked", (text) => String(text).replace(link, `$1${own}`));
+      this.#db
+        .prepare("UPDATE messages SET text = relinked(text) WHERE instr(text, ?) > 0")
+        .run(before);
       writeMeta(this.#db, COPIED_FROM, before);
       for (const [key, value] of Object.entries(meta)) writeMeta(this.#db, key, value);
     });
@@ -586,6 +586,11 @@ export class EngineRecord {
     transaction(this.#db, () => {
       for (const each of from) passGoogleRead(this.#db, each, taskId);
     });
+  }
+
+  /** From now on the access log's entries go with their time, those past it at once. */
+  expireAccess(): void {
+    this.#accessExpiry.begin();
   }
 
   /** At a start: the bots whose reads only the access log holds have their mark. */

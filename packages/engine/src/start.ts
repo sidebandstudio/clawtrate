@@ -795,7 +795,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       }
       return await holdClosed(folder, opened, version, options, clock);
     }
-    record = new EngineHomeRecord(opened.db, { deciders, botsRoot });
+    record = new EngineHomeRecord(opened.db, { deciders, botsRoot, holdsAccess: true });
     // A start that migrated stays closed until it commits: see `record-switch.ts`.
     const checked = opened.mode === "closed";
     if (opened.mode === "closed") {
@@ -883,9 +883,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     holdCopied(opened.db, record, clock.now);
     const copyChanged = new Set<() => void>();
     const copied = (): CopiedState | undefined => copiedState(opened.db);
-    /** What a start clears away or settles from the last one. In a copy it waits for the answer. */
+    /**
+     * What a start clears away or settles from the last one, and what goes with its time. In a copy
+     * all of it waits for the answer, and after a no for another one.
+     */
     const later = (work: () => void): void =>
       copied() === undefined ? work() : void working.then(work);
+    later(() => record?.expireAccess());
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const elsewhereRules = (machine: string) =>
@@ -893,7 +897,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const profile = join(folder, PROFILE_FOLDER);
     const resolveBot = createBotResolver({ record, botsRoot, rules, elsewhereRules, profile });
     // Ends with the record: what a turn changed in its bot's memory files is that turn's.
-    watchMemory({ record, botsRoot, profile }, clock.now);
+    watchMemory({ record, botsRoot, profile }, clock.now, later);
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
     const questionLog = log ?? logTo(process.stderr);
     if (copied() === undefined) await recoverQuestionFolders(folder, questionLog);
@@ -1005,6 +1009,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       botsRoot,
       store: createFileStore(folder, { under: "library", log: log ?? fileNotRemovedToStderr }),
       now: clock.now,
+      later,
     });
     const ownSkills = createOwnSkills({
       ...{ record, botsRoot, shared: library.copies },
@@ -1074,9 +1079,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     }
     const kept = suggested === undefined ? record.rememberedPort() : undefined;
     const { fixedPort } = options;
-    const port = suggested ?? kept ?? fixedPort?.fallback;
+    let port = suggested ?? kept ?? fixedPort?.fallback;
     if (fixedPort !== undefined && port !== undefined && !(await fixedPort.free(port))) {
-      throw new PortTakenError(port);
+      // A copy has no port yet that anything knows, so any free one will do.
+      if (copied() === undefined || port === suggested || port === kept)
+        throw new PortTakenError(port);
+      port = undefined;
     }
     /** Whether the start has done all it does: until then, the port kept before it stays. */
     let started = false;

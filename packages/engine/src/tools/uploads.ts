@@ -59,7 +59,7 @@ export interface UploadsOptions {
   /** The engine's own folder. */
   home: string;
   clock: { now(): number; after(ms: number, fn: () => void): () => void };
-  /** Does what clears up after the last start once a copied engine's bots work here (`copied.ts`). */
+  /** Does what clears away once a copied engine's bots work here (`copied.ts`). */
   later?(work: () => void): void;
 }
 
@@ -320,7 +320,8 @@ export function createUploads(options: UploadsOptions): Uploads {
     }
     stopExpiring = clock.after(EXPIRE_EVERY_MS, expire);
   };
-  expire();
+  if (options.later) options.later(expire);
+  else expire();
 
   // An unfinished upload goes with its task; an ended one's id, once its file is sent or gone.
   const unsubscribe = record.subscribe((event) => {

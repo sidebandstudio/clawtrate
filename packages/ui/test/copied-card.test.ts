@@ -1,7 +1,7 @@
 // What holds Send back on an engine that was copied to another Mac (#7319), and what it says.
 import { initialState, type ClawtrateState } from "@clawtrate/core";
 import { expect, it } from "vitest";
-import { copiedHold } from "../src/CopiedCard.tsx";
+import { copiedHold, copiedRoutines } from "../src/CopiedCard.tsx";
 
 it("#7319: Send waits while the bots of a copied engine don't work there, and says where to choose", () => {
   const hold = (engineCopied?: ClawtrateState["engineCopied"], canManage = true) =>
@@ -17,4 +17,15 @@ it("#7319: Send waits while the bots of a copied engine don't work there, and sa
   expect(hold({ state: "asking" }, false)).toBe(off);
   // Its bots work there: nothing is held, whatever is still said of the phones.
   expect(hold({ from: "first", phones: true })).toBeNull();
+});
+
+it("#7319: Routines says that nothing runs while the bots of a copied engine don't work there", () => {
+  const says = (engineCopied?: ClawtrateState["engineCopied"], computer = "this Mac") =>
+    copiedRoutines({
+      connection: { ...initialState.connection, computer },
+      ...(engineCopied && { engineCopied }),
+    });
+  expect(says({ state: "asking", from: "first" })).toBe("Nothing runs on this Mac yet.");
+  expect(says({ state: "not-here" }, "Studio")).toBe("Nothing runs on Studio.");
+  expect([says(), says({ from: "first" })]).toEqual([null, null]);
 });
