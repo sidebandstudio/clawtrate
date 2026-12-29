@@ -4,6 +4,8 @@
 import {
   initialAccountsState,
   initialState,
+  MAX_BOT_FILE_INSTRUCTION_BYTES,
+  readBotFile,
   writeBotFile,
   type AccountsState,
   type BridgeCommand,
@@ -141,8 +143,9 @@ it("#7248: Duplicate keeps the original bot when the same engine reconnects", as
   expect(sent).toMatchObject([{ botId: "wren", source: SOURCE }]);
 });
 
-it("#7248: Export checks the original bot before opening the save dialog", async () => {
-  const save = vi.fn(async () => ({ status: "cancelled" }));
+async function reviewedExport(replaced: boolean) {
+  let instruction = "Draft.";
+  const save = vi.fn(async (_file: { data: ArrayBuffer }) => ({ status: "cancelled" }));
   const sent: BridgeCommand[] = [];
   const bridge = {
     getState: () => initialState,
@@ -150,8 +153,13 @@ it("#7248: Export checks the original bot before opening the save dialog", async
     save,
     invoke: async (command: BridgeCommand) => {
       sent.push(command);
-      if (command.type === "checkBotReferences")
-        throw new Error("This bot was replaced. Close this window and choose the bot again.");
+      if (command.type === "checkBotReferences") {
+        if (replaced)
+          throw new Error("This bot was replaced. Close this window and choose the bot again.");
+        return { files: [] };
+      }
+      if (instruction.length > MAX_BOT_FILE_INSTRUCTION_BYTES)
+        throw new Error("Instruction file too large.");
       return {
         botId: "wren",
         name: "Wren",
@@ -161,7 +169,10 @@ it("#7248: Export checks the original bot before opening the save dialog", async
         account: null,
         effort: null,
         job: "Keeps my list.",
-        files: { "AGENTS.md": { state: "missing" }, "SOUL.md": { state: "missing" } },
+        files: {
+          "AGENTS.md": { state: "present", text: instruction, lines: 1 },
+          "SOUL.md": { state: "missing" },
+        },
         references: [],
       };
     },
@@ -182,10 +193,36 @@ it("#7248: Export checks the original bot before opening the save dialog", async
     );
   });
   drawn.push(tree);
+  const checks = tree.root
+    .findAllByProps({ "data-testid": "export-files" })[0]!
+    .findAll((node) => node.type === "input");
+  expect(checks[0]?.props.checked).toBe(false);
+  expect(checks[0]?.props.disabled).toBe(false);
+  instruction = "x".repeat(MAX_BOT_FILE_INSTRUCTION_BYTES + 1);
   await act(async () => {
     const [button] = tree.root.findAllByProps({ "data-testid": "export-save" });
     (button!.props.onClick as () => void)();
   });
+  return { save, sent, tree };
+}
+
+it("#7248: Save keeps the reviewed export when an unselected instruction has grown too large", async () => {
+  const { save, sent } = await reviewedExport(false);
+  expect(save).toHaveBeenCalledTimes(1);
+  const read = readBotFile(new Uint8Array(save.mock.calls[0]![0].data));
+  expect(read).toMatchObject({
+    ok: true,
+    file: { name: "Wren", job: "Keeps my list.", instructions: {} },
+  });
+  if (read.ok) expect(Object.keys(read.file.instructions)).toEqual([]);
+  expect(sent).toMatchObject([
+    { type: "readBotExport", source: SOURCE },
+    { type: "checkBotReferences", names: [], source: SOURCE },
+  ]);
+});
+
+it("#7248: Export checks the original bot before opening the save dialog", async () => {
+  const { save, sent, tree } = await reviewedExport(true);
   expect(save).not.toHaveBeenCalled();
   expect(sent).toMatchObject([
     { type: "readBotExport", source: SOURCE },

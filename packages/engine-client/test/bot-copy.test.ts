@@ -208,6 +208,32 @@ describe("a bot copied, exported and imported on the engine", () => {
     expect(await look()).toEqual({ kind: "removed" });
   });
 
+  it("#7248: a complete list without the copy ends a delayed lookup so it can be checked again", async () => {
+    const { me } = await setUp();
+    const copyOf = await bot(me);
+    const commandId = "look-for-fern";
+    const {
+      made: [botId],
+    } = await me.client.commandOnce("bot.duplicate", { botId: copyOf, name: "Fern" }, commandId);
+    if (!botId) throw new Error("Copy missing");
+    await until(me.client, () => me.client.bot(botId)?.status === "ready");
+    const sent = me.sockets[0]!.sent;
+    me.hold.when = (frame) =>
+      sent.some((each) => each.kind === "bot.created" && each.id === frame.id);
+    const look = () =>
+      me.apply({ type: "readBotMade", commandId, copyOf, stamp: stamp(me.client) });
+    const delayed = look();
+    await vi.waitFor(() => expect(me.hold.frames).toHaveLength(1));
+    me.hold.when = null;
+    await me.client.command("bot.remove", { botId });
+    await until(me.client, () => me.client.bot(botId)?.status === "removed");
+    await me.client.command("bot.purge", { botId });
+    await until(me.client, () => me.client.bot(botId) === undefined);
+    me.hold.frames[0]!.deliver();
+    expect(await delayed).toEqual({ kind: "unread" });
+    expect(await look()).toEqual({ kind: "removed" });
+  });
+
   it("#7248: checking a reviewed export reads no instructions", async () => {
     const { me, home } = await setUp();
     const botId = await bot(me);
@@ -222,12 +248,9 @@ describe("a bot copied, exported and imported on the engine", () => {
     const before = sent.length;
     writeFileSync(join(home, "bots", botId, "AGENTS.md"), "a".repeat(2 * 1024 * 1024));
     await me.apply({ type: "checkBotReferences", botId, names: [], source });
-    expect(
-      sent
-        .slice(before)
-        .filter((frame) => frame.t === "read")
-        .map((frame) => frame.kind),
-    ).toEqual(["bot.references.check"]);
+    expect(sent.slice(before).filter((frame) => frame.t === "read")).toMatchObject([
+      { kind: "bot.references.check", payload: { copySource: source, names: [] } },
+    ]);
   });
 
   it("#7248: an older engine cannot copy a bot without checking the source", async () => {

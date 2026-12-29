@@ -341,13 +341,18 @@ async function becameOf(
     if (answer.state !== "made") return { kind: answer.state };
     // Listed first, so that it can open: the engine's shell follows its record.
     const { botId } = answer;
-    const listed = (bot?: { status: string }) => bot !== undefined && bot.status !== "creating";
+    const sequence = answer.botSequence;
+    if (copyOf !== undefined && sequence === undefined) return { kind: "older" };
+    // A list covering the creation can already omit a purged copy. No later list is promised.
+    const listed = (bot?: { status: string }) =>
+      bot === undefined
+        ? sequence !== undefined && client.shellSequence >= sequence
+        : bot.status !== "creating";
     const bot = await untilBot(client, botId, listed, true);
-    if (copyOf === undefined) return { kind: "made", botId };
-    if (answer.botSequence === undefined) return { kind: "older" };
-    if (bot?.status === "removed" || bot?.botSequence !== answer.botSequence)
-      return { kind: "removed" };
-    return { kind: "made", botId, botSequence: answer.botSequence };
+    if (!bot) return { kind: "unread" };
+    if (sequence === undefined) return { kind: "made", botId };
+    if (bot.status === "removed" || bot.botSequence !== sequence) return { kind: "removed" };
+    return { kind: "made", botId, botSequence: sequence };
   } catch (error) {
     return { kind: error instanceof NotAvailable ? "older" : "unread" };
   }
