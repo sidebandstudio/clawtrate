@@ -4030,6 +4030,12 @@ export interface ShellTask extends Task {
    */
   runsOn?: { id: string; removed?: { agent: BotAgent; name: string } };
   /**
+   * While a turn of it runs: its bot's or its own computer, subscription, model, effort or speed was
+   * changed since that turn began, so a message sent now waits for a run of its own
+   * (`message.send`). Absent while one can join, and from an engine before it.
+   */
+  sendsApart?: true;
+  /**
    * While it waits, runs or is queued: every request of it still open, oldest first, empty when
    * none is. Absent at any other time, from an engine before it, and when it has more open than
    * `OPEN_REQUESTS_MAX`: a request it doesn't list may still be open.

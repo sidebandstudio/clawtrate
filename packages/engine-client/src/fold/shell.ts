@@ -361,6 +361,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
       },
     }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
+    ...(task.sendsApart === true && { sendsApart: true as const }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
     ...(task.teamChat && { teamChat: teamChatOf(task.teamChat) }),

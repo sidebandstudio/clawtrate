@@ -930,6 +930,11 @@ export type Task = {
   /** On the engine, the machine its next queued run is bound to (`WorkMachine.id`): it waits there. */
   waitsFor?: string;
   /**
+   * On the engine, while a run of it goes on: what the task runs on was changed since that began, so
+   * a message sent now waits for a run of its own.
+   */
+  sendsApart?: true;
+  /**
    * On the engine, when a message last came that was no routine's run's; null when none ever did.
    * Absent while it is `updatedAt`, and from a gateway or engine that doesn't tell the two apart.
    */

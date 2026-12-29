@@ -2254,11 +2254,18 @@ export function Composer({
   // message has its own files, independent of what's in the box.
   const canJoin = (withFiles: boolean) =>
     live?.steerable !== false && !(withFiles && live?.filesWait);
-  const decided = !canJoin(files.length > 0 || reading !== null)
-    ? "queue"
-    : live?.steerable && !queueSends
-      ? "steer"
-      : null;
+  // What is typed now waits too when it's for something else than that turn began on (`message.send`).
+  const sendsApart = useClawtrateSelector(
+    (state) =>
+      state.tasksByBot[bot.id]?.some((task) => task.key === taskKey && task.sendsApart === true) ===
+      true,
+  );
+  const decided =
+    sendsApart || !canJoin(files.length > 0 || reading !== null)
+      ? "queue"
+      : live?.steerable && !queueSends
+        ? "steer"
+        : null;
   // The engine keeps no message for later: while it is away, Send waits as a held chat's does,
   // its reason on Send alone (`holding` is the chat's own, with its line).
   const engineAway = away !== null && holding === null;

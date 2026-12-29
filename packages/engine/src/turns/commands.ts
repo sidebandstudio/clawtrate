@@ -118,7 +118,7 @@ import {
   whyNotResumed,
   waitsUntil,
 } from "./recovery.ts";
-import { runsOnOf } from "./runs-on.ts";
+import { onAnother, runsOnOf } from "./runs-on.ts";
 import type {
   AgentRequest,
   Command,
@@ -1710,11 +1710,8 @@ const filesWait = (running: Turn, files: readonly unknown[] = []): boolean =>
   running.worksOn !== undefined && files.length > 0;
 
 /** Whether what a message is `sent` for isn't what `running` began on, model and effort included. */
-const forAnother = (state: StateView, running: Turn, sent: SentFor | undefined): boolean => {
-  const began = state.beganOn(running.id);
-  if (sent === undefined || began === undefined) return false;
-  return runsOnOf(running.taskId, sent) !== runsOnOf(running.taskId, began);
-};
+const forAnother = (state: StateView, running: Turn, sent: SentFor | undefined): boolean =>
+  onAnother(running.taskId, sent, state.beganOn(running.id));
 
 /** What a person sends while a turn runs. Each is in the scope table. */
 const PERSON: Record<string, Decider> = {
