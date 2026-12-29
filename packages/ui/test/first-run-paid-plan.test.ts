@@ -2,9 +2,13 @@
 import { initialState, type ClawtrateBridge, type EngineAgent } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { FirstRun } from "../src/setup/FirstRun.tsx";
+
+// The dialog remembers which control opened it, even when rendered to markup.
+beforeAll(() => void vi.stubGlobal("document", { activeElement: null }));
+afterAll(() => void vi.unstubAllGlobals());
 
 const NEEDS = "Needs a paid Claude plan";
 const INSTEAD = "No paid Claude plan? Codex works with any ChatGPT plan, even the free one.";
