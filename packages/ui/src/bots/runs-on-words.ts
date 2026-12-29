@@ -22,6 +22,8 @@ import {
 } from "@clawtrate/engine/subscription-name";
 import { clockTime, daysAgo, fullDate } from "../format.ts";
 import {
+  canAnswer,
+  cantAskLine,
   ENGINE_AGENT_NAMES,
   NOT_SET_UP,
   ownSignedOut,
@@ -134,6 +136,8 @@ export const RUNS_ON_WORDS = {
   reportedReset: (time: string) => `The reported reset time is ${time}.`,
   /** "Move to Codex · Work" */
   moveTo: (subscription: string) => `Move to ${subscription}`,
+  /** Where the bot's own program can't answer and another can: opens the sheet, and moves nothing. */
+  goOnWith: (program: string) => `Use ${program} instead`,
   /** "Otto now runs on Codex · Work." */
   nowRunsOn: (bot: string, subscription: string) => `${bot} now runs on ${subscription}.`,
   confirm: "Confirm",
@@ -466,6 +470,32 @@ export function carryOnWith(
     subscriptionGroups(accounts).find((group) => group.agent === account.provider)?.accounts ?? []
   ).filter((each) => each.id !== account.id && canStartOn(each, now));
   return others.find((each) => each.startsHere) ?? others[0];
+}
+
+/**
+ * Another program's subscription `bot` can go on with while the program of `account` can't answer:
+ * ready for a new bot, not used up, and nothing known keeps this bot off it. The first program that
+ * has one, and there the one new bots start on. Undefined when there is none, and for a bot that
+ * works on another computer: `accounts` says nothing of the programs there.
+ */
+export function carryOnElsewhere(
+  bot: Pick<Bot, "permissions" | "worksOn" | "google">,
+  account: GatewayAccount,
+  accounts: readonly GatewayAccount[],
+  now: number,
+): GatewayAccount | undefined {
+  if (bot.worksOn !== undefined) return undefined;
+  const takes = (each: GatewayAccount) =>
+    each.provider !== account.provider &&
+    canAnswer(each, "") &&
+    canStartOn(each, now) &&
+    !(bot.permissions === "ask" && cantAskLine(each, "") !== null) &&
+    !(each.noGoogle && (bot.google?.agents?.[each.provider] ?? bot.google?.choice) !== undefined);
+  for (const group of subscriptionGroups(accounts)) {
+    const ready = group.accounts.filter(takes);
+    if (ready.length > 0) return ready.find((each) => each.startsHere) ?? ready[0];
+  }
+  return undefined;
 }
 
 /** The bots the bindings put on `account`. */

@@ -1551,6 +1551,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         );
         await expect(card.getByRole("button")).toHaveText([
           ...(forNow ? [] : ["Try again at 7:20 PM"]),
+          "Use Claude Code instead",
           "View in Providers",
           "Get help",
         ]);
@@ -1650,7 +1651,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await commands(page)).toEqual([]);
     });
 
-    test("used up with no other of the agent's: the chat says so, with no Move to", async ({
+    test("used up with no other of the agent's: the chat says so, with no Move to, and #7417 the other program that is ready opens Runs on", async ({
       page,
     }) => {
       await usedUp(page, ["claude:claude", "claude:work"]);
@@ -1658,10 +1659,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".fr-name")).toHaveText("Claude Code is used up until 7:20 PM.");
       await expect(card.getByRole("button")).toHaveText([
         "Try again at 7:20 PM",
+        "Use Codex instead",
         "View in Providers",
         "Get help",
       ]);
       await picture(page, `used-up-dark-${size.name}.png`);
+      await keepCommands(page);
+      await card.getByRole("button", { name: "Use Codex instead" }).click();
+      const sheet = page.getByTestId("runs-on");
+      await expect(sheet.getByRole("radio", { name: /^Codex/ }).first()).toBeEnabled();
+      expect((await commands(page)).map(({ type }) => type)).not.toContain("changeBotAccount");
     });
 
     test("#6730: the move and its chat notice follow the same replacement subscription", async ({
@@ -1816,6 +1823,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".fr-name")).toHaveText("Claude Code is used up until 7:20 PM.");
       await expect(card.getByRole("button")).toHaveText([
         "Try again at 7:20 PM",
+        "Use Codex instead",
         "View in Providers",
         "Get help",
       ]);
