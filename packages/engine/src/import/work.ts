@@ -30,6 +30,7 @@ import {
   BOT_FILE_MAX_BYTES,
   folderIdentity,
   readBotFileBytes,
+  skillFileFits,
   SKILL_MAX_BYTES,
   writeBotFile,
   type OwnFolder,
@@ -50,6 +51,7 @@ import {
   CHOSEN_LINK,
   CHOSEN_MISSING,
   CHOSEN_REFUSED,
+  importBotKey,
   importCommandId,
   isChosenPath,
   labelBesideNamesake,
@@ -914,14 +916,21 @@ export function importEffectHandlers(options: {
             left("skillsTooLarge", skill.dir);
             continue;
           }
+          if (!files.some(isSkillsOwn)) {
+            left("skillsIncomplete", skill.dir);
+            continue;
+          }
           let whole = true;
           let kept = false;
           const work = workTogether();
+          const pending: { file: (typeof files)[number]; parts: string[]; read: Uint8Array }[] = [];
+          let size = 0;
           for (const file of files) {
             const read = await readSource(file.path, SKILL_MAX_BYTES, file.id, file.folders);
             if (typeof read === "string") {
               left(notRead("skillFiles", read), file.path);
               whole = false;
+              if (isSkillsOwn(file)) break;
               continue;
             }
             const kind = await keyKindOf(file.parts, read, work, stopAsked);
@@ -940,14 +949,49 @@ export function importEffectHandlers(options: {
               left(kind === "unreadable" ? "skillFilesUnchecked" : "skillSecretFiles", file.path);
               continue;
             }
+            size += read.byteLength;
+            if (size > SKILL_MAX_BYTES) {
+              left("skillsTooLarge", skill.dir);
+              kept = true;
+              break;
+            }
+            pending.push({ file, parts: ["skills", name, ...file.parts], read });
+          }
+          if (kept) continue;
+          // Check all names before writing even the first missing file. The instructions
+          // may match while a companion file belongs to another skill.
+          const writable: typeof pending = [];
+          for (const item of pending) {
             try {
-              if (addSkillFile(botsRoot, botId, ["skills", name, ...file.parts], read, folder))
-                folder.written = true;
+              if (!skillFileFits(botsRoot, botId, item.parts, item.read, folder)) {
+                left("skillNameTaken", skill.dir);
+                kept = true;
+                break;
+              }
+              writable.push(item);
+            } catch (error) {
+              if (!(error instanceof BotError)) throw error;
+              confirm();
+              left("skillFilesUnwritten", item.file.path);
+              whole = false;
+              if (isSkillsOwn(item.file)) break;
+            }
+          }
+          if (kept) continue;
+          for (const { file, parts, read } of writable) {
+            try {
+              if (addSkillFile(botsRoot, botId, parts, read, folder)) folder.written = true;
+              else if (!skillFileFits(botsRoot, botId, parts, read, folder)) {
+                left("skillNameTaken", skill.dir);
+                kept = true;
+                break;
+              }
             } catch (error) {
               if (!(error instanceof BotError)) throw error;
               confirm();
               left("skillFilesUnwritten", file.path);
               whole = false;
+              if (isSkillsOwn(file)) break;
             }
           }
           if (kept) continue;
@@ -1106,7 +1150,7 @@ export function importEffectHandlers(options: {
         // A bot still being removed or put back is waited for: one that left has freed its source.
         if (botId !== undefined && (await settled(botId))?.status !== "ready") botId = holder();
         if (botId === undefined) {
-          const made = commit("import.bot", `bot:${hash(source)}`, {
+          const made = commit("import.bot", importBotKey(source), {
             source,
             name: nameOf(bot),
             label: labelOf(bot.theme),

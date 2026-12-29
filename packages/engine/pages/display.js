@@ -95,6 +95,7 @@
   let writes = 0;
   // The host gives the page a place of one size, which it fills and scrolls in.
   let fills = false;
+  let resting = false;
   let errors = 0;
   let painted;
   const identity = new WeakMap();
@@ -143,7 +144,8 @@
   // Only the display sees browser edits. A worker's redraw can clear a field or remove it,
   // but cannot report an edit. Keep comparisons here and send only the flag.
   const originalFields = new WeakMap();
-  const editedFields = new Set();
+  // An empty value can be the person's edit, or the page clearing a field after Save.
+  const editedFields = new Map();
   const savingFields = new Map();
   function fieldState(field) {
     if (field.type === "checkbox" || field.type === "radio") return field.checked;
@@ -159,21 +161,22 @@
   function observeField(field) {
     if (!editedFields.has(field)) originalFields.set(field, fieldState(field));
   }
-  function checkFields(saved) {
+  function checkFields(saved, resetForm) {
     if (!editedFields.size) return;
-    for (const field of editedFields) {
+    for (const [field, cleared] of editedFields) {
       // A partial number such as "-" still shows in the field, but its value is empty.
       if (field.isConnected && field.type === "number" && field.validity.badInput) continue;
       const now = fieldState(field);
       if (
         field === saved ||
         !field.isConnected ||
-        now === "" ||
+        (resetForm && field.form === resetForm) ||
+        (now === "" && !cleared) ||
         now === originalFields.get(field)
       ) {
         editedFields.delete(field);
         observeField(field);
-      }
+      } else if (cleared && now !== "") editedFields.set(field, false);
     }
     if (!editedFields.size) tell({ edited: false });
   }
@@ -182,7 +185,7 @@
     const toggle = event.type === "click";
     const field = toggle ? event.target.closest?.('[role="switch"]:not(input)') : event.target;
     if (!originalFields.has(field)) return;
-    editedFields.add(field);
+    editedFields.set(field, fieldState(field) === "");
     // A custom switch changes on the worker's next draw. Native fields have changed already.
     if (!toggle) checkFields();
     if (editedFields.has(field)) tell({ edited: true });
@@ -259,7 +262,7 @@
     nodes = next;
     // Redrawing a list can change both the position and the id of a field.
     const removed = new Map();
-    for (const field of editedFields) {
+    for (const field of editedFields.keys()) {
       if (field.isConnected) continue;
       const key = fieldKey(field);
       const group = removed.get(key);
@@ -295,7 +298,7 @@
         for (const match of matches) {
           if (editedFields.has(match)) continue;
           originalFields.set(match, original);
-          editedFields.add(match);
+          editedFields.set(match, editedFields.get(field));
         }
       }
       for (const saved of savingFields.values()) {
@@ -324,7 +327,7 @@
   let moving;
   let wasMoving = false;
   const measure = () => {
-    if (!worker || !nodes.size) return;
+    if (resting || !worker || !nodes.size) return;
     const rect = body.getBoundingClientRect();
     const full = Math.ceil(rect.bottom + parseFloat(getComputedStyle(body).marginBottom || "0"));
     // The frame is made as tall as its page, so it scrolls only past the limit. A scrollbar
@@ -655,7 +658,14 @@
   }
   document.addEventListener("input", editField, true);
   document.addEventListener("click", editField, true);
-  document.addEventListener("reset", () => queueMicrotask(checkFields), true);
+  document.addEventListener(
+    "reset",
+    (event) =>
+      queueMicrotask(() => {
+        if (!event.defaultPrevented) checkFields(undefined, event.target);
+      }),
+    true,
+  );
   document.addEventListener("submit", (event) => event.preventDefault());
   for (const type of [
     "click",
@@ -900,6 +910,7 @@
   function start(data) {
     asApp = typeof data.app === "object" && data.app !== null;
     fills = data.fills === true;
+    resting = asApp && data.resting === true;
     // The page, and what a component draws it in, reach every edge of the place, however little
     // they have to show. A rule of the page's own wins. Its end scrolls clear of what a phone draws
     // over the foot of the place (`--inset-bottom`, from the host).
@@ -925,7 +936,7 @@
       dark: data.dark,
       reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
       kept: pageValuesOf(data.kept) ?? [],
-      ...(asApp && { app: { connected: data.app.connected === true } }),
+      ...(asApp && { app: { connected: data.app.connected === true, resting: data.resting } }),
     };
     if (
       template.content.querySelector('script[src],script[type="module"],link[rel="stylesheet"]')
@@ -1031,9 +1042,9 @@
           tell({ appWrite });
         } else worker.postMessage({ appReply: { n, error } });
       }
-      if (msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
+      if (!resting && msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
       if (msg.blur) nodes.get(msg.blur)?.blur();
-      if (asApp && fills && Number.isSafeInteger(msg.scrollIntoView)) {
+      if (!resting && asApp && fills && Number.isSafeInteger(msg.scrollIntoView)) {
         nodes.get(msg.scrollIntoView)?.scrollIntoView();
         measure();
       }
@@ -1083,6 +1094,11 @@
     if (data.stop) {
       stop();
       return;
+    }
+    if (asApp && typeof data.resting === "boolean" && resting !== data.resting) {
+      resting = data.resting;
+      worker?.postMessage({ resting });
+      if (!resting) requestAnimationFrame(measure);
     }
     if (typeof data.mark === "boolean") mark(data.mark);
     if (Array.isArray(data.pins)) {

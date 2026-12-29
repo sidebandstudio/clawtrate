@@ -455,7 +455,8 @@ export function failedCallEndedOn(
 ): { callId: string; reasonShown: boolean } | null {
   const last = run.steps.findLast((step) => step.kind === "tool" && step.toolCallId);
   if (last?.status !== "failed") return null;
-  const reasonShown = Boolean(lineOf(callFromStep(last, run), ctx).detail);
+  const detail = lineOf(callFromStep(last, run), ctx).detail.trim();
+  const reasonShown = detail !== "" && detail === run.error?.message.trim();
   return { callId: last.toolCallId!, reasonShown };
 }
 

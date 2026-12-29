@@ -571,3 +571,12 @@ it("#6729: one that is used up, moved or never signed in is passed over, and one
   ])
     expect(pick(more), JSON.stringify(more)).toBe("codex:codex");
 });
+
+it("#7464: New bot starts on a plan that was named before one that wasn't, and on that one when it is alone", () => {
+  const claude = { id: "claude:claude", provider: "claude", status: "ok", namesNoPaidPlan: true };
+  const codex = { id: "codex:codex", provider: "codex", status: "ok" };
+  const pick = (accounts: object[]) =>
+    startingPlan({ accounts, bindings: [] } as unknown as AccountsState, "this Mac", 1_000);
+  expect(pick([claude, codex])).toBe("codex:codex");
+  expect(pick([claude])).toBe("claude:claude");
+});

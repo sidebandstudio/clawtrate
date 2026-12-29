@@ -2107,6 +2107,11 @@ export interface TurnRetry {
    */
   week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
   retryTurnId?: string;
+  /**
+   * On a message sent again (`message.at-reset`), when it went, only where that was later than `at`:
+   * the computer was asleep, or the engine not running, at its time. An app from before ignores it.
+   */
+  triedAt?: number;
 }
 
 /**
@@ -2407,6 +2412,8 @@ export interface RequestAction {
   command?: string;
   paths?: string[];
   tool?: string;
+  /** The server when the agent supplies it separately from the tool. */
+  server?: string;
   /** Why it asks, when it gave a reason: the agent's own words (`botReason`), or the engine's. */
   reason?: string;
   /** `reason` is the agent's own words. An engine from before it doesn't say whose they are. */
@@ -3149,7 +3156,14 @@ export interface BotReferences {
     from: ReferenceOrigin;
     updatedAt: number;
   }[];
-  steps: { name: string; description: string; from: ReferenceOrigin; addedAt: number }[];
+  steps: {
+    name: string;
+    description: string;
+    from: ReferenceOrigin;
+    addedAt: number;
+    hash?: string;
+    made?: string;
+  }[];
 }
 
 /** A memory file `bot.memory` could not read, beside the items of those it could. */
@@ -3535,6 +3549,12 @@ export const renamedMeanwhile = (name: string): string =>
 export interface SubscriptionSignIn {
   state: Exclude<AgentState, "looking">;
   plan?: string;
+  /**
+   * Its program is signed in and named no paid plan, and nothing here says otherwise: it never named
+   * one for this subscription before, and no run on it ever finished. Not there where any of that
+   * isn't known, as when the look failed or the program says nothing of plans.
+   */
+  namesNoPaidPlan?: true;
   /** As on an agent's row. */
   signedOutBecause?: "unreachable";
   signingIn: boolean;
@@ -3619,6 +3639,8 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
 export type AgentState =
   | "looking"
   | "ready"
+  /** Signed in, but this subscription needs a paid plan to run bots. */
+  | "needs-plan"
   | "not-signed-in"
   | "not-found"
   | "unchecked"
@@ -3982,6 +4004,14 @@ export interface ShellTask extends Task {
    * (the turn's `retry` is `scheduled`). An app from before it shows the task as failed.
    */
   waitsForReset?: true;
+  /**
+   * While that message was to go again at the reset, `at`, and the engine gave that up: it wasn't
+   * running then, or its bot couldn't run or had moved. `turnId`: the failed run, whose `retry` says
+   * why. `moved`: its bot had moved, which the app said before the move, so it is no news to tell.
+   * Gone once anything is sent there; never there when a person ended the wait themselves. An app
+   * from before it ignores it.
+   */
+  notTriedAgain?: { turnId: string; at: number; moved?: true };
   /**
    * With `openRequests` in it: how its last run ended, which its `status` can't say while an earlier
    * run's request keeps it waiting. Absent for a stopped run. `asks`: a request of its own is open.
@@ -4675,6 +4705,7 @@ export interface Shell {
   botTeams?: ShellBotTeam[];
   /** The apps, in the order they were made, to a client that follows the shell with `apps`. */
   apps?: AppSummary[];
+  removedAppsWithoutBot?: true;
   /** The running import's counts, while one runs. */
   import?: ShellImport;
   /** Every subscription, the defaults first, with the limits each last reported. */
@@ -5162,11 +5193,12 @@ export type ClientFrame =
    */
   /**
    * With `botTeams`, after a welcome that has it, each shell carries the bot teams too, and with
-   * `apps` the apps. With `changes`, after a welcome that has `shellChanges`, the first shell is
+   * `apps` the apps. Echo `appsStay` to include saved apps without a bot.
+   * With `changes`, after a welcome that has `shellChanges`, the first shell is
    * whole and each later one has only the tasks that changed (`ShellChanges`). A follow sent again
    * starts with a whole one.
    */
-  | { t: "follow"; stream: "shell"; botTeams?: true; apps?: true; changes?: true }
+  | { t: "follow"; stream: "shell"; botTeams?: true; apps?: true; appsStay?: true; changes?: true }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
@@ -5255,6 +5287,7 @@ export type ServerFrame =
       sendsAtReset?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
+      routineSkip?: true;
       /** A bot here has `check_bot`, so one can be asked to fix what Get help found. */
       checksBots?: true;
       /**
@@ -5313,6 +5346,8 @@ export type ServerFrame =
        * wherever the bot is now, so an app that needs that held sends it nothing.
        */
       sendsAsRun?: true;
+      /** A message sent with retryOn runs only on the named computer and subscription. */
+      retryTargets?: true;
       /**
        * A person's message that waits for a run goes on the computer, subscription and model its bot
        * had as it was sent, or asks (`Turn.meantFor`, answered with `queued.send-with`). An engine
@@ -5336,6 +5371,8 @@ export type ServerFrame =
       botTeams?: { proposals?: true; open?: true };
       /** It keeps apps: the `app.*` commands and reads, and a shell that carries them (`follow`). */
       apps?: true;
+      /** Deleting a bot keeps its saved apps. */
+      appsStay?: true;
       /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
       shellChanges?: true;
       /** This connection may ask for `skills.inventory`. */
@@ -5593,6 +5630,7 @@ export function decodeClientFrame(text: string): ClientFrame {
         const asks = {
           ...(frame.botTeams === true && { botTeams: true as const }),
           ...(frame.apps === true && { apps: true as const }),
+          ...(frame.appsStay === true && { appsStay: true as const }),
           ...(frame.changes === true && { changes: true as const }),
         };
         exactKeys(frame, ["t", "stream", ...Object.keys(asks)]);

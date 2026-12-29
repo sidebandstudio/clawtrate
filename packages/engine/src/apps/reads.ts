@@ -43,6 +43,7 @@ import { filled } from "./shape.ts";
 export interface AppReadFor {
   viewer: Pick<Viewer, "owner" | "person">;
   kinds?: ReadonlySet<string>;
+  appsStay?: boolean;
 }
 
 type Read = { value: unknown } | { refused: string };
@@ -275,7 +276,8 @@ export function readApp(
   payload: Payload,
   who: AppReadFor,
 ): Read {
-  const reads = (botId: string) => who.kinds?.has(state.bot(botId)?.agent ?? "") ?? true;
+  const reads = (botId: string) =>
+    botId ? !who.kinds || who.kinds.has(state.bot(botId)?.agent ?? "") : who.appsStay !== false;
   if (kind === "apps.removed") {
     const apps = stmt(db, `${REMOVED} ORDER BY apps.removed_at DESC`)
       .all()

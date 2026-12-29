@@ -686,6 +686,10 @@ function pageOpsOf(value: unknown): PageOp[] | null {
   return ops.includes(null) ? null : (ops as PageOp[]);
 }
 
+export function hasQueuedAppWrites(kept: string): boolean {
+  return restored(kept).some((write) => write.refused === null);
+}
+
 export function countStoredAppWrites(kept: string | null): number {
   return restored(kept).length;
 }

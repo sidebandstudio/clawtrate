@@ -243,6 +243,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
             action.paths.every(words)
               ? { paths: [...action.paths] }
               : {}),
+            ...(kind === "tool" && words(action.server) && { server: action.server }),
             ...(kind === "tool" && words(action.tool) ? { tool: action.tool } : {}),
             ...(kind === "tool" && words(action.place?.name) && words(action.place.folder)
               ? {
@@ -350,6 +351,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.lastMessageAt === null && { noMessages: true as const }),
     ...(task.cutOff === true && { cutOff: true as const }),
     ...(waitsForReset && { waitsForReset }),
+    ...(task.status === "failed" &&
+      task.notTriedAgain !== undefined && { notTriedAgain: task.notTriedAgain }),
     ...(task.lastRun && {
       lastRun: {
         id: task.lastRun.turnId,
@@ -660,6 +663,7 @@ export function foldShell(
     people === state.people &&
     sameTeams &&
     sameApps &&
+    shell.removedAppsWithoutBot === state.removedAppsWithoutBot &&
     bots === state.bots &&
     sameTasks &&
     sameDiscovery &&
@@ -688,7 +692,13 @@ export function foldShell(
     reviewsStarts: _reviews,
     ...known
   } = others;
-  const { people: _people, apps: _apps, freeModelChoice: _choice, ...rest } = known;
+  const {
+    people: _people,
+    apps: _apps,
+    removedAppsWithoutBot: _removed,
+    freeModelChoice: _choice,
+    ...rest
+  } = known;
   const {
     lan: _gone,
     tunnel: _tunnel,
@@ -706,6 +716,7 @@ export function foldShell(
     ...(serviceLinks && { serviceLinks }),
     ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
     ...(apps && { apps: sameApps ? state.apps! : apps }),
+    ...(shell.removedAppsWithoutBot && { removedAppsWithoutBot: true }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
     ...(makesNone && { cantMakeBots: true as const }),

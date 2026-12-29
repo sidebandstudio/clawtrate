@@ -34,7 +34,8 @@ import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
-import { forgetBotApps } from "../apps/apps.ts";
+import { unsaidApps } from "./unsaid-apps.ts";
+import { leaveBotApps } from "../apps/apps.ts";
 import { leaveBotTeams } from "./teams.ts";
 import { asksNotYetLine, type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
 import { askRefused, type AskingBot } from "./can-ask.ts";
@@ -2069,6 +2070,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
    * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
    * to be stopped first. An engine before `stopWork` ignores it and refuses. With `seen`, one with
    * a message after it in any of its tasks is refused too, before anything stops.
+   * With `reviewedApps` the folder goes too. A different number of apps keeps the bot listed.
    */
   "bot.remove": (state, command) =>
     decide(() => {
@@ -2081,7 +2083,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         ? stoppingRemoval(state, row, command.at, by)
         : removal(row, command.at, by);
       if ("refused" in removed) return removed;
-      return unseenMessages(state, command, { botId }) ?? removed;
+      const unseen = unseenMessages(state, command, { botId });
+      if (unseen !== undefined) return unseen;
+      if (command.payload.reviewedApps !== undefined) {
+        const refused = unsaidApps(state, command, "bot", state.botAppCount(botId));
+        if (refused !== undefined) return { refused };
+      }
+      return removed;
     }),
 
   "bot.restore": (state, command) => decide(() => restoration(state.bot(botIdOf(command)))),
@@ -2090,6 +2098,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     decide(() => {
       const botId = botIdOf(command);
       if (state.botTurnRunning(botId)) return { refused: WORKING };
+      const refused = unsaidApps(state, command, "bot", state.botAppCount(botId));
+      if (refused !== undefined) return { refused };
       return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
         payload: { botId: id, entry: removedEntry, ...deletedBy(state, command) },
@@ -2120,6 +2130,14 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /** The report of a bot's file work. Never refused, so the work is never run again. */
   "bot.settle"(state, command, newId) {
+    const { removalSequence, botId } = command.payload;
+    if (removalSequence !== undefined) {
+      const original = state.bot(String(botId));
+      if (original?.botSequence !== removalSequence) return NOTHING;
+      // Another device moved this same bot first. Keep its restore entry and
+      // record the outcome of Undo without announcing a second removal.
+      if (original.status === "removed") return settled({ botId, done: 1, alreadyRemoved: true });
+    }
     const decided = catchUp(state, command, settle(state, command, newId));
     if ("refused" in decided) return decided;
     return { ...decided, events: [...decided.events, ...deletionLines(state, command, newId)] };
@@ -2738,7 +2756,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare("DELETE FROM bots WHERE id = ?").run(id);
     // It leaves its teams: a bot made later under its id is in none.
     leaveBotTeams(db, id);
-    forgetBotApps(db, id);
+    leaveBotApps(db, id);
     // The files it was given go with it: a bot made later under its id was given none.
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM bot_changes WHERE bot_id = ?").run(id);
