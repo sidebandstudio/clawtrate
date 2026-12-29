@@ -151,7 +151,7 @@ function Running({
   }, [onUnsaved, pending]);
   const lost = useSyncExternalStore(onEntryCopy, atRisk, atRisk);
   const waiting = !lost && !connected && why === null;
-  const total = lost || unsaved;
+  const total = lost ? Math.max(lost, pending) : unsaved;
   const count = total === 1 ? "1 entry" : `${total} entries`;
   const line = waiting ? `${count} waiting` : `${count} not saved`;
   if (status === "closed")
@@ -180,9 +180,11 @@ function Running({
             <b>{line}</b>
             {lost > 0 && (
               <span>
-                {lost === 1
-                  ? "Quitting now will lose this entry."
-                  : "Quitting now will lose these entries."}
+                {lost < total
+                  ? `Quitting now will lose ${lost === 1 ? "1 entry" : `${lost} entries`}.`
+                  : lost === 1
+                    ? "Quitting now will lose this entry."
+                    : "Quitting now will lose these entries."}
               </span>
             )}
             {(why || waiting) && <span>{why ?? "Saves when you’re back online"}</span>}

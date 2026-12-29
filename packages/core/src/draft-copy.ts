@@ -3,10 +3,12 @@
 // message on its way, a form, an answer, a note, words on a page of Settings and an app entry waiting to save.
 // An app entry can be kept here alone when storage is full. A secret answer is never copied.
 
+/** The receipt for one write, and the fingerprint of any browser value it replaces. */
+type Receipt = { token: string; prior?: string };
 /** One entry as it is now, null for gone. */
-export type DraftChange = { name: string; value: string | null; only?: string };
+export type DraftChange = { name: string; value: string | null; only?: Receipt };
 /** App entries kept only in the file, by storage name and the receipt for that exact write. */
-type Only = { only?: [name: string, token: string][] };
+type Only = { only?: [name: string, receipt: Receipt][] };
 /** All of them, under the id that the page's storage they are a copy of has too. */
 export type DraftCopy = Only & { id: string; drafts: [name: string, value: string][] };
 /** `id`: the one the copy on the disk has. `full`: the disk has no room for what is newer. */

@@ -33,15 +33,11 @@ const open = new Map<string, OpenApp>();
 let made = 0;
 
 // Each window only edits the writes it saw. A new entry in another tab has a key of its own.
-type Unsaved = { value: string; saved: string };
-const unsaved = new Map<string, Map<string, Unsaved>>();
 function storeOf(id: string) {
   const prefix = `clawtrate.app-writes.${id}:`;
   let seen = new Map<string, string>();
   function stored(key: string) {
-    const local = unsaved.get(id)?.get(key);
-    const extra = extraEntry(key);
-    if (extra !== undefined) return extra;
+    const local = extraEntry(key);
     const raw = storage().getItem(key);
     return local?.saved === raw ? local.value : raw;
   }
@@ -67,9 +63,12 @@ function storeOf(id: string) {
       seen = new Map();
       for (const [key, entry] of extraEntries())
         if (key.startsWith(prefix)) seen.set(key, entry.value);
-      for (const [key, entry] of unsaved.get(id) ?? []) seen.set(key, entry.value);
       try {
-        for (const key of seen.keys()) if (!stored(key)) seen.delete(key);
+        for (const key of seen.keys()) {
+          const raw = stored(key);
+          if (raw) seen.set(key, raw);
+          else seen.delete(key);
+        }
         const local = storage();
         for (let i = 0; i < local.length && seen.size < MAX_APP_WRITES; i++) {
           const key = local.key(i);
@@ -91,7 +90,6 @@ function storeOf(id: string) {
       const next = new Map<string, string>();
       for (const entry of JSON.parse(kept ?? "[]") as { id: string }[])
         next.set(prefix + entry.id, JSON.stringify(entry));
-      const memory = new Map<string, Unsaved>();
       for (const key of seen.keys()) {
         if (next.has(key)) continue;
         dropEntry(key);
@@ -103,8 +101,8 @@ function storeOf(id: string) {
       }
       for (const [key, value] of next) {
         const old = seen.get(key);
-        const local = unsaved.get(id)?.get(key);
-        if (old === value && !local) continue;
+        const local = extraEntry(key);
+        if (old === value) continue;
         try {
           if (old && stored(key) !== old) next.set(key, old);
           else {
@@ -112,13 +110,10 @@ function storeOf(id: string) {
             dropEntry(key, false);
           }
         } catch {
-          if (!old || extraEntry(key) !== undefined) keepEntry(key, value);
-          else memory.set(key, { value, saved: local ? local.saved : old });
+          keepEntry(key, value, local ? local.saved : (old ?? null));
         }
       }
       seen = next;
-      if (memory.size) unsaved.set(id, memory);
-      else unsaved.delete(id);
     },
   };
 }

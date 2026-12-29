@@ -389,6 +389,7 @@ for (const action of ["discard", "purge", "remove computer"])
     const session = await tracker().open(first);
     session.open(() => {}).receive({ appWrite: set });
     await Promise.resolve();
+    expect((await unsentWords(dir, () => {}).copy())?.only).toHaveLength(1);
     if (action === "discard") session.discard();
     else first.forgetAppWrites("e1", action === "purge" ? "gym" : undefined);
     await first.quit();
@@ -436,3 +437,51 @@ it("#7301: losing the file on a full disk warns again for the entry still waitin
   expect(lost.at(-1)).toBe(0);
   stop();
 });
+
+it("#7301: a full disk at the next start leaves the only readable entry in place", async () => {
+  const dir = tempDir("app-writes-");
+  const first = await launch(dir);
+  first.store.full = true;
+  (await tracker().open(first)).open(() => {}).receive({ appWrite: set });
+  await first.quit();
+  const browser = storageOf([["clawtrate.draft.engine:e1|t1", "More"]]);
+  browser.full = true;
+  disk.full = true;
+  vi.useFakeTimers();
+  const second = await launch(dir, browser);
+  expect(second.pendingAppWrites("e1", "gym")).toBe(1);
+  await second.quit();
+  disk.full = false;
+  const last = await launch(dir, storageOf(browser.items));
+  expect(last.pendingAppWrites("e1", "gym")).toBe(1);
+});
+
+for (const discard of [true, false])
+  it(`#7301: the disk's refusal replaces only the older queued entry (discarded elsewhere: ${discard})`, async () => {
+    const dir = tempDir("app-writes-");
+    const first = await launch(dir);
+    const here = tracker();
+    const session = await here.open(first);
+    session.open(() => {}).receive({ appWrite: set });
+    await Promise.resolve();
+    const [name, raw] = [...first.store.items].find(([key]) =>
+      key.startsWith("clawtrate.app-writes."),
+    )!;
+    first.store.full = here.refuse = true;
+    session.follow(gym("e1"));
+    await settled();
+    expect(session.state.why).toBe("Changed elsewhere.");
+    expect(first.store.getItem(name)).toBe(raw);
+    await first.quit();
+    const browser = storageOf(first.store.items);
+    if (discard) browser.removeItem(name);
+    browser.full = true;
+    const again = await launch(dir, browser);
+    here.refuse = false;
+    const restored = await here.open(again);
+    restored.follow(gym("e1"));
+    await settled();
+    expect(here.sent).toHaveLength(1);
+    expect(restored.state.why).toBe(discard ? null : "Changed elsewhere.");
+    expect(restored.state.pending).toBe(discard ? 0 : 1);
+  });

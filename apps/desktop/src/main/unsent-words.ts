@@ -43,6 +43,17 @@ const LOOKS = 5;
 const codeOf = (error: unknown) => (error as { code?: string } | null)?.code ?? "";
 const digestOf = (text: string) => createHash("sha256").update(text).digest("hex");
 
+type Receipt = NonNullable<DraftChange["only"]>;
+function receiptOf(name: unknown, value: unknown): boolean {
+  const { token, prior } = (value ?? {}) as Partial<Receipt>;
+  return (
+    typeof name === "string" &&
+    isStoredAppWrite(name) &&
+    typeof token === "string" &&
+    (prior === undefined || typeof prior === "string")
+  );
+}
+
 /** What one step of the page changed, as it says it; null for anything else. */
 export function draftChangesOf(raw: unknown): DraftChange[] | null {
   if (!Array.isArray(raw)) return null;
@@ -51,7 +62,7 @@ export function draftChangesOf(raw: unknown): DraftChange[] | null {
     return (
       typeof name === "string" &&
       isCopiedDraft(name) &&
-      (only === undefined || (isStoredAppWrite(name) && typeof only === "string")) &&
+      (only === undefined || receiptOf(name, only)) &&
       (value === null || typeof value === "string")
     );
   };
@@ -70,7 +81,7 @@ export function allDraftsOf(raw: unknown): All | null {
   if (!drafts.every(isEntry)) return null;
   if (
     only !== undefined &&
-    (!Array.isArray(only) || !only.every((row) => isEntry(row) && isStoredAppWrite(row[0])))
+    (!Array.isArray(only) || !only.every((row) => Array.isArray(row) && receiptOf(row[0], row[1])))
   )
     return null;
   return { id, drafts, aside: aside === true, ...(only && { only }) };
@@ -107,7 +118,7 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
   /** What the page's storage has now, and its id: the file is written as this. */
   let id: string | null = null;
   const drafts = new Map<string, string>();
-  const only = new Map<string, string>();
+  const only = new Map<string, Receipt>();
   const snapshot = () => ({ id, drafts: [...drafts], ...(only.size && { only: [...only] }) });
   let dirty = false;
   let state: DraftCopyState = { id: null, full: false };
@@ -142,7 +153,11 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
     if (copy === null) return;
     ({ id } = copy);
     for (const [name, token] of copy.only ?? []) only.set(name, token);
-    state = { ...state, id, ...(only.size && { copied: [...only.values()] }) };
+    state = {
+      ...state,
+      id,
+      ...(only.size && { copied: [...only.values()].map(({ token }) => token) }),
+    };
     for (const [name, value] of copy.drafts) drafts.set(name, value);
   };
   const putBy = () => {
@@ -162,7 +177,6 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
       const body = JSON.stringify(snapshot());
       if (body.length > 2 * MAX_CHARS) throw new Error("More than a page keeps");
       mkdirSync(dir, { recursive: true, mode: 0o700 });
-      if (putsBy) putBy();
       rmSync(next, { force: true });
       const file = openSync(next, "wx", 0o600);
       try {
@@ -171,9 +185,18 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
       } finally {
         closeSync(file);
       }
+      // The old file is the only readable copy until the replacement is complete.
+      if (putsBy) {
+        putBy();
+        say({ id: null, full: state.full });
+      }
       renameSync(next, path);
       dirty = isStale = false;
-      say({ id, full: false, ...(only.size && { copied: [...only.values()] }) });
+      say({
+        id,
+        full: false,
+        ...(only.size && { copied: [...only.values()].map(({ token }) => token) }),
+      });
     } catch (error) {
       // The file from before is whole still, and stays while it only lacks what was typed since.
       // One that holds what was sent or deleted goes, which a full disk allows.

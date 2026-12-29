@@ -10,7 +10,7 @@ import {
   type DraftCopyHost,
 } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
-import { copiedEntries, followEntryCopy, keepEntry } from "./apps/entry-copy.ts";
+import { copiedEntries, fingerprint, followEntryCopy, keepEntry } from "./apps/entry-copy.ts";
 import { isPageDraft } from "./bots/page-drafts.ts";
 import { sayWhy } from "./draft-why.ts";
 
@@ -87,17 +87,24 @@ export function draftCopy(host: DraftCopyHost) {
         const isOther = copy !== null && id !== copy.id;
         const taken = isOther && (id !== null || draftsHere().length === 0) && take(copy);
         if (taken) older = copy.drafts.map(([name]) => copiedDraftOf(name)!);
-        const drafts = draftsHere();
-        const waiting: [string, string][] = [];
+        const drafts = new Map(draftsHere());
+        const waiting: NonNullable<DraftCopy["only"]> = [];
         for (const [name, value] of extra) {
-          if (localStorage.getItem(name) !== null) continue;
-          drafts.push([name, value]);
+          const receipt = only.get(name)!;
+          const saved = drafts.get(name) ?? null;
+          // Don't undo another window's discard or replace a newer refusal.
+          if (
+            saved === null
+              ? !isOther && receipt.prior !== undefined
+              : receipt.prior !== fingerprint(saved)
+          )
+            continue;
+          drafts.set(name, value);
           try {
             localStorage.setItem(name, value);
           } catch {
-            const token = only.get(name)!;
-            keepEntry(name, value, token);
-            waiting.push([name, token]);
+            keepEntry(name, value, saved, receipt.token);
+            waiting.push([name, saved === null ? { token: receipt.token } : receipt]);
           }
         }
         host.onDraftCopyState((state) => {
@@ -109,7 +116,7 @@ export function draftCopy(host: DraftCopyHost) {
         host.draftsAre({
           // The emptied storage may come back, with the id it had: this one gets another.
           id: taken && id === null ? null : localStorage.getItem(ID),
-          drafts,
+          drafts: [...drafts],
           ...(waiting.length && { only: waiting }),
           aside: isOther && !taken,
         });

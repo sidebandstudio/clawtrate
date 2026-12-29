@@ -1,8 +1,15 @@
 // Entries that didn't fit in browser storage. The desktop keeps them in the same file as
 // drafts, marked so a restart takes them even when the browser kept all its own entries.
-import { isStoredAppWrite, randomId, type DraftChange } from "@clawtrate/core";
+import {
+  isStoredAppWrite,
+  randomId,
+  sha256Hex,
+  utf8Bytes,
+  type DraftChange,
+} from "@clawtrate/core";
 
-type Entry = { value: string; token: string };
+type Entry = { value: string; saved: string | null; token: string };
+export const fingerprint = (value: string) => sha256Hex(utf8Bytes(value));
 const entries = new Map<string, Entry>();
 let copied = new Set<string>();
 let change: ((entry: DraftChange) => void) | undefined;
@@ -32,9 +39,13 @@ function changed() {
 // The disk retries on its own. Whichever has room first ends the wait.
 function retry() {
   timer = undefined;
-  for (const [name, { value, token }] of entries) {
+  for (const [name, { value, token, saved }] of entries) {
     if (copied.has(token)) continue;
     try {
+      if (localStorage.getItem(name) !== saved) {
+        dropEntry(name);
+        continue;
+      }
       localStorage.setItem(name, value);
       entries.delete(name);
     } catch {
@@ -54,13 +65,18 @@ export function copiedEntries(tokens: string[]) {
 }
 
 export const extraEntries = () => entries.entries();
-export const extraEntry = (name: string) => entries.get(name)?.value;
+export const extraEntry = (name: string) => entries.get(name);
 
-export function keepEntry(name: string, value: string, token = randomId()) {
+export function keepEntry(name: string, value: string, saved: string | null, token = randomId()) {
   if (entries.get(name)?.value === value) return;
-  entries.set(name, { value, token });
+  entries.set(name, { value, saved, token });
   changed();
-  if (isStoredAppWrite(name)) change?.({ name, value, only: token });
+  if (isStoredAppWrite(name))
+    change?.({
+      name,
+      value,
+      only: { token, ...(saved !== null && { prior: fingerprint(saved) }) },
+    });
 }
 
 export function dropEntry(name: string, removed = true) {
