@@ -213,6 +213,7 @@ import type {
   AgentInstallEnd,
   AgentSignInStart,
   AllowedAction,
+  ReadScope,
   EngineAgentKind,
   ReviewedStart,
   SignInAccount,
@@ -808,6 +809,8 @@ export type BridgeCommand =
    */
   | {
       type: "resolveApproval";
+      /** A standing read echoes the file or folder actually shown on the card. */
+      readScope?: ReadScope;
       key: string;
       approvalId: string;
       /** Sent only by the Mac consent card that explains the installation. */
@@ -3792,7 +3795,8 @@ function allowedAction(value: unknown): AllowedAction {
   const fits =
     more.length === 0 &&
     ((kind === "command" && key === "command") ||
-      (kind === "file_change" && key === "path") ||
+      ((kind === "file_change" || kind === "read_file" || kind === "read_folder") &&
+        key === "path") ||
       (kind === "tool" && key === "tool"));
   if (!fits) throw new Error("invalid action");
   return {
@@ -6301,6 +6305,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "resolveApproval": {
       const decision = command.decision;
+      const read = command.readScope === undefined ? undefined : allowedAction(command.readScope);
+      if (
+        read &&
+        (decision !== "allow-always" ||
+          read.on !== undefined ||
+          (read.kind !== "read_file" && read.kind !== "read_folder"))
+      )
+        throw new Error("invalid read scope");
       if (
         decision !== "allow-run" &&
         decision !== "allow-once" &&
@@ -6332,6 +6344,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       }
       return {
         type: "resolveApproval",
+        ...(read && { readScope: read }),
         key: sessionKey(command.key),
         approvalId: id(command.approvalId, "approval id"),
         ...(command.installClawtrate === true && { installClawtrate: true as const }),

@@ -165,6 +165,13 @@ describe("#4486: a change to a bot's list sends what the person changed", () => 
     ]);
   });
 
+  it("#5718: asking again removes only this computer's wide Read permission in one edit", async () => {
+    const { phone, ada, send, sent } = await twoDevices();
+    const action = { kind: "tool", tool: "Read", on: "studio" };
+    await send(phone, { type: "removeAllowedAction", action });
+    expect(sent()).toEqual([{ botId: ada, edit: { allowed: { remove: [action] } } }]);
+  });
+
   it("#4486: Remove on an allowed action names that one, and an engine from before gets the list left", async () => {
     const { phone, is, ada, send, sent } = await twoDevices();
     const action = { kind: "command", command: "git status" };
