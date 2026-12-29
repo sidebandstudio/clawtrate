@@ -99,6 +99,23 @@ describe("the text a bot's session starts with", () => {
     }
   });
 
+  it("#7001: tells a bot on OpenCode, and no other, that the person is asked before every command", () => {
+    const every =
+      "In asks-first mode you don't need to ask before reading anything, outside your folder " +
+      "too. Before you change anything or run any command, the person is asked first. In " +
+      "asks-first mode you can't change your own settings files.";
+    const told = (agent?: string) =>
+      buildSituation({ ...FACTS, permissions: "ask", ...(agent !== undefined && { agent }) });
+    expect(count(told("opencode"), every)).toBe(1);
+    expect(told("opencode")).not.toContain("a command that changes something");
+    for (const agent of ["codex", "claude", "copilot", undefined]) {
+      expect(count(told(agent), ASKS_FIRST_TEXT), agent).toBe(1);
+      expect(told(agent), agent).not.toContain("any command");
+    }
+    const full = buildSituation({ ...FACTS, permissions: "full-access", agent: "opencode" });
+    expect(full).not.toContain("asks-first");
+  });
+
   it("#4168: tells a Codex bot in ask, and no other, what a call declined without a word may mean", () => {
     expect(CODEX_DECLINED_TEXT).toBe(
       "A call to a clawtrate tool that is declined without a word from Clawtrate may have been " +
