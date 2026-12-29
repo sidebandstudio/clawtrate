@@ -31,7 +31,14 @@ import { isNotAvailable, notAvailable } from "./NotAvailable.tsx";
 import { ModelsUnknown } from "./bots/ModelPair.tsx";
 import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
-import { EFFORT_LABEL, levelWord, modelNote, modelsOf, noFastLine } from "./bots/words.ts";
+import {
+  EFFORT_LABEL,
+  effortFor,
+  levelWord,
+  modelNote,
+  modelsOf,
+  noFastLine,
+} from "./bots/words.ts";
 import {
   afterLast,
   liveRead,
@@ -57,8 +64,8 @@ export function taskModelRef(task: Pick<Task, "modelOverride" | "inheritedModel"
 }
 
 /**
- * What choosing a model in the menu writes: the model alone, the task's own effort kept. On the
- * engine the model the task inherits is its bot's choice again.
+ * The model part of a change. On the engine the model the task inherits is its bot's choice
+ * again. The menu adds an effort only when its list rules out the one in use.
  */
 export function chosenModel(
   engine: boolean,
@@ -429,16 +436,27 @@ export function TaskModel({
   const why = bot.google?.choice;
   const inherited = parseModelRef(task.inheritedModel ?? null)?.model;
   const ownHeld = list.some((m) => m.id === inherited && m.noGoogle) ? why : undefined;
+  // Keep the chat’s effort (or the bot’s) unless this model lists levels and rules it out.
+  // Show the replacement before the choice, alongside any cost note, and save both together.
+  const effort = task.effort ?? binding?.effort;
+  const effortChange = (m: CatalogModel) =>
+    engine && effort && (unchosen || m.id !== ref.model) && !m.levels.includes(effort)
+      ? effortFor(m)
+      : null;
   const modelChoices = [
     // The chosen model always has a checked row, listed or not.
     ...(row || unchosen ? [] : [{ value: ref.model, label: nameOf(ref.model) }]),
     ...list.map((m) => {
-      const note = modelNote(m, why);
+      const enabled = m.available && !(why && m.noGoogle);
+      const change = enabled ? effortChange(m) : null;
+      const note = [modelNote(m, why), change && `${EFFORT_LABEL} changes to ${levelWord(change)}`]
+        .filter(Boolean)
+        .join(" · ");
       return {
         value: m.id,
         label: (engine && m.name) || m.id,
-        ...(m.available && !(why && m.noGoogle) ? {} : { disabled: true }),
-        ...(note === undefined ? {} : { note }),
+        ...(enabled ? {} : { disabled: true }),
+        ...(note ? { note } : {}),
       };
     }),
   ];
@@ -472,7 +490,7 @@ export function TaskModel({
           labelShown={false}
           value={shownModel}
           choices={modelChoices}
-          roomy={list.some((m) => m.note !== undefined || (why && m.noGoogle))}
+          roomy={modelChoices.some((m) => "note" in m)}
           rows={
             // The bot's own is no way on while it needs a model itself.
             own || (needed && task.modelOverride !== undefined)
@@ -489,9 +507,19 @@ export function TaskModel({
           disabled={busy || read === null || models.status !== "ready"}
           testId="task-model-select"
           onChoose={(value) => {
-            if (unchosen) void save(chosenModel(engine, ref.provider, value, undefined));
-            else if (value !== ref.model)
-              void save(chosenModel(engine, ref.provider, value, task.inheritedModel));
+            if (!unchosen && value === ref.model) return;
+            const next = list.find((m) => m.id === value);
+            if (!next) return;
+            const change = effortChange(next);
+            void save({
+              ...chosenModel(
+                engine,
+                ref.provider,
+                value,
+                unchosen ? undefined : task.inheritedModel,
+              ),
+              ...(change && { thinkingLevel: change }),
+            });
           }}
         />
         {!effortFixed && (

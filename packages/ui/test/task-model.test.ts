@@ -84,6 +84,12 @@ describe("F-045: the grey line says what changed, from the next turn", () => {
     expect(chosenModel(true, "codex", "default", "codex/default")).toEqual({ model: null });
   });
 
+  it("#7557: a return to the bot’s model also says which effort changed", () => {
+    expect(modelChangeWords({ model: null, thinkingLevel: "low" }, "Ada", "high", "low")).toBe(
+      "Back to Ada's own model · How hard it thinks changed to Low · from the next turn",
+    );
+  });
+
   it("says so when the gateway moved the effort with the model", () => {
     // The gateway re-resolves a level the new model doesn't offer: the row read back says which.
     expect(modelChangeWords({ model: "acme/dev-1" }, "Otto", "high", "low")).toBe(
