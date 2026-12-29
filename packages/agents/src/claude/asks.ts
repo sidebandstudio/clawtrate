@@ -61,6 +61,7 @@ import { lookedAtHere, type Reach } from "../there.ts";
 import { ruleRefusal, WRITE_TOOLS, writeOnlyRule } from "../rule-check.ts";
 import {
   type Blocked,
+  type ReadScope,
   type BotRules,
   deniedWords,
   denyingRule,
@@ -121,6 +122,36 @@ export { APPROVAL_PATH_MAX_CHARS } from "../text.ts";
 
 /** Claude Code's tool that reads one file, by its absolute `file_path`. */
 const READ_TOOL = "Read";
+
+type Located = { place: AskedPlace; scope?: ReadScope | "once" };
+
+/** Only a file we could follow all the way. At a disk root or a personal folder,
+ * never offer all its contents. Compare on the computer that read it, before shortening. */
+function scopeForRead(at: string, home: string, look: ReturnType<typeof near>): ReadScope | "once" {
+  const entry = look.entry(at);
+  if (!entry?.isFile?.() || entry.nlink !== 1n) return "once";
+  const folder = dirname(at);
+  const parent = dirname(folder);
+  const here = look.entry(folder);
+  const above = look.entry(parent);
+  if (!here || !above) return "once";
+  // systemPath can also describe a missing component or a chain it couldn't finish.
+  // Neither is evidence for a standing permission.
+  for (let part = folder; ; part = dirname(part)) {
+    if (look.entry(part)?.isSymbolicLink() !== false) return "once";
+    if (part === dirname(part)) break;
+  }
+  const one =
+    folder === parent ||
+    here.dev !== above.dev ||
+    home.toLowerCase() === folder.toLowerCase() ||
+    home.toLowerCase().startsWith(folder.toLowerCase() + sep) ||
+    (parent.toLowerCase() === home.toLowerCase() &&
+      /^(?:Desktop|Documents|Downloads|Library)$/iu.test(basename(folder)));
+  return one
+    ? { kind: "read_file", path: at.split(sep).join("/") }
+    : { kind: "read_folder", path: folder.split(sep).join("/") };
+}
 
 /** What a bot with rules is refused when it changes one of its settings files. */
 const OWN_SETTINGS_BLOCKED: Blocked = {
@@ -1223,7 +1254,7 @@ export class Asks {
     tool: string,
     input: Record<string, unknown>,
     cwd: string | undefined,
-  ): Promise<AskedPlace | undefined> | undefined {
+  ): Promise<Located | undefined> | undefined {
     const folder = this.#folder;
     const search = SEARCHES.has(tool);
     const path = search ? input.path : input.file_path;
@@ -1234,7 +1265,7 @@ export class Asks {
     if (tool === "Glob" && !(typeof input.pattern === "string" && NAMES_ONLY.test(input.pattern)))
       return undefined;
     const readings = pathReadings(path, cwd ?? folder);
-    const found = lookedAtHere((disk): AskedPlace | undefined => {
+    const found = lookedAtHere((disk): Located | undefined => {
       const look = near(folder, disk);
       if (look.others(readings).length > 0) return undefined;
       const [at, ...more] = new Set(readings.map((each) => systemPath(each, look)));
@@ -1251,9 +1282,8 @@ export class Asks {
       if (at.length > APPROVAL_PATH_MAX_CHARS || !isPlainlyShown(at)) return undefined;
       const asGiven = at === path;
       return {
-        ...{ name, folder: folderIn },
-        ...(search && { search }),
-        ...(asGiven && { asGiven }),
+        place: { name, folder: folderIn, ...(search && { search }), ...(asGiven && { asGiven }) },
+        ...(!search && { scope: scopeForRead(at, home, look) }),
       };
     }, this.#reach);
     return found.then(
@@ -1490,7 +1520,7 @@ export class Asks {
     const asked = { turnId };
     this.#placing.add(asked);
     // Any other call's card is up at once.
-    const place = looks && (await looks);
+    const { place, scope } = (looks && (await looks)) ?? {};
     // Its turn ended meanwhile: no card is left for anyone to answer.
     if (!this.#placing.delete(asked)) return "no";
     // The bot's own words for a command could take back what this says.
@@ -1501,6 +1531,7 @@ export class Asks {
       !there &&
       !ruleAsked &&
       !toolName.startsWith("mcp__") &&
+      toolName !== READ_TOOL &&
       (lasts ?? exact === true);
     const choices = always
       ? [ALLOW_ONCE, ALWAYS_ALLOW, DECLINE_OPTION]
@@ -1529,7 +1560,8 @@ export class Asks {
                   !this.#kept &&
                   !there &&
                   server === undefined &&
-                  !ruleAsked && { exact }),
+                  !ruleAsked &&
+                  (toolName === READ_TOOL ? { readScope: scope ?? "once" } : { exact })),
               },
               itemId: toolUseID,
               ...(within !== undefined && { within }),
@@ -2006,6 +2038,7 @@ function approvalAction(
   // A connector's command argument is part of its input. It cannot inherit a saved shell approval.
   if (toolName.startsWith("mcp__")) return { kind: "tool", tool: toolName };
   const exact = { exact: true } as const;
+  if (toolName === READ_TOOL) return { kind: "tool", tool: toolName, ...exact };
   if (typeof input.command === "string" && input.command.trim() !== "") {
     const reason = typeof input.description === "string" ? oneLine(input.description) : "";
     return {

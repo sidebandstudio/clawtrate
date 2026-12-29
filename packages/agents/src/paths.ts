@@ -244,7 +244,14 @@ export interface Lookups {
    */
   readonly entry: (
     path: string,
-  ) => (Pick<Stats, "isSymbolicLink"> & { readonly dev: bigint; readonly ino: bigint }) | undefined;
+  ) =>
+    | (Pick<Stats, "isSymbolicLink"> & {
+        readonly dev: bigint;
+        readonly ino: bigint;
+        readonly isFile?: () => boolean;
+        readonly nlink?: bigint;
+      })
+    | undefined;
   /** A link's target, as the link holds it. */
   readonly target: (path: string) => string;
   /** Where the bot's own folder is as the system names it, a drive that is a share by its name. */

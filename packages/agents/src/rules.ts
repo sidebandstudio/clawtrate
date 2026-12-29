@@ -684,6 +684,11 @@ export interface Blocked {
 /** The rule of a denied pattern, as a row names it. */
 export const denyRule = (pattern: string): string => `no ${pattern}`;
 
+/** The resolved file or folder on the computer that asked. Separators are always slashes. */
+export type ReadScope =
+  | { readonly kind: "read_file"; readonly path: string }
+  | { readonly kind: "read_folder"; readonly path: string };
+
 /**
  * One action a person answered "Always allow" for, kept by the engine for that bot: a command by
  * its exact text, a change of one file by its exact path, or a built-in tool by name. The engine

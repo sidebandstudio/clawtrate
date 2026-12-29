@@ -277,7 +277,7 @@ describe("F-721: what an approval asks to do", () => {
     });
     expect(await ask("Read", { file_path: "/work/notes.md" })).toMatchObject({
       prompt: "Read: /work/notes.md",
-      action: { kind: "tool", tool: "Read", exact: true },
+      action: { kind: "tool", tool: "Read", readScope: "once" },
     });
   });
 
@@ -1884,6 +1884,46 @@ describe("#5833: the one place a call reads or searches, on its card", () => {
     return async (tool: string, input: Record<string, unknown>) =>
       (await decided(asks, events, ++n, tool, input)) as RequestEvent;
   };
+  it("#5718: Read offers just the verified folder, or one file at home and in its main folders", async () => {
+    const at = places();
+    const ask = asking(at);
+    for (const folder of [
+      "",
+      "Documents",
+      "Desktop",
+      "Downloads",
+      "Library",
+      "dOcUmEnTs",
+      "Documents/Invoices",
+    ]) {
+      const parent = join(at.home, folder);
+      mkdirSync(parent, { recursive: true });
+      const file_path = join(parent, "may.txt");
+      writeFileSync(file_path, "may");
+      const read = await ask("Read", { file_path });
+      expect(read.action).not.toHaveProperty("exact");
+      expect(read.action?.readScope).toEqual(
+        folder === "Documents/Invoices"
+          ? { kind: "read_folder", path: parent.replaceAll("\\", "/") }
+          : { kind: "read_file", path: file_path.replaceAll("\\", "/") },
+      );
+      expect(read.options.map(({ id }) => id)).toEqual(["allow_once", "decline"]);
+    }
+    const link = join(at.folder, "alias");
+    symlinkSync(join(at.documents, "june.pdf"), link);
+    expect((await ask("Read", { file_path: link })).action?.readScope).toEqual({
+      kind: "read_file",
+      path: join(at.documents, "june.pdf").replaceAll("\\", "/"),
+    });
+    const hard = join(at.folder, "another-name");
+    linkSync(join(at.documents, "june.pdf"), hard);
+    for (const file_path of [join(at.home, "missing"), at.documents, hard]) {
+      const read = await ask("Read", { file_path });
+      expect(read.action).not.toHaveProperty("exact");
+      expect(read.action?.readScope).toBe("once");
+    }
+  });
+
   const JUNE = { name: "june.pdf", folder: join("~", "Documents") };
 
   it("#5833: names a file by its name and its folder, from the user's own, and asks as before", async () => {
@@ -1892,7 +1932,7 @@ describe("#5833: the one place a call reads or searches, on its card", () => {
     expect(await asking(at)("Read", { file_path })).toMatchObject({
       prompt: `Read: ${file_path}`,
       options: [{ id: "allow_once" }, { id: "decline" }],
-      action: { kind: "tool", tool: "Read", exact: true, place: { ...JUNE, asGiven: true } },
+      action: { kind: "tool", tool: "Read", place: { ...JUNE, asGiven: true } },
     });
     const elsewhere = await asking(at)("Read", { file_path: join(at.root, "plan.md") });
     expect(elsewhere.action?.place).toEqual({ name: "plan.md", folder: at.root, asGiven: true });
@@ -2010,7 +2050,7 @@ describe("#5833: the one place a call reads or searches, on its card", () => {
     expect(events.some((event) => event.type === "request" && event.id === "tool-1")).toBe(false);
     expect((await waits) as RequestEvent).toMatchObject({
       prompt: `Read: ${file_path}`,
-      action: { kind: "tool", tool: "Read", exact: true },
+      action: { kind: "tool", tool: "Read", readScope: "once" },
     });
     // The next card doesn't take another of the few threads that look.
     const next = (await decided(asks, events, 3, "Read", { file_path })) as RequestEvent;
