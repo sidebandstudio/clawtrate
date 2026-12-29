@@ -85,7 +85,7 @@ if (kind === "clear") {
     const { url } = (await (await fetch(feed)).json()) as { url: string };
     const body = Buffer.from(await (await fetch(url)).arrayBuffer());
     served = createHash("sha512").update(body).digest("base64");
-    handed();
+    await handed();
   });
   let inspected: unknown;
   try {

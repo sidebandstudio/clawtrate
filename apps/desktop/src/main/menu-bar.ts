@@ -287,9 +287,10 @@ export function restartQuestion(
     if (named && stops.every((id) => named?.includes(id))) return;
     const choice = ask();
     if (choice === "keep" || choice === "cancel") return choice;
+    // The first answer gets a second look at handoff. Every later yes needs a fresh pause too.
+    const renew = named !== undefined && choice === "stop";
     named = stops;
-    // An empty answer lets the installer check once more before it quits.
-    return undefined;
+    return renew ? ("again" as const) : undefined;
   };
 }
 

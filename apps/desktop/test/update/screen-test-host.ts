@@ -39,7 +39,7 @@ export async function startDesktopUpdates(
       if (mode === "manual") return "installer-failed";
       submitted?.();
       if (mode === "mac-unconfirmed") return "installer-failed";
-      handed();
+      await handed();
       return null;
     },
   };

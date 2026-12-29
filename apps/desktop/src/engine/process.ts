@@ -81,7 +81,7 @@ export interface EngineProcess {
    * For an update about to end the engine: with `true`, resolves once it starts no run, or without
    * that when none listens or it doesn't say so in `PAUSE_WAIT_MS`. With `false`, what waited starts.
    */
-  pauseRuns(on: boolean): Promise<void>;
+  pauseRuns(on: boolean, startsOnly?: boolean): Promise<void>;
   /** Asks the engine to stop, and ends its process only when it hasn't by `STOP_WAIT_MS`. */
   stop(): Promise<void>;
   /** A start waiting for its timer begins now (the person's Try again); any other is left as it is. */
@@ -334,11 +334,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       cancelRestart = null;
       start();
     },
-    async pauseRuns(on) {
+    async pauseRuns(on, startsOnly) {
       if (up === null || child === null) return;
       const { port: there, exited } = child;
       const said = new Promise<void>((resolve) => (paused = resolve));
-      there.postMessage({ type: "pause-runs", on });
+      there.postMessage({ type: "pause-runs", on, ...(startsOnly && { startsOnly: true }) });
       if (on) await Promise.race([said, exited, wait(PAUSE_WAIT_MS)]);
     },
     stop: () =>
@@ -366,7 +366,7 @@ export interface DesktopEngine {
   /** The runtime, once its client is on the engine; rejects when that never comes or a stop did. */
   started: Promise<EngineHostRuntime>;
   /** As the process's (`EngineProcess.pauseRuns`). */
-  pauseRuns(on: boolean): Promise<void>;
+  pauseRuns(on: boolean, startsOnly?: boolean): Promise<void>;
   /** Closes the client once there is one, then stops the engine's process, from its very start. */
   stop(): Promise<void>;
 }

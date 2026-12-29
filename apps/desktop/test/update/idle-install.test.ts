@@ -6,6 +6,14 @@ import { join } from "node:path";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  bot,
+  engine as scriptedEngine,
+  peer,
+  until,
+} from "../../../../packages/engine-client/test/engine.ts";
+import { RUNS_PAUSED_MS } from "../../../../packages/engine/src/start.ts";
+import { restartQuestion, stoppedBotIds } from "../../src/main/menu-bar.ts";
 import { cameBackClosed, closedForUpdate, opensWindow } from "../../src/main/login-item.ts";
 import { asksForPassword } from "../../src/main/mac-install.ts";
 import { createSendsGoing } from "../../src/main/sends-going.ts";
@@ -448,7 +456,7 @@ describe("#4317: the update service", () => {
       inspect: async () => null,
       launch: vi.fn<UpdateInstaller["launch"]>(async (_file, _signal, hand) => {
         if (failure) return failure;
-        handed.push(hand());
+        handed.push(await hand());
         return null;
       }),
     };
@@ -662,9 +670,9 @@ describe("#4317: the update service", () => {
         steps.push("installer");
         return launch(...args);
       });
-      const pauseRuns = async (on: boolean) => {
+      const pauseRuns = async (on: boolean, startsOnly?: boolean) => {
         if (on) await new Promise((resolve) => setImmediate(resolve));
-        steps.push(on ? "paused" : "let go");
+        steps.push(!on ? "let go" : startsOnly ? "starts only" : "paused");
       };
       const looks = async () => (steps.push("look"), true);
       return { installer, steps, pauseRuns, looks };
@@ -681,15 +689,70 @@ describe("#4317: the update service", () => {
           steps.push("asked");
           return choice;
         });
-        expect(steps.slice(0, 2)).toEqual(["paused", "asked"]);
+        expect(steps.slice(0, 2)).toEqual(["starts only", "asked"]);
         if (choice === "cancel") {
-          expect(steps).toEqual(["paused", "asked", "let go"]);
+          expect(steps).toEqual(["starts only", "asked", "let go"]);
           expect(service.get().install.kind).toBe("restart-available");
         } else if (choice === "keep") {
-          expect(steps).toEqual(["paused", "asked", "let go", "installer"]);
+          expect(steps).toEqual(["starts only", "asked", "let go", "installer"]);
         } else {
-          expect(steps).toEqual(["paused", "asked", "paused", "installer"]);
+          expect(steps).toEqual(["starts only", "asked", "paused", "installer"]);
         }
+      },
+    );
+
+    it.each(["keep", "cancel", "stop"] as const)(
+      "#7165: when two questions outlast their pauses, the third bot gets a question too (%s)",
+      async (last) => {
+        const local = await scriptedEngine([
+          [{ type: "ask", kind: "approval", id: "a", prompt: "Go?" }],
+        ]);
+        const me = await peer(local.address);
+        const bots: string[] = [];
+        for (const name of ["Ada", "Bo", "Cy", "Dee"]) bots.push(await bot(me, name));
+        const send = (index: number) =>
+          me.apply({
+            type: "createTask",
+            botId: bots[index]!,
+            text: "Hello",
+            label: "Work",
+          });
+        const running = (n: number) =>
+          until(me.client, (state) =>
+            bots.slice(0, n).every((id) => state.tasksByBot[id]?.some((t) => t.asking?.live)),
+          );
+        await send(0);
+        await running(1);
+        const { installer, handed } = macStandIn();
+        const shown: string[][] = [];
+        const service = await waiting(installer, "darwin", {
+          pauseRuns: async (on, startsOnly) => {
+            // The bundled engine kept running while main was in the dialog.
+            if (on) await running(Math.min(3, shown.length + 1));
+            local.pauseRuns!(on, startsOnly);
+            if (on && shown.length < 3) await send(shown.length + 1);
+          },
+        });
+        const { state, revision } = service.get();
+        if (state.kind !== "verified") throw new Error(state.kind);
+        await service.askRestart(
+          state.offerId,
+          revision,
+          restartQuestion(
+            () => me.client.state,
+            () => {
+              shown.push(stoppedBotIds(me.client.state).sort());
+              if (shown.length === 3) return last;
+              local.clock.advance(RUNS_PAUSED_MS);
+              return "stop";
+            },
+          ),
+        );
+        expect(shown).toEqual([1, 2, 3].map((n) => bots.slice(0, n).sort()));
+        expect(handed).toEqual([last === "stop" ? undefined : "defer"]);
+        expect(service.get().state.kind).toBe("handed-to-system");
+        if (last !== "stop") await running(4);
+        else expect(local.agent.started).toHaveLength(3);
       },
     );
 

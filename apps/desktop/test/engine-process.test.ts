@@ -184,6 +184,20 @@ describe("the engine's process, from the main process", () => {
     await ended;
   });
 
+  it("#7165: an older utility can acknowledge and release the same bounded pause before consent", async () => {
+    const { engine, children, channels } = supervised();
+    children[0]!.listening(4100);
+    await engine.ready;
+    const pause = engine.pauseRuns(true, true);
+    channels[0]!.port2.postMessage({ type: "runs-paused" });
+    await pause;
+    await engine.pauseRuns(false);
+    expect(channels[0]!.port1.sent).toEqual([
+      { type: "pause-runs", on: true, startsOnly: true },
+      { type: "pause-runs", on: false },
+    ]);
+  });
+
   it("#6079: letting the runs go says so to the engine and waits for nothing", async () => {
     const { engine, children, channels } = supervised();
     children[0]!.listening(4100);

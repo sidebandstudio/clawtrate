@@ -1717,8 +1717,8 @@ async function startInterface(): Promise<void> {
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
     // The Windows installer waits for the app to quit before it updates it.
     ...(process.platform === "win32" && { quitAfterLaunch: () => app.quit() }),
-    pauseRuns: async (on) => {
-      await engineProcess?.pauseRuns(on);
+    pauseRuns: async (on, startsOnly) => {
+      await engineProcess?.pauseRuns(on, startsOnly);
       // Include runs which began just before the pause, even while the dialog blocked main.
       if (on && thisMac && engine) await caughtUp([engine.local]);
     },

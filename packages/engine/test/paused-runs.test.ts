@@ -173,6 +173,28 @@ describe("#6079: the engine's runs paused for an update", () => {
   );
 });
 
+it("#7165: a program that ends while Restart is asking failed, even if the app then quits", async () => {
+  const first = await withBot();
+  await first.say(first.one, "Long work");
+  await vi.waitFor(() => expect(first.given).toEqual(["Long work"]));
+  first.engine.pauseRuns!(true, true);
+  await first.say(first.two, "Hello");
+  first.end();
+  await rounds(first.peer);
+  expect(first.given).toEqual(["Long work"]);
+  first.engine.pauseRuns!(true);
+  await first.engine.close();
+  const next = await start(first.home);
+  await vi.waitFor(() => expect(next.given).toEqual(["Hello"]));
+  next.peer.send({ t: "follow", stream: "task", taskId: first.one });
+  for (;;) {
+    const frame = await next.peer.next();
+    if (frame.t !== "task.snapshot") continue;
+    expect(frame.turns).toMatchObject([{ status: "failed" }]);
+    break;
+  }
+});
+
 it("#6093: a run whose agent program ends while the runs are paused was stopped by the restart, and what waited behind it goes once", async () => {
   const first = await withBot();
   await first.say(first.one, "Long work");

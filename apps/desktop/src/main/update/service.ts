@@ -23,6 +23,8 @@ import { readWhatsNew } from "./whats-new-read.ts";
 import { fileKeyFor, parseReleaseDate } from "./feed.ts";
 import { formatVersion, parseVersion, versionTrack } from "./version.ts";
 
+type RestartQuestion = () => "keep" | "stop" | "cancel" | "again" | undefined;
+
 export interface UpdateServiceOptions {
   version: string;
   packaged: boolean;
@@ -53,7 +55,7 @@ export interface UpdateServiceOptions {
    * With `true`, resolves once no bot on this computer starts a run, from the last look before the
    * installer until the app quits for it. With `false`, what waited starts.
    */
-  pauseRuns?: (on: boolean) => Promise<void>;
+  pauseRuns?: (on: boolean, startsOnly?: boolean) => Promise<void>;
   /** Whether installing asks for an administrator's password: then nothing installs by itself. */
   asksPassword?: () => boolean;
   loopbackHttpForTests?: LoopbackHttpForTests;
@@ -1071,7 +1073,7 @@ export class DesktopUpdateService {
   askRestart(
     id: unknown,
     seen: unknown,
-    confirmQuit: () => "keep" | "stop" | "cancel" | undefined,
+    confirmQuit: RestartQuestion,
   ): Promise<DesktopUpdateReply> {
     const last = this.asked;
     if (
@@ -1100,7 +1102,7 @@ export class DesktopUpdateService {
   /** `ready`: read again just before the update goes to macOS; false leaves it as it was. */
   async restart(
     id: unknown,
-    confirmQuit?: () => "keep" | "stop" | "cancel" | undefined,
+    confirmQuit?: RestartQuestion,
     ready?: () => Promise<boolean>,
   ): Promise<DesktopUpdateReply> {
     const runs = { paused: false };
@@ -1117,7 +1119,7 @@ export class DesktopUpdateService {
   private async handOver(
     runs: { paused: boolean },
     id: unknown,
-    confirmQuit?: () => "keep" | "stop" | "cancel" | undefined,
+    confirmQuit?: RestartQuestion,
     ready?: () => Promise<boolean>,
   ): Promise<DesktopUpdateReply> {
     const { state, selectedTrack, install, runningVersion } = this.get();
@@ -1141,7 +1143,7 @@ export class DesktopUpdateService {
       this.pausing = true;
       runs.paused = true;
       try {
-        await this.options.pauseRuns(true);
+        await this.options.pauseRuns(true, true);
       } finally {
         this.pausing = false;
       }
@@ -1150,10 +1152,12 @@ export class DesktopUpdateService {
     // Once macOS has the archive, Cancel can no longer prevent an install on quit.
     const choice = confirmQuit?.();
     if (choice === "cancel") return this.reply("accepted");
-    if (choice === "keep" && runs.paused) {
+    const letGo = () => {
+      if (!runs.paused) return;
       runs.paused = false;
       void this.options.pauseRuns!(false);
-    }
+    };
+    if (choice === "keep") letGo();
     const version = state.version;
     const fail = (
       reason:
@@ -1216,15 +1220,24 @@ export class DesktopUpdateService {
       .launch(
         file,
         this.shutdownSignal.signal,
-        () => {
-          if (!this.closed && !handed && installer.completesOnQuit) {
+        async (): Promise<"defer" | void> => {
+          if (this.closed || handed) return "defer";
+          if (installer.completesOnQuit) {
+            let answer = choice ?? confirmQuit?.();
+            while (answer === "again") {
+              // Even this question can outlast the engine's pause.
+              if (this.options.pauseRuns) await this.options.pauseRuns(true);
+              if (this.closed) return "defer";
+              answer = confirmQuit?.();
+            }
             handed = true;
-            // A run may have started while an idle Mac was preparing the update.
-            const answer = choice ?? confirmQuit?.();
             const defer = answer === "keep" || answer === "cancel";
             this.handoff = { time, quitAskedAt: defer ? null : Date.now() };
             this.publish({ kind: "handed-to-system", version, offerId: id });
-            if (defer) return "defer";
+            if (defer) {
+              letGo();
+              return "defer";
+            }
           }
         },
         () => {
