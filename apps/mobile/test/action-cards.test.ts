@@ -1830,7 +1830,7 @@ async function widgetChat() {
   const { design, data } = SAMPLES.meeting!;
   const widget = showWidget(design, data, AT);
   const change = (engineTool: string) =>
-    work(engineTool, "tool", engineTool, "", { engineTool, engineTitle: widget.name });
+    work(engineTool, "tool", engineTool, "", { engineTool, engineTitle: `[next] ${widget.name}` });
   const { client, task, transcript } = opened({
     works: () => [change("make_widget")],
     later: [change("update_widget")],
@@ -1846,7 +1846,7 @@ async function widgetChat() {
 
 it("#7457: only the newest finished run shows the widget, small first, with the steps to add it", async () => {
   const { drawn, transcript } = await widgetChat();
-  expect([...widgetsByRun(transcript().runs)]).toEqual([[LATER, ["Next up"]]]);
+  expect([...widgetsByRun(transcript().runs)]).toEqual([[LATER, ["next"]]]);
   const view = one(drawn, "widget-card");
   expect(textOf(view)).toContain(
     "Touch and hold your Home Screen, tap Edit, then Add Widget, and pick Clawtrate",
@@ -1878,17 +1878,20 @@ it("#7457: the card offers a size even when it first appears in a later moment",
   await act(async () => drawn.renderer.unmount());
 });
 
-it("#7457: removing this bot’s widget hides the card even when another bot has the same name for one", async () => {
-  const { client, drawn } = await widgetChat();
-  await act(async () =>
-    client.set((state) => ({
-      ...state,
-      widgets: [{ ...state.widgets![0]!, id: "other", botId: "other-bot" }],
-    })),
-  );
-  expect(all(drawn, "widget-card")).toHaveLength(0);
-  await act(async () => drawn.renderer.unmount());
-});
+it.each([BOT.id, "other-bot"])(
+  "#7457: a replacement widget of the same name by %s leaves the old card hidden",
+  async (botId) => {
+    const { client, drawn } = await widgetChat();
+    await act(async () =>
+      client.set((state) => ({
+        ...state,
+        widgets: [{ ...state.widgets![0]!, id: "other", taskId: "another", botId }],
+      })),
+    );
+    expect(all(drawn, "widget-card")).toHaveLength(0);
+    await act(async () => drawn.renderer.unmount());
+  },
+);
 
 it("#7457: a placed widget says so and Remove confirms before showing the engine’s refusal", async () => {
   native.placed = ["engine-test/next"];

@@ -2272,3 +2272,18 @@ describe("a Wi-Fi pairing's computer by its own name on the local network", () =
       expect(read({ ...record, address })).toEqual([session]);
   });
 });
+
+it("#7457: launch forgets widget records left by an unpaired computer", async () => {
+  vi.resetModules();
+  const ios = (await import("../src/host/index.ts")).createIosHost();
+  const forget = vi.fn(async () => {});
+  ios.widgets = { storedEngines: () => ["old"], forget } as unknown as NonNullable<
+    IosHost["widgets"]
+  >;
+  try {
+    (await import("../src/runtime.ts")).startRuntime();
+    expect(forget).toHaveBeenCalledWith("old");
+  } finally {
+    delete ios.widgets;
+  }
+});

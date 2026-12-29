@@ -104,7 +104,7 @@ const write: Decider = (state, { kind, payload, at }, newId) => {
           : "Check the blocks and values against widget_guide.",
     };
   }
-  // The person picks a widget by its name, and a chat finds the one its run made by it.
+  // The person picks a widget by its name, so two with the same name would be ambiguous.
   if (widgets.some((each) => each !== before && each.design.name.trim() === widget.name))
     return {
       refused: `You already have a widget named ${widget.name}. Update that one, or give this one another name.`,
@@ -170,6 +170,11 @@ export const WIDGET_PROJECTORS: Record<string, Projector> = {
       occurredAt,
       String(payload.widgetId),
     );
+  },
+  "widget.moved"(db, { payload }) {
+    db.prepare(
+      "UPDATE widgets SET task_id = ?1, summary_json = json_set(summary_json, '$.taskId', ?1) WHERE task_id = ?2",
+    ).run(String(payload.taskId), String(payload.from));
   },
   "widget.removed"(db, { payload }) {
     db.prepare("DELETE FROM widgets WHERE id = ?").run(String(payload.widgetId));

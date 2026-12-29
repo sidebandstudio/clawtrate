@@ -2495,15 +2495,15 @@ export function Chat({
     drawn.keep(activeKeys);
     messaged.view.keep(activeKeys);
   }
-  const byName = useMemo(() => {
+  const byId = useMemo(() => {
     if (!state.widgets?.length) return;
     const entries = new Map<string, WidgetSummary>();
     for (const entry of state.widgets) {
-      if (entry.botId === task.botId) entries.set(entry.widget.name, entry);
+      if (entry.botId === task.botId) entries.set(entry.id, entry);
     }
     return entries;
   }, [state.widgets, task.botId]);
-  const widgetRuns = byName?.size ? transcript?.runs : undefined;
+  const widgetRuns = byId?.size ? transcript?.runs : undefined;
   const widgets = useMemo(() => widgetRuns && widgetsByRun(widgetRuns), [widgetRuns]);
   const renderRowRef = useRef<(row: ConversationRow, index: number) => ReactNode>(() => null);
   renderRowRef.current = (row: ConversationRow, index: number): ReactNode => {
@@ -2715,10 +2715,10 @@ export function Chat({
         {row.kind === "activity" &&
           widgets
             ?.get(row.id)
-            ?.map((name) => (
+            ?.map((id) => (
               <WidgetCard
-                key={name}
-                entry={byName?.get(name)}
+                key={id}
+                entry={byId?.get(id)}
                 connection={state.connection}
                 readOnly={!may.writes}
               />
@@ -2791,7 +2791,7 @@ export function Chat({
       state.tasksByBot,
       transcript?.runs,
       widgets,
-      byName,
+      byId,
       transcript?.sessionId,
     ],
     () => ({}),

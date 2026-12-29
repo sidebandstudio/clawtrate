@@ -208,9 +208,10 @@ describe("the engine through the push sender", () => {
       const [sealed] = ((await response.json()) as { sealed: string[] }).sealed;
       const raw = Buffer.from(sealed!, "base64url");
       expect(raw.readUInt32BE(16)).toBeGreaterThan(raw.length - 86);
-      expect(JSON.parse(openBrief(sealed!, own.getPrivateKey(), auth))).toEqual({
+      expect(JSON.parse(openBrief(sealed!, own.getPrivateKey(), auth, true))).toEqual({
         engineId: record.engineId,
         sequence: record.sequence(),
+        startedAt: 0,
         widgets: kept,
         working: [],
       });

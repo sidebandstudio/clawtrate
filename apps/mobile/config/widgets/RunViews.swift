@@ -48,7 +48,7 @@ struct BotRun: Identifiable {
   /// The phone has not heard for hours, so a running clock would be a guess.
   var stale = false
   var asOf: Date?
-  var expires: Date? { asOf?.addingTimeInterval(3600) }
+  var expires: Date?
   var lastHeard: String? {
     guard stale, let asOf else { return nil }
     return "As of " + asOf.formatted(date: .omitted, time: .shortened)
