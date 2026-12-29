@@ -84,10 +84,9 @@ export type BotDeleteRead = BotDeleteReview & {
    */
   waiting?: { bot: string; by: "bot" | "chat"; team: string | null }[];
   /**
-   * On an engine with apps, how many saved ones the bot made and the names of the first few, which
-   * go with it. Absent when it has none. Shown only, as `leads` is.
+   * The saved apps this bot made. Older engines take them with the bot.
    */
-  apps?: { count: number; names: string[] };
+  apps?: { count: number; names: string[]; stay?: boolean };
   /** The bot's own routines, on an engine. Shown only, as `leads` is. */
   routines?: BotRoutinesNow;
   /** Deleted with its folder kept, `restoreBot` can put the bot back. Absent when it can't. */

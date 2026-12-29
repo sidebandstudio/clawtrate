@@ -1405,10 +1405,10 @@ export function SearchPalette({
       .map((app) => ({
         key: `app:${app.id}`,
         kind: "app",
-        name: `App ${app.name}, ${botName(app.botId)}`,
+        name: app.botId ? `App ${app.name}, ${botName(app.botId)}` : `App ${app.name}`,
         lead: <AppTile icon={app.icon} tint={app.tint} />,
         first: <Marked text={app.name} query={query} />,
-        second: botName(app.botId),
+        second: app.botId ? botName(app.botId) : undefined,
         hint: "Open",
         ...nameRank(app.name, query),
         open: () => onOpen({ kind: "app", id: app.id }),

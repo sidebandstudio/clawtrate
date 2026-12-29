@@ -3,6 +3,7 @@
 import { join } from "node:path";
 import {
   createAppSession,
+  reviewOf,
   type AppCollection,
   type AppLink,
   type AppToPage,
@@ -270,9 +271,43 @@ describe("apps, against an engine", () => {
     await until(me.client, () => app(me, appId)?.saved);
     expect(await read(botId)).toMatchObject({
       listed: true,
-      apps: { count: 1, names: ["Lifts"] },
+      apps: { count: 1, names: ["Lifts"], stay: true },
     });
     expect(await read(other)).not.toHaveProperty("apps");
+  });
+
+  it("#7785: an app stays open on a second device through deletion of the bot and its folder", async () => {
+    const { me, address, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    await me.apply({ type: "saveApp", ...on(me, appId) });
+    const phone = await peer(address);
+    await until(phone.client, () => app(phone, appId)?.saved);
+    const page = open(phone, appId);
+    const shown = await me.apply({ type: "readBotDelete", botId });
+    expect(
+      await me.apply({
+        type: "deleteBot",
+        botId,
+        stamp: shown.stamp,
+        deleteFiles: true,
+        reviewed: reviewOf(shown),
+        typed: shown.confirm.text,
+      }),
+    ).toMatchObject({ kind: "answered", purgeFailed: false });
+    await until(phone.client, () => app(phone, appId)?.botId === "");
+    expect(app(phone, appId)?.taskId).toBeNull();
+    page.say(add("a"));
+    await vi.waitFor(() => expect(page.reps()).toEqual([5]));
+    await until(me.client, () => app(me, appId)?.changed === 1);
+    expect(await me.apply({ type: "exportApp", ...on(me, appId) })).toMatchObject({
+      records: [{ id: page.ids()[0], values: { reps: 5 } }],
+    });
+    await me.apply({ type: "removeApp", ...on(me, appId) });
+    await until(phone.client, (state) => state.removedAppsWithoutBot);
+    expect(phone.client.state.apps).toEqual([]);
+    await phone.apply({ type: "restoreApp", ...on(phone, appId) });
+    expect(phone.client.state.removedAppsWithoutBot).toBeUndefined();
+    expect(app(phone, appId)?.botId).toBe("");
   });
 
   it("#6634: using a version reloads older sets with the new default and keeps omitted field settings", async () => {
