@@ -70,7 +70,7 @@ import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
 import { couldnt, TASK_FAILED, TASK_MENU_WORDS } from "../task-menu.ts";
 import { runsBots } from "../whose.ts";
-import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
+import { findIn, linkIndex, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
 import {
   announcement,
   asksRoutines,
@@ -1284,7 +1284,8 @@ export function SearchPalette({
     [bridge],
   );
 
-  const links = useMemo(() => indexLinks(state.transcripts), [state.transcripts]);
+  const [linksOf] = useState(linkIndex);
+  const links = useMemo(() => linksOf(state.transcripts), [linksOf, state.transcripts]);
 
   const computerUse = computerUseShown(state, bridge);
   const t3CodeShown = t3CodeListed(useT3Code(state), state.connection);
