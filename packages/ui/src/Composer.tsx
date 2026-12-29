@@ -324,10 +324,10 @@ const linkRefusalOf = (error: unknown) => ({
   state: refusedLinkState(error),
 });
 
-function readDraftTasks(key: string): string[] {
+export function readDraftTasks(key: string): string[] {
   return draftTasks.get(key) ?? readDraftList(`clawtrate.draft-tasks.${key}`);
 }
-function writeDraftTasks(key: string, keys: string[]): void {
+export function writeDraftTasks(key: string, keys: string[]): void {
   draftTasks.set(key, keys);
   writeDraftList(`clawtrate.draft-tasks.${key}`, keys);
 }

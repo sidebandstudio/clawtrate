@@ -3,7 +3,9 @@
 // real drafts. Every name and text is invented.
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Bot, Task } from "@clawtrate/core";
+import type { Bot, ClawtrateState, Task } from "@clawtrate/core";
+import { threadLinkMarkdown } from "@clawtrate/core";
+import { draftHome, followDraft } from "../src/Composer.tsx";
 import { GONE_WORDS as W, type GoneChat } from "../src/gone-chat.ts";
 import { DeletedChat, nothingUnsent, useUnsent } from "../src/DeletedChat.tsx";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
@@ -27,6 +29,11 @@ beforeEach(() => {
   copied.length = 0;
 });
 
+/** The chats the list holds beside the deleted one. */
+const lists = {
+  getState: () =>
+    ({ tasksByBot: { fern: [{ key: "ferns", title: "Ferns" }] } }) as unknown as ClawtrateState,
+};
 let chats = 0;
 /** A chat of its own for each check, deleted; and where its unsent words are kept. */
 function deleted(more: Partial<GoneChat> = {}) {
@@ -52,7 +59,7 @@ async function screen(gone: GoneChat) {
   // As the shell draws it, with its one reading of what is unsent there.
   const Shown = () =>
     createElement(DeletedChat, {
-      ...{ gone, held: useUnsent(gone), onBack() {} },
+      ...{ gone, held: useUnsent(gone, lists), onBack() {} },
       onAnnounce: (text) => said.push(text),
     });
   await act(() => {
@@ -154,12 +161,13 @@ it("#7283: a passage goes along with Copy, and files are named with what to do a
   expect(shown.words()).toBe("> Left: beans\n> Right: peas\n\nLook here\n\nIs this right?");
   expect(shown.says()).toContain("plan.txt");
   expect(shown.says()).toContain(W.filesNote);
+  focused.mockClear();
   await shown.press(W.discard);
   expect([readDraft(at), keptFilesOf("engine:shed", key), quotesAt(place)]).toEqual(["", [], []]);
   expect(shown.says()).toContain(W.deleted);
   expect(shown.says()).not.toContain("plan.txt");
   // The button went with the press, and the keyboard is on the line in its place.
-  expect(focused).toHaveBeenCalled();
+  expect(focused).toHaveBeenCalledOnce();
 });
 
 it("#7283: files alone are said without Copy, which has no words to take", async () => {
@@ -199,7 +207,7 @@ it("#7507: whether anything is unsent follows the chat's box, also what comes ba
   const quote = (text: string) => addQuote(place, { title: "Fern", text, where: null, cut: false });
   const seen: (string | null)[] = [];
   const Reads = ({ of }: { of: GoneChat | null }) => {
-    const { unsent } = useUnsent(of);
+    const { unsent } = useUnsent(of, lists);
     seen.push(unsent && `${nothingUnsent(unsent)} ${unsent.text}`);
     return null;
   };
@@ -222,4 +230,42 @@ it("#7507: whether anything is unsent follows the chat's box, also what comes ba
   expect(seen.slice(before)).toEqual([null, "true "]);
   await act(() => tree.update(createElement(Reads, { of: null })));
   expect(seen.at(-1)).toBeNull();
+});
+
+it("#7507: a chat linked in the message goes along with Copy and with Discard, one the list has no more with neither", async () => {
+  const { at, gone } = deleted();
+  storage.set(`clawtrate.draft-tasks.${at}`, JSON.stringify(["ferns", "went"]));
+  const shown = await screen(gone);
+  const link = threadLinkMarkdown({ gateway: "shed", key: "ferns" }, "Ferns")!;
+  expect(shown.words()).toBe(link);
+  await shown.press(W.copy);
+  expect(copied).toEqual([link]);
+  await shown.press(W.discard);
+  expect(shown.words()).toBeNull();
+  expect(shown.says()).not.toContain(W.unsent);
+  expect(storage.get(`clawtrate.draft-tasks.${at}`)).toBe('["went"]');
+});
+
+it("#7507: files that stayed at a new bot's first chat with its words are named, and Discard takes them", async () => {
+  const { key, at, gone } = deleted();
+  const [standIn, scope] = [`agent:fern-${key}:main`, "engine:shed"];
+  writeDraft(`${scope}|${standIn}`, "Water the beans");
+  keepFiles(scope, standIn, [file("plan")]);
+  // The browser has no room under the chat's own name, so its draft stays where it was begun.
+  const { setItem } = globalThis.localStorage;
+  globalThis.localStorage.setItem = (name, value) => {
+    if (name.endsWith(at)) throw new Error("QuotaExceededError");
+    setItem(name, value);
+  };
+  try {
+    followDraft(scope, "shed", standIn, key);
+  } finally {
+    globalThis.localStorage.setItem = setItem;
+  }
+  expect(draftHome(at)).toBe(`${scope}|${standIn}`);
+  const shown = await screen(gone);
+  expect(shown.words()).toBe("Water the beans");
+  expect(shown.says()).toContain("plan.txt");
+  await shown.press(W.discard);
+  expect([shown.words(), keptFilesOf(scope, standIn)]).toEqual([null, []]);
 });

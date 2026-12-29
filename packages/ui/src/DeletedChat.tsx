@@ -1,6 +1,7 @@
 // In place of a chat that another device deleted while it was open here, or whose bot went (#7283):
 // what became of it, and what the person had not sent. Nothing of that goes into another chat by
 // itself. Copy takes the words and leaves them here; only Discard lets go of them.
+import type { ClawtrateBridge } from "@clawtrate/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { onDraftWritten } from "./Composer.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
@@ -15,7 +16,10 @@ import { boxOf, discard, letGoSecret, unsentOf, type Unsent } from "./unsent-mes
  * way that the engine refused, words still heard, and what another window writes. Null until it is
  * read, before anything of it is drawn, once what may never be shown is let go; and for no chat.
  */
-export function useUnsent(gone: Pick<GoneChat, "gatewayId" | "task"> | null) {
+export function useUnsent(
+  gone: Pick<GoneChat, "gatewayId" | "task"> | null,
+  bridge: Pick<ClawtrateBridge, "getState">,
+) {
   const gatewayId = gone?.gatewayId;
   const task = gone?.task;
   const key = gone && boxOf(gone);
@@ -23,8 +27,10 @@ export function useUnsent(gone: Pick<GoneChat, "gatewayId" | "task"> | null) {
   const read = useCallback(() => {
     if (gatewayId === undefined || !task) return;
     const chat = { gatewayId, task };
-    setHeld({ key: boxOf(chat), unsent: unsentOf(chat) });
-  }, [gatewayId, task]);
+    const tasks = Object.values(bridge.getState().tasksByBot).flat();
+    const titleOf = (at: string) => tasks.find((each) => each.key === at)?.title;
+    setHeld({ key: boxOf(chat), unsent: unsentOf(chat, titleOf) });
+  }, [gatewayId, task, bridge]);
   useLayoutEffect(() => {
     if (key === null) return;
     letGoSecret(key);
