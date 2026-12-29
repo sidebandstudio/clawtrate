@@ -5,7 +5,7 @@
   - text: Used up until 7:20 PM
   - term: Plan
   - definition: Max
-  - term: New bots start here
+  - term: New bots start here To start them on another subscription, turn this on there.
   - definition:
     - switch "New bots start here" [checked] [disabled]
   - term: Bots on it

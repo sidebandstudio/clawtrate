@@ -4,6 +4,9 @@
 // calls the engine Clawtrate, so it has its own for those that name it. `status` is read later, so
 // what may be otherwise by then it says in the past (`…Then`).
 
+/** How long the engine waits for runs to finish before restarting for an update. */
+export const UPDATE_BOT_WAIT_MINUTES = 10;
+
 export const UPDATE_REASONS = {
   "no-feed": "Couldn't reach the update server.",
   "bad-signature":

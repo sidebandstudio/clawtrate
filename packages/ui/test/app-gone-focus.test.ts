@@ -19,6 +19,7 @@ vi.mock("../src/bridge.tsx", () => ({
   useBridge: () => ({}),
   useClawtrateSelector: () => undefined,
 }));
+vi.mock("../src/apps/AppSurface.tsx", () => ({ AppSurface: () => null }));
 vi.mock("../src/apps/AppPage.tsx", () => ({ AppPage: () => null }));
 const { AppsView } = await import("../src/apps/AppsView.tsx");
 

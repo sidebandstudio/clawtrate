@@ -75,6 +75,21 @@ export function chatLinkUnready(
   return read ? null : LINK_WORDS.unread("This computer");
 }
 
+/**
+ * Why a notification the person chose opened nothing: the computer `homeId` isn't connected, or
+ * hasn't listed its chats. Null once it has, or once it isn't one of the window's any more.
+ */
+export function noticeUnready(
+  homeId: string,
+  { botHomes, connection, read }: Machines,
+): string | null {
+  const home = botHomes?.find((each) => each.id === homeId);
+  if (botHomes && !home) return null;
+  const label = home ? homeLabel(home) : "This computer";
+  if (home ? !home.connected : connection.status !== "connected") return LINK_WORDS.offline(label);
+  return (!home || home.current ? read : home.tasksRead) ? null : LINK_WORDS.unread(label);
+}
+
 /** A press the page itself never sees, such as on a system notification, that took the person somewhere. */
 const CHOSE = "clawtrate-chose";
 /** What a person does in the window, typing by voice or an input method and assistive presses too. */
