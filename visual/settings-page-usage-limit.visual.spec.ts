@@ -471,6 +471,43 @@ for (const size of [WIDE, PHONE]) {
       expect(await sent(page)).toHaveLength(1);
     });
 
+    test(`#7083: Return holds the weekly limit and keeps the keyboard through a refusal (${size.name})`, async ({
+      page,
+    }) => {
+      await openLimits(page, { marlow: limit(3_000_000, { until: NEXT_MONDAY }) });
+      type Pending = { clawtrateFixture: Fixture; refuseLimit(): void };
+      await page.evaluate(() => {
+        const host = window as unknown as Pending;
+        const fixture = host.clawtrateFixture;
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = (command) =>
+          command.type === "setBotWeekLimit"
+            ? new Promise((_, reject) => {
+                host.refuseLimit = () => reject(new Error("The disk is full."));
+              })
+            : invoke(command);
+      });
+      await button(page, "marlow").click();
+      await field(page).fill("4,000,000");
+      await field(page).press("Enter");
+      await expect(field(page)).not.toBeEditable();
+      await expect(field(page)).toBeFocused();
+      await page.keyboard.type("9");
+      await expect(field(page)).toHaveValue("4,000,000");
+      const atLimit = menu(page, "At the limit: Pause new work");
+      const duration = menu(page, "Duration: This week only");
+      await expect(atLimit).toBeDisabled();
+      await expect(duration).toBeDisabled();
+      await picture(dialog(page), `settings-page-usage-limit-saving-dark-${size.name}.png`);
+      await page.evaluate(() => (window as unknown as Pending).refuseLimit());
+      await expect(dialog(page).getByRole("alert")).toHaveText("The disk is full.");
+      await expect(field(page)).toBeFocused();
+      await expect(field(page)).toBeEditable();
+      await expect(field(page)).toHaveValue("4,000,000");
+      await expect(atLimit).toBeEnabled();
+      await expect(duration).toBeEnabled();
+    });
+
     test(`#4659: a limit the engine refuses stays in the dialog with its reason (${size.name})`, async ({
       page,
     }) => {
