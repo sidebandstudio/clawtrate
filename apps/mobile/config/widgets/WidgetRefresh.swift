@@ -47,9 +47,9 @@ struct WidgetRefresh: Decodable {
       }
       guard status == 200 else { continue }
       for sealed in Kept.envelopes(body) {
-        guard let text = Brief.open(sealed, key: key, auth: stored.suffix(16)) else { continue }
-        let snapshot = Data(text.utf8)
-        guard let list = try? JSONDecoder().decode(Kept.List.self, from: snapshot),
+        guard let bytes = Brief.openData(sealed, key: key, auth: stored.suffix(16)),
+          let snapshot = try? Kept.inflate(bytes),
+          let list = try? JSONDecoder().decode(Kept.List.self, from: snapshot),
           let engineId = list.engineId, BriefKeychain.read("key") == stored,
           BriefKeychain.read("widgetPush.\(engineId)") == data
         else { continue }
@@ -61,8 +61,15 @@ struct WidgetRefresh: Decodable {
         guard BriefKeychain.read(seen) != digest,
           let updated = list.updatedBoard(BriefKeychain.read(board), at: .now)
         else { continue }
+        let widgets = "widgets.\(engineId)"
+        // Forget can run in the app between checking the registration and writing the last item.
+        defer {
+          if BriefKeychain.read("widgetPush.\(engineId)") == nil {
+            for item in [widgets, board, seen] { BriefKeychain.delete(item) }
+          }
+        }
         do {
-          try BriefKeychain.write("widgets.\(engineId)", snapshot)
+          try BriefKeychain.write(widgets, snapshot)
           try BriefKeychain.write(board, updated)
           try BriefKeychain.write(seen, digest)
         } catch { continue }

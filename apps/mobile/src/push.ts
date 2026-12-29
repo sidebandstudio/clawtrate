@@ -137,6 +137,7 @@ const phones = new WeakMap<
   PushHost,
   {
     address: Promise<string> | null;
+    startToken: string | undefined;
     tokens: Map<string, { token: string; address: Promise<string> }>;
     words: Store<boolean>;
     device: Store<boolean | number>;
@@ -156,6 +157,7 @@ export function createPush(
   const saved = kept.get(DEVICE);
   const phone = phones.get(host) ?? {
     address: null,
+    startToken: undefined,
     tokens: new Map<string, { token: string; address: Promise<string> }>(),
     device: createStore<boolean | number>(
       saved === "off" ? false : stillOff(Number(saved), Date.now()) ? Number(saved) : true,
@@ -212,7 +214,6 @@ export function createPush(
   const choices = createStore(keptChoices(kept.get(choicesKey)));
   // The zone quiet hours last went in, or null when none went.
   let zoneSent: string | null = null;
-  let startToken: string | undefined;
   const updates = new Map<string, { token: string; sending: boolean }>();
   const sendActivity = async (turnId: string) => {
     const update = updates.get(turnId);
@@ -237,6 +238,7 @@ export function createPush(
     const address = answer === "granted" && on !== false ? await addressNow() : undefined;
     const key = briefs && words.get() && (address || screens) ? await briefs.key() : null;
     const token = screens && key ? await widgets.widgetToken().catch(() => null) : null;
+    const { startToken } = phone;
     const [widgetAddress, activityStart] = await Promise.all([
       token ? tokenAddress("widgets", token).catch(() => undefined) : undefined,
       activities && startToken && on !== false
@@ -307,9 +309,9 @@ export function createPush(
       if (updates.get(event.turnId)?.token !== event.apnsToken)
         updates.set(event.turnId, { token: event.apnsToken, sending: false });
       if (enabled) quietly(sendActivity(event.turnId));
-    } else if (event.apnsToken !== startToken) {
-      startToken = event.apnsToken;
-      if (enabled && permission.get()) quietly(told(permission.get()!));
+    } else if (event.apnsToken !== phone.startToken) {
+      phone.startToken = event.apnsToken;
+      phone.moved.update((value) => value + 1);
     }
   });
   const writeNames = () => {
@@ -488,7 +490,9 @@ export function createPush(
                 await keychain.delete(ADDRESS + "." + purpose);
                 phone.tokens.delete(purpose);
                 const token =
-                  old?.token ?? (purpose === "widgets" ? await widgets.widgetToken() : startToken);
+                  purpose === "widgets"
+                    ? (old?.token ?? (await widgets.widgetToken()))
+                    : phone.startToken;
                 if (token) await tokenAddress(purpose, token);
               }),
             );

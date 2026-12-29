@@ -24,6 +24,7 @@ export type Widgets = {
   widgetPush(engineId: string, json: string | null): Promise<void>;
   reload(): Promise<void>;
   activities(engineId: string): Working[];
+  storedEngines(): string[];
   forget(engineId?: string): Promise<void>;
   activity(
     engineId: string,
@@ -75,6 +76,7 @@ export function followWidgets(
   engine: Pick<EngineClient, "store" | "shellSequence">,
   phone: Widgets,
   ended: () => boolean,
+  notifications: () => boolean,
   sample?: string | null,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -189,7 +191,11 @@ export function followWidgets(
       if (ended()) return;
       const previous = active.get(item.taskId);
       if (previous?.state === item.state && previous.turnId === item.turnId) continue;
-      if (!(await activity(item, item.state))) next.delete(item.taskId);
+      if (
+        (!notifications() && previous?.turnId !== item.turnId) ||
+        !(await activity(item, item.state))
+      )
+        next.delete(item.taskId);
     }
     active = next;
     if (changed || facesChanged) await phone.reload();
