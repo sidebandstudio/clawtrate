@@ -2062,7 +2062,7 @@ export function FirstRun({
     else if (state === "unchecked") line = W.unchecked(facts.name);
     else {
       // Ready, or there with nothing said of its sign-in: usable.
-      line = first && state === "unknown" ? "Sign-in unknown" : plan(agent);
+      line = plan(agent);
       end = (
         <span className="fr-state fr-ready" role="status">
           <i className="fr-dot" data-tone="ok" />
@@ -2329,11 +2329,13 @@ export function FirstRun({
                   ? W.leadFree
                   : W.lead
             }
+            answer={
+              first && !fromNewBot && !agents.some((row) => row.state === "looking")
+                ? firstAnswer(usable, computer, firstAccounts, now)
+                : null
+            }
             gateway={gateway}
           />
-        )}
-        {first && !fromNewBot && (
-          <p className="fr-line fr-answer">{firstAnswer(usable, computer, firstAccounts, now)}</p>
         )}
         <div className="fr-part">
           <h3>{W.part}</h3>
@@ -2364,7 +2366,7 @@ export function FirstRun({
         {bring}
         <div className="fr-foot">
           {!first ? null : bringLeads ? null : ready ? (
-            agents.some(isReady) && <p className="fr-line">{W.set}</p>
+            <p className="fr-line">{W.set}</p>
           ) : (
             <button type="button" className="fr-quiet" onClick={onClose}>
               {W.skip}

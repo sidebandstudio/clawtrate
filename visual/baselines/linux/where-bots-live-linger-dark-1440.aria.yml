@@ -28,7 +28,6 @@
   - paragraph: "Your bots there stop when you sign out of homelab, and homelab didn't let Clawtrate change that. To keep them running, run this once on homelab:"
   - code: sudo loginctl enable-linger sam
   - button "Copy"
-  - paragraph: Clawtrate keeps chats on homelab. Setup checks which agent can answer your messages.
   - heading "What your bots run on" [level=3]
   - text: On homelab
   - list:

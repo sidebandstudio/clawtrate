@@ -7,7 +7,6 @@
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
   - paragraph: Your bots run on an agent on your computer.
-  - paragraph: Clawtrate keeps chats on studio. Setup checks which agent can answer your messages.
   - heading "What your bots run on" [level=3]
   - text: On studio
   - list:

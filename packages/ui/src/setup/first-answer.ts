@@ -10,22 +10,22 @@ export function firstAnswer(
   computer: string,
   accounts: AccountsState | null,
   now: number,
-): string {
+): string | null {
   const where = computer === "this computer" ? "your bot's computer" : computer;
-  const kept = `Clawtrate keeps chats on ${where}. `;
-  if (!usable.length) return kept + "Setup checks which agent can answer your messages.";
+  if (!usable.length) return null;
   const { firstChoice: choice } = firstBotStart(accounts, computer, now);
   const row = choice
     ? usable.find((each) => each.agent === choice.account.provider)
     : usable.length === 1
       ? usable[0]
       : undefined;
-  if (!row) return kept + "You choose which agent gets your messages.";
+  if (!row || (row.state !== "ready" && row.freeModels !== "chosen")) return null;
   const name =
     choice && accounts
       ? providerName(choice.account, accounts.accounts)
       : AGENT_FACTS[row.agent].name;
-  const to = kept + `Messages go to ${name}`;
+  const lead = (detail = "") =>
+    `Your first bot runs on ${name}${detail}. Clawtrate keeps its chats on ${where}.`;
   if (row.freeModels === "chosen") {
     const model =
       choice &&
@@ -42,10 +42,9 @@ export function firstAnswer(
       !short.includes("/") &&
       /^Free(?:\.|$)/u.test(model?.note ?? "")
     )
-      return `${to} (${short}, free).`;
-    return choice?.model === null ? `${to}. Choose a model next.` : `${to}.`;
+      return lead(` (${short}, free)`);
+    return lead();
   }
-  if (row.state !== "ready") return `${to} if signed in.`;
   const plan = choice && providerPlan(choice.account);
-  return plan ? `${to} on ${plan}.` : `${to}.`;
+  return lead(plan ? `, with ${plan}` : "");
 }

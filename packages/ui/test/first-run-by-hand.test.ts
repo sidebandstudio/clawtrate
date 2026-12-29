@@ -317,7 +317,7 @@ it("#5255: with a program already there or a look still going, the welcome skips
   const none = { claude: "not-found", codex: "not-found" } as const;
   for (const [html, lead] of [
     [page("not-found", true, { ...none, codex: "not-signed-in" }), W.leadFree],
-    [page("ready", true, none), W.lead],
+    [page("ready", true, none), "Your first bot runs on OpenCode."],
     [page("looking", true, none), W.lead],
     [page("not-found", true, { ...none, claude: "unchecked" }), W.leadFree],
   ] as const) {
@@ -468,12 +468,12 @@ describe("Before setup", () => {
       accounts: [account("codex", { plan: "plus" }), claude],
     };
     expect(firstAnswer(agents, "studio", accounts, 0)).toBe(
-      "Clawtrate keeps chats on studio. Messages go to Codex on ChatGPT Plus.",
+      "Your first bot runs on Codex, with ChatGPT Plus. Clawtrate keeps its chats on studio.",
     );
     expect(firstAnswer(agents, "this Mac", { ...accounts, accounts: [claude] }, 0)).toBe(
-      "Clawtrate keeps chats on this Mac. Messages go to Claude Code.",
+      "Your first bot runs on Claude Code. Clawtrate keeps its chats on this Mac.",
     );
-    expect(firstAnswer(agents, "this Mac", null, 0)).toContain("You choose which agent");
+    expect(firstAnswer(agents, "this Mac", null, 0)).toBeNull();
   });
 
   it("#6452: only a chosen OpenCode model with a known free price gets its short name", () => {
@@ -491,11 +491,12 @@ describe("Before setup", () => {
       return firstAnswer([{ ...row("opencode", "unknown"), freeModels }], "this Mac", accounts, 0);
     };
     expect(show("Free. Its maker may use your chats.")).toContain(
-      "Messages go to OpenCode (demo, free).",
+      "Your first bot runs on OpenCode (demo, free).",
     );
+    expect(show("Free", false)).toBeNull();
     for (const line of [
       show("OpenCode didn't say what it costs."),
-      show("Free", false),
+
       show("Free", true, false),
     ]) {
       expect(line).not.toContain("demo");
@@ -505,19 +506,31 @@ describe("Before setup", () => {
 
   const neither = { claude: "not-found", codex: "not-found" } as const;
 
-  it("#6452: says where chats are kept and who gets messages before the first bot, only on first run", () => {
+  it("#6452: a ready agent replaces the welcome sentence only on the first run", () => {
     const ready = page(null, true, { codex: "not-found" });
-    expect(ready).toContain("Clawtrate keeps chats on this Mac.");
-    expect(ready).toContain("Messages go to Claude Code");
-    expect(page(null, false)).not.toContain("Clawtrate keeps chats");
+    expect(ready).toContain(
+      "Your first bot runs on Claude Code. Clawtrate keeps its chats on this Mac.",
+    );
+    expect(ready).not.toContain(W.lead);
+    expect(page(null, false, { codex: "not-found" })).not.toContain("Your first bot runs on");
+    for (const where of ["this PC", "studio"]) {
+      expect(firstAnswer([row("claude", "ready")], where, null, 0)).toBe(
+        `Your first bot runs on Claude Code. Clawtrate keeps its chats on ${where}.`,
+      );
+    }
   });
 
-  it("#6452: setup looks for an agent without assuming a sign-in or a plan", () => {
-    expect(page(null, true, neither)).toContain(
-      "Setup checks which agent can answer your messages.",
-    );
-    const unverified = page("unknown", true, neither);
-    expect(openCodeRow(unverified)).toContain("Sign-in unknown");
-    expect(openCodeRow(unverified)).not.toContain("Your providers");
+  it("#6452: before setup or while checking, the original welcome stands alone", () => {
+    const empty = page(null, true, neither);
+    expect(empty).toContain(W.leadNone(false, []));
+    for (const html of [
+      empty,
+      page("unknown", true, neither),
+      page(null, true, { codex: "looking" }),
+    ]) {
+      expect(html).not.toContain("Clawtrate keeps");
+      expect(html).not.toContain("Your first bot runs on");
+    }
+    expect(page(null, true, { codex: "looking" })).toContain(W.lead);
   });
 });

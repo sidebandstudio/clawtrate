@@ -22,7 +22,6 @@
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
   - paragraph: Use your Claude or ChatGPT plan, or choose a free model under More agents.
-  - paragraph: Clawtrate keeps chats on this Mac. Setup checks which agent can answer your messages.
   - heading "What your bots run on" [level=3]
   - button "Set up Claude Code and Codex"
   - list:

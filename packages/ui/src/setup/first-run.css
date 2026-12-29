@@ -69,9 +69,8 @@
   line-height: 1.45;
 }
 
-.fr-page .fr-answer {
-  margin: 8px 0 0;
-  text-align: center;
+.fr-hero .fr-answer {
+  max-width: 56ch;
   overflow-wrap: anywhere;
   text-wrap: balance;
 }

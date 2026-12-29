@@ -7,7 +7,6 @@
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
   - paragraph: Your bots run on your own Claude or ChatGPT plan. Set up the one you have.
-  - paragraph: Clawtrate keeps chats on this PC. Setup checks which agent can answer your messages.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:

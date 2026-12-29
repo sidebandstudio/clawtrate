@@ -24,7 +24,6 @@
   - paragraph:
     - text: Bring your bots over with their chats. Your OpenClaw stays as it is.
     - button "About Clawtrate now runs your bots itself"
-  - paragraph: Clawtrate keeps chats on this Mac. Messages go to Claude Code.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
