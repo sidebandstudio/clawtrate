@@ -11,6 +11,12 @@ export interface SchedulerClock {
   after(ms: number, fn: () => void): () => void;
 }
 
+/** An interrupted check has no result. A routine without files need not wait. */
+export type CheckFiles = (
+  id: string,
+  stop: AbortSignal,
+) => string[] | Promise<string[] | undefined>;
+
 export interface CheckInScheduler {
   /** Fires due check-ins and counts those sent now. A folder check may finish later. */
   tick(): number;
@@ -53,7 +59,7 @@ export function createCheckInScheduler(options: {
   /** Whether the turn does nothing but wait for an answer, and may end for its routine's next run. */
   mayEnd?: (turnId: string) => boolean;
   /** The ids of the routine's files whose bytes are gone, of those not known to be. */
-  lostFiles?: (checkInId: string) => string[];
+  lostFiles?: CheckFiles;
 }): CheckInScheduler {
   const { record, clock, recheckBot, away, mayEnd, lostFiles } = options;
   let cancel: (() => void) | undefined;
@@ -64,7 +70,7 @@ export function createCheckInScheduler(options: {
   const checking = new Map<string, AbortController>();
   const retry = new Map<string, number>();
 
-  const fire = (due: Due[], now: number): number => {
+  const fire = (due: Due[], now: number, checked?: string[]): number => {
     let sent = 0;
     for (const { id, botId, nextRunAt: slot } of due) {
       try {
@@ -79,9 +85,22 @@ export function createCheckInScheduler(options: {
         if (!ready) continue;
         const payload = { checkInId: id, slot };
         const last = record.view((state) => state.lastSentRun(id)?.turnId) ?? undefined;
-        const lost = lostFiles?.(id) ?? [];
+        const key = fireCommandId(id, slot);
+        if (checking.has(key)) continue;
+        const scan = new AbortController();
+        const lost = checked ?? lostFiles?.(id, scan.signal) ?? [];
+        if (!Array.isArray(lost)) {
+          checking.set(key, scan);
+          void lost.then((ids) => {
+            if (scan.signal.aborted) return;
+            checking.delete(key);
+            // Keep the original due-time decision even if reading took it past the grace period.
+            if (ids && clock.now() >= slot) fire([{ id, botId, nextRunAt: slot }], now, ids);
+          });
+          continue;
+        }
         const fired = record.commit({
-          id: fireCommandId(id, slot),
+          id: key,
           kind: "checkin.fire",
           payload: {
             ...payload,

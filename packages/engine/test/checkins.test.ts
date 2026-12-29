@@ -183,6 +183,24 @@ describe("check-ins", () => {
     }
   });
 
+  it("#7940: repeated ticks share a pending file check and Stop prevents it from firing", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    const scan = Promise.withResolvers<string[]>();
+    const lostFiles = vi.fn((_id: string, _stop: AbortSignal) => scan.promise);
+    const scheduler = createCheckInScheduler({ ...e, lostFiles });
+    e.clock.set(T0 + HOUR);
+    scheduler.tick();
+    scheduler.tick();
+    expect(lostFiles).toHaveBeenCalledTimes(1);
+    scheduler.stop();
+    expect(lostFiles.mock.calls[0]![1].aborted).toBe(true);
+    scan.resolve([]);
+    await scan.promise;
+    expect(runs(e.record, id)).toEqual([]);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + HOUR);
+  });
+
   it("an every whose anchor is past fires at the next multiple and moves on by its interval", async () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 - 3.5 * HOUR });
