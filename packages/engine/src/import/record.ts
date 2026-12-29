@@ -509,7 +509,21 @@ export function importView(db: DatabaseSync): ImportView {
       const row = one(RUNNING);
       return row === undefined ? undefined : toImport(row);
     },
-    importLeftBy: (row) => leftBy(db, view, row),
+    importLeftBy(row) {
+      try {
+        return leftBy(db, view, row);
+      } catch (error) {
+        // Both SQLite and JSON.parse read the history. If an entry is broken, keep the
+        // last saved report intact, including exactly which chats Undo may remove.
+        if (
+          error instanceof SyntaxError ||
+          error instanceof TypeError ||
+          (error instanceof Error && error.message === "malformed JSON")
+        )
+          return { progress: row.progress, bots: row.bots };
+        throw error;
+      }
+    },
     unfinishedBots(product, ids) {
       const waiting = new Set(ids);
       const unfinished = new Set<string>();
