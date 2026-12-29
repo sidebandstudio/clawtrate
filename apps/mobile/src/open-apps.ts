@@ -231,6 +231,7 @@ export function createOpenApps(
       if (unsaved) throw new Error("The app entries could not be saved.");
     },
     async handOver() {
+      await this.saveBeforePairing().catch(() => {});
       while (waiting) await saving;
       forgotten = true;
       for (const session of [...sessions]) end(session);

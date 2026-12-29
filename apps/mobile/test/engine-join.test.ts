@@ -1352,6 +1352,13 @@ describe("joining an engine by its link", () => {
       expect.soft(await owner.client.read("devices.list", {})).toMatchObject([{ id: previous.id }]);
       expect(files.size).toBe(1);
       expect(session.state.unsaved).toBe(1);
+      save.mockImplementationOnce(async (_key, value) => {
+        host.keychainLocked = true;
+        keep([["lift", "Bench"]]);
+        await new Promise((resolve) => setImmediate(resolve));
+        host.keychainLocked = false;
+        stored = value;
+      });
       expect(await redeem(old.setupCodes!, await link())).toBe("paired");
       const next = shownRuntime.get();
       await next.drafts.ready;
@@ -1366,7 +1373,7 @@ describe("joining an engine by its link", () => {
         stamp: stamp(owner.client),
       });
       expect.soft(records).toMatchObject([{ values: { exercise: "Squat" } }]);
-      expect.soft(page.values()).toEqual([["lift", "Benc"]]);
+      expect.soft(page.values()).toEqual([["lift", "Bench"]]);
       expect.soft(next.drafts.get(draft)).toBe("This month");
       expect
         .soft(next.attached.get(draft))
