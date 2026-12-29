@@ -620,10 +620,21 @@ function Screens({
     setSettingsOpen(false);
     setPaneSearching(false);
     // Each tap draws its chat afresh, even when that task was open already.
-    if (tappedTo.name === "task")
+    if (tappedTo.name === "task") {
       setKeptBot((before) => keptAfterOpening(client.store.get(), before, tappedTo.botId));
+      const say = tap?.say;
+      if (say) {
+        // Any app can open this link. Only put the words in the field for review.
+        const { key } = drafts.place(state.connection, tappedTo.key);
+        void drafts.ready.then(() => {
+          const text = drafts.get(key);
+          if (!drafts.secret(key) && !text.includes(say))
+            drafts.set(key, text ? text + "\n" + say : say);
+        });
+      }
+    }
     jump(nav, tappedTo, split, client.store.get());
-  }, [tappedTo, nav, client, split]);
+  }, [tappedTo, tap, drafts, state.connection, nav, client, split]);
   const threadLinks = useMemo(
     () => ({
       ...homeThreadList(state, keptBot),

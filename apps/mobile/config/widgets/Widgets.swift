@@ -141,6 +141,9 @@ private struct Face: View {
       }
     }
     .environment(\.widgetMoment, entry.date)
+    .environment(\.widgetSay) { words in
+      entry.choice?.task.url?.appending(queryItems: [URLQueryItem(name: "say", value: words)])
+    }
     .containerBackground(for: .widget) { ink.surface }
     .widgetURL(entry.choice?.task.url)
   }

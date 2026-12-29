@@ -46,6 +46,22 @@ it("#7457: a widget opens its own task through the notification route", () => {
   expect(widgetTap("file:///garden.json")).toBeNull();
 });
 
+it("#7457: a widget button carries up to 200 characters of draft text in its task link", () => {
+  const link = "dev.clawtrate.mobile://task?engineId=one&botId=fern&taskId=dinner&say=";
+  const say = "Soup & salad + 50% #1";
+  expect(widgetTap(link + encodeURIComponent(say))).toEqual({
+    engineId: "one",
+    botId: "fern",
+    taskId: "dinner",
+    say,
+  });
+  const limit = "𝄞".repeat(200);
+  expect(widgetTap(link + encodeURIComponent(limit))?.say).toBe(limit);
+  expect(widgetTap(link + encodeURIComponent(limit + "x"))).toBeNull();
+  expect(widgetTap(link + "%")).toBeNull();
+  expect(widgetTap(link + "one&say=two")).toBeNull();
+});
+
 function setup() {
   vi.useFakeTimers();
   const task = { botId: "fern", key: "garden", updatedAt: NOW, status: "running" };
