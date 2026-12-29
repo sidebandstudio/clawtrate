@@ -9,6 +9,7 @@ import {
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
   type EngineSocket,
+  type PairedDevice,
 } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
 
@@ -359,6 +360,35 @@ describe("the connection to the engine", () => {
     const name = await until(me.client, (state) => state.connection.gatewayName);
     expect(name).toBe("Ada's Mac");
     expect(me.client.state.connection.computer).toBe("this Mac");
+  });
+
+  it("#7036: two pairings keep drafts apart, even before a saved computer connects", async () => {
+    const { address } = await engine([]);
+    const owner = await peer(address);
+    await connected(owner.client);
+    const open = (url: string) => new WebSocket(url) as unknown as EngineSocket;
+    const join = async () => {
+      const { code } = (await owner.client.call("device.code.create", {})) as { code: string };
+      const handed: PairedDevice[] = [];
+      const client = createEngineClient({
+        open,
+        pair: { code, name: "Studio" },
+        onPaired: (device) => handed.push(device),
+      });
+      onTestFinished(() => client.stop());
+      await client.connect({ url: address });
+      await connected(client);
+      const device = handed[0]!;
+      expect(client.state.connection).toMatchObject({ deviceId: null, pairingId: device.id });
+      const saved = createEngineClient({ open, device });
+      onTestFinished(() => saved.stop());
+      expect(saved.state.connection.pairingId).toBe(device.id);
+      void saved.connect({ url: address });
+      expect(saved.state.connection.pairingId).toBe(device.id);
+      await connected(saved);
+      return saved.state.connection.pairingId;
+    };
+    expect(await join()).not.toBe(await join());
   });
 
   it("#4509: a paired phone's client says studio.local, and one told what is shown beside it says studio, the full name kept", async () => {

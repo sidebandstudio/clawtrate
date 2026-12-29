@@ -52,6 +52,7 @@ import { createPortal } from "react-dom";
 import { composing } from "./held-keys.ts";
 import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
+import { modalOver } from "./bots/on-top.ts";
 import { waitingMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import {
   botListStamp,
@@ -96,6 +97,7 @@ import {
   EditIcon,
   EyeIcon,
   HideIcon,
+  LinkIcon,
   MachineIcon,
   MoreIcon,
   PanelIcon,
@@ -111,6 +113,7 @@ import {
   TrashIcon,
   UnreadIcon,
 } from "./icons.tsx";
+import { listenForShortcuts } from "./window-keys.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import {
   ArchivedGroup,
@@ -202,10 +205,12 @@ import {
 } from "./chat-link-ready.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { chatOn, forgetLastRead } from "./return-place.ts";
+import { leavesHere } from "./gone-chat.ts";
 import { dropQuotes } from "./quotes.ts";
 import { taskDeleted } from "./unsent-here.ts";
+import { recordingIn } from "./Composer.tsx";
 import { forgetWords } from "./kept-drafts.ts";
-import { dragThread } from "./thread-links.ts";
+import { dragThread, LINK_CHAT_WORDS, linksHere } from "./thread-links.ts";
 import { useComputerQuestion } from "./joining/ComputerQuestion.tsx";
 import { useJoinQuestion } from "./joining/JoinQuestion.tsx";
 import { needsYouRows } from "./needs-you/fold.ts";
@@ -1222,11 +1227,8 @@ export const Rail = memo(function Rail({
   onOpen: (options?: { composer?: boolean }) => void;
   /** One pane: show the list, for a search started from a conversation. */
   onShowList: () => void;
-  /**
-   * Clears the way to the one request that waits, or with null to the list of them. False, with
-   * nothing changed, where the person would lose something by it.
-   */
-  onShowWaiting: (only: NeedsYouRow | null) => boolean;
+  /** Show Needs you if the person can leave the current page. */
+  onShowWaiting: () => boolean;
   /** Fold the sidebar to its rail of pictures, or bring back its width, as ⌘B does. */
   onFold?: (() => void) | undefined;
   /** The fold's keys as this platform names them, for the button's tooltip. */
@@ -1741,15 +1743,22 @@ export const Rail = memo(function Rail({
   };
 
   /** After a task left the list: F-424's Main when it was the last, then focus where it was. */
-  const afterRemoval = async (bot: Bot, task: Task, remaining: Task[], next: string | null) => {
+  const afterRemoval = async (
+    bot: Bot,
+    task: Task,
+    remaining: Task[],
+    next: string | null,
+    choice: number,
+  ) => {
     if (bridge.getState().botHomeId !== botHomeId) return;
     if (remaining.length === 0 && !bot.cantStartMain) {
       const { key } = await bridge.invoke({ type: "newMainTask", botId: bot.id });
-      if (bridge.getState().botHomeId !== botHomeId) return;
+      if (bridge.getState().botHomeId !== botHomeId || selection.choice.current !== choice) return;
       selection.selectTask(bot.id, key);
       setFocusTask({ key: null, bot: bot.id });
       return;
     }
+    if (selection.choice.current !== choice) return;
     if (selection.task?.key === task.key && next) selection.selectTask(bot.id, next);
     setFocusTask({ key: next, bot: bot.id });
   };
@@ -1815,9 +1824,11 @@ export const Rail = memo(function Rail({
     const next = neighbour(tasksBeside(tasks, task.key), task.key);
     // Where the row was listed: a restored copy has the same keys, so the host sends it nowhere else.
     const shown = listedOn();
+    const choice = selection.choice.current;
     const wasOpen = selection.task?.key === task.key;
     const act = async (stop: boolean) => {
       setSettling((current) => new Set(current).add(task.key));
+      const stays = leavesHere(shown.gatewayId, [task.key]);
       let stoppedRun: boolean;
       try {
         ({ stoppedRun } = await bridge.invoke({
@@ -1827,6 +1838,7 @@ export const Rail = memo(function Rail({
           stamp: await screenStamp(bridge, shown),
         }));
       } catch (failure) {
+        stays();
         notSettling(task.key);
         throw failure;
       }
@@ -1845,7 +1857,7 @@ export const Rail = memo(function Rail({
         // Reopened somewhere else, from Search or Settled, it is listed again: nothing to undo.
         still: () => !bridge.getState().tasksByBot[bot.id]?.some((other) => other.key === task.key),
       });
-      await afterRemoval(bot, task, remaining, next);
+      await afterRemoval(bot, task, remaining, next, choice);
     };
     // Asked again after a failure, it stays the dialog it was, which then says what failed.
     const askStop = async (nth = (asking.current += 1)) => {
@@ -1947,13 +1959,16 @@ export const Rail = memo(function Rail({
       : Promise.resolve({});
     // One that failed is said once Delete is pressed.
     opened.catch(() => {});
+    const apps = await unsavedApps(task.key, shown);
+    const discardRecording = recordingIn(shown.gatewayId, task.key);
     const question = deleteQuestion(
       title,
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
       engineMachine(connection),
-      await unsavedApps(task.key, shown),
+      apps,
       task.cantWrite === true,
+      !!discardRecording,
     );
     if (asking.current !== nth) return;
     setDialog(
@@ -1963,6 +1978,8 @@ export const Rail = memo(function Rail({
         body: question.body.map((line) => <p key={line}>{line}</p>),
         confirm: { label: question.confirm, tone: "danger" },
         onConfirm: async () => {
+          const choice = selection.choice.current;
+          const stays = leavesHere(shown.gatewayId, [task.key]);
           try {
             await bridge.invoke({
               type: "deleteTask",
@@ -1971,6 +1988,7 @@ export const Rail = memo(function Rail({
               ...(await opened),
             });
           } catch (failure) {
+            stays();
             // The question comes again about the chat as it is now, and says what is new.
             if (refusedNewMessages(failure)) {
               const its = bridge.getState().tasksByBot[bot.id] ?? [];
@@ -1981,11 +1999,12 @@ export const Rail = memo(function Rail({
             throw failure;
           }
           // Its passages quoted with "Ask about this" go with it, and what was typed in it.
+          discardRecording?.();
           dropQuotes(shown.gatewayId, task.key);
           forgetWords(shown.gatewayId, task.key);
           taskDeleted(shown.gatewayId, task.key);
           setAnnouncement(TASK_SAID.deleted(title));
-          if (listed) await afterRemoval(bot, task as Task, remaining, next);
+          if (listed) await afterRemoval(bot, task as Task, remaining, next, choice);
           else {
             goneFromArchive(task);
             setFocusTask({ key: null, bot: bot.id });
@@ -2328,6 +2347,7 @@ export const Rail = memo(function Rail({
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (inert || composing(event)) return;
       const command = event.metaKey || event.ctrlKey;
+      if ((!command && !event.altKey) || modalOver()) return;
       const element = event.target as HTMLElement | null;
       const typing =
         element?.isContentEditable || element?.closest?.("input, textarea, select") != null;
@@ -2378,8 +2398,7 @@ export const Rail = memo(function Rail({
       event.preventDefault();
       open(target);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- newTask reads the latest render's state
   }, [bridge, inert, openSearch, onOpen, selection, ordered, interactive, routinesOpen, appsOpen]);
 
@@ -2834,6 +2853,7 @@ export const Rail = memo(function Rail({
             },
           ]
         : []),
+      ...linkHere(linkOffered(task, tasks) ? task : null),
       { kind: "rule" },
       !roster.editable
         ? { kind: "rule" }
@@ -2993,6 +3013,25 @@ export const Rail = memo(function Rail({
     ]);
   };
 
+  /** Links a chat in the message box beside the list: what dragging its row there does. */
+  const linkHere = (task: Task | null): MenuEntry[] => {
+    const link = task && connection.engine ? linkOf(task) : null;
+    const box = task && link !== null ? linksHere(task.key) : null;
+    if (box === null || link === null) return [];
+    return [
+      {
+        kind: "item",
+        label: LINK_CHAT_WORDS.here,
+        icon: <LinkIcon />,
+        // The focus goes to the message box, where the chat went.
+        onSelect: () => {
+          setMenu(null);
+          box.link(link);
+        },
+      },
+    ];
+  };
+
   /** A task's menu: on its row, by right-click, Shift+F10 or the Menu key. */
   const taskEntries = (bot: Bot, task: Task): MenuEntry[] => {
     const unread =
@@ -3084,6 +3123,7 @@ export const Rail = memo(function Rail({
           copyLink(task);
         },
       },
+      ...linkHere(listed ? task : null),
       // The gateway never archives or deletes a bot's main session: neither is offered for it.
       ...(items.includes("archive")
         ? [
@@ -3352,19 +3392,31 @@ export const Rail = memo(function Rail({
   // the announcer that says it. It stays while the link is held, or the announcer would move out and
   // back, words and all, as a wait turns into an offer.
   const linkFloats = onePane && !!(linkLine || chatLink);
-  // The one thing that waits opens as a press on its row does. Of several, the list shows, and also
-  // where a device waits to be let in or a change to the computers waits: a link never goes past
-  // that question, nor opens it. With another machine's row pressed just before, that one opens and
-  // this doesn't.
+  // Each computer contributes its own rows as soon as it answers.
+  const { tasksRead } = discovery;
+  const waitsRead = botsShown !== null && !!tasksRead && sameShown(botsShown, tasksRead);
+  const { needs, pending } = useMemo(() => {
+    const needs: (NeedsYouRow & { home?: BotHome })[] = waitsRead
+      ? needsYouRows(bots, tasksByBot, botTeams)
+      : [];
+    let pending = !waitsRead;
+    for (const home of botHomes ?? []) {
+      if (home.current) continue;
+      if (!home.connected || !home.tasksRead || home.connecting || !home.gatewayId) {
+        pending = true;
+        continue;
+      }
+      for (const row of needsYouRows(listedBots(home), home.tasksByBot))
+        needs.push({ ...row, home, taskTitle: `${homeLabel(home)} · ${row.taskTitle}` });
+    }
+    return { needs: needs.sort((a, b) => a.asking.createdAt - b.asking.createdAt), pending };
+  }, [waitsRead, bots, tasksByBot, botTeams, botHomes]);
   const { requests: joins } = useJoinQuestion();
   const { ask: computerAsk } = useComputerQuestion();
-  const above = joins.length + (computerAsk === null ? 0 : 1);
+  const waiting = needs.length > 0 || joins.length > 0 || computerAsk !== null;
   const [needsAsked, setNeedsAsked] = useState(false);
   const openWaiting = useEffectEvent(() => {
-    const rows = needsYouRows(bots, tasksByBot, botTeams);
-    const only = rows.length === 1 && above === 0 ? rows[0]! : null;
-    if (rows.length + above === 0 || visit || !onShowWaiting(only)) return;
-    if (only) return openTask(only.botId, only.taskKey);
+    if (visit || !onShowWaiting()) return;
     setMenu(null);
     setQuery(null);
     if (allBots.open) allBots.close();
@@ -3374,15 +3426,12 @@ export const Rail = memo(function Rail({
   useEffect(() => {
     if (needsAsked) setNeedsAsked(false);
   }, [needsAsked]);
-  // Tasks read before a reconnect can name what no longer waits.
-  const { tasksRead } = discovery;
-  const waitsRead = botsShown !== null && !!tasksRead && sameShown(botsShown, tasksRead);
   useEffect(() => {
     const delivery = heldLink.link;
-    if (delivery?.status !== "waiting" || !waitsRead) return;
+    if (delivery?.status !== "waiting" || (!waiting && pending)) return;
     heldLink.done(delivery.id);
-    openWaiting();
-  }, [heldLink, waitsRead]);
+    if (waiting) openWaiting();
+  }, [heldLink, waiting, pending]);
 
   // The state and the command reply can arrive in either order. A superseded press,
   // a different engine on that machine or a replaced task must never receive the action.
@@ -3816,12 +3865,15 @@ export const Rail = memo(function Rail({
         >
           {query === null && !pictures && !allBots.open && (
             <NeedsYou
-              bots={bots}
-              tasksByBot={tasksByBot}
-              teams={botTeams}
+              open={needs}
               on={allowedOn(connection)}
               asked={needsAsked}
-              onOpen={openTask}
+              onOpen={(id, key, home) => {
+                if (!home) return openTask(id, key);
+                const bot = [...homes].find(([each, at]) => at === home && each.id === id)?.[0];
+                const task = home.tasksByBot[id]?.find((each) => each.key === key);
+                if (bot && task) request(bot, { task });
+              }}
               onLeft={() => focusBot(selection.bot?.id ?? "")}
             />
           )}

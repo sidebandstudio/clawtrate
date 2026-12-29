@@ -121,6 +121,40 @@ describe("a reply in a thread, on the engine", () => {
     expect(await read(other.client)).toEqual(kept);
   });
 
+  it("#6971: a quote counted with its reply's tags is kept so, and an engine from before says it takes none", async () => {
+    const { address } = await engine([
+      [{ type: "say", pieces: ["Put <Button> beside it."] }],
+      [{ type: "say", pieces: ["Done."] }],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { connection } = me.client.state;
+    expect(connection.quoteTags).toBe(true);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Start", label: null });
+    const answer = await until(me.client, (state) =>
+      state.transcripts[key]?.items.find((item) => item.role === "assistant"),
+    );
+    const quote = { messageId: answer.messageId!, at: 13, text: "beside", comment: "" };
+    const quotes = [{ ...quote, tags: true as const }];
+    const { messageId } = await me.apply({
+      ...{ type: "sendMessage", key, text: "Why?", quotes, mode: "auto", attachmentIds: [] },
+    });
+    expect(
+      await until(
+        me.client,
+        (state) =>
+          state.transcripts[key]?.items.find((item) => item.messageId === messageId)?.quotes,
+      ),
+    ).toMatchObject(quotes);
+
+    const older = { t: "welcome", protocol: 1, engineId: "e1", startId: "s1", version: "1" };
+    const frame = { ...older, scopes: ["operate"], replyQuotes: true } as unknown as Extract<
+      ServerFrame,
+      { t: "welcome" }
+    >;
+    expect(welcomed(connection, frame, 0)).toMatchObject({ replyQuotes: true, quoteTags: false });
+  });
+
   it("#3866 a reply sent under the caller's own id has it on its row, on its place in the queue and on its message", async () => {
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
