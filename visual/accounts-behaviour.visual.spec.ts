@@ -57,6 +57,33 @@ test("F-034: the bots' + adds a bot, as ⌘N does, and New task is the open bot'
   );
 });
 
+test("#7402: Control+N and Control+F stay in the Mac message box, Command opens New bot and Find", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+  });
+  await openFixture(page, ADMIN);
+  const box = page.getByTestId("composer-input");
+  await box.fill("First line\nSecond line");
+  for (const key of ["n", "f"]) {
+    const leftToMac = await box.evaluate(
+      (field, key) =>
+        field.dispatchEvent(
+          new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, cancelable: true }),
+        ),
+      key,
+    );
+    expect(leftToMac).toBe(true);
+    await expect(box).toBeFocused();
+  }
+  await box.press("Meta+f");
+  await expect(page.getByRole("textbox", { name: "Find in conversation" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await box.press("Meta+n");
+  await expect(newBot(page)).toBeVisible();
+});
+
 test("#7075: ⌘Return on New bot's Close sends nothing of the draft behind it, and sends it once New bot has closed", async ({
   page,
 }) => {

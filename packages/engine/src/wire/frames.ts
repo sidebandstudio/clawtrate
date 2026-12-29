@@ -21,6 +21,7 @@ import type {
   AskStatuses,
   BotRules,
   NamedAllowed,
+  ReadScope,
   RuleStatuses,
 } from "@clawtrate/agents/rules";
 import type { WidgetSummary } from "@clawtrate/core";
@@ -1437,7 +1438,8 @@ export type TaskLine =
    * one line) from what it ran on (`from`) to `to`, with its `set_bot_model` tool, in the one
    * `bot.update` the bot's settings send. `bot.runs-on.undo` naming `changeId` puts `from` back
    * while the bot still runs on `to` and no newer change of it stands; `undone` once it has.
-   * `replacedBy` is the engine's own, as on `run-setting-changed`.
+   * `replacedBy` is the engine's own, as on `run-setting-changed`. `chats` is never sent: what each
+   * chat of the bot had of its own that went back to the bot's with a change of agent, for Undo.
    */
   | {
       kind: "runs-on-changed";
@@ -1448,6 +1450,7 @@ export type TaskLine =
       to: RunsOnLine;
       undone: boolean;
       replacedBy?: string;
+      chats?: { taskId: string; model: string | null; effort: string | null }[];
     }
   /**
    * `subscription-checked`: the agent `agent`'s subscription was signed in while the task's bot
@@ -2107,6 +2110,11 @@ export interface TurnRetry {
    */
   week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
   retryTurnId?: string;
+  /**
+   * On a message sent again (`message.at-reset`), when it went, only where that was later than `at`:
+   * the computer was asleep, or the engine not running, at its time. An app from before ignores it.
+   */
+  triedAt?: number;
 }
 
 /**
@@ -2407,6 +2415,8 @@ export interface RequestAction {
   command?: string;
   paths?: string[];
   tool?: string;
+  /** The server when the agent supplies it separately from the tool. */
+  server?: string;
   /** Why it asks, when it gave a reason: the agent's own words (`botReason`), or the engine's. */
   reason?: string;
   /** `reason` is the agent's own words. An engine from before it doesn't say whose they are. */
@@ -2424,6 +2434,10 @@ export interface RequestAction {
    * list (`ShellAsking`) the name and the folder are cut in the middle, with no `asGiven`.
    */
   place?: { name: string; folder: string; search?: true; asGiven?: true };
+  /** Read never carries exact. Only an app that echoes this scope can grant it. */
+  readScope?: ReadScope | "once";
+  externalDisk?: true;
+  readFolders?: readonly string[];
   /** It can be answered with "Always allow": its command, its one file or its tool is exact. */
   exact?: true;
   /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */
@@ -2935,6 +2949,7 @@ export type BotErrorCode =
   | "exists"
   | "changed"
   | "too-large"
+  | "disk-full"
   | "unavailable";
 export type BotStatus = "creating" | "ready" | "failed" | "removed";
 
@@ -2944,6 +2959,28 @@ export type BotStatus = "creating" | "ready" | "failed" | "removed";
  * the folder.
  */
 export type BotFailure = BotErrorCode | "missing" | "interrupted";
+
+/** That the disk of the engine's computer is full, said of a chat (`chat`) or of anything else. */
+export const fullDiskLine = (chat: boolean): string =>
+  chat ? "The computer that keeps this chat is full." : "The computer your bots live on is full.";
+/** After `fullDiskLine`, where nothing was kept. */
+export const ROOM_THEN_AGAIN = "Make some room there, then try again.";
+/** Why a request the engine itself failed at was not done. An engine from before says "failed". */
+export const FAULT_LINE = "Clawtrate couldn't do this. Try again.";
+/** The same where the engine can't tell whether it was done. */
+export const FAULT_UNKNOWN = "It isn't known whether this was done. Check before you try again.";
+/**
+ * Why a bot was not made: its folder could not be. A new bot stays listed then and has its name
+ * (`listed`), so it is deleted first; a copy leaves none.
+ */
+export const botNotMadeLine = (failure: unknown, listed: boolean): string =>
+  [
+    failure === "disk-full" ? `${fullDiskLine(false)} Make some room there.` : "",
+    "Its folder couldn't be made.",
+    listed ? "Delete the bot, then make it again." : "Try again.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
 /** The line under a bot's name is at most this many characters, as a person sees them. */
 export const BOT_LABEL_MAX_CHARS = 40;
@@ -3122,7 +3159,14 @@ export interface BotReferences {
     from: ReferenceOrigin;
     updatedAt: number;
   }[];
-  steps: { name: string; description: string; from: ReferenceOrigin; addedAt: number }[];
+  steps: {
+    name: string;
+    description: string;
+    from: ReferenceOrigin;
+    addedAt: number;
+    hash?: string;
+    made?: string;
+  }[];
 }
 
 /** A memory file `bot.memory` could not read, beside the items of those it could. */
@@ -3298,6 +3342,8 @@ export interface ShellBot {
    * it has any. `bot.update` with `allowed` only takes some away. Never sent to a Member.
    */
   allowed?: AllowedAction[];
+  /** Kept apart so an older app never handles a file read as a generic tool. */
+  allowedReads?: (ReadScope & { on?: string; at: number | null })[];
   /**
    * With `allowed`: when each was allowed, in the same order; null where the record can't say. Beside
    * them, not in them, as an app sends an action back whole to take it away.
@@ -3506,6 +3552,12 @@ export const renamedMeanwhile = (name: string): string =>
 export interface SubscriptionSignIn {
   state: Exclude<AgentState, "looking">;
   plan?: string;
+  /**
+   * Its program is signed in and named no paid plan, and nothing here says otherwise: it never named
+   * one for this subscription before, and no run on it ever finished. Not there where any of that
+   * isn't known, as when the look failed or the program says nothing of plans.
+   */
+  namesNoPaidPlan?: true;
   /** As on an agent's row. */
   signedOutBecause?: "unreachable";
   signingIn: boolean;
@@ -3590,6 +3642,8 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
 export type AgentState =
   | "looking"
   | "ready"
+  /** Signed in, but this subscription needs a paid plan to run bots. */
+  | "needs-plan"
   | "not-signed-in"
   | "not-found"
   | "unchecked"
@@ -3953,6 +4007,14 @@ export interface ShellTask extends Task {
    * (the turn's `retry` is `scheduled`). An app from before it shows the task as failed.
    */
   waitsForReset?: true;
+  /**
+   * While that message was to go again at the reset, `at`, and the engine gave that up: it wasn't
+   * running then, or its bot couldn't run or had moved. `turnId`: the failed run, whose `retry` says
+   * why. `moved`: its bot had moved, which the app said before the move, so it is no news to tell.
+   * Gone once anything is sent there; never there when a person ended the wait themselves. An app
+   * from before it ignores it.
+   */
+  notTriedAgain?: { turnId: string; at: number; moved?: true };
   /**
    * With `openRequests` in it: how its last run ended, which its `status` can't say while an earlier
    * run's request keeps it waiting. Absent for a stopped run. `asks`: a request of its own is open.
@@ -4646,6 +4708,7 @@ export interface Shell {
   botTeams?: ShellBotTeam[];
   /** The apps, in the order they were made, to a client that follows the shell with `apps`. */
   apps?: AppSummary[];
+  removedAppsWithoutBot?: true;
   /** In a changed shell, omitted when unchanged and empty when the device loses access. */
   widgets?: WidgetSummary[];
   /** The running import's counts, while one runs. */
@@ -5135,11 +5198,20 @@ export type ClientFrame =
    */
   /**
    * With `botTeams`, after a welcome that has it, each shell carries the bot teams too, and with
-   * `apps` the apps. With `changes`, after a welcome that has `shellChanges`, the first shell is
+   * `apps` the apps. Echo `appsStay` to include saved apps without a bot.
+   * With `changes`, after a welcome that has `shellChanges`, the first shell is
    * whole and each later one has only the tasks that changed (`ShellChanges`). A follow sent again
    * starts with a whole one.
    */
-  | { t: "follow"; stream: "shell"; botTeams?: true; apps?: true; widgets?: true; changes?: true }
+  | {
+      t: "follow";
+      stream: "shell";
+      botTeams?: true;
+      apps?: true;
+      appsStay?: true;
+      widgets?: true;
+      changes?: true;
+    }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
@@ -5228,6 +5300,7 @@ export type ServerFrame =
       sendsAtReset?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
+      routineSkip?: true;
       /** A bot here has `check_bot`, so one can be asked to fix what Get help found. */
       checksBots?: true;
       /**
@@ -5286,6 +5359,8 @@ export type ServerFrame =
        * wherever the bot is now, so an app that needs that held sends it nothing.
        */
       sendsAsRun?: true;
+      /** A message sent with retryOn runs only on the named computer and subscription. */
+      retryTargets?: true;
       /**
        * A person's message that waits for a run goes on the computer, subscription and model its bot
        * had as it was sent, or asks (`Turn.meantFor`, answered with `queued.send-with`). An engine
@@ -5309,6 +5384,8 @@ export type ServerFrame =
       botTeams?: { proposals?: true; open?: true };
       /** It keeps apps: the `app.*` commands and reads, and a shell that carries them (`follow`). */
       apps?: true;
+      /** Deleting a bot keeps its saved apps. */
+      appsStay?: true;
       widgets?: true;
       /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
       shellChanges?: true;
@@ -5567,6 +5644,7 @@ export function decodeClientFrame(text: string): ClientFrame {
         const asks = {
           ...(frame.botTeams === true && { botTeams: true as const }),
           ...(frame.apps === true && { apps: true as const }),
+          ...(frame.appsStay === true && { appsStay: true as const }),
           ...(frame.widgets === true && { widgets: true as const }),
           ...(frame.changes === true && { changes: true as const }),
         };
