@@ -1,4 +1,34 @@
-import type { PageValues } from "./apps.ts";
+import { utf8Length } from "./encoding.ts";
+
+/** What a page sets in its `localStorage`: each a key and a value of text. */
+export type PageValues = [string, string][];
+/** The most a page keeps, keys and values together, in UTF-8 bytes. */
+export const MAX_PAGE_VALUE_BYTES = 32 * 1024;
+/** The most keys a page keeps, as its worker allows. */
+export const MAX_PAGE_VALUE_KEYS = 1000;
+
+/**
+ * The check of a page's values (#3918): at most `MAX_PAGE_VALUE_KEYS` keys and
+ * `MAX_PAGE_VALUE_BYTES` of UTF-8, keys and values together, each entry exactly a key and a value
+ * of text. Anything else is null and changes nothing. It is written the same in the page's worker
+ * and display (packages/engine/pages/), and packages/ui/test/page-values.test.ts holds the three
+ * to one table of cases.
+ */
+export function pageValuesOf(pairs: unknown): PageValues | null {
+  if (!Array.isArray(pairs) || pairs.length > MAX_PAGE_VALUE_KEYS) return null;
+  let bytes = 0;
+  const values: PageValues = [];
+  for (const pair of pairs as unknown[]) {
+    if (!Array.isArray(pair) || pair.length !== 2) return null;
+    if (typeof pair[0] !== "string" || typeof pair[1] !== "string") return null;
+    bytes += utf8Length(pair[0]) + utf8Length(pair[1]);
+    if (bytes > MAX_PAGE_VALUE_BYTES) return null;
+    values.push([pair[0], pair[1]]);
+  }
+  return values;
+}
+
+export const APP_VALUES_BAD = "A page keeps at most 32 KB of text.";
 
 export const PAGE_CHANGED = "Your last change wasn’t saved because this page changed elsewhere.";
 
@@ -11,11 +41,11 @@ export function mergePageValues(
   current: PageValues,
   was: PageValues,
   set: PageValues,
-): PageValues | null {
+): PageValues | { refused: string } {
   const result = new Map(current);
   const before = new Map(was);
   const after = new Map(set);
-  if (before.size !== was.length || after.size !== set.length) return null;
+  if (before.size !== was.length || after.size !== set.length) return { refused: PAGE_CHANGED };
   for (const key of new Set([...before.keys(), ...after.keys()])) {
     const base = before.get(key);
     const mine = after.get(key);
@@ -25,16 +55,17 @@ export function mergePageValues(
       if (mine === undefined) result.delete(key);
       else result.set(key, mine);
     } else {
-      if (base === undefined || mine === undefined || theirs === undefined) return null;
+      if (base === undefined || mine === undefined || theirs === undefined)
+        return { refused: PAGE_CHANGED };
       try {
         const merged = merge(parse(base), parse(mine), parse(theirs));
         result.set(key, JSON.stringify(merged));
       } catch {
-        return null;
+        return { refused: PAGE_CHANGED };
       }
     }
   }
-  return [...result];
+  return pageValuesOf([...result]) ?? { refused: APP_VALUES_BAD };
 }
 
 // A round trip through JSON must not round an identifier or turn an overflow into null.

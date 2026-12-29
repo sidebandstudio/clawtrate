@@ -6,7 +6,12 @@
 // that an app changed, and what is written goes beside it (`NewEvent.beside`), into these tables.
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
-import { mergePageValues, PAGE_CHANGED, PAGE_UPDATE } from "@clawtrate/core/page-merge";
+import {
+  mergePageValues,
+  pageValuesOf,
+  APP_VALUES_BAD,
+  PAGE_UPDATE,
+} from "@clawtrate/core/page-merge";
 import { forgetGoogleReadIn, passGoogleRead } from "../connections/google-models.ts";
 import { stmt } from "../statements.ts";
 import { cutAtWord } from "../tasks/commands.ts";
@@ -74,7 +79,7 @@ export const APP_ACCESS_OWN = "The bot that made an app can always use it.";
 export const APP_NO_PAGE = "That page can't be kept as an app.";
 export const APP_PAGE_KEPT = "That page is an app already.";
 export const APP_NO_VALUES = "That app keeps entries, not what a page sets.";
-export const APP_VALUES_BAD = "A page keeps at most 32 KB of text.";
+export { APP_VALUES_BAD };
 
 /** A page as `render_page` hands it over. */
 export const PAGE_TYPE = "application/vnd.clawtrate.page";
@@ -382,19 +387,6 @@ function versionOf({
   return { kind, source, note: said };
 }
 
-/**
- * What a page wrote to its `localStorage`, by the page's own check (`pageValuesOf` in the
- * interface's `work/page-values.ts`), or undefined.
- */
-export function appPageValues(pairs: unknown): AppPageValues | undefined {
-  if (!Array.isArray(pairs) || pairs.length > 1000) return undefined;
-  const isPair = (pair: unknown) =>
-    Array.isArray(pair) && pair.length === 2 && pair.every((each) => typeof each === "string");
-  if (!pairs.every(isPair)) return undefined;
-  const values = pairs as AppPageValues;
-  return Buffer.byteLength(values.flat().join("")) > 32 * 1024 ? undefined : values;
-}
-
 /** No collection ever goes, so a record's is there. */
 export const collectionOf = (
   collections: AppCollection[],
@@ -630,8 +622,8 @@ export const APP_DECIDERS: Record<string, Decider> = {
     if (full !== undefined) return { refused: full };
     const look = lookOf(payload);
     if ("refused" in look) return look;
-    const kept = appPageValues(values);
-    if (kept === undefined) return { refused: APP_VALUES_BAD };
+    const kept = pageValuesOf(values);
+    if (!kept) return { refused: APP_VALUES_BAD };
     const title = [...file.name.replace(/\.html?$/i, "")].slice(0, APP_NAME_MAX_CHARS).join("");
     const named = {
       name: oneLine(title, APP_NAME_MAX_CHARS) ?? "Page",
@@ -789,15 +781,13 @@ export const APP_DECIDERS: Record<string, Decider> = {
     if (app === undefined) return { refused: APP_GONE };
     if (app.fileId === null) return { refused: APP_NO_VALUES };
     if ("values" in payload) return { refused: PAGE_UPDATE };
-    const was = appPageValues(payload.was);
-    const set = appPageValues(payload.set);
+    const was = pageValuesOf(payload.was);
+    const set = pageValuesOf(payload.set);
     if (!was || !set) return { refused: APP_VALUES_BAD };
     const current = state.pageValues(app.id);
-    const merged = mergePageValues(current, was, set);
-    if (!merged) return { refused: PAGE_CHANGED };
-    if (isDeepStrictEqual(current, merged)) return NOTHING;
-    const values = appPageValues(merged);
-    if (values === undefined) return { refused: APP_VALUES_BAD };
+    const values = mergePageValues(current, was, set);
+    if ("refused" in values) return values;
+    if (isDeepStrictEqual(current, values)) return NOTHING;
     return only({ kind: "app.valued", payload: { appId: app.id }, beside: { values } });
   },
 

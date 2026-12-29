@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
-import { mergePageValues } from "../src/index.ts";
+import { mergePageValues, PAGE_CHANGED } from "../src/index.ts";
+
+const conflict = { refused: PAGE_CHANGED };
 
 it("#7032: JSON merges only edits with an unambiguous common base", () => {
   const cases = [
@@ -51,8 +53,10 @@ it("#7032: JSON merges only edits with an unambiguous common base", () => {
   for (const [base, mine, theirs, expected] of cases) {
     const value = (item: unknown): [string, string][] => [["list", JSON.stringify(item)]];
     const merged = mergePageValues(value(theirs), value(base), value(mine));
-    if (expected === undefined) expect(merged).toBeNull();
-    else expect(JSON.parse(merged![0]![1])).toEqual(expected);
+    if ("refused" in merged) {
+      expect(merged).toEqual(conflict);
+      expect(expected).toBeUndefined();
+    } else expect(JSON.parse(merged[0]![1])).toEqual(expected);
   }
 });
 
@@ -67,12 +71,19 @@ it("#7032: a tick stays on its item in a list without ids, in either order", () 
   const base = value([a, b]);
   const left = value([tick, b]);
   for (const [changed, expected] of [
-    [[b, a], null],
-    [[{ name: "C", done: false }, b], null],
+    [[b, a], conflict],
+    [[{ name: "C", done: false }, b], conflict],
     [[a, other], value([tick, other])],
   ] as const) {
     const right = value(changed);
     expect.soft(mergePageValues(left, base, right)).toEqual(expected);
     expect.soft(mergePageValues(right, base, left)).toEqual(expected);
   }
+});
+
+it("#7032: a lone surrogate counts as a replacement character in a saved page", () => {
+  const text = "x".repeat(32762) + "\ud800界";
+  expect(mergePageValues([], [], [["k", text]])).toEqual({
+    refused: "A page keeps at most 32 KB of text.",
+  });
 });

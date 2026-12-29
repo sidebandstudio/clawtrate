@@ -110,8 +110,8 @@ function fakeEngine(rows: Record<string, AppRecord["values"]> = {}) {
       let answer: AppWriteOutcome = { outcome: "taken" };
       if ("was" in change) {
         const merged = mergePageValues(engine.values, change.was, change.set);
-        if (merged) engine.values = merged;
-        else answer = { outcome: "refused", why: PAGE_CHANGED };
+        if ("refused" in merged) answer = { outcome: "refused", why: merged.refused };
+        else engine.values = merged;
       } else for (const op of change.ops) if (answer.outcome === "taken") answer = engine.take(op);
       answers.set(id, answer);
       return answer;
@@ -1074,6 +1074,76 @@ describe("an app that was a page", () => {
       ["note", "away"],
     ]);
     expect(kept).toBeNull();
+  });
+
+  it.each([true, false])(
+    "#7032: a full restored queue keeps the next edit or reports it was not saved (unsent %s)",
+    async (fresh) => {
+      const value = (n: number): PageValues => [["n", String(n)]];
+      let kept: string | null = JSON.stringify(
+        Array.from({ length: 100 }, (_, i) => ({
+          id: String(i),
+          order: i,
+          fresh,
+          change: { before: value(i), values: value(i + 1) },
+        })),
+      );
+      const store = { read: () => kept, write: (next: string | null) => void (kept = next) };
+      const { link } = fakeEngine();
+      link.values = () => NEVER;
+      const session = createAppSession({
+        appId: "app",
+        gatewayId: "g",
+        link,
+        store,
+        values: value(0),
+      });
+      session.follow(known(0));
+      const here = page(session);
+      here.frame.receive({ kept: value(101) });
+      if (fresh) {
+        expect(session.values()).toEqual(value(101));
+        expect(JSON.parse(kept!)).toMatchObject([
+          { change: { before: value(0), values: value(101) } },
+        ]);
+      } else {
+        expect(session.values()).toEqual(value(100));
+        expect(session.state.why).toContain("not saved");
+        expect(session.state.valuesVersion).toBe(1);
+      }
+    },
+  );
+
+  it("#7032: restarting offline folds unsent page edits but preserves an unanswered write", async () => {
+    let kept: string | null = null;
+    const store = { read: () => kept, write: (next: string | null) => void (kept = next) };
+    const { link } = fakeEngine();
+    const start = () => createAppSession({ appId: "app", gatewayId: "g", link, store, values: [] });
+    const first = start();
+    link.write = () => NEVER;
+    first.follow(known(0));
+    await settled();
+    const edit = page(first);
+    edit.frame.receive({ kept: [["n", "1"]] });
+    edit.frame.receive({ kept: [["n", "2"]] });
+    first.close();
+    const next = start();
+    page(next).frame.receive({ kept: [["n", "3"]] });
+    expect(JSON.parse(kept!)).toMatchObject([
+      { change: { before: [], values: [["n", "1"]] } },
+      { change: { before: [["n", "1"]], values: [["n", "3"]] } },
+    ]);
+  });
+
+  it("#7032: a merged page over the limit leaves the edit unsaved on this device", async () => {
+    const { engine, session, page: here } = await opened({}, { values: [] });
+    engine.values = [["a", "1"]];
+    const mine = [["b", "x".repeat(32767)]];
+    here.frame.receive({ kept: mine });
+    await settled();
+    expect(session.state).toMatchObject({ unsaved: 1, why: "A page keeps at most 32 KB of text." });
+    expect(session.values()).toEqual(mine);
+    expect(engine.values).toEqual([["a", "1"]]);
   });
 
   it("#7032: an older stored page with no base stays unsaved even after retry", async () => {

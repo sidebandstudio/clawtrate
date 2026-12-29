@@ -16,7 +16,6 @@
 import {
   APP_RECORDS_PAGE,
   mergePageValues,
-  PAGE_CHANGED,
   gatewayStamp,
   sameStamp,
   type AppAccess,
@@ -362,7 +361,7 @@ function answer(
     }
     case "setAppValues": {
       const values = mergePageValues(app.values ?? [], command.was, command.set);
-      if (!values) return Promise.resolve({ outcome: "refused", why: PAGE_CHANGED });
+      if ("refused" in values) return Promise.resolve({ outcome: "refused", why: values.refused });
       app.values = values;
       void change({ updatedAt: listed!.updatedAt + 1 });
       return Promise.resolve({ outcome: "taken" });

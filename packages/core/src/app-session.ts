@@ -152,6 +152,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   let updatedAt: number | undefined;
   let editing = 0;
   let warned = false;
+  let pageError: string | null = null;
   const latest = writes.at(-1)?.change;
   let values = options.values && latest && "values" in latest ? latest.values : savedValues;
   let connected = false;
@@ -183,7 +184,8 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       unsaved: stalled.length,
       why: failed
         ? "The records didn’t load"
-        : (stalled.find(({ refused }) => refused !== null)?.refused ??
+        : (pageError ??
+          stalled.find(({ refused }) => refused !== null)?.refused ??
           (conflict ? PAGE_CHANGED : null)),
     };
   }
@@ -217,7 +219,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       if (write.stands === "queued" || write.stands === "blocked")
         write.stands = keys.some((key) => blocked.has(key)) ? "blocked" : "queued";
       if (held(write)) for (const key of keys) blocked.add(key);
-      kept.push({ id, order, change, refused, seen });
+      kept.push({ id, order, change, refused, seen, ...(write.fresh && { fresh: true }) });
     }
     if (conflict && !warned) kept.push({ id: conflict, conflict: true });
     store?.write(kept.length > 0 ? JSON.stringify(kept) : null);
@@ -396,7 +398,6 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       }
       const write = writes.find(({ stands }) => stands === "queued");
       if (!write) return;
-      write.fresh = false;
       if (!current(write)) continue;
       const change = outgoing(write.change);
       if (!change) {
@@ -409,7 +410,11 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       const before = new Map<string, AppRecord>();
       const missing = new Set<string>();
       active = { write, before, missing, taken: false };
-      tell();
+      // Once sent, a lost reply must not let a later offline edit replace this write.
+      if (write.fresh) {
+        write.fresh = false;
+        keepWrites();
+      } else tell();
       if ("ops" in write.change)
         for (const op of write.change.ops) {
           const record = records.get(op.id);
@@ -477,7 +482,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     writes.push({
       ...{ id: randomId(), order, change, seen: removalSnapshot(change) },
       stands: missing ? "held" : "queued",
-      fresh: true,
+      fresh: "values" in change,
       again: false,
       refused: missing ? NO_RECORD : null,
       reply,
@@ -618,16 +623,29 @@ export function createAppSession(options: AppSessionOptions): AppSession {
           }
           const next = kept === undefined ? null : pageValuesOf(kept);
           if (next && options.values && JSON.stringify(next) !== JSON.stringify(values)) {
-            // After a lost reply or restart the engine may already have this write.
-            const last = writes.at(-1);
             let before = values;
-            if (last?.fresh && "values" in last.change && last.change.before) {
+            let last = writes.at(-1);
+            while (
+              last?.fresh &&
+              "values" in last.change &&
+              last.change.before &&
+              JSON.stringify(last.change.values) === JSON.stringify(before) &&
+              (store?.current?.(last.id) ?? true) === true
+            ) {
               before = last.change.before;
               writes.pop();
+              last = writes.at(-1);
             }
             values = next;
+            pageError = null;
             if (warned) conflict = undefined;
-            write({ values: next, before }, () => {});
+            write({ values: next, before }, (error) => {
+              if (error !== TOO_MANY) return;
+              values = before;
+              valuesVersion++;
+              pageError = "Your last change was not saved. Too many changes are waiting.";
+              tell();
+            });
           }
           if (appWrite === undefined) return;
           const { n, ops } = asRecord(appWrite) ?? {};
@@ -753,7 +771,7 @@ function restored(kept: string | null) {
   const writes = entries
     .slice(0, MAX_APP_WRITES + 1)
     .flatMap((each: unknown): Write[] => {
-      const { id, order, change, refused, seen, conflict: warning } = asRecord(each) ?? {};
+      const { id, order, change, refused, seen, fresh, conflict: warning } = asRecord(each) ?? {};
       if (warning === true && typeof id === "string") {
         conflict = id;
         return [];
@@ -766,6 +784,7 @@ function restored(kept: string | null) {
       return [
         {
           ...{ id, again: false, reply: () => {} },
+          fresh: fresh === true && !!base && !set && typeof refused !== "string",
           seen: typeof seen === "string" ? seen : undefined,
           order: typeof order === "number" ? order : 0,
           stands: typeof refused === "string" ? "held" : "queued",

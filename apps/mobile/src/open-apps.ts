@@ -146,15 +146,20 @@ export function createOpenApps(
         stamp: stamp(),
       }),
     changes: (after) => send({ type: "readAppChanges", appId, after, stamp: stamp() }),
-    write: (writeId, change) =>
-      send({
+    async write(writeId, change) {
+      const target = stamp();
+      // A restart must not fold an edit the engine may already have taken.
+      if ("was" in change) await saving;
+      if (forgotten) return { outcome: "unsent" };
+      return send({
         ...("ops" in change
           ? { type: "writeApp", ops: change.ops }
           : { type: "setAppValues", ...change }),
         appId,
         writeId,
-        stamp: stamp(),
-      }),
+        stamp: target,
+      });
+    },
   });
   async function start(appId: string, trial?: AppCollection[]): Promise<OpenApp> {
     const [kept, { values }] = await whenConnected(() =>
