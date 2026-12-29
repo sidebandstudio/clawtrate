@@ -11,6 +11,7 @@ import {
   instructionsTooLong,
   MAX_INSTRUCTION_EDIT_BYTES,
   utf8Bytes,
+  type Bot,
   type ConnectionState,
   type GatewayStamp,
   type InstructionFile,
@@ -52,7 +53,9 @@ type Drafts = Partial<Record<InstructionFile, Draft>>;
  */
 const kept = new Map<string, Drafts>();
 const STORED = "clawtrate.instructions-draft.";
-const draftKey = (gatewayId: string | null, botId: string) => `${gatewayId ?? ""}\n${botId}`;
+// An id can return after deletion. A draft from before we knew which bot it was stays separate.
+const draftKey = (gatewayId: string | null, botId: string, createdAt?: number) =>
+  `${gatewayId ?? ""}\n${botId}${createdAt === undefined ? "" : `\n${createdAt}`}`;
 /** A file's stored draft, only in the shape this page wrote it. */
 const storedDraft = (name: InstructionFile, value: unknown): value is Draft => {
   const draft = value as Partial<Draft> | null;
@@ -104,18 +107,19 @@ function keep(key: string, name: InstructionFile, draft: Draft | null): void {
 }
 /** Drops what was typed for a deleted bot, so no later bot of its id opens on it. */
 export function forgetInstructions(gatewayId: string | null, botId: string): void {
-  const key = draftKey(gatewayId, botId);
-  kept.delete(key);
-  store(key, null);
-  told();
+  forgetInstructionsOf(gatewayId, (id) => id !== botId);
 }
 /** Drops what was typed for every bot of an engine, as its computer is removed, but those `there`. */
 export function forgetInstructionsOf(
-  gatewayId: string,
-  there: (botId: string) => boolean = () => false,
+  gatewayId: string | null,
+  there: (botId: string, createdAt?: number) => boolean = () => false,
 ): void {
   const start = draftKey(gatewayId, "");
-  const goes = (key: string) => key.startsWith(start) && !there(key.slice(start.length));
+  const goes = (key: string) => {
+    if (!key.startsWith(start)) return false;
+    const [id = "", made] = key.slice(start.length).split("\n");
+    return !there(id, made === undefined ? undefined : Number(made));
+  };
   for (const key of [...kept.keys()]) if (goes(key)) kept.delete(key);
   try {
     const names = Array.from(
@@ -130,8 +134,13 @@ export function forgetInstructionsOf(
   told();
 }
 /** Whether this bot has text typed and not saved: in `file`, or in either file. */
-export const hasUnsaved = (gatewayId: string | null, botId: string, file?: InstructionFile) => {
-  const drafts = keptOf(draftKey(gatewayId, botId));
+export const hasUnsaved = (
+  gatewayId: string | null,
+  botId: string,
+  file?: InstructionFile,
+  createdAt?: number,
+) => {
+  const drafts = keptOf(draftKey(gatewayId, botId, createdAt));
   return file ? drafts?.[file] !== undefined : drafts !== undefined;
 };
 const watch = (change: () => void) => {
@@ -141,12 +150,12 @@ const watch = (change: () => void) => {
 /** `hasUnsaved`, drawn again as soon as a draft starts or ends. */
 export function useHasUnsaved(
   gatewayId: string | null,
-  botId: string | undefined,
+  bot: Pick<Bot, "id" | "createdAt"> | undefined,
   file?: InstructionFile,
 ): boolean {
   return useSyncExternalStore(
     watch,
-    () => botId !== undefined && hasUnsaved(gatewayId, botId, file),
+    () => bot !== undefined && hasUnsaved(gatewayId, bot.id, file, bot.createdAt),
   );
 }
 
@@ -178,7 +187,9 @@ export function useInstructionsEditor({
   const bridge = useBridge();
   const state = useClawtrateState();
   const online = connection.status === "connected";
-  const missing = folderWords(state.bots.find((bot) => bot.id === botId));
+  const bot = state.bots.find((each) => each.id === botId);
+  const createdAt = bot?.createdAt;
+  const missing = folderWords(bot);
   // On the engine, the machine the bot lives on, named where the gateway was.
   const on = engineMachine(connection);
   const place = placeOf(connection.engine === true, on);
@@ -198,7 +209,7 @@ export function useInstructionsEditor({
   const canEdit = online && admin && stamp !== null;
   // Below admin the reason is given; with no read of the live connection's bot list, none is.
   const needsAdmin = online && !admin && stamp !== null;
-  const key = draftKey(opened?.gatewayId ?? null, botId);
+  const key = draftKey(opened?.gatewayId ?? null, botId, createdAt);
   const [reads, setReads] = useState<InstructionRead[] | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -206,7 +217,7 @@ export function useInstructionsEditor({
   const [outcomes, setOutcomes] = useState<Partial<Record<InstructionFile, Outcome>>>({});
   const [saving, setSaving] = useState(false);
   // Read again when the bot changes its job or instructions from a chat, or that is undone.
-  const instructionsRev = state.bots.find((bot) => bot.id === botId)?.instructionsRev ?? 0;
+  const instructionsRev = bot?.instructionsRev ?? 0;
   // An answer counts only while this page stands.
   const live = useRef(true);
   useEffect(() => {
@@ -277,8 +288,8 @@ export function useInstructionsEditor({
     if (opened !== null && (sameShown(opened, listed) || unsaved)) return;
     setOpened(listed);
     if (opened?.gatewayId !== listed.gatewayId)
-      setDrafts(keptOf(draftKey(listed.gatewayId, botId)) ?? {});
-  }, [opened, listed, botId, saving, unsaved]);
+      setDrafts(keptOf(draftKey(listed.gatewayId, botId, createdAt)) ?? {});
+  }, [opened, listed, botId, createdAt, saving, unsaved]);
 
   /** Save one file over `base`, and say what its read-back showed. */
   const saveFile = async (

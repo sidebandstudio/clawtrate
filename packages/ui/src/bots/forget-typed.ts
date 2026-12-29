@@ -63,7 +63,7 @@ const read = new Set<string>();
  * An engine's bots, first read in this start: what was typed for one that isn't there any more
  * goes, also for one deleted on another device. Only then: later, Undo may still bring one back.
  */
-export function endGone(engineId: string, bots: readonly Pick<Bot, "id">[]): void {
+export function endGone(engineId: string, bots: readonly Pick<Bot, "id" | "createdAt">[]): void {
   if (read.has(engineId)) return;
   read.add(engineId);
   const there = (botId: string) => bots.some((bot) => bot.id === botId);
@@ -77,7 +77,9 @@ export function endGone(engineId: string, bots: readonly Pick<Bot, "id">[]): voi
   const replied = repliedIn(engineId);
   for (const botId of new Set([...botsTypedFor(engineId), ...replied.keys()]))
     if (!there(botId)) forgetBot(engineId, botId, replied.get(botId) ?? []);
-  forgetInstructionsOf(engineId, there);
+  forgetInstructionsOf(engineId, (id, made) =>
+    bots.some((bot) => bot.id === id && (made === undefined || bot.createdAt === made)),
+  );
 }
 
 /** The engine of a computer in the list, for `forgetComputer` once it is removed. */

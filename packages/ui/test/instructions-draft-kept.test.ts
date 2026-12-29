@@ -41,7 +41,7 @@ const connection = {
 } as const;
 const state = {
   connection,
-  bots: [{ id: "pip", name: "Pip" }],
+  bots: [{ id: "pip", name: "Pip", createdAt: undefined as number | undefined }],
   discovery: { botsRead: { gatewayId: "engine-a", target: 1, connectedAt: 1 } },
   accounts: { bindings: [] },
 };
@@ -65,6 +65,10 @@ vi.mock("../src/bridge.tsx", () => ({
 
 const storage = new Map<string, string>();
 vi.stubGlobal("localStorage", {
+  get length() {
+    return storage.size;
+  },
+  key: (at: number) => [...storage.keys()][at] ?? null,
   getItem: (key: string) => storage.get(key) ?? null,
   setItem: (key: string, value: string) => void storage.set(key, value),
   removeItem: (key: string) => void storage.delete(key),
@@ -84,8 +88,9 @@ afterEach(async () => {
 });
 
 /** The page as a reload draws it: fresh modules, so nothing is left in their memory. */
-async function open() {
+async function open(createdAt?: number) {
   if (tree) await act(async () => tree!.unmount());
+  state.bots[0]!.createdAt = createdAt;
   vi.resetModules();
   const { InstructionsTab } = await import("../src/work/InstructionsTab.tsx");
   const drafts = await import("../src/bots/Instructions.tsx");
@@ -155,6 +160,34 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     page.forgetInstructions("engine-a", "pip");
     expect((await open()).hasUnsaved("engine-a", "pip")).toBe(false);
     expect(field().props.value).toBe("Waters the beds.");
+  });
+
+  it("#7413: a replacement bot with the same id and files never opens on the old draft", async () => {
+    await open(10);
+    await type("Plans my week.");
+    const same = await open(10);
+    expect(field().props.value).toBe("Plans my week.");
+    expect(same.hasUnsaved("engine-a", "pip", "AGENTS.md", 10)).toBe(true);
+    const replacement = await open(20);
+    expect(field().props.value).toBe("Waters the beds.");
+    expect(button("Save")!.props.disabled).toBe(true);
+    expect(replacement.hasUnsaved("engine-a", "pip", "AGENTS.md", 20)).toBe(false);
+    await type("Keeps a garden diary.");
+    const { endGone } = await import("../src/bots/forget-typed.ts");
+    await act(async () => endGone("engine-a", [{ id: "pip", createdAt: 20 }]));
+    expect(replacement.hasUnsaved("engine-a", "pip", "AGENTS.md", 10)).toBe(false);
+    await open(20);
+    expect(field().props.value).toBe("Keeps a garden diary.");
+    expect(writes).toEqual([]);
+  });
+
+  it("#7413: a draft with no creation record stays separate from one with a known bot", async () => {
+    await open();
+    await type("Plans my week.");
+    await open(20);
+    expect(field().props.value).toBe("Waters the beds.");
+    await open();
+    expect(field().props.value).toBe("Plans my week.");
   });
 
   it("#1474: unsaved instructions of any number of bots all stay, the first typed too", async () => {
