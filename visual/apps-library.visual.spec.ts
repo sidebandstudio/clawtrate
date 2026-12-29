@@ -158,6 +158,45 @@ for (const size of SIZES)
     test.describe(`${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
       const all = theme === "dark" && (size.name === "1440" || size.phone);
+      if (all)
+        test("#7316: a design chosen elsewhere leaves the unfinished entry focused", async ({
+          page,
+        }) => {
+          await openFixture(page, "apps=some", theme);
+          await open("Workouts")(page, size.phone === true);
+          const weight = surface(page)
+            .frameLocator("iframe")
+            .getByLabel("Weight, kg", { exact: true });
+          await expect(weight).toHaveValue("102.5");
+          await weight.fill("87,5");
+          await expect(weight).toBeFocused();
+          await setState(page, (state) => ({
+            ...state,
+            apps: state.apps!.map((app) =>
+              app.id === "app-workouts" ? { ...app, version: 3 } : app,
+            ),
+          }));
+          const change = view(page).getByRole("button", { name: "Switch design" });
+          await expect(change).toBeVisible();
+          await expect(weight).toBeFocused();
+          await expect(weight).toHaveValue("87,5");
+          await settle(page);
+          await expect(page).toHaveScreenshot(`apps-editing-design-${theme}-${size.name}.png`);
+          await change.click();
+          const question = page.getByRole("alertdialog");
+          await expect(question).toContainText("Switching will discard your unsaved changes.");
+          await question.getByRole("button", { name: "Keep editing" }).click();
+          await expect(weight).toHaveValue("87,5");
+
+          // Clearing the prefilled weight is another edit. The offer must stay.
+          await weight.clear();
+          await expect(weight).toHaveValue("");
+          await change.press("Enter");
+          await expect(question).toBeVisible();
+          await question.getByRole("button", { name: "Switch design" }).press("Enter");
+          await expect(change).toHaveCount(0);
+          await expect(view(page).getByRole("heading", { name: "Workouts" })).toBeFocused();
+        });
       for (const scene of SCENES.filter((each) => each.everywhere || all))
         test(`#6634: apps: ${scene.name}`, async ({ page }) => {
           await openFixture(page, scene.query, theme);

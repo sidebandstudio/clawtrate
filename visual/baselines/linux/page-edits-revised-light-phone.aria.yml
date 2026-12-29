@@ -24,7 +24,7 @@
       - button "Expand page"
       - iframe
       - status: 2 edits applied.
-    - button "1 reply"
+    - button "2 replies"
     - toolbar "Actions for Otto's message":
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"

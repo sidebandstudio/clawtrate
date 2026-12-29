@@ -1058,9 +1058,8 @@ export function leaveBotApps(db: DatabaseSync, botId: string): void {
     .prepare("DELETE FROM apps WHERE bot_id = ? AND saved = 0 RETURNING id")
     .all(botId);
   for (const { id } of gone) forgetGoogleReadIn(db, String(id));
-  db.prepare("UPDATE apps SET bot_id = '', task_id = NULL, file_id = NULL WHERE bot_id = ?").run(
-    botId,
-  );
+  // The file id still marks a page that keeps values after its file is gone.
+  db.prepare("UPDATE apps SET bot_id = '', task_id = NULL WHERE bot_id = ?").run(botId);
   db.prepare("DELETE FROM app_access WHERE bot_id = ?").run(botId);
 }
 
