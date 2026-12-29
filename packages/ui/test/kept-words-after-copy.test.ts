@@ -135,11 +135,11 @@ it("#7036: the second copy restores routine choices without a quit and drops the
     ...{ mode, opening, draft, original: null, accepted: undefined, mine: null },
     save: { status: "idle" } as const,
   };
-  expect(first.storeRoutine("e1", key, left)).toBe(true);
+  expect(first.storeRoutine("e1", key, left)).toBeTruthy();
   // A form too large for storage leaves the last copy intact.
   expect(
     first.storeRoutine("e1", key, { ...left, draft: { ...draft, text: "x".repeat(1024 * 1024) } }),
-  ).toBe(false);
+  ).toBeUndefined();
   await Promise.resolve();
   const back = await launch(dir);
   expect(back.readRoutineDraft("e1", key, mode)?.draft).toEqual(draft);

@@ -53,6 +53,7 @@ const COPIED = [
   "draft-answers.ts keptAnswers(key",
   "draft-why.ts storage().setItem(keptAt(key)",
   "hand-to.ts localStorage.setItem(keptAt(key)",
+  "kept-drafts.ts storage().setItem(name",
   "kept-drafts.ts storage().setItem(ENTRY + key",
   "kept-drafts.ts storage().setItem(WORDS_ALONE + key",
   "kept-drafts.ts storage().setItem(arrivedMark(key)",

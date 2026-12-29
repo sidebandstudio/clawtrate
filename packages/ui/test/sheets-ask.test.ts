@@ -413,6 +413,71 @@ describe("a routine's sheet", () => {
     });
   };
 
+  const createLater = async () => {
+    let answer!: (result: unknown) => void;
+    const first = await editor(NEW, stateOf(), ({ type }) =>
+      type === "createRoutine"
+        ? new Promise((resolve) => (answer = resolve))
+        : new Promise(() => {}),
+    );
+    await first.type("e-name", "Water");
+    await first.type("e-text", "Water the beds.");
+    await first.press("Create routine");
+    expect(first.sent.some((command) => command.type === "createRoutine")).toBe(true);
+    return () => act(async () => answer({ status: "saved", routine: ROUTINE }));
+  };
+
+  it("#7036: a late Create reply leaves newer words in a second window on disk", async () => {
+    const second = await editor(NEW);
+    const saved = await createLater();
+    await second.type("e-name", "Prune");
+    await second.type("e-text", "Prune the vines.");
+    await saved();
+    expect(second.value("e-text")).toBe("Prune the vines.");
+    await restart();
+    expect((await editor(NEW)).value("e-text")).toBe("Prune the vines.");
+  });
+
+  it("#7036: a late reply after leaving a sheet does not erase the next routine", async () => {
+    const saved = await createLater();
+    await leaveAll();
+    const back = await editor(NEW);
+    await back.escape();
+    await back.press("Discard");
+    const next = await editor(NEW);
+    await next.type("e-text", "Prune the vines.");
+    await saved();
+    await leaveAll();
+    expect.soft((await editor(NEW)).value("e-text")).toBe("Prune the vines.");
+    await restart();
+    expect((await editor(NEW)).value("e-text")).toBe("Prune the vines.");
+  });
+
+  it("#7036: a late reply clears its own sheet but leaves another window’s stored words", async () => {
+    await (await editor(NEW)).type("e-text", "Prune the vines.");
+    const other = [...storage].find(([key]) => key.includes("|routine-form|"))!;
+    await leaveAll();
+    forgetSheets("e1");
+    const saved = await createLater();
+    // Another window shares storage but has its own in-memory sheets.
+    storage.set(...other);
+    await saved();
+    await leaveAll();
+    expect((await editor(NEW)).value("e-text")).toBe("Prune the vines.");
+  });
+
+  it("#7036: a late reply clears its disk copy but leaves a newer sheet that storage refused", async () => {
+    const second = await editor(NEW);
+    const saved = await createLater();
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(full);
+    await second.type("e-text", "Prune the vines.");
+    await saved();
+    write.mockRestore();
+    expect([...storage.keys()].some((key) => key.includes("|routine-form|"))).toBe(false);
+    await leaveAll();
+    expect((await editor(NEW)).value("e-text")).toBe("Prune the vines.");
+  });
+
   for (const forced of [true, false])
     it(`#7036: New routine keeps its words and time over a ${forced ? "forced end" : "quit"} until discarded`, async () => {
       const page = await editor(NEW);

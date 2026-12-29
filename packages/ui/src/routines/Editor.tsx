@@ -17,11 +17,25 @@ import {
   type RoutineWrite,
   type Task,
 } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { focusUnmoved } from "../chat-focus.ts";
-import { DISCARD_WORDS, keepSheet, keptSheet, sheetKey } from "../kept-sheets.ts";
+import {
+  DISCARD_WORDS,
+  finishRoutineSheet,
+  keepSheet,
+  keptSheet,
+  sheetKey,
+} from "../kept-sheets.ts";
 import { useDraftsFull } from "../draft-copy.ts";
 import { readRoutineDraft, storeRoutine, endRoutineDraft } from "./kept.ts";
 import { haptic } from "../haptics.ts";
@@ -99,6 +113,8 @@ type Sent = { sent: RoutineFields; asked: Asked };
 
 /** The editor as something else closed it, with changes that aren't saved (`kept-sheets.ts`). */
 export type Left = {
+  /** The exact copy last kept on disk, before another window could write there. */
+  written?: string | undefined;
   missingFiles?: boolean;
   pending?: boolean;
   restored?: boolean;
@@ -232,7 +248,7 @@ export function Editor({
     if (gateway === null || sheetId === null) return null;
     return keptSheet<Left>(sheetId) ?? readRoutineDraft(gateway, sheetId, openedFor);
   });
-  const owned = useRef(left !== null);
+  const owned = useRef(left);
   const diskFull = useDraftsFull();
   const [unkept, setUnkept] = useState(false);
   const [mode, setMode] = useState(left?.mode ?? target);
@@ -422,10 +438,14 @@ export function Editor({
         ? live
         : null;
   /** Saved or discarded: nothing of it is kept. */
-  const over = () => {
-    if (owned.current && sheetId !== null) keepSheet(sheetId, null);
-    owned.current = false;
-  };
+  const over = useCallback(
+    (held: Left | null = owned.current) => {
+      if (held && gateway && sheetId)
+        finishRoutineSheet(gateway, sheetId, held.draft, held.written);
+      if (owned.current?.draft === held?.draft) owned.current = null;
+    },
+    [gateway, sheetId],
+  );
   const set = (change: Partial<Draft>) => setDraft((each) => ({ ...each, ...change }));
 
   const focusField = (field: keyof Problems) => {
@@ -480,15 +500,17 @@ export function Editor({
     const sentOn = connection.gatewayId;
     // Mark the draft before Create leaves. If storage refuses, leave no draft to retry.
     if (asNew && gateway && sheetId) {
-      owned.current = true;
       const held: Left = { ...form, missingFiles: needsFiles, save: { status: "idle" } };
-      if (!storeRoutine(gateway, sheetId, held, true) && !endRoutineDraft(gateway, sheetId))
+      held.written = storeRoutine(gateway, sheetId, held, true);
+      if (!held.written && !endRoutineDraft(gateway, sheetId))
         return setSave({ status: "refused", error: "Clawtrate couldn’t clear the saved draft." });
+      owned.current = held;
     }
+    const submitted = owned.current;
     setSave({ status: "saving", sent: fields, asked });
     const settle = (result: RoutineWrite) => {
       // Also once something else closed the editor: what it kept is saved.
-      if (result.status === "saved") over();
+      if (result.status === "saved") over(submitted);
       if (id !== attempt.current || sentOn !== state.connection.gatewayId) return;
       if (result.status === "saved") onSaved(result.routine, asNew);
       else if (result.status === "deleted") {
@@ -1124,14 +1146,15 @@ export function Editor({
         : { status: "idle" },
     };
     if ((!dirty && !inDoubt) || deleted) {
-      if (owned.current) keepSheet(sheetId, null);
-      owned.current = false;
+      over();
       return setUnkept(false);
     }
-    owned.current = true;
+    const written = inDoubt ? undefined : storeRoutine(gateway, sheetId, current);
+    current.written = written ?? owned.current?.written;
+    owned.current = current;
     keepSheet(sheetId, current);
-    if (!inDoubt) setUnkept(!storeRoutine(gateway, sheetId, current));
-  }, [gateway, sheetId, left, form, save, dirty, deleted, needsFiles, replaced]);
+    if (!inDoubt) setUnkept(!written);
+  }, [gateway, sheetId, left, form, save, dirty, deleted, needsFiles, replaced, over]);
   const title = mode.mode === "new" ? "New routine" : readOnly ? "Routine" : "Edit routine";
   if (asking)
     return (

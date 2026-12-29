@@ -4,7 +4,7 @@
 // thing. Routines also keep a copy over a quit. An update waits while a sheet may still have
 // something only this window holds, such as files chosen for a routine.
 import { MAX_BOTS, type ClawtrateState } from "@clawtrate/core";
-import { draftKeys, readDraft } from "./kept-drafts.ts";
+import { draftKeys, letGoTyped, readDraft, removeStoredDraft } from "./kept-drafts.ts";
 import { endRoutineDraft, routinePrefix } from "./routines/kept.ts";
 import { holdWords } from "./unsent-here.ts";
 
@@ -31,6 +31,17 @@ export function keepSheet(key: string, held: unknown): void {
     if (kind === "routine" || kind === "new-routine") endRoutineDraft(on, key);
   } else kept.set(key, held);
   holdWords(`sheet ${key}`, held !== null);
+}
+
+/** An old reply can outlive the editor. The sheet and its disk copy can change independently. */
+export function finishRoutineSheet(on: string, key: string, draft: object, written?: string): void {
+  const at = routinePrefix(on) + key;
+  if (keptSheet<{ draft: object }>(key)?.draft === draft) {
+    kept.delete(key);
+    holdWords(`sheet ${key}`, false);
+    letGoTyped(at);
+  }
+  if (written) removeStoredDraft(at, written);
 }
 
 type Key = [engineId: string, botId: string | null, kind: string, id: string];
