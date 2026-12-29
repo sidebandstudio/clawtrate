@@ -301,6 +301,22 @@ describe("what came over", () => {
     expect(text(sheet({ run: kept, every: true }))).toContain("\n45 more aren't listed.\n");
   });
 
+  it("#7899: separates unsaved files, size limits and time zones from read failures", () => {
+    const listed = run(0, 0);
+    const bot = listed.result!.bots[0]!;
+    bot.left = { filesUnwritten: 1, filesTooLarge: 1, scheduleZones: 1, filesUnreadable: 1 };
+    bot.items = [
+      { code: "filesUnwritten", where: "SOUL.md" },
+      { code: "filesTooLarge", where: "MEMORY.md" },
+      { code: "scheduleZones", where: "Morning review" },
+      { code: "filesUnreadable", where: "USER.md" },
+    ];
+    expect(text(sheet({ run: listed }))).toContain("4 things stayed behind");
+    expect(text(sheet({ run: listed, every: true }))).toContain(
+      "\nFiles Clawtrate couldn't save here\nSOUL.md\nFiles over the size limit\nMEMORY.md\nRoutines with a time zone Clawtrate can't use\nMorning review\nCouldn't be read\nUSER.md\n",
+    );
+  });
+
   it("#5873: never says of a bot deleted while it was brought over that it couldn't be read", () => {
     expect(leftGroups({ botRemoved: 1 }, "openclaw")).toEqual({ groups: [], total: 0 });
   });

@@ -372,6 +372,21 @@ export const LEFT_GROUPS: readonly {
     line: "Clawtrate couldn't find or read the workspace folder.",
     codes: ["workspacesNotFound"],
   },
+  {
+    title: "Files Clawtrate couldn't save here",
+    line: "Check that you can save files here, then bring your bots over again.",
+    codes: ["filesUnwritten", "skillFilesUnwritten"],
+  },
+  {
+    title: "Files over the size limit",
+    line: "They stay where they are. Copy the ones your bot needs by hand.",
+    codes: ["filesTooLarge", "skillFilesTooLarge", "pictureTooLarge"],
+  },
+  {
+    title: "Routines with a time zone Clawtrate can't use",
+    line: (product) => `They stay as they are in ${PRODUCT_NAMES[product]}.`,
+    codes: ["scheduleZones"],
+  },
 ];
 
 /** A bot's database a newer version wrote: its own group, with Check for updates for its count. */

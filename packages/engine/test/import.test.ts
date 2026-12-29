@@ -76,6 +76,7 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { LEFT_ITEMS_MAX, retireGatewayGuides, unescapedSpaces } from "../src/import/work.ts";
+import * as botFiles from "../src/bots/index.ts";
 import { createBot, turnText } from "../src/bots/index.ts";
 import {
   editItem,
@@ -1403,6 +1404,33 @@ describe("bringing bots over", () => {
     expect((await importAll(e)).bots[0]?.came.skills).toBe(1);
     expect(readFileSync(join(here, "a.md"), "utf8")).toBe("Leaves.");
     expect((await importAll(e)).bots[0]?.came.skills).toBeUndefined();
+  });
+
+  it("#7899: bringing bots over again saves a file once after space runs out here", async () => {
+    const made = makeHome();
+    const before = treeHash(made.root);
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const save = botFiles.writeBotFile;
+    let failed = false;
+    const blocked = vi.spyOn(botFiles, "writeBotFile").mockImplementation((...args) => {
+      if (!failed && args[2] === "SOUL.md") {
+        failed = true;
+        throw Object.assign(new Error("No space"), { code: "ENOSPC" });
+      }
+      return save(...args);
+    });
+    try {
+      expect((await importAll(e)).bots[0]?.left.filesUnwritten).toBe(1);
+    } finally {
+      blocked.mockRestore();
+    }
+    const retried = (await importAll(e)).bots[0]!;
+    expect(retried.came.files).toBe(1);
+    expect(readFileSync(join(e.botsRoot, retried.botId!, "SOUL.md"))).toEqual(
+      readFileSync(join(made.mainWorkspace, "SOUL.md")),
+    );
+    expect((await importAll(e)).bots[0]?.came.files).toBeUndefined();
+    expect(treeHash(made.root)).toEqual(before);
   });
 
   it("counts a skill file it cannot write and goes on to the next bot", async () => {
