@@ -2449,6 +2449,8 @@ The welcome says `routineFiles`. An engine without it ignores `files`, so an app
 
 #### A routine a bot schedules
 
+A routine a bot made keeps its ten-minute minimum when a person edits it. The engine refuses a schedule that would run less than ten minutes after its last planned run or repeat more often than every ten minutes. Only for a routine the person made or imported does the bot's refusal suggest setting a sooner time on the Routines page. Run now does not count towards this limit.
+
 `schedule_check_in` leaves one system message in the task. Its `text` says when the routine runs in the words of its card ([`schedule-words.ts`](../packages/agents/src/schedule-words.ts)), and as written for a cron expression those have none for. The message also has `routineMade`: the routine's id (`checkInId`), the run that scheduled it (`turnId`), and its name, schedule, whole instructions, `newTask` and first run as they were saved. That is a receipt, which no later change of the routine touches. An app finds the routine by that id alone, as another can have its name and its time. It is kept in `messages.missed_run_json` with a `kind` of its own, so it needs no migration, and it isn't a `line`, as older apps hide a line they don't know and show this one's `text`. The engine client keeps it on the chat's item (`TranscriptItem.routineMade`) with only the start of long instructions, `MAX_ROUTINE_MADE_TEXT_CHARS` (512) JSON characters, marked `textCut`. Opening the row reads them whole from the message the client holds (`readHistoryItem`). An id, name or schedule is never cut: a line with one longer than the item keeps stays the engine's `text`.
 
 #### A bot's own changes to its routines

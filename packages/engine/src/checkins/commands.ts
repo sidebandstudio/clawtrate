@@ -53,6 +53,7 @@ import {
   isTooSoonAfter,
   nextRun,
   parseSchedule,
+  shortestGap,
   slotToFire,
   type Schedule,
 } from "./schedule.ts";
@@ -918,13 +919,28 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const files = chosen && !sameFiles(checkIn.files, chosen.files) ? chosen : undefined;
     if (Object.keys(given).length === 0 && files === undefined) return NOTHING;
     const fields: Payload = { ...given, changeId };
-    if (fieldsGiven.schedule !== undefined && checkIn.enabled) {
+    if (fieldsGiven.schedule !== undefined) {
       const next = firstRun(fieldsGiven.schedule, command.at);
-      if (typeof next === "string") return { refused: next };
-      fields.nextRunAt = next;
+      if (checkIn.enabled) {
+        if (typeof next === "string") return { refused: next };
+        fields.nextRunAt = next;
+      }
+      // A routine the bot made keeps its ten-minute minimum even when a person changes the time.
+      if (checkIn.madeBy === "bot") {
+        const last = state.lastPlannedRun(checkIn.id);
+        const gap = shortestGap(fieldsGiven.schedule);
+        if (
+          (gap !== undefined && gap < BOT_MIN_EVERY_MS) ||
+          (typeof next === "number" && last && isTooSoonAfter(next, last.firedAt))
+        ) {
+          return {
+            refused: `A bot made this routine. Leave at least ${BOT_MIN_EVERY_MS / 60_000} minutes between scheduled runs.`,
+          };
+        }
+      }
+      // A bot's own change of it says whose it is instead (`checkin.bot.change`).
+      fields.askedFor = true;
     }
-    // A bot's own change of it says whose it is instead (`checkin.bot.change`).
-    if (fieldsGiven.schedule !== undefined) fields.askedFor = true;
     // Saved from a proposal's card: its receipt, of the routine as this write leaves it.
     const after = {
       ...checkIn,

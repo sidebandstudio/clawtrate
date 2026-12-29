@@ -1535,6 +1535,22 @@ describe("check-ins a bot made, and cron's fields", () => {
       },
     );
 
+    it("#7427: Run now leaves a new time free, but a planned run counts even after Once turns off", () => {
+      const { e, id, pressed, end, due, begin } = report("bot");
+      const change = (at: number) =>
+        e.command("checkin.update", { checkInId: id, schedule: { kind: "once", at } }).receipt;
+      pressed();
+      end(finished);
+      expect(change(DUE).error).toBeNull();
+      due();
+      begin();
+      end(finished);
+      expect(checkIn(e.record, id)?.enabled).toBe(false);
+      expect(change(DUE + MINUTE).error).toContain("at least 10 minutes");
+      expect(change(DUE + 10 * MINUTE).error).toBeNull();
+      expect(checkIn(e.record, id)?.nextRunAt).toBeNull();
+    });
+
     it("#6701: a bot's planned runs keep their ten minutes apart, whatever was run by hand between", () => {
       const schedule = { ...DAILY, expression: "15,20 8 * * *" };
       const { e, id, begin, end, pressed, due } = report("bot", {}, schedule);
