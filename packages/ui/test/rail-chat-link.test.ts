@@ -144,6 +144,7 @@ function scriptedHost(first: ClawtrateState) {
   let state = first;
   const listeners = new Set<(state: ClawtrateState) => void>();
   let giveLink: ((delivery: ChatLinkDelivery) => void) | null = null;
+  let unreached: ((homeId: string) => void) | null = null;
   const commands: BridgeCommand[] = [];
   const set = (next: ClawtrateState) => {
     state = next;
@@ -175,6 +176,12 @@ function scriptedHost(first: ClawtrateState) {
       giveLink = listener;
       return () => (giveLink = null);
     },
+    notifications: {
+      onUnreached: (listener: (homeId: string) => void) => {
+        unreached = listener;
+        return () => (unreached = null);
+      },
+    },
     info: { kind: "desktop", version: "0.0.0-test" },
   } as unknown as ClawtrateBridge;
   return {
@@ -186,6 +193,8 @@ function scriptedHost(first: ClawtrateState) {
       act(async () => {
         giveLink!(deliverChatLink(id, raw));
       }),
+    /** A notification the person chose waited for that computer in vain. */
+    unreached: (homeId: string) => act(async () => unreached!(homeId)),
     /** Another computer's setup link, as the host hands it on. */
     pair: (id: number) =>
       act(async () => {
@@ -1078,4 +1087,61 @@ describe("A press on a computer listed beside this Mac's own bots", () => {
       expect(words(app.tree)).toContain(`Couldn't reconnect to ${said}`);
     },
   );
+});
+
+describe("a notification whose computer didn't come back in time", () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => void vi.useRealTimers());
+
+  const OFFLINE = LINK_WORDS.offline("Studio");
+  /** Studio, connected, with its tasks read or not. */
+  const back = (tasksRead: boolean): ClawtrateState => {
+    const state = windowOn("here", "connected");
+    return {
+      ...state,
+      botHomes: state.botHomes!.map((home) =>
+        home.id === "studio" && tasksRead ? { ...home, tasksRead: true as const } : home,
+      ),
+    };
+  };
+
+  it("#7103: the sidebar says that the computer isn't connected, until it is and its chats are read, and moves nobody", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    expect(app.notices()).toEqual([]);
+    await app.unreached("studio");
+    expect(app.notices()).toEqual([OFFLINE]);
+    expect(app.said()).toBe(OFFLINE);
+    await app.wait(IDENTITY_WAIT_MS);
+    expect(app.notices()).toEqual([OFFLINE]);
+    await app.step(back(false));
+    expect(app.notices()).toEqual([LINK_WORDS.unread("Studio")]);
+    await app.step(back(true));
+    expect(app.notices()).toEqual([]);
+    // Lost once more, it isn't said again: nobody chose anything since.
+    await app.step(windowOn("here", "connecting"));
+    expect(app.notices()).toEqual([]);
+    expect(app.commands).toEqual([]);
+  });
+
+  it("#7103: it goes once dismissed or with its computer removed, and isn't said of one that is back or gone", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    await app.unreached("studio");
+    await app.press("Dismiss notice");
+    expect(app.notices()).toEqual([]);
+    await app.unreached("studio");
+    await app.step(windowOn("here", "removed"));
+    expect(app.notices()).toEqual([]);
+    await app.unreached("studio");
+    expect(app.notices()).toEqual([]);
+    await app.step(back(true));
+    await app.unreached("studio");
+    expect(app.notices()).toEqual([]);
+  });
+
+  it("#7103: with one computer, it is said of this one", async () => {
+    const { botHomes: _, ...only } = hereOffline("removed");
+    const app = await launch(only);
+    await app.unreached("here");
+    expect(app.notices()).toEqual([LINK_WORDS.offline("This computer")]);
+  });
 });

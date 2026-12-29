@@ -864,6 +864,69 @@ describe("through the session", () => {
     expect(answers).toHaveLength(1);
   });
 
+  it("#6560: asked twice before the engine answers, an update leaves the bot at work and is made once, after it", async () => {
+    const programs: ((printed: string) => void)[] = [];
+    const work = Promise.withResolvers<void>();
+    const { address } = await engine(
+      [
+        [
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Sorted."] },
+        ],
+      ],
+      {
+        agent: { clock: { sleep: () => work.promise } },
+        update: () => new Promise((resolve) => programs.push(resolve)),
+      },
+    );
+    const other = await peer(address);
+    const ada = await bot(other);
+    const chat = botMainConversation(ada, other.client.state.tasksByBot[ada] ?? []).key;
+    await other.apply({ type: "openSession", key: chat });
+    const me = await peer(address);
+    await until(me.client, (state) => state.bots.length > 0);
+    const asked = () =>
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.kind === "engine.update")
+        .map((frame) => frame.payload);
+    const run = () => other.client.state.transcripts[chat]?.runs[0]?.state;
+
+    // Nothing the engine says reaches this app: neither that Ada works, nor its answer.
+    me.hold.when = () => true;
+    await other.apply({
+      ...{ type: "sendMessage", key: chat, text: "Sort the seeds" },
+      ...{ mode: "auto", attachmentIds: [] },
+    });
+    await until(other.client, () => run() === "running");
+    await Promise.all([me.apply({ type: "updateEngine" }), me.apply({ type: "updateEngine" })]);
+    await expect
+      .poll(() => JSON.stringify(me.hold.frames.map(({ frame }) => frame)))
+      .toContain("turns-running");
+    expect(asked()).toEqual([{}]);
+
+    // Its answer arrives: one update waits, and a press sent before the wait showed adds none.
+    me.hold.when = null;
+    for (const { deliver } of me.hold.frames.splice(0)) deliver();
+    await until(me.client, (state) => state.engineUpdate?.phase === "waiting");
+    await until(me.client, (state) => state.tasksByBot[ada]?.some((t) => t.status === "running"));
+    await me.apply({ type: "updateEngine" });
+    expect(me.client.state.engineUpdate).toEqual({ phase: "waiting" });
+    expect(asked()).toEqual([{}]);
+    expect(programs).toEqual([]);
+    expect(run()).toBe("running");
+
+    // Ada finishes, and the update is made: once, whatever is pressed while it runs.
+    work.resolve();
+    await expect.poll(() => programs.length).toBe(1);
+    expect(run()).toBe("completed");
+    await Promise.all([me.apply({ type: "updateEngine" }), me.apply({ type: "updateEngine" })]);
+    programs[0]!('{"updated":true,"from":"1.0.0","to":"2.0.0"}\n');
+    await until(me.client, (state) => state.engineUpdate?.phase === "updated");
+    expect(asked()).toEqual([{}, {}]);
+    expect(programs).toHaveLength(1);
+  });
+
   it("joins the update still running after a drop that was not the restart", async () => {
     const answers: ((printed: string) => void)[] = [];
     const first = await engine([], {
