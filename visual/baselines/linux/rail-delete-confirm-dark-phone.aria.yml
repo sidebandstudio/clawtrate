@@ -109,6 +109,6 @@
 - button "Cancel"
 - dialog "Delete “Certificate renewal warning”?":
   - heading "Delete “Certificate renewal warning”?" [level=2]
-  - paragraph: This removes the task and its conversation from this Mac. It can't be undone. What Otto saved to memory during it stays.
+  - paragraph: This removes the task, its conversation and Otto's notes on it from this Mac, with Clawtrate's copies of the files sent in it. It can't be undone. Anything else Otto saved to its memory or folder stays.
   - button "Cancel"
   - button "Delete"

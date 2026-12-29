@@ -21,6 +21,7 @@ import {
   leadLine,
   onlyCopyLine,
   saidElsewhereLine,
+  TASKS_LINE,
   TASKS_STAY,
 } from "@clawtrate/engine/delete-words";
 import { atStart } from "../format.ts";
@@ -248,6 +249,8 @@ export function deleteLines(
   on?: string,
   /** The app offers Undo after this delete (`undoable`). */
   undo = false,
+  /** Another computer it works on, by its name: its folder there is never touched. */
+  works?: string,
 ): { goes: string[]; stays: string[] } {
   const said = saidElsewhereLine(name);
   const folder = removeFolder && canRemoveFolder(read);
@@ -258,13 +261,15 @@ export function deleteLines(
   if (on !== undefined) {
     const bot = botGoesLine(name);
     const apps = read.apps ? [appsGoLine(read.apps)] : [];
+    const there = works === undefined ? [] : [`Its working files on ${works}`];
     return folder
-      ? { goes: [bot, "Its tasks", "Its routines", ...apps, FOLDER_LINE], stays: [said] }
+      ? { goes: [bot, TASKS_LINE, "Its routines", ...apps, FOLDER_LINE], stays: [...there, said] }
       : {
           goes: [bot, ...apps, ...(undo ? [endsLine(read.ends)] : [])],
           stays: [
             undo ? TASKS_STAY : `${TASKS_STAY}; the app can't bring them back`,
             shared ? `${FOLDER_LINE}. ${shared}.` : FOLDER_LINE,
+            ...there,
             said,
           ],
         };

@@ -25,6 +25,8 @@ export const MOVE_WORDS = {
     `Bots go to ${to}, with their chats and memory. Their skills stay on ${here}; only a skill's instructions can go along.`,
   keepWorking: (here: string, to: string) =>
     `Each bot keeps its folder on ${here}, and runs there whenever ${here} is connected to ${to}. Its routines stay on.`,
+  /** Only where one of the bots that go has a routine with files. */
+  filesStay: (to: string) => `Files a routine uses don't go along, so choose them again on ${to}.`,
   allowThere: (to: string) => `Then allow it on ${to}, in its Settings › Computers.`,
   noBots: (here: string) => `${atStart(here)} has no bots to move.`,
   move: (n: number) => `Move ${bots(n)}`,

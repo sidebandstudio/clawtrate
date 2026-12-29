@@ -54,6 +54,7 @@ function drawn(
   engineWork?: EngineWork,
   canManage = true,
   bots = initialState.bots,
+  routines: object[] = [],
 ) {
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" } as HostInfo,
@@ -63,6 +64,7 @@ function drawn(
       botsElsewhere: true as const,
       bots,
       ...(engineWork && { engineWork }),
+      routines: { ...initialState.routines, routines },
     }),
     subscribe: () => () => {},
     send: () => new Promise(() => {}),
@@ -87,6 +89,10 @@ const move = (change: Partial<EngineMove>): EngineMove => ({
   moved: 0,
   state: "moving",
   ...change,
+});
+
+const bot = (id: string, name: string): Bot => ({
+  ...{ id, name, emoji: null, avatarUrl: null, theme: null, model: null, isDefault: false },
 });
 
 describe("Move bots on this computer", () => {
@@ -124,9 +130,6 @@ describe("Move bots on this computer", () => {
   });
 
   it("#2531: a move one of its bots can't join shows the choice again, its bots ticked, with why and what to take out", () => {
-    const bot = (id: string, name: string): Bot => ({
-      ...{ id, name, emoji: null, avatarUrl: null, theme: null, model: null, isDefault: false },
-    });
     const reason = `${words(OTHER_DISK)} None of the bots moved. Take Pip out to move the others.`;
     const sheet = drawn(
       createElement(MoveSheet, { here, onClose() {} }),
@@ -212,6 +215,31 @@ describe("Move bots on this computer", () => {
     expect(choose("studio", { joined: true })).toContain(
       "Bots go to the computer studio joined, with their chats and memory. Their skills stay on studio; only a skill's instructions can go along.</p>",
     );
+  });
+
+  it("#7086: Move bots says to choose a routine's files again only where a bot that goes has a routine with files", () => {
+    const again = "Files a routine uses don't go along, so choose them again on office.";
+    const both = [bot("wren", "Wren"), bot("pip", "Pip")];
+    const says = (...routines: object[]) =>
+      drawn(
+        createElement(MoveSheet, { here, onClose() {} }),
+        // Only Wren is ticked: the last move stopped at it.
+        {
+          ...joined,
+          move: move({
+            ...{ bots: [{ id: "wren", name: "Wren" }], state: "stopped", cantGo: "wren" },
+          }),
+        },
+        true,
+        both,
+        routines,
+      ).includes(again);
+    const files = [{ id: "f1", name: "Delivery.xlsx" }];
+    expect(says({ botId: "wren", files })).toBe(true);
+    expect(says({ botId: "wren" }, { botId: "wren", files: [] }, { botId: "pip", files })).toBe(
+      false,
+    );
+    expect(says()).toBe(false);
   });
 
   it("F-713 #4489: Move bots names this computer and the one it joined, as their engines named them, from any device", () => {

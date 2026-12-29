@@ -38,10 +38,11 @@ const facts = (over: Partial<BotDeleteRead> = {}): BotDeleteRead => ({
   ...over,
 });
 
-async function opened(read: BotDeleteRead) {
+async function opened(read: BotDeleteRead, more: Partial<ClawtrateState> = {}) {
   const sent: BridgeCommand[] = [];
+  const now = { ...state, ...more };
   const bridge = {
-    getState: () => state,
+    getState: () => now,
     subscribe: () => () => {},
     invoke: async (command: BridgeCommand) => {
       sent.push(command);
@@ -89,4 +90,21 @@ it("#6680: with nobody waiting, or an engine that doesn't say, the dialog names 
     expect(dialog.part("delete-teams")).toBeUndefined();
     expect(dialog.part("delete-stops")).toBeDefined();
   }
+});
+
+it("#7086: for a bot that works on another computer, the dialog names it by the working files that stay there", async () => {
+  const on = (worksOn?: string) => ({
+    bots: [{ id: "moss", name: "Moss", ...(worksOn && { worksOn }) }] as ClawtrateState["bots"],
+    workMachines: [{ id: "m-1", name: "Studio" }] as NonNullable<ClawtrateState["workMachines"]>,
+  });
+  expect((await opened(facts(), on("m-1"))).lines("delete-stays")).toContain(
+    "Its working files on Studio",
+  );
+  // One the list no longer has is named by no name.
+  expect((await opened(facts(), on("m-2"))).lines("delete-stays")).toContain(
+    "Its working files on the other computer",
+  );
+  expect((await opened(facts(), on())).lines("delete-stays").join(" ")).not.toContain(
+    "working files",
+  );
 });
