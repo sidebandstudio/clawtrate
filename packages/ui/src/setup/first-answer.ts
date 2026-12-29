@@ -3,10 +3,24 @@
 import { withModelsOf, type AccountsState, type EngineAgent } from "@clawtrate/core";
 import { peekForm } from "../bots/bot-forms.ts";
 import { firstDraft } from "../bots/first-request.ts";
+import { onCreates } from "../bots/first-request-window.ts";
 import { recall } from "../bots/memory.ts";
 import { providerName, providerPlan } from "../bots/runs-on-words.ts";
 import { firstBotStart, modelsOf } from "../bots/words.ts";
 import { AGENT_FACTS } from "./first-run-words.ts";
+
+/** A refused Create can return the form here. Edits in another window arrive through storage. */
+export function onFirstPlan(listener: () => void) {
+  const stop = onCreates(listener);
+  const changed = ({ key }: StorageEvent) => {
+    if (key === null || key.includes("|new-bot")) listener();
+  };
+  window.addEventListener("storage", changed);
+  return () => {
+    window.removeEventListener("storage", changed);
+    stop();
+  };
+}
 
 /** The explicit choice, or the subscription shown while the person typed. */
 export function savedFirstPlan(on: string): string | null {

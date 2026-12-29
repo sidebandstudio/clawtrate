@@ -20,9 +20,9 @@ import {
 import {
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -38,7 +38,7 @@ import { BRING_WORDS as B, foundWords } from "../import/words.ts";
 import { useBridge, useClawtrateSelector, shallowEqual } from "../bridge.tsx";
 import { providerName } from "../bots/runs-on-words.ts";
 import { useUsedUpClock } from "../bots/used-up-clock.ts";
-import { firstAnswer, savedFirstPlan } from "./first-answer.ts";
+import { firstAnswer, onFirstPlan, savedFirstPlan } from "./first-answer.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { CommandText } from "../CommandText.tsx";
@@ -1434,7 +1434,8 @@ export function FirstRun({
 }) {
   const bridge = useBridge();
   const previewOn = first && !fromNewBot ? stamp?.gatewayId : null;
-  const saved = useMemo(() => (previewOn ? savedFirstPlan(previewOn) : null), [previewOn]);
+  const readPlan = () => (previewOn ? savedFirstPlan(previewOn) : null);
+  const saved = useSyncExternalStore(onFirstPlan, readPlan, readPlan);
   const [open, setOpen] = useState<EngineAgentKind | null>(opened);
   // Offer account-free models first, then installed agents, then the rest. Keep a row in
   // its first group so installing it or enabling free models doesn't move it under the pointer.
