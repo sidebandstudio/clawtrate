@@ -324,6 +324,47 @@ describe("F-046: on iPhone, a bot's profile", () => {
     expect(found("move-bot-models")).toEqual([]);
   });
 
+  it("#7845: Runs on omits the model warning for a subscription the bot cannot use with Google", async () => {
+    const bot = {
+      ...stateWith().bots[0]!,
+      ownModels: { chats: 1 },
+      google: { choice: "Choose a model that works with Google." },
+    };
+    const state = stateWith({ bots: [bot] });
+    state.accounts.accounts[1]!.noGoogle = true;
+    await draw(createElement(MoveSheet, { bot, to: null, state, onClose: vi.fn() }));
+    await act(async () => byId("move-bot-choice-claude").props.onPress({ nativeEvent: {} }));
+    expect(found("move-bot-models")).toEqual([]);
+  });
+
+  it.each(["the agent", "all models", "one model"])(
+    "#7845: Works on checks Google access on the destination when it rules out %s",
+    async (blocked) => {
+      const why = "Choose a model that works with Google.";
+      const bot = {
+        ...stateWith().bots[0]!,
+        ownModels: { chats: 1 },
+        google: { choice: why, ...(blocked === "the agent" && { agents: { claude: why } }) },
+      };
+      const model = {
+        provider: "claude",
+        id: "small",
+        name: null,
+        available: true,
+        levels: [],
+        defaultLevel: null,
+      };
+      const machine = { ...MACHINES[0]! };
+      if (blocked !== "the agent") {
+        machine.models = [{ ...model, noGoogle: true }];
+        if (blocked === "one model") machine.models.push({ ...model, id: "large" });
+      }
+      const state = stateWith({ bots: [bot], workMachines: [machine] });
+      await draw(createElement(MoveSheet, { bot, to: machine.id, state, onClose: vi.fn() }));
+      expect(found("move-bot-models")).toHaveLength(blocked === "one model" ? 1 : 0);
+    },
+  );
+
   it("#7845: Runs on counts chats with their own effort too", async () => {
     const bot = { ...stateWith().bots[0]!, ownModels: { chats: 2, effort: true as const } };
     const state = stateWith({ bots: [bot], workMachines: [] });
