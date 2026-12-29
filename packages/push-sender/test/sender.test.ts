@@ -100,11 +100,52 @@ describe("the push sender", () => {
     const address = store.register(device, "old")!;
     expect(address).not.toBe("old");
     store.keep(address, "abcd");
+    const rollback = new DatabaseSync(path);
+    try {
+      rollback
+        .prepare("DELETE FROM devices WHERE token = ? AND address != ?")
+        .run(TOKEN, "replacement");
+      rollback
+        .prepare(
+          "INSERT INTO devices (address, token, environment) VALUES (?, ?, ?) ON CONFLICT (address) DO UPDATE SET token = excluded.token, environment = excluded.environment",
+        )
+        .run("replacement", TOKEN, "production");
+      expect(store.find("replacement")?.purpose).toBe("alerts");
+      expect(store.widgets(address)).toBe("abcd");
+    } finally {
+      rollback.close();
+    }
     const fresh = store.register(device)!;
     expect(fresh).not.toBe(address);
     expect(store.widgets(fresh)).toBeUndefined();
     expect(store.widgets(address)).toBeUndefined();
-    expect(store.find("old")?.purpose).toBe("alerts");
+    expect(store.find("replacement")?.purpose).toBe("alerts");
+  });
+
+  it("#7457: evicts the oldest snapshot first across addresses, preserving recent replacements", () => {
+    const store = openStore(":memory:", () => 1);
+    onTestFinished(() => store.close());
+    const addresses = Array.from({ length: 1025 }, (_, n) =>
+      store.register({ token: String(n), environment: "production", purpose: "widgets" })!,
+    );
+    for (const address of addresses.slice(0, -1)) store.keep(address, "abcd");
+    store.keep(addresses[0]!, "updated");
+    store.keep(addresses.at(-1)!, "last");
+    expect(store.widgets(addresses[1]!)).toBeUndefined();
+    expect(store.widgets(addresses[0]!)).toBe("updated");
+    expect(store.widgets(addresses[2]!)).toBe("abcd");
+    expect(store.widgets(addresses.at(-1)!)).toBe("last");
+  });
+
+  it("#7457: a client's widget read limit counts unknown addresses too", async () => {
+    const { post, register, pass } = await setUp();
+    const address = await register({ apnsToken: TOKEN, environment: "production", for: "widgets" });
+    for (let n = 0; n < 20; n++)
+      expect((await post("/widgets", { address: String(n) })).status).toBe(410);
+    expect((await post("/widgets", { address })).status).toBe(429);
+    expect((await post("/widgets", { address }, "another")).status).toBe(204);
+    pass(PUSH_WINDOW_MS);
+    expect((await post("/widgets", { address })).status).toBe(204);
   });
 
   it("#7457: keeps only the latest sealed widgets, for a week, and sends just a reload", async () => {
@@ -150,7 +191,7 @@ describe("the push sender", () => {
     const phone = { apnsToken: TOKEN, environment: "development" };
     const start = await register({ ...phone, for: "activity-start" });
     const address = await register({ ...phone, for: "activity" });
-    const attributes = { engineId: "engine", botId: "bot", taskId: "task" };
+    const attributes = { engineId: "engine", botId: "bot", taskId: "task", turnId: "turn" };
     const update = { address, event: "update", state: "working", since: 900.5, ...attributes };
     for (const bad of [
       { address: start },
@@ -161,6 +202,8 @@ describe("the push sender", () => {
       { since: -1 },
       { since: "soon" },
       { taskId: "" },
+      { turnId: undefined },
+      { turnId: "x".repeat(257) },
       { alert: "words" },
     ])
       expect((await post("/", { ...update, ...bad })).status).toBe(400);

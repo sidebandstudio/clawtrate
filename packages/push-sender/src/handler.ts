@@ -130,6 +130,7 @@ export function apnsPayload(moment: {
 
 export function createHandler(options: HandlerOptions): Handler {
   const { store, apns, now = Date.now, log = () => {} } = options;
+  const clientReads = windowLimit(20, PUSH_WINDOW_MS, now, 10_000);
   const reads = windowLimit(10, PUSH_WINDOW_MS, now);
   const refreshes = windowLimit(2, PUSH_WINDOW_MS, now);
   const starts = windowLimit(10, REGISTER_WINDOW_MS, now);
@@ -171,7 +172,8 @@ export function createHandler(options: HandlerOptions): Handler {
     return kept === undefined ? answer(429) : answer(200, { address: kept });
   };
 
-  const widgets = async (request: Request): Promise<Response> => {
+  const widgets = async (request: Request, client: string): Promise<Response> => {
+    if (!clientReads(client)) return answer(429);
     const body = (await readJson(request))?.body;
     if (!body || !printable(body.address, MAX_ADDRESS_CHARS) || Object.keys(body).length !== 1)
       return answer(400);
@@ -258,7 +260,8 @@ export function createHandler(options: HandlerOptions): Handler {
         const start = event === "start";
         const waiting = state === "needsYou";
         if (
-          Object.keys(body).length !== 7 ||
+          Object.keys(body).length !== 8 ||
+          !printable(turnId, MAX_ID_CHARS) ||
           (purpose === "activity-start" ? !start : event !== "update" && event !== "end") ||
           (event === "end"
             ? state !== "done" && state !== "stopped" && state !== "failed"
@@ -277,7 +280,7 @@ export function createHandler(options: HandlerOptions): Handler {
           "content-state": { state, since },
           ...(start && {
             "attributes-type": "BotActivity",
-            attributes: { engineId, botId, taskId },
+            attributes: { engineId, botId, taskId, turnId },
             "input-push-token": 1,
           }),
           ...((start || waiting) && {
@@ -316,7 +319,7 @@ export function createHandler(options: HandlerOptions): Handler {
     const { pathname } = new URL(request.url);
     if (pathname !== "/" && pathname !== "/register" && pathname !== "/widgets") return answer(404);
     if (request.method !== "POST") return answer(405);
-    if (pathname === "/widgets") return widgets(request);
+    if (pathname === "/widgets") return widgets(request, client);
     return pathname === "/register" ? register(request, client) : push(request);
   };
 }
