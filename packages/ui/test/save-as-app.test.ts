@@ -1,6 +1,4 @@
-// Whether a page in a chat offers "Save as app" (#7032): it doesn't, on a computer that has apps and
-// for someone who may keep them, with a page that has started and has something set on it. And with
-// the switch on, so it is right on the day it comes back: who it is offered to and what it sends.
+// What a chat page offers once it has controls, and what it sends to Apps.
 import type { ChatFile, ClawtrateBridge } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
@@ -28,17 +26,6 @@ vi.mock("react-dom", async (original) => ({
 vi.mock("../src/work/page-runtime.ts", () => ({
   pageRuntime: { frame: "<!doctype html><title>frame</title>", worker: "worker" },
 }));
-// As it ships, unless a test turns it on.
-const offer = vi.hoisted(() => ({ on: false }));
-vi.mock("../src/work/save-as-app.ts", async (original) => {
-  const { OFFERS_SAVE_AS_APP } = await original<{ OFFERS_SAVE_AS_APP: boolean }>();
-  return {
-    get OFFERS_SAVE_AS_APP() {
-      return offer.on || OFFERS_SAVE_AS_APP;
-    },
-  };
-});
-
 type Heard = (event: { source: unknown; data: unknown }) => void;
 const hearing = new Set<Heard>();
 const listeners = { addEventListener() {}, removeEventListener() {} };
@@ -61,7 +48,6 @@ let tree: Renderer | null = null;
 afterEach(async () => {
   if (tree) await act(async () => tree!.unmount());
   tree = null;
-  offer.on = false;
 });
 
 const PAGE = "<p>Budget</p>";
@@ -116,15 +102,9 @@ async function bar(othersChat = false) {
   return { names, press, sent };
 }
 
-it("#7032: a page isn't offered as an app, and keeps the rest of its bar", async () => {
-  const { names } = await bar();
-  expect(names).toEqual(["Save Budget.html", "Restart page", "Expand page"]);
-});
-
-it("#7032: once it is offered again, it sends the page with what is set on it, and only from a chat of one's own", async () => {
-  offer.on = true;
+it("#7032: Save as app keeps the page settings and is offered only in a chat of one's own", async () => {
   const { names, press, sent } = await bar();
-  expect(names).toContain("Save as app");
+  expect(names).toEqual(["Save as app", "Save Budget.html", "Restart page", "Expand page"]);
   await press("Save as app");
   expect(sent).toEqual([
     {

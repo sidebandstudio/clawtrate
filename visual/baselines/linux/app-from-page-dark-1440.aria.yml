@@ -74,6 +74,7 @@
     - group "Garden club budget":
       - text: Garden club budget
       - status
+      - button "Save as app"
       - button "Save Garden club budget.html"
       - button "Mark an edit"
       - button "Restart page"
