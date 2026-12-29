@@ -43,6 +43,7 @@ import {
   askId,
   botFile,
   defineTool,
+  goesOn,
   nextAskId,
   refuse,
   retriedTurns,
@@ -121,26 +122,30 @@ const read = <T>({ record }: ToolContext, kind: string, payload: Record<string, 
   return "refused" in answer ? refuse(answer.refused) : (answer.value as T);
 };
 
+function requestTurns(state: StateView, turnId: string | undefined): string[] {
+  const turn = turnId === undefined ? undefined : state.turn(turnId);
+  if (!turn) return [];
+  const turns = [...retriedTurns(state, turn), turn.id];
+  // Try again resends the message with a new turn. Typing the same words is a new request.
+  // shortcut: follow consecutive resends only, until messages link directly to their originals.
+  let sent = turn;
+  for (;;) {
+    const previous = state.turnBefore(turns[0]!);
+    if (!previous || (previous.status !== "stopped" && previous.status !== "failed")) break;
+    const id = state.message(sent.messageId)?.commandId;
+    if (!id?.startsWith(sendAgainPrefix(previous.messageId))) break;
+    if (turnPerson(state, previous.id) !== turnPerson(state, turn.id)) break;
+    turns.unshift(...retriedTurns(state, previous), previous.id);
+    sent = previous;
+  }
+  return turns;
+}
+
 /** The command an exact repeat of this call left, in this turn or one it runs again. */
 function repeated(context: ToolContext, tool: string, same: unknown) {
   const { record, turnId } = context;
   return record.view((state) => {
-    const turn = turnId === undefined ? undefined : state.turn(turnId);
-    const turns = turn === undefined ? [] : [...retriedTurns(state, turn), turn.id];
-    // Try again resends the message with a new turn. Typing the same words is a new request.
-    // shortcut: follow consecutive resends only, until messages link directly to their originals.
-    if (turn) {
-      let sent = turn;
-      for (;;) {
-        const previous = state.turnBefore(turns[0]!);
-        if (!previous || (previous.status !== "stopped" && previous.status !== "failed")) break;
-        const id = state.message(sent.messageId)?.commandId;
-        if (!id?.startsWith(sendAgainPrefix(previous.messageId))) break;
-        if (turnPerson(state, previous.id) !== turnPerson(state, turn.id)) break;
-        turns.unshift(...retriedTurns(state, previous), previous.id);
-        sent = previous;
-      }
-    }
+    const turns = requestTurns(state, turnId);
     for (const [at, id] of turns.entries())
       for (let n = 1; ; n += 1) {
         const receipt = state.receipt(askId(tool, id, same, n));
@@ -247,10 +252,29 @@ const newest = (app: KeptApp): number => app.proposed ?? app.version;
 
 export const readAppTool = defineTool({
   name: "read_app",
-  description: "Fields, versions and your latest source. Read before revise_app.",
-  input: { app: APP },
-  run({ app: appId }, context) {
+  description:
+    "Fields, versions and your latest source. Read before revise_app. Use show:true to put your existing app in chat when pointing to it or asked to open or show it. Omit when just logging entries.",
+  input: { app: APP, show: z.boolean().optional() },
+  async run({ app: appId, show: inChat }, context) {
     const { app } = reach(context, appId, "read");
+    if (inChat) {
+      // The shell can hide another bot's apps from someone who can read this chat.
+      if (app.botId !== context.botId)
+        return refuse("Only the bot that made an app can show it in chat.");
+      const { record, taskId, turnId } = context;
+      const { kind, source } = record.view((state) => state.appVersion(appId, app.version))!;
+      const page = await compileSource(kind, source, true);
+      if (context.signal.aborted || !goesOn(context)) return refuse("Cancelled.");
+      const current = reach(context, appId, "own").app;
+      const shown = record.view((state) =>
+        requestTurns(state, turnId).some((id) =>
+          state.filesHandedIn(taskId, id).some((file) => file.app === appId),
+        ),
+      );
+      if (shown) return { text: "Already shown in this run.", existed: true };
+      show(context, current, page);
+      return `Shown in chat: ${current.name}.`;
+    }
     const { versions } = read<{ versions: { n: number; note: string; state: string }[] }>(
       context,
       "app.get",
