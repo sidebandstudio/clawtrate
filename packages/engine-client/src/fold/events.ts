@@ -340,17 +340,6 @@ function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId
   };
 }
 
-/** The messages with `id` at the place it took as it went to its bot, if it took one (#6307). */
-function placed(messages: TaskRecord["messages"], id: string | undefined, ordinal: unknown) {
-  if (typeof ordinal !== "number") return messages;
-  const moved = change(
-    messages,
-    (message) => message.id === id,
-    (message) => ({ ...message, ordinal }),
-  );
-  return [...moved].sort(byOrdinal);
-}
-
 const editTurn = (record: TaskRecord, id: string, edit: (turn: Turn) => Turn): TaskRecord => ({
   ...record,
   turns: change(record.turns, (turn) => turn.id === id, edit),
@@ -375,6 +364,37 @@ const retryNow = (record: TaskRecord, { payload }: StoredEvent, now: Partial<Tur
 
 const deliveryIn = ({ payload }: StoredEvent) =>
   payload.delivery as NonNullable<AgentRequest["delivery"]>;
+
+/** The record without the message. What was passed over above it now stands above the one after it. */
+function withoutMessage(record: TaskRecord, messageId: string): TaskRecord {
+  const at = record.messages.findIndex(({ id }) => id === messageId);
+  if (at === -1) return record;
+  const messages = record.messages.filter(({ id }) => id !== messageId);
+  const above = record.skipped?.find(({ below }) => below === messageId);
+  const next = messages[at]?.id;
+  if (above === undefined || next === undefined) return { ...record, messages };
+  // With something passed over above that one too, the two are one place, from the older on.
+  const tooLarge = record.skipped!.some(
+    (each) => each.tooLarge && (each === above || each.below === next),
+  );
+  const skipped = record.skipped!.flatMap((each) => {
+    if (each !== above) return each.below === next ? [] : [each];
+    const { tooLarge: _, ...from } = above;
+    return [{ ...from, below: next, ...(tooLarge && { tooLarge: true as const }) }];
+  });
+  return { ...record, messages, skipped };
+}
+
+/**
+ * The record with the message at the place it took as it went to its bot, if it took one (#6307).
+ * What was passed over above it stays where it was.
+ */
+function placed(record: TaskRecord, id: string | undefined, ordinal: unknown): TaskRecord {
+  const message = record.messages.find((each) => each.id === id);
+  if (typeof ordinal !== "number" || message === undefined) return record;
+  const left = withoutMessage(record, message.id);
+  return { ...left, messages: [...left.messages, { ...message, ordinal }].sort(byOrdinal) };
+}
 
 const editRequest = (
   record: TaskRecord,
@@ -819,7 +839,7 @@ export const PROJECT: Record<string, Projector> = {
       handed: handedBy(event.payload, turn),
     }));
     const own = record.turns.find((turn) => turn.id === turnId)?.messageId;
-    return { ...began, messages: placed(record.messages, own, event.payload.ordinal) };
+    return placed(began, own, event.payload.ordinal);
   },
   // Begun on a machine whose link went before its message was given: it waits for that machine
   // again, as a message sent while it was away does, and nothing of it ran.
@@ -942,7 +962,11 @@ export const PROJECT: Record<string, Projector> = {
         ? { failureDetail: payload.failureDetail }
         : {}),
       ...ranOn(payload, turn),
-      ...runReport(payload.ranModel, payload.ranEffort),
+      ...runReport(
+        payload.ranModel,
+        payload.ranEffort,
+        ranOn(payload, turn).subscriptionId !== undefined,
+      ),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,
       ...recoveryBy(payload, turn),
@@ -1020,20 +1044,17 @@ export const PROJECT: Record<string, Projector> = {
             const { answeredAt: _, answeredBy: __, ...open } = request;
             return { ...open, status: "open", answer: null };
           });
-    return {
-      ...reopened,
-      turns,
-      messages: record.messages.filter((message) => message.id !== messageId),
-    };
+    return { ...withoutMessage(reopened, messageId), turns };
   },
   "message.steered"(record, event) {
     const { payload } = event;
     const messageId = text(payload, "messageId");
+    const told = placed(record, messageId, payload.ordinal);
     return {
-      ...record,
+      ...told,
       turns: record.turns.filter((turn) => turn.id !== text(payload, "queuedTurnId")),
       messages: change(
-        placed(record.messages, messageId, payload.ordinal),
+        told.messages,
         (message) => message.id === messageId,
         ({ handedAt: _, ...message }) => ({
           ...message,

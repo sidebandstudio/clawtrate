@@ -52,6 +52,7 @@ import {
   CHOSEN_REFUSED,
   importCommandId,
   isChosenPath,
+  labelBesideNamesake,
   newEntries,
   notReached,
   type Carry,
@@ -265,6 +266,9 @@ const cut = (text: string, max: number): string =>
 const labelOf = (theme: string | undefined): string | undefined =>
   checkLabel(theme ?? null) ?? undefined;
 
+/** The name a bot comes over with. */
+const nameOf = (bot: OpenClawBot): string => cut(bot.name.trim(), TITLE_MAX_CHARS) || bot.id;
+
 /** A schedule's own time zone, or this computer's: the one the other product ran it in. */
 const zoneOf = (tz: string | undefined): string =>
   tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -454,9 +458,16 @@ export function importReaders(options: {
           };
         });
         const model = modelOf(bot);
+        const namesakeLabel =
+          since === undefined
+            ? record.view((state) =>
+                labelBesideNamesake(state, found.product, nameOf(bot), labelOf(bot.theme)),
+              )
+            : undefined;
         return {
           source,
           name: bot.name,
+          ...(namesakeLabel === undefined ? {} : { namesakeLabel }),
           ...(model === undefined ? {} : { model }),
           picture,
           files,
@@ -1091,8 +1102,9 @@ export function importEffectHandlers(options: {
         if (botId === undefined) {
           const made = commit("import.bot", `bot:${hash(source)}`, {
             source,
-            name: cut(bot.name.trim(), TITLE_MAX_CHARS) || bot.id,
+            name: nameOf(bot),
             label: labelOf(bot.theme),
+            product,
             agent: typeof agent === "string" ? agent : agent[source],
             ...(here.has(source) && { wasHere: true }),
             picture:
