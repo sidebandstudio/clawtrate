@@ -130,11 +130,13 @@ const SEARCHED = `messages.id, messages.task_id, messages.role, messages.created
     ${BRIEF} AS brief,
     CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit`;
 const SEARCHED_PAGE = `WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
-    AND (? IS NULL OR messages.created_at < ?
-    OR (messages.created_at = ? AND messages.id < ?))
+    AND (messages.created_at, messages.id) < (?, ?)
   ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?`;
 
-/** One page of a search, the newest messages first, read by `messages_by_time` and no other way. */
+/**
+ * One page of a search, the newest messages first, read by `messages_by_time` and no other way. It
+ * starts at its cursor there: a cursor that may be null would walk past every page before.
+ */
 const SEARCH_PAGE = `SELECT ${SEARCHED}
   FROM messages INDEXED BY messages_by_time JOIN tasks ON tasks.id = messages.task_id
   ${SEARCHED_PAGE}`;
@@ -749,6 +751,9 @@ export function paging(payload: Payload): { limit: number; after: Cursor | null 
 export const afterValues = (after: Cursor | null) =>
   after === null ? [null, null, null, null] : [after.at, after.at, after.at, after.id];
 
+/** Where the first page of a search starts: after every message. */
+const NEWEST: Cursor = { at: Number.MAX_SAFE_INTEGER, id: "" };
+
 const optionalText = (payload: Payload, key: string): string | null | undefined => {
   const value = payload[key];
   if (value === undefined) return null;
@@ -860,11 +865,12 @@ export const TASK_READERS: Record<string, Reader> = {
       return { refused: "Bad read." };
     }
     const folded = fold(text);
+    const { at, id } = pages.after ?? NEWEST;
     // The newest messages after the cursor, at most `SEARCH_SCAN_ROWS`; the text only of a match.
     // The engine's own lines are not searched.
     const scanned = withFold(db)
       .prepare(searchPage(db, botId))
-      .all(folded, botId, botId, ...afterValues(pages.after), SEARCH_SCAN_ROWS);
+      .all(folded, botId, botId, at, id, SEARCH_SCAN_ROWS);
     const rows = scanned.filter((row) => row.hit !== null);
     const cursor = (row: Record<string, unknown>) => ({
       at: Number(row.created_at),
