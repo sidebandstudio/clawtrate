@@ -332,8 +332,9 @@ export const setBotModel = defineTool({
     if ("refused" in move) return refuse(move.refused);
     if ("unchanged" in move) return move.unchanged;
     // The one write the bot's settings send: a move names the agent and subscription with it.
-    const result = context.commit("bot.update", move.payload);
     const { row } = move;
+    const own = context.record.view((state) => state.tasksOnTheirOwn(row.id).length);
+    const result = context.commit("bot.update", move.payload);
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
     context.checks?.repaired(context, (bot) => bot.id === row.id);
     // Read back from the record, and the subscription's sign-in as its last look found it.
@@ -351,7 +352,11 @@ export const setBotModel = defineTool({
             listedNow.find((each) => each.id === bot.model) ?? { id: bot.model, name: bot.model },
           );
     const effortWords = bot.effort === null ? "" : `, effort ${bot.effort}`;
-    const runsOn = `${bot.name} now runs on ${subscriptionName(subscription)}, ${runs}${effortWords}.`;
+    const back =
+      own === 0 || bot.agent === row.agent
+        ? ""
+        : ` ${own === 1 ? "1 chat" : `${own} chats`} had a model or effort of ${own === 1 ? "its" : "their"} own and now ${own === 1 ? "uses" : "use"} ${bot.name}'s.`;
+    const runsOn = `${bot.name} now runs on ${subscriptionName(subscription)}, ${runs}${effortWords}.${back}`;
     // There the machine's own sign-in runs the bot, never this engine's.
     if (context.elsewhere) return runsOn;
     const signIn = subscription.isDefault

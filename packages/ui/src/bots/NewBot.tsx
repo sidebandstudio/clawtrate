@@ -111,6 +111,7 @@ import {
   choicesUsable,
   comesDue,
   createBecame,
+  endLost,
   connectionKey,
   createGoing,
   createsVersion,
@@ -151,7 +152,7 @@ import {
   FIRST_BOT_NAME,
   FIRST_BOT_RECONNECT_WAIT_MS,
   firstEffort,
-  firstBotModel,
+  firstBotStart,
   openCodeGoesTo,
   firstModel,
   goneLine,
@@ -701,9 +702,13 @@ export function NewBot({
   const readAgain = first || homeId || connection.engine;
   const readConnection = readAgain ? connection.connectedAt : null;
   const readGateway = readAgain ? connection.gatewayId : null;
+  /** The connection on which the look this dialog asks for has ended, whatever it found. */
+  const [lookedOn, setLookedOn] = useState<string | null>(null);
   useEffect(() => {
-    if (readAccounts && bridge.getState().botHomeId === homeId)
-      void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
+    const { connection: at, botHomeId: on } = bridge.getState();
+    if (!readAccounts || on !== homeId) return;
+    const ended = () => setLookedOn(connectionKey(at));
+    void bridge.invoke({ type: "refreshAccounts", named: true }).then(ended, ended);
   }, [bridge, readAccounts, readConnection, readGateway, homeId]);
   // First setup opens on its account step: the agents are looked for as it opens.
   useFindAccounts(connection, first);
@@ -719,15 +724,25 @@ export function NewBot({
   const heldChoices = held ? own.choices : null;
   // Whether it can be finished as it was sent: when it can't, none goes.
   const heldUsable = !held || canFinish(own, accounts, computer);
-  // Not known to be lost while its subscription's own look is still to come.
-  const heldLost =
+  const uncheckedIn = (listed: readonly GatewayAccount[]) =>
     held &&
-    ready &&
-    !heldUsable &&
-    !awaitsLook(
-      accounts.accounts.find((each) => each.id === own.choices.account),
+    awaitsLook(
+      listed.find((each) => each.id === own.choices.account),
       computer,
     );
+  const unchecked = uncheckedIn(accounts.accounts);
+  // Not known to be lost while its subscription's own look is still to come, or its engine is asked.
+  const heldLost = held && ready && !heldUsable && !unchecked && !own.ending;
+  // Its subscription's look ended with no result (#7012): the engine is asked to close its id. The
+  // bot it made opens. One it never had makes none any more, and the dialog is free again.
+  const ends =
+    held &&
+    ready &&
+    own.unconfirmed &&
+    own.made === undefined &&
+    !createGoing(own) &&
+    !preparing &&
+    (own.ending || (unchecked && lookedOn === connectionKey(connection)));
   // One that can't go at all: a subscription picked in its place ends it, and the next press is a
   // new Create (#3931). Never while it is on its way: its answer may still be the bot it made.
   const stuck = held && own.unconfirmed && !createGoing(own) && !preparing && heldLost ? own : null;
@@ -777,13 +792,27 @@ export function NewBot({
   const costs = stuck !== null && costChanged(stuck.choices, accounts);
   // Asked once a connection, and again once a bot is listed that wasn't.
   const asks =
-    costs && canSubmitHere && admin
-      ? [stuck.id, connectionKey(connection), listedSince(stuck, bots)].join("\n")
+    (costs || ends) && canSubmitHere && admin
+      ? [own?.id, connectionKey(connection), listedSince(own, bots)].join("\n")
       : null;
   useEffect(() => {
     const asked = keptAttempt(openedOn, first);
     if (asks === null || asked === null) return;
     let wanted = true;
+    if (ends) {
+      const still = () => uncheckedIn(bridge.getState().accounts.accounts);
+      void endLost(bridge, asked, first, still).then((became) => {
+        const now = keptAttempt(openedOn, first);
+        if (!wanted || now?.id !== asked.id || became === null) return;
+        if ("made" in became) return void attemptHeld(now, first, became.made);
+        attemptDone(now, first);
+        if (!first) setCreateRefused(became.refused);
+        announce(createRefusedWords(now.choices.name, became.refused));
+      });
+      return () => {
+        wanted = false;
+      };
+    }
     void createBecame(bridge, asked).then((became) => {
       const now = keptAttempt(openedOn, first);
       if (!wanted || now?.id !== asked.id || became === "later" || became === "never") return;
@@ -795,7 +824,9 @@ export function NewBot({
     return () => {
       wanted = false;
     };
-  }, [asks, bridge, openedOn, first, announce]);
+    // `uncheckedIn` goes by the Create's own subscription, which is never another's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asks, ends, bridge, openedOn, first, announce]);
   // The engine said after this opened that a Create of an earlier start made no bot: its form is back,
   // whole, while nothing is typed in this one. Before paint, and never over words of the person's.
   const takesForm = !held && !preparing && isBlank(draft);
@@ -853,10 +884,6 @@ export function NewBot({
       !accounts.accounts.some((each) => each.id === draft.account))
   )
     setDraft((was) => ({ ...was, ...unchosen, ...(staysHere && { named: was.named }) }));
-  const candidates =
-    first && ready
-      ? accounts.accounts.filter((account) => firstBotModel(accounts, account.id))
-      : [];
   // First setup starts on the plan that is signed in, shown chosen for the person to change. With
   // several usable accounts and none of them a signed-in plan, the person chooses: Create never
   // sends through an account picked for them unseen. One goes straight on.
@@ -869,10 +896,6 @@ export function NewBot({
     ready &&
     (signedIn ?? startShown) !== null &&
     nameAt(signedIn ?? startShown) === undefined;
-  const suggestion =
-    connection.engine && first && ready && signedIn === null && !firstGone
-      ? startingPlan(accounts, computer, clock)
-      : null;
   const keepsShown =
     connection.engine === true &&
     first &&
@@ -880,19 +903,17 @@ export function NewBot({
     signedIn === null &&
     !isBlank(draft) &&
     accounts.accounts.some((each) => each.id === startShown);
-  const starting = keepsShown ? startShown : suggestion;
-  const startsOn =
-    keepsShown ||
-    candidates.some((each) => each.id === starting) ||
-    awaitsLook(
-      accounts.accounts.find((each) => each.id === starting),
-      computer,
-    );
-  const firstPick = signedIn ?? (startsOn ? starting : null);
-  const firstChoice =
-    first && ready && !firstGone && (firstPick !== null || candidates.length <= 1)
-      ? firstBotModel(accounts, firstPick)
-      : null;
+  const { candidates, starting, firstPick, firstChoice } = firstBotStart(
+    first && ready ? accounts : null,
+    computer,
+    clock,
+    {
+      engine: connection.engine === true,
+      signedIn,
+      kept: keepsShown ? startShown : null,
+      gone: firstGone,
+    },
+  );
   const nowShown = firstChoice?.account.id ?? starting;
   if (connection.engine && signedIn === null && nowShown !== null && nowShown !== startShown)
     setStartShown(nowShown);

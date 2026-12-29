@@ -108,6 +108,7 @@ import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { requestBotSettings, setBotSettingsOpener } from "./bots/settings-request.ts";
+import { setChatOpener, type ChatOpener } from "./memory/source-chat.ts";
 import { leaveTaskModelRequest, setTaskModelOpener } from "./task-model-request.ts";
 import { waitingLine, waitingMachine, workPlace } from "./bots/works-on-words.ts";
 import { NewBot } from "./bots/NewBot.tsx";
@@ -186,7 +187,7 @@ import { useAppRequest } from "./apps/app-request.ts";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
 import { BriefShellContext, type BriefShell } from "./brief/BriefReply.tsx";
-import { botListStamp, shownStamp } from "./stamp.ts";
+import { botListStamp, sameShown, shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
@@ -2261,6 +2262,46 @@ export function Shell({
       openBring,
     ],
   );
+  // From a memory to the chat a bot saved it in (#6696), as Search opens a message.
+  const chatOpener = useRef<ChatOpener | null>(null);
+  const shownNow = JSON.stringify([
+    ...[taskKey, botHomeId, settingsShown, routinesOpen],
+    ...[state.connection.target, state.connection.gatewayId],
+  ]);
+  const shownLast = useRef(shownNow);
+  const chatAskedFrom = useRef<() => boolean>(() => false);
+  useLayoutEffect(() => {
+    shownLast.current = shownNow;
+    chatOpener.current = {
+      begin: () => {
+        chatAskedFrom.current = focusUnmoved();
+        const newest = choose();
+        return () => newest() && shownLast.current === shownNow;
+      },
+      open: ({ botId, key, messageId, said }) => {
+        // The keyboard goes to the chat, unless it went somewhere else meanwhile.
+        const follows = chatAskedFrom.current();
+        if (follows) (document.activeElement as HTMLElement | null)?.blur();
+        openFromSearch(
+          messageId === null
+            ? { kind: "task", botId, key, latest: true }
+            : { kind: "message", botId, key, messageId, said },
+          "",
+          follows,
+        );
+      },
+      done: briefShell.closeTask,
+    };
+  });
+  useEffect(
+    () =>
+      setChatOpener({
+        begin: () => chatOpener.current!.begin(),
+        open: (chat) => chatOpener.current!.open(chat),
+        done: (key) => chatOpener.current!.done(key),
+      }),
+    [],
+  );
   const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
   const [commandsShown] = useShowCommands();
   /** The open task's transcript as of the last render: what a reveal's frames read its items from. */
@@ -3495,6 +3536,15 @@ export function Shell({
               home={skipped ? { slot: signInSlot, onWaiting: setSignInWaits } : undefined}
               agents={engineAgents}
               accounts={state.accounts.accounts}
+              firstAccounts={
+                firstRunOn &&
+                state.accounts.status === "ready" &&
+                state.accounts.modelsStatus === "ready" &&
+                accountRead &&
+                sameShown(accountRead, state.connection)
+                  ? state.accounts
+                  : null
+              }
               computer={state.connection.computer ?? "this computer"}
               away={!state.connection.scopes.includes("owner")}
               hello={state.connection.hello}

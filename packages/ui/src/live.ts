@@ -58,6 +58,7 @@ import {
 import type { FolderWords, HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { availableScreen, machineName, sentence } from "./format.ts";
+import { refusalWords } from "./refusal-words.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
@@ -78,12 +79,7 @@ export function currentRun(transcript: Transcript | undefined): Run | undefined 
 export { folderWords, questionPending };
 export type { FolderWords };
 
-/**
- * A refusal's own words. In the desktop app they arrive after Electron's and the host's error name
- * ("Error invoking remote method '…': Error: …").
- */
-export const refusalWords = (message: string) =>
-  message.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "");
+export { refusalWords };
 
 const folderMessage = (message: string | null | undefined) => message && refusalWords(message);
 
