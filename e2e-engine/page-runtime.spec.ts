@@ -33,6 +33,8 @@ async function mount(
         if (event.data.log) document.body.dataset.log = event.data.log;
         if (typeof event.data.editing === "boolean")
           document.body.dataset.editing = String(event.data.editing);
+        if (typeof event.data.edited === "boolean")
+          document.body.dataset.edited = String(event.data.edited);
         if (event.data.appWrite) {
           const said = document.body.dataset.said ?? "[]";
           document.body.dataset.said = JSON.stringify([...JSON.parse(said), event.data]);
@@ -792,32 +794,65 @@ export default function App() {
   </main>;
 }`;
 
-test("#7032: leaving a field with unsaved text holds back a page refresh until cleared or saved", async ({
+for (const control of ["textarea", "select"]) {
+  test(`#7032: saving the same text in another field leaves the ${control} unsaved`, async ({
+    page,
+  }) => {
+    const html = `<input><textarea></textarea><select><option>A</option><option>B</option></select>
+      <script>
+        const note = document.querySelector("input");
+        note.oninput = () => localStorage.setItem("note", note.value);
+      </script>`;
+    const app = await mount(page, { html }, [], { app: { connected: true } });
+    const field = app.locator(control);
+    if (control === "select") {
+      await field.press("b");
+      await expect(field).toHaveValue("B");
+    } else await field.fill("a");
+    await app.locator("input").fill(control === "select" ? "B" : "a");
+    const host = page.locator("body");
+    await expect(host).toHaveAttribute("data-kept", /note/);
+    await expect(host).toHaveAttribute("data-edited", "true");
+    if (control === "select") await field.press("a");
+    else await field.clear();
+    await expect(host).toHaveAttribute("data-edited", "false");
+  });
+}
+
+test("#7032: choosing the original radio option clears the edit", async ({ page }) => {
+  const html = `<input type="radio" name="choice" checked><input type="radio" name="choice">
+    <output></output><script>document.querySelectorAll("input")[1].onchange = () =>
+      document.querySelector("output").textContent = "Changed"</script>`;
+  const app = await mount(page, { html }, [], { app: { connected: true } });
+  const host = page.locator("body");
+  await app.getByRole("radio").last().check();
+  await expect(app.locator("output")).toHaveText("Changed");
+  await expect(host).toHaveAttribute("data-edited", "true");
+  await app.getByRole("radio").first().check();
+  await expect(host).toHaveAttribute("data-edited", "false");
+});
+
+test("#7032: a field that saves trimmed text is clean, a write after an await leaves it unsaved", async ({
   page,
 }) => {
-  const html = `<input aria-label="Note"><input type="checkbox"><button>Save</button><output></output>
-    <script>
-      const field = document.querySelector("input");
-      document.querySelector("button").onclick = () => localStorage.setItem("note",field.value);
-      document.querySelector("[type=checkbox]").onchange = () => {
-        setTimeout(() => document.querySelector("output").textContent = "Checked", 400);
-      };
-    </script>`;
+  const html = `<input><textarea></textarea><script>
+    const field = document.querySelector("input");
+    field.oninput = () => localStorage.setItem("note", field.value.trim());
+    const later = document.querySelector("textarea");
+    later.oninput = async () => { await Promise.resolve(); localStorage.setItem("later", later.value); };
+  </script>`;
   const app = await mount(page, { html }, [], { app: { connected: true } });
-  const field = app.getByRole("textbox");
   const host = page.locator("body");
-  await field.fill("Not added");
-  await app.getByRole("checkbox").check();
-  await expect(app.locator("output")).toHaveText("Checked");
-  await expect(host).toHaveAttribute("data-editing", "true");
-  await field.clear();
-  await field.blur();
+  await app.locator("input").fill(" a ");
+  await expect(host).toHaveAttribute("data-kept", '[["note","a"]]');
+  await expect(host).toHaveAttribute("data-edited", "false");
+  await app.locator("input").pressSequentially("b ");
+  await app.locator("input").blur();
   await expect(host).toHaveAttribute("data-editing", "false");
-  await field.fill("Ready");
-  await expect(host).toHaveAttribute("data-editing", "true");
-  await app.getByRole("button").click();
-  await expect(host).toHaveAttribute("data-kept", '[["note","Ready"]]');
-  await expect(host).toHaveAttribute("data-editing", "false");
+  await expect(host).toHaveAttribute("data-edited", "false");
+  await app.locator("textarea").fill("b");
+  await expect(host).toHaveAttribute("data-kept", /later/);
+  await expect(host).toHaveAttribute("data-edited", "true");
 });
 
 test("#6634: an app's page lists its records as they change, and a write resolves once it is in", async ({

@@ -96,53 +96,21 @@
   let idle;
   let editing = false;
   let pointerDown = false;
-  const typed = new Set();
-  let stored;
-
-  function savedText(value) {
-    const text = new Set([value]);
-    try {
-      JSON.parse(value, (_, item) => {
-        if (typeof item === "string") text.add(item);
-        return item;
-      });
-    } catch {
-      // Storage can hold plain text too.
-    }
-    return text;
-  }
 
   // Blur can be the start of a click. Wait for the worker to handle that click and flush storage.
-  function edit(type, target) {
-    if (
-      type === "input" &&
-      (target.localName === "textarea" || /^(text|number|search)$/.test(target.type))
-    )
-      typed.add(target);
-    if (type === "kept") {
-      for (const [key, value] of target) {
-        if (!typed.size) break;
-        const before = stored.get(key);
-        if (before === value) continue;
-        const prior = before === undefined ? new Set() : savedText(before);
-        const now = savedText(value);
-        for (const field of typed)
-          if (now.has(field.value) && !prior.has(field.value)) typed.delete(field);
-      }
-    }
+  function edit(type) {
     if (type === "pointerdown") pointerDown = true;
     if (type === "pointerup" || type === "pointercancel") pointerDown = false;
     if (!editing) tell({ editing: true });
     editing = true;
     clearTimeout(idle);
     idle = setTimeout(() => {
-      for (const field of typed) if (!field.isConnected || !field.value) typed.delete(field);
       if (
-        typed.size ||
         pointerDown ||
-        document.activeElement?.matches(
-          "textarea,select,input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset])",
-        )
+        (!editedFields.size &&
+          document.activeElement?.matches(
+            "textarea,select,input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset])",
+          ))
       )
         return;
       worker?.postMessage({ idle });
@@ -210,13 +178,28 @@
   function observeField(field) {
     if (!editedFields.has(field)) originalFields.set(field, fieldState(field));
   }
-  function checkFields() {
+  function sameGroup(field, other) {
+    return (
+      field.type === "radio" &&
+      field.name &&
+      other?.type === "radio" &&
+      field.name === other.name &&
+      field.form === other.form
+    );
+  }
+  function checkFields(saved) {
     if (!editedFields.size) return;
     for (const field of editedFields) {
       // A partial number such as "-" still shows in the field, but its value is empty.
       if (field.isConnected && field.type === "number" && field.validity.badInput) continue;
       const now = fieldState(field);
-      if (!field.isConnected || now === "" || now === originalFields.get(field)) {
+      if (
+        field === saved ||
+        sameGroup(field, saved) ||
+        !field.isConnected ||
+        now === "" ||
+        now === originalFields.get(field)
+      ) {
         editedFields.delete(field);
         observeField(field);
       }
@@ -635,8 +618,6 @@
     markSheet.textContent = on ? "*{cursor:crosshair!important}" : "";
     if (!on) tell({ hover: null });
   }
-  document.addEventListener("input", editField, true);
-  document.addEventListener("click", editField, true);
   document.addEventListener("reset", () => queueMicrotask(checkFields), true);
   document.addEventListener("submit", (event) => event.preventDefault());
   for (const type of [
@@ -679,7 +660,7 @@
           )
         ) {
           if (type !== "focusin" && type !== "focusout") synced = false;
-          edit(type, target);
+          edit(type);
         }
         if (!id) return;
         const props = {};
@@ -714,8 +695,12 @@
           // Checking any other member in an older paint would uncheck the new selection.
           if (target.type === "radio" && target.name)
             for (const other of body.querySelectorAll('input[type="radio"]'))
-              if (other.name === target.name) edits.set(other, edit);
+              if (sameGroup(target, other)) {
+                edits.set(other, edit);
+                if (event.isTrusted) editedFields.add(other);
+              }
         }
+        if (type === "input" || type === "click") editField(event);
         worker.postMessage({
           type,
           id,
@@ -909,7 +894,6 @@
       kept: pageValuesOf(data.kept) ?? [],
       ...(asApp && { app: { connected: data.app.connected === true } }),
     };
-    stored = new Map(input.kept);
     if (
       template.content.querySelector('script[src],script[type="module"],link[rel="stylesheet"]')
     ) {
@@ -1004,8 +988,8 @@
         const kept = pageValuesOf(msg.kept);
         if (kept) {
           tell({ kept });
-          if (typed.size) edit("kept", kept);
-          stored = new Map(kept);
+          const field = nodes.get(msg.field);
+          if (field && edits.get(field) === msg.edit) checkFields(field);
         }
       }
       if (asApp && Number.isSafeInteger(msg.appWrite?.n)) {

@@ -36,12 +36,13 @@ const pageValuesOf = (pairs) => {
 };
 // What the person set on this result before, as the host gave it back (see `storage`).
 const given = new Map(pageValuesOf(env.pageInput.kept) ?? []);
-// Sent in a microtask, so once for all that one handler wrote (see `storage`).
+// Batch writes until the field handler returns or the next microtask.
+let savingField = false;
 let unsent = false;
-const sendGiven = () => {
+const sendGiven = (field, edit) => {
   if (!unsent) return;
   unsent = false;
-  send({ kept: Array.from(given) });
+  send({ kept: Array.from(given), field, edit });
 };
 const givenChanged = () => {
   if (unsent) return;
@@ -529,12 +530,14 @@ const storage = (kept = new Map(), changed) => {
       const name = String(key);
       const text = String(value);
       if (kept.get(name) !== text) write(name, text);
+      // Trimming a trailing space can save exactly the same text.
+      else if (savingField) changed?.();
     },
     removeItem: (key) => {
-      if (kept.delete(String(key))) changed?.();
+      if (kept.delete(String(key)) || savingField) changed?.();
     },
     clear: () => {
-      if (!kept.size) return;
+      if (!kept.size && !savingField) return;
       kept.clear();
       changed?.();
     },
@@ -1123,11 +1126,15 @@ env.addEventListener("message", ({ data }) => {
     cancelable: true,
     ...data.props,
   });
+  savingField = data.type === "input" || data.type === "change";
   try {
     node.dispatchEvent(event);
     if (bubbles && !event.cancelBubble)
       env.dispatchEvent(Object.assign(new HostEvent(data.type, { cancelable: true }), data.props));
   } finally {
+    // Only writes made during this dispatch belong to the field, never one after an await.
+    if (savingField) sendGiven(data.id, data.edit);
+    savingField = false;
     lift();
     // Mouse movement can be frequent even on a static page. Mutations already
     // schedule a paint. A control edit may change a property without a mutation.
