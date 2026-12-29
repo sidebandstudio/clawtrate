@@ -5,7 +5,9 @@ import { expect, it } from "vitest";
 
 it("#3781: every local Expo module has a caller in the iPhone app", () => {
   const cwd = join(import.meta.dirname, "..");
-  const registered = globSync("modules/*/expo-module.config.json", { cwd }).flatMap((path) => {
+  const registered = globSync("{modules,config/widgets}/*/expo-module.config.json", {
+    cwd,
+  }).flatMap((path) => {
     const config = JSON.parse(readFileSync(join(cwd, path), "utf8")) as {
       apple: { modules: string[] };
     };
