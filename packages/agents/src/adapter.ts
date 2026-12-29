@@ -1029,8 +1029,9 @@ export interface TryingAgain {
 }
 
 /**
- * The turn's model is asked again (`trying`), or answers again (null). It is over too with the
- * turn's next message, work item or request, and with its end, whether or not null is said.
+ * The turn's own model is asked again (`trying`), or answers again (null). Null comes before the
+ * first of what it answered, and only for that: what a helper says or a call gives back meanwhile
+ * ends nothing. The turn's end ends it with no null.
  */
 export interface TryingAgainEvent {
   readonly type: "trying_again";

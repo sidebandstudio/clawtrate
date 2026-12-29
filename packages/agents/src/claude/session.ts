@@ -1037,16 +1037,24 @@ export class ClaudeSession implements AgentSession {
       return;
     }
     if (message.type === "system" && this.#tracked(message)) return;
+    const answers = this.#answering !== "ended" && !turn?.queued ? turn : null;
     if (message.type === "system" && message.subtype === "api_retry") {
       const trying = tryingAgain(message);
-      if (!turn?.begun || turn.stopping || trying === undefined) return;
-      turn.tryingAgain = true;
-      this.#emit({ type: "trying_again", turnId: turn.id, trying });
+      if (!answers?.begun || answers.stopping || trying === undefined) return;
+      // It doesn't say whose request it was. While the turn waits for a call of its own it asks its
+      // model nothing: the request is a helper's.
+      if (this.#translator.ownCallRuns(answers.id)) return;
+      answers.tryingAgain = true;
+      this.#emit({ type: "trying_again", turnId: answers.id, trying });
       return;
     }
-    if (turn?.tryingAgain && (message.type === "stream_event" || message.type === "assistant")) {
-      turn.tryingAgain = false;
-      this.#emit({ type: "trying_again", turnId: turn.id, trying: null });
+    if (
+      answers?.tryingAgain &&
+      (message.type === "stream_event" || message.type === "assistant") &&
+      message.parent_tool_use_id === null
+    ) {
+      answers.tryingAgain = false;
+      this.#emit({ type: "trying_again", turnId: answers.id, trying: null });
     }
     if (message.type === "rate_limit_event") {
       this.#limit = message.rate_limit_info;
@@ -1055,8 +1063,8 @@ export class ClaudeSession implements AgentSession {
     }
     if (message.type === "result") return this.#result(message, stamp);
     if (message.type === "assistant") this.#answeredBy(message);
-    if (turn && this.#answering !== "ended" && !turn.queued) {
-      for (const event of this.#translator.events(message, turn.id)) this.#emit(event);
+    if (answers) {
+      for (const event of this.#translator.events(message, answers.id)) this.#emit(event);
     }
   }
 

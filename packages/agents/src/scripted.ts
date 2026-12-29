@@ -91,7 +91,10 @@ export type ScriptStep =
   | { readonly type: "limits"; readonly limits: AgentLimits }
   /** Says what was used so far, as a program does once a call to its model came back. */
   | ({ readonly type: "usage" } & Pick<UsageEvent, "of" | "count" | "atLeast" | "covers">)
-  /** Says its model is asked again, or answers again, as a program does while it retries. */
+  /**
+   * Says its model is asked again, or answers again, as a program does while it retries. It says by
+   * itself that the model answers before its next words, call or question, a helper's left out.
+   */
   | ({ readonly type: "trying_again" } & Pick<TryingAgainEvent, "trying">)
   /** Reports what it offers by name, as a program does when it learns it or it changes. */
   | { readonly type: "commands"; readonly commands: readonly AgentCommand[] }
@@ -229,9 +232,19 @@ interface Turn {
   steers: string[];
   /** Resumes a `heed` step waiting for a steer. */
   heeding: (() => void) | null;
+  /** It said its model is asked again, and no step of its own came since. */
+  trying: boolean;
 }
 
 type Ending = Extract<ScriptStep, { type: "end" }>;
+
+/** Whether the turn's own model answered for this step to come: words, a call begun or a question. */
+function modelAnswered(step: ScriptStep): boolean {
+  if (step.type === "work")
+    return step.within === undefined && (step.status ?? "running") === "running";
+  if (step.type === "ask") return step.within === undefined;
+  return ["say", "tool", "use", "heed"].includes(step.type);
+}
 
 class ScriptedSession implements AgentSession {
   readonly #options: ScriptedAgentOptions;
@@ -299,6 +312,7 @@ class ScriptedSession implements AgentSession {
       found: "",
       steers: [],
       heeding: null,
+      trying: false,
     };
     this.#turn = turn;
     this.#emit({ type: "turn_started", turnId: turn.id });
@@ -363,6 +377,10 @@ class ScriptedSession implements AgentSession {
     for (const step of script) {
       if (this.#turn !== turn) return;
       if (step.type === "end") return this.#end(turn, step);
+      if (turn.trying && modelAnswered(step)) {
+        turn.trying = false;
+        this.#emitFor(turn, { type: "trying_again", turnId: turn.id, trying: null });
+      }
       if (step.type === "say") this.#say(turn, step);
       else if (step.type === "work") {
         const { id, kind, title, within, detail, input, changes, reads, onlyReads } = step;
@@ -411,7 +429,10 @@ class ScriptedSession implements AgentSession {
           this.#say(turn, { type: "say", pieces: [step.reply(answer)] });
       } else if (step.type === "limits") {
         this.#emit({ type: "limits", limits: step.limits });
-      } else if (step.type === "usage" || step.type === "trying_again") {
+      } else if (step.type === "usage") {
+        this.#emitFor(turn, { ...step, turnId: turn.id });
+      } else if (step.type === "trying_again") {
+        turn.trying = step.trying !== null;
         this.#emitFor(turn, { ...step, turnId: turn.id });
       } else if (step.type === "commands") {
         this.#emit({ type: "commands", commands: step.commands });

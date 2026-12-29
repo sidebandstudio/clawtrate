@@ -852,14 +852,35 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(of(watched.events, "message")).toEqual([]);
   });
 
-  /** What the usage limit's turn says of its retries, each retry's frame given by `edit`. */
-  async function retried(edit: (frame: Record<string, unknown>, nth: number) => unknown) {
+  /**
+   * What the usage limit's turn says of its retries, each retry's frame given by `edit`, with what
+   * `before` gives put in before a retry, and before the answer as `nth` 11.
+   */
+  async function retried(
+    edit: (frame: Record<string, unknown>, nth: number) => unknown,
+    before: (nth: number, own: string) => Record<string, unknown>[] = () => [],
+  ) {
     let nth = 0;
-    const played = play(
-      edited("usage_limit", (frame) =>
-        frame.subtype === "api_retry" ? edit(frame, ++nth) : frame,
-      ),
+    const recording = edited("usage_limit", (frame) =>
+      frame.subtype === "api_retry" ? edit(frame, ++nth) : frame,
     );
+    const session_id = recording.metadata?.nativeSessionId;
+    let own = "";
+    nth = 0;
+    const entries = recording.entries.flatMap((entry): Recording["entries"] => {
+      const { frame } = entry as { frame?: Record<string, unknown> };
+      if (frame?.type === "prompt.offer") own = (frame.message as { uuid: string }).uuid;
+      if (frame?.subtype !== "api_retry" && frame?.type !== "assistant") return [entry];
+      const put = before(++nth, own).map((each, n) => {
+        const uuid = `00000000-0000-4000-8000-${String(nth * 100 + n).padStart(12, "0")}`;
+        return { ...each, uuid, session_id };
+      });
+      return [
+        ...put.map((frame) => ({ type: "emit_inbound" as const, label: "put in", frame })),
+        entry,
+      ];
+    });
+    const played = play({ ...recording, entries });
     const watched = await open(played);
     const text = prompts(played.recording)[0]!;
     await watched.session.startTurn({ turnId: "t1", text, files: [] });
@@ -904,12 +925,86 @@ describe("the Claude Code adapter, against recordings", () => {
     for (const each of PRIVATE) expect(everywhere).not.toContain(each);
   });
 
-  it("#7313: a retry whose numbers say no attempt is not said", async () => {
+  it("#7313: a retry whose numbers say no attempt is not said, and the next one is", async () => {
     const odd = [0, -1, 1.5, "2", null, undefined, 11];
-    const { said } = await retried((frame, nth) =>
-      nth <= odd.length ? { ...frame, attempt: odd[nth - 1] } : { ...frame, max_retries: "10" },
+    const { said } = await retried((frame, nth) => {
+      if (nth <= odd.length) return { ...frame, attempt: odd[nth - 1] };
+      return nth === 10 ? frame : { ...frame, max_retries: "10" };
+    });
+    expect(said).toEqual([{ attempt: 10, of: 10, reason: "rate_limit" }, null]);
+  });
+
+  /** A reply of the model's, a helper's with `parent`, with one call in it. */
+  const calls = (id: string, parent: string | null) => ({
+    type: "assistant",
+    parent_tool_use_id: parent,
+    message: {
+      ...{ id: `msg-${id}`, type: "message", role: "assistant", model: "claude-sonnet-4-6" },
+      content: [{ type: "tool_use", id, name: "Read", input: { file_path: "/tmp/notes.md" } }],
+    },
+  });
+  /** What that call gave back. */
+  const gave = (id: string, parent: string | null) => ({
+    type: "user",
+    parent_tool_use_id: parent,
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "Ok." }] },
+  });
+  const attempts = (said: ({ attempt: number } | null)[]) =>
+    said.map((trying) => trying?.attempt ?? null);
+
+  it("#7313: a helper at work beside the turn ends nothing: only the turn's own model does", async () => {
+    const helper = "toolu_helper";
+    const { said, events } = await retried(
+      (frame) => frame,
+      (nth) =>
+        nth === 4 || nth === 11
+          ? [
+              {
+                type: "stream_event",
+                parent_tool_use_id: helper,
+                event: { type: "message_start", message: { id: `msg-stream-${nth}` } },
+              },
+              {
+                ...calls(`think-${nth}`, helper),
+                message: {
+                  ...calls(`think-${nth}`, helper).message,
+                  content: [{ type: "thinking", thinking: "The notes.", signature: "" }],
+                },
+              },
+              calls(`toolu_${nth}`, helper),
+              gave(`toolu_${nth}`, helper),
+            ]
+          : [],
     );
-    expect(said).toEqual([]);
+    expect(attempts(said)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, null]);
+    // The helper's work was shown, all of it before the turn's own model ended it.
+    const last = events.findLastIndex(({ type }) => type === "work_item");
+    expect(of(events, "work_item").length).toBeGreaterThanOrEqual(6);
+    expect(events.findIndex((each) => each.type === "trying_again" && each.trying === null)).toBe(
+      last + 1,
+    );
+  });
+
+  it("#7313: while the turn waits for a call of its own, a retry is a helper's and isn't said", async () => {
+    const { said } = await retried(
+      (frame) => frame,
+      (nth) =>
+        nth === 4 ? [calls("toolu_own", null)] : nth === 6 ? [gave("toolu_own", null)] : [],
+    );
+    expect(attempts(said)).toEqual([1, 2, 3, null, 6, 7, 8, 9, 10, null]);
+  });
+
+  it("#7313: a retry that belongs to work of an ended turn isn't said of this one", async () => {
+    const at = (uuid: string) => ({
+      ...{ type: "system", subtype: "status", status: "requesting" },
+      user_message_uuids: [uuid],
+    });
+    const { said } = await retried(
+      (frame) => frame,
+      (nth, own) =>
+        nth === 4 ? [at("00000000-0000-4000-8000-0000000000ff")] : nth === 6 ? [at(own)] : [],
+    );
+    expect(attempts(said)).toEqual([1, 2, 3, 6, 7, 8, 9, 10, null]);
   });
 
   it("reports each limit window it is told of, once a value in it changes", async () => {

@@ -171,6 +171,32 @@ describe("a model that is asked again", () => {
     expect(tryings(await sofar(reads))).toEqual([null]);
   });
 
+  it("#7313: a helper's step and a call that ends don't end it", async () => {
+    const bot = holding([
+      { type: "work", id: "own", kind: "command", title: "Look" },
+      again(1),
+      HOLD,
+      { type: "work", id: "helper", kind: "command", title: "Read", within: "own" },
+      { type: "work", id: "own", kind: "command", title: "Look", status: "completed" },
+      HOLD,
+      { type: "say", pieces: ["Done."] },
+    ]);
+    const e = await engine(bot.agent);
+    const reads = await app(e);
+    const ended = e.wrote("turn.ended");
+    e.send();
+    await bot.held();
+    expect(tryings(await sofar(reads))).toHaveLength(1);
+    bot.go();
+    await bot.held();
+    const frames = await sofar(reads);
+    expect(frames.length).toBeGreaterThan(0);
+    expect(tryings(frames)).toEqual([]);
+    bot.go();
+    await ended;
+    expect(tryings(await sofar(reads))).toEqual([null]);
+  });
+
   it("#7313: it is over with a Stop", async () => {
     const bot = holding([again(1), HOLD]);
     const e = await engine(bot.agent);

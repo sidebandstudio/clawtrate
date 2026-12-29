@@ -60,6 +60,13 @@ export class Translator {
     return this.#tools.has(id);
   }
 
+  /** Whether a call the turn itself made is under way, so that its model isn't asked meanwhile. */
+  ownCallRuns(turnId: string): boolean {
+    return [...this.#tools.values()].some(
+      (item) => item.turnId === turnId && item.within === undefined,
+    );
+  }
+
   events(message: SDKMessage, turnId: string): AgentEvent[] {
     if (message.type === "stream_event") {
       if (message.parent_tool_use_id !== null) return [];

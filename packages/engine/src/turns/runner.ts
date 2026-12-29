@@ -2923,8 +2923,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     if (event.type === "loading") return loading?.set(taskId, event.loading);
-    if (event.type === "trying_again" && event.trying !== null)
-      return live.tryAgain(taskId, turn.id, event.trying);
+    // Over only as its adapter says so or the turn ends: other events can be a helper's.
+    if (event.type === "trying_again")
+      return event.trying === null
+        ? live.triedAgain(taskId, turn.id)
+        : live.tryAgain(taskId, turn.id, event.trying);
     // Kept as the turn ends, in that commit, whatever ends it.
     if (event.type === "usage") {
       const { type: _type, turnId: _turnId, ...said } = event;
@@ -2934,9 +2937,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       else turn.usage.set(held.ownFolder, { ...said, of: "turn", conversation: null });
       return;
     }
-    // The model answered: a word, a step or the end, whichever comes first.
-    live.triedAgain(taskId, turn.id);
-    if (event.type === "trying_again") return;
     if (
       event.type !== "turn_ended" &&
       (event.type !== "message" || `${turn.prefix}/${event.id}` !== turn.echo)
@@ -3101,6 +3101,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return;
       }
       case "turn_ended": {
+        // It can go on in another session from here.
+        live.triedAgain(taskId, turn.id);
         if (event.outcome === "failed" && isTooLong(event.failure)) {
           return tooLong(turn, held, event.failure);
         }

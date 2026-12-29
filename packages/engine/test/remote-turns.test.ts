@@ -4997,6 +4997,23 @@ describe("the home's remote adapter", () => {
     expect(seen.filter(({ type }) => type === "loading")).toEqual([said(true), said(false)]);
   });
 
+  it("#7313: a machine says nothing home of a model that is asked again, and all the rest of the run", async () => {
+    const trying = { attempt: 1, of: 10, reason: "rate_limit" } as const;
+    const agent = scripted([
+      { type: "trying_again", trying },
+      { type: "say", pieces: ["Hi."] },
+    ]);
+    const at = await machineAndFakeHome(agent);
+    await at.open("s1")();
+    const turn = { turnId: "t1", text: "Hello.", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
+    const events = () =>
+      at.heard.flatMap((body) => (body.kind === "event" ? [body.event as AgentEvent] : []));
+    await settle(() => expect(events().map(({ type }) => type)).toContain("turn_ended"));
+    expect(events().map(({ type }) => type)).toContain("message");
+    expect(events().map(({ type }) => type)).not.toContain("trying_again");
+  });
+
   it("#7313: takes nothing from a machine of a model that is asked again, and the run goes on", async () => {
     const { sent, link, adapter } = linked();
     const opening = adapter.openSession(input);
