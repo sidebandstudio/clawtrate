@@ -4,7 +4,7 @@ import {
   emptyActivity,
   initialState,
   newRun,
-  SENT_AGAIN_KEPT,
+  SENT_AGAIN,
   type ClawtrateBridge,
   type Run,
   type Transcript,
@@ -36,7 +36,12 @@ const transcript = {
 async function retried(why: string) {
   const connection = {
     ...initialState.connection,
-    ...{ status: "connected" as const, engine: true as const, connectedAt: NOW },
+    ...{
+      status: "connected" as const,
+      engine: true as const,
+      connectedAt: NOW,
+      gatewayId: "engine-a",
+    },
   };
   const bridge = {
     info: { kind: "desktop", version: "test" },
@@ -54,14 +59,18 @@ async function retried(why: string) {
   const [button] = tree.root.findAll(
     (node) => node.type === "button" && textOf(node) === "Try again",
   );
+  expect(button!.props.disabled).not.toBe(true);
   await act(async () => (button!.props.onClick as (event: object) => void)({}));
   const said = tree.root.findAll((node) => node.props["data-testid"] === "retry-error");
   return textOf(said[0]!).trim();
 }
 
 it("#7254: a message that went again is said to have gone, and one that didn't, that it couldn't", async () => {
-  const kept = `${SENT_AGAIN_KEPT} The bot has already read this message.`;
-  expect(await retried(kept)).toBe(kept);
+  for (const rest of [
+    "The original couldn't be removed. The bot has already read this message.",
+    "Clawtrate couldn't confirm that the original was removed.",
+  ])
+    expect(await retried(`${SENT_AGAIN} ${rest}`)).toBe(`${SENT_AGAIN} ${rest}`);
   expect(await retried("That task is archived.")).toBe(
     "Couldn't send it again: That task is archived.",
   );

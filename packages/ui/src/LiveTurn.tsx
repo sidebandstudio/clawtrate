@@ -44,7 +44,7 @@ import {
   isPersonsOwn,
   isTerminal,
   refusedWeekLimit,
-  SENT_AGAIN_KEPT,
+  SENT_AGAIN,
   type Bot,
   type OutgoingMessage,
   type Run,
@@ -648,7 +648,7 @@ function RunEndingCard({
   const [retryError, setRetryError] = useState<string | null>(null);
   /** Try again refused at the bot's weekly limit. */
   const [atLimit, setAtLimit] = useState<AtWeekLimit | null>(null);
-  const retrySaid = retryError?.includes(SENT_AGAIN_KEPT)
+  const retrySaid = retryError?.includes(SENT_AGAIN)
     ? retryError
     : `Couldn't send it again: ${retryError}`;
   const beforeRetry = () => {
