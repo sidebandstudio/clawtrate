@@ -1205,7 +1205,17 @@ test.describe("When this Mac's background bots count as on screen", () => {
     await ready(page);
     await page.evaluate(() => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-      clawtrateFixture.setState((state) => ({ ...state, bots: [], tasksByBot: {} }));
+      // Another engine than the one whose chat is open: that chat would stay (#7283).
+      clawtrateFixture.setState((state) => {
+        const connection = { ...state.connection, gatewayId: "engine-without-bots" };
+        const { gatewayId, target, connectedAt } = connection;
+        const read = { gatewayId, target, connectedAt };
+        return {
+          ...state,
+          ...{ connection, bots: [], tasksByBot: {} },
+          discovery: { ...state.discovery, tasksRead: read, botsRead: read },
+        };
+      });
     });
     const first = page.getByRole("heading", { name: "Set up your first bot" });
     await expect(first).toBeVisible();
