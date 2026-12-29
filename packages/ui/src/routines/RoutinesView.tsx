@@ -84,6 +84,7 @@ import { useReadRun, type Reading } from "./readRun.ts";
 import { UnreadRunsLine, useUnreadRuns } from "./UnreadRuns.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import {
+  inSentence,
   lastCutOff,
   ownerOf,
   routineZone,
@@ -482,7 +483,7 @@ function Page({
           ) : routine.schedule.kind === "at" ? (
             "Runs once."
           ) : (
-            `Runs ${schedule.written ? `on "${schedule.text}"` : schedule.text[0]!.toLowerCase() + schedule.text.slice(1)}.`
+            `Runs ${schedule.written ? `on "${schedule.text}"` : inSentence(schedule.text)}.`
           )}
         </p>
       )}
