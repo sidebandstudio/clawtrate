@@ -4,7 +4,6 @@
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Bot, ClawtrateState, Task } from "@clawtrate/core";
-import { threadLinkMarkdown } from "@clawtrate/core";
 import { draftHome, followDraft, writeDraftTasks } from "../src/Composer.tsx";
 import { writeDraftChips } from "../src/draft-chips.ts";
 import { GONE_WORDS as W, type GoneChat } from "../src/gone-chat.ts";
@@ -42,6 +41,8 @@ const lists = {
       },
     }) as unknown as ClawtrateState,
 };
+/** An engine's id as one is made: a chat's link can be written only for such an id. */
+const ENGINE = "5f0c6a52-3b1d-4e7a-9c84-2d6b8e1f7a30";
 let chats = 0;
 /** A chat of its own for each check, deleted; and where its unsent words are kept. */
 function deleted(more: Partial<GoneChat> = {}) {
@@ -52,7 +53,7 @@ function deleted(more: Partial<GoneChat> = {}) {
     task: { key, title: "Beds" } as Task,
     ...more,
   };
-  return { key, at: `engine:shed|${key}`, gone };
+  return { key, at: `engine:${gone.gatewayId}|${key}`, gone };
 }
 const trees: ReturnType<typeof create>[] = [];
 afterEach(() => act(() => trees.splice(0).forEach((tree) => tree.unmount())));
@@ -241,10 +242,10 @@ it("#7507: whether anything is unsent follows the chat's box, also what comes ba
 });
 
 it("#7507: a chat linked in the message goes along with Copy and with Discard, one the list has no more with neither", async () => {
-  const { at, gone } = deleted();
+  const { at, gone } = deleted({ gatewayId: ENGINE });
   storage.set(`clawtrate.draft-tasks.${at}`, JSON.stringify(["ferns", "went"]));
   const shown = await screen(gone);
-  const link = threadLinkMarkdown({ gateway: "shed", key: "ferns" }, "Ferns")!;
+  const link = `[Ferns](clawtrate://thread/${ENGINE}/ferns)`;
   expect(shown.words()).toBe(link);
   await shown.press(W.copy);
   expect(copied).toEqual([link]);
@@ -279,10 +280,10 @@ it("#7507: files that stayed at a new bot's first chat with its words are named,
 });
 
 it("#7507: Discard leaves a chat that another window linked since, and it is shown", async () => {
-  const { at, gone } = deleted();
+  const { at, gone } = deleted({ gatewayId: ENGINE });
   writeDraftTasks(at, ["ferns"]);
   const shown = await screen(gone);
-  const link = (key: string, title: string) => threadLinkMarkdown({ gateway: "shed", key }, title);
+  const link = (key: string, title: string) => `[${title}](clawtrate://thread/${ENGINE}/${key})`;
   expect(shown.words()).toBe(link("ferns", "Ferns"));
   // Another window's own write, with nothing told here.
   storage.set(`clawtrate.draft-tasks.${at}`, JSON.stringify(["ferns", "moss"]));
