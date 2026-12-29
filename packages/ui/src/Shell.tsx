@@ -5,6 +5,7 @@ import {
   listedTasks as listedTasksOf,
   mapSessionRow,
   MAX_BOTS,
+  NO_SUCH_TASK,
   NOT_OPEN_IN_VIEW,
   waitsForMark,
   type AppSummary,
@@ -241,6 +242,8 @@ import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
 import { botRestored, holdWords, listEngines } from "./unsent-here.ts";
 import { followGoneChats } from "./gone-chats.ts";
+import { DeletedChat } from "./DeletedChat.tsx";
+import { useGoneChat } from "./gone-chat.ts";
 import { followHeldFiles } from "./kept-files.ts";
 import { endGone } from "./bots/forget-typed.ts";
 import { isSecretDraft, wordKeys } from "./kept-drafts.ts";
@@ -447,8 +450,11 @@ export function Shell({
     through: number;
     hello: number | null;
   } | null>(null);
-  const selection = useSelection(state, interactive, conversationVisible, opened);
-  const { bot, task } = selection;
+  const selection = useSelection(state, interactive, conversationVisible, opened, covered);
+  const { bot, task, held } = selection;
+  const gone = useGoneChat(held, state, bridge);
+  /** What stands in place of a chat that is no more. */
+  const deletedChat = gone?.how === "deleted" ? gone : null;
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
   // Whether the pane has the whole window (a handed-over file's view asks for it).
   const [workWide, setWorkWide] = useState(false);
@@ -524,7 +530,9 @@ export function Shell({
   // Routines and Apps take the main pane, Work included: no drawer, scrim or inert rail behind it.
   // Settings takes the main pane too, Work included.
   const settingsShown = settings !== null;
-  const drawerOpen = panelOpen && overlay && !paged && !settingsShown;
+  // Nor is there Work of a bot that went with the open chat: it never changes to another bot's.
+  const workless = paged || deletedChat?.botToo === true;
+  const drawerOpen = panelOpen && overlay && !workless && !settingsShown;
   const appChatOver = appChat && layout !== "split" && layout !== "docked" && !settingsShown;
   // The same once a file gives the whole window back: over all of it, the pane measures as docked.
   const drawerBack = drawerOpen || (panelOpen && workWide && drawerAfter);
@@ -582,7 +590,7 @@ export function Shell({
     return isWorkTab(stored) ? stored : "files";
   });
   // The whole window is the pane's only while it shows a handed-over file in Files.
-  const wideShown = workWide && panelOpen && !paged && !settingsShown && workTab === "files";
+  const wideShown = workWide && panelOpen && !workless && !settingsShown && workTab === "files";
   const setWorkTab = useCallback((next: WorkTab) => {
     setExchange(null);
     setWorkTabState(next);
@@ -2809,6 +2817,14 @@ export function Shell({
           reloading.current = null;
       });
   }, [taskKey, open, send]);
+  // A chat that is there again, as its bot was put back or it is settled, is read again: what was
+  // last read of it says that it is no more.
+  const backAgain =
+    transcript?.error === NO_SUCH_TASK &&
+    (gone === null ? held === null && selection.tasks.includes(task!) : gone.how === "settled");
+  useEffect(() => {
+    if (backAgain) reload();
+  }, [backAgain, reload]);
 
   // A handed-over file belongs to the gateway and the task it was opened from: once either
   // changes, the request is cleared, and nothing of the file is drawn under another bot.
@@ -2967,7 +2983,7 @@ export function Shell({
         className="shell"
         data-notice-slot={noticeSlot || undefined}
         ref={shellRef}
-        data-panel={panelOpen && !paged && !settingsShown ? "open" : "closed"}
+        data-panel={panelOpen && !workless && !settingsShown ? "open" : "closed"}
         data-view={
           settingsShown
             ? settingsShows === "nav"
@@ -3092,7 +3108,7 @@ export function Shell({
           <RailEdge
             width={railWidth}
             windowWidth={shellWidth}
-            undocks={(next) => panelOpen && !paged && !settingsShown && drawerBeside(next)}
+            undocks={(next) => panelOpen && !workless && !settingsShown && drawerBeside(next)}
             shellRef={shellRef}
             controls="bots-rail"
             fold={fold}
@@ -3181,7 +3197,16 @@ export function Shell({
                   onClose={closeAppChat}
                 />
               )}
-              {!paneCovered && (
+              {!paneCovered && deletedChat && (
+                <DeletedChat
+                  key={`deleted:${deletedChat.gatewayId}|${deletedChat.task.key}`}
+                  gone={deletedChat}
+                  inert={drawerOpen || inert || opening}
+                  onBack={backToList}
+                  onAnnounce={setChatNote}
+                />
+              )}
+              {!paneCovered && !deletedChat && (
                 <PanelBoundary
                   key={`conversation:${botHomeId ?? ""}`}
                   shows={panelShows}
@@ -3229,6 +3254,7 @@ export function Shell({
                                     ? { id: apps.app, close: closeAppChat, over: appChatOver }
                                     : undefined
                                 }
+                                gone={gone}
                                 onReload={reload}
                                 onDeleteBot={askDelete}
                                 onNewChat={newChat}
@@ -3314,7 +3340,7 @@ export function Shell({
             tabIndex={-1}
             onClick={() => closePane.current()}
           />
-          {panelOpen && !paged && (
+          {panelOpen && !workless && (
             <PanelBoundary
               key={`work:${botHomeId ?? ""}`}
               className="work-panel"

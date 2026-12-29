@@ -195,6 +195,7 @@ import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
 import { chatLinkUnready, chatLinkWaitsFor, useChatLinkWait } from "./chat-link-ready.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { chatOn, forgetLastRead } from "./return-place.ts";
+import { leavesHere } from "./gone-chat.ts";
 import { dropQuotes } from "./quotes.ts";
 import { taskDeleted } from "./unsent-here.ts";
 import { forgetWords } from "./kept-drafts.ts";
@@ -1795,6 +1796,7 @@ export const Rail = memo(function Rail({
     const wasOpen = selection.task?.key === task.key;
     const act = async (stop: boolean) => {
       setSettling((current) => new Set(current).add(task.key));
+      const stays = leavesHere(shown.gatewayId, [task.key]);
       let stoppedRun: boolean;
       try {
         ({ stoppedRun } = await bridge.invoke({
@@ -1804,6 +1806,7 @@ export const Rail = memo(function Rail({
           stamp: await screenStamp(bridge, shown),
         }));
       } catch (failure) {
+        stays();
         notSettling(task.key);
         throw failure;
       }
@@ -1929,11 +1932,17 @@ export const Rail = memo(function Rail({
         body: question.body.map((line) => <p key={line}>{line}</p>),
         confirm: { label: question.confirm, tone: "danger" },
         onConfirm: async () => {
-          await bridge.invoke({
-            type: "deleteTask",
-            key: task.key,
-            stamp: await screenStamp(bridge, shown),
-          });
+          const stays = leavesHere(shown.gatewayId, [task.key]);
+          try {
+            await bridge.invoke({
+              type: "deleteTask",
+              key: task.key,
+              stamp: await screenStamp(bridge, shown),
+            });
+          } catch (failure) {
+            stays();
+            throw failure;
+          }
           // Its passages quoted with "Ask about this" go with it, and what was typed in it.
           dropQuotes(shown.gatewayId, task.key);
           forgetWords(shown.gatewayId, task.key);
