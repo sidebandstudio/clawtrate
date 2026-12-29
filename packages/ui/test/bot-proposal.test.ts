@@ -36,9 +36,12 @@ const SUGGESTED: Proposed = {
   ...{ kind: "bot-proposed", botId: "ada", proposalId: "p1", name: "Maple", job: JOB },
   receipt: null,
 };
-const MADE: Proposed = { ...SUGGESTED, receipt: { botId: "willow", name: "Willow" } };
-const bot = (id: string, name: string) =>
-  ({ id, name, role: "", status: "idle" }) as unknown as Bot;
+const MADE: Proposed = {
+  ...SUGGESTED,
+  receipt: { botId: "willow", name: "Willow", createdAt: 10 },
+};
+const bot = (id: string, name: string, createdAt = 10) =>
+  ({ id, name, createdAt, role: "", status: "idle" }) as unknown as Bot;
 const words = (each: Instance | string): string =>
   typeof each === "string" ? each : each.children.map(words).join("");
 
@@ -125,6 +128,20 @@ describe("the card of a new bot a bot suggested", () => {
     expect(chats).toEqual(["willow"]);
     // That bot removed since: it was made, with nothing to open and still nothing to set up.
     expect(card(MADE)).toMatchObject({ text: "Created Willow.", buttons: [] });
+  });
+
+  it("#7431: Open follows a renamed bot and never a new bot with the same id and name", () => {
+    const renamed = card(MADE, { bots: [bot("willow", "Fern")] });
+    expect(renamed.text).toBe("Fern is readyOpen");
+    renamed.press("Open");
+    expect(renamed.chats).toEqual(["willow"]);
+    const replacement = card(MADE, { bots: [bot("willow", "Willow", 11)] });
+    expect(replacement).toMatchObject({ text: "Created Willow.", buttons: [] });
+    const older = { ...MADE, receipt: { botId: "willow", name: "Willow" } };
+    expect(card(older, { bots: [bot("willow", "Willow")] })).toMatchObject({
+      text: "Created Willow.",
+      buttons: [],
+    });
   });
 
   it("#5686: with a newer suggestion in the chat, the earlier one says what it was and has no button", () => {

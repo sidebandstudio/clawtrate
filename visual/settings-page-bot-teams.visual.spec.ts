@@ -1110,7 +1110,11 @@ test.describe("bot teams, one size", () => {
         { key, lost },
       );
       await page.clock.runFor(2500);
-      await expect(sheet.getByRole("alert")).toContainText("Couldn't confirm a new chat with Pip");
+      await expect(sheet.getByRole("alert")).toContainText(
+        lost === "missing"
+          ? "Couldn't confirm a new chat with Pip"
+          : "A new chat with Pip was made, but this request couldn't be put in it.",
+      );
       await expect(sheet.getByRole("textbox")).toHaveValue("Check the release");
       await expect(sheet.getByTestId("describe-team-bot")).toContainText("Pip");
       expect(await chatCommands(page)).toEqual([{ type: "newTask", botId: "pip", label: null }]);

@@ -205,3 +205,32 @@ for (const size of SIZES)
           await expect(page).toHaveScreenshot(`apps-${scene.name}-${theme}-${size.name}.png`);
         });
     });
+
+for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
+  test.describe(`Apps without a bot ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    test("#7785: a saved app keeps working without its bot or chat", async ({ page }) => {
+      await openFixture(page, "apps=some");
+      await open("Workouts")(page, size.phone === true);
+      await edit(page).click();
+      await setState(page, (state) => ({
+        ...state,
+        apps: state.apps!.map((app) => ({ ...app, botId: "", taskId: null })),
+        bots: [],
+      }));
+      await expect(page.getByText("The bot that made this app was deleted.")).toBeVisible();
+      await expect(edit(page)).toHaveCount(0);
+      await expect(page.locator("#app-chat")).toHaveCount(0);
+      const inside = surface(page).frameLocator("iframe");
+      const log = inside.getByRole("button", { name: "Log set" });
+      await expect(log).toBeEnabled();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`app-without-bot-dark-${size.name}.png`);
+      await inside.getByLabel("Reps", { exact: true }).fill("8");
+      await log.click();
+      await expect(inside.getByRole("button", { name: "Remove Squat 102.5 kg × 8" })).toBeVisible();
+      await page.getByRole("button", { name: "Back to apps" }).click();
+      await openMenu(page, "Workouts");
+      await expect(page.getByRole("menuitem", { name: "Open its chat" })).toHaveCount(0);
+    });
+  });
