@@ -7,7 +7,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, parse } from "node:path";
 import type {
   CanUseTool,
   HookInput,
@@ -1922,6 +1922,27 @@ describe("#5833: the one place a call reads or searches, on its card", () => {
       expect(read.action).not.toHaveProperty("exact");
       expect(read.action?.readScope).toBe("once");
     }
+  });
+
+  it("#5718: at the root of a disk only that file is offered", async () => {
+    const at = places();
+    const file_path = join(parse(at.root).root, "may.txt");
+    const { asks, events } = bot(at, {
+      ms: 1000,
+      look: async (path) => ({
+        entry: {
+          dev: 1n,
+          ino: 1n,
+          nlink: 1n,
+          isSymbolicLink: () => false,
+          isFile: () => path === file_path,
+        },
+      }),
+    });
+    const result = await decided(asks, events, 1, "Read", { file_path });
+    expect(result).toMatchObject({
+      action: { readScope: { kind: "read_file", path: file_path.replaceAll("\\", "/") } },
+    });
   });
 
   const JUNE = { name: "june.pdf", folder: join("~", "Documents") };

@@ -242,9 +242,7 @@ export interface Lookups {
    * The entry at `path` itself, never what a link points at; undefined when none can be looked at.
    * Its id is exact: a Windows file's can be past 2^53, where two files' ids can be one number.
    */
-  readonly entry: (
-    path: string,
-  ) =>
+  readonly entry: (path: string) =>
     | (Pick<Stats, "isSymbolicLink"> & {
         readonly dev: bigint;
         readonly ino: bigint;

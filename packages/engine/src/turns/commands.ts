@@ -2836,7 +2836,10 @@ const RUNNER: Record<string, Decider> = {
       shown = { ...asked, closesAccounts: true };
     // A runner from before file scopes still calls the whole Read tool exact.
     const oldRead = shown?.kind === "tool" && shown.tool === "Read" && shown.exact === true;
-    const offered = once || oldRead ? options.filter((each) => !ALLOW_ON.has(each?.id)) : options;
+    const offered =
+      (once || oldRead) && Array.isArray(options)
+        ? options.filter((each) => !ALLOW_ON.has(each?.id))
+        : options;
     // The whole text an approval's words cut, kept as given within its bound, or not at all.
     const whole =
       kind === "approval" && typeof given === "string" && given.length <= CARD_TEXT_MAX_CHARS
