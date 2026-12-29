@@ -112,18 +112,50 @@ export type QuitDialog = { message: string; detail?: string; buttons: string[] }
  * `stops`: the own bots it says the quit stops. `keeps`: its sentence of who keeps working, or "".
  * `loses`: the words it says the quit loses, by their keys.
  */
-type QuitAsk = { dialog: QuitDialog; stops: string[]; keeps: string; loses: string[] };
+type QuitAsk = {
+  dialog: QuitDialog;
+  stops: string[];
+  keeps: string;
+  loses: string[];
+  entries?: number;
+};
+
+export function quitAsk(
+  own: Engine,
+  background: Background,
+  update = false,
+  lost: LostWords = new Map(),
+  entries = 0,
+): QuitAsk | null {
+  const ask = botsAndWords(own, background, update, lost);
+  if (!entries) return ask;
+  const count = entries === 1 ? "1 unsaved app entry" : `${entries} unsaved app entries`;
+  if (!ask)
+    return {
+      dialog: {
+        message: `Quit and lose ${count}?`,
+        buttons: ["Keep working", "Quit anyway", "Cancel"],
+      },
+      stops: [],
+      keeps: "",
+      loses: [],
+      entries,
+    };
+  const loss = `Quitting now will lose ${count}.`;
+  ask.dialog.detail = [ask.dialog.detail, loss].filter(Boolean).join(" ");
+  return { ...ask, entries };
+}
 
 /**
  * What a quit asks: only about the app's own bots it stops, every time, and about words that it
  * loses, as they couldn't be kept (#6988). With background bots it adds to the first what becomes
  * of them. A restart for an update (`update`) comes back by itself, so it doesn't.
  */
-export function quitAsk(
+function botsAndWords(
   own: Engine,
   background: Background,
-  update = false,
-  lost: LostWords = new Map(),
+  update: boolean,
+  lost: LostWords,
 ): QuitAsk | null {
   const stops = own ? stoppedBotIds(own) : [];
   const loses = [...lost.keys()];
@@ -185,7 +217,7 @@ export async function caughtUp(
  * it would lose words it didn't say. A quit asked for meanwhile is the same one.
  */
 export function quitAsker(app: {
-  now(): { own: Engine; background: Background; lost?: LostWords };
+  now(): { own: Engine; background: Background; lost?: LostWords; entries?: number };
   show(dialog: QuitDialog, update: boolean): number | Promise<number>;
   caughtUp(): Promise<void>;
   /** The held quit goes ahead: it asks here once more, and is told `stop`. */
@@ -201,11 +233,12 @@ export function quitAsker(app: {
     let answer = named(said, await shown);
     while (answer === "stop") {
       await app.caughtUp();
-      const { own, background, lost } = app.now();
-      const next = quitAsk(own, background, false, lost);
+      const { own, background, lost, entries } = app.now();
+      const next = quitAsk(own, background, false, lost, entries);
       if (
         next === null ||
-        (next.stops.every((id) => said.stops.includes(id)) &&
+        ((next.entries ?? 0) <= (said.entries ?? 0) &&
+          next.stops.every((id) => said.stops.includes(id)) &&
           next.loses.every((key) => said.loses.includes(key)) &&
           (said.keeps === "" || next.stops.length === 0 || next.keeps === said.keeps))
       )
@@ -221,8 +254,8 @@ export function quitAsker(app: {
   return (update = false): "keep" | "stop" | "cancel" | undefined => {
     if (agreed) return "stop";
     if (asking) return "cancel";
-    const { own, background, lost } = app.now();
-    const ask = quitAsk(own, background, update, lost);
+    const { own, background, lost, entries } = app.now();
+    const ask = quitAsk(own, background, update, lost, entries);
     if (ask === null) return undefined;
     asking = true;
     const shown = app.show(ask.dialog, update);

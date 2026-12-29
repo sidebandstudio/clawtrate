@@ -429,7 +429,7 @@ test("#3783: a connector call and a Mac approval are only previews in the list: 
     const connector = need(page, CONNECTOR.prompt);
     const mac = need(page, MAC_ASK);
     await expect(connector).toHaveAccessibleName(
-      `Approval: ${CONNECTOR.prompt} Allowing lets Sedum use mail's send. From Sedum · Main. Opens the task to answer.`,
+      `Approval: ${CONNECTOR.prompt} Allowing lets Sedum use mail: send. From Sedum · Main. Opens the task to answer.`,
     );
     await expect(mac).toHaveAccessibleName(
       `Approval: ${MAC_ASK} Allowing lets Sedum see this Mac’s screen, click and type. From Sedum · Tidy the desktop. Opens the task to answer.`,

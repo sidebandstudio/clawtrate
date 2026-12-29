@@ -433,6 +433,28 @@ test.describe("Settings › Voice", () => {
     await expect(use).toBeEnabled();
   });
 
+  test("#7442: an unreadable saved key prompts for a replacement even after clearing the field", async ({
+    page,
+  }) => {
+    const settings = await openVoice(page, "on", "dark", "&services=openai&tried=unread");
+    await settings.getByTestId("voice-transcribe").click();
+    const sheet = page.getByTestId("speech-sheet");
+    await sheet.getByRole("button", { name: "OpenAI" }).click();
+    const field = sheet.getByLabel("OpenAI API key");
+    const use = sheet.getByRole("button", { name: "Use OpenAI" });
+    await use.click();
+    await expect(sheet.getByRole("alert")).toHaveText(
+      "Couldn’t read the saved key on this Mac. Paste a new API key.",
+    );
+    await expect(field).toHaveAttribute("placeholder", "Paste the key");
+    await field.fill("partial");
+    await field.fill("");
+    await expect(field).toHaveAttribute("placeholder", "Paste the key");
+    await field.fill("made-up-key-0123456789");
+    await use.click();
+    await expect(sheet).toHaveCount(0);
+  });
+
   test("#5131: a key kept already isn't tried, and the sheet doesn't say it would be", async ({
     page,
   }) => {

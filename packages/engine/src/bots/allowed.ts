@@ -33,8 +33,21 @@ export function putOnAllowed(
   action: AllowedAction,
   commandId: string,
 ): { events: NewEvent[] } | { refused: string } {
-  if (bot.allowed.some((each) => sameAllowed(each, action))) return { events: [] };
-  const payload = { botId: bot.id, allowed: [...bot.allowed, action] };
+  const previous = bot.allowed.find((each) => sameAllowed(each, action));
+  if (
+    previous &&
+    !(
+      action.kind === "read_folder" &&
+      previous.kind === "read_folder" &&
+      previous.folderId !== action.folderId
+    )
+  )
+    return { events: [] };
+  // A new yes at the same path replaces the former directory's permission.
+  const payload = {
+    botId: bot.id,
+    allowed: [...bot.allowed.filter((each) => each !== previous), action],
+  };
   if (
     payload.allowed.length > ALLOWED_MAX ||
     JSON.stringify(payload.allowed).length > ALLOWED_LIST_CHARS

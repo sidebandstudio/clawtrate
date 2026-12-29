@@ -115,6 +115,7 @@ const AFTER_SERVICE: readonly unknown[] = ["root", "home", "link", "program"];
 export type RemovalStop = "list" | "unknown" | "reach" | "half" | "there";
 export function removalStop(result: MachineResult): RemovalStop {
   if (result.state === "save-failed") return "list";
+  if (result.state === "installation-unverified") return "unknown";
   const { at } = result as { at?: unknown };
   if (result.state === "unconfirmed" || at === "no-answer") return "unknown";
   if (at === "reach") return "reach";
@@ -176,8 +177,8 @@ export type MachineCheck = {
   target?: string;
 };
 
-/** The most machines the window is told of. */
-export const MAX_KEPT_MACHINES = 64;
+/** The most machines the window is told the details of, the newest kept. */
+export const MAX_KEPT_MACHINES = 128;
 /** The longest name a machine command takes: `user@host` at its longest. */
 export const MAX_SSH_NAME_CHARS = 286;
 /** The longest fingerprint of a computer's key. */
