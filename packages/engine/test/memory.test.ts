@@ -1446,6 +1446,36 @@ describe("Undo of a correction holds to the change its receipt shows", () => {
     memoryChange(place, id, { turnId: receipt.turnId, itemId: receipt.row, title: receipt.title });
   const texts = (place: Place, id: string) => items(place, id).map((item) => item.text);
 
+  it("#7310: a correction in USER.md leaves a different link with the same label alone", () => {
+    const { place, botsRoot, id } = setUp();
+    const bot = { ...PLANNER, botId: id };
+    const old = "[Runbook](https://example.com/old)";
+    const other = "[Runbook](https://example.com/other)";
+    writeFileSync(join(botsRoot, id, "USER.md"), `- ${old}\n`);
+    seeMemory(place, id, TASK);
+    const listed = listMemory(place, id).items[0]!;
+    const next = "[Deployment runbook](https://example.com/current)";
+    editItem(place, id, listed.id, next, 2000, { revision: listed.revision! });
+    expect(() => remember(place, id, TASK, "bot", old, bot, 3000)).toThrow("that was corrected");
+    expect(remember(place, id, TASK, "bot", other, bot, 4000).existed).toBe(false);
+    expect(readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8")).toContain(other);
+  });
+
+  it("#7310: a link-only correction and its Undo each keep the replaced address out", () => {
+    const { place, botsRoot, id } = setUp();
+    const bot = { ...PLANNER, botId: id };
+    const old = "[Runbook](https://example.com/old)";
+    const next = "[Runbook](https://example.com/current)";
+    writeFileSync(join(botsRoot, id, "USER.md"), `- ${old}\n`);
+    seeMemory(place, id, TASK);
+    const receipt = correct(place, id, "bot", "Runbook", next, "turn-2", 2000);
+    expect(() => remember(place, id, TASK, "bot", old, bot, 3000)).toThrow("that was corrected");
+    undo(place, id, receipt, 4000);
+    expect(() => remember(place, id, TASK, "bot", next, bot, 5000)).toThrow("that was corrected");
+    expect(readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8")).toBe("");
+    expect(remember(place, id, TASK, "bot", old, bot, 6000).existed).toBe(false);
+  });
+
   it("#3736: a correction to words another item already holds leaves that item be, and Undo puts back only the one it took", () => {
     const { place, botsRoot, id } = setUp();
     addItem(place, id, "bot", "Water the ferns on Sunday.", undefined, 1000);
