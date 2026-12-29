@@ -2909,8 +2909,8 @@ export type ClawtrateBridge = {
    */
   gatewayWelcomeSeen?(): Promise<void>;
   /**
-   * Save a file a bot handed over on the engine to a file the person chooses: named by the task's
-   * and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
+   * Save a file a bot handed over on the engine, or a picture a person sent, to a file the person
+   * chooses: named by the task's and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
    * which the host reads from the engine itself. Absent where the host has none.
    */
   saveHanded?(file: {

@@ -1067,7 +1067,13 @@ export type OutgoingMessage = {
   gatewayId?: string;
 };
 
-export type OutgoingAttachmentInfo = { fileName: string; mimeType: string; sizeBytes: number };
+export type OutgoingAttachmentInfo = {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  /** As `SentAttachment.fileId`, once the engine has the message. */
+  fileId?: string;
+};
 
 /**
  * One option of a question. `index` is its place in the gateway's list and
