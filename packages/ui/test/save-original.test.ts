@@ -195,7 +195,13 @@ describe("#7131: Save image… saves the picture as it was sent", () => {
   it.each([
     ["offline", () => connection({ status: "reconnecting" })],
     ["on another computer now", () => connection({ gatewayId: "two", target: 2 })],
-    ["on no engine", () => connection({ engine: false })],
+    [
+      "on no engine",
+      () => {
+        const { engine: _, ...rest } = state.connection;
+        state = { ...state, connection: rest };
+      },
+    ],
     ["in a routine's run, its chat not open", () => void (state = { ...state, transcripts: {} })],
   ])("#7131: %s, the menu says it saves a smaller preview", async (_, change) => {
     const saves = desktop();
