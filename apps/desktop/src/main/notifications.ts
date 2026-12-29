@@ -598,6 +598,18 @@ export function startNotifications(options: {
     );
     return { ...now, bots };
   };
+  /** The bots off in every home but `homeId`; one from an older switch, which names none, isn't among them. */
+  const offElsewhere = (homeId: string | undefined) =>
+    [
+      ...off.map((key) => ({ key, until: null })),
+      ...standing(forAWhile, options.now()).bots.map(({ id: key, until }) => ({ key, until })),
+    ].flatMap(({ key, until }) => {
+      const colon = key.indexOf(":");
+      const home = key.slice(0, colon);
+      return colon < 0 || home === homeId
+        ? []
+        : [{ homeId: home, id: key.slice(colon + 1), until }];
+    });
   /** The bots and tasks with a setting of their own now, those of the home `homeId`. */
   const settingsNow = (homeId: string | undefined) => {
     const now = offNow(homeId);
@@ -615,6 +627,7 @@ export function startNotifications(options: {
   const snapshot = (): NotificationsSnapshot => {
     const { botHomeId } = options.current();
     const now = offNow(botHomeId);
+    const elsewhere = offElsewhere(botHomeId);
     return {
       enabled,
       off: offFor(botHomeId),
@@ -623,6 +636,7 @@ export function startNotifications(options: {
       quiet,
       tasks: [...tasks],
       ...(countOf(now) > 0 && { forAWhile: now }),
+      ...(elsewhere.length > 0 && { elsewhere }),
       ...(options.clock && { clock: options.clock() }),
     };
   };

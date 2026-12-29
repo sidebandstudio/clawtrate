@@ -1,0 +1,15 @@
+- menu "Juniper":
+  - menuitem "New task"
+  - separator
+  - menuitem "Pin"
+  - menuitem "Move to…"
+  - menuitem "Move up"
+  - menuitem "Move down"
+  - separator
+  - menuitem "Mark as read"
+  - menuitem "Notifications"
+  - separator
+  - menuitem "Hide from sidebar"
+  - separator
+  - menuitem "Duplicate…"
+  - menuitem "Export…"

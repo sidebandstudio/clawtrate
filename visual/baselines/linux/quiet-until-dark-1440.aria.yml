@@ -1,0 +1,7 @@
+- dialog "Turn off notifications for Juniper":
+  - heading "Turn off notifications for Juniper" [level=2]
+  - text: Until
+  - textbox "Until": 19:00
+  - text: Off until 7 PM
+  - button "Cancel"
+  - button "Turn off"

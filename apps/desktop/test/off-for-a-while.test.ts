@@ -159,6 +159,25 @@ describe("#5081: notifications off for a while on the desktop host", () => {
     expect(said(run)).toBe(2);
   });
 
+  it("#7234: the window is told of the bots that are off on another computer too, until their end", async () => {
+    const saved = { off: [`${OTHER}:pip`, `${HOME}:pip`, "older"] };
+    const run = await host({ file: JSON.stringify(saved) });
+    const pip = { homeId: OTHER, id: "pip", until: null };
+    expect((await run.notifications.get()).elsewhere).toEqual([pip]);
+    await run.notifications.setOffFor({ botId: "otto" }, "hour", HOME);
+    // The other computer's own bot, turned off while it was in the window.
+    const kept = JSON.parse(run.disk.text!) as { offFor: { id: string; until: number }[] };
+    const [own] = kept.offFor;
+    const there = { ...own!, id: `${OTHER}:otto` };
+    const next = await host({ file: JSON.stringify({ ...kept, offFor: [own, there] }) });
+    expect((await next.notifications.get()).elsewhere).toEqual([
+      pip,
+      { homeId: OTHER, id: "otto", until: own!.until },
+    ]);
+    await next.later(own!.until);
+    expect(next.changes.at(-1)!.elsewhere).toEqual([pip]);
+  });
+
   it("#5081: a task set to On still notifies while its bot is off for a while, and not while this device is", async () => {
     const run = await host();
     await run.notifications.setTask(TASK, "on");

@@ -1,0 +1,331 @@
+// A bot or a chat quieted from its menu in the sidebar (#7234), through the real Rail: what the menu
+// offers and does, and what a quiet row says. The fixture's stand-in keeps what is chosen. The looks
+// and the keyboard are in visual/quiet-menu.visual.spec.ts.
+import {
+  initialState,
+  type Bot,
+  type BotHome,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type NotificationsSnapshot,
+  type Task,
+} from "@clawtrate/core";
+import { createElement, type ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  fixtureNotifications,
+  type FixtureNotifications,
+} from "../../../apps/desktop/src/fixture/notifications.ts";
+import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import { Rail } from "../src/Rail.tsx";
+import { useSelection } from "../src/selection.ts";
+import {
+  act,
+  create,
+  setUpRailWorld,
+  storage,
+  textOf,
+  type Instance,
+  type Renderer,
+} from "./rail-harness.ts";
+
+// A question is drawn over the whole app: here in its place.
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: ReactNode) => children,
+}));
+setUpRailWorld();
+
+/** 5:40 PM: an hour ends at 6:40, and the first whole hour to offer is 7. */
+const NOW = new Date(2026, 11, 28, 17, 40);
+const ENGINE = "11111111-1111-4111-8111-111111111111";
+const AWAY = "22222222-2222-4222-8222-222222222222";
+const DISK = "agent:otto:disk";
+const bot = (id: string, name: string): Bot => ({
+  ...{ id, name, emoji: null, avatarUrl: null, theme: null, model: null, isDefault: false },
+});
+const task = (key: string, title: string, isMain = false): Task => ({
+  ...{ key, title, isMain, botId: "otto", sessionId: `s-${key}`, preview: null },
+  ...{ updatedAt: NOW.getTime(), status: "idle", unread: false },
+});
+const OTTO = bot("otto", "Otto");
+const tasks = { otto: [task("agent:otto:main", "Main", true), task(DISK, "Disk space")] };
+const read = { gatewayId: ENGINE, target: 1, connectedAt: 1 };
+const state = (over: Partial<ClawtrateState> = {}): ClawtrateState => ({
+  ...initialState,
+  connection: {
+    ...initialState.connection,
+    ...{ status: "connected", ...read, canOperate: true },
+  },
+  discovery: { ...initialState.discovery, status: "ready", botsRead: read, tasksRead: read },
+  bots: [OTTO],
+  tasksByBot: tasks,
+  ...over,
+});
+
+beforeEach(() => {
+  storage.clear();
+  vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+});
+afterEach(() => void vi.useRealTimers());
+
+/** What a row's menu opens at. */
+const rect = { left: 0, right: 200, top: 0, bottom: 30, width: 200, height: 30 };
+const row = {
+  ...{ getBoundingClientRect: () => rect, closest: () => null, querySelector: () => null },
+  ...{ focus: () => {}, isConnected: true },
+};
+const at = {
+  currentTarget: row,
+  clientX: 1,
+  clientY: 1,
+  preventDefault() {},
+  stopPropagation() {},
+};
+
+async function open(host: FixtureNotifications | undefined, first = state()) {
+  let now = first;
+  const listeners = new Set<(state: ClawtrateState) => void>();
+  const bridge = {
+    ...{ getState: () => now, info: { kind: "desktop", version: "0.0.0-test" } },
+    subscribe: (listener: (state: ClawtrateState) => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    ...{ send: async () => {}, invoke: async () => undefined },
+    ...(host && { notifications: host }),
+  } as unknown as ClawtrateBridge;
+  function Shown() {
+    const state = useClawtrateState();
+    const selection = useSelection(state, true);
+    return createElement(Rail, {
+      ...{ botHomes: state.botHomes, botHomeId: state.botHomeId },
+      ...{ bots: selection.listed, knownBotIds: state.bots.map(({ id }) => id) },
+      ...{ tasksByBot: state.tasksByBot, discovery: state.discovery },
+      ...{ connection: state.connection, sidebar: state.sidebar, selection },
+      ...{ catchingUp: false, onePane: false, inert: false, interactive: true },
+      ...{ onOpen: () => {}, onShowList: () => {}, onShowWaiting: () => false },
+      ...{ onOpenSettings: () => {}, onNewBot: () => {} },
+    });
+  }
+  let tree!: Renderer;
+  await act(async () => {
+    tree = create(createElement(BridgeProvider, { bridge, children: createElement(Shown) }));
+  });
+  const all = (test: (node: Instance) => boolean) =>
+    tree.root.findAll((node) => typeof node.type === "string" && test(node));
+  const rowOf = (testId: string, key: string, value: string) =>
+    all((node) => node.props["data-testid"] === testId && node.props[key] === value)[0]!;
+  const otto = () => rowOf("bot", "data-bot", "otto");
+  const disk = () => rowOf("task", "data-key", DISK);
+  const items = () => all((node) => node.props["role"] === "menuitem");
+  const item = (name: string) => items().find((node) => textOf(node).startsWith(name));
+  const press = async (name: string) => {
+    const button =
+      item(name) ?? all((node) => node.type === "button" && textOf(node) === name).at(-1);
+    await act(async () => (button!.props.onClick as (event: unknown) => void)(at));
+  };
+  return {
+    ...{ otto, disk, items, item, press },
+    set: (next: ClawtrateState) =>
+      act(async () => {
+        now = next;
+        for (const listener of listeners) listener(now);
+      }),
+    /** Opens a row's menu, and its Notifications. */
+    menu: async (of: () => Instance) => {
+      await act(async () => (of().props.onContextMenu as (event: unknown) => void)(at));
+    },
+    choices: () => items().map((node) => textOf(node)),
+    menuText: () => all((node) => node.props["role"] === "menu").map((node) => textOf(node))[0],
+    dialog: () => all((node) => node.props["role"] === "dialog")[0],
+    time: (text: string) =>
+      act(async () => {
+        const field = all((node) => node.props["data-testid"] === "quiet-until-time")[0]!;
+        const event = { target: { value: text } };
+        (field.props.onChange as (event: unknown) => void)(event);
+      }),
+    notice: () =>
+      all((node) => node.props["data-testid"] === "rail-notice").map((node) => textOf(node))[0],
+    says: (node: Instance) => node.props["aria-label"] as string,
+    bells: () => all((node) => /\b(bot|task)-quiet\b/.test(String(node.props["className"]))).length,
+    close: () => act(async () => tree.unmount()),
+  };
+}
+const stand = (param = "on") => fixtureNotifications(param)!;
+const OFF = ["For an hour", "Until tomorrow morningTomorrow, 8 AM", "Until…"];
+const FOR_GOOD = "Until I turn them on";
+
+it("#7234: a bot's menu turns its notifications off for an hour; its row says until when, until they are on again", async () => {
+  const host = stand();
+  const shown = await open(host);
+  expect(shown.bells()).toBe(0);
+  await shown.menu(shown.otto);
+  await shown.press("Notifications");
+  expect(shown.choices()).toEqual([...OFF, FOR_GOOD]);
+  await shown.press("For an hour");
+  expect(shown.items()).toEqual([]);
+  expect(shown.says(shown.otto())).toMatch(/, notifications off until 6:40 PM$/);
+  expect(shown.otto().props["title"]).toBe("Notifications off until 6:40 PM");
+  expect(shown.bells()).toBe(1);
+  // Its chats have no mark of their own: the bot's says it.
+  expect(shown.says(shown.disk())).toBe("Disk space");
+
+  await shown.menu(shown.otto);
+  expect(textOf(shown.item("Notifications")!)).toBe("NotificationsOff until 6:40 PM");
+  await shown.press("Notifications");
+  expect(shown.choices()).toEqual(["Turn on now", ...OFF, FOR_GOOD]);
+  // The time is over while the menu is open: the host tells the window.
+  await act(async () => void (await host.setBot("otto", true)));
+  expect(shown.choices()).toEqual([...OFF, FOR_GOOD]);
+  expect(shown.bells()).toBe(0);
+  expect(shown.otto().props["title"]).toBeUndefined();
+  await shown.close();
+});
+
+it("#7234: until turned on: the row says off with no end, and one press turns them on", async () => {
+  const host = stand();
+  const shown = await open(host);
+  await shown.menu(shown.otto);
+  await shown.press("Notifications");
+  await shown.press(FOR_GOOD);
+  expect((await host.get()).off).toEqual(["otto"]);
+  expect(shown.says(shown.otto())).toMatch(/, notifications off$/);
+  await shown.menu(shown.otto);
+  await shown.press("Notifications");
+  expect(shown.choices()).toEqual(["Turn on now", ...OFF]);
+  await shown.press("Turn on now");
+  expect((await host.get()).off).toEqual([]);
+  expect(shown.bells()).toBe(0);
+  await shown.close();
+});
+
+it("#7234: a chat's own go off and follow its bot's again, or on by themselves while the bot's are off", async () => {
+  const host = stand();
+  const shown = await open(host);
+  await shown.menu(shown.disk);
+  await shown.press("Notifications");
+  await shown.press("Until tomorrow morning");
+  expect(shown.says(shown.disk())).toBe("Disk space, notifications off until tomorrow, 8 AM");
+  expect(shown.says(shown.otto())).not.toContain("notifications off");
+  await shown.menu(shown.disk);
+  await shown.press("Notifications");
+  await shown.press("Turn on now");
+  expect(shown.says(shown.disk())).toBe("Disk space");
+  expect((await host.get()).tasks).toEqual([]);
+
+  // Quiet for good and on again: as its bot's, so turning the bot off later quiets it too.
+  await shown.menu(shown.disk);
+  await shown.press("Notifications");
+  await shown.press(FOR_GOOD);
+  expect((await host.get()).tasks).toMatchObject([{ taskKey: DISK, on: false }]);
+  await shown.menu(shown.disk);
+  await shown.press("Notifications");
+  await shown.press("Turn on now");
+  expect((await host.get()).tasks).toEqual([]);
+
+  await act(async () => void (await host.setBot("otto", false)));
+  await shown.menu(shown.disk);
+  await shown.press("Notifications");
+  expect(shown.menuText()).toContain("Otto's own (Off)");
+  await shown.press("Turn on now");
+  expect((await host.get()).tasks).toMatchObject([{ taskKey: DISK, on: true }]);
+  await shown.close();
+});
+
+it("#7234: Until… asks for a time, says when that is, and turns nothing off before it is confirmed", async () => {
+  const host = stand();
+  const shown = await open(host);
+  const ask = async () => {
+    await shown.menu(shown.otto);
+    await shown.press("Notifications");
+    await shown.press("Until…");
+  };
+  await ask();
+  expect(textOf(shown.dialog()!)).toContain("Turn off notifications for Otto");
+  expect(textOf(shown.dialog()!)).toContain("Off until 7 PM");
+  await shown.press("Cancel");
+  expect(shown.bells()).toBe(0);
+  await ask();
+  await shown.time("");
+  await shown.press("Turn off");
+  expect(textOf(shown.dialog()!)).toContain("Choose a time.");
+  expect(shown.bells()).toBe(0);
+  await shown.time("17:00");
+  expect(textOf(shown.dialog()!)).toContain("Off until tomorrow, 5 PM");
+  await shown.press("Turn off");
+  expect(shown.dialog()).toBeUndefined();
+  expect(shown.says(shown.otto())).toMatch(/, notifications off until tomorrow, 5 PM$/);
+  await shown.close();
+});
+
+it("#7234: a choice this device couldn't keep says so and leaves the row as it was", async () => {
+  const shown = await open(stand("failing"));
+  for (const choice of ["For an hour", FOR_GOOD]) {
+    await shown.menu(shown.otto);
+    await shown.press("Notifications");
+    await shown.press(choice);
+    expect(shown.notice()).toContain("Couldn't keep this for Otto.");
+    expect(shown.bells()).toBe(0);
+  }
+  await shown.menu(shown.otto);
+  await shown.press("Notifications");
+  await shown.press("Until…");
+  await shown.press("Turn off");
+  expect(textOf(shown.dialog()!)).toContain("Couldn't keep this for Otto.");
+  await shown.close();
+});
+
+it("#7234: with this device's notifications off the item says so and opens nothing, and a host without any has none", async () => {
+  const shown = await open(stand("off"));
+  for (const of of [shown.otto, shown.disk]) {
+    await shown.menu(of);
+    const item = shown.item("Notifications")!;
+    expect(textOf(item)).toBe("NotificationsNotifications are off on this Mac.");
+    expect(item.props["aria-disabled"]).toBe(true);
+    expect(item.props["onClick"]).toBeUndefined();
+  }
+  await shown.close();
+  const none = await open(undefined);
+  await none.menu(none.otto);
+  expect(none.items().length).toBeGreaterThan(0);
+  expect(none.item("Notifications")).toBeUndefined();
+  await none.close();
+});
+
+it("#7234: a connection that drops while a chat's choices are open leaves none to press", async () => {
+  const shown = await open(stand());
+  await shown.menu(shown.disk);
+  await shown.press("Notifications");
+  const { connection } = state();
+  await shown.set(state({ connection: { ...connection, status: "reconnecting" } }));
+  for (const item of shown.items()) expect(item.props["aria-disabled"]).toBe(true);
+  await shown.close();
+});
+
+it("#7234: a quiet bot on another computer has its bell too, until its end", async () => {
+  const home = (id: string, gatewayId: string, current: boolean): BotHome => ({
+    ...{ id, name: id === "here" ? "This Mac" : "Studio", kind: id === "here" ? "here" : "code" },
+    ...{ current, connected: true, gatewayId, bots: [bot("otto", "Otto")], tasksByBot: tasks },
+  });
+  const homes = [home("here", ENGINE, true), home("studio", AWAY, false)];
+  const host = stand();
+  const snapshot = await host.get();
+  const listeners = new Set<(next: NotificationsSnapshot) => void>();
+  const until = NOW.getTime() + 3_600_000;
+  host.get = async () => ({ ...snapshot, elsewhere: [{ homeId: "studio", id: "otto", until }] });
+  host.subscribe = (listener) => {
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+  };
+  const shown = await open(
+    host,
+    state({ bots: [homes[0]!.bots[0]!], botHomes: homes, botHomeId: "here" }),
+  );
+  expect(shown.bells()).toBe(1);
+  await act(async () => {
+    for (const listener of listeners) listener(snapshot);
+  });
+  expect(shown.bells()).toBe(0);
+  await shown.close();
+});

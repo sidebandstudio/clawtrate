@@ -1,0 +1,9 @@
+/* The crossed bell of a bot or a chat with its notifications off (quiet-menu.tsx): as pale as the
+   other marks of its row, a chat's going with them while the row's "…" shows. */
+.rail .bot .bot-quiet,
+.task-list .task .task-pin.task-quiet {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-faint);
+}
