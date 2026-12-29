@@ -12,6 +12,7 @@ import {
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setBotSettingsOpener } from "../src/bots/settings-request.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { useConnectionsSection } from "../src/connections/Connections.tsx";
 import { calendarRow, calendarRowBot } from "../src/connections/task-words.ts";
@@ -147,6 +148,28 @@ const form = async (state: ClawtrateState) => {
   return { ...page, openSettings, onClose, row };
 };
 const ROW = "Your calendar isn't included. Add calendar";
+
+it("#6762: a missing subscription replaces the next run and leads to the selected bot’s settings", async () => {
+  const ready = stateOf([]);
+  const stopped = { ...ready, bots: [{ ...PIP, needsSubscription: true as const }, OTTO] };
+  const page = await form(stopped);
+  const preview = () => page.byId("preview").map(textOf);
+  expect(preview()).toEqual(["Can't run yet. Choose a subscription"]);
+  expect(page.byId("routine-summary")).toHaveLength(0);
+  await page.now(ready);
+  expect(preview()[0]).toMatch(/^Next run · /);
+  expect(page.byId("routine-summary").map(textOf)[0]).toMatch(/^Pip asks before changes/);
+  await page.now(stopped);
+  const open = vi.fn();
+  const forget = setBotSettingsOpener(open);
+  try {
+    await page.press("Choose a subscription");
+    expect(open).toHaveBeenCalledWith("pip");
+    expect(page.onClose).toHaveBeenCalledOnce();
+  } finally {
+    forget();
+  }
+});
 
 describe("what it asks for", () => {
   it("#6762: Morning brief runs on weekdays at eight, and by itself asks only for the bot's own chats and memory", () => {

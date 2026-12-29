@@ -3,6 +3,7 @@
 // fixture's stand-ins (apps/desktop/src/fixture/connections.ts); no real one is read.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, pictureOnly, settle, SIZES, THEMES } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 
 const NONE = "Your calendar isn't included. Add calendar";
 const ADMIN = "scene=main&routines=on&access=admin&engine=on&panel=closed";
@@ -23,6 +24,28 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   for (const theme of THEMES)
     test.describe(`${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
+
+      test("#6762: Choose a subscription replaces the next run and opens Runs on", async ({
+        page,
+      }) => {
+        await brief(page, theme, phone, "&connections=none");
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            bots: state.bots.map((bot) => ({ ...bot, needsSubscription: true as const })),
+          }));
+        });
+        const preview = editor(page).getByTestId("preview");
+        await expect(preview).toHaveText("Can't run yet. Choose a subscription");
+        await expect(editor(page).getByTestId("routine-summary")).toHaveCount(0);
+        await preview.scrollIntoViewIfNeeded();
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(`brief-subscription-${theme}-${size.name}.png`);
+        await preview.getByRole("button", { name: "Choose a subscription" }).click();
+        await expect(editor(page)).toHaveCount(0);
+        await expect(page.getByTestId("runs-on")).toBeVisible();
+      });
 
       test("#6762: Morning brief adds the calendar through the access review and keeps what was typed", async ({
         page,

@@ -23,6 +23,7 @@ import { DISCARD_WORDS, keepSheet, keptSheet, sheetKey } from "../kept-sheets.ts
 import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog, DialogsWait, focusInside } from "../bots/Dialog.tsx";
+import { requestBotSettings } from "../bots/settings-request.ts";
 import { Note, Select } from "../bots/parts.tsx";
 import {
   draftOf,
@@ -142,7 +143,7 @@ function Preview({
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
       <ClockIcon />
-      <span>{text}</span>
+      <span>{text.replace(/(\d:\d{2}) ([AP]M)\b/gu, "$1\u202f$2")}</span>
     </p>
   );
 }
@@ -850,7 +851,9 @@ function Form({
 
   const current = changed ?? live ?? accepted;
   const edit = !deleted && original && current ? { original, current } : undefined;
-  const preview = (
+  const chooseSubscription =
+    engine && admin && !connection.saved && !theirs && !deleted && bot?.needsSubscription;
+  const preview = !chooseSubscription && (
     <Preview draft={draft} now={checkedAt ?? now} on={on} engine={engine} edit={edit} />
   );
   let when: ReactNode;
@@ -1222,6 +1225,26 @@ function Form({
             )}
             <div className="r-timing">
               {when}
+              {chooseSubscription && (
+                <p className="r-preview r-subscription" aria-live="polite" data-testid="preview">
+                  <ClockIcon />
+                  <span>
+                    Can&apos;t run yet.{" "}
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() =>
+                        leave(() => {
+                          onClose();
+                          requestBotSettings(bot.id, "runs-on");
+                        })
+                      }
+                    >
+                      Choose a subscription
+                    </button>
+                  </span>
+                </p>
+              )}
               {!draft.locked && tzField}
               {more}
             </div>
@@ -1252,8 +1275,9 @@ function Form({
           )}
         </div>
         <footer className="b-foot r-editor-foot">
-          {connection.engine && bot && !theirs && !deleted && (
+          {connection.engine && bot && !theirs && !deleted && !chooseSubscription && (
             <RoutineSummary
+              inEditor
               state={state}
               bot={bot}
               newTask={draft.target === "isolated"}
