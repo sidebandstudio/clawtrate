@@ -437,8 +437,23 @@ describe("Model and permissions", () => {
     const on = draw(true, "ready", bound(), { bot: { ...BOT, permissions: "ask" } });
     expect(switchOf(on)).toContain('aria-checked="true"');
     expect(on).toContain(
-      "Ada asks you before it changes anything or runs a command that changes something.",
+      "Ada asks you before it changes anything or runs a command that changes something, unless that was already allowed.",
     );
+  });
+
+  it("#6994: while a bot asks, the switch says which commands its agent asks about", () => {
+    const said = (agent: string) => {
+      const { bindings, ...more } = bound();
+      const on = { ...more, bindings: bindings.map((each) => ({ ...each, provider: agent })) };
+      const html = draw(true, "ready", on, { bot: { ...BOT, permissions: "ask" } });
+      return /data-testid="bot-ask-first-line"[^>]*>([^<]*)/.exec(html)?.[1];
+    };
+    // OpenCode asks before every command, also one that changes nothing.
+    expect(said("opencode")).toBe("Ada asks you before it changes anything or runs a command.");
+    for (const agent of ["codex", "claude"])
+      expect(said(agent)).toBe(
+        "Ada asks you before it changes anything or runs a command that changes something, unless that was already allowed.",
+      );
   });
 
   it("#5467: says what to update while the bot's program here is too old to ask", () => {

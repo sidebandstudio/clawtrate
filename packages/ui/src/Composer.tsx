@@ -219,6 +219,7 @@ import {
   AnswersNext,
   TEAM_BOX_WORDS,
   teamAtRows,
+  teamSendName,
   whoMaySee,
   type OpenChatBox,
 } from "./team-chat/at-team.tsx";
@@ -1270,7 +1271,7 @@ export function Composer({
   );
   // The bot chosen with "@" at the very start, which the message goes to instead of this task's: kept
   // with the draft and written where it is now, as its words are.
-  const [handTo, setHandToState] = useState(() => readDraftHandTo(draftKey));
+  const [chosenTo, setHandToState] = useState(() => readDraftHandTo(draftKey));
   const setHandTo = useCallback(
     (next: HandTo | null) => {
       const home = homeToWrite();
@@ -1281,6 +1282,12 @@ export function Composer({
   );
   const handToOffered = useClawtrateSelector((state) => state.connection.handTo === true);
   const bots = useClawtrateSelector((state) => state.bots);
+  // By the name it has now, also in a draft kept from before it was renamed.
+  const handTo = useMemo(() => {
+    const now = bots.find((each) => each.id === chosenTo?.botId);
+    if (chosenTo === null || now === undefined || now.name === chosenTo.name) return chosenTo;
+    return { ...chosenTo, name: now.name, insert: `@${now.name}` };
+  }, [chosenTo, bots]);
   /** The library skill this composer attached to the task, for its line and Undo (F-071). */
   const [attached, setAttached] = useState<{
     name: string;
@@ -3771,8 +3778,12 @@ export function Composer({
   // Straight to another bot, Send neither steers this task's run nor waits for it.
   const sendAlone = handTo !== null || view.mode === "send";
   const sendLabel =
-    openChat && sendAlone
-      ? TEAM_BOX_WORDS.sendTo(handTo?.name ?? bot.name)
+    team !== null
+      ? teamSendName(
+          handTo?.name ?? bot.name,
+          sendAlone ? "send" : view.mode,
+          view.answers !== null,
+        )
       : handTo !== null
         ? sendName("send")
         : view.mode === "hold"
@@ -4203,11 +4214,15 @@ export function Composer({
   const showMode = view.modeWord !== null && text.trim().length > 0 && handTo === null;
   const botsById = new Map(bots.map((each) => [each.id, each]));
   const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
-  const fieldName = reading
-    ? askAboutFile(bot.name)
-    : openChat && handTo !== null && !view.offline
-      ? TEAM_BOX_WORDS.message(handTo.name)
-      : view.placeholder;
+  // In a team's chat the field names the bot chosen with "@", unless it says messages wait offline.
+  const fieldName =
+    team !== null && handTo !== null
+      ? view.offline && !viewOf.holding
+        ? view.placeholder
+        : TEAM_BOX_WORDS.message(handTo.name)
+      : reading
+        ? askAboutFile(bot.name)
+        : view.placeholder;
   // In a team's open chat Stop ends everyone, and takes Send's place while there is nothing to send.
   const stopsAll = openChat !== null && mayStop && !hasContent;
   // On a phone the menu is a sheet from the foot of the screen.

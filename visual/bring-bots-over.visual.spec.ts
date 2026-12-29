@@ -24,6 +24,7 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  pictureOnly,
   settingsPage,
   settle,
   SIZES,
@@ -1663,6 +1664,48 @@ for (const theme of ["dark", "light"] as const) {
         await line.scrollIntoViewIfNeeded();
         await picture(page, name("conversation"));
       });
+
+      if (theme === "dark")
+        test("#6695: a chat outside Main says where it came from and that its bot can read it", async ({
+          page,
+        }) => {
+          await openFixture(page, OPEN, theme);
+          await onEngine(page);
+          await page.evaluate((task) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state: ClawtrateState) => {
+              const transcript = state.transcripts[task]!;
+              const at = (transcript.items.at(-1)?.timestamp ?? 0) + 60_000;
+              const line = {
+                id: "fresh-start",
+                role: "system" as const,
+                timestamp: at,
+                blocks: [],
+                model: null,
+                messageId: "fresh-start",
+                engineLine: {
+                  kind: "fresh-start" as const,
+                  product: "openclaw" as const,
+                  at,
+                },
+              };
+              return {
+                ...state,
+                transcripts: {
+                  ...state.transcripts,
+                  [task]: { ...transcript, items: [...transcript.items, line] },
+                },
+              };
+            });
+          }, TASK);
+          const line = page.getByTestId("fresh-start");
+          await expect(line).toContainText("Brought over from OpenClaw on");
+          await expect(line).toContainText("Otto can read these messages when you ask.");
+          await expect(line.getByRole("button")).toHaveCount(0);
+          await line.scrollIntoViewIfNeeded();
+          await settle(page);
+          await pictureOnly(page).toHaveScreenshot(name("conversation-read"));
+        });
     });
   }
 }
