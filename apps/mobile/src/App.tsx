@@ -2166,6 +2166,9 @@ function OtherHome({
   return (
     <Home
       embedded
+      onSessionEnded={
+        state.connection.error?.code === DEVICE_SESSION_ENDED ? () => open(HOME) : undefined
+      }
       state={state}
       seen={seen}
       now={now}
