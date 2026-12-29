@@ -401,7 +401,7 @@ export interface DeviceMark {
  * An iPhone: the only app that gives an address for notifications, and by its first name, the one
  * the app gave it as it paired. One renamed with notifications off isn't known as one.
  */
-const isIPhone = ({ name, pushAddress }: Session): boolean =>
+export const isIPhone = ({ name, pushAddress }: Pick<Session, "name" | "pushAddress">): boolean =>
   pushAddress !== null || /^iPhone\b/.test(name);
 
 /** The person a listed device belongs to, for who may be told. */

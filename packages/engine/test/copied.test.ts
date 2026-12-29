@@ -1,19 +1,19 @@
 // A home that was copied to another Mac (#7319): it runs nothing until the person says that its bots
 // work here, and nothing it was copied with starts by itself after that. The serial numbers are made
 // up, and every engine's home is a folder of the test.
-import { cpSync, existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { COPIED_LINE, macSerial } from "../src/copied.ts";
+import { COPIED_LINE, readSerial } from "../src/copied.ts";
 import { openRecord, startEngine, type StartEngineOptions } from "../src/index.ts";
 import { LAN_FOLDER, LAN_KEY_FILE } from "../src/lan/key.ts";
-import { runCopied, runStatus } from "../src/serve.ts";
+import { runCopied, runLanOn, runPair, runStatus } from "../src/serve.ts";
 import { addDevice } from "./helpers.ts";
-import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, freePort, listenOn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const OLD_MAC = "SERIAL-OF-THE-OLD-MAC";
 const NEW_MAC = "SERIAL-OF-THE-NEW-MAC";
@@ -26,13 +26,20 @@ async function on(
   more: Partial<StartEngineOptions> = {},
 ) {
   const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Done."] }]] });
+  let looks = 0;
+  Object.assign(agent, { look: async () => ((looks += 1), { found: true, signedIn: true }) });
   const engine = await startEngine({
     ...{ home, ownerSecret: SECRET, agents: new Map([["codex", agent]]), env: {} },
     serial: async () => serial,
     ...more,
   });
   onTestFinished(() => engine.close());
-  return { engine, given: () => agent.started.map(({ text }) => text) };
+  return {
+    engine,
+    given: () => agent.started.map(({ text }) => text),
+    /** How often the agent's program was started to see how it is. */
+    looks: () => looks,
+  };
 }
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -98,7 +105,10 @@ async function oldHome() {
       ...{ id: `waits-${text}`, kind: "message.send", payload: { taskId, text }, at: Date.now() },
     });
   const token = addDevice(record, db, null, ["read", "operate"]);
-  db.prepare("UPDATE messages SET text = text || ?").run(` clawtrate://file/${engineId}/t/f`);
+  db.exec("UPDATE devices SET name = 'iPhone'");
+  db.prepare("UPDATE messages SET text = text || ?").run(
+    ` clawtrate://file/${engineId}/t/f and the id ${engineId}`,
+  );
   const due = Date.now() - HOUR;
   db.prepare("UPDATE check_ins SET next_run_at = ?").run(due);
   db.prepare("UPDATE check_ins SET schedule_json = ? WHERE name = 'Send the report'").run(
@@ -125,7 +135,7 @@ const routines = (home: string) =>
 it("#7319: a copy on another Mac runs nothing, can be read, refuses the rest in words, and asks", async () => {
   const { home, engineId, taskId, token } = await oldHome();
   const copy = copyOf(home);
-  const { engine, given } = await on(copy, NEW_MAC);
+  const { engine, given, looks } = await on(copy, NEW_MAC);
   // Never taken for the engine it was copied from, by any of its devices or by its key.
   expect(engine.engineId).not.toBe(engineId);
   const key = (at: string) => readFileSync(join(at, LAN_FOLDER, LAN_KEY_FILE), "utf8");
@@ -139,6 +149,7 @@ it("#7319: a copy on another Mac runs nothing, can be read, refuses the rest in 
   expect(shell.copied).toBe("asking");
   // Its own app kept what was typed by the first one's id.
   expect(shell.copiedFrom).toBe(engineId);
+  expect(shell.copiedPhones).toBe(true);
   expect(shell.bots).toHaveLength(1);
   // What waited says so, with nothing of it left to start, and its links lead to its own files.
   const chat = await snapshotOf(peer, taskId);
@@ -147,7 +158,10 @@ it("#7319: a copy on another Mac runs nothing, can be read, refuses the rest in 
     { status: "failed", failureMessage: COPIED_LINE },
   ]);
   const texts = (chat.messages as Frame[]).map(({ text }) => String(text));
-  expect(texts[0]).toBe(`Post the news clawtrate://file/${engine.engineId}/t/f`);
+  // Only a link: words that name the first engine say what they said.
+  expect(texts[0]).toBe(
+    `Post the news clawtrate://file/${engine.engineId}/t/f and the id ${engineId}`,
+  );
   for (const [kind, payload] of [
     ["message.send", { taskId, text: "Are you there?" }],
     ["task.create", { botId: "ada", title: "Another" }],
@@ -158,26 +172,39 @@ it("#7319: a copy on another Mac runs nothing, can be read, refuses the rest in 
     expect(String(refused.reason), kind).toContain("Clawtrate was copied to");
     expect(String(refused.reason), kind).toContain("update Clawtrate");
   }
+  // No program is started to see how it is either, and Get help answers with what is known.
   expect(await peer.call("agents.look")).toMatchObject({ ok: false });
-  expect(given()).toEqual([]);
+  peer.send({ t: "read", id: "help", kind: "help.check", payload: { fresh: true } });
+  expect(await until(peer, ({ id }) => id === "help")).toMatchObject({ ok: true });
+  expect([given(), looks()]).toEqual([[], 0]);
   await engine.close();
-  // Nor after another start, and a routine that is due stays as it was until the answer.
+  // Nor after another start, and what the last one left lying about is there until the answer.
+  const left = join(copy, "uploads");
+  mkdirSync(left);
   const again = await on(copy, NEW_MAC);
   expect((await shellOf(await owner(again.engine.port))).copied).toBe("asking");
   expect(again.engine.engineId).toBe(engine.engineId);
   await again.engine.close();
   expect(again.given()).toEqual([]);
-  expect(routines(copy)["Send the report"]).toMatchObject({ enabled: 1, last: null });
+  expect(existsSync(left)).toBe(true);
+  for (const routine of Object.values(routines(copy)))
+    expect(routine).toMatchObject({ enabled: 1, last: null });
+  expect(rows(copy, "SELECT id FROM turns WHERE status IN ('queued', 'running')")).toEqual([]);
 });
 
 it("#7319: once its bots work here, what is sent runs, and nothing from before does", async () => {
   const { home, taskId } = await oldHome();
   const copy = copyOf(home);
-  const { engine, given } = await on(copy, NEW_MAC);
+  mkdirSync(join(copy, "uploads"));
+  const { engine, given, looks } = await on(copy, NEW_MAC);
   const peer = await owner(engine.port);
   await shellOf(peer);
+  expect(looks()).toBe(0);
   expect(await answer(peer, true)).toMatchObject({ ok: true });
   await until(peer, ({ t, copied }) => t === "shell" && copied === undefined);
+  // The look and the clearing up that waited for the answer come by themselves.
+  await expect.poll(looks).toBeGreaterThan(0);
+  await expect.poll(() => existsSync(join(copy, "uploads"))).toBe(false);
   // Said twice, as by two windows: it is so already.
   expect(await answer(peer, true)).toMatchObject({ ok: true });
   expect(await answer(peer, false)).toMatchObject({ ok: false });
@@ -210,6 +237,14 @@ it("#7319: a no is kept over a restart and can be changed, for an engine with no
     return String(stdout.read());
   };
   expect(await run(runStatus)).toContain("clawtrate-engine copied not-here");
+  // In the Terminal too nothing opens it to others, but for the app that asks, over SSH.
+  await expect(run(runLanOn)).rejects.toThrow(/was copied to/);
+  await expect(
+    run((options) => runPair({ ...options, argv: [...options.argv, "--host", "a.example.com"] })),
+  ).rejects.toThrow(/was copied to/);
+  expect(
+    await run((options) => runPair({ ...options, argv: [...options.argv, "--here"] })),
+  ).toContain("clawtrate://pair?");
   expect(await run((options) => runCopied(options, false))).toContain(
     "don't work on this computer",
   );
@@ -244,21 +279,83 @@ it("#7319: a restart, another disk or folder, a repaired Mac and a Mac nobody ca
     expect(engine.engineId, what).toBe(engineId);
     await engine.close();
   }
+  // The same home does ask once both are others, so the looks above found something to compare.
+  const { engine } = await on(copyOf(home), OLD_MAC);
+  expect((await shellOf(await owner(engine.port))).copied).toBe("asking");
 });
 
-it("#7319: a backup put back on the same Mac asks nothing, and does nothing again that came due since", async () => {
+it("#7319: a start that ended before the copy was an engine of its own goes on with it, whatever it can read", async () => {
+  const { home, engineId } = await oldHome();
+  const copy = copyOf(home);
+  const db = new DatabaseSync(join(copy, "record.sqlite"));
+  // As that start left it: found, and its key gone already.
+  db.exec("INSERT INTO meta (key, value) VALUES ('copied', 'found')");
+  db.close();
+  rmSync(join(copy, LAN_FOLDER), { recursive: true });
+  const { engine, given } = await on(copy, undefined);
+  expect(engine.engineId).not.toBe(engineId);
+  expect((await shellOf(await owner(engine.port))).copied).toBe("asking");
+  expect(given()).toEqual([]);
+});
+
+it("#7319: the first engine's port, taken by another program here, doesn't keep a copy from asking", async () => {
+  const { home } = await oldHome();
+  const port = await freePort();
+  const taken = (await listenOn(port))!;
+  onTestFinished(() => void taken.close());
+  const db = new DatabaseSync(join(home, "record.sqlite"));
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('port', ?)").run(port);
+  db.close();
+  const { engine } = await on(copyOf(home), NEW_MAC);
+  expect(engine.port).not.toBe(port);
+  expect((await shellOf(await owner(engine.port))).copied).toBe("asking");
+});
+
+it("#7319: only the folders that came with the home count as the ones they were", async () => {
+  const { home } = await oldHome();
+  const elsewhere = tempDir("copied-own-");
+  const first = await on(home, OLD_MAC);
+  const me = await owner(first.engine.port);
+  for (const [name, at] of [
+    ["Work", undefined],
+    ["Mine", realpathSync(elsewhere)],
+  ] as const)
+    expect(
+      await command(me, "subscription.add", { agent: "codex", name, ...(at && { home: at }) }),
+      name,
+    ).toMatchObject({ ok: true });
+  await first.engine.close();
+  const identities = (of: string) =>
+    Object.fromEntries(
+      rows(
+        of,
+        "SELECT name, home_identity AS identity FROM subscriptions WHERE home IS NOT NULL",
+      ).map(({ name, identity }) => [String(name), identity]),
+    );
+  const before = identities(home);
+  // Another folder stands at the same place on the new Mac, with another sign-in in it.
+  const db = new DatabaseSync(join(home, "record.sqlite"));
+  db.exec("UPDATE subscriptions SET home_identity = '1:1' WHERE name = 'Mine'");
+  db.close();
+  const copy = copyOf(home);
+  const { engine } = await on(copy, NEW_MAC);
+  await engine.close();
+  expect(identities(copy).Mine).toBe("1:1");
+  expect(before.Work).toEqual(expect.any(String));
+});
+
+it("#7319: a home that is another folder on the same Mac is the same engine: what waited in it runs", async () => {
   const { home, engineId, token } = await oldHome();
-  const backup = copyOf(home);
-  const { engine, given } = await on(backup, OLD_MAC);
+  const moved = copyOf(home);
+  const { engine, given } = await on(moved, OLD_MAC);
   expect(engine.engineId).toBe(engineId);
   const phone = await connect(engine.port);
   phone.send({ t: "hello", protocol: 1, credential: token });
-  expect((await phone.next()).reason).not.toBe("credential");
+  expect((await phone.next()).t).toBe("welcome");
+  await expect.poll(() => given().join("\n")).toContain("Post the news");
   await engine.close();
-  expect(given()).toEqual([]);
-  expect(routines(backup)["Send the report"]).toMatchObject({ enabled: 0, last: "skipped-missed" });
-  const failed = rows(backup, "SELECT status, failure_message AS why FROM turns");
-  expect(failed.map(({ why }) => why)).toEqual([COPIED_LINE, COPIED_LINE]);
+  expect(rows(moved, "SELECT id FROM turns WHERE failure_message IS NOT NULL")).toEqual([]);
+  expect(routines(moved)["Send the report"]).not.toMatchObject({ last: "skipped-missed" });
 });
 
 it("#7319: the first start with this keeps the marks and asks nothing, on a home copied before too", async () => {
@@ -296,8 +393,11 @@ it("#7319: the Mac's serial number is kept only as a hash, and nothing an app is
   }
 });
 
-it("#7319: this Mac's serial number is read without asking anybody", async () => {
-  // Never shown, whatever it is.
-  const isRead = typeof (await macSerial()) === "string";
-  expect(isRead).toBe(process.platform === "darwin");
+it("#7319: the serial number is taken from what macOS says, and is none where it says nothing of it", async () => {
+  const said = (stdout: string) => readSerial(async () => ({ stdout }));
+  const entry = `    "IOPlatformUUID" = "11111111-2222"\n    "IOPlatformSerialNumber" = "${NEW_MAC}"\n`;
+  expect(await said(entry)).toBe(NEW_MAC);
+  for (const none of ["", '"IOPlatformSerialNumber" = ""', '"IOPlatformUUID" = "11111111-2222"'])
+    expect(await said(none), none).toBeUndefined();
+  expect(await readSerial(() => Promise.reject(new Error("no such program")))).toBeUndefined();
 });

@@ -58,6 +58,7 @@ export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>
   "lan-on": CONTROL_DEADLINE_MS * 2,
   "lan-off": CONTROL_DEADLINE_MS * 2,
   "key-renew": CONTROL_DEADLINE_MS * 2,
+  copied: CONTROL_DEADLINE_MS * 2,
 };
 
 /**

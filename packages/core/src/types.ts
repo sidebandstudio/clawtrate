@@ -2683,9 +2683,10 @@ export type ClawtrateState = {
   /**
    * On an engine that was copied from another computer (#7319). `state` while its bots don't work
    * there: `asking` until the person has said whether they do, or `not-here` after a no; it is read
-   * only then. `from`, to this computer's own app: the id of the engine it was copied from.
+   * only then. `from`, to this computer's own app: the id of the engine it was copied from, and
+   * whether `phones` were connected to that one.
    */
-  engineCopied?: { state?: "asking" | "not-here"; from?: string };
+  engineCopied?: { state?: "asking" | "not-here"; from?: string; phones?: true };
   /** To a connection that may change settings, on an engine where a device waits: those waiting. */
   joining?: Joining;
   /**

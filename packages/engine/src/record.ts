@@ -124,6 +124,12 @@ const PORT = "port";
 /** The meta keys of whether the local network is on ("1") and of its port, kept once it had one. */
 const LAN_ON = "lan_on";
 const COPIED_FROM = "copied-from";
+/** How a link in a message names the engine of a file, or of a chat (`chat-link.ts`, `thread-link.ts`). */
+const OWN_LINKS: readonly ((engineId: string) => string)[] = [
+  (id) => `clawtrate://file/${id}/`,
+  (id) => `clawtrate://thread/${id}/`,
+  (id) => `gateway=${id}`,
+];
 const LAN_PORT = "lan_port";
 /** The meta key of the pin of the engine's own key. */
 const KEY_PIN = "key_pin";
@@ -244,18 +250,20 @@ export class EngineRecord {
 
   /**
    * This record is a copy of another engine's (`copied.ts`): it is an engine of its own from now on,
-   * with a new key to make and no device that knows it. A link in a message to one of its own files or
-   * chats goes on leading there. `meta` is kept in the same write.
+   * with a new key to make, a port to pick and no device that knows it. A link in a message to one of
+   * its own files or chats goes on leading there; other words that have the id stay as they were
+   * written. `meta` is kept in the same write.
    */
   takeOwnId(meta: Readonly<Record<string, string>>): void {
     const [before, own] = [this.#engineId, randomUUID()];
     transaction(this.#db, () => {
       writeMeta(this.#db, ENGINE_ID, own);
-      for (const key of [KEY_PIN, LAN_ON, LAN_PORT])
+      for (const key of [KEY_PIN, LAN_ON, LAN_PORT, PORT])
         this.#db.prepare("DELETE FROM meta WHERE key = ?").run(key);
-      this.#db
-        .prepare("UPDATE messages SET text = replace(text, ?1, ?2) WHERE instr(text, ?1) > 0")
-        .run(before, own);
+      const relink = this.#db.prepare(
+        "UPDATE messages SET text = replace(text, ?1, ?2) WHERE instr(text, ?1) > 0",
+      );
+      for (const link of OWN_LINKS) relink.run(link(before), link(own));
       writeMeta(this.#db, COPIED_FROM, before);
       for (const [key, value] of Object.entries(meta)) writeMeta(this.#db, key, value);
     });

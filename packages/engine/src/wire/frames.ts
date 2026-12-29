@@ -4678,6 +4678,8 @@ export interface Shell {
    * the engine it was copied from. That app was copied with it and kept what was typed under that id.
    */
   copiedFrom?: string;
+  /** With it: a phone was connected to the first engine, and still is. */
+  copiedPhones?: true;
   /**
    * While an update an app asked for waits for turns to end before it restarts the engine
    * (`engine.update`); absent otherwise, and from an engine from before it. It goes once the wait

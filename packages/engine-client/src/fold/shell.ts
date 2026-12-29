@@ -583,6 +583,7 @@ export function foldShell(
       state: shell.copied === "not-here" ? ("not-here" as const) : ("asking" as const),
     }),
     ...(shell.copiedFrom && { from: shell.copiedFrom }),
+    ...(shell.copiedPhones === true && { phones: true as const }),
   };
   const sameCopied = JSON.stringify(copied) === JSON.stringify(state.engineCopied);
   // The devices waiting for a yes, to a connection that may change settings.

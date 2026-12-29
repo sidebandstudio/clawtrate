@@ -18,7 +18,7 @@ import {
   UNNAMED_ACTIONS,
 } from "./computer-requests.ts";
 import { computerNames } from "./computer-names.ts";
-import { COPIED_CALLS, copiedRefusal } from "./copied.ts";
+import { COPIED_CALLS, COPIED_OWNER_CALLS, copiedRefusal } from "./copied.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { reviewGuard } from "./checkins/commands.ts";
 import type { ListedCheckIn, ShownCheckIn } from "./checkins/state.ts";
@@ -480,6 +480,7 @@ export interface EngineServerOptions {
   copied?: {
     state(): CopiedState | undefined;
     from(): string | undefined;
+    phones(): boolean;
     subscribe(changed: () => void): () => void;
   };
   /** The bots' own skills, for the Undo of a bot's change to one. */
@@ -1309,7 +1310,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           answersJoins(connection) && { joining: { letIn: letsIn(connection), ...joins } }),
         ...(updates?.waits() === true && { updateWaits: true as const }),
         ...(copy !== undefined && { copied: copy }),
-        ...(copiedFrom !== undefined && { copiedFrom }),
+        ...(copiedFrom !== undefined && {
+          copiedFrom,
+          ...(options.copied!.phones() && { copiedPhones: true as const }),
+        }),
         ...(isOwnersDevice(connection) && { ownersDevice: true as const }),
         ...((viewer.owner || viewer.person !== null) &&
           viewer.scopes.includes("read") && {
@@ -2440,6 +2444,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return file?.done ? Buffer.from(file.bytes, "base64").toString("utf8") : undefined;
   };
 
+  /** Someone follows the shell: a look at the programs it shows, none of which a copy starts. */
+  const lookAround = (): void => {
+    if (copyRefuses() !== undefined) return;
+    tunnel?.followed();
+    programs?.followed();
+  };
   /** Why nothing is changed here now: this engine is a copy whose bots don't work here. */
   const copyRefuses = (): string | undefined => {
     const state = options.copied?.state();
@@ -2980,15 +2990,22 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             })
         : frame.t === "read" && kind === "help.check"
           ? (given: Payload) =>
-              readHelp(record, programs, given, () => clock.now(), {
-                look: callers["agents.look"],
-                signal: connection.gone.signal,
-                ...(options.lowOnSpace && { lowOnSpace: options.lowOnSpace }),
-                ...(seesMachines(connection) && {
-                  there: helpThere,
-                  ...(machines && { lookThere: (id: string) => machines.look(id) }),
-                }),
-              })
+              // A copy answers with what was found before: a fresh look would start the programs.
+              readHelp(
+                record,
+                programs,
+                copyRefuses() ? { ...given, fresh: false } : given,
+                () => clock.now(),
+                {
+                  look: callers["agents.look"],
+                  signal: connection.gone.signal,
+                  ...(options.lowOnSpace && { lowOnSpace: options.lowOnSpace }),
+                  ...(seesMachines(connection) && {
+                    there: helpThere,
+                    ...(machines && { lookThere: (id: string) => machines.look(id) }),
+                  }),
+                },
+              )
           : frame.t === "read" && (kind === "checkin.teamRecovery" || kind === "checkin.nextTeam")
             ? (given: Payload) =>
                 heldTeam(
@@ -3484,8 +3501,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.nth = 0;
       shellViews.clear();
       if (takesShell(connection)) sendShell(connection);
-      tunnel?.followed();
-      return programs?.followed();
+      return lookAround();
     }
     const { taskId } = frame;
     connection.delivered = true;
@@ -4820,7 +4836,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeLinks = options.serviceLinks?.subscribe(queueShell);
   const unsubscribeMachines = machines?.subscribe(queueShell);
   const unsubscribeUpdates = updates?.subscribe(queueShell);
-  const unsubscribeCopied = options.copied?.subscribe(queueShell);
+  const unsubscribeCopied = options.copied?.subscribe(() => {
+    queueShell();
+    if ([...connections].some((connection) => connection.shell)) lookAround();
+  });
   const unsubscribePerson = tools?.personAtMac?.subscribe(queueShell);
   const unsubscribeSession = tools?.macSession?.subscribe(queueShell);
   const unsubscribeLoading = loading?.subscribe(queueShell);
@@ -4882,6 +4901,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     },
     owner: {
       async call(kind, payload, signal, byAdministrator = false) {
+        const copy = COPIED_OWNER_CALLS.has(kind) ? undefined : copyRefuses();
+        // A code for this computer itself lets in the app that asks the person, over SSH.
+        const isForHere = kind === "device.code.create" && payload.host === null;
+        if (copy !== undefined && !isForHere) return { refused: copy };
         if (Object.hasOwn(deviceCallTable, kind)) {
           const door = byAdministrator ? {} : { door: true as const };
           return deviceCallTable[kind]!(payload, { deviceId: undefined, host: local, ...door });

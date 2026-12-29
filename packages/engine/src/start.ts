@@ -101,8 +101,9 @@ import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { askedUpdates } from "./asked-update.ts";
 import { computerNames } from "./computer-names.ts";
 import {
+  copiedPhones,
   copiedState,
-  endCopiedRuns,
+  holdCopied,
   keepCopiedAnswer,
   lookForCopy,
   passOverRoutines,
@@ -879,9 +880,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       });
     record.markLoggedReads();
     if (options.serial) await lookForCopy(opened.db, record, folder, options.serial, clock.now);
-    endCopiedRuns(opened.db, record, clock.now);
+    holdCopied(opened.db, record, clock.now);
     const copyChanged = new Set<() => void>();
     const copied = (): CopiedState | undefined => copiedState(opened.db);
+    /** What a start clears away or settles from the last one. In a copy it waits for the answer. */
+    const later = (work: () => void): void =>
+      copied() === undefined ? work() : void working.then(work);
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const elsewhereRules = (machine: string) =>
@@ -892,7 +896,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     watchMemory({ record, botsRoot, profile }, clock.now);
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
     const questionLog = log ?? logTo(process.stderr);
-    await recoverQuestionFolders(folder, questionLog);
+    if (copied() === undefined) await recoverQuestionFolders(folder, questionLog);
+    else later(() => void recoverQuestionFolders(folder, questionLog));
     asker = createAsker({
       home: folder,
       log: questionLog,
@@ -911,7 +916,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         held.view((state) => state.keptFiles(checkInId)),
         files.path,
       );
-    accounts = googleAccounts(record, options.google);
+    accounts = googleAccounts(record, options.google, later);
     const { setUp } = options;
     // Before the tools: a bot's Subscriptions tools reach the programs as the app's calls do.
     const limitReads = createLimitReads({ record, clock });
@@ -992,6 +997,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       sweep: () => sweepUnused(held, files),
       home: folder,
       clock,
+      later,
     });
     // The skills bots share, their bytes in a store of their own in the home.
     library = createLibrary({
@@ -1062,6 +1068,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         name: (botId) => held.view((state) => state.bot(botId)?.name),
         computerName: names.own,
         clock,
+        later,
         ...(log && { log }),
       });
     }
@@ -1229,6 +1236,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       copied: {
         state: copied,
         from: () => record?.copiedFrom(),
+        phones: () => copiedPhones(opened.db),
         subscribe: (changed) => {
           copyChanged.add(changed);
           return () => copyChanged.delete(changed);

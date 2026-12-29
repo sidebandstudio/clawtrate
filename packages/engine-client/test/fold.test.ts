@@ -1902,9 +1902,12 @@ describe("the shell and the connection", () => {
 
   it("#7319: carries that the engine was copied from another computer, while it says so", () => {
     const from = "the-first-engine";
-    const asks = { ...shell("Garden"), copied: "asking" as const, copiedFrom: from };
+    const asks = {
+      ...shell("Garden"),
+      ...{ copied: "asking" as const, copiedFrom: from, copiedPhones: true as const },
+    };
     const on = foldShell(initialState, asks, read);
-    expect(on.engineCopied).toEqual({ state: "asking", from });
+    expect(on.engineCopied).toEqual({ state: "asking", from, phones: true });
     expect(foldShell(on, asks, read)).toBe(on);
     const elsewhere = { ...shell("Garden"), copied: "not-here" as const };
     expect(foldShell(on, elsewhere, read).engineCopied).toEqual({ state: "not-here" });

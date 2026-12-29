@@ -5,13 +5,15 @@
 //
 // Two marks tell a copy: which folder the home is, and which Mac it is on. It counts as one only
 // where both changed. An update, another name, a folder moved, a new disk or a backup put back on the
-// same Mac changes one of them at most, and asks nothing.
+// same Mac changes one of them at most: that is the same engine, which goes on as it was.
 import { execFile } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import type { DatabaseSync } from "node:sqlite";
 import { CHAT_KEY_FILE } from "./chat/service-key.ts";
+import { isIPhone } from "./devices/devices.ts";
 import { LAN_FOLDER } from "./lan/key.ts";
 import type { EngineRecord } from "./record.ts";
 import { readMeta, transaction, writeMeta } from "./schema.ts";
@@ -24,11 +26,15 @@ import { REPORT_ID_PREFIX } from "./worker.ts";
 /** The key in `meta` with the home's two marks. They stay in the record: nothing sends or logs them. */
 const MARKS = "computer-marks";
 /**
- * The key in `meta` for a copy: `CopiedState`, or `passed` once its bots work here and what came due
- * before is still to be passed over. Gone after that.
+ * The key in `meta` for a copy: `CopiedState`; `found` until it is an engine of its own, which a start
+ * that ended before that goes on with; or `passed` once its bots work here and what came due before is
+ * still to be passed over. Gone after that.
  */
 const STATE = "copied";
+const FOUND = "found";
 const PASSED = "passed";
+/** The key in `meta` of a copy that had a phone: it is still connected to the engine copied from. */
+const PHONES = "copied-phones";
 
 interface Marks {
   /** `identityOf` the home's folder. */
@@ -41,14 +47,15 @@ interface Marks {
 /** What a start reads the Mac's serial number with; undefined where it can't be told. */
 export type ReadComputer = () => Promise<string | undefined>;
 
+type Run = (file: string, args: readonly string[]) => Promise<{ stdout: string }>;
+const run: Run = (file, args) => promisify(execFile)(file, args, { env: {}, timeout: 5_000 });
 /** This Mac's serial number, which any program may read and macOS asks nobody about. */
-export const macSerial: ReadComputer = () =>
-  new Promise((resolve) => {
-    const args = ["-rd1", "-c", "IOPlatformExpertDevice"];
-    execFile("/usr/sbin/ioreg", args, { env: {}, timeout: 5_000 }, (error, said) =>
-      resolve(error ? undefined : /"IOPlatformSerialNumber" = "([^"]+)"/.exec(said)?.[1]),
-    );
-  });
+export const readSerial = (ask: Run = run): Promise<string | undefined> =>
+  ask("/usr/sbin/ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"]).then(
+    ({ stdout }) => /"IOPlatformSerialNumber" = "([^"]+)"/.exec(stdout)?.[1],
+    () => undefined,
+  );
+export const macSerial: ReadComputer = () => readSerial();
 
 function marksIn(db: DatabaseSync): Marks | undefined {
   try {
@@ -65,8 +72,15 @@ function marksIn(db: DatabaseSync): Marks | undefined {
 /** The person's answer is still to come, or was no; undefined for an engine whose bots work here. */
 export function copiedState(db: DatabaseSync): CopiedState | undefined {
   const state = readMeta(db, STATE);
-  return state === "asking" || state === "not-here" ? state : undefined;
+  return state === FOUND
+    ? "asking"
+    : state === "asking" || state === "not-here"
+      ? state
+      : undefined;
 }
+
+/** Whether a phone was connected to the engine this one is a copy of. */
+export const copiedPhones = (db: DatabaseSync): boolean => readMeta(db, PHONES) !== undefined;
 
 /**
  * Looks at the marks of `home` at its start, before anything of it runs or is open. The first look
@@ -81,6 +95,7 @@ export async function lookForCopy(
   computer: ReadComputer,
   at: () => number,
 ): Promise<void> {
+  if (readMeta(db, STATE) === FOUND) return becomeOwn(record, home, at());
   const serial = await computer();
   if (serial === undefined) return;
   const kept = marksIn(db);
@@ -93,31 +108,38 @@ export async function lookForCopy(
   const isMoved = kept !== undefined && kept.folder !== now.folder;
   const isElsewhere = kept !== undefined && kept.computer !== now.computer;
   if (kept !== undefined && !isMoved && !isElsewhere) return;
-  const marks = JSON.stringify(now);
-  if (!isMoved || !isElsewhere) {
-    transaction(db, () => {
-      writeMeta(db, MARKS, marks);
-      // A backup put back on the same Mac: what came due since was done before it was put back.
-      if (isMoved && readMeta(db, STATE) === undefined) writeMeta(db, STATE, PASSED);
-    });
-    return;
-  }
-  // The marks change last: a start that ends in the middle finds the copy again.
+  const isCopy = isMoved && isElsewhere;
+  // Before anything of the home changes: a start that ends in between finds it here.
+  transaction(db, () => {
+    writeMeta(db, MARKS, JSON.stringify(now));
+    if (isCopy) {
+      writeMeta(db, STATE, FOUND);
+      if (record.deviceRows().all().some(isIPhone)) writeMeta(db, PHONES, 1);
+    }
+  });
+  if (isCopy) becomeOwn(record, home, at());
+}
+
+/** The copy lets go of all by which it could be taken for the engine it was copied from. */
+function becomeOwn(record: EngineRecord, home: string, at: number): void {
   for (const name of [LAN_FOLDER, CHAT_KEY_FILE, TUNNEL_RECORD])
     rmSync(join(home, name), { recursive: true, force: true });
   record.deviceRows().setSharing(false);
-  confirmFolders(record, at());
-  record.takeOwnId({ [MARKS]: marks, [STATE]: "asking" });
+  confirmFolders(record, at);
+  record.takeOwnId({ [STATE]: "asking" });
 }
 
 const command = (record: EngineRecord, kind: string, payload: Payload, at: number): CommitResult =>
   record.commit({ id: `${REPORT_ID_PREFIX}${kind}:${randomUUID()}`, kind, payload, at });
 
-/** Every subscription's folder was copied with the home, so each is another one than it was. */
+/**
+ * The folders the engine made for subscriptions are in its home and were copied with it, so each is
+ * another one than it was. One that stands elsewhere may be somebody else's there, and one the person
+ * was to confirm before is still theirs to confirm.
+ */
 function confirmFolders(record: EngineRecord, at: number): void {
-  for (const { id, home, homeChanged } of record.view((state) => state.subscriptions()))
-    // One the person was to confirm before is theirs to confirm still.
-    if (home !== null && !homeChanged)
+  for (const { id, homeMade, homeChanged } of record.view((state) => state.subscriptions()))
+    if (homeMade && !homeChanged)
       command(record, "subscription.home.confirm", { subscriptionId: id }, at);
 }
 
@@ -133,7 +155,7 @@ const MOST_ENDS = 100;
  * says so and Try again, and one that was under way ends as after any restart. Nothing of them starts
  * later. `now` is the engine's clock.
  */
-export function endCopiedRuns(db: DatabaseSync, record: EngineRecord, now: () => number): void {
+export function holdCopied(db: DatabaseSync, record: EngineRecord, now: () => number): void {
   if (readMeta(db, STATE) === undefined) return;
   command(record, "turns.recover", {}, now());
   for (let left = MOST_ENDS; left > 0; left -= 1)
@@ -175,4 +197,11 @@ export const COPIED_CALLS: ReadonlySet<string> = new Set([
   "device.owner.get",
   "engine.update.check",
   "engine.update",
+]);
+/** What the person at this computer may still ask of a copy in its Terminal: what only takes away. */
+export const COPIED_OWNER_CALLS: ReadonlySet<string> = new Set([
+  "copied.answer",
+  "sharing.off",
+  "tunnel.off",
+  "lan.off",
 ]);
