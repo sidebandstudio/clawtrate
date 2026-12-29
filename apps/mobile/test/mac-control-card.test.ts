@@ -215,7 +215,7 @@ describe("#4657: a bot's card for control of its Mac, on iPhone", () => {
     [
       "given",
       "Allowed",
-      "Wren may control Studio, once you allow its next use.",
+      "Wren was allowed to control Studio. It still had to ask before its next use.",
       {
         status: "answered",
         answer: { optionId: "give_control" },

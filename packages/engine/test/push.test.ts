@@ -639,6 +639,18 @@ describe("briefOf", () => {
     );
   });
 
+  it("#7166: a notification only opens the task when an approval has extra text to review", () => {
+    const request = {
+      kind: "approval",
+      options: [{ id: "accept", label: "Allow" }],
+      action: { kind: "file_change", paths: ["notes.txt"] },
+      text: "Count the ferns by the pond.",
+    };
+    const event = { payload: { turnId: "u1", requestId: "r1" } } as unknown as StoredEvent;
+    const state = { request: () => request } as unknown as StateView;
+    expect(answerableApproval(event, state)).toBeUndefined();
+  });
+
   it("#4325: a notification offers no answer to a card that lists files", () => {
     const request = {
       kind: "approval",
