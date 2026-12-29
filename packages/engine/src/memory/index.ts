@@ -474,9 +474,19 @@ export function remember(
       }
       // A bot's older line never stands beside the correction that replaced it.
       if (source.by === "bot") {
-        const now = currentIn(content, replacements(place, botId, file), added ?? line);
-        if (now !== undefined) {
-          throw new BotError("invalid", `that was corrected, and “${now}” is what stands now`);
+        // A bot saves to MEMORY.md, but the person may have corrected its own USER.md.
+        // Both share an archive. Follow each correction only in the file where it was made.
+        const past = archivedReplacements(place, botId, file);
+        const words = oneLine(added ?? line);
+        for (const each of scope === "bot" ? BOT_FILES : [file]) {
+          const changes = past.filter((entry) => entry.file === each.path);
+          if (!changes.some((entry) => oneLine(entry.text) === words)) continue;
+          const held = each.path === file.path ? content : read(place, botId, each).text;
+          const now = currentIn(held, changes, words);
+          if (now !== undefined && oneLine(now) !== words) {
+            const reason = `that was corrected, and “${now}” is what stands now`;
+            throw new BotError("invalid", reason);
+          }
         }
       }
       // Appended inside an open comment or fence, it would be no item at all.
@@ -625,16 +635,20 @@ const sameKept = (a: KeptItem | undefined, b: KeptItem): boolean =>
   Math.floor(a.updatedAt) === Math.floor(b.updatedAt) &&
   sameSource(a.source, b.source);
 
-/** The replacements the archive of `file` records for it: each text, and what took its place. */
-function replacements(place: MemoryPlace, botId: string, file: MemoryFile): Archived[] {
+/** Each text and what took its place in the archive shared by these files. */
+function archivedReplacements(place: MemoryPlace, botId: string, file: MemoryFile): Archived[] {
   try {
     return archived(read(place, botId, archiveOf(file)).text)
       .map(({ entry }) => entry)
-      .filter((entry) => entry.file === file.path && typeof entry.replacedBy === "string");
+      .filter((entry) => typeof entry.replacedBy === "string");
   } catch {
     // An archive that cannot be read records nothing.
     return [];
   }
+}
+
+function replacements(place: MemoryPlace, botId: string, file: MemoryFile): Archived[] {
+  return archivedReplacements(place, botId, file).filter((entry) => entry.file === file.path);
 }
 
 /** An item's source without its list mark, as one line: how a correction's `held` is matched. */

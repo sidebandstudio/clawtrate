@@ -1297,6 +1297,41 @@ describe("an item a bot replaces in place", () => {
     expect(items(place, id).map((item) => item.text)).toEqual([FRIDAY, THURSDAY]);
   });
 
+  it("#7310: a bot cannot save a fact the person corrected in its USER.md while it worked", () => {
+    const { place, botsRoot, id } = setUp();
+    const bot = { ...PLANNER, botId: id };
+    writeFileSync(join(botsRoot, id, "USER.md"), `- ${THURSDAY}\n`);
+    seeMemory(place, id, TASK);
+    const listed = listMemory(place, id).items[0]!;
+    editItem(place, id, listed.id, FRIDAY, 2000, { revision: listed.revision! });
+    expect(() => remember(place, id, TASK, "bot", THURSDAY, bot, 3000)).toThrow(
+      `that was corrected, and “${FRIDAY}” is what stands now`,
+    );
+    expect(readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8")).toBe("");
+    expect(items(place, id).map((item) => item.text)).toEqual([FRIDAY]);
+    const next = turnText(botsRoot, id, { taskId: TASK, profile: place.profile });
+    expect(next).toContain(FRIDAY);
+    expect(next).not.toContain(THURSDAY);
+    // A different scope stays independent. The person can still add the words on purpose.
+    expect(remember(place, id, TASK, "task", THURSDAY, bot, 4000).existed).toBe(false);
+    addItem(place, id, "bot", THURSDAY, undefined, 5000);
+    expect(readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8")).toContain(THURSDAY);
+  });
+
+  it("#7310: a bot follows corrections in USER.md only while the latest one stands", () => {
+    const { place, botsRoot, id } = setUp();
+    const bot = { ...PLANNER, botId: id };
+    writeFileSync(join(botsRoot, id, "USER.md"), `- ${THURSDAY}\n`);
+    const item = () => listMemory(place, id).items[0]!;
+    changeItem(place, id, item().id, FRIDAY, 2000);
+    changeItem(place, id, item().id, "Call on Saturday.", 3000);
+    expect(() => remember(place, id, TASK, "bot", THURSDAY, bot, 4000)).toThrow(
+      "that was corrected, and “Call on Saturday.” is what stands now",
+    );
+    changeItem(place, id, item().id, null, 5000);
+    expect(remember(place, id, TASK, "bot", THURSDAY, bot, 6000).existed).toBe(false);
+  });
+
   it("#3736: Undo puts back what it was, in place and as first saved, only while it reads what the bot left", () => {
     const { place, botsRoot, id } = setUp();
     const saver = { ...PLANNER, botId: id };
