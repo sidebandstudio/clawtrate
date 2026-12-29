@@ -1,9 +1,12 @@
-import { HostReplyLost } from "@clawtrate/core";
+import { HostReplyLost, unansweredSend, unsureSend } from "@clawtrate/core";
 import { unsure } from "./task-model.ts";
 
-/** Whether a press on a waiting message had no answer: it may have been done all the same. */
+/**
+ * Whether a press on a waiting message had no answer: it may have been done all the same. One that
+ * sends says so by its kind, in words of its own.
+ */
 export const pressUnanswered = (error: unknown): boolean =>
-  error instanceof HostReplyLost || unsure(error);
+  error instanceof HostReplyLost || unsureSend(error) || unansweredSend(error) || unsure(error);
 
 /** What is said of such a press. */
 export const PRESS_UNANSWERED = {

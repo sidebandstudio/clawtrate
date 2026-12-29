@@ -1,5 +1,6 @@
 // A waiting message's buttons, when the engine refuses the press: the person reads why (#7252).
 import {
+  bridgeError,
   emptyActivity,
   HostReplyLost,
   type BridgeCommand,
@@ -114,6 +115,11 @@ it("#7252: Take back on a message on its way says why it wasn't taken back, on t
   expect(chat.words()).toContain(`${title} ${error.message}`);
 });
 
+/** What crosses to the page of a send whose end the client couldn't find out: its words and kind. */
+const kindOnly = bridgeError(
+  ...(["It may have arrived.", undefined, undefined, undefined, undefined, "send-unsure"] as const),
+);
+
 it.each([
   [
     "as the engine's client names it",
@@ -124,6 +130,7 @@ it.each([
     new Error("The engine didn't confirm it."),
   ],
   ["with the window's host", new HostReplyLost()],
+  ["by its kind alone, as a message sent again comes back", kindOnly],
 ])(
   "#7252: a press whose answer was lost, %s, may have been done, and is never called failed",
   async (_, lost) => {
