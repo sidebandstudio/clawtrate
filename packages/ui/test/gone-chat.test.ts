@@ -118,6 +118,7 @@ describe("#7283: a bot moved to another computer by a press here", () => {
     says({
       bots: [],
       engineWork: {
+        joined: true,
         move: { id: "m", bots: [fern], moved: 1, state: "moved" },
         computer: "Potting shed",
       },
@@ -194,7 +195,7 @@ describe("#7283: what became of it is what the engine says now", () => {
     const deleted = { is: "deleted", botToo: true, movedTo: undefined, unsure: undefined };
     expect(of({})).toEqual(deleted);
     const move = { id: "m", bots: [fern], moved: 0, state: "moving" as const };
-    expect(of({ engineWork: { move, computer: "Potting shed" } })).toEqual({
+    expect(of({ engineWork: { joined: true, move, computer: "Potting shed" } })).toEqual({
       ...deleted,
       movedTo: "Potting shed",
     });
