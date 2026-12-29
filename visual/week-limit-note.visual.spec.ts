@@ -215,14 +215,21 @@ for (const size of [WIDE, PHONE]) {
 test.describe("The note at a weekly limit in a short window", () => {
   test.use(contextFor({ name: "short", width: 700, height: 480 }));
 
-  test("#6473: the box stays whole and in place under it", async ({ page }) => {
+  test("#6473: the box stays whole and in place under it, and the chat keeps half of its room", async ({
+    page,
+  }) => {
     await writing(page);
     const before = await held(page);
     await hold(page, limit());
     await expect(note(page)).toContainText(PAUSED);
     await settle(page);
     expect(await held(page)).toEqual(before);
-    expect((await note(page).boundingBox())!.height).toBeLessThanOrEqual(96);
+    // One notice stays whole here, as only several fold (F-745), and leaves as much to read.
+    const [chat, words] = await Promise.all([
+      page.locator(".conversation").boundingBox(),
+      page.getByTestId("transcript").boundingBox(),
+    ]);
+    expect(words!.height).toBeGreaterThanOrEqual(chat!.height / 2);
     await picture(page, "week-note-short-dark.png");
   });
 });
