@@ -3482,6 +3482,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.shell = true;
       connection.botTeams = frame.botTeams === true;
       connection.widgets = frame.widgets === true;
+      if (connection.deviceId) devices.setShowsWidgets(connection.deviceId, connection.widgets);
       connection.apps = APPS_OFF === undefined && frame.apps === true;
       connection.changes = frame.changes === true;
       connection.rows = undefined;
@@ -3831,7 +3832,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...{ id: each.id, name: each.name, connected: each.connected },
         ...{ createdAt: each.createdAt, lastSeenAt: each.lastSeenAt },
         settingsOnly: devices.person(each.id) !== null,
-        ...(devices.phone(each.id) && { iphone: true as const }),
+        ...(devices.showsWidgets(each.id) && { widgets: true as const }),
       })),
     computer: () => names.own() ?? "the computer your bots live on",
     machines: () =>
