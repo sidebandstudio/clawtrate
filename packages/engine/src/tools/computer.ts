@@ -394,12 +394,13 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
    * That another run has the Mac. It names the bot only for `named`, who may be told which one uses
    * it, and never the bot that asks: its own other task has it then.
    */
-  const inUse = (run: Run, named: boolean, asks?: string) => {
-    const other =
-      named && run.botId !== asks
-        ? run.record.view((state) => state.bot(run.botId)?.name)
-        : undefined;
-    return other === undefined ? computerWords(name?.()).inUse : usedByBot(other, name?.());
+  const inUse = ({ botId, taskId, turnId, record }: Run, named: boolean, asks?: string) => {
+    const other = named && botId !== asks && record.view((state) => state.bot(botId)?.name);
+    if (!other) return computerWords(name?.()).inUse;
+    const waits = record.view((state) =>
+      state.openRequests(taskId).some((request) => request.turnId === turnId),
+    );
+    return usedByBot(other, waits, name?.());
   };
   let waiting: Waiting | undefined;
   /** The last thing asked of the Mac, until it answers. */

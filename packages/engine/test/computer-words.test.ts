@@ -94,8 +94,9 @@ it.each([
 });
 
 it("#7300: which bot has the computer is said with what to do about it, each name as one line", () => {
-  expect(usedByBot("Bo", "studio")).toBe("Bo is using studio. Answer or stop Bo first.");
-  expect(usedByBot("Bo\n", " ")).toBe("Bo is using the bot's computer. Answer or stop Bo first.");
+  expect(usedByBot("Bo", true, "studio")).toBe("Bo is using studio. Answer or stop Bo first.");
+  expect(usedByBot("Bo", false, "studio")).toBe("Bo is using studio. Stop Bo first.");
+  expect(usedByBot("Bo\n", false, " ")).toBe("Bo is using the bot's computer. Stop Bo first.");
 });
 
 it("#4747: the bot is told to pass on that Clawtrate isn't installed, and never to install it", () => {

@@ -52,9 +52,10 @@ export function computerWords(host?: string) {
   };
 }
 
-/** `inUse` for who may be told which bot has it: until its run ends, that one goes first. */
-export const usedByBot = (bot: string, host?: string): string =>
-  `${data(bot)} is using ${data(host ?? "") || "the bot's computer"}. Answer or stop ${data(bot)} first.`;
+/** `inUse` for who may be told which bot has it. `asks`: that one waits for an answer. */
+export const usedByBot = (bot: string, asks: boolean, host?: string): string =>
+  `${data(bot)} is using ${data(host ?? "") || "the bot's computer"}. ` +
+  `${asks ? "Answer or stop" : "Stop"} ${data(bot)} first.`;
 
 export type ComputerWords = ReturnType<typeof computerWords>;
 

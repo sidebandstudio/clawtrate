@@ -418,7 +418,7 @@ it("#6630: a run that was refused its press still leaves the Mac to another task
   await vi.waitFor(() => expect(s.pictures()).toBe(2));
   // The first run's next call needs no press, so only the check as it takes the Mac can hold it.
   go();
-  expect((await s.ended(one, 1)).said).toBe("Bo is using studio. Answer or stop Bo first.");
+  expect((await s.ended(one, 1)).said).toBe("Bo is using studio. Stop Bo first.");
   expect(s.pictures()).toBe(2);
   expect(perform.mock.lastCall![1].aborted).toBe(false);
   picture.resolve(PICTURE);
@@ -449,7 +449,7 @@ const TAKEN = "studio is already in use.";
 
 it("#7300: a bot that can't have the Mac names the bot that has it, and never itself", async () => {
   const { s, go, ada, first } = await adaHasIt();
-  expect(await first("Bo")).toBe("Ada is using studio. Answer or stop Ada first.");
+  expect(await first("Bo")).toBe("Ada is using studio. Stop Ada first.");
   // Another task of Ada's.
   expect(await first("Ada")).toBe(TAKEN);
   expect(s.pictures()).toBe(1);
@@ -465,7 +465,7 @@ it("#7300: with a team only the owner's own words are told which bot has the Mac
   robin.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Robin's Mac" } });
   expect(await robin.next()).toMatchObject({ t: "welcome" });
   expect(await first("Bo", robin)).toBe(TAKEN);
-  expect(await first("Bo")).toBe("Ada is using studio. Answer or stop Ada first.");
+  expect(await first("Bo")).toBe("Ada is using studio. Stop Ada first.");
   go();
   await s.ended(ada, 1);
 });
@@ -489,7 +489,7 @@ it("#7300: a press of Check again while another bot has the Mac is told which on
   await vi.waitFor(() => expect(s.pictures()).toBe(2));
   expect(await s.answer(card, offered(card, "Check again"))).toMatchObject({
     ok: false,
-    reason: "Bo is using studio. Answer or stop Bo first.",
+    reason: "Bo is using studio. Stop Bo first.",
   });
   picture.resolve(PICTURE);
   await s.ended(other, 1);
