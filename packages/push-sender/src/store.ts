@@ -13,14 +13,17 @@ export interface Device {
 export interface Store {
   register(device: Device, address?: string): string | undefined;
   find(address: string): Device | undefined;
-  keep(address: string, sealed: string): void;
-  widgets(address: string): string | undefined;
+  /** The newest for each engine: a phone gives all of its computers one address. */
+  keep(address: string, engineId: string, sealed: string): void;
+  widgets(address: string): string[];
   drop(address: string, token: string): boolean;
   close(): void;
 }
 
 const WEEK = 7 * 24 * 60 * 60_000;
 const MAX_DEVICES = 100_000;
+/** The computers of one phone whose widgets are kept. */
+const MAX_ENGINES = 4;
 
 export function openStore(path: string, now = Date.now): Store {
   const db = new DatabaseSync(path, { timeout: 5000 });
@@ -38,8 +41,9 @@ export function openStore(path: string, now = Date.now): Store {
     );
     CREATE INDEX IF NOT EXISTS expiry ON destinations(expires) WHERE expires IS NOT NULL;
     CREATE TABLE IF NOT EXISTS widgets (
-      address TEXT PRIMARY KEY REFERENCES destinations(address) ON DELETE CASCADE,
-      sealed TEXT NOT NULL, expires INTEGER NOT NULL
+      address TEXT NOT NULL REFERENCES destinations(address) ON DELETE CASCADE,
+      engine TEXT NOT NULL, sealed TEXT NOT NULL, expires INTEGER NOT NULL,
+      PRIMARY KEY (address, engine)
     );
     CREATE INDEX IF NOT EXISTS widget_expiry ON widgets(expires);
     CREATE TRIGGER IF NOT EXISTS limit_snapshots AFTER INSERT ON widgets BEGIN
@@ -64,7 +68,10 @@ export function openStore(path: string, now = Date.now): Store {
   );
   const dropRow = db.prepare("DELETE FROM devices WHERE address = ? AND token = ?");
   const dropDestination = db.prepare("DELETE FROM destinations WHERE address = ? AND token = ?");
-  const keep = db.prepare("INSERT OR REPLACE INTO widgets VALUES (?, ?, ?)");
+  const keep = db.prepare("INSERT OR REPLACE INTO widgets VALUES (?, ?, ?, ?)");
+  const trim = db.prepare(
+    "DELETE FROM widgets WHERE address = ? AND rowid NOT IN (SELECT rowid FROM widgets WHERE address = ? ORDER BY rowid DESC LIMIT ?)",
+  );
   const read = db.prepare("SELECT sealed FROM widgets WHERE address = ? AND expires > ?");
   const prune = () => {
     db.prepare("DELETE FROM widgets WHERE expires <= ?").run(now());
@@ -98,10 +105,11 @@ export function openStore(path: string, now = Date.now): Store {
       }
     },
     find: (address) => findRow.get(address, address) as Device | undefined,
-    keep(address, sealed) {
-      keep.run(address, sealed, now() + WEEK);
+    keep(address, engineId, sealed) {
+      keep.run(address, engineId, sealed, now() + WEEK);
+      trim.run(address, address, MAX_ENGINES);
     },
-    widgets: (address) => read.get(address, now())?.sealed as string | undefined,
+    widgets: (address) => read.all(address, now()).map((row) => String(row.sealed)),
     drop(address, token) {
       return (
         dropRow.run(address, token).changes > 0 || dropDestination.run(address, token).changes > 0
