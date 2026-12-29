@@ -54,6 +54,7 @@ import {
   idAt,
   inTurns,
   isDeviceName,
+  isUnavailable,
   isSampleEnv,
   isOwnName,
   confirmFolders,
@@ -986,7 +987,7 @@ export function folderIdentity(
     const { folders } = botFolder(root, folder, whole);
     return guard(label(bot.id), () => ownBotJson(folders, bot)) ? "own" : "unverified";
   } catch (error) {
-    return error instanceof BotError && error.code === "unavailable" ? "unverified" : "missing";
+    return isUnavailable(error) ? "unverified" : "missing";
   }
 }
 
