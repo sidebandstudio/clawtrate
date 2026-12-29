@@ -119,6 +119,7 @@ export const BRING_WORDS = {
   stoppedPartway: "Stopped partway",
   incomplete: (came: string) => (came === "" ? "May be incomplete" : `${came} · may be incomplete`),
   notBrought: "Not brought over yet",
+  sourceMissing: (product: ImportProduct) => `Couldn't find this bot in ${PRODUCT_NAMES[product]}.`,
   notUpdated: "Not updated yet",
   notConfirmed: (before: boolean) => `Couldn't confirm it ${before ? "was updated" : "came over"}`,
   /** Under those: what looking at the same source again does. */
