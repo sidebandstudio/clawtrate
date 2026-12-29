@@ -631,6 +631,47 @@ for (const size of SHOWN)
       await expect(page).toHaveScreenshot(`import-bot-not-there-${size.name}.png`);
       expect(await sentOf(page, "importBot")).toHaveLength(1);
     });
+
+    test("#7150: on another computer the review keeps what was typed under a note, and Add Bot waits until its own is back", async ({
+      page,
+    }) => {
+      const dialog = await openImport(page, "engine=on&access=admin");
+      await giveFiles(page, []);
+      await dialog.getByTestId("import-input").setInputFiles(asFile(FILE));
+      await dialog.getByTestId("import-name").fill("Wren two");
+      await dialog.getByTestId("import-job").fill("Says when to water.");
+      const add = dialog.getByTestId("import-add");
+      await expect(add).toBeEnabled();
+      const own = await page.evaluate(
+        () =>
+          (window as unknown as { clawtrateFixture: ClawtrateBridge }).clawtrateFixture.getState()
+            .connection,
+      );
+
+      await connection(page, { gatewayId: "another", computer: "studio", connectedAt: 1 });
+      const note = dialog.getByTestId("import-elsewhere");
+      await expect(note).toHaveText(
+        "Clawtrate is now connected to another computer. What you typed stays here. Go back to this Mac to finish.",
+      );
+      await expect(note).toBeInViewport();
+      await expect(add).toBeDisabled();
+      await expect(dialog.getByTestId("import-name")).toHaveValue("Wren two");
+      await settle(page);
+      await expect(dialog).toHaveScreenshot(`import-bot-elsewhere-${size.name}.png`);
+
+      await connection(page, {
+        gatewayId: own.gatewayId,
+        computer: own.computer!,
+        connectedAt: 2,
+      });
+      await expect(note).toHaveCount(0);
+      await expect(dialog.getByTestId("import-job")).toHaveValue("Says when to water.");
+      await add.click();
+      await expect(dialog).toHaveCount(0);
+      expect(await sentOf(page, "importBot")).toEqual([
+        expect.objectContaining({ name: "Wren two" }),
+      ]);
+    });
   });
 
 test.describe("half way", () => {
