@@ -69,7 +69,7 @@ import { useAboutYou } from "../settings/AboutYouPage.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { NOTIFICATIONS_DEVICE_LABELS } from "../notify.ts";
 import { shownStamp } from "../stamp.ts";
-import { dragThread } from "../thread-links.ts";
+import { dragThread, LINK_CHAT_WORDS, linksHere } from "../thread-links.ts";
 import { couldnt, TASK_FAILED, TASK_MENU_WORDS } from "../task-menu.ts";
 import { runsBots } from "../whose.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
@@ -2299,6 +2299,17 @@ export function SearchPalette({
     return () => host.removeEventListener("keydown", changeTheme, true);
   }, [mac]);
 
+  // What dragging a chat's row to the message box does, from the keyboard.
+  const linkable = state.connection.engine && !choosing ? active?.drag : undefined;
+  const target = linkable ? linksHere(linkable.key) : null;
+  const linkActive =
+    linkable && target
+      ? () => {
+          onClose();
+          target.link(linkable.link);
+        }
+      : null;
+
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
     // The window's own shortcuts stay behind the palette while it is open.
     event.stopPropagation();
@@ -2329,7 +2340,8 @@ export function SearchPalette({
       event.preventDefault();
       if (!active) return;
       pick(active);
-      active.open();
+      if (command && linkActive) linkActive();
+      else active.open();
     } else if (event.key === "Enter") {
       // Shift+Enter hands a link to the browser only once the link confirmation exists (#71).
       event.preventDefault();
@@ -2569,7 +2581,8 @@ export function SearchPalette({
           where !== undefined && <p className="s-status s-idle">Results appear here as you type.</p>
         )}
         <p className="s-foot">
-          ↑↓ Move · ↵ {choosing ? "Choose" : "Open"} · Esc{" "}
+          ↑↓ Move · ↵ {choosing ? "Choose" : "Open"}
+          {linkActive && ` · ${mac ? "⌘↵" : "Ctrl+↵"} ${LINK_CHAT_WORDS.here}`} · Esc{" "}
           {choosing && !themesFirst ? "Back" : "Close"}
         </p>
         <p

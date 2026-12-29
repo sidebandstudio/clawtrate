@@ -53,16 +53,16 @@ export function withAdded(
         : file,
     );
   }
-  const names = added.map((file) => file.name);
-  const left = files.filter((file) => {
-    const at = file.missing ? names.indexOf(file.name) : -1;
-    if (at !== -1) names.splice(at, 1);
-    return at === -1;
+  const extra = [...added];
+  const restored = files.map((file) => {
+    if (!file.missing) return file;
+    const at = extra.findIndex((pick) => pick.name === file.name);
+    return at === -1 ? file : extra.splice(at, 1)[0]!;
   });
   // Messages that came back can hold more than one carries: what is added in place of a file
   // of theirs that is missing doesn't make it more.
-  const most = Math.max(limit, names.length < added.length ? files.length : 0);
-  return left.length + added.length > most ? null : [...left, ...added];
+  const most = Math.max(limit, extra.length < added.length ? files.length : 0);
+  return restored.length + extra.length > most ? null : [...restored, ...extra];
 }
 
 /**

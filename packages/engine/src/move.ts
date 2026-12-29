@@ -974,6 +974,7 @@ export async function leavingFor(
   limits: readonly unknown[] = [],
   names?: DiskNames,
   signal?: AbortSignal,
+  routineFiles = false,
 ): Promise<Leaving> {
   signal?.throwIfAborted();
   await own.bringBack(from, parent, signal);
@@ -986,6 +987,11 @@ export async function leavingFor(
   // Refused before anything goes: the person updates that engine. Only one whose weekly limit
   // alone keeps it here is told that removing the limit helps too.
   if (!leaving.dropped) {
+    // An older home ignores the file names and starts the routine without them.
+    if (!routineFiles && leaving.routines.some((routine) => routine.files?.length))
+      throw new MoveRefused(
+        `A routine needs a file. Update Clawtrate on ${HOME} before moving this bot.`,
+      );
     const missing = MOVED_LIMITS.filter(
       (limit) => isLimited(leaving, limit) && !limits.includes(limit),
     );
@@ -1027,6 +1033,7 @@ export async function moveOut(
   limits: readonly unknown[] = [],
   names?: DiskNames,
   signal?: AbortSignal,
+  routineFiles = false,
 ): Promise<Moved[]> {
   const older =
     homeVersion !== undefined &&
@@ -1043,6 +1050,7 @@ export async function moveOut(
       limits,
       names,
       signal,
+      routineFiles,
     );
     signal?.throwIfAborted();
     const key = { from, born: leaving.born };

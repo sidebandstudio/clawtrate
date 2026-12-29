@@ -155,6 +155,7 @@ import {
   afterLoginStart,
   cameBackClosed,
   closedForUpdate,
+  loginItemHistory,
   loginItemKeeper,
   opensWindow,
 } from "./login-item.ts";
@@ -1667,16 +1668,12 @@ async function startInterface(): Promise<void> {
         () => (going = null),
       ));
   });
+  const ownHome = engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData"));
   slow = slowStart(
     () => new BrowserWindow(startingOptions(nativeTheme.shouldUseDarkColors)),
     join(RESOURCES, "icon.png"),
     () => quitting || endingSession,
-    existsSync(
-      join(
-        engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData")),
-        "record.sqlite",
-      ),
-    ),
+    existsSync(join(ownHome, "record.sqlite")),
     isInFront,
   );
   const starting = startOnEngine();
@@ -2435,23 +2432,23 @@ async function startInterface(): Promise<void> {
     app.on("browser-window-created", refresh);
     refresh();
   }
+  if (realMac && macApp === APPLICATIONS_PLACE) void mover().clear();
+  const openAtLogin = () => app.setLoginItemSettings({ openAtLogin: true });
+  if (realMac && !hidden && window && takeMoved(movedPath(), openAtLogin)) void afterMove();
   if (thisMac) {
     // Once bots live here, Clawtrate opens at login so they can keep using this Mac (#4123).
     const keepAtLogin = loginItemKeeper(
       realMac,
       {
         status: () => app.getLoginItemSettings().status,
-        register: () => app.setLoginItemSettings({ openAtLogin: true }),
+        register: openAtLogin,
       },
-      addedOnceFile(join(userDir, "login-item-added")),
+      loginItemHistory(userDir, ownHome),
     );
     const atLoginKept = () => keepAtLogin(menuState());
     batchSnapshots(thisMac.store.subscribe, atLoginKept);
     atLoginKept();
   }
-  if (realMac && macApp === APPLICATIONS_PLACE) void mover().clear();
-  const openAtLogin = () => app.setLoginItemSettings({ openAtLogin: true });
-  if (realMac && !hidden && window && takeMoved(movedPath(), openAtLogin)) void afterMove();
   // Pictures opened before go once the window is asked for, so their removal never holds it up.
   pictures.clear();
   if (process.env.CLAWTRATE_SCREENSHOT && window)

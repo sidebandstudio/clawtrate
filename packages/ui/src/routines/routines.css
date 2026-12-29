@@ -748,6 +748,15 @@
   font-size: var(--text-sm);
 }
 
+.r-file-choice .button[data-size="sm"] {
+  height: auto;
+  min-height: 30px;
+  max-width: 100%;
+  padding-block: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .r-file-choice p {
   flex-basis: 100%;
   margin: 0;
@@ -2123,6 +2132,26 @@
 
   .r-log time {
     font-size: 13px;
+  }
+}
+
+/* On a small phone the skipped date needs the avatar's column too. Keep the
+   avatar below the time until the narrowest layout leaves it out. */
+@container main (365px < width <= 430px) {
+  .r-schedule .r-row-main:has(.r-row-skip) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: 1fr 1fr;
+    grid-auto-flow: column;
+    row-gap: 4px;
+  }
+
+  .r-schedule .r-row-main:has(.r-row-skip) .r-face {
+    justify-self: center;
+  }
+
+  .r-schedule .r-row-main:has(.r-row-skip) :is(.r-row-text, .r-row-chevron) {
+    grid-row: span 2;
   }
 }
 

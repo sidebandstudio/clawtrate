@@ -19,6 +19,7 @@ import { shownComputer } from "@clawtrate/engine/computer-name";
 import { useEffect, useState } from "react";
 import { holdsKept, readDraft } from "./kept-drafts.ts";
 import { quotesKeptAt } from "./quotes.ts";
+import { botListStamp } from "./stamp.ts";
 
 /** Where a bot went with its chats, as far as the engine tells this person. */
 export type Whereabouts = {
@@ -192,7 +193,16 @@ export function became(
   const away = !bots.some(({ id }) => id === bot.id);
   if (settled && !away) return { ...open, how: "settled" };
   const read = listsRead(state);
-  if (away && read && bots.length < MAX_BOTS)
+  // The live engine lists all its bots, even at or above the core state bound.
+  // At that size, a task read alone can't vouch for the bot list.
+  const { connection, discovery } = state;
+  const whole =
+    bots.length < MAX_BOTS ||
+    (connection.engine === true &&
+      discovery.status === "ready" &&
+      !discovery.partial &&
+      botListStamp(connection, discovery) !== null);
+  if (away && read && whole)
     return { ...open, how: "deleted", ...whereabouts(bot.id, open.on, state) };
   const own = transcripts[task.key];
   const missing = own?.status === "error" && own.error === NO_SUCH_TASK;

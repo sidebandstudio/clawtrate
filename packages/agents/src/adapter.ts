@@ -2,7 +2,7 @@
 // never asks which agent it is.
 
 import type { ProgramNeeds } from "./find.ts";
-import type { Blocked, BotRules } from "./rules.ts";
+import type { Blocked, BotRules, ReadScope } from "./rules.ts";
 import type { OwnSettings } from "./settings-files.ts";
 
 /** A permission mode the agent enforces itself. An adapter never fakes one by answering for the person. */
@@ -741,6 +741,11 @@ export interface AskedPlace {
  * its files, a tool and its name, or more access. None where the call shows no such thing.
  */
 export interface RequestAction {
+  /** For Read in place of exact. "once" still honors an existing grant for every file. */
+  readonly readScope?: ReadScope | "once";
+  readonly externalDisk?: true;
+  /** Fresh folder identities, nearest first, stopping at the edge of the file's disk. */
+  readonly readFolders?: readonly string[];
   readonly kind: "command" | "file_change" | "tool" | "access";
   readonly command?: string;
   /** The files a change makes; for more access, every place it would let the program write. */

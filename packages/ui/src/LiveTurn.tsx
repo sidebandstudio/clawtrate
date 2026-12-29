@@ -625,11 +625,12 @@ function RunEndingCard({
   const bridge = useBridge();
   const announce = useAnnounce();
   const openHelp = useOpenHelp();
-  const { bots, connection, computerUseUndo, accounts, ...programs } = useClawtrateSelector(
+  const { bots, connection, computerUseUndo, accounts, apps, ...programs } = useClawtrateSelector(
     (s) => ({
       bots: s.bots,
       connection: s.connection,
       computerUseUndo: s.computerUseUndo,
+      apps: s.apps,
       accounts: s.accounts,
       engineAgents: s.engineAgents,
       workMachines: s.workMachines,
@@ -665,23 +666,25 @@ function RunEndingCard({
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   /** Try again refused at the bot's weekly limit. */
-  const [atLimit, setAtLimit] = useState<AtWeekLimit | null>(null);
+  const [atLimit, setAtLimit] = useState<(AtWeekLimit & { withoutApp?: string }) | null>(null);
   const beforeRetry = () => {
     setRetryError(null);
     setAtLimit(null);
     setRetrying(true);
   };
-  const retryRefused = (error: unknown) => {
+  const retryRefused = (error: unknown, withoutApp?: string) => {
     const reason = error instanceof Error ? error.message : String(error);
     const refused = refusedWeekLimit(error);
-    if (refused) setAtLimit({ refused, reason });
+    if (refused) setAtLimit({ refused, reason, ...(withoutApp && { withoutApp }) });
     else setRetryError(reason);
   };
   /** Sends the message `messageId` again: a private file in it is known in the new one too. */
-  const goAgain = (messageId: string | null, go: () => Promise<unknown>) => {
+  const goAgain = (messageId: string | null, go: () => Promise<unknown>, omitApp?: string) => {
     const key = draftHome(`engine:${connection?.gatewayId}|${taskKey}`);
     const first = messageId === null ? undefined : beforeAgain(bridge, key, taskKey, messageId);
-    void (first ? first.then(go) : go()).catch(retryRefused).finally(() => setRetrying(false));
+    void (first ? first.then(go) : go())
+      .catch((error: unknown) => retryRefused(error, omitApp))
+      .finally(() => setRetrying(false));
   };
   const [retrying, setRetrying] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
@@ -783,6 +786,8 @@ function RunEndingCard({
   // Only the person's own message goes again: never another bot's, nor its bot's own brief.
   const asked = transcript.items[rowAt(transcript.items, run.anchorItemId)];
   const persons = asked && isPersonsOwn(asked, []) ? asked.id : null;
+  const about = asked?.app;
+  const withoutApp = about && apps && !apps.some((app) => app.id === about) ? about : undefined;
   // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
   // on it: a press then would be kept and go later, without a press.
   const behind =
@@ -1089,12 +1094,13 @@ function RunEndingCard({
     (run.error?.kind === "not-found" ||
       run.error?.kind === "not-signed-in" ||
       run.error?.kind === "auth-required");
-  const tryAgain = (pastWeek = false) => {
+  const tryAgain = (pastWeek = false, omitApp?: string) => {
     if (!resend || behind) return;
     beforeRetry();
     const past = {
       ...(pastWeek && { pastWeekLimit: true as const }),
       ...(asRan && { asRun: run.id }),
+      ...(omitApp && { withoutApp: omitApp }),
     };
     const go = (): Promise<unknown> =>
       notRun
@@ -1122,7 +1128,7 @@ function RunEndingCard({
                 attachmentIds: [],
                 ...(resend.replyToId ? { replyToId: resend.replyToId } : {}),
               });
-    goAgain(run.anchorItemId, go);
+    goAgain(run.anchorItemId, go, omitApp);
   };
   const refusedOver = (send: typeof tryAgain) =>
     atLimit && (
@@ -1133,7 +1139,7 @@ function RunEndingCard({
         announce={announce}
         fallbackFocus={retryRef}
         disabled={retrying || behind}
-        onSend={() => send(true)}
+        onSend={() => send(true, atLimit.withoutApp)}
         onOver={() => setAtLimit(null)}
       />
     );
@@ -1555,9 +1561,11 @@ function RunEndingCard({
             resetTime!,
             run.atReset.state === "missed"
               ? `${connection.computer ?? "this computer"} ${awayWords(connection)}`
-              : run.atReset.week
-                ? WEEK_LIMIT_WORDS.hadReached(bot.name)
-                : `${bot.name} couldn't run`,
+              : withoutApp
+                ? "the app was removed"
+                : run.atReset.week
+                  ? WEEK_LIMIT_WORDS.hadReached(bot.name)
+                  : `${bot.name} couldn't run`,
           )}
         </p>
       )}
@@ -1692,9 +1700,9 @@ function RunEndingCard({
                 behind ||
                 (Boolean(notRun) && (connection?.status !== "connected" || !connection.gatewayId))
               }
-              onClick={() => tryAgain()}
+              onClick={() => tryAgain(false, withoutApp)}
             >
-              Try again
+              {withoutApp ? "Send without app" : "Try again"}
             </button>
           )}
           {retryIsFirst ? runNow?.button : runNow?.plain}

@@ -190,7 +190,7 @@ test("#6513: a skipped run is one line in the list, and in Calendar it opens the
   page,
 }) => {
   const botId = await seedBot(url(), "Rue");
-  const { name } = await seedRoutine(url(), {
+  const { name, nextRunAt } = await seedRoutine(url(), {
     botId,
     name: "Water the thyme",
     schedule: schedule({ kind: "cron", expr: "45 10 * * *", tz: NY }),
@@ -202,15 +202,18 @@ test("#6513: a skipped run is one line in the list, and in Calendar it opens the
   await openPage(page, name);
   await view(page).getByRole("button", { name: "Skip next run" }).click();
   await expect(undo).toBeVisible();
+  // Before 10:45 the shorter "today" would pass even if the full date wrapped.
+  await page.clock.setFixedTime(nextRunAt! - 86_400_000);
   await openRoutines(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  const line = row(page, name).getByText(/^Skipping (today|\w{3} \w{3} \d+) at 10:45\sAM$/u);
+  const line = row(page, name).getByText(/^Skipping \w{3} \w{3} \d+(?:, \d{4})? at 10:45\sAM$/u);
   const lines = (node: Element) => {
     const range = document.createRange();
     range.selectNodeContents(node);
     return new Set([...range.getClientRects()].map(({ top }) => top)).size;
   };
   expect(await line.evaluate(lines)).toBe(1);
+  expect(await line.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
 
   await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
   await view(page).getByRole("radio", { name: "3 days" }).click();

@@ -458,7 +458,9 @@ export function ScheduleList({
                           {routine.name}
                         </span>
                         <RowLine routine={routine} bot={owner.name} now={now} wait={wait} />
-                        {skip && <span className="r-row-line r-row-zone">Skipping {skip}</span>}
+                        {skip && (
+                          <span className="r-row-line r-row-zone r-row-skip">Skipping {skip}</span>
+                        )}
                         {time && zone && (
                           <span className="r-row-line r-row-zone">
                             {zone}

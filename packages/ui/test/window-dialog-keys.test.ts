@@ -24,6 +24,7 @@ vi.mock("react-dom", async (actual) => ({
 setUpRailWorld();
 
 class Part extends EventTarget {
+  readonly isConnected = true;
   closest() {
     return null;
   }

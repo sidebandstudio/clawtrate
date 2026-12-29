@@ -875,7 +875,11 @@ export class EngineRecord {
         `SELECT works_on AS id FROM bots WHERE works_on IS NOT NULL
          UNION
          SELECT json_extract(value, '$.on') FROM bots, json_each(bots.allowed_json)
-         WHERE json_extract(value, '$.on') IS NOT NULL`,
+         WHERE json_extract(value, '$.on') IS NOT NULL
+         UNION
+         SELECT json_extract(item.value, '$.action.on') FROM bots
+         JOIN meta ON meta.key = 'allowed-reads:' || bots.bot_sequence || ':' || bots.created_at || ':' || bots.id,
+         json_each(meta.value) AS item WHERE json_extract(item.value, '$.action.on') IS NOT NULL`,
       )
       .all()
       .map((row) => String(row.id));

@@ -73,6 +73,7 @@ import {
 } from "./rail-width.ts";
 import { useRailFold } from "./rail-fold.ts";
 import { readPreference, writePreference } from "./preferences.ts";
+import { listenForShortcuts } from "./window-keys.ts";
 import { Rail } from "./Rail.tsx";
 import { summarize, useSelection } from "./selection.ts";
 import {
@@ -435,6 +436,8 @@ export function Shell({
   const routinesOpen = routines !== null;
   // An open app can have its bot's chat with it.
   const appChat = apps?.chat === true;
+  const keepApps =
+    !waitsForMark(state.connection) && (apps || (state.connection.apps && !!state.apps?.length));
   /** Routines or Apps has the main pane: no Work under it. */
   const paged = routinesOpen || apps !== null;
   const paneCovered = paged && !appChat;
@@ -519,8 +522,7 @@ export function Shell({
       event.preventDefault();
       if (!event.repeat) keys.fold();
     };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    return listenForShortcuts(onKey, true);
   }, []);
 
   // Whether Work is a drawer is decided here, from the width of .main-pane, and
@@ -538,6 +540,7 @@ export function Shell({
   // Nor is there Work of a bot that went with the open chat: it never changes to another bot's.
   const workless = paged || deletedChat?.botToo === true;
   const drawerOpen = panelOpen && overlay && !workless && !settingsShown;
+  const appsCovered = settingsShown || (onePane && view !== "detail");
   const appChatOver = appChat && layout !== "split" && layout !== "docked" && !settingsShown;
   // The same once a file gives the whole window back: over all of it, the pane measures as docked.
   const drawerBack = drawerOpen || (panelOpen && workWide && drawerAfter);
@@ -938,9 +941,10 @@ export function Shell({
   // What was typed for a bot deleted since goes at the first read of its engine's bots.
   const allRead = read.discovery.botsRead?.gatewayId;
   useEffect(() => {
-    if (allRead && allRead === gatewayId && read.bots.length < MAX_BOTS)
+    if (allRead && allRead === gatewayId) {
       endGone(allRead, read.bots);
-    if (allRead && allRead === gatewayId) endRequests(allRead, read.bots);
+      endRequests(allRead, read.bots);
+    }
   }, [allRead, gatewayId, read.bots]);
   const { botTeams: teamsRead, routines: routinesRead } = read;
   useEffect(
@@ -1324,8 +1328,7 @@ export function Shell({
       event.preventDefault();
       if (!event.repeat) openPalette(event.shiftKey ? "themes" : "search");
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [inert, dialogShown, mac, openPalette]);
   useEffect(() => {
     // A dialog of the shell's keeps ⌘N, as it keeps ⌘K: nothing opens over it.
@@ -1342,8 +1345,7 @@ export function Shell({
         openNewBot();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [canOpenNewBot, inert, shellDialogOpen, openNewBot]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1390,8 +1392,7 @@ export function Shell({
         }
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [togglePanel, drawerKeys, wideShown, setPanel, deletingOpen]);
 
   // The engine doesn't mark replies unread while we follow the task. Keep its row as it
@@ -1849,10 +1850,10 @@ export function Shell({
       swipe = next.swipe;
       if (next.step !== 0 && !historyKeys.current.blocked) historyKeys.current.go(next.step);
     };
-    window.addEventListener("keydown", onKey);
+    const stopKeys = listenForShortcuts(onKey);
     window.addEventListener("wheel", onWheel, { passive: true });
     return () => {
-      window.removeEventListener("keydown", onKey);
+      stopKeys();
       window.removeEventListener("wheel", onWheel);
     };
   }, []);
@@ -3029,8 +3030,7 @@ export function Shell({
       event.preventDefault();
       setWorkWide(false);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [wideShown]);
 
   // Settings' two places: the rail's, where the bots were, and the main pane's, over the chat.
@@ -3260,6 +3260,46 @@ export function Shell({
           data-app-chat={appChat || undefined}
         >
           {settingsShown && <div className="settings-pane" ref={setSettingsPane} />}
+          {keepApps && !cover && (
+            <div
+              className="a-place"
+              hidden={!apps || appsCovered}
+              inert={!apps || appsCovered || appChatOver}
+            >
+              <PanelBoundary
+                key={`apps:${lastVerified}`}
+                shows={apps?.app ?? (apps ? "" : "closed")}
+                back={{ label: "Close Apps", onClick: () => closePage("Apps") }}
+              >
+                <AppsView
+                  request={appRequest}
+                  onRequest={setAppRequest}
+                  state={state}
+                  nav={apps}
+                  covered={appsCovered}
+                  onNav={setApps}
+                  onClose={() => closePage("Apps")}
+                  onChat={openAppChat}
+                  onCloseChat={closeAppChat}
+                  onMade={(botId, key) => {
+                    selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
+                    openDetail({ composer: true });
+                  }}
+                  interactive={interactive}
+                  narrow={onePane || layout === "narrow"}
+                  phone={onePane}
+                  openBot={bot?.id ?? null}
+                  strip={
+                    state.connection.status === "connected"
+                      ? null
+                      : statusStrip(
+                          strip?.more === SHOWING_SAVED ? { ...strip, more: null } : strip,
+                        )
+                  }
+                />
+              </PanelBoundary>
+            </div>
+          )}
           {cover && !onePane ? (
             cover
           ) : routines ? (
@@ -3291,41 +3331,6 @@ export function Shell({
             </PanelBoundary>
           ) : (
             <>
-              {apps && (
-                <PanelBoundary
-                  key={`apps:${lastVerified}`}
-                  shows={apps.app ?? ""}
-                  back={{ label: "Close Apps", onClick: () => closePage("Apps") }}
-                >
-                  <div className="a-place" inert={appChatOver}>
-                    <AppsView
-                      request={appRequest}
-                      onRequest={setAppRequest}
-                      state={state}
-                      nav={apps}
-                      onNav={setApps}
-                      onClose={() => closePage("Apps")}
-                      onChat={openAppChat}
-                      onCloseChat={closeAppChat}
-                      onMade={(botId, key) => {
-                        selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
-                        openDetail({ composer: true });
-                      }}
-                      interactive={interactive}
-                      narrow={onePane || layout === "narrow"}
-                      phone={onePane}
-                      openBot={bot?.id ?? null}
-                      strip={
-                        state.connection.status === "connected"
-                          ? null
-                          : statusStrip(
-                              strip?.more === SHOWING_SAVED ? { ...strip, more: null } : strip,
-                            )
-                      }
-                    />
-                  </div>
-                </PanelBoundary>
-              )}
               {appChat && (
                 <AppChatEdge
                   mainRef={mainRef}

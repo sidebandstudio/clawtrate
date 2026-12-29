@@ -28,6 +28,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { listenForShortcuts } from "../window-keys.ts";
 import { markJump } from "../folds.ts";
 import { keepShown, scrollToMessage } from "../reading-line.ts";
 import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
@@ -321,8 +322,7 @@ export function CardScope({
         if (goBack(taskKey, openTask)) event.preventDefault();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [taskKey, openTask]);
 
   const scope = useMemo(

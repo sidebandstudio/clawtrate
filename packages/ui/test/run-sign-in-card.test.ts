@@ -49,6 +49,7 @@ type Facts = {
   connection?: object;
   /** Of the run: what the record says of it beside its plan. */
   run?: object;
+  app?: string;
 };
 
 function stateOf({
@@ -146,7 +147,11 @@ async function mount(first: Facts, answers: Record<string, unknown> = {}) {
   } as Run;
   const transcript = {
     ...{ ...emptyActivity, sessionKey: "t1", status: "ready", outbox: [], error: null },
-    ...{ items: [{ id: "m1", role: "user", blocks: [] }], runs: [run], hasMore: false },
+    ...{
+      items: [{ id: "m1", role: "user", blocks: [], app: first.app }],
+      runs: [run],
+      hasMore: false,
+    },
     ...{ live: null, loadedAt: 9 },
   } as unknown as Transcript;
   function Card() {
@@ -182,6 +187,37 @@ const press = (name: string, nth = 0) =>
     )[nth];
     (found!.props.onClick as (event: object) => void)({});
   });
+
+it("#7352: a missing app is named before a press sends the message without it", async () => {
+  const over = Object.assign(new Error("Pip has used its 1,000 tokens."), {
+    weekLimit: {
+      botId: "pip",
+      botName: "Pip",
+      tokens: 1000,
+      resetsAt: Date.now() + 3600000,
+      mayChange: true,
+    },
+  });
+  const at = await mount(
+    {
+      plan: "codex",
+      scopes: OWNER,
+      app: "lifts",
+      told: { apps: [] },
+      connection: { apps: true },
+      run: { error: { kind: "other", message: "That app is no longer available." } },
+    },
+    { retryNotRun: over, sendAgain: over },
+  );
+  expect(text()).toContain("That app is no longer available.");
+  expect(at.asked).toEqual([]);
+  await press("Send without app");
+  await press("Send once anyway");
+  expect(at.asked).toMatchObject([
+    { withoutApp: "lifts" },
+    { withoutApp: "lifts", pastWeekLimit: true },
+  ]);
+});
 
 const signedOut = { state: "not-signed-in", lookedAt: ENDED + 1 };
 const signedIn = { state: "ready", lookedAt: ENDED + 2 };

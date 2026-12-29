@@ -26,6 +26,7 @@ import { HandedNote, handedNote, useHandedText, type HandedRead } from "../Hande
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
 import { pressedIn } from "../reading-line.ts";
+import { pageEditsHere } from "../unsent-here.ts";
 import { useLiveFrame } from "./live-frame.ts";
 import { useOnScreen } from "./PageFrame.tsx";
 import {
@@ -150,6 +151,7 @@ export function PageSurface({
   result,
   app,
   fills = false,
+  resting,
   start,
   marking = false,
   away = false,
@@ -167,6 +169,8 @@ export function PageSurface({
   result?: string;
   app?: AppSession;
   fills?: boolean;
+  /** A full app kept out of view between visits. */
+  resting?: boolean | undefined;
   start?: PageValues;
   marking?: boolean;
   away?: boolean;
@@ -184,6 +188,14 @@ export function PageSurface({
   onFailed?: () => number | undefined;
 }) {
   const element = useRef<HTMLIFrameElement>(null);
+  const atRest = useRef(resting);
+  useLayoutEffect(() => {
+    atRest.current = resting;
+    const frame = element.current;
+    if (!frame || resting === undefined) return;
+    if (resting && frame === document.activeElement) frame.blur();
+    frame.contentWindow?.postMessage({ openPage: true, resting }, "*");
+  }, [resting]);
   const [error, setError] = useState("");
   // Not drawn in its time. It may only be slow (#4288): it goes on starting under the note, which
   // goes once it draws.
@@ -246,6 +258,7 @@ export function PageSurface({
     const frame = element.current;
     if (!frame || !runtime) return;
     let started = false;
+    const edited = pageEditsHere();
     let records: AppFrame | null = null;
     const root = document.documentElement;
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
@@ -265,7 +278,11 @@ export function PageSurface({
                 source,
                 runtime: runtime!.worker,
                 kept,
-                ...(app && { app: { connected: app.state.connected }, fills }),
+                ...(app && {
+                  app: { connected: app.state.connected },
+                  fills,
+                  resting: atRest.current,
+                }),
               }),
           dark: styles.colorScheme === "dark",
           theme: {
@@ -297,7 +314,12 @@ export function PageSurface({
         pressedIn(frame, data.pressed);
         return;
       }
+      if (typeof data.edited === "boolean") {
+        if (started) edited(data.edited);
+        return;
+      }
       if (data.listening) {
+        edited(false);
         started = false;
         // What was pressed in the page before is gone.
         pressedIn(frame, false);
@@ -381,6 +403,7 @@ export function PageSurface({
     scheme.addEventListener("change", update);
     window.addEventListener("message", receive);
     return () => {
+      edited(false);
       records?.close();
       clearTimeout(timeout);
       theme.disconnect();
@@ -411,7 +434,7 @@ export function PageSurface({
       <iframe
         key={attempt}
         ref={element}
-        inert={slow || away}
+        inert={slow || away || resting === true}
         sandbox="allow-scripts"
         referrerPolicy="no-referrer"
         title={title}

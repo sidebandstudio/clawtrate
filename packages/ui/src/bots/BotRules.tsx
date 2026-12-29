@@ -23,6 +23,7 @@ import {
   ALLOWED_LABEL,
   allowedAskedLine,
   allowedLead,
+  readPermission,
   ASK_FIRST_GROUP,
   askFirstAround,
   askFirstLead,
@@ -360,9 +361,16 @@ export function BotRules({
         <>
           <h4 className="b-group">{ALLOWED_LABEL}</h4>
           <p className="b-hint">
-            {allowedLead(name, bot.permissions !== "full", decides, hasAskRule(bot))}
+            {allowedLead(
+              name,
+              bot.permissions !== "full",
+              decides,
+              hasAskRule(bot),
+              bot.allowed.some(readPermission),
+            )}
           </p>
           <AllowedList
+            asks={bot.permissions !== "full" && decides === undefined}
             bot={bot}
             label={ALLOWED_LABEL}
             className="facts b-rules"
