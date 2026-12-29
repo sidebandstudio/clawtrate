@@ -2069,8 +2069,15 @@ export function Composer({
   // one that takes it, both are offered once the engine takes `queue`; an engine from before steers
   // it whatever is asked, so there only that is offered, as on the iPhone.
   const queueSends = useClawtrateSelector((state) => state.connection.queueSends === true);
-  const decided =
-    live?.steerable === undefined ? null : !live.steerable ? "queue" : queueSends ? null : "steer";
+  // The running turn decides, even if the bot has moved since it began. Each waiting
+  // message has its own files, independent of what's in the box.
+  const canJoin = (withFiles: boolean) =>
+    live?.steerable !== false && !(withFiles && live?.filesWait);
+  const decided = !canJoin(files.length > 0 || reading !== null)
+    ? "queue"
+    : live?.steerable && !queueSends
+      ? "steer"
+      : null;
   // The engine keeps no message for later: while it is away, Send waits as a held chat's does,
   // its reason on Send alone (`holding` is the chat's own, with its line).
   const engineAway = away !== null && holding === null;
@@ -3812,7 +3819,7 @@ export function Composer({
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
-        steers={decided !== "queue"}
+        steers={canJoin(message.attachments.length > 0)}
         act={act}
         engine={engine}
         offline={!connected}
