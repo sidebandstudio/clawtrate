@@ -6,6 +6,7 @@ import {
   rosterKey,
   rosterScope,
   SORT_ORDERS,
+  startOrder,
   type RosterPrefs,
 } from "../src/roster.ts";
 
@@ -167,6 +168,23 @@ describe("each gateway's arrangement", () => {
     // The old state is not read into any gateway, and is left where it is.
     expect(data.get("clawtrate.roster")).toBe(before);
     expect([...data.keys()]).toEqual(["clawtrate.roster"]);
+  });
+
+  it("#7425: the sort chosen on this device counts for every gateway's bots", () => {
+    data.set(`clawtrate.${rosterKey("gateway:a1")}`, saved({ sort: "name" }));
+    expect(readRoster("gateway:a1").sort).toBe("name");
+    expect(readRoster("gateway:b2").sort).toBe("recent");
+    data.set("clawtrate.botSort", "manual");
+    for (const scope of ["gateway:a1", "gateway:b2"]) expect(readRoster(scope).sort).toBe("manual");
+    // One this version doesn't know is none.
+    data.set("clawtrate.botSort", "size");
+    expect(readRoster("gateway:a1").sort).toBe("name");
+  });
+
+  it("#7425: a drag gives another gateway's bots an order only where they have none of their own", () => {
+    startOrder("gateway:b2", ["pip", "otto"]);
+    startOrder("gateway:b2", ["otto", "pip"]);
+    expect(readRoster("gateway:b2").manual).toEqual(["pip", "otto"]);
   });
 
   it("F-013 F-027 F-266: an arrangement kept under the address moves to the identity once the gateway gives one", () => {

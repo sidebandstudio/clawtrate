@@ -136,7 +136,7 @@ import {
 import { useNamesFirst } from "./rail-width.ts";
 import { draftGoesElsewhere, takeBackBeforeSettling } from "./settle-waiting.ts";
 import { fromSidebar, type Arrangement } from "./arrangement.ts";
-import { arrange, readRoster, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
+import { arrange, readRoster, rosterScope, SORT_ORDERS, startOrder, useRoster } from "./roster.ts";
 import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
 import {
   holdRowPlaces,
@@ -1512,7 +1512,12 @@ export const Rail = memo(function Rail({
       for (const bot of other) homes.set(bot, home);
       const local = readRoster(home.gatewayId ? `gateway:${home.gatewayId}` : null);
       const shared = home.sidebar?.status === "ok" && home.sidebar.prefs;
-      return arrange(other, home.tasksByBot, shared ? fromSidebar(shared, local.sort) : local);
+      const sort = roster.prefs.sort;
+      return arrange(
+        other,
+        home.tasksByBot,
+        shared ? fromSidebar(shared, sort) : { ...local, sort },
+      );
     });
     return {
       homes,
@@ -1523,7 +1528,7 @@ export const Rail = memo(function Rail({
         hidden: lists.flatMap((list) => list.hidden),
       },
     };
-  }, [recorded, botHomes, bots]);
+  }, [recorded, botHomes, bots, roster.prefs.sort]);
   const botKeys = [...all.list, ...all.sections.flatMap((section) => section.bots)].map((bot) =>
     rowKey(bot, homes.get(bot)),
   );
@@ -2473,7 +2478,20 @@ export const Rail = memo(function Rail({
         .querySelector(`[data-drag-id="${CSS.escape(id)}"]`)
         ?.closest<HTMLElement>(".bot-list") ?? null;
     holdRowPlaces(root);
-    if (restart) roster.setSort("manual");
+    if (restart) {
+      const there = [...combined.list, ...combined.sections.flatMap((each) => each.bots)];
+      for (const home of botHomes ?? []) {
+        if (
+          home.current ||
+          !home.gatewayId ||
+          (home.sidebar?.status === "ok" && home.sidebar.prefs)
+        )
+          continue;
+        const ids = there.filter((bot) => homes.get(bot) === home).map((bot) => bot.id);
+        startOrder(`gateway:${home.gatewayId}`, ids);
+      }
+      roster.setSort("manual");
+    }
     // One bot's move: every other bot keeps the place the arrangement holds, so another
     // device's moves made meanwhile survive.
     const write = roster.move(id, before, shown, {
