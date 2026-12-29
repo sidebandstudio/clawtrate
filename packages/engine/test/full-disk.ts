@@ -32,11 +32,22 @@ export function start(path: string, turns: ScriptStep[][]) {
     steered: [] as string[],
     answered: [] as unknown[],
     steer: undefined as (() => Promise<void>) | undefined,
+    /** The sessions told to stop, by the order they were opened in, each time they were. */
+    stopped: [] as number[],
+    stop: undefined as (() => Promise<void>) | undefined,
   };
+  let sessions = 0;
   const open = agent.openSession.bind(agent);
   agent.openSession = async (input) => {
     const session = await open(input);
+    const opened = ++sessions;
     const steer = session.steerTurn.bind(session);
+    const interrupt = session.interruptTurn.bind(session);
+    session.interruptTurn = async () => {
+      program.stopped.push(opened);
+      await program.stop?.();
+      return interrupt();
+    };
     const respond = session.respond.bind(session);
     session.steerTurn = async (given) => {
       program.steered.push(given.text);
@@ -73,7 +84,7 @@ export function start(path: string, turns: ScriptStep[][]) {
     if (made.receipt.error) throw new Error(made.receipt.error);
     return made;
   };
-  return { path, record, clock, agent, program, held, person, close };
+  return { path, record, clock, agent, program, held, person, runner, close };
 }
 export type Engine = ReturnType<typeof start>;
 

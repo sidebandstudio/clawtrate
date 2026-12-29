@@ -1,5 +1,6 @@
 // What a run reports while the record can't take it, as on a full disk, waits until it can, and the
 // bot is never run a second time for it.
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -473,4 +474,152 @@ it("#5906: the tries end with a deleted chat, and with the engine's close", asyn
     expect(tries).toBe(0);
     room();
   }
+});
+
+/** The run a chat last started. */
+const lastTurn = (engine: Engine, taskId: string) => engine.record.snapshot(taskId).turns.at(-1)!;
+
+/** Ada's run asks June with `message_bot`, in a chat of June's own. */
+function askJune(engine: Engine, taskId: string) {
+  const startedBy = {
+    botId: "bot-1",
+    taskId,
+    turnId: lastTurn(engine, taskId).id,
+    tool: "message_bot",
+  };
+  const made = engine.person("task.start", { botId: "bot-2", text: "Look around", startedBy });
+  return String(made.events[0]!.taskId);
+}
+
+/** A person's Stop, as the server takes it: written, or refused by the record and given here. */
+function pressStop(engine: Engine, taskId: string) {
+  const payload = { turnId: lastTurn(engine, taskId).id };
+  const command = { id: randomUUID(), kind: "turn.stop", payload, at: engine.clock.now() };
+  try {
+    engine.record.commit(command);
+  } catch {
+    expect(engine.runner.stopUnsaved(command)).toBe(true);
+  }
+}
+
+/** Ada stopped while June works for her: what each chat is told of it from then on. */
+async function stoppedWithJune(disk: "has room" | "is full" | "has room as they stop") {
+  const says: ScriptStep = { type: "say", pieces: ["I look."] };
+  // Each bot's first run plays it: Ada stays at the first pause.
+  const { engine, taskId } = ada([[HOLD, says, HOLD, ...SAID]]);
+  send(engine, taskId, "Start");
+  await vi.waitFor(() => expect(engine.held).toHaveLength(1));
+  const asked = askJune(engine, taskId);
+  await vi.waitFor(() => expect(engine.held).toHaveLength(2));
+  const room = disk === "has room" ? undefined : fill(engine, (command) => command !== undefined);
+  // What June says waits before the Stop does, so her chat is the first to be written.
+  engine.held[1]!();
+  await vi.waitFor(() => expect(engine.held).toHaveLength(3));
+  const told: [string, string][] = [];
+  engine.record.subscribe((event) => {
+    if (event.kind === "bot.message") return;
+    told.push([event.taskId === asked ? "June" : "Ada", event.kind]);
+  });
+  const slow = Promise.withResolvers<void>();
+  if (disk === "has room as they stop") engine.program.stop = () => slow.promise;
+  pressStop(engine, taskId);
+  await settled();
+  // Both at once, the disk full or not.
+  expect(engine.program.stopped.toSorted()).toEqual([1, 2]);
+  if (disk === "has room as they stop") {
+    room?.();
+    await again(engine);
+    expect(told).toContainEqual(["June", "turn.stopping"]);
+    expect(lastTurn(engine, asked).status).toBe("running");
+    slow.resolve();
+  }
+  await settled();
+  room?.();
+  await again(engine, 2);
+  const of = (name: string) => told.filter(([who]) => who === name).map(([, kind]) => kind);
+  return {
+    stopped: engine.program.stopped.toSorted(),
+    told: { Ada: of("Ada"), June: of("June") },
+    chats: [chat(engine, taskId), chat(engine, asked)],
+    asked: lastTurn(engine, taskId).handoffs?.map(({ botId, stop }) => [botId, stop]),
+  };
+}
+
+it.each(["is full", "has room as they stop"] as const)(
+  "#5957: a Stop when the disk %s stops the bot that was asked for help at once too, and says of it what any Stop says, once",
+  async (disk) => {
+    const usual = await stoppedWithJune("has room");
+    expect(usual.asked).toEqual([["bot-2", "stopped"]]);
+    expect(usual.chats.map(({ messages }) => messages)).toEqual([
+      [["person", "Start", "stopped"]],
+      [
+        ["person", "Look around", "stopped"],
+        ["bot", "I look.", undefined],
+      ],
+    ]);
+    expect(await stoppedWithJune(disk)).toEqual(usual);
+  },
+);
+
+it("#5957: a bot asked for help whose run waits for room never starts once the run that asked is stopped", async () => {
+  const { engine, taskId } = ada([[HOLD], SAID]);
+  send(engine, taskId, "Start");
+  await vi.waitFor(() => expect(engine.held).toHaveLength(1));
+  let full = false;
+  const room = fill(engine, ({ kind } = {} as Command) => (full ? !!kind : kind === "turn.begin"));
+  const asked = askJune(engine, taskId);
+  await settled();
+  full = true;
+  pressStop(engine, taskId);
+  await again(engine);
+  room();
+  await again(engine, 4);
+  expect(engine.agent.prompts).toHaveLength(1);
+  expect(chat(engine, asked)).toEqual({ messages: [], requests: [] });
+  expect(lastTurn(engine, taskId).handoffs).toMatchObject([{ botId: "bot-2", stop: "cancelled" }]);
+});
+
+it("#5957: a Stop that couldn't be written leaves the asked bot's other runs alone, and those begun after it", async () => {
+  const { engine, taskId } = ada([
+    [HOLD, ...SAID],
+    [HOLD, ...SAID],
+  ]);
+  send(engine, taskId, "Start");
+  await vi.waitFor(() => expect(engine.held).toHaveLength(1));
+  // June answered Ada there, and works for the person now.
+  const answered = askJune(engine, taskId);
+  await vi.waitFor(() => expect(engine.held).toHaveLength(2));
+  engine.held[1]!();
+  await vi.waitFor(() => expect(chat(engine, answered).messages.at(-1)?.[1]).toBe("Done."));
+  send(engine, answered, "And this");
+  await vi.waitFor(() => expect(engine.held).toHaveLength(3));
+  const own = String(
+    engine.person("task.create", { botId: "bot-2", title: "Own" }).events[0]!.taskId,
+  );
+  send(engine, own, "Something else");
+  await vi.waitFor(() => expect(engine.held).toHaveLength(4));
+  const helps = askJune(engine, taskId);
+  await vi.waitFor(() => expect(engine.held).toHaveLength(5));
+  const stopped = lastTurn(engine, helps).id;
+
+  const room = fill(engine, (command) => reports(command) || command?.kind === "turn.stop");
+  pressStop(engine, taskId);
+  await settled();
+  // Written, and begun only once the Stop is.
+  send(engine, helps, "Now this");
+  await again(engine);
+  room();
+  await again(engine, 3);
+  await vi.waitFor(() => expect(engine.held).toHaveLength(6));
+  engine.held[5]!();
+  await vi.waitFor(() => expect(chat(engine, helps).messages.at(-1)?.[1]).toBe("Done."));
+  const turns = engine.record.snapshot(helps).turns;
+  expect(turns.map(({ id, status }) => [id === stopped, status])).toEqual([
+    [true, "stopped"],
+    [false, "finished"],
+  ]);
+  expect([answered, own].map((each) => lastTurn(engine, each).status)).toEqual([
+    "running",
+    "running",
+  ]);
 });
