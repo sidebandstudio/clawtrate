@@ -152,6 +152,16 @@ const endsLine = ({ accounts, links }: BotEnds = { accounts: null, links: null }
   return line[0]!.toUpperCase() + line.slice(1);
 };
 
+/** Who waits for the bot's answer, and that a delete leaves it without one, Undo or not (#6680). */
+export function waitingLine(
+  name: string,
+  { bot, by, team }: NonNullable<BotDeleteRead["waiting"]>[number],
+): string {
+  const chat = team === null ? `A chat with ${bot}` : `A chat of the team ${team}`;
+  const inTeam = by === "bot" && team !== null ? ` in the team ${team}` : "";
+  return `${by === "bot" ? bot : chat} is waiting for ${name}'s answer${inTeam}, and won't get it.`;
+}
+
 /** Over the routines a delete stops, each with when it is due (#6708). */
 export const ROUTINES_STOP = "Routines that will stop";
 export const routineStopLine = (routine: BotRoutinesNow["on"][number], now: number): string => {
@@ -287,10 +297,17 @@ export function deleteLines(
 export type ResultLine = { text: string; tone?: "danger" | "warn" };
 
 /** Said when the list no longer shows the bot but no answer said the gateway deleted it. */
-const folderUnknown = (name: string): ResultLine => ({
-  text: `What became of ${name}'s folder is the gateway's to say.`,
+const folderUnknown = (name: string, on?: string): ResultLine => ({
+  text:
+    on === undefined
+      ? `What became of ${name}'s folder is the gateway's to say.`
+      : `Clawtrate doesn't know what became of ${name}'s folder.`,
 });
-const unlistedTitle = (name: string) => `${name} is no longer listed on this gateway`;
+const unlistedTitle = (name: string, on?: string) =>
+  `${name} is no longer listed on ${on ?? "this gateway"}`;
+/** Before why the list couldn't be read again, after Check again. */
+export const listUnread = (on?: string): string =>
+  `Couldn't read ${on === undefined ? "the gateway's bot list" : `the bot list on ${on}`}`;
 /** After a partial clean-up: nothing is sent again, so what is left is the gateway's. */
 export const LEFT_LINE = "What is left has to be handled on the gateway's machine.";
 const leftLine = (on?: string) =>
@@ -332,7 +349,7 @@ const listedLine = (
         text:
           on === undefined
             ? `The gateway no longer lists ${name}.`
-            : `${name} is no longer on ${on}.`,
+            : `${name} is no longer listed on ${on}.`,
       }
     : outcome.listed === true
       ? {
@@ -414,12 +431,12 @@ export function resultView(
     // Whatever failed once the request left: the list, read again, says whether it is listed.
     case "unconfirmed":
       return {
-        title: gone ? unlistedTitle(name) : `${who} didn't confirm the delete`,
+        title: gone ? unlistedTitle(name, on) : `${who} didn't confirm the delete`,
         tone: "warn",
         lines: [
           { text: `${who} didn't confirm the delete: ${outcome.message}`, tone: "warn" },
           listed,
-          ...(gone ? [folderUnknown(name)] : []),
+          ...(gone ? [folderUnknown(name, on)] : []),
         ],
         check: true,
       };
@@ -535,6 +552,8 @@ export function changedLine(name: string, outcome: BotDeleteOutcome, on?: string
       return `${sharedLine(outcome.read) ?? "Another bot now uses this folder"}, so Clawtrate won't ask to remove its workspace folder. Nothing was sent. Check what goes, then delete again.`;
     case "changed":
       return `${name} has changed on ${at} since you looked. Nothing was sent. Check what goes, then delete again.`;
+    case "messages":
+      return "This bot has new messages.";
     case "files":
       return `Clawtrate can't remove ${name}'s folder now. Nothing was sent. Check what goes, then delete again.`;
   }
