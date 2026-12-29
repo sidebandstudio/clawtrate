@@ -1440,7 +1440,10 @@ function ComputerSwitch({
   const state = useClawtrateState();
   const openSettings = useContext(OpenSettings);
   const tasks = macTasks([bot], state.tasksByBot).length;
-  const asks = bot.canUseMac ? null : asksForMac(tasks, state.connection.macTaskAccess === true);
+  // On, it never asks, in any of its chats and routines: the switch's name alone doesn't say so.
+  const how = bot.canUseMac
+    ? computerUseWords.allowed
+    : asksForMac(tasks, state.connection.macTaskAccess === true);
   return (
     <>
       <FastSwitch
@@ -1451,7 +1454,7 @@ function ComputerSwitch({
         disabled={busy}
         // What the choice below says of a press is announced as it is.
         refused={error !== null}
-        line={error ?? level.line ?? asks}
+        line={error ?? level.line ?? how}
         onSwitch={(next) => {
           setError(null);
           level.clear();
