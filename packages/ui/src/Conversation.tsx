@@ -1039,18 +1039,21 @@ const TranscriptView = memo(function TranscriptView({
     },
     [press],
   );
-  const holdingQuestion = useRef(false);
+  const holdingQuestion = useRef<{ card: Element; top: number } | null>(null);
   const toEnd = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
-    moveFloor(element, 0);
-    let top = element.scrollHeight;
     // In a short window the end of a question can push its title behind the floating header.
     const question =
       live.needsYou && window.matchMedia(SHORT_WINDOW).matches
         ? element.querySelector('.request[data-kind="question"][data-pending]')
         : null;
-    holdingQuestion.current = question !== null;
+    // A reader can scroll down past that heading. Releasing a click in the answer field
+    // follows the end too, but must not put the heading back over the field.
+    const held = holdingQuestion.current;
+    if (held?.card === question && element.scrollTop - held.top >= 1) return;
+    moveFloor(element, 0);
+    let top = element.scrollHeight;
     if (question) {
       const band = Number.parseFloat(getComputedStyle(element).scrollPaddingTop);
       top =
@@ -1060,6 +1063,7 @@ const TranscriptView = memo(function TranscriptView({
         band;
     }
     element.scrollTop = top;
+    holdingQuestion.current = question && { card: question, top: element.scrollTop };
     pinAt(element.scrollTop);
   }, [pinAt, live.needsYou]);
 
@@ -1304,6 +1308,7 @@ const TranscriptView = memo(function TranscriptView({
   const jumpToLatest = useCallback(() => {
     sought.current = null;
     setJumps((count) => count + 1);
+    holdingQuestion.current = null;
     following.current = true;
     toEnd();
     setAtEnd(true);
