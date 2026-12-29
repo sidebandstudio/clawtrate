@@ -239,7 +239,7 @@ test.describe("approvals", () => {
   test("#5718: Always allow on a file read covers its folder alone: the bot reads on in there and in its subfolders, and asks again for another folder, for a folder put in its place, and once the permission is removed", async ({
     page,
   }) => {
-    const botId = await seedBot(own.url, "Whimbrel");
+    const botId = await seedBot(own.url, "Pratincole");
     const { viewer, key } = await watching(botId);
     const allowedOf = () => viewer.state().bots.find((bot) => bot.id === botId)?.allowed;
     const cards = transcript(page).getByTestId("approval-card");
@@ -255,9 +255,9 @@ test.describe("approvals", () => {
       await expect(said(page, doneWith(folder))).toHaveCount(1);
     };
     try {
-      await openMain(page, "Whimbrel");
+      await openMain(page, "Pratincole");
       await read("May");
-      await expect(cards.getByRole("heading")).toHaveText("Whimbrel wants to read notes.txt");
+      await expect(cards.getByRole("heading")).toHaveText("Pratincole wants to read notes.txt");
       await expect(cards.locator(".request-asked")).toHaveText("/work/May");
       await expect(cards.locator('.request-actions[data-row="main"] button')).toHaveText([
         "Allow once",
@@ -267,7 +267,7 @@ test.describe("approvals", () => {
       await cards.getByRole("button", { name: "Always allow in “May”" }).click();
       const line = transcript(page).getByRole("status").filter({ hasText: "was allowed to" });
       await expect(line).toHaveText(
-        "Whimbrel was allowed to read files in /work/May and its subfolders without asking. Rules",
+        "Pratincole was allowed to read files in /work/May and its subfolders without asking. Rules",
       );
       await expect(said(page, doneWith("May"))).toHaveCount(1);
       await expect.poll(allowedOf).toMatchObject([{ kind: "read_folder", path: "/work/May" }]);
