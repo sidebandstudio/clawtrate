@@ -211,22 +211,27 @@ function closedCard<T extends Asked>(
   } as unknown as T;
 }
 
+/** Even without a team, only a device marked as the owner's can see widget contents. */
+const widgetStep = (step: Step): string | undefined =>
+  typeof step.engineTool === "string"
+    ? WIDGETS.find((name) => name === step.engineTool)
+    : step.kind === "tool_call"
+      ? WIDGET_CALL.exec(String(step.title))?.[1]?.toLowerCase()
+      : undefined;
+
+/** Whether the step says something of an account or a widget, which `closedStep` leaves out. */
+export const isClosedStep = (step: Step, state: StateView, team = state.team()): boolean =>
+  widgetStep(step) !== undefined ||
+  (team && (accountStep(step) !== undefined || mayUseAccount(state, step)));
+
 /**
  * A step, or its `item.changed` payload, with nothing of what someone else's account was used for. A
  * failed draft says that it may be there where the record keeps who it is to (`WorkItem.engineTitle`),
  * which one report of the call may say and the next leave out.
  */
 function closedStep<T extends Step>(step: T, state: StateView, team = state.team()): T {
-  // Even without a team, only a device marked as the owner's can see widget contents.
-  const widget =
-    typeof step.engineTool === "string"
-      ? WIDGETS.find((name) => name === step.engineTool)
-      : step.kind === "tool_call"
-        ? WIDGET_CALL.exec(String(step.title))?.[1]?.toLowerCase()
-        : undefined;
-  if (!widget && !team) return step;
-  const tool = widget ?? accountStep(step);
-  if (tool === undefined && !mayUseAccount(state, step)) return step;
+  if (!isClosedStep(step, state, team)) return step;
+  const tool = widgetStep(step) ?? accountStep(step);
   const {
     input: _input,
     inputCut: _cut,
