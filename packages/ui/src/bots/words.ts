@@ -560,6 +560,9 @@ export function defaultAccount(accounts: AccountsState): string | null {
   return at > 0 ? primary.slice(at + 1) : null;
 }
 
+/** The programs that run a bot with no model chosen (`CHOICE_REQUIRED` in the engine's frames). */
+export const PICKS_ITS_MODEL: ReadonlySet<string | null> = new Set(["claude", "codex"]);
+
 /** The models the gateway lists for a provider. */
 export function modelsOf(accounts: AccountsState, provider: string) {
   return accounts.models.filter((model) => model.provider === provider);

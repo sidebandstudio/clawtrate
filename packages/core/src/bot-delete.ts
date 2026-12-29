@@ -73,6 +73,12 @@ export type BotDeleteRead = BotDeleteReview & {
    */
   leads?: { team: string; chats: number }[];
   /**
+   * Who waits for the bot's answer as this was read, each named by its id's bot now, on an engine
+   * that says so. `chat`: a person's message went on to the bot from that bot's chat, which waits.
+   * `team`: whose chat it was asked in. Shown only, as `leads` is.
+   */
+  waiting?: { bot: string; by: "bot" | "chat"; team: string | null }[];
+  /**
    * On an engine with apps, how many saved ones the bot made and the names of the first few, which
    * go with it. Absent when it has none. Shown only, as `leads` is.
    */

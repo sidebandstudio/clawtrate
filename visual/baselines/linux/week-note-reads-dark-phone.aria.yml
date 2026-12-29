@@ -1,0 +1,6 @@
+- status:
+  - paragraph: Quartermaster of the Family Calendar and Errands has used its 1,000,000 tokens this week across all its subscriptions. New work is paused until Mon, Nov 23, 12:00 AM. Only an Owner or a Manager can change a bot's limit.
+  - button "Dismiss"
+- button "Attach files"
+- textbox "Message Quartermaster of the Family Calendar and Errands": Clear the camera imports folder too, and tell me what it freed.
+- button "Send"
