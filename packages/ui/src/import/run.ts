@@ -1572,7 +1572,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     run: away ? null : run,
     start,
     stop,
-    undo,
+    // The shell can already hold another result while the sheet still shows this one.
+    undo: (expected?: BringRun) =>
+      expected && expected !== held.current ? Promise.resolve(false as const) : undo(),
     clear,
     retry,
     /** The starts whose outcome is unknown, on the engine the app is on now: each one's notice. */

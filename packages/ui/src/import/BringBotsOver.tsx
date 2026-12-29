@@ -12,7 +12,7 @@ import {
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { Avatar, Creature } from "../Avatar.tsx";
-import { Dialog } from "../bots/Dialog.tsx";
+import { Confirm, Dialog } from "../bots/Dialog.tsx";
 import { Select } from "../bots/parts.tsx";
 import { EnableFreeModels } from "../bots/FreeModels.tsx";
 import { NOT_SET_UP } from "../bots/words.ts";
@@ -1229,6 +1229,7 @@ export function BringBotsOver({
   const [view, setView] = useState<View>(initial);
   // What Undo removed, said under the sources' title until the sheet closes.
   const [removed, setRemoved] = useState(initial.at === "sources" ? initial.removed : undefined);
+  const [asking, setAsking] = useState<BringRun | null>(null);
   const { run } = over;
   const bridge = useBridgeIfAny();
   const recovery = view.at === "again" ? view.recovery : undefined;
@@ -1251,6 +1252,7 @@ export function BringBotsOver({
   const landed = run === null ? 0 : botIds(run).size;
   let title: string;
   let body: ReactNode;
+  let confirmation: ReactNode;
   let back: (() => void) | undefined;
   if (run !== null && run.unconfirmed === true) {
     // Whether its start went through isn't known: said at once, with nothing to press but Close.
@@ -1303,6 +1305,48 @@ export function BringBotsOver({
         : endedPartway(run) && !none
           ? W.stoppedPartway
           : W.areHere(landed);
+    const ids = botIds(run);
+    const made = run.bots.filter((bot) => !bot.before && ids.has(bot.source));
+    // A retry never sends a removal again if it went or its answer was lost. Only name
+    // the bots this press can still remove, even if the bot list hasn't caught up yet.
+    const sent = new Set([...(run.went ?? []), ...(run.unsure ?? [])]);
+    const pending = made.filter((bot) => !sent.has(bot.source));
+    const chats = addedChats(run);
+    const undo = () => {
+      // Back to the sources only when every removal is settled.
+      void over.undo(run).then((done) => {
+        if (done === false) return;
+        over.clear();
+        const { kept, changed } = done;
+        setRemoved(W.removed(made.length, chats - kept - changed, kept, changed, run.product));
+        setView({ at: "sources" });
+        onAgain();
+      });
+    };
+    if (asking === run && pending.length > 0) {
+      const names = pending.map(({ source, name }) => {
+        const own = bots.find((bot) => bot.id === ids.get(source));
+        if (!own) return name;
+        return own.theme && hasNamesake(own, own.name, bots)
+          ? `${own.name} · ${own.theme}`
+          : own.name;
+      });
+      const alsoChats = run.result?.bots.some((bot) => bot.added && !sent.has(bot.source));
+      confirmation = (
+        <Confirm
+          title={W.undoTitle(names.length)}
+          text={W.undoWarning(alsoChats === true)}
+          details={names.join(", ")}
+          action={W.removeBots(names.length)}
+          onCancel={() => setAsking(null)}
+          onAction={(event) => {
+            if (event.detail > 1) return;
+            setAsking(null);
+            undo();
+          }}
+        />
+      );
+    }
     body = (
       <Landed
         run={run}
@@ -1320,20 +1364,7 @@ export function BringBotsOver({
           onAgain();
         }}
         onLeft={() => setView({ at: "left" })}
-        // Back to the sources, saying what went; the line goes when the sheet closes.
-        onUndo={() => {
-          const made = run.bots.filter((bot) => !bot.before && botIds(run).has(bot.source));
-          const chats = addedChats(run);
-          // Said only once every bot went: an Undo that stopped says so on this panel instead.
-          void over.undo().then((done) => {
-            if (done === false) return;
-            over.clear();
-            const { kept, changed } = done;
-            setRemoved(W.removed(made.length, chats - kept - changed, kept, changed, run.product));
-            setView({ at: "sources" });
-            onAgain();
-          });
-        }}
+        onUndo={() => (pending.length > 0 ? setAsking(run) : undo())}
         onFinish={() => {
           const { home } = run;
           over.clear();
@@ -1417,11 +1448,14 @@ export function BringBotsOver({
     onClose();
   };
   return (
-    <Dialog kind="confirm" labelledBy="bring-title" onClose={close} testId="bring-bots-over">
-      <div className="b-confirm other-sheet bring-sheet">
-        <Head title={title} onBack={back} onClose={close} />
-        {body}
-      </div>
-    </Dialog>
+    <>
+      <Dialog kind="confirm" labelledBy="bring-title" onClose={close} testId="bring-bots-over">
+        <div className="b-confirm other-sheet bring-sheet">
+          <Head title={title} onBack={back} onClose={close} />
+          {body}
+        </div>
+      </Dialog>
+      {confirmation}
+    </>
   );
 }

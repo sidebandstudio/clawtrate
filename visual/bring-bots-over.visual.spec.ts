@@ -422,6 +422,14 @@ async function landed(page: Page, theme: Theme, result = DONE) {
   return opened;
 }
 
+async function undoBots(page: Page, opened: Locator) {
+  await opened.getByRole("button", { name: "Undo" }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: /^Remove bots?$/ })
+    .click();
+}
+
 /** The app on a machine set up over SSH, its first run going on there. */
 async function readyPage(page: Page, theme: Theme, bots: ImportBotPreview[]) {
   await openFixture(page, `${FIRST}&other=connected`, theme);
@@ -737,6 +745,20 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("none-came"));
       });
 
+      test("#7295: Undo names the bots and warns about later work before removing anything", async ({
+        page,
+      }) => {
+        const opened = await landed(page, theme);
+        const undo = opened.getByRole("button", { name: "Undo" });
+        await undo.click();
+        const question = page.getByRole("alertdialog", { name: "Remove 4 bots?" });
+        await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await picture(question, name("undo-confirm"));
+        await page.keyboard.press("Escape");
+        await expect(undo).toBeFocused();
+        await expect(opened.getByTestId("bring-here")).toHaveCount(4);
+      });
+
       test("Undo that stopped partway says how many went", async ({ page }) => {
         const opened = await landed(page, theme);
         await listed(page, ["Juniper", "Marlow", "Pip"]);
@@ -748,7 +770,7 @@ for (const theme of ["dark", "light"] as const) {
             ],
           },
         });
-        await opened.getByRole("button", { name: "Undo" }).click();
+        await undoBots(page, opened);
         await expect(opened.getByTestId("bring-undo-stopped")).toHaveText(
           "Undo stopped after removing 1 of 4 bots. Press Undo to remove the rest.",
         );
@@ -759,7 +781,7 @@ for (const theme of ["dark", "light"] as const) {
         const opened = await landed(page, theme);
         await listed(page, ["Juniper", "Marlow", "Pip"]);
         await answers(page, { importUndo: { removed: 0, notRemoved: 0, unsure: 1 } });
-        await opened.getByRole("button", { name: "Undo" }).click();
+        await undoBots(page, opened);
         await expect(opened.getByTestId("bring-undo-unsure")).toHaveText(
           "We couldn't confirm whether Otto was removed. Check the bot list before trying Undo again.",
         );
@@ -772,7 +794,7 @@ for (const theme of ["dark", "light"] as const) {
             discovery: { ...state.discovery, botsRead: null },
           }));
         });
-        await opened.getByRole("button", { name: "Undo" }).click();
+        await undoBots(page, opened);
         await expect(opened.getByTestId("bring-undo-unsure")).toHaveText(
           "We couldn't confirm which bots were removed. Check the bot list before trying Undo again.",
         );
@@ -1006,7 +1028,7 @@ for (const theme of ["dark", "light"] as const) {
             ],
           },
         });
-        await opened.getByRole("button", { name: "Undo" }).click();
+        await undoBots(page, opened);
         await expect(opened.getByRole("heading", { name: "Undo stopped" })).toBeVisible();
         await expect(opened.getByTestId("bring-here")).toHaveText([
           /^Juniper\s*Removal unconfirmed$/,
@@ -1025,7 +1047,7 @@ for (const theme of ["dark", "light"] as const) {
         const opened = await landed(page, theme);
         await listed(page, ["Otto", "Juniper", "Marlow", "Pip"]);
         await answers(page, { importUndo: "hold" });
-        await opened.getByRole("button", { name: "Undo" }).click();
+        await undoBots(page, opened);
         await expect(opened.getByRole("heading", { name: "Undoing…" })).toBeVisible();
         await expect(opened.getByRole("button", { name: "Open" })).toHaveCount(0);
         await expect(opened.getByRole("button", { name: "Undo" })).toBeDisabled();
@@ -1281,7 +1303,7 @@ for (const theme of ["dark", "light"] as const) {
 
       test("after Undo: the sources, saying what went", async ({ page }) => {
         const opened = await landed(page, theme);
-        await opened.getByRole("button", { name: "Undo" }).click();
+        await undoBots(page, opened);
         await expect(opened.getByTestId("bring-removed")).toHaveText(
           "Removed the 4 bots brought over. Nothing changed in OpenClaw.",
         );
@@ -1326,7 +1348,7 @@ for (const theme of ["dark", "light"] as const) {
         });
         await running(page, null);
         await expect(opened.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
-        await opened.getByRole("button", { name: "Undo" }).click();
+        await undoBots(page, opened);
         await expect(opened.getByTestId("bring-removed")).toHaveText(
           "Removed the 1 bot and 4 chats brought over. Kept 1 chat that has new messages. Kept 1 chat that changed after it was brought over. Nothing changed in OpenClaw.",
         );

@@ -126,6 +126,13 @@ export const BRING_WORDS = {
     `Check ${PRODUCT_NAMES[product]} again to see what's left and bring it over. Nothing already here is copied twice.`,
   open: "Open",
   undo: "Undo",
+  undoTitle: (n: number) => `Remove ${many(n, "bot")}?`,
+  removeBots: (n: number) => (n === 1 ? "Remove bot" : "Remove bots"),
+  undoWarning: (alsoChats: boolean) =>
+    "Removing a bot takes its chats, messages, memory, skills, routines, files and settings with it. This includes anything you or the bot added or changed here. The bot also loses access to your accounts and any links to Slack or Discord." +
+    (alsoChats
+      ? " For bots already here, Undo removes only chats added this time. Chats with new messages or other changes stay."
+      : ""),
   done: "Done",
   stayedBehind: (n: number) => `${many(n, "thing")} stayed behind`,
   pausedNote: (product: ImportProduct) =>

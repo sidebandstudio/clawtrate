@@ -1,0 +1,6 @@
+- alertdialog "Remove 4 bots?":
+  - heading "Remove 4 bots?" [level=2]
+  - paragraph: Removing a bot takes its chats, messages, memory, skills, routines, files and settings with it. This includes anything you or the bot added or changed here. The bot also loses access to your accounts and any links to Slack or Discord.
+  - paragraph: Otto, Juniper, Marlow, Pip
+  - button "Cancel"
+  - button "Remove bots"
