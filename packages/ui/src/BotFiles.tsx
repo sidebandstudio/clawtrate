@@ -54,7 +54,7 @@ export type Phase =
   /** `note`: a press while the host still saves this file from an earlier one says so. */
   | { status: "ready"; note?: string }
   | { status: "saving" }
-  | { status: "saved" }
+  | { status: "saved"; note?: string }
   | { status: "downloaded" }
   | { status: "too-large" }
   | { status: "failed"; message: string };
@@ -74,7 +74,7 @@ export function fileNote(file: ChatFile, phase: Phase, hostReads = false): strin
     case "saving":
       return "Saving…";
     case "saved":
-      return "Saved.";
+      return phase.note ?? "Saved.";
     case "downloaded":
       return "Handed to your browser's downloads.";
     case "failed":
@@ -120,6 +120,7 @@ export async function saveChatFile(
     else if (!outcome.ok && outcome.busy) set({ status: "ready", note: outcome.announcement });
     else if (!outcome.ok)
       set({ status: "failed", message: outcome.detail ?? outcome.announcement });
+    else if (outcome.alreadyThere) set({ status: "saved", note: outcome.announcement });
     else set({ status: bridge.save ? "saved" : "downloaded" });
     return outcome;
   };

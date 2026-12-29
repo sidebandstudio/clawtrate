@@ -237,6 +237,28 @@ describe("saving a message's files", () => {
     );
   });
 
+  it("#7129: the message menu distinguishes an identical copy from a different file", async () => {
+    const save = (target: "saved-anyway" | "unchanged" | "unknown") => {
+      const { bridge } = mac({ status: "cancelled" });
+      return saveMessageFiles(
+        {
+          ...bridge,
+          saveHanded: async () => ({ status: "failed", message: "The file changed.", target }),
+        },
+        "task-1",
+        three.slice(0, 1),
+        SHOWN,
+      );
+    };
+    expect(await save("saved-anyway")).toBe("The file already there has the same contents.");
+    expect(await save("unchanged")).toBe(
+      "Couldn't save plan.pdf. The file changed. The file that was there is unchanged.",
+    );
+    expect(await save("unknown")).toBe(
+      "Couldn't save plan.pdf. The file changed. The file there may be incomplete.",
+    );
+  });
+
   it("#4313: one file is saved as its row saves it, under the name it took", async () => {
     const { bridge, given } = mac({ status: "cancelled" });
     expect(await saveMessageFiles(bridge, "task-1", three.slice(0, 1), SHOWN)).toBe(

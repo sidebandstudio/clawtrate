@@ -6,7 +6,7 @@
 import type { ClawtrateBridge, HandedSaveResult } from "@clawtrate/core";
 
 export type DownloadOutcome =
-  | { ok: true; announcement: string }
+  | { ok: true; announcement: string; alreadyThere?: true }
   /** `busy`: the host is still saving this file from an earlier press; `announcement` says so, alone. */
   | { ok: false; announcement: string; detail: string | null; busy?: true };
 
@@ -64,16 +64,20 @@ export async function hostSave(
     if (result.status === "busy")
       return { ok: false, busy: true, announcement: result.message, detail: null };
     if (result.status === "saved") return { ok: true, announcement: `Saved ${result.name}` };
+    if (result.target === "saved-anyway")
+      return {
+        ok: true,
+        alreadyThere: true,
+        announcement: "The file already there has the same contents.",
+      };
     const where =
       result.target === "unchanged"
         ? "The file that was there is unchanged."
         : result.target === "absent"
           ? "Nothing was saved."
-          : result.target === "saved-anyway"
-            ? "The file there now holds these bytes."
-            : "The file there may be incomplete.";
+          : "The file there may be incomplete.";
     return {
-      ok: result.target === "saved-anyway",
+      ok: false,
       announcement: `Couldn't save ${name}.`,
       detail: `${result.message} ${where}`,
     };

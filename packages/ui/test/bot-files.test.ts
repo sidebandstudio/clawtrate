@@ -224,6 +224,16 @@ describe("Save of a file a bot handed over, on the engine", () => {
     return seen;
   };
 
+  it("#7129: the file button says when the copy already there has the same contents", async () => {
+    const { bridge } = engineHost({
+      status: "failed",
+      target: "saved-anyway",
+      message: "The file changed.",
+    });
+    const end = (await onEngine(bridge)).at(-1)!;
+    expect(fileNote(big, end, true)).toBe("The file already there has the same contents.");
+  });
+
   it("hands the host the file's ids, its name and the engine the row was drawn on, never its bytes", async () => {
     const { bridge, invoked, handed, named } = engineHost({
       status: "saved",
