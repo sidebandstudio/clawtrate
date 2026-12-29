@@ -44,9 +44,16 @@ export interface UpdateServiceOptions {
   };
   changed: (snapshot: DesktopUpdateSnapshot) => void;
   installer?: UpdateInstaller;
+  /** Only a packaged Windows build reads the installer's machine registration. */
+  windowsRegistration?: (signal: AbortSignal) => Promise<"all" | "absent" | null>;
   /** The keys a Windows build checks its feed's signature with (windows-feed.ts). */
   signedFeedKeys?: readonly string[];
   quitAfterLaunch?: () => void;
+  /**
+   * With `true`, resolves once no bot on this computer starts a run, from the last look before the
+   * installer until the app quits for it. With `false`, what waited starts.
+   */
+  pauseRuns?: (on: boolean) => Promise<void>;
   /** Whether installing asks for an administrator's password: then nothing installs by itself. */
   asksPassword?: () => boolean;
   loopbackHttpForTests?: LoopbackHttpForTests;
@@ -85,6 +92,13 @@ function buildFacts(options: UpdateServiceOptions): Pick<DesktopUpdateSnapshot, 
   return releaseDate || commit ? { build: { releaseDate, commit } } : {};
 }
 
+interface AskedRestart {
+  readonly id: unknown;
+  readonly answer: Promise<DesktopUpdateReply>;
+  /** The revision it was answered at; null before that. */
+  until: number | null;
+}
+
 export class DesktopUpdateService {
   private engine: UpdateEngine | null = null;
   private work: Promise<void> | null = null;
@@ -98,6 +112,10 @@ export class DesktopUpdateService {
   private quietChecks: ReturnType<typeof setInterval> | null = null;
   /** The quiet check's feed read while it runs: one read at a time, whoever asked. */
   private quietRead: Promise<unknown> | null = null;
+  private windowsRegistration: UpdateServiceOptions["windowsRegistration"];
+  private windowsRead: Promise<void> | null = null;
+  private windowsPress = false;
+  private deferredWindowsOffer: string | null = null;
   /**
    * Set while the quiet check's result shows and the older downloads still clear. `pressed`: the
    * person already pressed Download on the offer it shows.
@@ -115,6 +133,7 @@ export class DesktopUpdateService {
   private snapshot: DesktopUpdateSnapshot;
   private constructor(options: UpdateServiceOptions, snapshot: DesktopUpdateSnapshot) {
     this.options = options;
+    this.windowsRegistration = options.windowsRegistration;
     this.snapshot = snapshot;
   }
 
@@ -182,7 +201,8 @@ export class DesktopUpdateService {
       preferenceIssue = "preferences-not-read";
     }
     try {
-      await clearUpdateDirectory(options.downloadDir);
+      // Until the first check knows which copy this is, leave any earlier download alone.
+      if (!options.windowsRegistration) await clearUpdateDirectory(options.downloadDir);
     } catch {
       preferenceIssue ??= "update-folder-unavailable";
     }
@@ -346,11 +366,21 @@ export class DesktopUpdateService {
     }
   }
 
+  /** Why nothing installs where this copy runs from, once that has changed (#5730). */
+  misplaced(reason: UpdateInstallRefusal): void {
+    if (this.closed || !this.options.installer) return;
+    this.options.installer.unavailable = reason;
+    this.publish(this.snapshot.state);
+  }
+
   /** The installer's record of why an inspection failed, for that refusal only. */
   private failureFor(reason: string): { failure?: UpdateInspectionFailure } {
     const failure = reason === "inspection-failed" && this.options.installer?.inspectionFailure;
     return failure ? { failure } : {};
   }
+
+  /** The person's last restart request. */
+  private asked: AskedRestart | null = null;
 
   private get restarting() {
     return (
@@ -481,7 +511,50 @@ export class DesktopUpdateService {
   }
 
   private clearDownloads() {
+    if (this.windowsRegistration) return;
     return clearUpdateDirectory(this.options.downloadDir);
+  }
+
+  /** A bot must not queue a download behind a Windows check. A person's own press can wait. */
+  get checkingWindowsInstallation(): boolean {
+    return (
+      this.windowsRead !== null ||
+      (!!this.windowsRegistration &&
+        this.snapshot.state.kind === "offered" &&
+        !this.options.installer?.unavailable)
+    );
+  }
+
+  /** A check and a press can share the same read. Only a definite answer lasts. */
+  private checkWindows(): Promise<void> {
+    if (this.windowsRead) return this.windowsRead;
+    const read = this.windowsRegistration;
+    const installer = this.options.installer;
+    if (!read || !installer || this.closed) return Promise.resolve();
+    this.windowsRead = (async () => {
+      const result = await read(this.shutdownSignal.signal).catch(() => null);
+      if (this.closed) return;
+      if (result === "all") {
+        installer.unavailable = "windows-all-users";
+        try {
+          await clearUpdateDirectory(this.options.downloadDir);
+        } catch {
+          this.snapshot = { ...this.snapshot, preferenceIssue: "update-folder-unavailable" };
+        }
+      } else if (
+        !installer.unavailable ||
+        installer.unavailable === "windows-registration-failed"
+      ) {
+        installer.unavailable = result === "absent" ? null : "windows-registration-failed";
+      }
+      if (result !== null) this.windowsRegistration = undefined;
+      else if (this.snapshot.state.kind === "offered")
+        this.deferredWindowsOffer = this.snapshot.state.offerId;
+      if (!this.closed) this.publish(this.snapshot.state);
+    })().finally(() => {
+      this.windowsRead = null;
+    });
+    return this.windowsRead;
   }
 
   private runWork(
@@ -626,6 +699,18 @@ export class DesktopUpdateService {
     if (!changed || !result) {
       engine.cancel();
       if (checkedAt) this.republish();
+      if (this.windowsRegistration) await this.checkWindows();
+      // Registration can recover while the feed is down. Wait for the feed to confirm that offer.
+      if (
+        result?.kind === "available" &&
+        state.kind === "offered" &&
+        state.offerId === this.deferredWindowsOffer &&
+        this.snapshot.backgroundDownload &&
+        this.installs &&
+        !this.windowsPress &&
+        this.engine === current
+      )
+        await this.download(state.offerId, true);
       return;
     }
     this.retireFile();
@@ -659,9 +744,11 @@ export class DesktopUpdateService {
       },
       next,
     );
+    if (this.windowsRegistration) await this.checkWindows();
     if (
       next.kind === "offered" &&
       !clear.pressed &&
+      !this.windowsPress &&
       this.snapshot.backgroundDownload &&
       this.installs &&
       this.engine === engine
@@ -671,13 +758,15 @@ export class DesktopUpdateService {
 
   /** Whether this build can install what it downloads: only then does it download unasked. */
   private get installs(): boolean {
-    return !!this.options.installer && !this.options.installer.unavailable;
+    return (
+      !this.windowsRegistration && !!this.options.installer && !this.options.installer.unavailable
+    );
   }
 
   /** Whether a newer build the app finds by itself downloads without a press. */
   async setBackgroundDownload(on: unknown): Promise<DesktopUpdateReply> {
     if (this.closed || typeof on !== "boolean") return this.reply("invalid");
-    if (on && !this.installs) return this.reply("invalid");
+    if (on && !this.installs && !this.windowsRegistration) return this.reply("invalid");
     try {
       await this.write("backgroundDownload", String(on));
     } catch {
@@ -689,7 +778,20 @@ export class DesktopUpdateService {
     this.snapshot = on ? { ...rest, backgroundDownload: true } : rest;
     this.republish();
     const { state } = this.snapshot;
-    if (on && state.kind === "offered") void this.download(state.offerId, true);
+    if (on && state.kind === "offered") {
+      const start = () => {
+        if (
+          this.snapshot.state === state &&
+          this.snapshot.backgroundDownload &&
+          this.installs &&
+          !this.windowsPress
+        )
+          void this.download(state.offerId, true);
+      };
+      // A manual check can show an offer before Windows answers. The switch stays usable meanwhile.
+      if (this.windowsRead) void this.windowsRead.then(start);
+      else start();
+    }
     return this.reply("accepted");
   }
 
@@ -831,6 +933,8 @@ export class DesktopUpdateService {
       failed("unreachable"),
     );
     if (this.engine !== engine) return this.reply("superseded");
+    // Release the Check button's command now so Download can share the pending lookup.
+    if (this.windowsRegistration) void this.checkWindows();
     return this.reply("accepted");
   }
 
@@ -839,6 +943,7 @@ export class DesktopUpdateService {
     const { state } = this.snapshot;
     const engine = this.engine;
     if (this.closed) return this.reply("invalid");
+    if (this.options.installer?.unavailable === "windows-all-users") return this.reply("invalid");
     if (this.restarting || this.switching) return this.reply("busy");
     if (this.quietClear && !background) {
       // The offer already shows, so the press counts: it waits for the clearing, then starts
@@ -851,6 +956,18 @@ export class DesktopUpdateService {
     if (this.work) return this.reply("busy");
     if (typeof id !== "string" || !id) return this.reply("invalid");
     if (!engine || state.kind !== "offered" || state.offerId !== id) return this.reply("stale");
+    if (this.windowsRegistration) {
+      if (background || this.windowsPress) return this.reply("busy");
+      this.windowsPress = true;
+      try {
+        await this.checkWindows();
+      } finally {
+        this.windowsPress = false;
+      }
+      if (!this.installs) return this.reply("invalid");
+      // A track change, another check or a shutdown may have retired the offer meanwhile.
+      return this.download(id);
+    }
     const expected = engine.offeredBytes;
     if (expected === null) return this.reply("stale");
     const downloadFailure = (reason: DesktopUpdateFailure): DesktopUpdateState => ({
@@ -873,6 +990,9 @@ export class DesktopUpdateService {
       async () => {
         if (this.engine !== engine) return;
         try {
+          // The first check deferred cleanup. Replace the old file only for a new download.
+          if (this.options.windowsRegistration) await this.clearDownloads();
+          if (this.engine !== engine) return;
           await prepareUpdateDirectory(this.options.downloadDir, state.offerId);
         } catch {
           if (this.engine === engine)
@@ -940,8 +1060,60 @@ export class DesktopUpdateService {
     return this.reply(this.engine === engine ? "accepted" : "superseded");
   }
 
+  /**
+   * Restart to Update, as the person asked for it in the window, which had seen revision `seen`.
+   * `confirmQuit` may ask them something, and the window hears no answer until they have chosen, so
+   * a newer revision tells it first that the restart was taken. A request from before that answer,
+   * read only now, is the same one.
+   */
+  askRestart(
+    id: unknown,
+    seen: unknown,
+    confirmQuit: () => "keep" | "stop" | "cancel" | undefined,
+  ): Promise<DesktopUpdateReply> {
+    const last = this.asked;
+    if (
+      last &&
+      last.id === id &&
+      (last.until === null || (typeof seen === "number" && seen < last.until))
+    )
+      return last.answer.then(({ outcome }) => this.reply(outcome));
+    const answer = Promise.resolve()
+      .then(() =>
+        this.restart(id, () => {
+          this.republish();
+          const choice = confirmQuit();
+          if (choice === "cancel") this.republish();
+          return choice;
+        }),
+      )
+      .finally(() => {
+        asked.until = this.snapshot.revision;
+      });
+    const asked: AskedRestart = { id, answer, until: null };
+    this.asked = asked;
+    return answer;
+  }
+
   /** `ready`: read again just before the update goes to macOS; false leaves it as it was. */
   async restart(
+    id: unknown,
+    confirmQuit?: () => "keep" | "stop" | "cancel" | undefined,
+    ready?: () => Promise<boolean>,
+  ): Promise<DesktopUpdateReply> {
+    const runs = { paused: false };
+    const before = this.handoff;
+    try {
+      return await this.handOver(runs, id, confirmQuit, ready);
+    } finally {
+      // They stay paused only for a quit this handoff asked for: any other end lets them start.
+      const quits = this.handoff !== before && this.handoff!.quitAskedAt !== null;
+      if (runs.paused && !quits) void this.options.pauseRuns!(false);
+    }
+  }
+
+  private async handOver(
+    runs: { paused: boolean },
     id: unknown,
     confirmQuit?: () => "keep" | "stop" | "cancel" | undefined,
     ready?: () => Promise<boolean>,
@@ -984,6 +1156,12 @@ export class DesktopUpdateService {
     if (this.closed) return this.reply("superseded");
     if (refused) return fail(refused);
     if (!this.fileWatch?.current()) return fail("artifact-changed");
+    if (this.options.pauseRuns) {
+      runs.paused = true;
+      await this.options.pauseRuns(true);
+      if (this.closed) return this.reply("superseded");
+      if (!this.fileWatch?.current()) return fail("artifact-changed");
+    }
     if (ready && !(await ready())) {
       if (this.closed) return this.reply("superseded");
       this.pendingInstall = install;

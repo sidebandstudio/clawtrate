@@ -120,30 +120,35 @@ test("#4249: setting up a task turns on what it listed for one bot on one accoun
     const address = card.getByRole("button", { name: /^Account: / });
     const said = page.getByTestId("access-said");
     const row = (ability: string) => card.getByTestId(`task-${ability}`);
-    const begin = async (job: string, to: "Wren" | "Moss") => {
+    const reads = card.getByRole("switch", { name: "Read Gmail" });
+    const begin = async (job: string, to: "Wren" | "Moss", reading = false) => {
       if (await page.getByRole("button", { name: "Back to Connections" }).isVisible())
         await page.getByRole("button", { name: "Back to Connections" }).click();
       await page.getByRole("button", { name: "Set up a task", exact: true }).click();
       await press(job);
       await pickFrom(bot, to);
       await pickFrom(address, DESK);
+      if (reading) await reads.click();
       await press("Review access");
     };
 
-    // The bot whose chat is open is chosen first. Wren gets the two the job needs, on desk alone.
+    // The bot whose chat is open is chosen first. Wren gets drafts alone, on desk alone (#6667).
     await page.getByRole("button", { name: "Set up a task", exact: true }).click();
     await press("Prepare email drafts");
     await expect(bot).toHaveAccessibleName("Bot: Moss");
+    await expect(reads).not.toBeChecked();
     await page.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
     await begin("Prepare email drafts", "Wren");
+    await expect(row("draft")).toBeVisible();
+    await expect(row("read")).toHaveCount(0);
     await press("Allow access");
     await expect(said).toHaveText("Access updated for Wren.");
     await expect(page.getByTestId("access-address")).toHaveText(DESK);
     await expect(page.getByRole("tab", { name: "Wren" })).toHaveAttribute("aria-selected", "true");
     await expect
       .poll(() => recorded(wren))
-      .toEqual({ botId: wren, allowed: ["read", "draft"], renew: [], stored: true });
+      .toEqual({ botId: wren, allowed: ["draft"], renew: [], stored: true });
     expect(recorded(moss)).toBeUndefined();
     expect(recorded(wren, CLUB)).toBeUndefined();
 
@@ -153,6 +158,15 @@ test("#4249: setting up a task turns on what it listed for one bot on one accoun
       "Everything Wren needs is already on.",
     );
     await press("View settings");
+
+    // Reading is added to it only once that is chosen.
+    await begin("Prepare email drafts", "Wren", true);
+    await expect(row("read")).toBeVisible();
+    await expect(row("draft")).toHaveCount(0);
+    await press("Allow access");
+    await expect(said).toHaveText("Access updated for Wren.");
+    await expect.poll(() => recorded(wren)?.allowed).toEqual(["read", "draft"]);
+    expect(recorded(moss)).toBeUndefined();
 
     // Changed for another bot while the list was open: the engine refuses it once, nothing goes on,
     // and the next press is on the account as it is now.
@@ -167,7 +181,7 @@ test("#4249: setting up a task turns on what it listed for one bot on one accoun
 
     // Turned on elsewhere while Moss's list was open: the list is shown again without it. Moss's
     // Ask to send stays.
-    await begin("Prepare email drafts", "Moss");
+    await begin("Prepare email drafts", "Moss", true);
     await expect(row("read")).toBeVisible();
     await set(moss, "read", "allow");
     await expect(card.getByTestId("task-note")).toHaveText(

@@ -25,5 +25,6 @@ export const noDesktopUpdates: DesktopUpdates = {
   restart: refuse,
   setBackgroundDownload: refuse,
   setIdleInstall: refuse,
+  moveToApplications: async () => {},
   subscribe: () => () => {},
 };

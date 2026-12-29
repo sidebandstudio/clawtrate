@@ -70,7 +70,9 @@ export async function keepKey(
     const known = await lookUp(box, settings, signal);
     if (!isWhole(known) || known.code > 1) return "not-kept";
     if (known.code === 1) return "none";
-    const lines = known.stdout.split("\n").filter((line) => line !== "" && !line.startsWith("#"));
+    const lines = known.stdout
+      .split(/\r?\n/)
+      .filter((line) => line !== "" && !line.startsWith("#"));
     const its = lines.length > 0 && lines.every((line) => keyIn(line) === keyIn(key.line));
     return its ? "kept" : "other";
   };

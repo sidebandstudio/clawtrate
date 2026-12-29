@@ -3,6 +3,7 @@
 import { HELD_MARK, refusedTaskId, withThreadLinks, type LinkedThread } from "@clawtrate/core";
 import { LINK_ARCHIVED, LINK_GONE, LINK_OWN_TASK, LINK_TOO_MANY } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
+import { LINKS_NOT_READ } from "../src/commands/links.ts";
 import { bot, engine, peer, SECRET, stamp, until, type Peer } from "./engine.ts";
 
 /** A bot with a task to write in and `count` more to link, named "Bed 1", "Bed 2", … */
@@ -239,6 +240,54 @@ describe("a refused link, on the engine", () => {
     expect((await chips(me, others)).map(({ link }) => link.key)).toEqual([others[1]]);
     me.client.disconnect();
     expect(await me.apply(read)).toEqual([]);
+  });
+
+  it("#6482: a task made while this app was away isn't called gone before the list is back", async () => {
+    const { me, key } = await tasks(1);
+    const botId = me.client.state.bots[0]!.id;
+    const other = await peer(me.sockets[0]!.requested);
+    await until(other.client, (state) => state.tasksByBot[botId]);
+    me.sockets[0]!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    const made = (await other.apply({ type: "newTask", botId, label: "Bed 1" })).key;
+    // The engine has welcomed this app again, and its list is still on its way.
+    me.hold.when = (frame) => frame.t === "shell";
+    me.clock.advance(1);
+    me.client.retry();
+    await until(me.client, (state) => state.connection.status === "connected");
+    const keys = [made];
+    const read = { type: "linkTasks", keys, refuseUnlisted: true } as const;
+    const early = await me.apply(read).catch((error: unknown) => error);
+    expect(early).toMatchObject({ message: LINKS_NOT_READ });
+    expect(refusedTaskId(early)).toBeNull();
+    me.hold.when = null;
+    for (const held of me.hold.frames.splice(0)) held.deliver();
+    await until(me.client, (state) => state.tasksByBot[botId]?.some((task) => task.key === made));
+    // The same send, again: the very task it named, though another has its name.
+    const linked = await me.apply(read);
+    expect(linked.map(({ link }) => link.key)).toEqual([made]);
+    await send(me, key, "Look", linked);
+    expect(sends(me).map(({ links }) => links)).toEqual([[made]]);
+    await until(me.client, () => persons(me, key).length === 1);
+  });
+
+  it("#6482: a chip isn't called gone when the connection ends before that is known", async () => {
+    const { me, others } = await tasks(1);
+    await me.apply({ type: "deleteTask", key: others[0]!, stamp: stamp(me.client) });
+    await until(
+      me.client,
+      (state) =>
+        !Object.values(state.tasksByBot)
+          .flat()
+          .some((task) => task.key === others[0]),
+    );
+    me.hold.when = (frame) => frame.t === "answer";
+    const read = { type: "linkTasks", keys: others, refuseUnlisted: true } as const;
+    const refused = me.apply(read).catch((error: unknown) => error);
+    me.client.stop();
+    const cut = await refused;
+    expect(cut).toMatchObject({ message: LINKS_NOT_READ });
+    expect(refusedTaskId(cut)).toBeNull();
   });
 
   it("starts no new task with an archived chip: nothing is sent", async () => {

@@ -12,9 +12,11 @@ import {
   type SharedSkill,
   type SkillLibrary,
   type SkillPlace,
+  type WaitingSkill,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { canOperate } from "../access.ts";
 import { Avatar } from "../Avatar.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { SKILL_DRAFT } from "../bots/BotSkills.tsx";
@@ -59,7 +61,7 @@ import {
   skillRows,
   type SkillRow,
 } from "./skills-list.ts";
-import { SKILLS_WORDS as W } from "./skills-words.ts";
+import { SKILLS_WORDS as W, waitingBeside } from "./skills-words.ts";
 import "./skills.css";
 
 /** From this many skills on, the list has a search field. */
@@ -155,6 +157,34 @@ function ToldLine({ told, busy, onUndo }: { told: Told; busy: boolean; onUndo: (
   );
 }
 
+/** Name the bot next to its removal failure, including when a deleted name is in use again. */
+function removalLines(skill: SharedSkill | DeletedSkill, bots: readonly Bot[]) {
+  return (skill.bots ?? []).flatMap(({ botId, on, left }) => {
+    if (on || !left) return [];
+    const bot = bots.find((each) => each.id === botId);
+    return bot
+      ? [
+          <span key={botId}>
+            <strong>{bot.name}</strong> {left}{" "}
+          </span>,
+        ]
+      : [];
+  });
+}
+
+/** The bots' own that wait for the deleted skill `name`'s copy to go, each beside its bot's name. */
+const waitingLines = (waiting: readonly WaitingSkill[], name: string, bots: readonly Bot[]) =>
+  waiting.flatMap((each, at) => {
+    const bot = bots.find(({ id }) => id === each.botId);
+    return bot
+      ? [
+          <span key={`waits-${at}`}>
+            <strong>{bot.name}</strong> {waitingBeside(each, name)}{" "}
+          </span>,
+        ]
+      : [];
+  });
+
 /** One row of the list; the same skill on several bots is one row, on the first of them. */
 function ListRow({
   row,
@@ -174,19 +204,28 @@ function ListRow({
   onJoin?: (() => void) | undefined;
 }) {
   const open = { title: row.skill.name, page: row.key, onOpen };
-  if (single) return <SettingsOpenRow {...open} line={row.skill.description || undefined} />;
+  const failed = row.kind === "shared" ? removalLines(row.skill, bots) : [];
+  if (single)
+    return (
+      <SettingsOpenRow
+        {...open}
+        line={failed.length ? failed : row.skill.description || undefined}
+      />
+    );
   if (row.kind === "shared") {
     const on = onIds(row.skill);
     const changed = changedIds(row.skill);
     const line = (
       <>
-        {W.on(botsNamed(bots, on))}
+        {(on.length > 0 || failed.length === 0) && W.on(botsNamed(bots, on))}
         {changed.length > 0 && (
           <span className="sk-look">
             {" · "}
             {W.changed(botsNamed(bots, changed), changed.length)}
           </span>
         )}
+        {on.length > 0 && failed.length > 0 && <br />}
+        {failed}
       </>
     );
     return (
@@ -436,6 +475,7 @@ export function useSkillsSection({
     if ("deletedId" in was.while) {
       const { deletedId } = was.while;
       const skill = listed?.deleted.find((each) => each.id === deletedId);
+      if (skill?.canRestore === false) return { ...was, undo: undefined };
       if (skill && !nameTaken(skill)) return was;
       const text = skill ? `${was.text} ${W.nameTaken(skill.name)}` : was.text;
       return { ...was, text, undo: undefined };
@@ -552,8 +592,10 @@ export function useSkillsSection({
   const leftName = now?.kind === "own" ? W.whose(botsNamed(bots, [now.skill.botId])) : W.theShared;
   const rightName = beside ? W.whose(beside.name) : "";
   const [lookAgain, setLookAgain] = useState(0);
+  /** The engine gives a skill's files to a device that may open a bot's files, and to no other. */
+  const opensFiles = canOperate(connection);
   useEffect(() => {
-    if (!shown || !now || comparing === null || besideId === undefined) return;
+    if (!opensFiles || !shown || !now || comparing === null || besideId === undefined) return;
     let open = true;
     const filesOf = (of: SkillPlace) => bridge.invoke({ type: "readSkillFiles", of });
     const { skill } = now;
@@ -587,7 +629,18 @@ export function useSkillsSection({
     return () => {
       open = false;
     };
-  }, [shown, now, comparing, besideId, changedIt, bridge, lookAgain, leftName, rightName]);
+  }, [
+    opensFiles,
+    shown,
+    now,
+    comparing,
+    besideId,
+    changedIt,
+    bridge,
+    lookAgain,
+    leftName,
+    rightName,
+  ]);
   // Over a text with nothing typed yet the fields have what it says now.
   const edit: Edit | null =
     typed && read && !EDIT_DRAFT.typed(typed) ? { base: read, ...pick(read) } : typed;
@@ -1176,7 +1229,7 @@ export function useSkillsSection({
   }
 
   if (row && beside) {
-    const seen = compared?.of === comparing ? compared : null;
+    const seen = opensFiles && compared?.of === comparing ? compared : null;
     /** The skill that bot changed, or null where it has another of the name. */
     const its = changedIt && row.kind === "shared" ? row : null;
     /** Listed anew since it was read: what is on the screen may not be what would be taken. */
@@ -1259,23 +1312,27 @@ export function useSkillsSection({
       ),
       foot,
       body: frame(
-        <>
-          {seen && <SkillDiffView diff={seen.diff} sides={seen.sides} />}
-          {!seen && uncompared?.of !== comparing && <p role="status">{W.comparing}</p>}
-          {uncompared?.of === comparing && (
-            <p className="b-field-error" role="alert">
-              {uncompared.text}{" "}
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                onClick={() => setLookAgain((n) => n + 1)}
-              >
-                {W.again}
-              </button>
-            </p>
-          )}
-        </>,
+        !opensFiles ? (
+          <p>{W.cantOpen}</p>
+        ) : (
+          <>
+            {seen && <SkillDiffView diff={seen.diff} sides={seen.sides} />}
+            {!seen && uncompared?.of !== comparing && <p role="status">{W.comparing}</p>}
+            {uncompared?.of === comparing && (
+              <p className="b-field-error" role="alert">
+                {uncompared.text}{" "}
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  onClick={() => setLookAgain((n) => n + 1)}
+                >
+                  {W.again}
+                </button>
+              </p>
+            )}
+          </>
+        ),
       ),
     };
   }
@@ -1371,6 +1428,13 @@ export function useSkillsSection({
                     theirs={listed?.own.find(
                       (each) => each.botId === bot.id && sameName(each, skill),
                     )}
+                    waits={
+                      sharedNow
+                        ? (listed?.waiting?.filter(
+                            (each) => each.botId === bot.id && each.skillId === sharedNow.id,
+                          ) ?? [])
+                        : []
+                    }
                     mayChange={editable && !(own && edit)}
                     readOnly={!editable}
                     busy={busy.includes(switchOf(row, bot.id))}
@@ -1611,30 +1675,53 @@ export function useSkillsSection({
               {W.deleted}
             </summary>
             <div className="b-disclosure-body">
-              <SettingsGroup foot={W.keptFor}>
+              <SettingsGroup foot={deleted.some((each) => each.canRestore !== false) && W.keptFor}>
                 <SettingsCard>
-                  {deleted.map((each) =>
-                    nameTaken(each) ? (
-                      <SettingsRow key={each.id} title={each.name} line={W.nameTaken(each.name)} />
-                    ) : (
+                  {deleted.map((each) => {
+                    const restorable = each.canRestore !== false;
+                    const taken = restorable && nameTaken(each);
+                    const failed = [
+                      ...removalLines(each, bots),
+                      ...waitingLines(
+                        listed?.waiting?.filter(({ skillId }) => skillId === each.id) ?? [],
+                        each.name,
+                        bots,
+                      ),
+                    ];
+                    const line = taken
+                      ? W.nameTaken(each.name)
+                      : W.wasOn(botsNamed(bots, each.wasOn));
+                    return (
                       <SettingsRow
                         key={each.id}
                         title={each.name}
-                        line={W.wasOn(botsNamed(bots, each.wasOn))}
+                        line={
+                          failed.length ? (
+                            <>
+                              {line}
+                              <br />
+                              {failed}
+                            </>
+                          ) : (
+                            line
+                          )
+                        }
                       >
-                        <button
-                          type="button"
-                          className="button"
-                          data-size="sm"
-                          aria-label={W.bringBackOf(each.name)}
-                          aria-disabled={waits}
-                          onClick={() => !waits && bringBack(each)}
-                        >
-                          {W.bringBack}
-                        </button>
+                        {restorable && !taken ? (
+                          <button
+                            type="button"
+                            className="button"
+                            data-size="sm"
+                            aria-label={W.bringBackOf(each.name)}
+                            aria-disabled={waits}
+                            onClick={() => !waits && bringBack(each)}
+                          >
+                            {W.bringBack}
+                          </button>
+                        ) : null}
                       </SettingsRow>
-                    ),
-                  )}
+                    );
+                  })}
                 </SettingsCard>
               </SettingsGroup>
             </div>
@@ -1727,6 +1814,7 @@ function BotRow({
   bot,
   row,
   theirs,
+  waits,
   mayChange,
   readOnly,
   busy,
@@ -1736,6 +1824,8 @@ function BotRow({
   row: SkillRow;
   /** Its own skill of the same name. */
   theirs: OwnSkill | undefined;
+  /** Its own that this skill put aside and that are still in its archive. */
+  waits: readonly WaitingSkill[];
   mayChange: boolean;
   /** No switches at all: this device only reads, or only the bot changes the skill. */
   readOnly: boolean;
@@ -1746,7 +1836,7 @@ function BotRow({
     row.kind === "shared" ? row.skill.bots.find((each) => each.botId === bot.id) : undefined;
   const on = standing?.on === true;
   const away = bot.worksOn !== undefined;
-  const line = away
+  const stands = away
     ? W.away
     : on && standing!.changed === true
       ? W.follows
@@ -1755,24 +1845,39 @@ function BotRow({
           ? W.hasOwn(theirs.name)
           : (standing!.left ?? W.nextRun)
         : standing && !on
-          ? W.offNextRun
+          ? (standing.left ?? W.offNextRun)
           : !on && theirs
             ? sameSkill(theirs, row.skill)
               ? W.hasSame
               : W.hasOwn(theirs.name)
             : undefined;
+  // Beside how it stands with this skill, whether that is on, off or under a new name. With nothing
+  // to report, what the bot is for.
+  const said = [
+    ...(stands ? [stands] : []),
+    ...waits.map((each) => waitingBeside(each, row.skill.name)),
+  ];
+  const line =
+    said.length < 2
+      ? (said[0] ?? bot.theme)
+      : said.map((each, at) => (
+          <Fragment key={at}>
+            {at > 0 && <br />}
+            {each}
+          </Fragment>
+        ));
   const look = { icon: <Avatar bot={bot} />, title: bot.name, testId: `skill-bot-${bot.id}` };
   // The bot whose own it is has it already: there is nothing to turn on or off.
   if (row.kind === "own" && row.skill.botId === bot.id)
     return (
-      <SettingsRow {...look}>
+      <SettingsRow {...look} line={bot.theme}>
         <span>{W.itsOwn}</span>
       </SettingsRow>
     );
   if (readOnly)
     return (
       <SettingsRow {...look} line={line}>
-        <span>{on ? W.isOn : W.isOff}</span>
+        {on || !standing?.left ? <span>{on ? W.isOn : W.isOff}</span> : null}
       </SettingsRow>
     );
   return (

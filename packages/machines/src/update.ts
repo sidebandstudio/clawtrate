@@ -16,8 +16,8 @@ import type { Answer, StopSignal, Transport, UpdateResult } from "./transport.ts
  * Past every wait of the engine's own update (`UPDATE_WAITS`), the way back included: of one that
  * waits for no bot, and of one that may.
  */
-export const UPDATE_TIMEOUT_MS = 20 * 60_000;
-export const UPDATE_WAITING_TIMEOUT_MS = 35 * 60_000;
+export const UPDATE_TIMEOUT_MS = 60 * 60_000;
+export const UPDATE_WAITING_TIMEOUT_MS = 75 * 60_000;
 
 /** One of the engine's words for why it refused (`refusal.ts`). */
 const REASON_PATTERN = /^[a-z][a-z-]{0,31}$/;

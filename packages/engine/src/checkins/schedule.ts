@@ -16,7 +16,8 @@ export const MAX_EVERY_MS = 365 * 24 * 60 * 60_000;
 const MAX_TIME = 8.64e15;
 /**
  * The shortest time between two runs of a check-in a bot made: checked as it is made and as it
- * fires. A routine of anyone's that the bot reschedules is held to it from that routine's last run,
+ * fires, from its last planned run: a person's Run now counts for neither (#6701). A routine of
+ * anyone's that the bot reschedules is held to it from that routine's last planned run,
  * and a time the bot sets in work a routine's run led to, from that run (`routineRunOf`). Turning a
  * routine on again is not: it runs at the times its schedule already had.
  */

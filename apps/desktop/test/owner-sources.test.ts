@@ -24,6 +24,18 @@ const SCANNED = [
 
 /** Collections kept outside the registry's fields: why each one is bounded. */
 const ALLOWED: Record<string, string> = {
+  "packages/core/src/app-session.ts:createAppSession>listeners":
+    "one per subscriber until it unsubscribes or the app closes",
+  "packages/core/src/app-session.ts:createAppSession>frames":
+    "one per open frame until it or the app closes",
+  "packages/core/src/app-session.ts:createAppSession>records":
+    "one app's records, at most MAX_APP_RECORDS on the engine, cleared on close",
+  "packages/core/src/app-session.ts:createAppSession>recent":
+    "at most MOST_WRITES times in the last WRITES_WITHIN_MS",
+  "packages/core/src/apps.ts:APP_ICONS": "static, the icons an app may have",
+  "packages/core/src/apps.ts:pageValueChanges>before":
+    "one frame's last snapshot, at most MAX_PAGE_VALUE_KEYS and MAX_PAGE_VALUE_BYTES until it closes",
+  "packages/core/src/apps.ts:TAKEN": "static, the field names reserved for the record",
   // Capped: what the app keeps of the Computers requests an engine sent it (#3873).
   "apps/desktop/src/host/computer-requests.ts:carryOn>kept":
     "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
@@ -44,6 +56,15 @@ const ALLOWED: Record<string, string> = {
     "static, the one setting of the app's updates a bot changes",
   "apps/desktop/src/main/speech-key-asks.ts:speechKeyAsks>lines":
     "one line for a chat and a speech service, gone with a key for it or as the person closes it",
+  // The files added to a message, kept on the disk over a restart (#6134).
+  "apps/desktop/src/host/waiting-files.ts:filesIn>stored":
+    "one entry per saved file id, including copies whose draft lost its reference, dropped with the window",
+  "apps/desktop/src/host/waiting-files.ts:filesIn>damaged":
+    "one id per failed direct file validation while listing is blocked, cleared on listing, release or rewrite",
+  "apps/desktop/src/host/waiting-files.ts:store>full":
+    "local to one call: those of its ids, at most MAX_PENDING_ATTACHMENTS, that found the disk full",
+  "apps/desktop/src/main/unsent-words.ts:unsentWords>drafts":
+    "one entry per part of an unsent message in the page's storage, one storage's worth at most",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",
@@ -144,6 +165,10 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/sends-going.ts:SENDS":
     "static, the commands that carry a person's words to a bot",
+  "apps/desktop/src/main/sends-going.ts:createSendsGoing>going":
+    "one per send the windows wait on, gone with its answer",
+  "apps/desktop/src/main/sends-going.ts:createSendsGoing>untold":
+    "one per send cut off as the app quits, gone with the app",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
   "apps/desktop/src/main/own-mark-commands.ts:KINDS":
@@ -161,6 +186,29 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/action-words.ts:MEDIA.music_generate": "static, three words for one medium",
   "packages/core/src/action-words.ts:SCHEDULE.weekdays": "static, the seven weekday names",
   "packages/core/src/actions.ts:ARG_KEYS": "static, the argument keys the reading reads",
+  "packages/core/src/command-title.ts:BEFORE": "static, ten shell words that can precede a command",
+  "packages/core/src/command-title.ts:AFTER": "static, four shell words that close a group",
+  "packages/core/src/command-title.ts:WRAPPERS":
+    "static, eight programs that introduce another command",
+  "packages/core/src/command-title.ts:SHELLS":
+    "static, five shells whose command strings the parser reads",
+  "packages/core/src/command-title.ts:DELETES": "static, eight names for deletion commands",
+  "packages/core/src/command-title.ts:MOVES": "static, three names for move commands",
+  "packages/core/src/command-title.ts:QUIET": "static, 22 commands omitted beside a deletion",
+  "packages/core/src/command-title.ts:READS":
+    "static, the allowed flags and arguments for eleven read commands",
+  "packages/core/src/command-title.ts:SAYS":
+    "static, four commands that only print or return success",
+  "packages/core/src/command-title.ts:commandsIn>commands":
+    "one parse, bounded by the command segments in its input",
+  "packages/core/src/command-title.ts:commandsIn>command.words":
+    "one command, at most its words in the input",
+  "packages/core/src/command-title.ts:commandsIn>command.writes":
+    "one command, at most its output redirections",
+  "packages/core/src/command-title.ts:commandsIn>command.given":
+    "one command, at most its here-document bodies",
+  "packages/core/src/command-title.ts:commandsIn>givens":
+    "one parse, at most one pending delimiter per here-document in the input",
   "packages/core/src/file-paths.ts:filePathsOf>paths":
     "one call's paths, at most `MAX_STEP_PATHS`, returned to the caller",
   "packages/core/src/mapping.ts:NOT_FILES": "static, six block types that are never a file",
@@ -231,7 +279,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/notifications.ts:createNotifier>told":
     "at most `MAX_REQUESTS_TOLD` requests told of, each with its engine and task, the oldest let go first; cleared on stop",
   "packages/core/src/notifications.ts:createNotifier>held":
-    "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
+    "at most one task key for each task the state lists, with a timer and its notice, until the timer fires, the task's status changes or the task goes",
   "apps/desktop/src/main/call-listen.ts:listenCall>answers":
     "the pauses and resumes a call's helper has not answered yet: one it doesn't answer within `QUIET_MS` ends the listening, and all go with it",
   "apps/desktop/src/main/dictate-record.ts:record>recording.samples":
@@ -251,7 +299,11 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
   "apps/desktop/src/main/notifications.ts:startNotifications>ending":
-    "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, the oldest let go first; each goes when made and closed, failed or closed, a home's when that home goes; kept through stop",
+    "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, oldest released first. Each leaves when made and closed, failed or chosen. Kept through stop on both platforms and through computer removal on Windows",
+  "apps/desktop/src/main/notifications.ts:startNotifications>choices":
+    "on macOS, whether each of the last `MAX_REQUESTS_KEPT` notifications with an id was chosen or taken away, the oldest let go first",
+  "apps/desktop/src/main/notifications.ts:startNotifications>systemClosed":
+    "on macOS, at most `MAX_REQUESTS_KEPT` questions' and approvals' notifications the system closed, the oldest let go first; each goes when chosen, given back by Notification Center or its request no longer waits",
   "apps/desktop/src/main/notifications.ts:startNotifications>late":
     "on macOS, the ids of questions' and approvals' notifications closed lately, each dropped after its `LATE_LOOKS` looks, one every `LATE_LOOK_MS`",
   "apps/desktop/src/main/notifications.ts:startNotifications>several":
@@ -291,6 +343,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bounds.ts:bounded": "weak, keyed by retained objects",
   "packages/core/src/bounds.ts:draws": "weak, keyed by bounds, which are static",
   "packages/core/src/runs.ts:saidRows": "weak, keyed by retained transcripts",
+  "apps/desktop/src/main/index.ts:pageCommits": "weak, one number for each window's contents",
   "apps/desktop/src/main/index.ts:lastSentState":
     "weak, keyed by each window's contents, cleared when it commits a new document",
   "packages/core/src/bounds.ts:drawsOn>out":
@@ -319,8 +372,12 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenRefusals":
     "renderer; one per listener for refused reopens, removed by its unsubscribe",
   // Hosts.
+  "apps/desktop/src/main/index.ts:<anonymous>>agreed":
+    "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
   "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
+  "apps/desktop/src/main/save.ts:replacing":
+    "one tail per destination comparing and renaming a save, removed when its last turn ends",
   "apps/desktop/src/main/index.ts:startInterface>handedSaves":
     "the handed files being saved, one alone or several into a folder, keyed by task and file, removed when their save ends",
   "apps/desktop/src/web-host/server.ts:<anonymous>>chunks":
@@ -348,6 +405,10 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/update/address.ts:GITHUB_RELEASE_ASSETS.assetOrigins":
     "static, the one host GitHub redirects a release download to",
   "packages/engine/src/desktop-transfer.ts:REDIRECTS": "static, the five redirect statuses",
+  "apps/desktop/src/main/machines/transport.ts:dialledForward>args":
+    "static, what each `ssh` of one forward is started with",
+  "apps/desktop/src/main/machines/stream-forward.ts:streamForward>running":
+    "one entry for each `ssh` that runs, removed when it exits; `close` ends them all",
   "apps/desktop/src/main/machines/transport.ts:settingsText>files":
     "one call's settings files, at most 64, handed to the caller when it ends",
   "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
@@ -382,8 +443,22 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/google.ts:OUTCOMES.disconnect":
     "static, the four outcomes of a disconnect",
   "apps/desktop/src/host/google.ts:OUTCOMES.forget": "static, the two outcomes of a forget",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>held":
+    "up to 100 pairings or unsaved removals across all computers, released on connection, a pairing that makes no device, removal or a sealed write",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>confirmed":
+    "one hashed name per confirmed removal until its sealed file and temporary copies are deleted",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>reading":
+    "one per active startup or retry read, dropped on abort, completion, confirmation or a matching save",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>notices":
+    "one per sealed or held removal, dropped on confirmation or a matching saved sign-in",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>writes":
+    "one per file being sealed or deleted, dropped as soon as that operation settles",
+  "apps/desktop/src/host/machines.ts:withMachines>endings":
+    "one per engine still ending a cancelled pairing, dropped when the wait, removal and forward close finish",
   "apps/desktop/src/host/machines.ts:STARTS_NEXT":
     "static, the four failures Connect again answers by starting Clawtrate there first",
+  "apps/desktop/src/host/machines.ts:withMachines>dials":
+    "weak, one way in per client, gone with that client",
   "apps/desktop/src/host/machines.ts:withMachines>machines":
     "one per machine the person added and kept; a removal or Forget takes its entry out",
   "apps/desktop/src/host/machines.ts:withMachines>places":
@@ -451,6 +526,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/this-mac.ts:NOT_LATER":
     "static, the two reasons that end once some time has passed",
   "apps/desktop/src/host/this-mac.ts:CONNECTS": "static, the seven offers Connect is pressed on",
+  "apps/desktop/src/host/this-mac.ts:AWAY": "static, the three states of an engine that is away",
   "apps/desktop/src/host/this-mac.ts:openThisMac>replaced":
     "one per session of this Mac's engine that a new one replaced in the list this launch",
   // The engine update illustration has a fixed set of parts and keeps no frame history.

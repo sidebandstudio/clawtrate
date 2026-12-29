@@ -266,8 +266,10 @@ export const ACCESS_SETTINGS: Readonly<Record<string, SettingEntry>> = {
         to.every((each) => patterns.includes(each));
       if (!adds) return undefined;
       const doing = cleanText(askedDoing(patterns[0]!), COMMAND_CHARS);
-      // Under the line, in small: the rule it still needs to hold.
-      const holds = setToHold(patterns[0]!, bot.rules, [...bot.askFirst, ...to], bot.name);
+      // Under the line, in small: the rule it still needs to hold. The bot runs as it says this, and
+      // no bot runs with programs on its list and its program not asking before them.
+      const asksPrograms = [...bot.askFirst, ...to].includes("shell");
+      const holds = setToHold(patterns[0]!, bot.rules, asksPrograms, bot.name);
       return {
         // The engine asks about its own tools at each call; its program is told as a run starts.
         said: () =>

@@ -170,7 +170,13 @@ async function phone(
   {
     answer,
     history = {},
-  }: { answer?: Promise<unknown>; history?: Record<string, Promise<TranscriptItem[]>> } = {},
+    cached = {},
+  }: {
+    answer?: Promise<unknown>;
+    history?: Record<string, Promise<TranscriptItem[]>>;
+    /** What the phone still has of a task from before, shown behind until its history comes. */
+    cached?: Record<string, TranscriptItem[]>;
+  } = {},
 ) {
   const client = plainClient(
     connected({
@@ -206,12 +212,19 @@ async function phone(
   /** Opens `key`: its history is read, and is ready once it comes. */
   const open = (key: string) => {
     if (client.state.transcripts[key]?.status === "ready") return;
+    const kept = cached[key];
     client.store.update((now) => ({
       ...now,
-      transcripts: { ...now.transcripts, [key]: transcript(key, [], { status: "loading" }) },
+      transcripts: {
+        ...now.transcripts,
+        [key]: kept
+          ? { ...transcript(key, kept), behind: true }
+          : transcript(key, [], { status: "loading" }),
+      },
     }));
     void Promise.resolve(history[key] ?? (key === DISK ? DISK_HISTORY : PLAN_HISTORY)).then(
-      (items) => client.transcript(key, (now) => ({ ...now, status: "ready", items })),
+      (items) =>
+        client.transcript(key, ({ behind: _, ...now }) => ({ ...now, status: "ready", items })),
     );
   };
   const session = async (command: BridgeCommand): Promise<unknown> => {
@@ -432,6 +445,28 @@ describe("opening a message result", () => {
     await press(option(renderer, `message:${PLAN}:p1`));
     expect(opened).toMatchObject([{ kind: "message", key: PLAN, messageId: "p1" }]);
     expect(commands.filter((command) => command.type === "openSession")).toEqual([]);
+  });
+
+  it("#5956: in a chat the phone still has from before, waits for its first fresh page before saying the message isn't there", async () => {
+    const history = deferred<TranscriptItem[]>();
+    const { client } = await phone([hit()], {
+      history: { [DISK]: history.promise },
+      cached: { [DISK]: DISK_HISTORY.slice(0, 1) },
+    });
+    const { renderer, opened } = await searchOn(client);
+    await type(renderer, "cache");
+    await act(() => sleep(PAUSE_MS + 50));
+    await settle(() => all(renderer, `search-option-message:${DISK}:b1`).length === 1);
+    await press(option(renderer, `message:${DISK}:b1`));
+    await settle(() => client.state.transcripts[DISK]?.behind === true);
+    await act(() => sleep(20));
+    expect(all(renderer, "search-row-note").map(textOf)).not.toContain(
+      "This message isn't in the conversation's loaded messages.",
+    );
+    expect(opened).toEqual([]);
+    await act(async () => history.resolve(DISK_HISTORY));
+    await settle(() => opened.length === 1);
+    expect(opened).toMatchObject([{ kind: "message", key: DISK, messageId: "b1" }]);
   });
 
   it("a message its loaded history lacks says so, lets go of its task, and offers the task at its latest", async () => {

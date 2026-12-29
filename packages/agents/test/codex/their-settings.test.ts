@@ -6,6 +6,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { FIRST_PLAN, nextPlan } from "../../src/codex/ask-plan.ts";
 import { CHANGE_SAID_MS, HOOKS_SAID_MS } from "../../src/codex/asking.ts";
 import { marked, shellLine } from "../../src/codex/command-mark.ts";
+import { OwnSettings } from "../../src/settings-files.ts";
 import { FakeCodex, type Person, setting, THEIR_ANSWER, THEIR_HOOK } from "./asking-codex.ts";
 import { ended, MARK } from "./replay.ts";
 
@@ -284,6 +285,47 @@ describe("a hook of the person's that answers Codex's questions", () => {
     const { codex, requests } = await started(theirs);
     codex.changes("/bots/ana/bot.json");
     expect(await codex.question("apply_patch", { command: patch("../bot.json") })).toBe("deny");
+    expect(requests()).toEqual([]);
+  });
+
+  /** What the bot reads when it's a no. */
+  const reads = async (codex: FakeCodex, name: string, input: unknown) => {
+    const about = { turn: "turn", cwd: "/bots/ana", name, input };
+    const { decision } = await codex.callHook("ask_first", about);
+    return decision?.behavior === "deny" ? decision.message : decision?.behavior;
+  };
+
+  it("#5080: a change to one of its settings files is a no with that rule, and no card", async () => {
+    const { codex, requests } = await started(theirs);
+    const says = "In asks-first mode you can't change your own settings files.";
+    codex.changes("/bots/ana/bot.json");
+    expect(await reads(codex, "apply_patch", { command: patch("bot.json") })).toBe(says);
+    expect(await reads(codex, "Bash", { command: "touch bot.json" })).toBe(says);
+    const permissions = { file_system: { write: ["/bots/ana"] } };
+    expect(await reads(codex, "request_permissions", { permissions })).toBe(says);
+    expect(requests()).toEqual([]);
+  });
+
+  it("#5080: the person's own no is said to be theirs", async () => {
+    const { codex, requests, answer } = await started(theirs);
+    codex.changes("/bots/ana/sub/bot.json");
+    const change = reads(codex, "apply_patch", { command: patch("bot.json") });
+    await answer("decline");
+    expect(await change).toBe("The person declined.");
+    const command = reads(codex, "Bash", { command: "touch made" });
+    await expect.poll(requests).toHaveLength(2);
+    await answer("decline");
+    expect(await command).toBe("The person declined.");
+  });
+
+  it("#5080: a working computer's settings are named as those", async () => {
+    const file = "/work/settings.json";
+    const workSettings = new OwnSettings("/bots/ana", undefined, [file]);
+    const { codex, requests } = await started(theirs, { workSettings });
+    codex.changes(file);
+    expect(await reads(codex, "apply_patch", { command: patch("settings.json") })).toBe(
+      "This computer couldn't rule out a change to its work settings.",
+    );
     expect(requests()).toEqual([]);
   });
 
@@ -586,6 +628,100 @@ describe("a setting changed while a chat is open", () => {
     await start;
     expect(await codex.events.until(ended)).toMatchObject({ outcome: "stopped" });
     expect(sentTo(codex, "turn/start")).toEqual([]);
+  });
+
+  it("#6112: after a stopped message, the next goes to a Codex started anew for a changed setting", async () => {
+    // The engine's Stop of a message ends the signal its session was opened with as well.
+    const opening = new AbortController();
+    const { codex, session, next } = await started({}, { signal: opening.signal });
+    opening.abort();
+    await session.interruptTurn();
+    const before = codex.launches.length;
+    codex.person = shelf();
+    await next();
+    expect(codex.launches.length).toBeGreaterThan(before);
+    expect(sentTo(codex, "turn/start")).toHaveLength(2);
+    expect(codex.events.of("session").map(({ status }) => status)).not.toContain("closed");
+  });
+
+  it("#6112: a Stop while Codex starts anew ends that message alone, and the next goes", async () => {
+    const { codex, session, next } = await started();
+    const before = codex.launches.length;
+    codex.person = { ...shelf(), silentAfter: before };
+    const going = next();
+    await expect.poll(() => codex.launches.length).toBe(before + 1);
+    await session.interruptTurn();
+    await going;
+    expect(codex.events.of("turn_ended").at(-1)).toMatchObject({
+      turnId: "turn-2",
+      outcome: "stopped",
+    });
+    expect(codex.stops).toBe(codex.launches.length);
+    codex.person = shelf();
+    await session.startTurn({ turnId: "turn-3", text: "Again", files: [] });
+    expect(sentTo(codex, "turn/start")).toHaveLength(2);
+    expect(codex.events.of("session").map(({ status }) => status)).not.toContain("closed");
+  });
+
+  it("#6335: a Stop while Codex never says its settings ends the turn at once, and the next goes to another", async () => {
+    const { codex, session } = await started();
+    codex.say("turn/completed", { turn: { id: "turn", status: "completed" } });
+    await codex.events.until(ended);
+    const launched = codex.launches.length;
+    codex.person = { silentAfter: 0 };
+    const going = session.startTurn({ turnId: "turn-2", text: "And now", files: [] });
+    await session.interruptTurn();
+    await going;
+    expect(codex.events.of("turn_ended").at(-1)).toMatchObject({
+      turnId: "turn-2",
+      outcome: "stopped",
+    });
+    expect(sentTo(codex, "turn/start")).toHaveLength(1);
+    codex.person = {};
+    await session.startTurn({ turnId: "turn-3", text: "Again", files: [] });
+    expect(codex.launches).toHaveLength(launched + 1);
+    expect(sentTo(codex, "turn/start")).toHaveLength(2);
+  });
+
+  it("#6335: after a Stop while the settings are read, the next message goes to a Codex started anew for them", async () => {
+    // As the engine has it: that Stop ends the signal the session was opened with as well.
+    const opening = new AbortController();
+    const codex = new FakeCodex();
+    const session = await codex.open({ signal: opening.signal });
+    onTestFinished(() => session.close());
+    const launched = codex.launches.length;
+    codex.person = shelf();
+    const going = session.startTurn({ turnId: "turn-1", text: "Go", files: [] });
+    opening.abort();
+    await session.interruptTurn();
+    await going;
+    expect(codex.launches).toHaveLength(launched);
+    // Codex answers after the Stop.
+    await new Promise((resolve) => setImmediate(resolve));
+    await session.startTurn({ turnId: "turn-2", text: "Again", files: [] });
+    expect(codex.launches.length).toBeGreaterThan(launched);
+    expect(sentTo(codex, "turn/start")).toHaveLength(1);
+    expect(codex.events.of("session").map(({ status }) => status)).not.toContain("closed");
+  });
+
+  it("#6335: a Stop while the Codex before is still ending ends that message alone at once, and the next goes", async () => {
+    const { codex, session, next } = await started();
+    const launched = codex.launches.length;
+    codex.person = { ...shelf(), endsSlowly: true };
+    const going = next();
+    await expect.poll(() => codex.stops).toBe(launched);
+    await session.interruptTurn();
+    await going;
+    expect(codex.events.of("turn_ended").at(-1)).toMatchObject({
+      turnId: "turn-2",
+      outcome: "stopped",
+    });
+    expect(codex.launches).toHaveLength(launched);
+    codex.end();
+    codex.person = shelf();
+    await session.startTurn({ turnId: "turn-3", text: "Again", files: [] });
+    expect(sentTo(codex, "turn/start")).toHaveLength(2);
+    expect(codex.events.of("session").map(({ status }) => status)).not.toContain("closed");
   });
 
   it("#5080: a chat closed while Codex starts anew leaves none running", async () => {

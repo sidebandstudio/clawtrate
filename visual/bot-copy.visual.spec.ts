@@ -5,6 +5,7 @@
 // folds it (visual/bots-helpers.ts). The engine's refusal of a name is bot-names-engine's. Dark,
 // at 1440 and phone width.
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, settle, showList, SIZES } from "./fixture.ts";
 
@@ -121,6 +122,34 @@ test.describe("behaviour", () => {
     await expect(button).toBeDisabled();
     await page.getByRole("button", { name: "About Duplicate" }).click();
     await expect(page.getByText("Duplicating Pip needs admin access.")).toBeVisible();
+  });
+
+  test("a bot on another computer has Duplicate… turned off in its settings and its menu, with the reason", async ({
+    page,
+  }) => {
+    await openFixture(page, `${PIP}&access=admin`, "dark");
+    await onEngine(page);
+    const why = "Pip works on another computer, so Clawtrate can't duplicate it yet.";
+    const button = page.getByRole("button", { name: "Duplicate…" });
+    await expect(button).toBeEnabled();
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, worksOn: "m-air" } : bot)),
+      }));
+    });
+    await expect(button).toBeDisabled();
+    await page.getByRole("button", { name: "About Duplicate" }).click();
+    await expect(page.getByText(why)).toBeVisible();
+    await page.keyboard.press("Escape");
+    const list = page.getByTestId("bot-list");
+    await list.getByRole("button", { name: /^Pip(,|$)/ }).click({ button: "right" });
+    const item = page.getByRole("menuitem", { name: "Duplicate…" });
+    await expect(item).toBeDisabled();
+    await expect(item).toHaveAccessibleDescription(why);
   });
 
   test("F-048: Duplicate… in a bot's menu opens the dialog, and closing returns focus to the bot", async ({

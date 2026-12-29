@@ -344,6 +344,19 @@ async function asking(place = CHANNEL) {
   return { f, linked: link, seq, waiting: waiting!, digest: waiting!.reply!.digest };
 }
 
+it("#6096: Stop reaches a run that only answers while its agent program is getting ready", async () => {
+  const f = await open();
+  const link = f.link();
+  f.opening = async () => {
+    f.commit("turn.stop", { turnId: f.record.snapshot(f.taskOf(link)).turns[0]!.id });
+    await vi.waitFor(() => expect(f.opened[0]!.signal?.aborted).toBe(true));
+  };
+  await f.take(f.message(link));
+  expect(f.opened[0]).toMatchObject({ answersOnly: true, signal: { aborted: true } });
+  expect(f.turns(f.taskOf(link))).toEqual(["stopped"]);
+  expect(f.given).toEqual([]);
+});
+
 it("#4187: with chat off, nothing is linked, taken, run or posted", async () => {
   const f = await open();
   const link = f.link();
@@ -606,12 +619,12 @@ it("#4187: an event from before a move or a relink starts nothing on the new lin
   expect(moved.id).not.toBe(first.id);
   expect(f.links()).toEqual([moved.id]);
   expect(f.chat.receive(old)).toEqual({ result: "gone" });
-  expect(f.chat.receive({ ...old, linkId: moved.id })).toEqual({ result: "refused" });
+  expect(f.chat.receive({ ...old, linkId: moved.id })).toEqual({ result: "changed" });
 
   f.chat.unlink(SAM, moved.id);
   f.clock.advance(1000);
   const relinked = f.link();
-  expect(f.chat.receive({ ...old, linkId: relinked.id })).toEqual({ result: "refused" });
+  expect(f.chat.receive({ ...old, linkId: relinked.id })).toEqual({ result: "changed" });
   expect(f.events).toEqual([]);
 
   await f.take(f.message(relinked));
@@ -674,10 +687,10 @@ it("#4187: starting a message that waited ends the retry that waits in its chat,
   await vi.waitFor(() => expect(f.chat.outcome(late)).toBe("posted"));
 });
 
-it("#4187: a time from before the link, or far ahead of this clock, is refused", async () => {
+it("#4187: a time from before the link, or far ahead of this clock, starts nothing", async () => {
   const f = await open();
   const link = f.link();
-  expect(f.chat.receive(f.message(link, { sentAt: f.now - 1 }))).toEqual({ result: "refused" });
+  expect(f.chat.receive(f.message(link, { sentAt: f.now - 1 }))).toEqual({ result: "changed" });
   const ahead = { sentAt: f.now + LATE_MS + 1 };
   expect(f.chat.receive(f.message(link, ahead))).toEqual({ result: "refused" });
   expect(f.count("chat_events")).toBe(0);
@@ -697,12 +710,11 @@ it("#4187: a link takes at most five open messages, and one turned away is taken
   const f = await open();
   const link = f.link(CHANNEL);
   const late = await f.take(f.undated(link));
-  await f.take(f.message(link));
   f.steps = [HOLD];
-  for (let n = 2; n < LINK_OPEN_MAX; n += 1) f.chat.receive(f.message(link));
-  // One waits, one asks and the others run.
+  for (let n = 1; n < LINK_OPEN_MAX; n += 1) f.chat.receive(f.message(link));
+  // One waits and the others run.
   const states = f.db.prepare("SELECT DISTINCT state FROM chat_events ORDER BY state").all();
-  expect(states.map((row) => row.state)).toEqual(["asking", "running", "waiting"]);
+  expect(states.map((row) => row.state)).toEqual(["running", "waiting"]);
   const events = f.count("events");
 
   const next = f.undated(link);
@@ -715,8 +727,58 @@ it("#4187: a link takes at most five open messages, and one turned away is taken
   f.chat.dismiss(SAM, late);
   const taken = f.chat.receive(next);
   expect(taken.result).toBe("waiting");
-  expect(f.chat.receive(next)).toEqual({ result: "duplicate" });
+  expect(f.chat.receive(next)).toEqual({ result: "waiting" });
   expect(f.chat.waiting(SAM).map((each) => each.seq)).toContain("seq" in taken && taken.seq);
+});
+
+it("#5841: an answer on its way takes no place of a question", async () => {
+  const f = await open();
+  const link = f.link();
+  f.posting = () => new Promise(() => {});
+  for (let n = 0; n < LINK_OPEN_MAX; n += 1) await f.take(f.message(link));
+  const states = f.db.prepare("SELECT DISTINCT state FROM chat_events").all();
+  expect(states.map((row) => row.state)).toEqual(["claimed"]);
+  expect(f.chat.receive(f.message(link)).result).toBe("running");
+});
+
+it("#5846: only the five newest answers of a chat wait for Post, and none takes the place of a question", async () => {
+  const f = await open();
+  const link = f.link(CHANNEL);
+  const other = await f.take(f.message(f.link({ ...CHANNEL, placeId: "C2" })));
+  const waiting = () => f.chat.waiting(SAM).map(({ seq }) => seq);
+  // The first is answered last, so it is the newest answer.
+  f.steps = [HOLD, { type: "say", pieces: ["The light was off."] }];
+  const slow = f.chat.receive(f.message(link, { threadId: "1.1" }));
+  await vi.waitFor(() => expect(f.given.length).toBe(2));
+  const slowTask = f.taskOf(link);
+  f.steps = undefined;
+  const [seqs, tasks] = [[] as number[], [] as string[]];
+  for (let n = 0; n < LINK_OPEN_MAX; n += 1) {
+    f.clock.advance(1);
+    const taken = f.chat.receive(f.message(link, { threadId: `2.${n}` }));
+    seqs.push("seq" in taken ? taken.seq : -1);
+    tasks.push(f.taskOf(link));
+    await vi.waitFor(() => expect(waiting()).toEqual([other, ...seqs]));
+  }
+  expect(f.chat.receive(f.undated(link)).result).toBe("waiting");
+
+  f.clock.advance(1);
+  const first = "seq" in slow ? slow.seq : -1;
+  const { id: turnId } = f.record.view((state) => state.runningTurn(slowTask))!;
+  const requestId = f.record.snapshot(slowTask).requests[0]!.id;
+  f.commit("request.answer", { turnId, requestId, answer: { text: "No" } }, APP);
+  await vi.waitFor(() => expect(waiting()).toContain(first));
+  const [oldest, ...rest] = seqs;
+  expect(waiting().filter((seq) => seq <= seqs.at(-1)!)).toEqual([other, first, ...rest]);
+  // The next takes the place of the one answered first, not of the one asked first.
+  f.clock.advance(1);
+  const next = await f.take(f.message(link, { threadId: "3.1" }));
+  expect(waiting()).toEqual(expect.arrayContaining([first, next, ...rest.slice(1)]));
+  expect(f.chat.outcome(rest[0]!)).toBe("ended");
+  // It ended as with a no: nothing was posted, and it stays in its task.
+  expect(f.chat.outcome(oldest!)).toBe("ended");
+  expect(f.posts).toEqual([]);
+  expect(f.words(tasks[0]!)).toEqual(["the lighthouse", "The light is on."]);
 });
 
 it("#4187: a person has at most twenty open messages on all their links, and nobody else's count", async () => {
@@ -1095,6 +1157,20 @@ it("#4187: only an Owner links a bot, from a device that may manage, and nothing
   expect(f.record.view((state) => state.ownerPerson())).toBeNull();
 });
 
+it("#5851: says which agent keeps a bot from being linked, and nothing of one that can be", async () => {
+  const f = await open();
+  const kiro = { agent: "kiro", subscription: "kiro", model: null, effort: null };
+  f.commit("bot.update", { botId: "maple", ...kiro }, APP);
+  expect(f.chat.notLinkable("maple")).toBeUndefined();
+  f.limits = false;
+  expect(f.chat.notLinkable("maple")).toBe("kiro");
+  expect(f.chat.notLinkable("cedar")).toBe("codex");
+  f.limits = true;
+  f.db.exec("UPDATE bots SET works_on = 'mac-2' WHERE id = 'maple'");
+  expect(f.chat.notLinkable("maple")).toBe("other");
+  expect(f.chat.notLinkable("nobody")).toBe("other");
+});
+
 it("#4187: only a bot here, on an agent that can be held to only answering, is linked", async () => {
   const f = await open();
   f.limits = false;
@@ -1243,7 +1319,7 @@ it("#4187: its session is held to only answering, in an empty folder of its own,
   await f.take(f.message(f.link(), { text: "/look @SOUL.md !ls" }));
   const [{ cwd, instructions, found, env, ...rest }] = f.opened as [(typeof f.opened)[0]];
   // Named one by one, so that anything more a session comes to be given is seen here.
-  expect(rest).toEqual({ answersOnly: true, fast: false });
+  expect(rest).toEqual({ answersOnly: true, fast: false, signal: expect.any(AbortSignal) });
   expect([found, env]).toEqual([[], {}]);
   expect(cwd.startsWith(f.botsRoot)).toBe(false);
   expect(f.given).toEqual([
@@ -1902,9 +1978,7 @@ it("#4187: a post with no answer after a minute is uncertain, its person is told
   const answers: ((_: boolean) => void)[] = [];
   f.posting = () => new Promise<boolean>((resolve) => void answers.push(resolve));
   const seqs: number[] = [];
-  // One under way is still open: a service that answers nothing isn't given more and more.
   for (let n = 0; n < LINK_OPEN_MAX; n += 1) seqs.push(await f.take(f.message(link)));
-  expect(f.chat.receive(f.message(link))).toEqual({ result: "full" });
   f.clock.advance(POST_MS - 1);
   await tick();
   expect([f.chat.outcome(seqs[0]!), f.notices]).toEqual([undefined, []]);

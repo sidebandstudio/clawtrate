@@ -1,0 +1,5 @@
+- alert:
+  - paragraph: The folder is back.
+  - paragraph: Clawtrate couldn't check its skill links yet.
+  - button "Check again"
+  - button "Remove bot…"

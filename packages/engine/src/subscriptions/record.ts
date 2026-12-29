@@ -3,9 +3,10 @@
 // it never signs anything in and never reads inside one. Each agent kind also has its default
 // subscription, the program on its own default home, which is not a row and is always listed.
 import { realpathSync, statSync, type BigIntStats } from "node:fs";
+import { homedir } from "node:os";
 import { cancelRetriesForFolder, cancelRetriesForMove } from "../turns/retry.ts";
 import { keepSubscriptionName } from "../turns/use.ts";
-import { cleanText, MAX_SUBSCRIPTION_WINDOWS } from "@clawtrate/agents";
+import { cleanText, fromHome, MAX_SUBSCRIPTION_WINDOWS } from "@clawtrate/agents";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { noModelMayUseGoogle, shownList, type KeptModel } from "../agents/models.ts";
@@ -179,7 +180,7 @@ const toRemoval = (row: Row): SubscriptionRemoval => ({
 
 /**
  * `subscription.removal`: what became of a removed subscription's folder, and where it is, so the
- * app can say so after the subscription is gone.
+ * app can say so after the subscription is gone: in short from the person's own folder.
  */
 export const SUBSCRIPTION_READERS: Record<string, Reader> = {
   "subscription.removal"(db, payload) {
@@ -188,9 +189,9 @@ export const SUBSCRIPTION_READERS: Record<string, Reader> = {
       typeof id === "string"
         ? db.prepare("SELECT * FROM subscription_removals WHERE subscription_id = ?").get(id)
         : undefined;
-    return row === undefined
-      ? { refused: "No subscription was removed under that id." }
-      : { value: toRemoval(row) };
+    if (row === undefined) return { refused: "No subscription was removed under that id." };
+    const removal = toRemoval(row);
+    return { value: { ...removal, home: fromHome(removal.home, homedir()) } };
   },
 };
 

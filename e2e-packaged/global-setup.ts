@@ -57,6 +57,9 @@ const noInstance = (instance: string) => {
   throw new Error(`${instance} is an instance, and a launch check starts none`);
 };
 
+/** The sender a check build's own engine is given. Its launches never reach it: they have a sandbox. */
+const MADE_UP_SENDER = "https://push.example/notify";
+
 /**
  * The packaged app to check: `CLAWTRATE_PACKAGED_APP` when it names one, such
  * as the folder the Windows installer installed into; else on Windows the
@@ -72,7 +75,12 @@ export function packagedApp(): string {
   const output = mkdtempSync(join(tmpdir(), "clawtrate-check-build-"));
   process.on("exit", () => rmSync(output, { recursive: true, force: true }));
   const cwd = join(ROOT, "apps/desktop");
-  execFileSync("pnpm", ["run", "build"], { cwd, stdio: "inherit" });
+  execFileSync("pnpm", ["run", "build"], {
+    cwd,
+    env: { ...process.env, CLAWTRATE_ENGINE_PUSH_URL: MADE_UP_SENDER },
+    stdio: "inherit",
+  });
+  process.env.CLAWTRATE_PACKAGED_SENDER = MADE_UP_SENDER;
   execFileSync(process.execPath, ["packaging/build.ts", "mac", "--check", output], {
     cwd,
     env: given,

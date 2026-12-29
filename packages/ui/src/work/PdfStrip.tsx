@@ -81,7 +81,9 @@ export function PdfStrip({
       scroll.scrollTop = top + item.offsetHeight - scroll.clientHeight;
   }, [current]);
 
-  // A key moves to its page, and focus with it; Tab leaves the strip from the page being read.
+  // Scrolling the document can change the current page while a thumbnail has focus.
+  // Keep that thumbnail as the only tab stop until focus leaves the list.
+  const [focused, setFocused] = useState<number | null>(null);
   const focusNext = useRef<number | null>(null);
   useEffect(() => {
     if (focusNext.current !== current) return;
@@ -119,7 +121,9 @@ export function PdfStrip({
                 className="pdf-thumb"
                 aria-label={`Page ${page + 1}`}
                 aria-current={page === current ? "page" : undefined}
-                tabIndex={page === current ? 0 : -1}
+                tabIndex={page === (focused ?? current) ? 0 : -1}
+                onFocus={() => setFocused(page)}
+                onBlur={() => setFocused(null)}
                 onClick={() => onGo(page)}
               >
                 <PdfThumb

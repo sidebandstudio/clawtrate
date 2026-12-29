@@ -33,6 +33,7 @@ import {
   START_TASK_TOOL,
   type ActionCall,
   type Bot,
+  type ConnectionState,
   type ReadingContext,
   activeRun,
   canGoQuiet,
@@ -51,11 +52,12 @@ import {
   type OutgoingMessage,
   type QuestionCard,
   type Run,
+  type Task,
   type Transcript,
 } from "@clawtrate/core";
 import type { FolderWords, HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
-import { machineName, sentence } from "./format.ts";
+import { availableScreen, machineName, sentence } from "./format.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
@@ -77,15 +79,26 @@ export { folderWords, questionPending };
 export type { FolderWords };
 
 /**
- * A refusal the bot's one missing-folder card already explains. In the desktop app it arrives after
- * Electron's words and the host's error name ("Error invoking remote method '…': Error: …").
+ * A refusal's own words. In the desktop app they arrive after Electron's and the host's error name
+ * ("Error invoking remote method '…': Error: …").
  */
+export const refusalWords = (message: string) =>
+  message.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "");
+
+const folderMessage = (message: string | null | undefined) => message && refusalWords(message);
+
+/** A folder can be back while the engine still has to leave it alone. */
+export function folderNotice(words: FolderWords, error: string | null) {
+  const title = "The folder is back.";
+  const reason = "Clawtrate couldn't check its skill links yet.";
+  return folderMessage(error) === `${title} ${reason}`
+    ? { title, reason, error: null }
+    : { ...words, error };
+}
+
+/** A refusal the bot's one missing-folder card already explains. */
 export function folderExplains(words: FolderWords | undefined, message: string | null | undefined) {
-  return (
-    words !== undefined &&
-    message?.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "") ===
-      `${words.title} ${words.reason}`
-  );
+  return words !== undefined && folderMessage(message) === `${words.title} ${words.reason}`;
 }
 
 /**
@@ -169,6 +182,18 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     ["change a routine's message", "Changing a routine's message", "Changed a routine's message"],
   ],
   ["remove_routine", ["remove a routine", "Removing a routine", "Removed a routine"]],
+  ["list_apps", ["look at your apps", "Looking at your apps", "Looked at your apps"]],
+  ["read_app", ["read an app", "Reading an app", "Read an app"]],
+  [
+    "read_app_records",
+    ["read an app's entries", "Reading an app's entries", "Read an app's entries"],
+  ],
+  [
+    "change_app_records",
+    ["change an app's entries", "Changing an app's entries", "Changed an app's entries"],
+  ],
+  ["make_app", ["make an app", "Making an app", "Made an app"]],
+  ["revise_app", ["change an app's design", "Changing an app's design", "Changed an app's design"]],
   ["make_bot", ["create a bot", "Creating a bot", "Created a bot"]],
   ["copy_bot", ["copy a bot", "Copying a bot", "Copied a bot"]],
   ["delete_bot", ["delete a bot", "Deleting a bot", "Deleted a bot"]],
@@ -296,6 +321,7 @@ const TITLED: Record<string, [running: string, done: string]> = {
   change_routine_schedule: ["Rescheduling", "Rescheduled"],
   change_routine_message: ["Rewording", "Reworded"],
   remove_routine: ["Removing", "Removed"],
+  make_app: ["Making", "Made"],
   make_bot: ["Creating", "Created"],
   read_task: ["Reading task", "Read task"],
   message_task: ["Messaging task", "Messaged task"],
@@ -370,6 +396,11 @@ export function clawtrateToolRow(
       done: `Checked whether ${t3} is on`,
       title: t3,
     };
+  // What changed, in full: "Added Bench press, 185 lb, to Workout tracker".
+  const entries = code === "change_app_records" ? titleText(call.engineTitle) : null;
+  if (entries !== null) return { action, running, done: entries, title: entries };
+  const app = code === "revise_app" && call.existed !== true ? titleText(call.engineTitle) : null;
+  if (app !== null) return { action, running, done: `New design for ${app}`, title: app };
   // Someone else's draft, which may be there too: who it is to is not said here.
   if (call.mayBeSaved === true)
     return { action, running, done, failed: `Tried to ${action}`, title: null };
@@ -447,6 +478,12 @@ const TOOL_NOUNS: Record<string, string> = {
   change_routine_schedule: "A routine",
   change_routine_message: "A routine",
   remove_routine: "A routine",
+  list_apps: "Your apps",
+  read_app: "An app",
+  read_app_records: "An app's entries",
+  change_app_records: "An app's entries",
+  make_app: "An app",
+  revise_app: "An app",
   make_bot: "A new bot",
   list_bot_teams: "Your bot teams",
   propose_bot_team: "A bot team",
@@ -575,6 +612,17 @@ function liveNote(run: Run, transcript: Transcript): string | null {
 }
 
 /**
+ * The computer a bot waits for while someone has control of it, as the computer view names it.
+ * Undefined while it goes on with work that doesn't need that computer.
+ */
+export const pausedOn = (
+  task: Pick<Task, "macWaits">,
+  bot: Bot,
+  connection: ConnectionState,
+): string | undefined =>
+  task.macWaits ? (availableScreen(connection, bot) ?? machineName(connection)) : undefined;
+
+/**
  * The status line of a run that is running, waiting or stopping: one phrase
  * and the avatar's state, by the table in section 5. While the connection is
  * lost it stops and says what was last seen; back on the connection, until the
@@ -604,6 +652,10 @@ export function statusLineFor(
     nothingNewFor?: number | null;
     /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
     personAtMac?: boolean | undefined;
+    /** The computer the bot waits for while someone has control of it (`pausedOn`). */
+    pausedOn?: string | undefined;
+    /** The run waits while OpenCode loads the person's own tools (`Task.loadsTools`). */
+    loadsTools?: boolean | undefined;
     /** The calls that have just ended and still say they run (`phraseCallOf`). */
     quick?: ReadonlySet<string>;
   },
@@ -662,11 +714,11 @@ export function statusLineFor(
       startedAt: null,
       callId: null,
     };
-  } else if (options.personAtMac) {
+  } else if (options.pausedOn || options.personAtMac) {
     view = {
       state: "thinking",
       badge: null,
-      phrase: "Waiting while you use the Mac",
+      phrase: options.pausedOn ? `Paused on ${options.pausedOn}` : "Waiting while you use the Mac",
       tone: "muted",
       startedAt: null,
       callId: null,
@@ -695,12 +747,24 @@ export function statusLineFor(
       callId: !options.quiet || hasCardInView(call, ctx) ? call.id : null,
     };
   } else {
+    // A bot asks for the guide before it writes an app's source, which can take most of the run. It may
+    // still change an app it has, so the words fit both.
+    const last = run.steps.findLast((step) => step.kind === "tool");
+    const preparing =
+      options.engine &&
+      last?.engineTool === "list_apps" &&
+      last.engineTitle === "App guide" &&
+      last.status === "done";
     view = {
       state: "thinking",
       badge: null,
       phrase: writes(run)
         ? actionWords.PHRASES.writing
-        : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
+        : options.loadsTools
+          ? actionWords.PHRASES.loadingTools
+          : preparing
+            ? "Working on an app"
+            : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
       tone: "live",
       startedAt: null,
       callId: null,
@@ -734,7 +798,7 @@ export function statusLineFor(
   // Reconnecting and catching up keep their own lines, above; a run waiting on someone, also on the
   // person at its Mac, or stopping is never called quiet.
   const minutes = options.nothingNewFor ?? null;
-  if (minutes !== null && !options.personAtMac && canGoQuiet(run, transcript))
+  if (minutes !== null && !options.pausedOn && !options.personAtMac && canGoQuiet(run, transcript))
     view.nothingNew = nothingNewWords(minutes);
   return view;
 }
@@ -915,6 +979,30 @@ function lastInChat(card: QuestionCard, transcript: Transcript): boolean {
 }
 
 /**
+ * The question, if any, that asks for a secret in the message box now, by id: words typed there are
+ * its answer, also offline, and beside a file or a chip, which only keep them from answering. None
+ * once the person chose to write a message instead (`queueFor`).
+ */
+export function secretAsked(
+  transcript: Transcript | undefined,
+  options: Parameters<typeof composerFor>[1],
+): string | null {
+  // Offline nobody may answer, and the words are there again once connected.
+  const may = options.canAnswer || !options.connected;
+  const card = may ? openQuestion(transcript, options.engine === true) : null;
+  const [asked, more] = card?.questions ?? [];
+  if (!transcript || !card || !asked?.secret || !asked.allowsOther || more) return null;
+  const run = currentRun(transcript);
+  if (card.id === options.queueFor && (!run?.steerable || options.queueSends)) return null;
+  // Only the run that asked takes a secret.
+  if (!run) return null;
+  const waits = options.engine
+    ? run.pendingCards.some(({ kind }) => kind === "question")
+    : questionPending(transcript, run);
+  return waits && run.state !== "stopping" ? card.id : null;
+}
+
+/**
  * The composer during a run, by the table in section 15. `chosen` is the mode
  * the person picked from the menu for this run, if any.
  */
@@ -965,10 +1053,13 @@ export function composerFor(
       ? `Message ${options.bot}`
       : `Answer above, or message ${options.bot}`;
   const holdWord = answers ? "Answer" : "Wait";
-  const message = options.wordsOnly === false || options.command === true;
+  // A secret may begin as a command does.
+  const command = options.command === true && first?.questions[0]?.secret !== true;
+  const message = options.wordsOnly === false || command;
   if (!run && transcript && options.engine && first && !message) {
     // Its run has ended, which the person can't see: words typed under the card still answer it.
-    const takesWords = first.questions.length === 1 && first.questions[0]!.allowsOther;
+    const [asked, more] = first.questions;
+    const takesWords = !more && asked?.allowsOther && !asked.secret;
     if (takesWords && lastInChat(first, transcript)) {
       const instead = options.queueFor === first.id;
       return {
@@ -1044,6 +1135,23 @@ export function composerFor(
   };
 }
 
+/**
+ * The question that words typed into an empty message box answer now, by id; null for none. Also
+ * offline, as the words are there again once connected. One that asks for a secret has rules of its
+ * own (`secretAsked`), and one that takes no words is never answered from the box.
+ */
+export function boxQuestion(
+  transcript: Transcript | undefined,
+  options: Parameters<typeof composerFor>[1],
+): string | null {
+  const { mode, answers } = composerFor(transcript, {
+    ...options,
+    canAnswer: options.canAnswer === true || !options.connected,
+    ...{ connected: true, holding: false, wordsOnly: true, command: false, queueFor: null },
+  });
+  return mode === "hold" && answers !== null && !answers.questions[0]?.secret ? answers.id : null;
+}
+
 /** The Send button's name: what it will do. */
 export function sendName(mode: SendMode): string {
   switch (mode) {
@@ -1062,6 +1170,30 @@ export function sendName(mode: SendMode): string {
 export function couldNotStart(message: OutgoingMessage): boolean {
   return message.status === "failed" && message.mode === "queue";
 }
+
+/**
+ * What a message on its way to the engine says while the engine client asks for it back, sends it
+ * again, or hears nothing.
+ */
+export const ON_ITS_WAY_WORDS = {
+  takingBack: "Taking it back…",
+  again: "Sending again…",
+  still: "Still sending…",
+} as const;
+
+/** How long a message goes with nothing said of it. */
+export const STILL_SENDING_MS = 5_000;
+
+/**
+ * A message on its way to the engine with nothing said of it: after `STILL_SENDING_MS`, its row
+ * says it is still sending.
+ */
+export const goesUnsaid = (message: OutgoingMessage, connected: boolean): boolean =>
+  message.onItsWay === true &&
+  message.status === "sending" &&
+  !message.unanswered &&
+  connected &&
+  !message.carried;
 
 /** Messages shown as your bubbles at the foot of the transcript, in the order sent. */
 export function outgoingBubbles(transcript: Transcript): OutgoingMessage[] {
@@ -1639,12 +1771,13 @@ export function shortReason(details: string | null): string | null {
 }
 
 /**
- * On the engine, a failure of no kind of its own whose message is the engine's line, saying what to
- * do instead: a conversation too long to go on, or a rule the bot's agent can't be held to. The
- * program's own words, or that line again, are beside it.
+ * On the engine, a failure whose message is the engine's line, saying what to do instead: a
+ * conversation too long to go on, a rule the bot's agent can't be held to, or a program that ended
+ * and may have the message. The program's own words, or that line again, are beside it.
  */
 const saysWhatToDo = (run: Run): boolean =>
-  run.error?.kind === "other" && run.error.detail !== undefined;
+  (run.error?.kind === "other" || run.error?.kind === "process-ended") &&
+  run.error.detail !== undefined;
 
 /** Why a usage-limited run stopped, where no used-up card says it: its free models, for now. */
 export const usageLimitReason = ({ free, resetsAt, message }: NonNullable<Run["error"]>): string =>
@@ -1655,6 +1788,7 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
   const engine = connection?.engine === true;
   // On the engine its record's kind says first; the program's words only where it says no more.
   if (engine) {
+    if (saysWhatToDo(run)) return run.error!.message;
     switch (run.error?.kind) {
       case "busy":
         return "Try again in a moment.";
@@ -1669,7 +1803,6 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
       case "auth-required":
         return "This model needs a sign-in with its provider.";
     }
-    if (saysWhatToDo(run)) return run.error!.message;
   }
   const known = run.error?.reason ?? reasonFromWords(reason);
   if (known) return ATTEMPT_FAILURE_WORDS[known];
@@ -1870,13 +2003,23 @@ export function withoutSaidErrors(transcript: Transcript): Transcript {
  * The transcript as the conversation draws it on the engine: a bot's question is a card only while
  * it is open. Answered, the person's answer stands in its place as their own message, under the
  * question (`TranscriptItem.answers`); skipped or closed, it leaves nothing. An approval drawn as a
- * question card keeps its card. The same transcript elsewhere, and on a gateway.
+ * question card keeps its card. The same transcript elsewhere, and on a gateway. With `keepsPrivate`,
+ * a private answer, which no message has, keeps its card, which says what became of it.
  */
-export function withOpenQuestions(transcript: Transcript, engine: boolean): Transcript {
+export function withOpenQuestions(
+  transcript: Transcript,
+  engine: boolean,
+  keepsPrivate = false,
+): Transcript {
   if (!engine) return transcript;
   const questions = transcript.questions.filter(
     (card) =>
-      card.status === "pending" || (card.raw as { kind?: unknown } | null)?.kind !== "question",
+      card.status === "pending" ||
+      (card.raw as { kind?: unknown } | null)?.kind !== "question" ||
+      (keepsPrivate &&
+        card.status === "answered" &&
+        card.delivery !== undefined &&
+        card.delivery !== "not-given"),
   );
   return questions.length === transcript.questions.length
     ? transcript

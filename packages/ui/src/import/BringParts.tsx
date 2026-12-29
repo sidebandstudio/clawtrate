@@ -1,6 +1,6 @@
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ChevronIcon, CloseIcon } from "../icons.tsx";
-import { requestBringOver } from "./door.ts";
+import { offersBringOver, requestBringOver } from "./door.ts";
 import {
   connectedEngine,
   foundByProduct,
@@ -16,6 +16,8 @@ import "./bring.css";
 /** Under Choose folder: why the folder brought no bots, set apart as its answer. */
 export function FolderNote({ note, typed = false }: { note: ChosenNote | null; typed?: boolean }) {
   if (note === null || (typed && note === "interrupted")) return null;
+  // Typed for a machine, which runs macOS or Linux: a path of Windows's names no folder there.
+  if (note === "windows" && typed) note = "refused";
   return (
     <p className="fr-line bring-folder-note" data-testid="bring-folder-note">
       {note === "refused"
@@ -32,7 +34,9 @@ export function FolderNote({ note, typed = false }: { note: ChosenNote | null; t
               ? W.folderFailed
               : note === "interrupted"
                 ? W.folderInterrupted
-                : W.folderEmpty}
+                : note === "windows"
+                  ? W.folderWindows
+                  : W.folderEmpty}
     </p>
   );
 }
@@ -192,7 +196,7 @@ function runNotice({
 export function BringOverRow({ name, onClose }: { name: string; onClose: () => void }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
-  const brings = connection.canManage && connection.ownersAlone !== true;
+  const brings = offersBringOver(connection);
   const { found } = useFound(bridge, brings, connectedEngine(connection));
   if (!brings) return null;
   const byProduct = foundByProduct(found);

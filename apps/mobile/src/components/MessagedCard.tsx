@@ -154,7 +154,7 @@ function rawContent(
   if (source.kind === "incoming") return source.content;
   if (!cards) return { state: "unavailable", reason: rawPlace(on).failed };
   return callRaw(
-    cards.rawState(source.stepId, panel),
+    cards.rawState(source.stepId, panel, source.runId),
     { toolName: source.toolName, startedAt: source.startedAt, endedAt: source.endedAt },
     source.ids,
     source.error,
@@ -179,7 +179,7 @@ export function MessagedCard({
 }: {
   view: MessagedView;
   found?: FoundCard | undefined;
-  /** What its open state is kept under: the call's id, as its action card's (`viewKeys.call`). */
+  /** What its open state is kept under: its call's, as its action card's (`messagedKey`). */
   viewKey: string;
   taskKey: string;
   /** What reads a call's Raw (`useActionCards`). */
@@ -212,7 +212,7 @@ export function MessagedCard({
   // While Raw shows and nothing is kept for it, it is asked for, as an action's Raw is.
   const loading = shown?.state === "loading";
   useEffect(() => {
-    if (loading && view.raw.kind === "call") cards?.ask(view.raw.stepId, panel);
+    if (loading && view.raw.kind === "call") cards?.ask(view.raw.stepId, panel, view.raw.runId);
   }, [loading, view.raw, cards, panel]);
   useEffect(() => {
     if (rawOpen && cards) return () => cards.release(panel);

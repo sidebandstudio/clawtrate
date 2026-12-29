@@ -289,6 +289,23 @@ describe("what the engine gets of the person's computer", () => {
     }
   });
 
+  it("#6292: gives the build's sender of notifications to a person's own launch, and to no other", () => {
+    const pushUrl = "https://push.example/notify";
+    for (const [kind, given] of [
+      ["production", { pushUrl }],
+      ["sandbox", {}],
+      ["windows", {}],
+      ["refused", {}],
+    ] as const) {
+      const real = fakes();
+      const plain = real.realEngineOptions();
+      real.realEngineOptions.mockImplementation(() => ({ ...plain, pushUrl }));
+      const env = { CLAWTRATE_ENGINE_PUSH_URL: pushUrl };
+      const from = fromThisComputer(engineReachesHome(kind), env, programs, real, "darwin");
+      expect({ ...("pushUrl" in from && { pushUrl: from.pushUrl }) }, kind).toEqual(given);
+    }
+  });
+
   it("is the person's home to import from, installs and sign-ins there, their tunnel program, their work home and the local network, for a person's own launch", () => {
     const real = fakes();
     const env = { HOME: "/the-person" };

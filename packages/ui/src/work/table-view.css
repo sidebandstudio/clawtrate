@@ -151,6 +151,15 @@
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
+/* The preview's own words in the cell of a formula with no saved result (#6464), never the file's:
+   smaller and quieter than a value, and left out of a text selection's copy. */
+.table-unsaved {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  color: var(--text-muted);
+  user-select: none;
+}
+
 .table-reader table[data-selecting] tbody {
   user-select: none;
 }
@@ -536,4 +545,48 @@
 
 .chart-none {
   margin: 0;
+}
+
+/* With no numeric column, give the message the space left below the table controls. */
+#work-tabpanel-files:not([hidden]):has(.reader-body:not([hidden]) .table-reader > .chart-none) {
+  display: grid;
+  min-height: 100%;
+
+  & :is(.artifact-reader, .reader-body, .xlsx-panel, .table-reader) {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+  }
+
+  /* In a column the two margins no longer collapse. Keep the header's gap. */
+  & .reader-source-row {
+    margin-top: 0;
+  }
+
+  & .reader-views {
+    align-self: flex-start;
+  }
+
+  & .chart-none {
+    margin: auto;
+    text-align: center;
+  }
+}
+
+.reader-compare .artifact-table {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.reader-compare .artifact-table :is(th, td) {
+  padding-inline: 8px;
+}
+
+/* The heading row stays at the top, so a long name must not cover the rows under it. */
+.reader-compare .compare-key {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
 }

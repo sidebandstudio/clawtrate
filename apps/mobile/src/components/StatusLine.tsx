@@ -14,6 +14,7 @@ import {
   activeRun,
   runWaits,
   type Bot,
+  type Run,
   type Transcript,
   type WorkMachine,
 } from "@clawtrate/core";
@@ -227,46 +228,14 @@ export function StatusLine({
   );
 }
 
-/**
- * What the chat says of its run's lifecycle, and the run it follows: the one going on, or, once
- * none is, the one it followed last, whose end is said only as the gateway established it. Where
- * this phone can't answer, the line reads "Waiting for an answer" (`statusLineFor`), and so is
- * the wait said; one for someone else names them, as the desktop does. A failed run's card speaks
- * for its end, as the desktop's alert does: its title and reason (`failedSaid`), in place of
- * "couldn't finish".
- */
-function lifecycleSaid(
-  name: string,
-  transcript: Transcript,
-  followed: string | null,
-  on: string | undefined,
-  canApprove: boolean,
-  machines: readonly WorkMachine[] | undefined,
-): { words: string | null; follows: string | null; ended: boolean; failed?: boolean; card?: true } {
-  const run = activeRun(transcript);
-  if (run) {
-    const waits =
-      runWaits(run, transcript) ??
-      (run.state === "waiting" && !answersHere(transcript, run, canApprove)
-        ? actionWords.PHRASES.waitingForAnswer
-        : undefined);
-    return {
-      words: lifecycleWords({ name }, run, undefined, undefined, waits),
-      follows: run.id,
-      ended: false,
-    };
-  }
-  const ended = transcript.runs.find((each) => each.id === followed);
-  const said = ended && lifecycleWords({ name }, undefined, ended);
-  const card =
-    said && ended.state === "failed" ? failedSaid(ended, transcript, name, on, machines) : null;
-  return {
-    words: card ?? said ?? null,
-    follows: followed,
-    ended: !!said,
-    failed: ended?.state === "failed",
-    ...(card ? { card: true as const } : {}),
-  };
+/** Say the wait as the line shows it, including when this phone can't answer. */
+function activityWords(name: string, transcript: Transcript, run: Run, canApprove: boolean) {
+  const waits =
+    runWaits(run, transcript) ??
+    (run.state === "waiting" && !answersHere(transcript, run, canApprove)
+      ? actionWords.PHRASES.waitingForAnswer
+      : undefined);
+  return lifecycleWords({ name }, run, undefined, undefined, waits);
 }
 
 /**
@@ -292,25 +261,37 @@ export function useRunAnnouncement(
   const heard = useRef<string | null | undefined>(undefined);
   const followed = useRef<string | null>(null);
   // History can establish a failure after the first end. Its reason may then change.
-  const endHeard = useRef<{ id: string | null; failed: boolean } | null>(null);
+  const endHeard = useRef<{ id: string; failed: boolean } | null>(null);
   // A failed read is no history: the opening stays quiet until one loads.
   const loaded = transcript !== undefined && transcript.status === "ready";
   useEffect(() => {
     if (!transcript || !loaded) return;
-    const said = lifecycleSaid(name, transcript, followed.current, on, canApprove, machines);
-    followed.current = said.follows;
-    if (
-      said.ended &&
-      endHeard.current?.id === said.follows &&
-      (endHeard.current.failed || !said.failed)
-    )
-      return;
-    const words = said.words === null ? null : (said.card ? excerpt : redact)(said.words);
-    const opened = heard.current === undefined;
-    if (words === heard.current) return;
-    heard.current = words;
-    if (said.ended && words) endHeard.current = { id: said.follows, failed: said.failed === true };
-    if (words && !opened && !covered)
-      AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
+    const announce = (words: string | null) => {
+      const opened = heard.current === undefined;
+      if (words === heard.current) return;
+      heard.current = words;
+      if (words && !opened && !covered)
+        AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
+    };
+
+    const run = activeRun(transcript);
+    // One update can both confirm the last run's failure and start the next run.
+    // Queue the failed card before following the new run, even if both say "working".
+    if (!run || run.id !== followed.current) {
+      const ended = transcript.runs.find((each) => each.id === followed.current);
+      const failed = ended?.state === "failed";
+      const said = ended && (!run || failed) && lifecycleWords({ name }, undefined, ended);
+      if (said && (endHeard.current?.id !== ended.id || (failed && !endHeard.current.failed))) {
+        const card = failed ? failedSaid(ended, transcript, name, on, machines) : null;
+        const words = card ? excerpt(card) : redact(said);
+        announce(words);
+        if (words) endHeard.current = { id: ended.id, failed };
+      } else if (!run && !said) announce(null);
+    }
+    if (run) {
+      followed.current = run.id;
+      const words = activityWords(name, transcript, run, canApprove);
+      announce(words === null ? null : redact(words));
+    }
   }, [name, transcript, loaded, redact, excerpt, covered, on, canApprove, machines]);
 }

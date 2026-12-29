@@ -27,6 +27,42 @@ async function openGuide(page: Page, host: "mac" | "web" = "web") {
   await expect(viewer(page)).toBeVisible({ timeout: 20_000 });
 }
 
+const copyPdf = (page: Page) =>
+  page.evaluate(async () => {
+    // Stand in for the clipboard, whether Copy has the text now or hands it a promise.
+    let pending: Promise<string> | undefined;
+    navigator.clipboard.write = async (items) => {
+      pending = items[0]!.getType("text/plain").then((blob) => blob.text());
+      await pending;
+    };
+    const data = new DataTransfer();
+    const copy = new ClipboardEvent("copy", { clipboardData: data, cancelable: true });
+    document.dispatchEvent(copy);
+    if (!copy.defaultPrevented) return getSelection()!.toString();
+    return pending ?? data.getData("text/plain");
+  });
+
+/** Keep the first page readable while the others wait for the second page's size. */
+async function openWithSecondPagePending(page: Page) {
+  await page.addInitScript(() => {
+    Worker.prototype.postMessage = new Proxy(Worker.prototype.postMessage, {
+      apply(post, worker, args) {
+        const [message] = args;
+        if (message?.action === "GetPage" && message.data.pageIndex === 1) {
+          window.addEventListener("releasePage", () => Reflect.apply(post, worker, args), {
+            once: true,
+          });
+          return;
+        }
+        Reflect.apply(post, worker, args);
+      },
+    });
+  });
+  await openGuide(page);
+  await expect(reader(page).locator(".pdf-text")).toHaveCount(1);
+  await expect(reader(page).locator(".pdf-text")).toContainText("trailhead");
+}
+
 /** Every page near the view drawn at the zoom shown, nothing hovered or focused. */
 async function rest(page: Page) {
   await expect
@@ -94,6 +130,37 @@ for (const size of [WIDE, PHONE]) {
       await expect(reader(page).locator(".pdf-page")).toHaveCount(40);
       await rest(page);
       await expect(page).toHaveScreenshot(`pdf-fit-dark-${size.name}.png`);
+    });
+
+    test("#1546: a pending PDF copy without clipboard access prompts for a second Copy", async ({
+      page,
+    }) => {
+      await openGuide(page);
+      await rest(page);
+      await expect(reader(page).locator(".pdf-text").first()).toContainText("trailhead");
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", { value: undefined });
+        const scroll = document.querySelector<HTMLElement>(".pdf-scroll")!;
+        scroll.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true }),
+        );
+        document.dispatchEvent(
+          new ClipboardEvent("copy", { clipboardData: new DataTransfer(), cancelable: true }),
+        );
+      });
+      const notice = reader(page).getByText("The PDF text is ready. Copy again.");
+      await expect(notice).toBeVisible();
+      await settle(page);
+      await expect(reader(page)).toHaveScreenshot(`pdf-copy-ready-dark-${size.name}.png`);
+      const copied = await page.evaluate(() => {
+        const data = new DataTransfer();
+        document.dispatchEvent(
+          new ClipboardEvent("copy", { clipboardData: data, cancelable: true }),
+        );
+        return data.getData("text/plain");
+      });
+      expect(copied).toContain("40. Getting back down");
+      await expect(notice).toBeHidden();
     });
 
     test("F-307: zoomed to 200%, scrolled sideways inside the viewer, matches its baseline", async ({
@@ -647,6 +714,123 @@ test.describe("pdf viewer behaviour", () => {
     expect(await ends()).toEqual(["0", "39"]);
   });
 
+  test("#1546: copying right after Select all includes undrawn PDF pages in order", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    const layers = reader(page).locator(".pdf-text");
+    await expect(layers.first()).toContainText("trailhead");
+    await expect(layers.last()).toBeEmpty();
+    await page.keyboard.press("ControlOrMeta+a");
+    const copied = await copyPdf(page);
+    expect(copied.match(/^\d+\. /gm)).toEqual(Array.from({ length: 40 }, (_, i) => `${i + 1}. `));
+    expect(copied).toContain("Hang the lantern at the old shelter.");
+    expect(copied.trimEnd()).toMatch(/Getting back down[\s\S]*40$/);
+    await expect(layers.last()).toBeEmpty();
+  });
+
+  test("#1546: Select all still copies the whole guide when more PDF pages mount before Copy", async ({
+    page,
+  }) => {
+    await openWithSecondPagePending(page);
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(page.getByTestId("ask-about-this")).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("releasePage")));
+    await expect(reader(page).locator(".pdf-text")).toHaveCount(40);
+    const copied = await copyPdf(page);
+    expect(copied).toContain("1. Before you set out");
+    expect(copied).toContain("40. Getting back down");
+    // Shortening the same range drops the prepared text.
+    await reader(page)
+      .locator(".pdf-text span")
+      .first()
+      .evaluate((span) => {
+        getSelection()!.getRangeAt(0).selectNodeContents(span);
+      });
+    expect(await copyPdf(page)).toBe("Lake and Ridge Loops: a field guide");
+    await settle(page);
+    await page.getByTestId("ask-about-this").click();
+    await expect(page.getByTestId("quote-chip").locator("q")).toHaveText(
+      "Lake and Ridge Loops: a field guide",
+    );
+  });
+
+  test("#1546: the reader clears the pending PDF copy notice on blur", async ({ page }) => {
+    await openWithSecondPagePending(page);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", { value: undefined });
+    });
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.evaluate(() => {
+      document.dispatchEvent(
+        new ClipboardEvent("copy", { clipboardData: new DataTransfer(), cancelable: true }),
+      );
+    });
+    const notice = reader(page).getByText("Reading the PDF to copy its text…");
+    await expect(notice).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect(notice).toBeHidden();
+    await page.evaluate(() => window.dispatchEvent(new Event("releasePage")));
+    await expect(reader(page).locator(".pdf-text")).toHaveCount(40);
+    await expect(reader(page).getByText("The PDF text is ready. Copy again.")).toBeHidden();
+  });
+
+  test("#1546: Select all keeps the same PDF quote after scrolling to distant pages", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    const layers = reader(page).locator(".pdf-text");
+    await expect(layers.first()).toContainText("1. Before you set out");
+    await expect(layers.nth(1)).toContainText("Reading the trail markers");
+    await page.keyboard.press("ControlOrMeta+a");
+    const ask = page.getByTestId("ask-about-this");
+    await expect(ask).toBeVisible();
+    await layers.nth(29).evaluate((layer) => layer.scrollIntoView({ block: "start" }));
+    await expect(layers.nth(29)).toContainText("30. Camping above the lake");
+    await expect(layers.first()).toBeEmpty();
+    await reader(page)
+      .getByTestId("pdf-scroll")
+      .evaluate((scroll) => scroll.scrollBy(0, 20));
+    await settle(page);
+    await ask.click();
+    const chip = page.getByTestId("quote-chip");
+    await expect(chip.locator("span")).toHaveText("pages 1–2");
+    await expect(chip.locator("q")).toContainText("1. Before");
+  });
+
+  test("#1546: a newer copy or leaving the document cancels a pending PDF copy", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await expect(reader(page).locator(".pdf-text").first()).toContainText("trailhead");
+    const back = reader(page).getByRole("button", { name: /^Back/ }).first();
+    for (const action of ["copy", "back"]) {
+      const result = await back.evaluate(async (button, action) => {
+        let pending: Promise<string> | undefined;
+        navigator.clipboard.write = async (items) => {
+          pending = items[0]!.getType("text/plain").then(
+            () => "stale",
+            () => "cancelled",
+          );
+          await pending;
+        };
+        // Start and interrupt the copy before the worker can return a page.
+        const scroll = document.querySelector<HTMLElement>(".pdf-scroll")!;
+        scroll.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true }),
+        );
+        document.dispatchEvent(
+          new ClipboardEvent("copy", { clipboardData: new DataTransfer(), cancelable: true }),
+        );
+        if (action === "copy") document.dispatchEvent(new ClipboardEvent("copy"));
+        else (button as HTMLElement).click();
+        return pending;
+      }, action);
+      expect(result).toBe("cancelled");
+    }
+    await expect(viewer(page)).toHaveCount(0);
+  });
+
   test("F-307: the view stays where it is put while Find is still reading pages", async ({
     page,
   }) => {
@@ -820,7 +1004,8 @@ test.describe("pdf viewer behaviour", () => {
         ...new Set([...layer.querySelectorAll("*")].map((each) => each.tagName)),
       ]);
     expect(kinds.every((tag) => tag === "SPAN" || tag === "BR" || tag === "DIV")).toBe(true);
-    expect(await first.locator(".pdf-text a, .pdf-text input, .pdf-text [id]").count()).toBe(0);
+    // The heading is marked content with a link in the file. Neither reaches the page.
+    await expect(first.locator("a, input, [tabindex], [id], .markedContent")).toHaveCount(0);
     // Selected with the pointer, it is the page's own words.
     const heading = first.locator(".pdf-text span", { hasText: "Before you set out" });
     const line = (await heading.boundingBox())!;
@@ -834,6 +1019,43 @@ test.describe("pdf viewer behaviour", () => {
     await reader(page).getByTestId("pdf-page-input").press("Enter");
     await expect(first.locator(".pdf-text span")).toHaveCount(0);
   });
+
+  for (const key of ["Tab", "Shift+Tab"]) {
+    test(`#1546: ${key} leaves the PDF thumbnails after scrolling the document, and returning lands on the page in view`, async ({
+      page,
+    }) => {
+      await openGuide(page);
+      await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+      await reader(page).getByTestId("reading-count").click();
+      const strip = reader(page).getByTestId("pdf-strip");
+      const scroll = reader(page).getByTestId("pdf-scroll");
+      const thumb = (number: number) =>
+        strip.getByRole("button", { name: `Page ${number}`, exact: true });
+      const forward = key === "Tab";
+      await indicator(page).focus();
+      await page.keyboard.press("Tab");
+      await expect(thumb(1)).toBeFocused();
+      if (!forward) {
+        await page.keyboard.press("ArrowDown");
+        await expect(thumb(2)).toBeFocused();
+      }
+
+      // Move the document one page with the wheel, leaving focus on the old thumbnail.
+      const { height } = (await scroll.locator(".pdf-page").first().boundingBox())!;
+      await scroll.hover();
+      await page.mouse.wheel(0, forward ? height : -height);
+      const current = forward ? 2 : 1;
+      await expect(thumb(current)).toHaveAttribute("aria-current", "page");
+      await expect(thumb(forward ? 1 : 2)).toBeFocused();
+      await page.keyboard.press(key);
+      await expect(forward ? scroll : indicator(page)).toBeFocused();
+      await page.keyboard.press(forward ? "Shift+Tab" : "Tab");
+      await expect(thumb(current)).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(thumb(current + 1)).toBeFocused();
+      await expect(indicator(page)).toHaveValue(String(current + 1));
+    });
+  }
 
   test("F-307: the strip of pages: the whole window only, the page read marked, a click and the arrow keys jump, far thumbnails let go within their budget", async ({
     page,

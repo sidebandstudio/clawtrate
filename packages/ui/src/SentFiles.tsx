@@ -1,7 +1,7 @@
 // On a person's message, every file comes before their words, in the order sent.
 // A picture shows from this app's own copy while it holds one; otherwise the host
 // reads it back from the gateway (`readSentPicture`, #469), once the picture is
-// on screen. While it loads, a quiet placeholder keeps its place. A line shows
+// on screen. A caption keeps its place while it loads. A file row shows
 // only when it truly can't be shown: this connection can't load it back, the
 // gateway no longer keeps it, or the read failed, with Try again. A picture
 // over 5 MB is drawn from a copy this device makes (`drawPieces`). Any other
@@ -16,7 +16,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useBridge, useEngineMachine } from "./bridge.tsx";
-import { size } from "./Composer.tsx";
+import { messageFileDetail, messageFilePlaces } from "./same-name-files.ts";
 import { FileIcon } from "./icons.tsx";
 import { MessageBoundary } from "./MessageBoundary.tsx";
 import { OpenablePicture } from "./PictureViewer.tsx";
@@ -40,14 +40,16 @@ export const SENT_PICTURE_LINES = {
   failed: "The picture didn't load.",
 } as const;
 
-const sizeOf = (file: SentAttachment) => (file.sizeBytes === null ? "" : size(file.sizeBytes));
-
 /** The text a picture you sent is read out as. */
-export const sentPictureAlt = (file: SentAttachment) => `Your picture: ${file.fileName}`;
+export const sentPictureAlt = (file: SentAttachment, place?: string) => {
+  const base = `Your picture: ${file.fileName}`;
+  return place ? `${base}, ${messageFileDetail(file.sizeBytes, place)}` : base;
+};
 
 /** One picture you sent, in each of its states. */
 export function SentPictureView({
   file,
+  place,
   shown,
   placeholder,
   on,
@@ -55,6 +57,7 @@ export function SentPictureView({
   onDrawError,
 }: {
   file: SentAttachment;
+  place?: string | undefined;
   shown: SentPictureShown;
   /** On the engine, the machine the picture was sent to. */
   on?: string | undefined;
@@ -68,10 +71,16 @@ export function SentPictureView({
       <figure className="picture sent-picture" data-testid="sent-picture" data-state="shown">
         <OpenablePicture
           url={shown.url}
-          alt={sentPictureAlt(file)}
+          alt={sentPictureAlt(file, place)}
           name={file.fileName}
           onError={onDrawError}
         />
+        {place && (
+          <figcaption className="sent-picture-detail" aria-hidden="true">
+            <span className="sent-file-name">{file.fileName}</span>
+            <span className="sent-file-size">{messageFileDetail(file.sizeBytes, place)}</span>
+          </figcaption>
+        )}
       </figure>
     );
   if (shown.status === "loading")
@@ -82,17 +91,20 @@ export function SentPictureView({
         data-testid="sent-picture"
         data-state="loading"
         aria-busy="true"
+        aria-label={`Loading your picture: ${file.fileName}${place ? `, ${place}` : ""}`}
       >
-        <span className="visually-hidden">{`Loading ${sentPictureAlt(file)}`}</span>
+        <figcaption className="picture-note" aria-hidden="true">
+          Loading the picture…
+        </figcaption>
       </figure>
     );
   // Named as a picture, but its bytes aren't one, or it's larger than drawn: a file, by its name and size.
-  if (shown.status === "not-a-picture") return <SentFile file={file} />;
+  if (shown.status === "not-a-picture") return <SentFile file={file} place={place} />;
   return (
     <p className="sent-file" data-testid="sent-picture" data-state={shown.status}>
       <FileIcon aria-hidden="true" />
       <span className="sent-file-name">{file.fileName}</span>
-      <span className="sent-file-size">{sizeOf(file)}</span>
+      <span className="sent-file-size">{messageFileDetail(file.sizeBytes, place)}</span>
       <span className="sent-file-note">
         {shown.status === "gone" && on !== undefined
           ? `${atStart(on)} no longer keeps this picture.`
@@ -111,11 +123,13 @@ function SentPicture({
   taskKey,
   messageKey,
   index,
+  place,
   file,
 }: {
   taskKey: string;
   messageKey: string | null;
   index: number;
+  place: string | undefined;
   file: SentAttachment;
 }) {
   const bridge = useBridge();
@@ -196,6 +210,7 @@ function SentPicture({
   return (
     <SentPictureView
       file={file}
+      place={place}
       shown={shown}
       placeholder={placeholder}
       on={on}
@@ -209,12 +224,12 @@ function SentPicture({
 }
 
 /** A file you sent that isn't shown as a picture: its name and size. */
-function SentFile({ file }: { file: SentAttachment }) {
+function SentFile({ file, place }: { file: SentAttachment; place: string | undefined }) {
   return (
     <p className="sent-file" data-testid="sent-file">
       <FileIcon aria-hidden="true" />
       <span className="sent-file-name">{file.fileName}</span>
-      <span className="sent-file-size">{sizeOf(file)}</span>
+      <span className="sent-file-size">{messageFileDetail(file.sizeBytes, place)}</span>
     </p>
   );
 }
@@ -236,6 +251,7 @@ export function SentFiles({
   /** The person's words, when the message has them. */
   children?: ReactNode;
 }) {
+  const places = messageFilePlaces(files);
   return (
     <>
       {files.length > 0 && (
@@ -244,9 +260,15 @@ export function SentFiles({
           {files.map((file, index) => (
             <MessageBoundary key={index} shows={file}>
               {isDrawnPictureSize(file.mimeType, file.sizeBytes) ? (
-                <SentPicture taskKey={taskKey} messageKey={messageKey} index={index} file={file} />
+                <SentPicture
+                  taskKey={taskKey}
+                  messageKey={messageKey}
+                  index={index}
+                  file={file}
+                  place={places[index]}
+                />
               ) : (
-                <SentFile file={file} />
+                <SentFile file={file} place={places[index]} />
               )}
             </MessageBoundary>
           ))}

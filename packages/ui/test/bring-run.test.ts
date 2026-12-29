@@ -167,6 +167,23 @@ describe("choosing a folder", () => {
     expect(await found.choose("/srv/linked/.openclaw")).toBe(note);
   });
 
+  it("#2112: a folder on Windows, from a drive or a share, is answered without asking the engine", async () => {
+    const connection = { engine: true, status: "connected", gatewayId: "this-mac", target: 1 };
+    const invoke = vi.fn(() => Promise.reject(new Error("invalid folder")));
+    const bridge = { getState: () => ({ connection }), invoke } as unknown as ClawtrateBridge;
+    let found!: ReturnType<typeof useFound>;
+    harness.run(() => {
+      found = useFound(bridge, false, "this-mac#1");
+    });
+    for (const path of ["D:\\Bot Archive\\.openclaw", "d:\\", "\\\\server\\share\\.openclaw"])
+      expect(await found.choose(path), path).toBe("windows");
+    expect(invoke).not.toHaveBeenCalled();
+    // A Mac's or a Linux computer's folder is asked about as before, whatever is in its name.
+    for (const path of ["/", "/srv/D:\\old/.openclaw"])
+      expect(await found.choose(path), path).toBe("failed");
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     { step: "the chosen home lookup", held: 1 },
     { step: "the chosen home preview", held: 2 },

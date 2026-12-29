@@ -544,7 +544,8 @@ describe("forward", () => {
       },
     });
     const held = await transport.forward("box", 18789, call);
-    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    if (held.state !== "forwarded" || held.socketPath === null)
+      throw new Error(`not forwarded: ${JSON.stringify(held)}`);
 
     const folder = dirname(held.socketPath);
     expect(dirname(folder)).toBe(tmpdir());
@@ -569,7 +570,8 @@ describe("forward", () => {
     const { transport, heard, options } = signIn("forward");
     const held = await transport.forward("box", 18789, options);
     expect(heard).toEqual([CHECK_PAGE]);
-    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    if (held.state !== "forwarded" || held.socketPath === null)
+      throw new Error(`not forwarded: ${JSON.stringify(held)}`);
     await held.close();
   });
 
@@ -589,7 +591,8 @@ describe("forward", () => {
       timeoutMs: 10_000,
       onCheck: (page) => heard.push(page),
     });
-    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    if (held.state !== "forwarded" || held.socketPath === null)
+      throw new Error(`not forwarded: ${JSON.stringify(held)}`);
     expect(fake.calls()[0]?.args.slice(0, 2)).toEqual([...SSH_CHECK_OPTIONS]);
     await new Promise((resolve) => setTimeout(resolve, 1_200));
     expect(heard).toEqual([]);
@@ -601,7 +604,8 @@ describe("forward", () => {
       ssh: { listen: true, drip: [[400, "x".repeat(ANSWER_LIMIT_BYTES + 4096)]] },
     });
     const held = await transport.forward("box", 18789, call);
-    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    if (held.state !== "forwarded" || held.socketPath === null)
+      throw new Error(`not forwarded: ${JSON.stringify(held)}`);
     let ended = false;
     void held.ended.then(() => (ended = true));
     await new Promise((resolve) => setTimeout(resolve, 1_200));
@@ -614,7 +618,7 @@ describe("forward", () => {
   it("answers a drop with ssh's own code, and keeps the folder until close", async () => {
     const { transport } = setUp({ ssh: { listen: true, exitAfterMs: 500 } });
     const held = await transport.forward("box", 18789, call);
-    if (held.state !== "forwarded") throw new Error("not forwarded");
+    if (held.state !== "forwarded" || held.socketPath === null) throw new Error("not forwarded");
     // A drop: ssh's own code, though `close` comes after.
     await expect(held.ended).resolves.toMatchObject({ code: 0, timedOut: false, cut: false });
     expect(existsSync(dirname(held.socketPath))).toBe(true);
@@ -859,7 +863,7 @@ function connects(path: string): Promise<boolean> {
 describe("#4146: a command that is answered as it goes", () => {
   it("#4146: what it is told goes to its standard input alone, the bytes cleared once written", async () => {
     const fake = fakes();
-    const talks = machineTalks({ env: fake.env({ ssh: { asks: "Password? " } }) });
+    const talks = machineTalks({ env: fake.env({ ssh: { asks: "Password? " } }), home: fake.home });
     const secret = Buffer.from("open sesame\n");
     const heard: { stdout: string; stderr: string }[] = [];
     const ended = await talks.talk("studio", "the line there", {
@@ -887,7 +891,7 @@ describe("#4146: a command that is answered as it goes", () => {
 
   it("#4146: it is asked again once nothing more came for as long as it said", async () => {
     const fake = fakes();
-    const talks = machineTalks({ env: fake.env({ ssh: { asks: "Password? " } }) });
+    const talks = machineTalks({ env: fake.env({ ssh: { asks: "Password? " } }), home: fake.home });
     const heard: object[] = [];
     await talks.talk("studio", "the line there", {
       ...call,
@@ -904,7 +908,7 @@ describe("#4146: a command that is answered as it goes", () => {
 
   it("#4146: it ends when it is called off, and never starts for a name that is no name", async () => {
     const fake = fakes();
-    const talks = machineTalks({ env: fake.env({ ssh: { asks: "Password? " } }) });
+    const talks = machineTalks({ env: fake.env({ ssh: { asks: "Password? " } }), home: fake.home });
     const off = new AbortController();
     const hears = () => {
       off.abort(new Error("called off"));

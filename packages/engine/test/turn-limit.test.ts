@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { ScriptedAgent, type AgentEvent, type ScriptStep } from "@clawtrate/agents";
+import {
+  CodexAdapter,
+  ScriptedAgent,
+  type AgentAdapter,
+  type AgentEvent,
+  type ScriptStep,
+} from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   COMMAND_SCOPES,
@@ -62,8 +68,16 @@ function sleepingClock() {
   };
 }
 
-/** A record, a turn runner on a clock the test moves, and its worker. Pauses last until `paused` ends them. */
-function engine(turns: ScriptStep[][], path = recordPath(), canSteer = false) {
+/**
+ * A record, a turn runner on a clock the test moves, and its worker, the bot on `other` when it is
+ * given. Pauses last until `paused` ends them.
+ */
+function engine(
+  turns: ScriptStep[][],
+  path = recordPath(),
+  canSteer = false,
+  other?: AgentAdapter,
+) {
   const record = testRecord(path, { newId: randomUUID });
   const clock = sleepingClock();
   clock.advance(10_000);
@@ -72,10 +86,12 @@ function engine(turns: ScriptStep[][], path = recordPath(), canSteer = false) {
   const agent = new ScriptedAgent({ turns, clock: { sleep }, capabilities: { canSteer } });
   const runner = createTurnRunner({
     record,
-    agents: new Map([["scripted", agent]]),
+    agents: new Map([["scripted", other ?? agent]]),
     resolveBot: async () => BOT,
     live: new Live(),
     clock,
+    // The one folder `codexNowhere` is looked for in.
+    ...(other !== undefined && { env: { Path: "\\\\server\\tools" } }),
   });
   const worker = record.startWorker({
     handlers: runner.handlers,
@@ -98,6 +114,25 @@ function engine(turns: ScriptStep[][], path = recordPath(), canSteer = false) {
     }
   };
   return { record, clock, worker, runner, command, taskId, paused, effects, agent };
+}
+
+/**
+ * Codex on a made-up Windows computer whose one PATH folder never answers, as on a share that is
+ * gone; `asked` counts its reads. Nothing here starts a program.
+ */
+function codexNowhere() {
+  const read = { asked: 0 };
+  const never = () => {
+    read.asked += 1;
+    return new Promise<never>(() => {});
+  };
+  const files = { isFile: never, real: never, head: never };
+  const agent = new CodexAdapter({
+    version: "0.0.0",
+    host: { platform: "win32", arch: "x64", files },
+    start: () => expect.fail("Codex was started"),
+  });
+  return { agent, read };
 }
 
 const turns = (record: EngineRecord, taskId: string) => record.snapshot(taskId).turns;
@@ -181,6 +216,24 @@ describe("the turn limit", () => {
       stopReason: "limit",
     });
     expect(turns(person.record, person.taskId)[0]).toMatchObject({ stopReason: null });
+  });
+
+  it("#5623: Stop, and its time limit, end a turn whose Codex is still being looked for", async () => {
+    for (const reason of [null, "limit"]) {
+      const { agent, read } = codexNowhere();
+      const e = engine([], undefined, false, agent);
+      e.command("settings.set", { turnLimitMinutes: 3 });
+      e.command("message.send", { taskId: e.taskId, text: "Hello" });
+      await vi.waitFor(() => expect(read.asked).toBe(1));
+      if (reason === null) e.command("turn.stop", { turnId: turns(e.record, e.taskId)[0]?.id });
+      else e.clock.advance(3 * MINUTE + TURN_LIMIT_CHECK_MS);
+      await vi.waitFor(() =>
+        expect(turns(e.record, e.taskId)).toMatchObject([
+          { status: "stopped", stopReason: reason, failureKind: null },
+        ]),
+      );
+      expect(read.asked).toBe(1);
+    }
   });
 
   it("holds a running turn to the limit as it is from the moment it changes", async () => {

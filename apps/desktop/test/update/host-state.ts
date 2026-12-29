@@ -5,6 +5,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import { printPhases } from "./screen-test-phases.ts";
 import { readSteps } from "./screen-test-steps.ts";
 
 /** The parts of Playwright's test info the reading is written to. */
@@ -43,6 +44,7 @@ export function captureHostState(
       rendererRequests: [...rendererRequests],
       notes: structuredClone(test.annotations),
     };
+    if (process.platform === "win32") printPhases(profile);
     console.log(
       "Update steps at failure",
       JSON.stringify({ steps: seen.steps, requests: seen.requests }),

@@ -97,8 +97,8 @@ export type TaskFolder = {
 export type FileLimit =
   /** No reader sends files of this kind. */
   | { code: "not-text-or-media"; mimeType: string | null }
-  /** Text over what the get readers send. */
-  | { code: "text-too-large"; size: number | null; limit: number }
+  /** Text over what the get readers send. `savable`: the engine still gives all of it for a save. */
+  | { code: "text-too-large"; size: number | null; limit: number; savable?: true }
   /** A stylesheet or script over what `sessions.files.assets` sends. */
   | { code: "script-too-large"; size: number | null; limit: number }
   /** A recording or video over what `sessions.files.assets` sends. */
@@ -160,6 +160,8 @@ export type TaskFileList = {
   omitted: number;
   /** On the engine: the task changed more files than its list holds, so their count is unknown. */
   incomplete?: true;
+  /** Files the engine could not check. Their names stay off the list. Older engines omit this. */
+  unchecked?: number;
   /** When the gateway answered. */
   checkedAt: number;
 };

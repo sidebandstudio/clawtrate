@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createSeal } from "../src/crypto.ts";
 import {
+  Awake,
   createHandler,
   createInstallationRoom,
   DAY_REQUESTS,
@@ -34,6 +35,8 @@ export interface NodeHost {
   engine: Parts["engine"];
   /** The ids of what the engines that are there are at work on. */
   running(): string[];
+  /** How many lines to engines are open here. */
+  lines(): number;
   /** Every request still running, and all work begun by one that was answered. */
   settled(): Promise<void>;
   /** Runs what each room planned for a time that has come. */
@@ -68,6 +71,7 @@ export async function startNodeHost(options: {
   log: (line: string) => void;
   /** As in `Parts`, read at each press. */
   pressMs?: () => number | undefined;
+  protocol?: () => number | undefined;
 }): Promise<NodeHost> {
   const { settings, now, log } = options;
   const db = new DatabaseSync(options.database);
@@ -144,10 +148,23 @@ export async function startNodeHost(options: {
     const told = report.finally(() => working.delete(told));
     working.add(told);
   };
+  /**
+   * Each room's own, by its name. By the real clock: a test moves `now` on by days in no time, and a
+   * room that is still at work then wasn't awake for them.
+   */
+  const awakes = new Map<string, Awake>();
+  const awake = (room: string): Awake => {
+    const found =
+      awakes.get(room) ?? new Awake(Date.now, (seconds) => meter.count("awake", seconds));
+    awakes.set(room, found);
+    return found;
+  };
   const host = (room: string): RoomHost => ({
     kept: meter.counted(kept(room)),
+    after: (ms, then) => awake(room).after(ms, then),
     background(work) {
-      const done = work
+      const done = awake(room)
+        .during(() => work)
         .catch(() => closed || log("Work failed."))
         .finally(() => {
           tell();
@@ -218,6 +235,9 @@ export async function startNodeHost(options: {
     day: meter,
     get pressMs() {
       return options.pressMs?.();
+    },
+    get protocol() {
+      return options.protocol?.();
     },
   };
   const listening = new Set<RoomSocket>();
@@ -291,6 +311,7 @@ export async function startNodeHost(options: {
       [...engines.values()].flatMap(({ sockets }) =>
         [...sockets].flatMap(({ state }) => (state?.runs ?? []).map(({ eventId }) => eventId)),
       ),
+    lines: () => [...engines.values()].reduce((all, { sockets }) => all + sockets.size, 0),
     port: (server.address() as AddressInfo).port,
     async settled() {
       while (working.size > 0) await Promise.allSettled(working);

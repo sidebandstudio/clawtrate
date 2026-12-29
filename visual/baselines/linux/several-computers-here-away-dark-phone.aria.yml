@@ -2,7 +2,15 @@
 - region "This Mac":
   - button "Back to Computers": Computers
   - heading "This Mac" [level=3]
-  - text: Bots here work while Clawtrate is open and this Mac is awake. main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands Connected
+  - text: Bots here work while Clawtrate is open and this Mac is awake. Connected
   - button "Switch to this Mac": Switch
+  - heading "Bots" [level=4]
+  - list "Bots":
+    - listitem: main dev-1
+    - listitem: Juniper dev-1
+    - listitem: Marlow dev-1
+    - listitem: Otto dev-1
+    - listitem: Pip
+    - listitem: Quartermaster of the Family Calendar and Errands dev-1
   - status
 - status

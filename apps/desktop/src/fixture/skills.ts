@@ -4,7 +4,9 @@
 //
 // Settings › Skills (#4321), with an engine that keeps the skills bots share:
 //   &skills=shared   two shared ones, one of them changed by a bot, and what each bot has of its own
+//   &skills=removal  two shared copies that could not be removed, one after Off and one after Delete
 //   &skills=left     as shared, with one that didn't reach two of its bots, each saying why
+//   &skills=waiting  as shared, with bots' own skills that wait in their archives, each saying why
 //   &skills=own      only the bots' own
 //   &skills=none     no skill at all
 import type {
@@ -14,6 +16,7 @@ import type {
   SkillFiles,
   SkillLibrary,
   SkillStanding,
+  WaitingSkill,
 } from "@clawtrate/core";
 import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 
@@ -33,6 +36,7 @@ type SkillCommand = Extract<
   {
     type:
       | "listBotSkills"
+      | "listUnusedSkills"
       | "readBotSkill"
       | "addBotSkill"
       | "saveBotSkill"
@@ -59,6 +63,7 @@ type LibraryCommand = Extract<
 
 export const SKILL_COMMANDS: readonly string[] = [
   "listBotSkills",
+  "listUnusedSkills",
   "readBotSkill",
   "addBotSkill",
   "saveBotSkill",
@@ -79,10 +84,15 @@ export const LIBRARY_COMMANDS: readonly string[] = [
   "restoreSharedSkill",
 ] satisfies LibraryCommand["type"][];
 
-export type SkillsParam = "shared" | "left" | "own" | "none";
+export type SkillsParam = "shared" | "left" | "waiting" | "own" | "none" | "removal";
 export const skillsParam = (params: URLSearchParams): SkillsParam | null => {
   const value = params.get("skills");
-  return value === "shared" || value === "left" || value === "own" || value === "none"
+  return value === "removal" ||
+    value === "shared" ||
+    value === "left" ||
+    value === "waiting" ||
+    value === "own" ||
+    value === "none"
     ? value
     : null;
 };
@@ -144,6 +154,23 @@ const LEFT_LONGEST =
 const LEFT_OWN =
   "This bot has its own skill with this name. Rename or remove it to get the shared one.";
 
+const OWN_KEPT = "The bot's own skill is still in its archive";
+/** With `waiting`: after Off with a newer one made meanwhile, after a rename, and after Delete. */
+const WAITING: readonly WaitingSkill[] = [
+  {
+    ...{ botId: "otto", skillId: "tide-table", name: "tide-table", unseenBy: "codex" },
+    why: `${OWN_KEPT}, because something else is at skills/tide-table and at .agents/skills/tide-table in the bot's folder. Move or delete them, and the bot's next run puts the skill back.`,
+  },
+  {
+    ...{ botId: "marlow", skillId: "trip-costs", name: "holiday-costs" },
+    why: `${OWN_KEPT}. The bot's next run tries to put it back.`,
+  },
+  {
+    ...{ botId: "otto", skillId: "harbor-guide", name: "harbor-guide" },
+    why: `${OWN_KEPT}, because Clawtrate can't check .claude/skills in the bot's folder. It may be a file, a link, or a folder that can't be opened. The bot's next run tries again.`,
+  },
+];
+
 const hashOf = (text: string) => [...text].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
 
 export function skillCommands(
@@ -167,14 +194,14 @@ export function skillCommands(
   let made = 0;
   const written = (name: string, description: string, text: string) =>
     kept(joinSkill("", name, { description, body: text }));
-  if (param !== null && param !== "none")
+  if (param !== null && param !== "none" && param !== "removal")
     for (const [botId, skills] of Object.entries(OWN))
       for (const [name, ...rest] of skills) of(botId).own.set(name, written(name, ...rest));
   const standing = (botId: string, more: Partial<SkillStanding> = {}): [string, SkillStanding] => [
     botId,
     { botId, on: true, current: true, changed: false, ...more },
   ];
-  if (param === "shared" || param === "left") {
+  if (param === "shared" || param === "left" || param === "waiting") {
     const left = param === "left" ? { left: LEFT_LONGEST } : {};
     shared.set("trip-costs", {
       name: "trip-costs",
@@ -210,6 +237,42 @@ export function skillCommands(
         bots: new Map([standing("otto", { current: false, left: LEFT_OWN })]),
         copies: new Map(),
       });
+  }
+  if (param === "waiting") {
+    of("otto").own.set("tide-table", written("tide-table", "Reads the tides", "Ask for the day."));
+    shared.get("tide-table")!.bots.delete("otto");
+    const now = written("harbor-guide", "What each harbor has", "Ask which harbor.");
+    deleted.set("harbor-guide", {
+      ...{ name: "harbor-guide", now, files: {}, copies: new Map() },
+      bots: new Map([standing("otto", { on: false })]),
+    });
+  }
+  if (param === "removal") {
+    for (const [name, list, left] of [
+      [
+        "tide-table",
+        shared,
+        "Clawtrate couldn't remove this skill from the bot's folder, so the bot can still use it. The next run tries again.",
+      ],
+      [
+        "trip-costs",
+        deleted,
+        "Clawtrate couldn't remove this skill from the bot's folder, so the bot may still be able to use it. The next run tries again.",
+      ],
+    ] as const) {
+      const now =
+        name === "tide-table"
+          ? written(name, "Reads the tide table of a harbor", "Ask which harbor.")
+          : written(name, "Adds up what a trip cost", TRIP_COSTS);
+      list.set(name, {
+        name,
+        now,
+        files: {},
+        copies: new Map(),
+        bots: new Map([standing("otto", { on: false, left })]),
+      });
+      of("otto").own.set(name, now);
+    }
   }
   /** What each change an Undo can take back was before it, by what the Undo names. */
   const before = new Map<string, () => void>();
@@ -271,17 +334,21 @@ export function skillCommands(
             }),
           ),
           own: [...bots].flatMap(([botId, { own }]) =>
-            (nameOf(botId) === undefined ? [] : [...own]).map(([name, { text, hash }]) => ({
-              botId,
-              name,
-              editable: true,
-              description: splitSkill(text).description,
-              hash,
-            })),
+            (nameOf(botId) === undefined || param === "removal" ? [] : [...own]).map(
+              ([name, { text, hash }]) => ({
+                botId,
+                name,
+                editable: true,
+                description: splitSkill(text).description,
+                hash,
+              }),
+            ),
           ),
           deleted: [...deleted].map(([id, { name, bots: on }]) => ({
             ...{ id, name, wasOn: [...on.keys()] },
+            ...(param === "removal" && { bots: [...on.values()] }),
           })),
+          ...(param === "waiting" && { waiting: [...WAITING] }),
         } satisfies SkillLibrary;
       case "readSharedSkill": {
         const { text, hash } = sharedOf(command.skillId).now;
@@ -387,16 +454,28 @@ export function skillCommands(
       [...bot.own.keys()].some((each) => each.toLowerCase() === name.toLowerCase());
     switch (command.type) {
       case "listBotSkills": {
-        const missed = [...shared.values()].flatMap(({ name, bots: on }) => {
+        const listed =
+          param === "removal" ? [...shared.values(), ...deleted.values()] : [...shared.values()];
+        const missed = listed.flatMap(({ name, bots: on }) => {
           const why = on.get(command.botId)?.left;
           return why === undefined ? [] : [{ name, why }];
         });
         return {
-          own: [...bot.own.keys()].map((name) => ({ name, editable: true })),
+          own: [...bot.own.keys()].map((name) => ({
+            name,
+            editable: true,
+            ...(param === "removal" &&
+              missed.some((each) => each.name === name) && { shared: true as const }),
+          })),
           agent: [],
           ...(missed.length > 0 && { left: missed }),
+          ...(param === "waiting" && {
+            waiting: WAITING.filter(({ botId }) => botId === command.botId),
+          }),
         };
       }
+      case "listUnusedSkills":
+        return { names: [] };
       case "readBotSkill": {
         const skill = bot.own.get(command.name);
         if (!skill) throw new Error("That bot has no such skill.");

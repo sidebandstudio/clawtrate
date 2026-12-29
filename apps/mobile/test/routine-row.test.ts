@@ -217,5 +217,7 @@ it("#3612: a missed routine stays in iPhone chat with its recorded words", () =>
     checkInId: "daily",
     missedRun,
   });
-  expect(rowsOf(folded([row]))).toEqual([{ kind: "event", id: "miss", text }]);
+  expect(rowsOf(folded([row]))).toEqual([
+    { kind: "event", id: "miss", text, missedRun: { ...missedRun, routineId: "daily" } },
+  ]);
 });

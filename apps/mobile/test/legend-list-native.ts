@@ -11,6 +11,7 @@ type Scroller = {
   scrollToKey?: (target: { key: string }) => void;
   scrollTo?: (to: { y: number; animated?: boolean | undefined }) => void;
   scrollToEnd?: (options?: { animated?: boolean }) => void;
+  cancelScroll?: () => void;
 };
 
 type ListProps = {
@@ -39,6 +40,7 @@ export function legendListKeyboard() {
         scrollToOffset: ({ offset, animated }: { offset: number; animated?: boolean }) =>
           view?.scrollTo?.({ y: offset, animated }),
         scrollToEnd: (options?: { animated?: boolean }) => view?.scrollToEnd?.(options),
+        cancelScroll: () => view?.cancelScroll?.(),
         scrollToKey: (target: { key: string }) => view?.scrollToKey?.(target),
         setVisibleContentAnchorOffset: (change: (offset: number) => number) =>
           view?.setVisibleContentAnchorOffset?.(change),

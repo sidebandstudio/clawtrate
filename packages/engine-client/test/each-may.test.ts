@@ -4,11 +4,13 @@
 import { initialState, type ClawtrateState } from "@clawtrate/core";
 import type { Shell } from "@clawtrate/engine/wire";
 import { enforce } from "../../core/src/bounds.ts";
+import { asksNotYetLine } from "../../engine/src/bots/ask-words.ts";
 import { TRANSCRIPT } from "../../core/src/state-bounds.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { EngineLine } from "../../ui/src/EngineLine.tsx";
+import { RETRY_FIRST_MS } from "../src/index.ts";
 import { welcomed, type Welcome } from "../src/fold/connection.ts";
 import { foldShell } from "../src/fold/shell.ts";
 import type { SubscriptionLimits } from "../src/fold/usage.ts";
@@ -52,6 +54,107 @@ it("#3617: a Member's app is told which chats and bots they may not change, star
     /"cant/,
   );
 });
+
+it("#6634: a Manager's app is told that a chat is another person's, listed and settled alike", async () => {
+  const { sam, botId, key, own } = await team(true, "manager");
+  await until(sam.client, (state) => row(state, key) && row(state, own));
+  expect(row(sam.client.state, key)).toMatchObject({ cantWrite: true });
+  expect(row(sam.client.state, own)).not.toHaveProperty("cantWrite");
+  for (const each of [key, own])
+    await sam.apply({ type: "archiveTask", stop: false, key: each, stamp: stamp(sam.client) });
+  const { tasks } = await sam.apply({ type: "listArchived", botId });
+  expect(Object.fromEntries(tasks.map((task) => [task.key, task.cantWrite]))).toEqual({
+    [key]: true,
+    [own]: undefined,
+  });
+});
+
+it.each([
+  ["a failed run", "on the newest page", 0],
+  ["a failed run", "on an older page the app loaded", 150],
+  ["a bot that moved here", "on the newest page", 0],
+  ["a bot that moved here", "on an older page the app loaded", 150],
+] as const)(
+  "someone whose role changes reads their new words of %s in the chat their app has open, %s, and connecting again keeps what the app loaded",
+  async (what, _, more) => {
+    const moves = what === "a bot that moved here";
+    const line = {
+      ...{ kind: "bot-moved", botId: "ada", from: "PC", permissions: "ask", routines: 0 },
+      notYet: "OpenCode",
+    };
+    const { owner, sam, key } = await team(
+      true,
+      "manager",
+      (db) => {
+        const task = db.prepare("SELECT task_id AS id FROM turns LIMIT 1").get()!.id as string;
+        if (!moves)
+          db.prepare(
+            "UPDATE turns SET status = 'failed', failure_kind = 'other', failure_message = ? WHERE task_id = ?",
+          ).run(asksNotYetLine("OpenCode", "Ada"), task);
+        const { last } = db
+          .prepare("SELECT max(ordinal) AS last FROM messages WHERE task_id = ?")
+          .get(task) as { last: number };
+        const add = db.prepare(
+          `INSERT INTO messages (id, task_id, role, text, status, ordinal, created_at, line_json)
+         VALUES (?, ?, ?, 'Said.', 'whole', ?, ?, ?)`,
+        );
+        if (moves) add.run("moved", task, "system", last + 1, 1, JSON.stringify(line));
+        for (let n = 1; n <= more; n++) add.run(`more-${n}`, task, "bot", last + 1 + n, 1, null);
+      },
+      true,
+    );
+    await sam.apply({ type: "openSession", key });
+    await until(sam.client, (state) => (state.transcripts[key]?.items.length ?? 0) > 0);
+    if (more > 0) await sam.apply({ type: "loadEarlier", key });
+    const said = () => {
+      const chat = sam.client.state.transcripts[key];
+      if (!moves) return chat?.runs[0]?.error?.message;
+      const line = chat?.items.find(({ engineLine }) => engineLine?.kind === "bot-moved");
+      const { others, from } = (line?.engineLine ?? {}) as { others?: true; from?: string };
+      return line && { others, from };
+    };
+    const reads = async () => {
+      // As on opening it: whoever scrolls up loads what is older.
+      if (more > 0 && said() === undefined) await sam.apply({ type: "loadEarlier", key });
+      return said();
+    };
+    const again = async () => {
+      await until(sam.client, (state) => state.connection.status === "reconnecting");
+      sam.clock.advance(RETRY_FIRST_MS);
+      await connected(sam.client);
+    };
+    const given = async (role: "member" | "manager") => {
+      await owner.client.command("person.role.set", { personId: "sam", role });
+      await again();
+    };
+    /** Its socket cut: what it holds once the chat is followed again, with nothing loaded anew. */
+    const cut = async () => {
+      let followed = false;
+      sam.hold.when = (frame) => {
+        followed ||= frame.t === "task.events" && frame.taskId === key;
+        return false;
+      };
+      sam.sockets.at(-1)!.socket.terminate();
+      await again();
+      await expect.poll(() => followed).toBe(true);
+      // Whatever came with it is here once this is answered.
+      await sam.client.read("messages.search", { text: "Said" });
+      return said();
+    };
+    const [plain, asks] = ["Choose another agent, or give Ada", "Ask a Manager or the owner"];
+    const manager = moves ? { others: undefined, from: "PC" } : expect.stringContaining(plain);
+    const member = moves
+      ? { others: true, from: "another computer" }
+      : expect.stringContaining(asks);
+    await expect.poll(reads, { timeout: 5000 }).toEqual(manager);
+    expect(await cut()).toEqual(manager);
+    await given("member");
+    await expect.poll(reads, { timeout: 5000 }).toEqual(member);
+    expect(await cut()).toEqual(member);
+    await given("manager");
+    await expect.poll(reads, { timeout: 5000 }).toEqual(manager);
+  },
+);
 
 it("#3617: a Member's app is told that a plan's use isn't theirs to see, never that it wasn't read yet", async () => {
   const { owner, sam } = await team();

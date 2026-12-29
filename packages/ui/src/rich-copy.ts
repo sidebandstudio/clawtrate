@@ -19,6 +19,7 @@ import type { Nodes, Parent, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { typedMarkup } from "./reply-markup.ts";
 import { nestingOf } from "./work/artifact.ts";
 import { shownText } from "./work/chart.ts";
 
@@ -174,9 +175,10 @@ function fromNode(node: Nodes, tight = false): string {
 /**
  * A Markdown text's clean form, or null past `MAX_RICH_COPY_CHARS`, or nested deeper than the
  * preview draws (`MAX_MARKDOWN_NESTING`, counted before anything is parsed: parsing such a text
- * can take seconds, then fail), or when building it fails.
+ * can take seconds, then fail), or when building it fails. `typed`: a person's own message, whose
+ * tags are words of it.
  */
-export function htmlOfMarkdown(markdown: string): string | null {
+export function htmlOfMarkdown(markdown: string, typed = false): string | null {
   if (markdown.length > MAX_RICH_COPY_CHARS) return null;
   if (nestingOf(markdown) > MAX_MARKDOWN_NESTING) return null;
   return built(() => {
@@ -184,6 +186,7 @@ export function htmlOfMarkdown(markdown: string): string | null {
       extensions: [gfm()],
       mdastExtensions: [gfmFromMarkdown()],
     });
+    if (typed) typedMarkup()(tree);
     addresses = definitionsOf(tree);
     try {
       return fromNode(tree);
@@ -276,6 +279,12 @@ const hidden = (element: Element) =>
   element.hasAttribute("hidden") ||
   element.classList.contains("visually-hidden");
 
+/** A drag that stops before the diagram's source keeps the label without copying its button. */
+function diagramLabel(part: Element | DocumentFragment): string {
+  const alt = part.querySelector(".md-diagram-open img")?.getAttribute("alt");
+  return alt ? tag("p", textOf(alt)) : "";
+}
+
 /** One node of the selected part, as the clean form has it. `inCell`: inside a table's cell. */
 function fromDom(node: Node, inCell = false): string {
   if (node.nodeType === TEXT) {
@@ -295,8 +304,8 @@ function fromDom(node: Node, inCell = false): string {
   inTime();
   const name = node.tagName.toUpperCase();
   const inner = () => [...node.childNodes].map((child) => fromDom(child, inCell)).join("");
-  // A picture is its text alternative. (A diagram's picture is in a button, never copied; its
-  // source, drawn as code under it, is what a selection of it gives.)
+  if (name === "FIGURE" && node.classList.contains("md-diagram"))
+    return inner() || diagramLabel(node);
   if (name === "IMG") {
     const alt = node.getAttribute("alt");
     return alt ? textOf(alt) : "";
@@ -355,10 +364,20 @@ export function plainOfSelection(selection: Selection): string {
       : [];
   const stand = pictures.map((img) => {
     const text = img.ownerDocument.createTextNode(img.getAttribute("alt")!);
-    img.after(text);
+    // A range ending just after the picture would leave text inserted there outside it.
+    img.before(text);
     return text;
   });
   try {
+    // Chromium keeps the start of a mouse drag tied to the picture even after the range
+    // includes its new text. Set the same endpoints again, keeping a backwards drag backwards.
+    if (stand.length && range?.startContainer.childNodes[range.startOffset] === stand[0])
+      selection.setBaseAndExtent(
+        selection.anchorNode!,
+        selection.anchorOffset,
+        selection.focusNode!,
+        selection.focusOffset,
+      );
     // A no-break space is a space, as the browser's own copy writes it.
     return selection.toString().replaceAll("\u00a0", " ");
   } finally {
@@ -403,6 +422,9 @@ export function htmlOfSelection(
     const code = holders.findIndex((each) => each.tagName.toUpperCase() === "PRE");
     let html =
       code === -1 ? fromDom(fragment) : tag("pre", tag("code", textOf(codeText(fragment))));
+    // A selection inside the figure can clone just its button, leaving the figure here.
+    if (!html && at && isElement(at) && at.classList.contains("md-diagram"))
+      html = diagramLabel(fragment);
     for (const holder of holders.slice(code + 1)) {
       const name = holder.tagName.toUpperCase();
       if (name === "A") html = link(webAddress(holder.getAttribute("href")), html);
@@ -460,17 +482,44 @@ export const htmlQuote = (text: string) => tag("blockquote", htmlParagraph(text)
  * `MAX_COPY_BUILD_MS`, or when building it fails.
  */
 export function htmlTable(head: string[] | null, rows: string[][]): string | null {
-  const row = (cells: string[], cell: "th" | "td") => {
-    inTime();
-    return tag("tr", cells.map((each) => tag(cell, cellOf(each))).join(""));
-  };
-  return built(
-    () =>
-      tag(
-        "table",
-        (head ? tag("thead", row(head, "th")) : "") +
-          tag("tbody", rows.map((each) => row(each, "td")).join("")),
-      ),
-    MAX_COPY_BUILD_MS,
-  );
+  return built(() => {
+    // One row can exceed the whole copy. Check the clock once per ordinary row and at
+    // intervals within large ones, even when the text all belongs to one cell.
+    const chunk = 8_192;
+    let html = "<table>";
+    let checked = html.length;
+    const append = (part: string) => {
+      if (html.length + part.length > MAX_COPY_HTML_CHARS) throw new Error("table too long");
+      html += part;
+      if (html.length - checked >= chunk) {
+        inTime();
+        checked = html.length;
+      }
+    };
+    const row = (cells: string[], cell: "th" | "td") => {
+      append("<tr>");
+      for (let text of cells) {
+        append(`<${cell}>`);
+        while (text.length > chunk) {
+          // Keep a CRLF together so it still gives one line break.
+          const end = text[chunk - 1] === "\r" && text[chunk] === "\n" ? chunk + 1 : chunk;
+          append(cellOf(text.slice(0, end)));
+          text = text.slice(end);
+        }
+        append(cellOf(text));
+        append(`</${cell}>`);
+      }
+      append("</tr>");
+      inTime();
+      checked = html.length;
+    };
+    if (head) {
+      append("<thead>");
+      row(head, "th");
+      append("</thead>");
+    }
+    append("<tbody>");
+    for (const cells of rows) row(cells, "td");
+    return html + "</tbody></table>";
+  }, MAX_COPY_BUILD_MS);
 }

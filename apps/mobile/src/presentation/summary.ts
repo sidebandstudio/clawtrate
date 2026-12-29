@@ -2,7 +2,7 @@
 
 import type { Bot, Task } from "@clawtrate/core";
 import { rowTime } from "../../../../packages/ui/src/format.ts";
-import { isUnread, type SeenMap } from "../../../../packages/ui/src/unread.ts";
+import { isUnread, unseen, type SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { NO_BOTS_WORDS } from "../../../../packages/ui/src/whose.ts";
 
 export type RunState =
@@ -28,12 +28,6 @@ export type BotSummary = {
    */
   state: RunState | null;
 };
-
-/** Not opened since its latest activity. */
-function unseen(task: Task, seen: SeenMap): boolean {
-  const lastSeen = seen[task.key];
-  return lastSeen === undefined || (task.updatedAt ?? 0) > lastSeen;
-}
 
 /** A task's own state, as its row's mark says it. Opening a task clears done with failures. */
 export function taskState(task: Task, seen: SeenMap, onScreenKey: string | null): RunState | null {

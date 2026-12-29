@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { thoughtRaw } from "../../../../packages/ui/src/actions/raw-content.ts";
 import { RAW_WORDS } from "../../../../packages/ui/src/cards/raw-format.ts";
-import { useView, viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
+import { actionKey, useView, viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
 import { rawShown } from "../presentation/action-details.ts";
 import { useMachine } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
@@ -29,10 +29,10 @@ function ThoughtRaw({
   const raw = thoughtRaw(thought, {
     sessionKey: cards.sessionKey,
     on,
-    rawState: (id) => {
+    rawState: (id, runId) => {
       const panel = panels.get(id) ?? { asked: null };
       panels.set(id, panel);
-      return cards.rawState(id, panel);
+      return cards.rawState(id, panel, runId);
     },
   });
   useEffect(() => {
@@ -101,7 +101,7 @@ export function ThoughtLine({
 }) {
   const { c } = useTheme();
   const { thought } = row;
-  const viewKey = viewKeys.thought(thought.id, row.revision);
+  const viewKey = viewKeys.thought(actionKey(thought.segments[0]!), row.revision);
   const [open, setOpen] = useView<boolean>(cards.thoughtScope, viewKey, false);
   const [rawOpen, setRawOpen] = useView<boolean>(cards.thoughtScope, `raw:${viewKey}`, false);
   const label = actionWords.thoughtFor(

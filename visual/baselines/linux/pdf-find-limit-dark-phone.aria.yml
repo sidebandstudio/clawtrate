@@ -1,0 +1,7 @@
+- search:
+  - textbox "Find in this file": Survey sheet 110
+  - status: No matches
+  - button "Previous match" [disabled]
+  - button "Next match" [disabled]
+  - button "Close find"
+  - paragraph: Find searches only the preview, which shows the first 100 of 120 pages.

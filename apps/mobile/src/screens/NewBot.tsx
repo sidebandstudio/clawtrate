@@ -5,7 +5,7 @@ import {
   sameStamp,
   type ClawtrateState,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { Fragment, useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
   Keyboard,
@@ -16,16 +16,21 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { AskFirstChoice, RadioRow } from "../components/AskFirstChoice.tsx";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import type Svg from "react-native-svg";
 import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { createOutcome } from "../../../../packages/ui/src/bots/first-request.ts";
+import {
+  asksNotYetFact,
+  asksNotYetLine,
+  notYetOn,
+} from "../../../../packages/ui/src/bots/asks-not-yet.ts";
 import { DECIDES_WORDS, decidesItself } from "../../../../packages/ui/src/bots/decides-itself.ts";
 import { agentWord } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import {
   accountGroups,
   accountLine,
-  ASK_FIRST_CHOICES,
   ASK_FIRST_LABEL,
   accountParts,
   defaultRef,
@@ -44,13 +49,14 @@ import { useKeyboardHeight } from "../components/ComposerMenu.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
 import { Creature } from "../components/Creature.tsx";
+import { FreeModels } from "../components/FreeModels.tsx";
 import {
   capturePicture,
   CreaturePicker,
   PictureForCapture,
   PICKER_VARIATION,
 } from "../components/CreaturePicker.tsx";
-import { BackIcon, CheckIcon, ChevronIcon, CloseIcon } from "../components/icons.tsx";
+import { BackIcon, ChevronIcon, CloseIcon } from "../components/icons.tsx";
 import { Button, PageTitle, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import {
@@ -66,6 +72,7 @@ import {
   newBotSetup,
   NO_ACCOUNTS_POINTER,
   noAccountsOn,
+  offersFreeModels,
   PICTURE_FAILED,
   READ_ACCOUNTS_AGAIN,
   READING_ACCOUNTS,
@@ -163,7 +170,7 @@ function NewBot({
   onImport?: () => void;
   onStack: boolean;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const sheet = useSheetAnimation();
   const { fontScale, width, height } = useWindowDimensions();
   const wide = width > height;
@@ -237,6 +244,9 @@ function NewBot({
   // Only the engine keeps it; an agent it can't hold to ask first keeps working without asking.
   const canAskFirst = !decidesItself(state.engineAgents, plan?.provider);
   const permissions = canAskFirst ? (draft.permissions ?? "ask") : "full";
+  // Where its agent's bots can't ask yet, whether it works without asking is the person's to choose.
+  const notYet = canAskFirst && engine ? notYetOn(state, plan?.provider, null) : null;
+  const unchosen = notYet !== null && permissions === "ask";
   // On the engine, why the account chosen can't answer: Create stays off, and the line under it says.
   const chosen = on === undefined ? undefined : shared.find((a) => a.id === draft.account);
   const cantRun = chosen && on ? engineCreateLine(chosen, answering.length > 0, on) : null;
@@ -248,7 +258,7 @@ function NewBot({
     creation,
     working,
     problem,
-    admin && !!plan && hasJob && cantRun === null,
+    admin && !!plan && hasJob && cantRun === null && !unchosen,
     on,
   );
   const live = () => {
@@ -389,53 +399,29 @@ function NewBot({
       if (active.current) setWorking(false);
     }
   };
-  /** An account's choice, unless `picked` says what else it chooses. */
+  /** An account's choice. */
   const radio = (
     id: string,
     title: string,
     detail: string | null,
     accountId?: string,
     warn?: string,
-    picked?: { checked: boolean; onPress: () => void },
   ) => {
-    const checked = picked?.checked ?? draft.account === id;
     // On the engine, an account that can't answer says why and can't be chosen.
-    const unready = !picked && on !== undefined && !answering.some((a) => a.id === id);
+    const unready = on !== undefined && !answering.some((a) => a.id === id);
     const disabled = !admin || foot.busy || partial !== null || unready;
     return (
-      <Pressable
+      <RadioRow
         key={id}
-        testID={picked ? id : id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : "new-bot-account"}
-        accessibilityRole="radio"
-        accessibilityLabel={[title, accountId, detail].filter(Boolean).join(", ")}
-        accessibilityState={{ checked, disabled }}
+        id={id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : "new-bot-account"}
+        title={title}
+        under={accountId}
+        detail={detail}
+        warn={warn !== undefined}
+        checked={draft.account === id}
         disabled={disabled}
-        onPress={() => (picked ? picked.onPress() : setDraft({ account: id }))}
-        style={{
-          minHeight: 44,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 12,
-          backgroundColor: checked ? c["bg-selected"] : c["bg-bubble"],
-          borderRadius: 14,
-          padding: 12,
-        }}
-      >
-        <View style={{ flex: 1 }}>
-          <Txt weight="medium">{title}</Txt>
-          {!!accountId && (
-            <Txt size={13} style={{ fontFamily: FONTS.mono }}>
-              {accountId}
-            </Txt>
-          )}
-          {detail !== null && (
-            <Txt size={13} color={warn ? "warn" : "text-muted"}>
-              {detail}
-            </Txt>
-          )}
-        </View>
-        {checked && <CheckIcon color={c.text} />}
-      </Pressable>
+        onPress={() => setDraft({ account: id })}
+      />
     );
   };
   const gw = currentRead ? defaultRef(accounts) : null;
@@ -549,14 +535,29 @@ function NewBot({
                         const line = accountLine(account, accounts, bots, Date.now());
                         const state =
                           (on === undefined ? null : engineState(account, on)) ?? line.state?.word;
-                        return radio(
-                          account.id,
-                          redact(
-                            [providerName(account.provider), label].filter(Boolean).join(" · "),
-                          ),
-                          redact([line.kind, state, line.users].filter(Boolean).join(" · ")),
-                          id ? redact(id) : undefined,
-                          state,
+                        return (
+                          <Fragment key={account.id}>
+                            {radio(
+                              account.id,
+                              redact(
+                                [providerName(account.provider), label].filter(Boolean).join(" · "),
+                              ),
+                              redact([line.kind, state, line.users].filter(Boolean).join(" · ")),
+                              id ? redact(id) : undefined,
+                              state,
+                            )}
+                            {/* Where it waits for its free models, the way to them is here. */}
+                            {on !== undefined && offersFreeModels(account) && (
+                              <View style={{ padding: 12 }}>
+                                <FreeModels
+                                  account={account}
+                                  connection={connection}
+                                  computer={on}
+                                  testID={`new-bot-free-models-${account.id}`}
+                                />
+                              </View>
+                            )}
+                          </Fragment>
                         );
                       })}
                     </View>
@@ -605,21 +606,19 @@ function NewBot({
                 </View>
               )}
               {engine && plan && canAskFirst && (
-                <View
-                  accessibilityRole="radiogroup"
-                  accessibilityLabel={ASK_FIRST_LABEL}
-                  style={{ gap: 4 }}
-                >
-                  <Txt accessibilityRole="header" size={13} color="text-muted">
-                    {ASK_FIRST_LABEL}
-                  </Txt>
-                  {ASK_FIRST_CHOICES.map(({ id, name }) =>
-                    radio(`new-bot-ask-first-${id}`, name, null, undefined, undefined, {
-                      checked: permissions === id,
-                      onPress: () => setDraft({ permissions: id }),
-                    }),
-                  )}
-                </View>
+                <AskFirstChoice
+                  id="new-bot"
+                  value={permissions}
+                  why={
+                    notYet === null
+                      ? null
+                      : unchosen
+                        ? asksNotYetLine(notYet, redact(draft.name.trim()) || undefined)
+                        : asksNotYetFact(notYet)
+                  }
+                  disabled={!admin || foot.busy || partial !== null}
+                  onChoose={(permissions) => setDraft({ permissions })}
+                />
               )}
             </>
           ) : (
@@ -636,7 +635,6 @@ function NewBot({
                 autoFocus={draft.name.length === 0 && !atAccessibilitySize}
                 placeholder="Name"
                 placeholderTextColor={c["text-faint"]}
-                keyboardAppearance={scheme}
                 value={draft.name}
                 onChangeText={(name) => setDraft({ name })}
                 returnKeyType="next"

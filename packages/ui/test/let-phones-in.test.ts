@@ -157,6 +157,22 @@ describe("letting devices in, on this Mac's page", () => {
     expect(asked).toEqual([letIn("wifi"), letIn("wifi")]);
   });
 
+  it("#5752: Try again that finds the key unreadable still says that it tried, and one that is gone doesn't", async () => {
+    await open("wifi", [unreadable, unreadable, lost, lost]);
+    await press("Let devices in");
+    await press("Try again");
+    expect(alerts()).toEqual([
+      "Tried again, with the same result. Clawtrate can't read the key your devices check. Restart this Mac, then press Try again.",
+    ]);
+    expect(labels()).toEqual(["Try again", "Make a new key"]);
+    for (const _ of [1, 2]) {
+      await press("Try again");
+      expect(alerts()).toEqual([
+        "This Mac lost the key your devices check. To let devices in, make a new key.",
+      ]);
+    }
+  });
+
   it("#4124: a new key that couldn't be made says why and what to do next, with no command, and Cancel leaves the page as it was", async () => {
     await open("wifi", [
       lost,

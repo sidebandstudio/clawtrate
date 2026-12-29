@@ -23,7 +23,7 @@
   - status: Connected
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Your bots run on an agent on your computer.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -56,5 +56,5 @@
   - paragraph: OpenClaw or Hermes kept somewhere unusual, or copied from another computer.
   - paragraph: That folder wasn't checked because the connection changed. Choose it again.
   - button "Choose folder"
-  - paragraph: Sign-ins and keys never come over.
+  - paragraph: The sign-ins and keys that OpenClaw or Hermes keeps stay behind. A key saved in a chat, note, routine or skill can come along.
 - status

@@ -50,6 +50,7 @@
     - listitem:
       - button "Show all 5 bots": All 5 bots
   - status
+  - button "Bot teams"
   - button "Routines"
   - button "This Mac, running."
   - button "Settings"
@@ -69,6 +70,7 @@
       - button "More for your message"
     - group:
       - text: Messaged Marlow · Is $620,000 a fair price for 14 Willow Lane? Compare it with nearby sales. Waiting for you
+      - button "Open this message in Marlow's task": Open in Marlow
       - list:
         - listitem:
           - text: Otto sent
@@ -84,8 +86,8 @@
                 - radio "Count older ones too"
             - textbox "Type your own answer"
             - button "Send this answer" [disabled]
-      - button "Open this message in Marlow's task": Open in Marlow
     - group: Messaged Pip · When can 14 Willow Lane be toured this week? Sent
+    - button "Open this message in Pip's task": Open in Pip
     - group "Otto":
       - paragraph: Marlow is checking the price and Pip is finding a time. I'll put it together when both are back.
     - toolbar "Actions for Otto's message":
@@ -96,6 +98,6 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Stop everyone in Real estate"
-  - button "Send" [disabled]
+  - button "Send to Otto" [disabled]
   - status: "Otto: Marlow is checking the price and Pip is finding a time. I'll put it together when both are back. Marlow needs you"
 - status

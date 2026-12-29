@@ -16,11 +16,11 @@ import {
   previewOf,
   typeWords,
 } from "./work/artifact.ts";
+import type { FileSender } from "./work/file-sender.ts";
 import { formatSize } from "./work/files-format.ts";
 import { CodeBlock } from "./work/CodeBlock.tsx";
 import { WorkLinksContext } from "./work/links.tsx";
-import { PageFrame, useOnScreen, usePreparedPage } from "./work/PageFrame.tsx";
-import { useLiveFrame } from "./work/live-frame.ts";
+import { PageFrame, useLivePage, useOnScreen } from "./work/PageFrame.tsx";
 
 const LIMIT = formatSize(MAX_DRAWN_PAGE_BYTES);
 
@@ -253,12 +253,14 @@ export function HandedNote({
 function OpenInPane({
   taskKey,
   file,
+  sender,
   sentAt,
   shown,
   blockId,
 }: {
   taskKey: string;
   file: ChatFile;
+  sender: FileSender | null | undefined;
   sentAt: number | null;
   shown: ShownStamp;
   blockId: string;
@@ -271,10 +273,20 @@ function OpenInPane({
       className="button"
       data-size="sm"
       aria-label={`Open ${file.name} in the Work pane`}
-      onClick={() => open({ taskKey, file, sentAt, shown, rowId: blockId })}
+      onClick={() => open({ taskKey, file, sender, sentAt, shown, rowId: blockId })}
     >
       Open in the pane
     </button>
+  );
+}
+
+/** The row above names the file. Keep that name in the loading text for screen readers. */
+function LoadingPreview({ name }: { name: string }) {
+  return (
+    <div className="empty">
+      <span className="visually-hidden">{`Loading ${name}…`}</span>
+      <p aria-hidden="true">Loading preview…</p>
+    </div>
   );
 }
 
@@ -290,9 +302,8 @@ export function HandedPage({
 }) {
   const [onScreen, watch] = useOnScreen<HTMLDivElement>();
   const [read, retry] = useHandedText(taskKey, file, onScreen);
-  const live = useLiveFrame(onScreen && read.status === "shown");
   // Made ready only while it is alive; whatever goes wrong in that ends here, as a line.
-  const prepared = usePreparedPage(read.status === "shown" && live ? read.text : null);
+  const [live, prepared] = useLivePage(read.status === "shown" ? read.text : null, onScreen);
   const notDrawn = prepared !== null && prepared.status !== "ready";
   const drawn =
     !notDrawn &&
@@ -329,7 +340,7 @@ export function HandedPage({
           {prepared?.status === "ready" ? (
             <PageFrame srcdoc={prepared.srcdoc} title={`Page: ${file.name}`} />
           ) : read.status !== "shown" ? (
-            <span className="visually-hidden">{`Loading ${file.name}…`}</span>
+            <LoadingPreview name={file.name} />
           ) : null}
         </div>
       ) : notDrawn ? (
@@ -359,10 +370,12 @@ export function HandedPage({
 export function HandedCode({
   taskKey,
   file,
+  sender,
   sentAt,
 }: {
   taskKey: string;
   file: ChatFile;
+  sender: FileSender | null | undefined;
   sentAt: number | null;
 }) {
   const [onScreen, watch] = useOnScreen<HTMLDivElement>();
@@ -372,7 +385,14 @@ export function HandedCode({
   // Cut to what is drawn before any line is built; Copy and Save give the whole file.
   const preview = useMemo(() => (read.status === "shown" ? previewOf(read.text) : null), [read]);
   const open = (
-    <OpenInPane taskKey={taskKey} file={file} sentAt={sentAt} shown={shown} blockId={blockId} />
+    <OpenInPane
+      taskKey={taskKey}
+      file={file}
+      sender={sender}
+      sentAt={sentAt}
+      shown={shown}
+      blockId={blockId}
+    />
   );
   const waiting = read.status === "loading" || read.status === "waiting";
   // Under another gateway the row stands alone, as a row with no file does.
@@ -409,7 +429,7 @@ export function HandedCode({
         </>
       ) : waiting ? (
         <div className="handed-code-wait">
-          <span className="visually-hidden">{`Loading ${file.name}…`}</span>
+          <LoadingPreview name={file.name} />
         </div>
       ) : (
         <>

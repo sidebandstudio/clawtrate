@@ -10,7 +10,7 @@
   - group "Mac permissions":
     - heading "Mac permissions" [level=4]
     - button "How Mac permissions work"
-    - button "Screen Recording Off": Screen Recording See what’s on the screen. Off
+    - button "Screen Recording Off": Screen Recording See the main display while it’s awake and the Mac is unlocked. Off
     - button "Accessibility Off": Accessibility Move the pointer, click and type. Off
     - paragraph: Only you can approve a macOS permission. Choose one to open it in System Settings.
   - group "Bots on this Mac":
@@ -51,7 +51,7 @@
   - dialog "Computer use":
     - heading "Computer use" [level=2]
     - button "Close"
-    - text: 1. Choose what a bot may do Let it only see the screen, or use the pointer and keyboard too. 2. Set up the Mac Screen Recording lets a bot see the screen. Accessibility lets it click and type. 3. Approve a task A bot asks before each session, unless you let it go ahead. You can watch, take control or stop.
+    - text: 1. Choose what a bot may do Let it only see the screen, or use the pointer and keyboard too. 2. Set up the Mac Screen Recording lets a bot see the screen. Accessibility lets it click and type. Clawtrate needs both, even for a bot on View only. 3. Approve access Choose how long to allow access from the options shown. You can watch, take control or stop.
     - paragraph:
       - link "Read the guide":
         - /url: https://clawtrate.dev/docs/#watch-a-bot-s-computer

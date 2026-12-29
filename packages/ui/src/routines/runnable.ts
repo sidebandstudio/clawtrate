@@ -1,10 +1,36 @@
 // When Run now is offered where a run of a routine is told of, on the Mac and on iPhone, and the
-// chat the run it started is in. No React and no DOM: the iPhone app imports it too.
-import type { ConnectionState, Routine, Task } from "@clawtrate/core";
+// chat the run it started is in; and where Make routine is. No React and no DOM: the iPhone app
+// imports it too.
+import {
+  listedBots,
+  type ClawtrateState,
+  type ConnectionState,
+  type MissedRun,
+  type Routine,
+  type Task,
+  type Transcript,
+} from "@clawtrate/core";
 
 export function canManage(connection: ConnectionState): boolean {
   return connection.status === "connected" && connection.canManage;
 }
+
+/**
+ * The bot whose routines Make routine starts in this chat (#5961): its own bot, listed, for someone
+ * who may make routines. Null in a bot team's chat, whose messages a routine of one bot would lose.
+ */
+export const routineBotOf = (state: ClawtrateState, task: Task): string | null =>
+  canManage(state.connection) &&
+  !task.teamChat &&
+  listedBots(state).some((bot) => bot.id === task.botId)
+    ? task.botId
+    : null;
+
+/** Whether its runs go to a bot team's chat, where the engine lets a routine keep no files. */
+export const inTeamChat = (state: ClawtrateState, routine: Routine): boolean =>
+  state.tasksByBot[routine.botId]?.some(
+    (task) => task.key === routine.sharedSessionKey && task.teamChat !== undefined,
+  ) === true;
 
 export const running = (routine: Routine) =>
   routine.runningAt !== null || routine.lastTurn === "running";
@@ -31,6 +57,30 @@ export function failedRunOffer(
   // A run skipped since did nothing the failed one was for.
   const ranSince = routine?.lastStatus !== "skipped" && (routine?.lastRunAt ?? 0) > at;
   return ranSince ? null : routine;
+}
+
+/** The routine `line` offers to run, or null: gone, another person's, run since, or a later line. */
+export function runsMissed(
+  line: MissedRun,
+  { taskKey, items }: { taskKey: string; items: Transcript["items"] },
+  routines: readonly Routine[],
+  /** Its bot's chats. */
+  tasks: readonly Task[],
+  connection: ConnectionState,
+): Routine | null {
+  const routine = runnable(line.routineId, routines, connection);
+  // Its last run is still one of those, of either kind: a run skipped for a used-up plan after a
+  // missed one leaves no line of its own. Not one skipped at a limit after it ran.
+  if (routine?.lastStatus !== "skipped") return null;
+  if (routine.lastSkip !== "missed" && routine.lastSkip !== "plan-out") return null;
+  const newest = items.findLast((item) => item.missedRun?.routineId === line.routineId);
+  if (newest?.missedRun !== line) return null;
+  // A chat one of its later runs made holds the later line, if that was missed too.
+  const later = tasks.some(
+    ({ key, routine: made }) =>
+      key !== taskKey && made?.id === line.routineId && made.at > (line.dueAt ?? 0),
+  );
+  return later ? null : routine;
 }
 
 /** The chat of a run Run now started: the routine's own, or one of its bot's `chats` not there before. */

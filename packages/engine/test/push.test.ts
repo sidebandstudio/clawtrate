@@ -26,6 +26,7 @@ import {
 } from "../src/index.ts";
 import {
   answerableApproval,
+  botCodeOf,
   createPushNotifier,
   pushAllowed,
   pushKindOf,
@@ -41,6 +42,7 @@ import {
 } from "../src/devices/brief.ts";
 import type { From } from "../src/turns/speaker.ts";
 import type { StateView, StoredEvent } from "../src/types.ts";
+import { BOT_CODE_EXAMPLE } from "./bot-code-example.ts";
 import { addDevice, addPerson, BEFORE_PUSH_KEY, recordPath, testRecord } from "./helpers.ts";
 import { openBrief } from "./open-brief.ts";
 import { standInSender, type StandInSender } from "./push-sender.ts";
@@ -107,7 +109,8 @@ async function pairDevice(port: number, me: Peer, name = "Phone") {
   const peer = await connect(port);
   peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
   const welcome = await peer.next();
-  expect(welcome).toMatchObject({ t: "welcome", pushKinds: true, routineRestore: true });
+  const says = { pushKinds: true, pushBotCode: true, routineRestore: true };
+  expect(welcome).toMatchObject({ t: "welcome", ...says });
   return { peer, ...(welcome as { device: { id: string; token: string } }).device };
 }
 
@@ -222,6 +225,8 @@ describe("a device's push address", () => {
       { tasks: [{ taskId: "", on: true }] },
       { tasks: { taskId: "task", on: true } },
       { tasks: [{ taskId: "task", on: true, until: 0 }] },
+      { botCode: false },
+      { botCode: "yes" },
     ];
     const kept = () => {
       const db = new DatabaseSync(path, { readOnly: true });
@@ -485,6 +490,19 @@ describe("pushKindOf", () => {
   });
 });
 
+it("#6093: a message that had failed already isn't told of again when its program refuses it late", () => {
+  const ended = (more: Record<string, unknown>) =>
+    pushKindOf(
+      {
+        kind: "turn.ended",
+        payload: { turnId: "turn", status: "failed", failureKind: "other", ...more },
+      } as unknown as StoredEvent,
+      {} as StateView,
+    );
+  expect(ended({})).toBe("failed");
+  expect(ended({ late: true })).toBeUndefined();
+});
+
 describe("sealBrief", () => {
   it("F-709: seals RFC 8291's example to the RFC's own bytes", () => {
     // RFC 8291, section 5: the example's keys, salt and words, published for this check.
@@ -639,6 +657,15 @@ describe("briefOf", () => {
 });
 
 describe("pushAllowed", () => {
+  it("#6376: choices kept with the mark for the bot's code decide as they do without it", () => {
+    // All that an engine from before it does with them.
+    for (const choices of [{}, { off: ["ada"] }, { offKinds: ["finished" as const] }]) {
+      const told = (each: Parameters<typeof pushAllowed>[0]) =>
+        pushAllowed(each, "finished", "ada", "task-1", 0);
+      expect(told({ ...choices, botCode: true })).toBe(told(choices));
+    }
+  });
+
   const at = (hour: number, minute = 0) => ({ hour, minute });
   const paris = { from: at(22), to: at(8), timeZone: "Europe/Paris" };
 
@@ -718,6 +745,29 @@ describe("pushBody", () => {
     }
   });
 
+  it("#6376: a device that takes a code for the bot gets it with a key and the task's id without one, and any other the bot's id", () => {
+    const { auth, engineId, botId, code } = BOT_CODE_EXAMPLE;
+    expect(botCodeOf(auth, engineId, botId)).toBe(code);
+    const key = { ...phoneKey().key, auth };
+    const moment = { kind: "finished" as const, engineId, botId, taskId: "task-1", brief: "Done" };
+    const sentAs = (...how: [PushKey | null, boolean?]) =>
+      (JSON.parse(pushBody("a", moment, ...how)) as { botId: string }).botId;
+    expect([sentAs(key, true), sentAs(null, true)]).toEqual([code, "task-1"]);
+    expect([sentAs(key), sentAs(null), sentAs(key, false)]).toEqual([botId, botId, botId]);
+  });
+
+  it("#6376: one bot has another code on each iPhone, on each computer and beside each other bot", () => {
+    const { auth, engineId, botId, code } = BOT_CODE_EXAMPLE;
+    const codes = [
+      code,
+      botCodeOf(phoneKey().key.auth, engineId, botId),
+      botCodeOf(auth, "3f0c2b9e-5d14-4a67-8b21-9e7d6c5a4f31", botId),
+      botCodeOf(auth, engineId, "ben"),
+    ];
+    expect(new Set(codes).size).toBe(codes.length);
+    for (const each of codes) expect(each).toMatch(/^[A-Za-z0-9_-]{22}$/);
+  });
+
   it("takes the sender's address from the environment, https only, and says when one set can't be used", () => {
     expect(pushUrlFrom({})).toEqual({});
     expect(pushUrlFrom({ CLAWTRATE_ENGINE_PUSH_URL: " " })).toEqual({});
@@ -762,7 +812,7 @@ describe("pushBody", () => {
       url: `http://127.0.0.1:${port}/notify`,
       clock: manualClock(),
       gone: () => {},
-      keeps: () => true,
+      kept: () => undefined,
       log: (line) => lines.push(line),
     });
     onTestFinished(() => notifier.close());
@@ -1006,6 +1056,70 @@ describe("notifications to a closed device", () => {
         expect(phone.open(bodies[3]!.brief!)).toBe("Private question?");
       }
     }
+  });
+
+  it("#6376: a device that asked for it is sent a code for the bot, also after a restart, and nothing it gave the engine to make that from", async () => {
+    const sender = await standInSender();
+    const home = join(tempDir("engine-push-"), "home");
+    const options = { pushUrl: sender.url, home };
+    const first = await engineWith([[ANSWERABLE]], options);
+    const { botId, taskId } = await botAndTask(first.me);
+    const phones = { one: phoneKey(), two: phoneKey() };
+    const { engineId } = first.engine;
+    const devices = [
+      { address: "one", key: phones.one.key, botCode: true },
+      { address: "two", key: phones.two.key, botCode: true },
+      { address: "keyless", botCode: true },
+      { address: "before", key: phoneKey().key },
+      { address: "before-keyless" },
+    ];
+    const texts: string[] = [];
+    for (const { address, ...given } of devices) {
+      const device = await closedDevice(first.engine.port, first.me, address, given);
+      texts.push(...device.peer.texts);
+    }
+    const codes = [phones.one, phones.two].map(({ key }) => botCodeOf(key.auth, engineId, botId));
+    const expected = {
+      ...{ one: codes[0], two: codes[1], keyless: taskId },
+      ...{ before: botId, "before-keyless": botId },
+    };
+    /** By address, what stands for the bot in the last body sent there. */
+    const sentAs = () =>
+      Object.fromEntries(parsed(sender).map((body) => [body.address, body.botId] as const));
+
+    await message(first.me, taskId, "request.changed");
+    await sender.received(5);
+    expect(sentAs()).toEqual(expected);
+    const listed = await ask(first.me, "read", "devices.list");
+    await first.engine.close();
+
+    const second = await engineWith([[say("Again")]], options);
+    second.me.send({ t: "follow", stream: "task", taskId });
+    await until(second.me, (frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+    await message(second.me, taskId);
+    await sender.received(10);
+    expect(parsed(sender).slice(5)).toHaveLength(5);
+    expect(sentAs()).toEqual(expected);
+    await second.engine.close();
+
+    // What it is made from is in no part of what was sent, the sealed words among them.
+    for (const [address, { key, open }] of Object.entries(phones)) {
+      const briefs = parsed(sender).flatMap((body) =>
+        body.address === address && body.brief !== undefined ? [open(body.brief)] : [],
+      );
+      expect(briefs).toEqual(["Wants to run a command", "Again"]);
+      expect([...sender.bodies, ...briefs].join("\n")).not.toContain(key.auth);
+    }
+    // Nor is it, or the code, in what the engine says, logs or keeps of what happened.
+    const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+    onTestFinished(() => db.close());
+    const kept = ["events", "effects", "receipts"].flatMap((table) =>
+      db.prepare(`SELECT * FROM ${table}`).all(),
+    );
+    const said = [first.me.texts, second.me.texts, texts, first.lines, second.lines].flat();
+    const all = JSON.stringify([kept, said, listed]);
+    for (const secret of [phones.one.key.auth, phones.two.key.auth, ...codes])
+      expect(all).not.toContain(secret);
   });
 
   it("#3754: names an answerable approval to a device that may answer it, whose answer resolves it as the card's does", async () => {
@@ -1390,11 +1504,14 @@ describe("notifications to a closed device", () => {
       const { commit, chat, runs, told, end, ask } = await people();
       const turns = [FROM.me, FROM.kit, FROM.sam].map((from) => runs(chat(from), from));
       for (const personId of ["noor", "kit", "sam"]) commit("person.remove", { personId });
-      for (const turnId of turns) {
-        for (const kind of ["question", "approval"] as const)
-          expect(await told(1, () => ask(turnId, kind))).toEqual([`${kind} marked`]);
-        expect(await told(1, () => end(turnId))).toEqual(["finished marked"]);
+      const [mine, ...theirs] = turns;
+      for (const kind of ["question", "approval"] as const) {
+        expect(await told(1, () => ask(mine!, kind))).toEqual([`${kind} marked`]);
+        // Their runs were asked to stop as they were removed, so these ask nothing new (#6144).
+        for (const turnId of theirs) expect(await told(0, () => ask(turnId, kind))).toEqual([]);
       }
+      for (const turnId of turns)
+        expect(await told(1, () => end(turnId))).toEqual(["finished marked"]);
     });
 
     it("#3617: with one person on the engine every device is told of all of it", async () => {
@@ -1564,6 +1681,43 @@ describe("notifications to a closed device", () => {
     await sender.received(2);
     await settle();
     expect(parsed(sender).map((body) => body.address)).toEqual(["kept-address", "paired-again"]);
+  });
+
+  it("#6091: a routine's reply in the chat somebody is at isn't sent to their phone, and is once they leave", async () => {
+    const sender = await standInSender();
+    const { engine, me } = await engineWith([[say("One"), say("Two"), say("Three")]], {
+      pushUrl: sender.url,
+    });
+    const { botId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    const { made } = await command(me, "checkin.create", {
+      botId,
+      name: "Inbox",
+      text: "Check the inbox.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+      target: "one-task",
+    });
+    const checkInId = (made as string[])[0]!;
+    const run = () => command(me, "checkin.run", { checkInId });
+    await run();
+    await sender.received(1);
+    const runs = await ask(me, "read", "checkin.runs", { checkInId });
+    const { taskId } = (runs as { value: { runs: { taskId: string }[] } }).value.runs[0]!;
+    me.send({ t: "follow", stream: "task", taskId });
+    await until(me, (frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+
+    expect(await ask(me, "call", "task.present", { taskId })).toEqual({ value: null });
+    await run();
+    await eventOf(me, taskId, "turn.ended");
+    await settle();
+    expect(sender.bodies).toHaveLength(1);
+    await ask(me, "call", "task.present", { taskId: null });
+    await run();
+    await sender.received(2);
+    expect(parsed(sender).map((body) => [body.kind, body.taskId])).toEqual([
+      ["routine", taskId],
+      ["routine", taskId],
+    ]);
   });
 
   it("#5276: sends nothing for a routine's runs skipped while its bot's plan is used up", async () => {
@@ -1797,6 +1951,31 @@ describe("notifications to a closed device", () => {
     }
     await settle();
     expect(sender.bodies).toHaveLength(1);
+    expect(lines).toEqual([]);
+  });
+
+  it("#6376: a retry carries a code for the bot when the device asked for one since the first attempt", async () => {
+    const sender = await standInSender();
+    const { engine, me, clock, lines } = await engineWith([[say("One")]], { pushUrl: sender.url });
+    const { botId, taskId } = await botAndTask(me);
+    const device = await closedDevice(engine.port, me);
+    sender.answerNext(503);
+    await message(me, taskId);
+    await sender.received(1);
+    const peer = await connect(engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: device.token });
+    await until(peer, ({ t }) => t === "welcome");
+    const { key } = phoneKey();
+    expect(
+      await ask(peer, "call", "device.push.set", { address: ADDRESS, key, botCode: true }),
+    ).toEqual({ value: null });
+    while (sender.bodies.length < 2) {
+      clock.advance(PUSH_RETRY_MS);
+      await sleep(10);
+    }
+    const [first, retry] = sender.bodies.map((body) => JSON.parse(body) as Record<string, string>);
+    expect(first!.botId).toBe(botId);
+    expect(retry).toEqual({ ...first, botId: botCodeOf(key.auth, first!.engineId!, botId) });
     expect(lines).toEqual([]);
   });
 

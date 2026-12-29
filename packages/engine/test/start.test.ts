@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
   ScriptedAgent,
+  UnansweredError,
   type AgentAdapter,
   type AgentCapabilities,
   type ScriptStep,
@@ -503,13 +504,13 @@ describe("starting the engine", () => {
     expect(existsSync(folder)).toBe(false);
   });
 
-  it("keeps a steered message the closing engine could not hand on, and gives it its own turn at the next start", async () => {
+  it("#6093: a steered message the closing engine never heard was taken isn't given again at the next start", async () => {
     const home = newHome();
     const gate = deferred();
     const steering = reached(() => gate.promise);
-    // The agent refuses the steering only once the engine is closing.
-    const refuse = () => gate.reject(new Error("The agent would not take it."));
-    const first = scripted([ASK], { steer: steering.hook, close: refuse }, { canSteer: true });
+    // The agent had said nothing of the steering when the engine closed.
+    const unanswered = () => gate.reject(new UnansweredError("The session is closed."));
+    const first = scripted([ASK], { steer: steering.hook, close: unanswered }, { canSteer: true });
     const { engine } = await start(home, first.agents);
     let peer = await owner(engine.port);
     const { taskId } = await botAndTask(peer);
@@ -519,10 +520,14 @@ describe("starting the engine", () => {
     await steering.was;
     await engine.close();
 
-    const again = (await start(home, scripted([say("Later")]).agents)).engine;
-    peer = await owner(again.port);
-    const shown = await snapshotWhen(peer, taskId, replied("Later"));
-    expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped", "finished"]);
+    const next = scripted([say("Later")]);
+    peer = await owner((await start(home, next.agents)).engine.port);
+    const shown = await snapshotWhen(peer, taskId, ({ turns }) => turns.length === 2);
+    expect(shown.turns).toMatchObject([
+      { status: "stopped" },
+      { status: "failed", failureKind: "other", handed: true },
+    ]);
+    expect(next.agent.prompts).toEqual([]);
   });
 
   it("keeps an answer the closing engine could not hand on, and forwards it at the next start", async () => {

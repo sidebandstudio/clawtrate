@@ -89,13 +89,13 @@ export function useReadingView({
   const wasWide = useRef(wide);
   useEffect(() => {
     if (wasWide.current && !wide) {
-      const opener = document.querySelector<HTMLElement>('[data-testid="artifact-wide"]');
+      const opener = rootRef.current?.querySelector<HTMLElement>('[data-testid="artifact-wide"]');
       const lost = document.activeElement === document.body || !document.activeElement;
-      if (opener && (lost || opener.closest(".artifact-reader")?.contains(document.activeElement)))
-        opener.focus();
+      if (opener && (lost || rootRef.current?.contains(document.activeElement)))
+        opener.focus({ preventScroll: true });
     }
     wasWide.current = wide;
-  }, [wide]);
+  }, [wide, rootRef]);
 
   return {
     pages,

@@ -258,6 +258,19 @@ describe("where a passage of a presentation or a Word document is", () => {
     expect(headingWhere("Say \u2067hi\u2069")).toBe("under Say ⟨U+2067⟩hi⟨U+2069⟩");
   });
 
+  it("#1627: a Word heading counts each direction code as shown and never cuts one in two", () => {
+    const code = "⟨U+2066⟩";
+    expect(headingWhere("\u2066".repeat(80))).toBe(`under ${code.repeat(9)}…`);
+    const exact = "a".repeat(72);
+    expect(headingWhere(`${exact}\u2066`)).toBe(`under ${exact}${code}`);
+    expect(headingWhere(`${exact}\u2066b`)).toBe(`under ${exact}…`);
+    const prefix = "a".repeat(70);
+    const where = headingWhere(`\u2066${prefix}e\u0301nd`, true);
+    expect(where).toBe(`in a table under ${code}${prefix}…`);
+    const quote: Quote = { title: "trail-report.docx", where, text: "Boards", cut: false };
+    expect(splitQuotes(quotedMessage([quote], "Why?")).quotes).toEqual([quote]);
+  });
+
   it("#1370: is read back from the message in every form, a heading's double quotes and colons included", () => {
     for (const where of [
       slidesWhere(3, 3),

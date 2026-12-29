@@ -53,7 +53,7 @@ const ended = (key: string) => task(key, { status: "idle" });
 const failed = (key: string) => task(key, { status: "failed" });
 
 /** The desktop host's notifications on Windows, through Electron's over the toast stand-in. */
-async function windowsHost() {
+async function windowsHost(homes?: Parameters<typeof startNotifications>[0]["homes"]) {
   const windows = windowsToastCenter();
   const notifications = startNotifications({
     system: electronNotifier(windows.Notification, {
@@ -64,6 +64,7 @@ async function windowsHost() {
     }),
     file: { read: async () => null, write: async () => {} },
     platform: "win32",
+    ...(homes && { homes }),
     focused: () => false,
     current: () => now,
     now: () => new Date(2026, 11, 23, 12, 0).getTime(),
@@ -168,6 +169,44 @@ it("#3924: on Windows a request that stops waiting before its toast is made is c
   expect(windows.states()).toEqual(["gone", "banner", "coming"]);
   windows.fail(windows.toasts[2]!);
   expect(windows.states()).toEqual(["gone", "banner", "gone"]);
+});
+
+it("#3924: removing a computer after answering a question still closes its late Windows toast", async () => {
+  const key = "agent:marlow:a";
+  const removed = { state: state([task(key)]), handlingEvent: () => true };
+  const kept = { state: state([task(key)]), handlingEvent: () => true };
+  const clients = new Map([
+    ["removed", removed],
+    ["kept", kept],
+  ]);
+  const { windows, notifications, update } = await windowsHost({
+    homeClients: () => clients,
+    useBotHome: () => false,
+  });
+  update(kept.state, false);
+  removed.state = state([askingFor(key, "q1")]);
+  kept.state = state([askingFor(key, "q1")]);
+  update(kept.state);
+  removed.state = state([ended(key)]);
+  update(kept.state);
+  clients.delete("removed");
+  update(kept.state);
+  expect(windows.states()).toEqual(["coming", "coming"]);
+
+  // Electron only holds weak references. Both toasts still need their own show listener.
+  await collectGarbage();
+  const heard = windows.toasts.map((toast) => toast.heard?.deref() !== undefined);
+  windows.make();
+  const shown = windows.states();
+  for (const toast of windows.toasts) windows.timeOut(toast);
+  const inCenter = windows.states();
+  notifications.stop();
+  expect({ heard, shown, inCenter, afterQuit: windows.states() }).toEqual({
+    heard: [true, true],
+    shown: ["gone", "banner"],
+    inCenter: ["gone", "center"],
+    afterQuit: ["gone", "gone"],
+  });
 });
 
 it("#3924: on Windows the limit: a toast closed as its banner goes to Action Center, before Electron hears, stays there", async () => {

@@ -3,8 +3,8 @@
 // found to be the one known (`ownMarkAsk`), and names the account whose password it is. A press sends
 // what was typed and leaves a new, empty field. The field is emptied as it goes, too: when the sheet
 // is closed, or the host says that nothing may be asked for any more, as when this computer sleeps.
-// What isn't done yet there is then not done.
-import type { OwnMarkAsk, OwnMarkTry } from "@clawtrate/core";
+// What isn't done yet there is then not done. A connection that went is said in the sheet.
+import type { OwnMarkAsk, OwnMarkEnd, OwnMarkTry } from "@clawtrate/core";
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { PhoneSheetHead } from "../PhoneCodeSheet.tsx";
@@ -52,7 +52,7 @@ export function MarkPassword({
   /** Presses so far: each leaves a field of its own. */
   const [presses, setPresses] = useState(0);
   const busy = useRef(false);
-  const over = useRef(false);
+  const over = useRef<OwnMarkEnd | null>(null);
   /** An input that goes, as at each press, is left empty. */
   const holds = useCallback((input: HTMLInputElement) => {
     field.current = input;
@@ -67,6 +67,7 @@ export function MarkPassword({
     input.value = "";
     return bridge.invoke({ type: "ownMarkPassword", homeId, password });
   };
+  const leave = (how: OwnMarkEnd) => (how === "lost" ? onTried("lost") : onOver());
   const press = async () => {
     const input = field.current;
     if (busy.current || input === null || input.value === "") return;
@@ -80,23 +81,23 @@ export function MarkPassword({
     busy.current = false;
     if (kind === "marked") return onMarked();
     if (kind !== "wrong" && kind !== "failed" && kind !== "stopped") return onTried(kind);
-    if (over.current) return onOver();
+    if (over.current !== null) return leave(over.current);
     setRunning(false);
     if (kind !== "wrong") onFailed();
     setProblem(kind === "wrong" ? W.wrongPassword : W.tried("failed", here, there));
   };
-  const ended = useEffectEvent(() => {
-    over.current = true;
+  const ended = useEffectEvent((how: OwnMarkEnd) => {
+    over.current = how;
     // One that runs has nothing in the field, and says itself how it ended.
-    if (!busy.current) onOver();
+    if (!busy.current) leave(how);
   });
   useEffect(() => {
     let here = true;
-    over.current = false;
-    const end = () => {
-      if (here) ended();
+    over.current = null;
+    const end = (how: OwnMarkEnd) => {
+      if (here) ended(how);
     };
-    void bridge.invoke({ type: "ownMarkEnd", id }).then(end, end);
+    void bridge.invoke({ type: "ownMarkEnd", id }).then(end, () => end("replaced"));
     return () => {
       here = false;
     };

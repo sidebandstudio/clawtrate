@@ -5,12 +5,13 @@
 
 import {
   retryable,
+  type Bot,
   type ConnectionState,
   type CopyPlan,
   type CopyRow,
   type GatewayAccount,
 } from "@clawtrate/core";
-import { atStart } from "../format.ts";
+import { atStart, engineMachine } from "../format.ts";
 import { EFFORT_LABEL } from "./words.ts";
 
 /** Whether this connection can duplicate: offline and below admin are said, never offered. */
@@ -29,6 +30,18 @@ export function copyUnavailable(name: string, offer: CopyOffer, on?: string): st
   if (offer === "needs-admin") return `Duplicating ${name} needs admin access.`;
   return null;
 }
+
+/** Why the engine copies no bot that works on another computer, in its own words. */
+export const copyElsewhere = (name: string) =>
+  `${name} works on another computer, so Clawtrate can't duplicate it yet.`;
+
+/** Why Duplicate… isn't offered for this bot on this connection; null when it is. */
+export const duplicateReason = (
+  bot: Pick<Bot, "name" | "worksOn">,
+  connection: ConnectionState,
+): string | null =>
+  copyUnavailable(bot.name, copyOffer(connection), engineMachine(connection)) ??
+  (bot.worksOn === undefined ? null : copyElsewhere(bot.name));
 
 export const NAME_LABEL = "Name of the copy";
 export const defaultCopyName = (name: string) => `${name} copy`;

@@ -55,7 +55,7 @@ import {
 } from "../../../../packages/ui/src/cards/model.ts";
 import { cutWords, type CutRef } from "../../../../packages/ui/src/message-words.ts";
 import type { RawContent } from "../../../../packages/ui/src/cards/raw.ts";
-import { viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
+import { actionKey, viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
 import { scrubText, type ShownRaw } from "./action-details.ts";
 import { createLast } from "./kept.ts";
 
@@ -82,13 +82,15 @@ export function isMessagedStep(step: Step | undefined): boolean {
 }
 
 /**
- * What a card's open state is kept under (`view-state.ts`): a Messaged card's under its call's id,
- * as the action card it was drawn as before is; a receiving card's under its message's item.
+ * What a card's open state is kept under (`view-state.ts`): a Messaged card's under its call's id
+ * and run, as the action card it was drawn as before is; a receiving card's under its message's item.
  */
 export function messagedKey(
-  row: { kind: "messaged"; callId: string } | { kind: "received"; itemId: string },
+  row: { kind: "messaged"; callId: string; runId: string } | { kind: "received"; itemId: string },
 ): string {
-  return row.kind === "messaged" ? viewKeys.call(row.callId) : `received:${row.itemId}`;
+  return row.kind === "messaged"
+    ? viewKeys.call(actionKey({ id: row.callId, runId: row.runId }))
+    : `received:${row.itemId}`;
 }
 
 /**
@@ -148,6 +150,7 @@ export type RawSource =
   | {
       kind: "call";
       stepId: string;
+      runId: string;
       toolName: string;
       startedAt: number | null;
       endedAt: number | null;
@@ -321,6 +324,7 @@ export function messagedView(
     raw: {
       kind: "call",
       stepId: card.stepId,
+      runId: card.runId,
       toolName: step?.toolName ?? BOT_MESSAGE_TOOL,
       startedAt: card.requestedAt,
       endedAt: card.endedAt,

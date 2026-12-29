@@ -164,6 +164,7 @@ describe("bringing bots over through the client", () => {
       return shown?.status === "ready" && shown.items.length > 0 && shown.items;
     });
     const line = items.at(-1)!;
+    // Nothing in this home says who wrote there, so its bot doesn't go on from it by itself.
     expect(line).toMatchObject({
       role: "system",
       blocks: [],
@@ -172,6 +173,23 @@ describe("bringing bots over through the client", () => {
     // Nor is it a search result.
     const found = await me.apply({ type: "searchMessages", query: "brought over", botId: null });
     expect(found.hits).toEqual([]);
+  });
+
+  it("#6695: a chat outside Main, found by search, says where it was brought over from", async () => {
+    const { me, result } = await broughtOver();
+    const botId = result.bots[0]!.botId!;
+    const { hits } = await me.apply({ type: "searchMessages", query: "Hi again", botId });
+    const chat = me.client.state.tasksByBot[botId]!.find((task) => !task.isMain)!;
+    expect(hits.map((hit) => hit.sessionKey)).toEqual([chat.key]);
+    await me.apply({ type: "openSession", key: chat.key });
+    const items = await until(me.client, (state) => {
+      const shown = state.transcripts[chat.key];
+      return shown?.status === "ready" && shown.items.length > 0 && shown.items;
+    });
+    expect(items.flatMap(({ engineLine }) => engineLine ?? [])).toEqual([
+      { kind: "fresh-start", product: "openclaw", at: expect.any(Number) },
+    ]);
+    expect(items.at(-1)?.engineLine).toBeDefined();
   });
 
   it("F-751: one Undo removes both bots of a run across two agents", async () => {
@@ -597,6 +615,8 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
 
   it.each([
     ["one it couldn't make", { botFailed: 1 }, ["pebble"]],
+    ["one whose folder was missing", { botMissing: 1 }, ["pebble"]],
+    ["one stopped part way", { folderReplaced: 1 }, ["pebble", "scout"]],
     ["two ready ones", {}, ["pebble", "scout"]],
   ])(
     "removes only bots a window may see, %s included, whatever it is asked",

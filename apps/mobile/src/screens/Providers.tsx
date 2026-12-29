@@ -37,12 +37,14 @@ import {
   FIRST_RUN_WORDS,
 } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { useAgentSignIn } from "../agent-sign-in.ts";
+import { FreeModels } from "../components/FreeModels.tsx";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { SheetHeader } from "../components/SheetHeader.tsx";
 import { SettingsDivider, SettingsGroup, SettingsRow } from "../components/SettingsRows.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
 import { Button, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
+import { offersFreeModels } from "../presentation/new-bot.ts";
 import { useRuntime } from "../runtime.ts";
 import { copyAndSay } from "./SelectText.tsx";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -173,6 +175,19 @@ export function Providers({
                   strong
                   testID={`provider-${account.id}`}
                 />
+                {offersFreeModels(account) && (
+                  <>
+                    <SettingsDivider />
+                    <View style={{ padding: S["space-4"] }}>
+                      <FreeModels
+                        account={account}
+                        connection={connection}
+                        computer={computer}
+                        testID={`provider-free-models-${account.id}`}
+                      />
+                    </View>
+                  </>
+                )}
                 {!isAgentsOwn(account) && connection.canManage && runsComputer(connection) && (
                   <>
                     <SettingsDivider />
@@ -327,7 +342,7 @@ function RenameSheet({
   onRename: (rename: Rename | null) => void;
 }) {
   const { send, redact, client } = useRuntime();
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const sheet = useSheetAnimation();
   const { draft, was } = rename;
   const close = () => onRename(null);
@@ -416,7 +431,6 @@ function RenameSheet({
             returnKeyType="done"
             submitBehavior="blurAndSubmit"
             onSubmitEditing={() => void save()}
-            keyboardAppearance={scheme}
             style={{
               minHeight: TOUCH.large,
               paddingHorizontal: S["space-3"],

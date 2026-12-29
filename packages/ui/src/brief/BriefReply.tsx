@@ -15,10 +15,12 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import type {
   Bot,
@@ -45,11 +47,14 @@ import { QuestionCardView } from "../cards/QuestionCard.tsx";
 import { clockTime, longDay, rowTime, shortDay } from "../format.ts";
 import { ChevronIcon, ClockIcon, DocumentIcon, FileIcon, LinkIcon, ReplyIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { itemText } from "../message-words.ts";
+import { cutOf, itemText } from "../message-words.ts";
+import { transcriptInSync } from "../live-flags.ts";
+import { readRoster, rosterScope } from "../roster.ts";
+import { liveRead } from "../task-model.ts";
 import { awayWords } from "../background-engine.ts";
 import { missedRunWords } from "../routines/schedule.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
-import { quotedAs } from "../whose.ts";
+import { quotedAs, sentBy } from "../whose.ts";
 import { AT_ATTRIBUTE, indexBrief, keepStoredWords } from "./quote.ts";
 import { RepeatBrief } from "./Repeat.tsx";
 import { readLine } from "./words.ts";
@@ -453,16 +458,34 @@ type Asked =
 
 function askedOf(state: ClawtrateState, answer: BriefAnswer): Asked {
   const transcript = state.transcripts[answer.taskId];
-  if (!transcript) {
+  if (!transcript || transcript.status === "loading") {
     const row = askingRow(state, answer);
-    return row && row.waitingFor !== "question" ? { state: "elsewhere", row } : { state: "unread" };
+    if (
+      row &&
+      (row.waitingFor !== "question" ||
+        (row.openRequests && !row.openRequests.includes(cardIdOf(answer))))
+    )
+      return { state: "elsewhere", row };
+    return transcript ? { state: "loading" } : { state: "unread" };
   }
-  if (transcript.status === "loading") return { state: "loading" };
   if (transcript.status === "error" && transcript.items.length === 0)
     return { state: "gone", note: "This task is no longer there." };
   const card = transcript.questions.find((each) => each.id === cardIdOf(answer));
-  if (!card) return { state: "gone", note: GONE_QUESTION };
+  if (!card || (card.status === "answered" && card.questions.some((item) => item.secret)))
+    return { state: "gone", note: GONE_QUESTION };
   return { state: "card", card, transcript };
+}
+
+function questionBot(row: BriefRow, answer: BriefAnswer) {
+  for (const source of row.sources) {
+    if (
+      source.kind === "request" &&
+      source.taskId === answer.taskId &&
+      source.turnId === answer.turnId &&
+      source.requestId === answer.requestId
+    )
+      return source.botId;
+  }
 }
 
 /** The row has one Answer button and counts once, however many questions it cites.
@@ -492,29 +515,23 @@ function BriefQuestion({
   asked,
   row,
   env,
+  answering,
 }: {
   answer: BriefAnswer;
   asked: Asked;
   row: BriefRow;
   env: CardEnv;
+  answering: boolean;
 }) {
   const state = useClawtrateState();
-  const error = useHeldTask(answer.taskId, asked.state === "unread");
+  const error = useHeldTask(answering ? answer.taskId : null, asked.state === "unread");
   const domId = `brief-q${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   if (error !== null) return <p className="rbrief-quote-note">{error}</p>;
   if (asked.state === "unread" || asked.state === "elsewhere" || asked.state === "loading")
     return <p className="rbrief-quote-note">Loading…</p>;
   if (asked.state === "gone") return <p className="rbrief-quote-note">{asked.note}</p>;
-  // The bot that asked: the row's source for this question, else the task's own bot.
-  const source = row.sources.find(
-    (each) =>
-      each.kind === "request" &&
-      each.taskId === answer.taskId &&
-      each.turnId === answer.turnId &&
-      each.requestId === answer.requestId,
-  );
   const asker = askingRow(state, answer);
-  const botId = source && "botId" in source ? source.botId : asker?.botId;
+  const botId = questionBot(row, answer) ?? asker?.botId;
   const asking: CardEnv = {
     ...env,
     // Another person's question, beside one of one's own, is only read.
@@ -534,6 +551,33 @@ function BriefQuestion({
   );
 }
 
+function replyToAnswer(state: ClawtrateState, answer: BriefAnswer, asked: Asked) {
+  if (asked.state !== "card" || asked.card.status !== "answered") return null;
+  const { card, transcript } = asked;
+  const { turnId, taskId } = answer;
+  if (card.runId !== turnId || card.cut?.length || card.questions.length !== 1) return null;
+  const choices = card.answers?.[card.questions[0]!.id];
+  if (choices?.length !== 1 || transcript.sessionKey !== taskId || transcript.error) return null;
+  if (!transcriptInSync(state.connection, transcript)) return null;
+  const run = transcript.runs.find((each) => each.id === turnId);
+  if (run?.state !== "completed" || !run.outcomeKnown || !run.textComplete) return null;
+  const at = transcript.items.findIndex(
+    (item) => item.role === "user" && item.intoRun === turnId && item.answers?.id === card.id,
+  );
+  const given = transcript.items[at];
+  if (!given || given.writerUnknown || sentBy(given.from) !== null) return null;
+  const id = given.answers?.replyId;
+  if (!id || given.cut?.length || given.truncated) return null;
+  const item = transcript.items.find((each, index) => index > at && each.messageId === id);
+  if (item?.role !== "assistant" || item.runId !== turnId || item.progress || item.skillNote)
+    return null;
+  if (item.truncated || item.cut?.length || item.blocks.length !== 1 || cutOf(item, 0)) return null;
+  const block = item.blocks[0];
+  return block?.kind === "text" && block.messageId === id && block.text.trim()
+    ? { choice: choices[0], words: block.text }
+    : null;
+}
+
 /** The task a card opens: its first source's that names one, and whether others name another. */
 function cardTask(row: BriefRow): { botId: string; taskId: string; several: boolean } | null {
   const tasks = row.sources.flatMap((source) =>
@@ -542,6 +586,48 @@ function cardTask(row: BriefRow): { botId: string; taskId: string; several: bool
   const first = tasks[0];
   if (!first) return null;
   return { ...first, several: tasks.some((each) => each.taskId !== first.taskId) };
+}
+
+function EarlierReply({
+  taskKey,
+  disclosure,
+}: {
+  taskKey: string;
+  disclosure: RefObject<HTMLButtonElement | null>;
+}) {
+  const bridge = useBridge();
+  const [state, setState] = useState<"idle" | "loading" | "failed">("idle");
+  const check = useRef<HTMLButtonElement>(null);
+  // What the lookup finds takes this button's place, and the focus on it.
+  useLayoutEffect(() => {
+    const button = check.current;
+    return () => {
+      if (document.activeElement === button) disclosure.current?.focus();
+    };
+  }, [disclosure]);
+  return (
+    <div className="rbrief-quote-note">
+      {state === "failed"
+        ? "Couldn't load earlier messages. "
+        : "This question may be further back. "}
+      <button
+        ref={check}
+        type="button"
+        className="unfold"
+        aria-disabled={state === "loading" || undefined}
+        onClick={() => {
+          if (state === "loading") return;
+          setState("loading");
+          void bridge.send({ type: "loadEarlier", key: taskKey }).then(
+            () => setState("idle"),
+            () => setState("failed"),
+          );
+        }}
+      >
+        {state === "loading" ? "Loading…" : "Check earlier messages"}
+      </button>
+    </div>
+  );
 }
 
 function NeedsYouCard({
@@ -560,7 +646,9 @@ function NeedsYouCard({
   const openTask = useContext(OpenTaskContext);
   const [sources, setSources] = useState(false);
   const [answering, setAnswering] = useState(false);
+  const [checking, setChecking] = useState<string | null>(null);
   const answerButton = useRef<HTMLButtonElement>(null);
+  const disclosure = useRef<HTMLButtonElement>(null);
   const whyNot = useId();
   const { row, questions, waiting } = resolved;
   // Once none is waiting, a question settled outside the tasks held here opens its own task.
@@ -572,7 +660,54 @@ function NeedsYouCard({
     .filter((question) => question.waiting)
     .map((question) => askingRow(state, question.answer));
   const others = theirs.every((asker) => asker?.cantWrite) ? theirs[0] : undefined;
-  const opened = elsewhere ?? others;
+  const single = !waiting && questions.length === 1 ? questions[0] : undefined;
+  const task = single && askingRow(state, single.answer);
+  const { connection, discovery } = state;
+  const bot = task && botOf(state, task.botId);
+  const check =
+    single &&
+    task &&
+    bot &&
+    !task.cantWrite &&
+    !task.waitsForOthers &&
+    !connection.saved &&
+    !connection.onlyReads &&
+    connection.canAnswer &&
+    connection.scopes.includes("read") &&
+    liveRead(discovery.tasksRead, connection) &&
+    liveRead(discovery.botsRead ?? null, connection) &&
+    discovery.status === "ready" &&
+    !(state.sidebar?.prefs ?? readRoster(rosterScope(connection))).hidden.includes(bot.id) &&
+    questionBot(row, single.answer) === bot.id
+      ? JSON.stringify([connection.gatewayId, connection.hello, single.key])
+      : null;
+  const expanded = check !== null && checking === check;
+  if (checking && !expanded) setChecking(null);
+  const reply = check && single && replyToAnswer(state, single.answer, single.asked);
+  const error = useHeldTask(
+    expanded && task ? task.key : null,
+    !!task && !state.transcripts[task.key],
+  );
+  // A closed task row alone doesn't tell us whether anyone answered.
+  const chat = task && state.transcripts[task.key];
+  const answerItem =
+    single && chat?.items.find((item) => item.answers?.id === cardIdOf(single.answer));
+  // A question can carry the choice before we have its answer message.
+  const earlier =
+    single &&
+    (single.asked.state !== "card" || single.asked.card.status === "answered") &&
+    chat?.hasMore &&
+    !chat.earlierLimit &&
+    !chat.startsInRun &&
+    transcriptInSync(connection, chat) &&
+    !chat.error &&
+    !answerItem?.messageId;
+  const details = check && (elsewhere || reply || earlier || expanded);
+  const opened =
+    elsewhere ??
+    others ??
+    (details || answerItem || chat?.earlierLimit || chat?.startsInRun ? task : undefined);
+  const label = reply ? "reply" : "details";
   const readOnly = env !== null && readsOnly(env.connected, env.connection.canAnswer);
   const opens = opened
     ? { botId: opened.botId, taskId: opened.key, several: cardTask(row)?.several }
@@ -586,13 +721,13 @@ function NeedsYouCard({
       : undefined;
   const answers = waiting && env !== null && others === undefined;
   // Nothing to press: no row of buttons, its sources beside the sentence's first line.
-  const bare = !answers && !(opens && openTask);
+  const bare = !answers && !details && !(opens && openTask);
   return (
     <div className="rbrief-card" data-testid="brief-card" data-bare={bare || undefined}>
       <p className="rbrief-card-text" {...{ [AT_ATTRIBUTE]: at }}>
         {row.text}
       </p>
-      {elsewhere && <p className="rbrief-quote-note">{GONE_QUESTION}</p>}
+      {elsewhere && !expanded && <p className="rbrief-quote-note">{GONE_QUESTION}</p>}
       <div className="rbrief-acts">
         {answers && (
           <button
@@ -617,6 +752,21 @@ function NeedsYouCard({
                 {QUESTION_WORDS.readOnly}
               </span>
             )}
+          </button>
+        )}
+        {details && (
+          <button
+            ref={disclosure}
+            type="button"
+            className="unfold"
+            aria-expanded={expanded}
+            onClick={() => {
+              if (!expanded) quotes.holdPlace();
+              setChecking(expanded ? null : check);
+            }}
+          >
+            {expanded ? `Hide ${label}` : reply ? "Show reply" : "Details"}
+            <ChevronIcon className="unfold-chevron" />
           </button>
         )}
         {opens && openTask && (
@@ -645,7 +795,23 @@ function NeedsYouCard({
           <ChevronIcon className="unfold-chevron" />
         </button>
       </div>
+      {expanded &&
+        (reply && bot ? (
+          <div className="rbrief-quote" data-testid="brief-reply">
+            <div className="rbrief-quote-head">
+              <b>{bot.name} replied</b> · You chose {reply.choice}
+            </div>
+            <p className="rbrief-reply-words">{reply.words}</p>
+          </div>
+        ) : earlier && task ? (
+          <EarlierReply taskKey={task.key} disclosure={disclosure} />
+        ) : (
+          <p className="rbrief-quote-note">
+            {error ?? (elsewhere ? "Loading…" : "No reply to show here.")}
+          </p>
+        ))}
       {env &&
+        !expanded &&
         questions.map(({ key, answer, asked, waiting: pending }) => {
           if (asked.state === "elsewhere" || (pending && (!answering || readOnly))) return null;
           return (
@@ -660,7 +826,13 @@ function NeedsYouCard({
                 setAnswering(false);
               }}
             >
-              <BriefQuestion answer={answer} asked={asked} row={row} env={env} />
+              <BriefQuestion
+                answer={answer}
+                asked={asked}
+                row={row}
+                env={env}
+                answering={answering}
+              />
             </div>
           );
         })}
@@ -754,6 +926,7 @@ export function BriefReply({
 }) {
   const state = useClawtrateState();
   const env = useContext(CardEnvContext);
+  const shell = useContext(BriefShellContext);
   const quotes = useOneQuote();
   const infoId = useId();
   // The chat's own bot; else the bot whose routine published it.
@@ -859,7 +1032,7 @@ export function BriefReply({
           </ul>
         </Section>
       )}
-      <RepeatBrief brief={brief} bot={bot} sentAt={sentAt} />
+      <RepeatBrief brief={brief} bot={bot} sentAt={sentAt} shell={shell} />
     </article>
   );
 }

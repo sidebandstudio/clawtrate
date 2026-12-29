@@ -734,7 +734,8 @@ describe("what carries a session", () => {
     session.end("HTTP/1.1 404 Not Found\r\n\r\n");
     await ended;
     expect(failed).toHaveLength(1);
-    expect(way.pending()).toBe(0);
+    // The device can see the end a moment before the engine does.
+    await vi.waitFor(() => expect(way.pending()).toBe(0));
   });
 
   it("#4551: an upgrade inside that the engine hasn't taken keeps its place, and ends in time", async () => {

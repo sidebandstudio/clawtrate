@@ -10,7 +10,7 @@ import {
 } from "@clawtrate/core";
 import { createElement, useState, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { task as listedTask } from "./fixtures/run-model.ts";
 import { deferred } from "./fixtures/waits.ts";
 import { ProfileFastMode } from "../src/components/ProfileFastMode.tsx";
@@ -159,6 +159,22 @@ it("F-045: sends each task choice once, shows it while saving, and speaks and re
     expect(modelChanges(runtime).get().at(-1)?.text).toBe(`${words} · from the next turn`);
   }
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("#1383: fast mode the engine took is said as on, though the chat's row never shows it", async () => {
+  const { send, runtime } = await taskView(off);
+  const { store } = runtime.client;
+  await act(async () =>
+    store.update((state) => ({ ...state, connection: { ...state.connection, engine: true } })),
+  );
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const patch = { fastMode: true };
+  send.mockResolvedValueOnce({ at: 24, previousEffort: null, patch });
+  await act(async () => host("task-fast-mode").props.onIsOnChange(true));
+  await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)));
+  expect(modelChanges(runtime).get().at(-1)?.text).toBe("Fast mode on · from the next turn");
+  expect(host("task-fast-mode-line").children).toEqual([FAST_MODE_COST]);
 });
 
 it.each([

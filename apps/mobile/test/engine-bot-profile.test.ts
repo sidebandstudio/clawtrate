@@ -5,7 +5,7 @@
 // text, and the agent's with one line. The profile over a gateway is in bot-profile.test.ts.
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AttachmentStore,
@@ -20,7 +20,14 @@ import { mount, waitForScreen as waitFor } from "./fixtures/render.ts";
 import { sleep } from "./fixtures/waits.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
+import {
+  ScriptedAgent,
+  type AgentLook,
+  type Clock,
+  type PermissionMode,
+} from "../../../packages/agents/src/index.ts";
 import { engine, peer, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { DeleteBotSheet } from "../src/components/DeleteBotSheet.tsx";
 import { engineClient } from "../src/engine.ts";
 import type { Permission } from "../src/host/push.ts";
@@ -85,23 +92,53 @@ const SKILLS = [
  * A bot named Pip on garden-small, made through the phone's own engine client on an engine whose
  * agent lists `MODELS`; `prune` is a skill of the bot's own folder. Once `skills` is set, a task's
  * turn has run and the agent has said what it offers. With `decides`, its agent decides by itself
- * when it asks.
+ * when it asks. With `asksNotYet`, the bot was there before its agent stopped offering to ask, as one
+ * moved to Windows with its settings. With `claude`, it is on Claude Code, and `seed` is a skill of
+ * its folder's `.claude` that it works without while it asks first.
  */
 async function pip(
-  options: { skills?: boolean; turns?: Parameters<typeof engine>[0]; decides?: true } = {},
+  options: {
+    skills?: boolean;
+    turns?: Parameters<typeof engine>[0];
+    decides?: true;
+    asksNotYet?: true;
+    claude?: true;
+    /** The Claude Code agent's, for a turn that pauses. */
+    clock?: Clock;
+  } = {},
 ) {
-  const started = await engine(
-    options.turns ?? [
-      [
-        { type: "commands", commands: [...SKILLS] },
-        { type: "say", pieces: ["Done."] },
-      ],
+  let modes: readonly PermissionMode[] = ["ask", "full-access"];
+  const turns = options.turns ?? [
+    [
+      { type: "commands", commands: [...SKILLS] },
+      { type: "say", pieces: ["Done."] },
     ],
-    {
-      look: async () => ({ found: true, signedIn: true, models: MODELS }),
-      ...(options.decides && { agent: { capabilities: { ownPermissions: true } } }),
-    },
-  );
+  ];
+  const look = async (): Promise<AgentLook> => ({ found: true, signedIn: true, models: MODELS });
+  const started = await engine(turns, {
+    look,
+    ...(options.claude && {
+      agents: new Map([
+        [
+          "claude",
+          Object.assign(
+            new ScriptedAgent({ turns, ...(options.clock && { clock: options.clock }) }),
+            { look },
+          ),
+        ],
+      ]),
+    }),
+    ...(options.decides && { agent: { capabilities: { ownPermissions: true } } }),
+    ...(options.asksNotYet && {
+      agent: {
+        capabilities: {
+          get permissionModes() {
+            return modes;
+          },
+        },
+      },
+    }),
+  });
   // Every frame the phone's client sends the engine, as `peer` records them.
   const frames: Array<{ t: string; kind: string; payload: unknown }> = [];
   const phone = engineClient(
@@ -135,7 +172,7 @@ async function pip(
     name: "Pip",
     avatar: null,
     account: null,
-    provider: "codex",
+    provider: options.claude ? "claude" : "codex",
     model: "garden-small",
     effort: null,
     job: JOB,
@@ -145,11 +182,26 @@ async function pip(
   const folder = join(started.home, "bots", botId, "skills", "prune");
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, "SKILL.md"), "Cut back to the second bud.\n");
+  if (options.claude)
+    for (const [path, text] of [
+      [".claude/settings.json", '{"env":{}}'],
+      [".claude/skills/seed/SKILL.md", "Sow the next row."],
+      [".claude/skills/seed/bin/sow", ""],
+    ] as const) {
+      const file = join(started.home, "bots", botId, path);
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, text);
+    }
   if (options.skills) {
     const { key } = await session.apply({ type: "createTask", botId, text: "Hi", label: null });
     await until(engineOf, (state) =>
       state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
     );
+  }
+  if (options.asksNotYet) {
+    modes = ["full-access"];
+    await session.apply({ type: "refreshAccounts", fresh: true });
+    await until(engineOf, (state) => state.accounts.accounts.some((each) => each.asksNotYet));
   }
   const sent: BridgeCommand[] = [];
   runtime.mockReturnValue({
@@ -318,6 +370,39 @@ describe("a bot's profile on the engine", () => {
     expect((await session.apply({ type: "readBotJob", botId })).job).toBe(draft);
   });
 
+  it("#5920: a job draft stays on the profile to copy when a longer personality was saved meanwhile", async () => {
+    const chosen = await pip();
+    const { botId, session, stamp } = chosen;
+    const view = await profile(chosen);
+    const kept = () =>
+      view.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "bot-job-draft",
+      )[0];
+    await waitFor(() => ids(view).includes("bot-job-change"));
+    await pressButton(view, "bot-job-change");
+    const draft = "Tends the garden and orchard.";
+    await act(async () =>
+      view.root.findByProps({ testID: "bot-job-field" }).props.onChangeText(draft),
+    );
+    const [, soul] = await session.apply({ type: "readBotInstructions", botId, stamp });
+    await act(() =>
+      session.apply({
+        type: "writeBotInstruction",
+        botId,
+        stamp,
+        name: "SOUL.md",
+        content: "# Gardener\n\nWater before sunrise.\n",
+        expectedHash: soul!.hash,
+      }),
+    );
+    await pressButton(view, "bot-job-save");
+    await waitFor(() => ids(view).includes("bot-job-personality"));
+    expect(kept()?.props).toMatchObject({ selectable: true, children: draft });
+    expect(tree(view)).toContain(
+      "The Personality was changed somewhere else, so your draft wasn't saved. You can copy it here.",
+    );
+  });
+
   it("#1699: once the phone may no longer change bots, a job's Save sends nothing and Change goes", async () => {
     const chosen = await pip();
     const { botId, session, sent } = chosen;
@@ -413,6 +498,45 @@ describe("a bot's profile on the engine", () => {
         connection: { ...state.connection, canManage: false },
       }));
     });
+    expect(modifierOf(toggle().props, "disabled")).toBe(true);
+  });
+
+  it("#6942: Ask before changes says what the bot does on, off, and off with a rule to ask", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    const says = (words: string) =>
+      view.root.findAll((node) => node.children.some((child) => child === words)).length > 0;
+    const on = "Pip asks you before it changes anything or runs a command that changes something.";
+    const off = "Pip can change or delete files and run commands without checking with you.";
+    expect(says(on)).toBe(true);
+    await act(async () =>
+      view.root.findByProps({ testID: "bot-ask-first" }).props.onIsOnChange(false),
+    );
+    await waitFor(() => chosen.client.state.bots[0]?.permissions === "full");
+    await waitFor(() => says(off));
+    expect(says(on)).toBe(false);
+    act(() => {
+      chosen.engine.store.update((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => ({ ...bot, askFirst: ["shell"] })),
+      }));
+    });
+    expect(says(`${off} A rule can still make it ask.`)).toBe(true);
+  });
+
+  it("where the bot's agent can't ask yet, Ask before changes says why and can be turned off, and not on again", async () => {
+    const chosen = await pip({ asksNotYet: true });
+    const view = await profile(chosen);
+    const toggle = () => view.root.findByProps({ testID: "bot-ask-first" });
+    const says = (words: string) =>
+      view.root.findAll((node) => node.children.some((child) => child === words)).length > 0;
+    const fact = "Asking before changes doesn't work with Codex on Windows yet.";
+    expect(toggle().props.isOn).toBe(true);
+    expect(modifierOf(toggle().props, "disabled")).toBe(false);
+    expect(says(`${fact} Choose another agent, or give Pip full access.`)).toBe(true);
+    await act(async () => toggle().props.onIsOnChange(false));
+    await waitFor(() => chosen.client.state.bots[0]?.permissions === "full");
+    await waitFor(() => says(fact));
     expect(modifierOf(toggle().props, "disabled")).toBe(true);
   });
 
@@ -766,6 +890,103 @@ describe("a bot's profile on the engine", () => {
     expect(skillFiles).toEqual([]);
   });
 
+  it("#6528: a skill the bot works without while it asks first says so in its row, and no row says it once the bot stops asking", async () => {
+    const chosen = await pip({ skills: true, claude: true });
+    const view = await profile(chosen);
+    const labels = () =>
+      view.root
+        .findAll(
+          (node) =>
+            node.type === ("Button" as ReactTestInstance["type"]) &&
+            /^(prune|seed),/.test(String(modifierOf(node.props, "accessibilityLabel"))),
+        )
+        .map((node) => modifierOf(node.props, "accessibilityLabel"));
+    const unused = "Sows the next row. · Not used while Pip asks first.";
+    await waitFor(() => tree(view).includes(unused));
+    expect(labels()).toEqual(["prune, Cuts back what has overgrown.", `seed, ${unused}`]);
+    const toggle = () => view.root.findByProps({ testID: "bot-ask-first" });
+    await act(async () => toggle().props.onIsOnChange(false));
+    await waitFor(() => chosen.client.state.bots[0]?.permissions === "full");
+    await waitFor(() => !tree(view).includes("asks first"));
+    expect(labels()).toEqual(["prune, Cuts back what has overgrown.", "seed, Sows the next row."]);
+  });
+
+  it("#6528: a skill the bot leaves unused during a run says so in its row once the run is over", async () => {
+    // Its run waits at its pause until let go.
+    let held = Promise.resolve();
+    let letGo = () => {};
+    const chosen = await pip({
+      skills: true,
+      claude: true,
+      clock: { sleep: () => held },
+      turns: [
+        [
+          { type: "commands", commands: [...SKILLS] },
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Done."] },
+        ],
+      ],
+    });
+    const { botId, session, engine: engineOf, reads } = chosen;
+    const view = await profile(chosen);
+    const line = (skill: string, description: string) =>
+      tree(view).includes(`"${skill}, ${description} · Not used while Pip asks first."`);
+    await waitFor(() => line("seed", "Sows the next row."));
+    expect(line("prune", "Cuts back what has overgrown.")).toBe(false);
+    held = new Promise((done) => (letGo = done));
+    const looks = reads("bot.skills.unused").length;
+    const { key } = await session.apply({ type: "createTask", botId, text: "Again", label: null });
+    // Looked at again as the run starts, with the line kept meanwhile.
+    await waitFor(() => reads("bot.skills.unused").length > looks);
+    expect(line("seed", "Sows the next row.")).toBe(true);
+    for (const [path, text] of [
+      [".claude/skills/prune/SKILL.md", "Cut back."],
+      [".claude/skills/prune/bin/cut", ""],
+    ] as const) {
+      const file = join(chosen.home, "bots", botId, path);
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, text);
+    }
+    letGo();
+    await until(engineOf, (state) =>
+      state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
+    );
+    await waitFor(() => line("prune", "Cuts back what has overgrown."));
+    expect(line("seed", "Sows the next row.")).toBe(true);
+  });
+
+  it("#6528: a skill's page says at its top that it goes unused while the bot asks first, and only for that skill", async () => {
+    const chosen = await pip({ skills: true, claude: true });
+    const view = await profile(chosen);
+    await waitFor(() => tree(view).includes("Not used while Pip asks first."));
+    const press = (match: (node: ReactTestInstance) => boolean) =>
+      act(async () => view.root.find(match).props.onPress({ nativeEvent: {} }));
+    const openSkill = (name: string) =>
+      press(
+        (node) =>
+          node.type === ("Button" as ReactTestInstance["type"]) &&
+          String(modifierOf(node.props, "accessibilityLabel")).startsWith(`${name}, `),
+      );
+    const note = () =>
+      view.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "profile-skill-unused",
+      );
+    await openSkill("seed");
+    await waitFor(() => tree(view).includes("Use when…"));
+    expect(note().map((node) => node.children)).toEqual([["Not used while Pip asks first."]]);
+    // Above what the skill is for.
+    const body = tree(view);
+    expect(body.indexOf("Not used while Pip asks first.")).toBeLessThan(body.indexOf("Use when…"));
+    await press(
+      (node) =>
+        node.type === ("BackButton" as ReactTestInstance["type"]) &&
+        node.props.label === "Back to profile",
+    );
+    await openSkill("prune");
+    await waitFor(() => tree(view).includes("Cut back to the second bud."));
+    expect(note()).toEqual([]);
+  });
+
   it("#5230: the Model row opens the bot's models, and a choice there changes the bot's model with the Mac's command", async () => {
     const chosen = await pip();
     const view = await profile(chosen);
@@ -802,6 +1023,78 @@ describe("a bot's profile on the engine", () => {
     // Saved, the page closes on the profile, which names the new model.
     await waitFor(() => value().findByType("Text" as never).children[0] === "Garden Large");
     expect(ids(view)).not.toContain("profile-detail");
+  });
+
+  it("#5922: the Fast switch of an open profile follows fast mode turned on and off on another device", async () => {
+    const chosen = await pip();
+    const { session, botId, stamp, engine: phone } = chosen;
+    await session.apply({
+      type: "setBotModel",
+      botId,
+      model: "garden-large",
+      effort: null,
+      shownEffort: null,
+      stamp,
+    });
+    await until(phone, (state) =>
+      state.accounts.bindings.some((each) => each.botId === botId && each.model === "garden-large"),
+    );
+    const view = await profile(chosen);
+    const on = () =>
+      view.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "bot-fast-mode",
+      )[0]?.props.isOn as boolean | undefined;
+    await waitFor(() => on() === false);
+    for (const next of [true, false]) {
+      await session.apply({ type: "setBotFastMode", botId, on: next, stamp });
+      await waitFor(() => on() === next);
+    }
+  });
+
+  it("#5819: with one computer, Runs on moves the bot onto a subscription there the engine hasn't looked at yet, with the Mac's command, and its next task runs on it", async () => {
+    const chosen = await pip();
+    const { client, session, engine: phone, botId } = chosen;
+    const { made } = await phone.command("subscription.add", {
+      agent: "codex",
+      name: "Work",
+      home: realpathSync(tempDir("profile-work-")),
+    });
+    const work = await until(phone, (state) =>
+      state.accounts.accounts.find((each) => each.subscription === made[0]),
+    );
+    expect(work.ownSignIn).toBe("unchecked");
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-runs-on"));
+    await pressButton(view, "profile-runs-on");
+    const choice = view.root.find(
+      (node) =>
+        typeof node.type === "string" &&
+        node.props.testID === "move-bot-choice-codex" &&
+        String(modifierOf(node.props, "accessibilityLabel")).includes("Work"),
+    );
+    await act(async () => choice.props.onPress({ nativeEvent: {} }));
+    await pressButton(view, "move-bot-confirm");
+    await waitFor(() => ids(view).includes("move-bot-error") || !ids(view).includes("move-bot"));
+    expect(ids(view)).not.toContain("move-bot-error");
+    expect(chosen.sent).toContainEqual({
+      type: "changeBotAccount",
+      botId,
+      account: work.id,
+      provider: "codex",
+      model: "garden-small",
+      effort: null,
+      stamp: chosen.stamp,
+    });
+    await waitFor(
+      () =>
+        client.state.accounts.bindings.find((each) => each.botId === botId)?.account === work.id,
+    );
+    const { key } = await act(() =>
+      session.apply({ type: "createTask", botId, text: "Water the beds", label: null }),
+    );
+    await act(() => session.apply({ type: "openSession", key }));
+    await waitFor(() => phone.record(key)?.turns[0]?.status === "finished");
+    expect(phone.record(key)?.turns[0]?.subscriptionId).toBe(made[0]);
   });
 
   it("#5230: the Model row is a plain fact for someone who may not change bots", async () => {

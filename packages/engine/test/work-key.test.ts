@@ -80,6 +80,7 @@ async function home({ host = HOST, older = false } = {}) {
   const key = {
     now: () => at.shows ?? { refused: "None." },
     renew: () => at.shows ?? { refused: "None." },
+    onRead: () => {},
   };
   const server = await serve(record, { clock: manualClock(), ...(!older && { key }) });
   const me = await owner(server.port);

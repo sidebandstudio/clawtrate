@@ -42,6 +42,7 @@ import {
   HOLDS_HEADING,
   INSTRUCTION_NAMES,
   instructionFileLine,
+  jobLeftOut,
   NEVER_HEADING,
   NEVER_LINES,
   saveView,
@@ -417,7 +418,7 @@ export function ExportBot({
             <dt>{JOB_ROW}</dt>
             <dd>
               {read.job === null ? (
-                "None"
+                jobLeftOut(read, chosen.has("SOUL.md"))
               ) : (
                 <>
                   <button

@@ -82,11 +82,11 @@ export function MediaPlayer({
     [seeking, onPlayed],
   );
   const played = useMemo(() => playedHandlers(keep), [keep]);
-  // Closing keeps where it was, playing or not.
+  // At the end currentTime is still the duration. Keep the start, as onEnded did.
   useEffect(() => {
     const element = media.current;
     return () => {
-      if (element) keep(element.currentTime);
+      if (element) keep(element.ended ? 0 : element.currentTime);
     };
   }, [keep]);
   const [speed, setSpeed] = useState<Speed>(sessionSpeed);

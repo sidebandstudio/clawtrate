@@ -266,6 +266,7 @@ describe("what the recordings' comparison leaves out", () => {
     const steer = steering.sent.find((frame) => frame.method === "turn/steer")?.params;
     expect(steer).toEqual({
       threadId: "01a0d5ed-65ea-7d42-b8e9-d06f045cfa86",
+      clientUserMessageId: expect.stringMatching(/^[0-9a-f-]{36}$/),
       input: [{ type: "text", text: steerText, text_elements: [] }],
       expectedTurnId: "01a0d5ed-670e-7032-9a87-707c736491a6",
     });

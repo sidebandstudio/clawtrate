@@ -74,6 +74,7 @@ describe("the program", () => {
     expect(binding).toEqual({
       model: "local/small",
       small_model: "local/small",
+      share: "disabled",
       enabled_providers: ["local"],
       provider: { local: { whitelist: ["small"] } },
       // Every agent of OpenCode's own, named here and not taken from the list the binding uses.
@@ -98,6 +99,22 @@ describe("the program", () => {
     expect(launched[0]!.env.PATH).toBe("/bin");
     // Nothing in the folder it works in is read as its setup.
     expect(launched[0]!.env[OPENCODE_NO_FOLDER_SETUP]).toBe("1");
+  });
+
+  it.each(["ask", "full-access", undefined] as const)(
+    "#5080: shares no chat, whatever the person's own OpenCode does, in the mode %s",
+    async (permissionMode) => {
+      const env = { OPENCODE_AUTO_SHARE: "1", OPENCODE_DISABLE_SHARE: "0" };
+      const { launched } = await open({ env, ...(permissionMode && { permissionMode }) });
+      expect(launched[0]!.env.OPENCODE_DISABLE_SHARE).toBe("1");
+      const binding = JSON.parse(launched[0]!.env[OPENCODE_BINDING_VARIABLE]!) as object;
+      expect(binding).toMatchObject({ share: "disabled" });
+    },
+  );
+
+  it("#5080: shares no chat of a look at it, which has no model chosen", async () => {
+    const { launched } = await open({ model: null, env: { OPENCODE_DISABLE_SHARE: "0" } });
+    expect(launched[0]!.env.OPENCODE_DISABLE_SHARE).toBe("1");
   });
 
   it("asks as the bot's mode says, for the agent it runs as, and takes no other mode", async () => {

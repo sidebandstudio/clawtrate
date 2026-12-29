@@ -40,6 +40,12 @@
   font-weight: var(--weight-medium);
 }
 
+/* One that can't be chosen, beside others that can. */
+.ap-segments button[data-off] {
+  color: color-mix(in srgb, var(--text-muted) 55%, transparent);
+  cursor: default;
+}
+
 .ap-segments button:focus-visible {
   outline: 2px solid var(--accent-line);
   outline-offset: 1px;

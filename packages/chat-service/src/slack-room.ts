@@ -6,7 +6,9 @@ import {
   CHAT_READ_EVERY_MS,
   CHAT_READ_MAX,
   CHAT_TEXT_MAX_BYTES,
+  chatFileIsTheirs,
   utf8Length,
+  wantsNewChat,
   type ChatDelivery,
   type ChatEnded,
   type ChatPress,
@@ -25,14 +27,16 @@ import {
   EVENTS_A_DAY,
   pressOf,
   InstallationRoom,
+  isOver,
   outcome,
+  SAID,
   TOLD_MS,
   wait,
   type Link,
   type Sign,
 } from "./installation-room.ts";
 import { DAY, KEEP_MS, MINUTE, minuteLimit, WAITING_PATH, within } from "./room.ts";
-import type { FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
+import type { Delivered, FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import { newer, readOf } from "./slack-read.ts";
 import {
   createSlack,
@@ -48,7 +52,7 @@ import {
   type Slack,
   type SlackMethod,
 } from "./slack.ts";
-import { failedLine, LINES, waitingLine } from "./words.ts";
+import { FAILED, failedLine, LINES, waitingLine } from "./words.ts";
 
 /** The status call's share of the time a visible sign has. */
 const STATUS_MS = 1_200;
@@ -99,6 +103,7 @@ interface Line {
   at: number;
   channel: string;
   ts: string;
+  says?: "working" | "held" | "away";
 }
 /** Where something happened, and how a line of the service's own gets there. */
 interface Spot {
@@ -127,17 +132,25 @@ export class SlackRoom extends InstallationRoom {
   readonly #slack: Slack;
   /** A pressed card's answer address, until the card is settled. */
   readonly #cards = new Map<string, { response: string; until: number }>();
+  /** The notices that wait until Slack takes messages again, by question. */
+  readonly #notices = new Map<string, symbol>();
   /** The lines about links that just ended, until each was said or given up. */
   #saying: Promise<void> = Promise.resolve();
   /** In memory too: of a card whose link is gone, and of "Ask" with no bot, nothing is kept. */
-  readonly #unkept: (user: string) => boolean;
-  readonly #unkeptToday: (user: string) => boolean;
+  readonly #unkept: ReturnType<typeof minuteLimit>;
+  readonly #unkeptToday: ReturnType<typeof minuteLimit>;
 
   constructor(id: string, parts: Parts, host: RoomHost) {
     super(id, parts, host);
     this.#slack = createSlack(parts.fetch);
     this.#unkept = minuteLimit(UNKEPT_A_MINUTE, parts.now);
     this.#unkeptToday = minuteLimit(EVENTS_A_DAY, parts.now, DAY);
+  }
+
+  expire(): void {
+    const now = this.parts.now();
+    this.#unkept.expire(now);
+    this.#unkeptToday.expire(now);
   }
 
   // --- The sign-in ---------------------------------------------------------------------------
@@ -207,10 +220,28 @@ export class SlackRoom extends InstallationRoom {
     );
   }
   override async wake(): Promise<void> {
+    this.expire();
+    await this.#wasAway();
     await super.wake();
     for (const [name, tell] of this.host.kept.list<Tell>("tell:"))
       if (tell.next > this.parts.now()) this.plan(tell.next);
       else this.#tryTell(name, tell);
+  }
+
+  /** After a day a line that promises an answer says that none comes. */
+  async #wasAway(): Promise<void> {
+    const { kept } = this.host;
+    for (const [name, line] of kept.list<Line>("waiting:")) {
+      if (line.says !== "away" || line.at + KEEP_MS > this.parts.now()) continue;
+      kept.delete(name);
+      const link = kept
+        .list<Link>("link:")
+        .find(([, { linkId }]) => name.startsWith(`waiting:${linkId}:`))?.[1];
+      if (!link) continue;
+      const { channel, ts } = line;
+      const text = plain(LINES.wasAway(link.face.name));
+      await this.#call("chat.update", { channel, ts, text, ...QUIET });
+    }
   }
 
   /**
@@ -221,7 +252,10 @@ export class SlackRoom extends InstallationRoom {
   protected override unlinked(link: Link, signs: Sign[], replaced = false): void {
     const { audience, face, linkId, senderId } = link;
     for (const { reply } of signs)
-      if (reply !== undefined) this.host.background(this.#toAddress(link, reply, LINES.unlinked()));
+      if (reply !== undefined) {
+        const line = replaced ? LINES.pressEnded() : LINES.unlinked();
+        this.host.background(this.#toAddress(link, reply, line));
+      }
     const { kept } = this.host;
     const signIn = kept.get<SignIn>("sign-in");
     if (!signIn) return;
@@ -267,8 +301,8 @@ export class SlackRoom extends InstallationRoom {
     kept.put("sign-in", asked);
     // Someone may begin linking meanwhile: then it is theirs.
     const theirs = () => kept.get<SignIn>("sign-in")?.sealed !== signIn.sealed;
-    // Nothing can be said once it is revoked.
-    await this.#saying;
+    // Nothing can be said or taken away once it is revoked.
+    await Promise.all([this.#saying, this.quiet()]);
     if (theirs()) return null;
     const answer = await this.#call("auth.revoke", {});
     if (theirs()) return null;
@@ -302,11 +336,13 @@ export class SlackRoom extends InstallationRoom {
     method: SlackMethod,
     body: Record<string, unknown>,
     timeoutMs?: number,
+    still?: () => boolean,
   ): Promise<CallAnswer> {
     const signIn = this.host.kept.get<SignIn>("sign-in");
     const token = signIn && (await this.parts.seal.open(signIn.sealed, this.id));
     // One that can't be opened any more may well live on at Slack.
     if (!token) return { ok: false, why: method === "auth.revoke" ? "refused" : "sign-in-ended" };
+    if (still && !still()) return { ok: false, why: "not-linked" };
     const answer = await this.#slack(method, body, {
       token,
       ...(timeoutMs !== undefined && { timeoutMs }),
@@ -340,6 +376,7 @@ export class SlackRoom extends InstallationRoom {
       return;
     }
     const channel = stableId(event.channel);
+    if (channel && event.type === "message") this.#deleted(channel, event);
     const user = stableId(event.user);
     if (!channel || !user || user === signIn.botUserId) return;
     const outside = sharedOutside(envelope, event);
@@ -401,16 +438,50 @@ export class SlackRoom extends InstallationRoom {
         ...(outside && { outside }),
       });
     this.host.background(
-      this.#deliver(link, spot, outside, {
-        eventId,
-        sentAt: Number(ts) * 1000 || at,
-        threadId: thread,
-        ...(direct && { direct }),
-        kind: "message",
-        text: event.text,
-        files: slackFiles(event, user, signIn.botUserId),
-      }),
+      this.#deliver(
+        link,
+        spot,
+        outside,
+        {
+          eventId,
+          sentAt: Number(ts) * 1000 || at,
+          threadId: thread,
+          ...(direct && { direct }),
+          kind: "message",
+          text: event.text,
+          files: slackFiles(event, user, signIn.botUserId),
+        },
+        signIn.botUserId,
+      ),
     );
+  }
+
+  /**
+   * Its person deleted a message of their own conversation. One with replies stays there as a
+   * "tombstone". Slack tells the app nothing of what is deleted in a channel.
+   */
+  #deleted(channel: string, event: Record<string, unknown>): void {
+    const tombstone =
+      event.subtype === "message_changed" && record(event.message)?.subtype === "tombstone";
+    if (event.subtype !== "message_deleted" && !tombstone) return;
+    const before = record(event.previous_message);
+    const ts = stableId(event.deleted_ts) ?? stableId(record(event.message)?.ts);
+    const link = this.host.kept
+      .list<Link>("link:")
+      .map(([, one]) => one)
+      .find(
+        (one) =>
+          one.audience === "private" &&
+          (one.channelId === channel ||
+            // The first message there brings the channel. Until then its person alone tells.
+            (one.channelId === undefined &&
+              event.channel_type === "im" &&
+              before?.user === one.senderId)),
+      );
+    // The app's own lines go there too.
+    if (!link || !ts || (before && before.user !== link.senderId)) return;
+    const question = { sentAt: Number(ts) * 1000 };
+    this.host.background(this.parts.engine(link.engineId).takeBack(link.linkId, question));
   }
 
   /** With a button to the page that opens Clawtrate: Slack's own open only web addresses. */
@@ -471,8 +542,19 @@ export class SlackRoom extends InstallationRoom {
       // The link of that place, or else the person's private one: the answer is theirs alone.
       const link = signIn && (this.at(channel, user) ?? this.at(user, user));
       if (!link) {
-        const linking = signIn && this.holding(user);
-        return this.#sayUnkept(spot, linking ? LINES.linking() : LINES.askNotLinked());
+        return this.#sayUnkept(spot, () => {
+          if (!signIn) return LINES.askNotLinked();
+          if (this.holding(user)) return LINES.linking();
+          const elsewhere = this.host.kept
+            .list<Link>("link:")
+            .some(
+              ([, other]) =>
+                other.senderId === user &&
+                other.workspaceId === signIn.workspaceId &&
+                other.audience === "shared",
+            );
+          return elsewhere ? LINES.askElsewhere() : LINES.askNotLinked();
+        });
       }
       const came = this.taken(user, eventId, full);
       if (came === "before") return;
@@ -507,7 +589,7 @@ export class SlackRoom extends InstallationRoom {
     if (!link) {
       // Only its person was ever shown it. The press brings the address, so no sign-in is needed.
       const spot: Spot = { channel, user, audience: "private", response };
-      return this.#sayUnkept(spot, endedLine(press));
+      return this.#sayUnkept(spot, () => endedLine(press));
     }
     // Shown to the linked person alone; anyone else's press counts for nothing.
     if (link.senderId !== user) return;
@@ -555,6 +637,7 @@ export class SlackRoom extends InstallationRoom {
         | { kind: "press"; card: string; press: ChatPress }
         | { kind: "stop" }
       ),
+    botUserId?: string,
   ): Promise<void> {
     const bot = link.face.name;
     const works = what.kind === "message" || what.kind === "ask";
@@ -563,6 +646,14 @@ export class SlackRoom extends InstallationRoom {
       return this.#say(spot, LINES.busy(bot), link);
     if ("text" in what && utf8Length(what.text) > CHAT_TEXT_MAX_BYTES)
       return this.#say(spot, LINES.tooLong(bot), link);
+    if (what.kind === "message" && botUserId !== undefined) {
+      what.text = questionOf(what.text, botUserId);
+      if (
+        !what.text.trim() &&
+        !what.files.some((file) => chatFileIsTheirs(what, file) && !file.unreadable)
+      )
+        return this.#say(spot, LINES.askQuestion(), link);
+    }
     const audience =
       outside || link.outside ? "shared" : spot.response && works ? "private" : link.audience;
     const place = this.place(link.workspaceId, link.placeId, link.senderId, audience);
@@ -570,47 +661,64 @@ export class SlackRoom extends InstallationRoom {
     const thread = what.threadId;
     const answer = this.hand(link.engineId, delivery);
     const soon = Promise.race([answer, wait(QUICK_MS).then(() => null)]);
+    // A typed reset takes the place of the held questions in this thread.
+    const lane = `${link.linkId} ${thread}`;
+    const reset =
+      what.kind === "message" &&
+      what.files.every((file) => file.unreadable) &&
+      wantsNewChat(what.text);
     // Whatever the engine sends for it waits for the sign, however quick it is: shown after a "done"
-    // the sign would never end. The sign itself waits for nothing.
-    const sign = works
-      ? this.join(
-          `${link.linkId} ${thread}`,
-          soon.then((quick) =>
-            quick === null || quick === "running" ? this.#showWorking(link, spot, thread) : null,
-          ),
-        )
-      : null;
+    // the sign would never end. The sign itself waits for nothing, a reset's for the lines it takes away.
+    const show = async () => {
+      // A deleted reset ends no question, so the line of one that waits there stays. Which it is may
+      // come only after the sign.
+      const replaces = async (result: Delivered) => {
+        if (reset && result !== "taken-back")
+          await this.#clearLine(link, thread, undefined, "question");
+      };
+      const quick = await soon;
+      if (quick !== null) await replaces(quick);
+      const sign =
+        quick === null || quick === "running" || quick === "held"
+          ? await this.#showWorking(link, spot, thread, what.eventId)
+          : null;
+      if (quick === null && reset) await replaces(await answer);
+      return sign;
+    };
+    const sign = works ? (reset ? this.turn(lane, show) : this.join(lane, show())) : null;
     const quick = await soon;
     const result = quick ?? (await answer);
+    // Of one that waits for its computer the engine's room tells more (`held`).
+    if (result === "running" || result === "held") return void (await sign);
+    const shown = await sign;
+    if (shown === "status") await this.#status(link, spot.channel, thread, "active");
+    // A repeat had its sign the first time.
+    if (isOver(result) && works) {
+      // A deleted one leaves the line of the others that wait there.
+      const only = result === "taken-back" ? "working" : "question";
+      return this.#clearLine(link, thread, what.eventId, only);
+    }
+    if (shown === "working") await this.#clearLine(link, thread, what.eventId, "working");
     if (result === "not-linked") {
       this.drop(link);
       await this.#say(spot, LINES.gone(bot), link);
       return void (await this.leave());
     }
-    if (result === "running") return void (await sign);
-    if (sign && (await sign) === "status") await this.#status(link, spot.channel, thread, "active");
-    // A repeat had its sign the first time.
-    if (result === "duplicate" && works) return;
     if (result === "spent") return this.#usedUp("over", spot, link);
     if (what.kind === "stop") {
       if (result !== "away" && result !== "silent") return;
-      // Nobody is there to end the working line.
-      await this.#status(link, spot.channel, thread, "active");
-      await this.#clearLine(link, thread);
+      // Nobody is there to end the working line, nor one still on its way to Slack.
+      await this.turn(lane, async () => {
+        await this.#status(link, spot.channel, thread, "active");
+        await this.#clearLine(link, thread);
+      });
     }
-    const line = {
-      waiting: LINES.waiting,
-      refused: LINES.refused,
-      full: LINES.busy,
-      gone: LINES.gone,
-      away: LINES.unreachable,
-      silent: LINES.unreachable,
-      duplicate: LINES.settled,
-    }[result];
-    if (result === "waiting") return this.#showWaiting(link, spot, thread);
+    if (result === "ended" || result === "taken-back") return;
+    const line = SAID[result];
+    if (result === "waiting") return this.#showWaiting(link, spot, thread, what.eventId);
     // Settled in Clawtrate, and only a press lets the card itself say so (see "card-gone").
     if (
-      result === "duplicate" &&
+      (result === "duplicate" || result === "let-go") &&
       what.kind === "press" &&
       what.press !== "new-chat" &&
       spot.response
@@ -626,12 +734,22 @@ export class SlackRoom extends InstallationRoom {
   // --- Signs and lines -------------------------------------------------------------------------
 
   /** Slack's own working line with Stop, or the service's line where Slack doesn't take it. */
-  async #showWorking(link: Link, spot: Spot, thread: string): Promise<"status" | "line"> {
+  async #showWorking(
+    link: Link,
+    spot: Spot,
+    thread: string,
+    eventId: string,
+  ): Promise<"status" | "working" | "line"> {
+    const line = LINES.working(link.face.name);
     if (spot.response === undefined) {
       const answer = await this.#status(link, spot.channel, thread, "processing", STATUS_MS);
       if (answer.ok) return "status";
+      if (spot.audience === "private") {
+        await this.#showLine(link, spot, thread, line, {}, "working", eventId);
+        return "working";
+      }
     }
-    await this.#say(spot, LINES.working(link.face.name), link);
+    await this.#say(spot, line, link);
     return "line";
   }
   #status(
@@ -648,8 +766,8 @@ export class SlackRoom extends InstallationRoom {
     );
   }
   /**
-   * Slack's own line can only say that a bot works. Any other sign is one of ours, in the place of
-   * the one before, and goes once it is settled.
+   * Slack's own line can only say that a bot works. Any other sign is one of ours and goes once it
+   * is settled. Each question has a working line of its own, and a thread one line of any other kind.
    */
   async #showLine(
     link: Link,
@@ -657,36 +775,101 @@ export class SlackRoom extends InstallationRoom {
     thread: string,
     line: string,
     more: Record<string, unknown> = {},
+    says?: Line["says"],
+    eventId?: string,
   ): Promise<void> {
-    await this.#clearLine(link, thread);
+    if (says !== "working") await this.#clearLine(link, thread, eventId);
     const answer = await this.#line(spot, line, link, more);
     const ts = answer.ok && spot.audience === "private" ? stableId(answer.value.ts) : null;
     const channel = answer.ok ? stableId(answer.value.channel) : null;
     if (!ts || !channel) return;
     const at = this.parts.now();
-    this.host.kept.put(`waiting:${link.linkId}:${thread}`, { at, channel, ts } satisfies Line);
+    const kept: Line = { at, channel, ts, ...(says && { says }) };
+    if (this.over(link)) return void (await this.#call("chat.delete", { channel, ts }));
+    const suffix = says === "working" ? `:${eventId}` : "";
+    this.host.kept.put(`waiting:${link.linkId}:${thread}${suffix}`, kept);
     this.plan(at + KEEP_MS);
   }
   /** What waits is answered in Clawtrate alone, so the line comes with the way there. */
-  #showWaiting(link: Link, spot: Spot, thread: string, why?: unknown): Promise<void> {
+  #showWaiting(
+    link: Link,
+    spot: Spot,
+    thread: string,
+    eventId?: string,
+    why?: unknown,
+  ): Promise<void> {
     const line = waitingLine(link.face.name, why);
-    return this.#showLine(link, spot, thread, line, this.#opens(WAITING_PATH));
+    return this.#showLine(link, spot, thread, line, this.#opens(WAITING_PATH), undefined, eventId);
   }
-  async #clearLine(link: Link, thread: string): Promise<void> {
-    const name = `waiting:${link.linkId}:${thread}`;
-    const line = this.host.kept.get<Line>(name);
-    if (!line) return;
-    this.host.kept.delete(name);
-    await this.#call("chat.delete", { channel: line.channel, ts: line.ts });
+  async #clearLine(
+    link: Link,
+    thread: string,
+    eventId?: string,
+    only?: "question" | "working",
+  ): Promise<void> {
+    const prefix = `waiting:${link.linkId}:${thread}`;
+    const calls = [];
+    for (const [name, line] of this.host.kept.list<Line>(prefix)) {
+      if (line.says === "working") {
+        if (
+          !name.startsWith(`${prefix}:`) ||
+          (eventId !== undefined && name !== `${prefix}:${eventId}`)
+        )
+          continue;
+      } else if (
+        name !== prefix ||
+        only === "working" ||
+        (only === "question" && line.says !== "held")
+      )
+        continue;
+      this.host.kept.delete(name);
+      calls.push(this.#call("chat.delete", { channel: line.channel, ts: line.ts }));
+    }
+    await Promise.all(calls);
   }
   protected async showAway(link: Link, { reply, threadId }: Sign): Promise<void> {
     const bot = link.face.name;
-    if (reply !== undefined) return this.#toAddress(link, reply, LINES.awayAlone(bot));
+    if (reply !== undefined) return this.#toAddress(link, reply, LINES.away(bot));
     const thread = stableId(threadId);
     if (!thread) return;
     const spot = this.#spot(link, thread);
     await this.#status(link, spot.channel, thread, "active");
-    await this.#showLine(link, spot, thread, LINES.away(bot));
+    await this.#showLine(link, spot, thread, LINES.away(bot), {}, "away");
+  }
+  protected async showHeld(
+    link: Link,
+    { eventId, reply, threadId }: Sign,
+    now: Delivered,
+  ): Promise<void> {
+    const bot = link.face.name;
+    const response = reply === undefined ? undefined : responseUrl(reply);
+    if (response !== undefined) {
+      // Slack takes few answers there and none of them back, so nothing is said twice.
+      if (response === null || !this.#isGiven(link, response)) return;
+      if (now === "running" || now === "silent" || isOver(now)) return;
+      const spot: Spot = { ...this.#spot(link, threadId), audience: "private", response };
+      return this.#say(spot, now === "held" ? LINES.held(bot) : SAID[now](bot), link);
+    }
+    const thread = stableId(threadId);
+    if (!thread) return;
+    const spot = this.#spot(link, thread);
+    if (now === "running") {
+      if (
+        eventId === undefined ||
+        this.host.kept.get(`waiting:${link.linkId}:${thread}:${eventId}`)
+      )
+        return;
+      await this.#clearLine(link, thread, eventId, "question");
+      return void (await this.#showWorking(link, spot, thread, eventId));
+    }
+    await this.#status(link, spot.channel, thread, "active");
+    if (now === "held")
+      return this.#showLine(link, spot, thread, LINES.held(bot), {}, "held", eventId);
+    await this.#clearLine(link, thread, eventId, "question");
+    if (isOver(now)) return;
+    if (now === "waiting") return this.#showWaiting(link, spot, thread, eventId);
+    if (now === "spent") return this.#usedUp("over", spot, link);
+    await this.#say(spot, SAID[now](bot), link);
   }
   /** One line where Slack takes an answer to one "Ask". */
   async #toAddress(link: Link, reply: string, line: string): Promise<void> {
@@ -716,9 +899,9 @@ export class SlackRoom extends InstallationRoom {
   }
 
   /** The same where nothing is kept, so that many of them don't become many calls. */
-  #sayUnkept(spot: Spot, line: string): void {
+  #sayUnkept(spot: Spot, line: () => string): void {
     if (this.#unkept(spot.user) && this.#unkeptToday(spot.user))
-      this.host.background(this.#say(spot, line));
+      this.host.background(this.#say(spot, line()));
   }
   /** One fixed line for this person, tried once. In a channel nobody else sees it. */
   async #say(spot: Spot, line: string, link?: Link): Promise<void> {
@@ -741,6 +924,49 @@ export class SlackRoom extends InstallationRoom {
     const bot = plain(face.name);
     if (what.status === "restarted") return LINES.restarted(bot);
     return what.status === "failed" ? failedLine(bot, what, this.parts.now(), this.#time) : null;
+  }
+  /**
+   * Only the notice waits in memory. Each timed refusal shares the first one's deadline. A later
+   * word on the same question takes its place.
+   */
+  #retryKept(
+    link: Link,
+    thread: string,
+    question: string,
+    answer: CallAnswer,
+    until = this.parts.now() + 5 * MINUTE,
+  ): void {
+    this.#notices.delete(question);
+    if (answer.ok !== false || answer.why !== "slow-down") return;
+    const delay = answer.retryAfterMs;
+    if (delay === undefined || this.parts.now() + delay >= until) return;
+    const { engineId, linkId, face } = link;
+    const mine = Symbol(question);
+    this.#notices.set(question, mine);
+    const still = () => {
+      const now = this.at(link.placeId, link.senderId);
+      return (
+        this.#notices.get(question) === mine &&
+        this.parts.now() < until &&
+        now?.engineId === engineId &&
+        now.linkId === linkId &&
+        now.at === link.at &&
+        channelOf(now) === channelOf(link) &&
+        now.face.name === face.name &&
+        now.face.picture === face.picture
+      );
+    };
+    const retry = async () => {
+      if (!still() || (await this.parts.engine(engineId).fileOf(linkId, null)) !== this.id) return;
+      const spot = this.#spot(link, thread);
+      const [method, body] = textAt(spot, FAILED.kept(plain(face.name)), link);
+      const next = await this.#call(method, body, undefined, still);
+      if (this.#notices.get(question) === mine)
+        this.#retryKept(link, thread, question, next, until);
+    };
+    // After what is being posted there: with the rest of the answer in the chat it isn't said.
+    const lane = `${linkId} ${thread}`;
+    this.host.after(delay, () => this.host.background(this.turn(lane, retry)));
   }
   /** A time in the reader's own zone, or how long until then where Slack can't show that. */
   readonly #time = (until: number): string => {
@@ -803,16 +1029,21 @@ export class SlackRoom extends InstallationRoom {
         }
         if (!thread) return { outcome: "failed", why: "refused" };
         const spot = this.#spot(link, thread);
-        if (status !== "waiting") await this.#clearLine(link, thread);
+        if (status !== "waiting") await this.#clearLine(link, thread, send.eventId);
         const answer = await this.#status(
           link,
           channel,
           thread,
           status === "working" ? "processing" : "active",
         );
-        if (what.status === "waiting") await this.#showWaiting(link, spot, thread, what.why);
+        if (what.status === "waiting")
+          await this.#showWaiting(link, spot, thread, send.eventId, what.why);
         const text = this.#ended(link, what);
-        return outcome(text === null ? answer : await this.#call(...textAt(spot, text, link)));
+        if (text === null) return outcome(answer);
+        const posted = await this.#call(...textAt(spot, text, link));
+        if (what.status === "failed" && what.why === "kept")
+          this.#retryKept(link, thread, questionIn(send), posted);
+        return outcome(posted);
       }
       case "post": {
         if (typeof what.text !== "string" || what.text.trim() === "")
@@ -825,6 +1056,7 @@ export class SlackRoom extends InstallationRoom {
           this.#call("chat.postMessage", { channel, text, ...inThread, ...look }),
         );
         if (answer.ok !== false) this.#answered(link.audience, channel, thread);
+        if (answer.ok) this.#posted(link, send, thread);
         return outcome(answer);
       }
       case "files": {
@@ -844,6 +1076,7 @@ export class SlackRoom extends InstallationRoom {
           }),
         );
         if (answer.ok !== false) this.#answered(link.audience, channel, thread);
+        if (answer.ok) this.#posted(link, send, thread);
         return outcome(answer);
       }
       case "card": {
@@ -1125,8 +1358,26 @@ export class SlackRoom extends InstallationRoom {
     this.host.kept.put(`thread:${channel}:${thread}`, { at: this.parts.now() });
     this.plan(this.parts.now() + KEEP_MS);
   }
+  /** What was missing comes after all, and beside the whole answer nothing says that a bot works. */
+  #posted(link: Link, send: ChatSend, thread: string | null): void {
+    this.#notices.delete(questionIn(send));
+    if (send.last && send.eventId !== undefined && thread !== null)
+      this.host.background(this.#clearLine(link, thread, send.eventId, "working"));
+  }
   #hasAnswer(channel: string, thread: string): boolean {
     return this.host.kept.get(`thread:${channel}:${thread}`) !== undefined;
+  }
+}
+
+/** What an answer or its notice is about. */
+const questionIn = ({ eventId, linkId, threadId }: ChatSend) => `${linkId} ${eventId ?? threadId}`;
+
+/** Only the app's own mentions at the start address the question to it. */
+function questionOf(text: string, botUserId: string): string {
+  for (;;) {
+    const mention = /^\s*<@([^<>|]+)(?:\|[^<>]*)?>\s*/.exec(text);
+    if (mention?.[1] !== botUserId) return text;
+    text = text.slice(mention[0].length);
   }
 }
 

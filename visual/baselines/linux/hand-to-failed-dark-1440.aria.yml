@@ -75,6 +75,7 @@
       - button "More for Otto's message"
     - group:
       - text: You messaged Marlow · How much room is left on the build server's data disk? Check before tonight's backup. Failed
+      - button "Open in Marlow"
       - list:
         - listitem:
           - text: You sent
@@ -82,8 +83,7 @@
           - text: How much room is left on the build server's data disk? Check before tonight's backup.
         - listitem:
           - text: Marlow
-          - paragraph: Marlow received it, and its run for this message then failed.
-      - button "Open in Marlow"
+          - paragraph: Marlow's run for this message failed.
     - status
   - button "Attach files"
   - textbox "Message Otto"

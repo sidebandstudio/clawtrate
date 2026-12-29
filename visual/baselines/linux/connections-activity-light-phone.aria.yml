@@ -6,6 +6,7 @@
   - paragraph: Only you can see this. It leaves out what was read or written.
   - group "Today":
     - heading "Today" [level=4]
+    - text: Updated at 5:40 PM
     - list:
       - listitem: Pip · Read Gmail desk@example.com · 5:36 PM Refused
       - listitem: Otto · Read calendar desk@example.com · 5:29 PM Allowed

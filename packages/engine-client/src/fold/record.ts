@@ -21,6 +21,8 @@ export { keptCalls };
 /** When hiding a credential changed the text, offsets match only up to the first change. */
 export type ShownMessage = Message & { unchangedUpTo?: number };
 
+type Skipped = { below: string; from?: string; tooLarge?: true };
+
 export interface TaskRecord {
   /** The last event sequence this record reflects. */
   sequence: number;
@@ -33,6 +35,13 @@ export interface TaskRecord {
   requests: readonly AgentRequest[];
   /** Older messages were left out of the snapshot. */
   earlier: boolean;
+  /**
+   * Where the engine sent nothing of messages, the oldest place first: they stood right above the
+   * message `below`, and `from` is the oldest of them, which the page before is read from. None from
+   * an engine that doesn't name it: nothing above is reached. `tooLarge` when one of them was too
+   * large to send; any other is a line this person isn't sent.
+   */
+  skipped?: readonly Skipped[];
   /**
    * The task's calls the engine sent with its messages and since, oldest first, at most
    * `MAX_TASK_CALLS`, the newest. Absent from an engine before calls, which sends none.
@@ -111,8 +120,75 @@ export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
 /** The page before a record's oldest message, as the engine's `task.history` reads it. */
 export type EarlierPage = Pick<
   TaskRecord,
-  "messages" | "turns" | "items" | "requests" | "earlier" | "calls"
->;
+  "messages" | "turns" | "items" | "requests" | "earlier" | "calls" | "skipped"
+> & {
+  /** On a page with none of its messages, the oldest of those the engine left out. */
+  oldest?: string;
+};
+
+/**
+ * The message the page before the record is read from: its oldest, or the oldest passed over above
+ * it. Null when nothing above is reached, undefined for a record with no message.
+ */
+export function earlierFrom({ messages, skipped }: TaskRecord): string | null | undefined {
+  const first = messages[0]?.id;
+  const top = skipped?.[0];
+  return top !== undefined && top.below === first ? (top.from ?? null) : first;
+}
+
+/** The record with what is above it passed over, as far as the message `from`. */
+export function withSkipped(
+  record: TaskRecord,
+  from: string | undefined,
+  tooLarge: boolean,
+): TaskRecord {
+  const below = record.messages[0]?.id;
+  if (below === undefined) return record;
+  const [top, ...rest] = record.skipped ?? [];
+  const here = top?.below === below ? top : undefined;
+  const skipped: Skipped = {
+    below,
+    ...(from !== undefined && { from }),
+    ...((tooLarge || here?.tooLarge) && { tooLarge: true }),
+  };
+  return { ...record, skipped: [skipped, ...(top && !here ? [top] : []), ...rest] };
+}
+
+/**
+ * Of a page read without its runs' steps, only the run its newest message belongs to: the ones
+ * before it may fit with theirs, so they are read again.
+ */
+export function newestRun(page: EarlierPage): EarlierPage {
+  const newest = page.messages.at(-1);
+  if (newest === undefined) return page;
+  const turn = page.turns.find(
+    ({ id, messageId }) => id === newest.turnId || messageId === newest.id,
+  );
+  let start = page.messages.length - 1;
+  const itsOwn = ({ id, turnId }: Message) =>
+    turn !== undefined && (turnId === turn.id || id === turn.messageId);
+  while (start > 0 && itsOwn(page.messages[start - 1]!)) start -= 1;
+  if (start === 0) return page;
+  const messages = page.messages.slice(start);
+  const ids = new Set(
+    messages.flatMap(({ id, turnId }) => (turnId === null ? [id] : [id, turnId])),
+  );
+  const turns = page.turns.filter(({ id, messageId }) => ids.has(id) || ids.has(messageId));
+  const kept = new Set(turns.map(({ id }) => id));
+  const said = new Set(messages.map(({ call }) => call?.id));
+  return {
+    messages,
+    turns,
+    items: page.items.filter(({ turnId }) => kept.has(turnId)),
+    requests: page.requests.filter(({ turnId }) => kept.has(turnId)),
+    earlier: true,
+    ...(page.calls && {
+      calls: page.calls.filter(
+        ({ id, startedAt }) => said.has(id) || startedAt >= messages[0]!.createdAt,
+      ),
+    }),
+  };
+}
 
 /** Rows of `page` the record does not hold yet, in their order. */
 const missing = <T>(held: readonly T[], page: readonly T[], id: (row: T) => string) => {
@@ -141,6 +217,7 @@ export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
     items: [...missing(record.items, page.items, ofTurn), ...record.items],
     requests: [...missing(record.requests, page.requests, ofTurn), ...record.requests],
     earlier: page.earlier,
+    ...(page.skipped && { skipped: [...page.skipped, ...(record.skipped ?? [])] }),
     // A call the record holds is as its events left it, newer than the page's read of it.
     ...(page.calls === undefined || page.calls.length === 0
       ? {}
@@ -223,8 +300,9 @@ export function excerptWithoutOwn(text: string, own: string | null): string {
   if (!own) return shown;
   const lead = /^\s*…?/u.exec(shown)![0].length;
   const rest = shown.slice(lead);
-  const trail = /…?\s*$/u.exec(rest)![0].length;
-  let body = rest.slice(0, rest.length - trail);
+  // Matching trailing whitespace from every tab in a long saved answer can take seconds.
+  let body = rest.trimEnd().replace(/…$/u, "");
+  const trail = rest.slice(body.length);
   const longest = (fits: (length: number) => boolean) => {
     for (let length = own.length - 1; length >= OWN_PIECE_CHARS; length -= 1)
       if (fits(length)) return length;
@@ -234,7 +312,7 @@ export function excerptWithoutOwn(text: string, own: string | null): string {
   if (start > 0) body = HELD_MARK + body.slice(start);
   const end = longest((length) => body.endsWith(own.slice(0, length)));
   if (end > 0) body = body.slice(0, -end) + HELD_MARK;
-  return shown.slice(0, lead) + body + rest.slice(rest.length - trail);
+  return shown.slice(0, lead) + body + trail;
 }
 
 /** `value` with `hide` over its strings; the same value when nothing was hidden. */
@@ -299,7 +377,7 @@ function cacheFor<K extends object, V>(
 /**
  * A work item with `hide` over what its action shows: its title, its input, its output, the title of
  * the record the engine's own call acted on, what a call used of a connected service, and what it
- * asked another bot.
+ * asked another bot. Also what a command does, whose words come from its title and its input.
  */
 export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const cache = cacheFor(itemCache, hide);
@@ -313,6 +391,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const askedBot = item.askedBot === undefined ? undefined : hide(item.askedBot);
   const askedFiles = hiddenIn(item.askedFiles, hide);
   const service = hiddenIn(item.service, hide);
+  const does = hiddenIn(item.does, hide);
   const t3Call = hiddenIn(item.t3Call, hide);
   const refusedFiles = hiddenIn(item.refusedFiles, hide);
   const result =
@@ -324,6 +403,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
     askedBot === item.askedBot &&
     askedFiles === item.askedFiles &&
     service === item.service &&
+    does === item.does &&
     t3Call === item.t3Call &&
     refusedFiles === item.refusedFiles
       ? item
@@ -337,6 +417,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
           ...(askedBot === undefined ? {} : { askedBot }),
           ...(askedFiles === undefined ? {} : { askedFiles }),
           ...(service === undefined ? {} : { service }),
+          ...(does === undefined ? {} : { does }),
           ...(t3Call === undefined ? {} : { t3Call }),
           ...(refusedFiles === undefined ? {} : { refusedFiles }),
         };
@@ -377,8 +458,12 @@ function shownMessage(message: Message, hide: HideFn): ShownMessage {
     typeof message.brief === "object" && message.brief !== null
       ? shownBrief(message.brief, hide)
       : message.brief;
+  const routineMade = hiddenIn(message.routineMade, hide);
   const result =
-    text === message.text && quotes === message.quotes && brief === message.brief
+    text === message.text &&
+    quotes === message.quotes &&
+    brief === message.brief &&
+    routineMade === message.routineMade
       ? message
       : {
           ...message,
@@ -388,6 +473,7 @@ function shownMessage(message: Message, hide: HideFn): ShownMessage {
             text !== message.text && { unchangedUpTo: storedRunPrefix(message.text, text) }),
           ...(quotes !== undefined && { quotes }),
           ...(brief !== undefined && { brief }),
+          ...(routineMade !== undefined && { routineMade }),
         };
   cache.set(message, result);
   return result;

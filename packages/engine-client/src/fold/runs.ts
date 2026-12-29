@@ -13,6 +13,7 @@ import {
 } from "@clawtrate/core";
 import {
   recoveryOf,
+  runReport,
   FREE_MODELS_CHOICE,
   RULES_CHOICE,
   type AgentRequest,
@@ -83,7 +84,10 @@ const detailArg = (item: WorkItem): string | null =>
 function callOf(item: WorkItem): { toolName: string | null; args: Record<string, unknown> } {
   switch (item.kind) {
     case "command":
-      return { toolName: "exec", args: commandArgs(item) ?? {} };
+      return {
+        toolName: "exec",
+        args: { ...commandArgs(item), ...(item.does && { does: item.does }) },
+      };
     case "file_change":
       return { toolName: "edit", args: { path: item.title } };
     case "search":
@@ -348,11 +352,13 @@ export type ReplyInfo = {
 /** Its message to go again at its plan's reset; nothing once something else ended that wait. */
 function atResetOf({ retry }: Turn): Pick<Run, "atReset"> {
   if (retry === undefined) return {};
-  const { at, state, why } = retry;
+  const { at, state, why, week } = retry;
   if (state !== "cancelled")
     return { atReset: { at, state: state === "queued" ? "sent" : "waiting" } };
   if (why === "missed") return { atReset: { at, state: "missed" } };
-  return why === "not-runnable" || why === "folder" ? { atReset: { at, state: "not-sent" } } : {};
+  return why === "not-runnable" || why === "folder"
+    ? { atReset: { at, state: "not-sent", ...(week && { week }) } }
+    : {};
 }
 
 /**
@@ -368,6 +374,7 @@ export function runOf(
   messaged: (item: WorkItem) => Messaged | null = () => null,
   startedTask: (item: WorkItem) => string | null = () => null,
 ): Run {
+  const report = runReport(turn.ranModel, turn.ranEffort);
   const open = requests.filter((request) => request.status === "open");
   const approvals = new Map(
     requests.flatMap((r) => (r.itemId === undefined ? [] : [[r.itemId, r] as const])),
@@ -376,12 +383,14 @@ export function runOf(
     id: turn.id,
     bound: true,
     state: runState(turn, open.length > 0),
+    ...(turn.status === "finished" && turn.noBrief === true && { noBrief: true as const }),
     origin: "gateway",
     messageId: null,
     anchorItemId: turn.messageId,
     anchorKeyed: true,
     phase: null,
-    model: turn.model ?? null,
+    model: report.ranModel ?? null,
+    reportedEffort: report.ranEffort ?? null,
     text: text?.text ?? "",
     textSource: text === null ? null : "agent",
     textItemId: text?.messageId ?? null,
@@ -441,6 +450,7 @@ export function runOf(
               : {}),
             ...((turn.failureKind === "model-refused" ||
               turn.failureKind === "busy" ||
+              turn.failureKind === "process-ended" ||
               turn.failureKind === "other") &&
             typeof turn.failureDetail === "string" &&
             turn.failureDetail !== ""

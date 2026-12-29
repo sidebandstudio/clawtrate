@@ -24,6 +24,7 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  pictureOnly,
   settingsPage,
   settle,
   SIZES,
@@ -113,11 +114,49 @@ const DONE: ImportResult = {
   ],
 };
 
+/** Stopped with one bot whole, the second begun and the rest never reached. */
+const PARTWAY: ImportResult = {
+  id: "i1",
+  status: "stopped",
+  bots: [
+    DONE.bots[0]!,
+    {
+      source: FOUR[1]!.source,
+      botId: "juniper",
+      came: { chats: 31, schedules: 1 },
+      left: {},
+      paused: 1,
+      unfinished: true,
+    },
+    ...[FOUR[2]!, FOUR[3]!].map(({ source }) => ({
+      source,
+      botId: null,
+      came: {},
+      left: {},
+      paused: 0,
+      unfinished: true as const,
+    })),
+  ],
+};
+/** The same source read again after PARTWAY. */
+const LEFT_TO_BRING = [
+  bot("Otto", { before: true, new: { files: 0, skills: 0, chats: 0, schedules: 0 } }),
+  bot("Juniper", {
+    before: true,
+    unfinished: true,
+    new: { files: 0, skills: 2, chats: 17, schedules: 0 },
+  }),
+  FOUR[2]!,
+  FOUR[3]!,
+];
+
 /** DONE as an engine gives it that lists each thing that stayed behind. */
 const LISTED: ImportResult = {
   ...DONE,
   bots: DONE.bots.map((bot, at) => ({
     ...bot,
+    // Otto's folder also held two ordinary files.
+    left: at === 0 ? { ...bot.left, filesBeside: 2 } : bot.left,
     items: [
       [
         { code: "skillSecretFiles", where: "workspace/skills/brew/.env" },
@@ -127,6 +166,8 @@ const LISTED: ImportResult = {
         { code: "messagePictures", where: "Morning plans", count: 12 },
         { code: "messagePictures", where: "Garden notes", count: 18 },
         { code: "messagesNotReadYet", where: "Weekly review", count: 4 },
+        { code: "filesBeside", where: "workspace/TOOLS.md" },
+        { code: "filesBeside", where: "workspace/packing-list.csv" },
       ],
       [
         { code: "skillSecretFiles", where: "workspace-juniper/skills/calendar/.env" },
@@ -411,12 +452,12 @@ async function holdFolderPicker(page: Page) {
       });
     host.clawtrateFixture.setState((state) => ({ ...state }));
   });
-  return () =>
-    page.evaluate(async () => {
-      (window as unknown as { pick: (path: string) => void }).pick("/Volumes/Backup/openclaw");
+  return (path = "/Volumes/Backup/openclaw") =>
+    page.evaluate(async (path) => {
+      (window as unknown as { pick: (path: string) => void }).pick(path);
       // Let the picker continuation run before counting requests that it could have sent.
       await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    }, path);
 }
 
 const chosenPaths = (page: Page) =>
@@ -458,7 +499,7 @@ for (const theme of ["dark", "light"] as const) {
         const found = shown.getByTestId("bring-found");
         await expect(found).toContainText("No bots found in OpenClaw on homelab.");
         await expect(found.getByRole("button")).toHaveText("Type a folder path");
-        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Start");
+        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Set up your first bot");
         await picture(page, name("ready-page-none"));
       });
 
@@ -534,6 +575,15 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("choose"));
       });
 
+      test("#6688: the “i” says which files come with a bot before the press", async ({ page }) => {
+        const opened = await choose(page, theme);
+        await opened.getByRole("button", { name: "About Bring your bots over" }).click();
+        await expect(opened.getByRole("note")).toContainText(
+          "Its other files, such as a CSV or PDF, stay where they are.",
+        );
+        await picture(page, name("choose-what-comes"));
+      });
+
       test("F-750: with two agents signed in, each row picks one, its arrow inside its field", async ({
         page,
       }) => {
@@ -577,6 +627,40 @@ for (const theme of ["dark", "light"] as const) {
           /PipNext/,
         ]);
         await picture(page, name("bringing-two-agents"));
+      });
+
+      test("#6462: with only OpenCode's free models, each bot waits for its own choice, the warning shown", async ({
+        page,
+      }) => {
+        const opened = await choose(page, theme);
+        const only = (freeModels: "offered" | "chosen") =>
+          page.evaluate(
+            (agents) => {
+              const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+              clawtrateFixture.setState((state) => ({ ...state, engineAgents: agents }));
+            },
+            [
+              agent("claude", "not-found"),
+              agent("codex", "not-found"),
+              { ...agent("opencode", "unknown"), freeModels },
+            ],
+          );
+        await only("offered");
+        const press = opened.getByRole("button", { name: "Bring 4 bots over" });
+        await expect(press).toBeDisabled();
+        await expect(opened.locator(".bring-word")).toHaveText(Array(4).fill("Not set up"));
+        await expect(opened.getByRole("button", { name: "Set up OpenCode" })).toBeVisible();
+        await picture(page, name("choose-free-models-off"));
+        await only("chosen");
+        const picks = opened.getByRole("button", { name: /^Runs on, / });
+        await expect(picks).toHaveCount(4);
+        await expect(press).toBeDisabled();
+        await picks.first().click();
+        await page.getByRole("menuitemradio", { name: "OpenCode" }).click();
+        await expect(opened.getByTestId("bring-next-step")).toHaveText(
+          "Choose what 3 bots run on.",
+        );
+        await picture(page, name("choose-free-models"));
       });
 
       test("9: again later, only what is new", async ({ page }) => {
@@ -703,6 +787,26 @@ for (const theme of ["dark", "light"] as const) {
           "We couldn't confirm whether the import stopped.",
         );
         await picture(page, name("stop-unsure"));
+      });
+
+      test("#6481: stopped partway, the bot that may be incomplete and those not brought over; Check again ticks what's left", async ({
+        page,
+      }) => {
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: PARTWAY });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "Stopped partway" })).toBeVisible();
+        await expect(opened).not.toContainText("are here");
+        await picture(page, name("stopped-partway"));
+        await answers(page, {
+          importPreview: { [OC]: { product: "openclaw", bots: LEFT_TO_BRING } },
+        });
+        await opened.getByRole("button", { name: "Check again" }).click();
+        await expect(opened.getByTestId("bring-bot")).toHaveCount(4);
+        await expect(opened.getByRole("checkbox").nth(0)).not.toBeChecked();
+        for (const at of [1, 2, 3])
+          await expect(opened.getByRole("checkbox").nth(at)).toBeChecked();
+        await picture(page, name("stopped-partway-checked"));
       });
 
       test("an import whose end couldn't be read, with Check again", async ({ page }) => {
@@ -917,6 +1021,97 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("undoing"));
       });
 
+      if (theme === "dark") {
+        test("#6691: a note that couldn't be read shows at its bot, until trying again brings it", async ({
+          page,
+        }) => {
+          const juniper = FOUR[1]!;
+          const nothing = { files: 0, skills: 0, chats: 0, schedules: 0 };
+          const looked = (unread: number, files: number) => ({
+            [OC]: {
+              product: "openclaw",
+              bots: FOUR.map((each) => ({
+                ...each,
+                ...{ before: true, botId: each.name.toLowerCase(), new: nothing },
+                ...(each === juniper && {
+                  left: { filesUnreadable: unread },
+                  new: { ...nothing, files },
+                }),
+              })),
+            },
+          });
+          const opened = await landed(page, theme, {
+            ...DONE,
+            bots: DONE.bots.map((each) =>
+              each.botId === "juniper"
+                ? { ...each, left: { ...each.left, filesUnreadable: 1 } }
+                : each,
+            ),
+          });
+          const row = opened.getByTestId("bring-here").nth(1);
+          await expect(row).toContainText(
+            "1 file couldn't be read. Check that your user can open it, then press Try again.",
+          );
+          await expect(opened.getByRole("button", { name: /^Try again/ })).toHaveCount(1);
+          const again = row.getByRole("button", { name: "Try again, Juniper" });
+          // Beside the sentence, and under it on a phone.
+          const line = (await row.locator(".fr-line").last().boundingBox())!;
+          expect((await again.boundingBox())!.y >= line.y + line.height - 1).toBe(
+            size.name === "phone",
+          );
+          await picture(page, name("unread"));
+
+          // Still unreadable: that bot alone is ticked, and its row says why.
+          await answers(page, { importPreview: looked(1, 0) });
+          await again.click();
+          await expect(opened.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();
+          await expect(opened.getByTestId("bring-bot").nth(0)).toContainText(
+            "Already here · nothing new",
+          );
+          await expect(opened.getByTestId("bring-bot").nth(1)).toContainText(
+            "Already here · 1 file can't be read",
+          );
+          await expect(opened.getByRole("checkbox", { checked: true })).toHaveCount(1);
+          await expect(opened.getByRole("checkbox", { name: "Juniper" })).toBeChecked();
+          await picture(page, name("unread-again"));
+
+          // Readable by now: it comes, and nothing at the bot says it is missing.
+          const retry: EngineImport = {
+            ...RUNNING,
+            id: "i2",
+            bots: { done: 0, total: 1 },
+            chats: { done: 0, total: 0 },
+            messages: { done: 0 },
+          };
+          await answers(page, {
+            importStart: { importId: retry.id },
+            importResult: { id: retry.id, status: "running", bots: [] },
+          });
+          await opened.getByRole("button", { name: "Bring over what's new" }).click();
+          await running(page, retry);
+          await expect(opened.getByRole("heading", { name: "Bringing 1 bot over" })).toBeVisible();
+          await answers(page, {
+            importResult: {
+              ...DONE,
+              id: retry.id,
+              bots: [
+                {
+                  source: juniper.source,
+                  botId: "juniper",
+                  came: { files: 1 },
+                  left: {},
+                  paused: 0,
+                },
+              ],
+            },
+          });
+          await running(page, null);
+          await expect(opened.getByRole("heading", { name: "1 bot is here" })).toBeVisible();
+          await expect(opened.getByTestId("bring-here")).not.toContainText("read");
+          await expect(opened.getByRole("button", { name: /^Try again/ })).toHaveCount(0);
+        });
+      }
+
       test("6: what stayed behind, in plain groups", async ({ page }) => {
         const opened = await landed(page, theme);
         await opened.getByRole("button", { name: "174 things stayed behind" }).click();
@@ -929,21 +1124,22 @@ for (const theme of ["dark", "light"] as const) {
         page,
       }) => {
         const opened = await landed(page, theme, LISTED);
-        await opened.getByRole("button", { name: "174 things stayed behind" }).click();
-        await expect(opened.getByTestId("bring-left")).toHaveCount(7);
+        await opened.getByRole("button", { name: "176 things stayed behind" }).click();
+        await expect(opened.getByTestId("bring-left")).toHaveCount(8);
         await picture(page, name("left-listed"));
         await opened.getByRole("button", { name: "Show every item" }).click();
         await expect(opened.getByRole("heading", { name: "Every item" })).toBeVisible();
         await expect(opened.getByRole("heading", { level: 3 })).toHaveText([
-          "Sign-ins and keys",
+          "Skill files that look like keys",
           "Pictures and files inside messages",
+          "Other files in a bot's folder",
           "Links to files kept elsewhere",
           "Messages not read this time",
           "Skills not finished copying",
           "The oldest messages of very long chats",
           "Files not found",
         ]);
-        await expect(opened.getByTestId("bring-item")).toHaveCount(17);
+        await expect(opened.getByTestId("bring-item")).toHaveCount(19);
         await expect(
           opened.getByTestId("bring-item").filter({ hasText: "Reading list" }),
         ).toHaveText("Reading listJuniper120");
@@ -981,6 +1177,31 @@ for (const theme of ["dark", "light"] as const) {
           opened.getByTestId("bring-left").filter({ hasText: "Couldn't be read" }),
         ).toHaveCount(0);
         await picture(page, name("left-unsupported"));
+      });
+
+      test("#2112: bots whose own folder is missing or can't be confirmed, named, with what helps", async ({
+        page,
+      }) => {
+        // Juniper's folder was swapped part way; Marlow and Pip got nothing.
+        const doubt = [{ folderReplaced: 1 }, { botMissing: 1 }, { botUnconfirmed: 1 }];
+        const left: ImportResult = {
+          ...DONE,
+          bots: DONE.bots.map((bot, at) => ({
+            ...bot,
+            left: at === 0 ? {} : doubt[at - 1]!,
+            ...(at > 1 && { botId: null, came: {}, paused: 0 }),
+          })),
+        };
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: left });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
+        await opened.getByRole("button", { name: "3 things stayed behind" }).click();
+        await expect(opened.getByTestId("bring-left")).toHaveText([
+          /^Folders of some bots are missingJuniper, MarlowNothing more was changed in any folder/,
+          /^A bot's folder can't be confirmedPipClawtrate can't tell whether the folder is this bot's/,
+        ]);
+        await picture(page, name("left-folders"));
       });
 
       test("two homes of one product, named apart", async ({ page }) => {
@@ -1086,7 +1307,7 @@ for (const theme of ["dark", "light"] as const) {
         const found = shown.getByTestId("bring-found");
         await expect(found).toContainText("No bots found in OpenClaw on this Mac.");
         await expect(found.getByRole("button")).toHaveText("Choose folder");
-        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Start");
+        await expect(shown.locator('[data-variant="primary"]')).toHaveText("Set up your first bot");
         await picture(page, name("ready-page-folder"));
       });
 
@@ -1301,6 +1522,20 @@ for (const theme of ["dark", "light"] as const) {
           await picture(page, name("folder-refused"));
         });
 
+        test("#2112: a folder chosen on Windows says it isn't available there yet, and the engine isn't asked", async ({
+          page,
+        }) => {
+          const opened = await sheet(page, theme, { folder: true });
+          const finish = await holdFolderPicker(page);
+          await opened.getByRole("button", { name: "Choose folder" }).click();
+          await finish("D:\\Bot Archive\\.openclaw");
+          await expect(opened.getByTestId("bring-folder-note")).toHaveText(
+            "Bringing bots over from a folder you choose isn't available on Windows yet.",
+          );
+          expect(await chosenPaths(page)).toEqual([]);
+          await picture(page, name("folder-windows"));
+        });
+
         test("a chosen folder with no bots", async ({ page }) => {
           const opened = await chooseFolder(page, {
             "importHomes:chosen": [
@@ -1404,7 +1639,12 @@ for (const theme of ["dark", "light"] as const) {
               blocks: [],
               model: null,
               messageId: "fresh-start",
-              engineLine: { kind: "fresh-start" as const, product: "openclaw" as const, at },
+              engineLine: {
+                kind: "fresh-start" as const,
+                product: "openclaw" as const,
+                at,
+                goesOn: true as const,
+              },
             };
             return {
               ...state,
@@ -1417,11 +1657,55 @@ for (const theme of ["dark", "light"] as const) {
         }, TASK);
         const line = page.getByTestId("fresh-start");
         await expect(line).toContainText("Brought over from OpenClaw on");
-        await expect(line).toContainText("Otto starts fresh from here, with its memory.");
+        await expect(line).toContainText(
+          "Otto goes on from here, with its memory and the last messages above.",
+        );
         await expect(line.getByRole("button")).toHaveCount(0);
         await line.scrollIntoViewIfNeeded();
         await picture(page, name("conversation"));
       });
+
+      if (theme === "dark")
+        test("#6695: a chat outside Main says where it came from and that its bot can read it", async ({
+          page,
+        }) => {
+          await openFixture(page, OPEN, theme);
+          await onEngine(page);
+          await page.evaluate((task) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state: ClawtrateState) => {
+              const transcript = state.transcripts[task]!;
+              const at = (transcript.items.at(-1)?.timestamp ?? 0) + 60_000;
+              const line = {
+                id: "fresh-start",
+                role: "system" as const,
+                timestamp: at,
+                blocks: [],
+                model: null,
+                messageId: "fresh-start",
+                engineLine: {
+                  kind: "fresh-start" as const,
+                  product: "openclaw" as const,
+                  at,
+                },
+              };
+              return {
+                ...state,
+                transcripts: {
+                  ...state.transcripts,
+                  [task]: { ...transcript, items: [...transcript.items, line] },
+                },
+              };
+            });
+          }, TASK);
+          const line = page.getByTestId("fresh-start");
+          await expect(line).toContainText("Brought over from OpenClaw on");
+          await expect(line).toContainText("Otto can read these messages when you ask.");
+          await expect(line.getByRole("button")).toHaveCount(0);
+          await line.scrollIntoViewIfNeeded();
+          await settle(page);
+          await pictureOnly(page).toHaveScreenshot(name("conversation-read"));
+        });
     });
   }
 }
@@ -1649,6 +1933,44 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
     await expect(sheet).toBeFocused();
     expect(await sheet.evaluate((dialog) => getComputedStyle(dialog).outlineStyle)).toBe("none");
     await picture(page, "bring-bots-over-rows-dark-1440.png");
+  });
+
+  test("#6694: Search in Settings opens the sheet by the keyboard, and copies nothing by itself", async ({
+    page,
+  }) => {
+    const { sheet, release } = await fromMachinePage(page);
+    await release(homes(false));
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await page.evaluate(() => {
+      const host = window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+        started: number;
+      };
+      const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+      host.started = 0;
+      host.clawtrateFixture.invoke = (command) => {
+        if (command.type === "importStart") host.started += 1;
+        return invoke(command);
+      };
+    });
+    const row = page.getByRole("option", { name: "Setting Bring your bots over, homelab" });
+    for (const term of ["OpenClaw", "bring", "import"]) {
+      if (!(await settingsPage(page).first().isVisible()))
+        await page.keyboard.press("ControlOrMeta+,");
+      await settingsPage(page).getByRole("button", { name: "Search settings" }).click();
+      await page.getByRole("combobox", { name: "Search", exact: true }).fill(term);
+      await expect(row).toHaveAttribute("aria-selected", "true");
+      await expect(sheet).toHaveCount(0);
+      await page.keyboard.press("Enter");
+      await expect(sheet.getByRole("heading", { name: "Bring your bots over" })).toBeVisible();
+      await expect(settingsPage(page).first()).toBeHidden();
+      await expect(sheet.getByTestId("bring-source")).toContainText("4 bots on homelab");
+      expect(await sheet.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(sheet).toHaveCount(0);
+    }
+    expect(await page.evaluate(() => (window as unknown as { started: number }).started)).toBe(0);
   });
 
   test("a look that gets no answer says so, and Try again looks again", async ({ page }) => {

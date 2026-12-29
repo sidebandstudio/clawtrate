@@ -15,6 +15,7 @@ import {
   hashText,
   isDeviceName,
   isNewPlainName,
+  isOwnName,
   PLAIN_NAME,
   readSteadyBytes,
   walk,
@@ -357,7 +358,7 @@ export function addReferenceFile(
   files: readonly ReferenceFile[],
   onlyNew = false,
 ): { hash: string; size: number } {
-  if (!isName(name) || !isNewPlainName(name)) {
+  if (!isName(name) || !isNewPlainName(name) || !isOwnName(name)) {
     throw new BotError("invalid", asMessage(REFERENCE_NAME_REFUSED));
   }
   if (hasForbiddenControlCharacter(text))

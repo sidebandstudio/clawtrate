@@ -3,7 +3,7 @@
 // the adapter cannot read is still shown, with one way out, Decline; nothing is answered for the
 // person and nothing is dropped.
 
-import type { RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
+import type { RequestAction, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { cleanText } from "../text.ts";
 import { isRecord, text, type PermissionOption } from "./protocol.ts";
 import type { RpcId } from "./rpc.ts";
@@ -15,6 +15,11 @@ export const ASK_PROMPT_MAX_CHARS = 400;
 export const ASK_LABEL_MAX_CHARS = 80;
 /** The option every request the adapter cannot read offers. */
 export const DECLINE: RequestOption = { id: "decline", label: "Decline" };
+/** What a permission's one-time options are on its card, by their kind, as every program's are. */
+const ONE_TIME: Readonly<Record<string, RequestOption>> = {
+  allow_once: { id: "allow_once", label: "Allow once" },
+  reject_once: { id: DECLINE.id, label: "Don't allow" },
+};
 
 export interface AskPart {
   readonly kind: "question" | "approval";
@@ -22,7 +27,11 @@ export interface AskPart {
   readonly options: readonly RequestOption[];
   /** It takes words of the person's own. */
   readonly freeText: boolean;
+  readonly action?: RequestAction;
 }
+
+/** What a permission request is for, by its tool call; its card has the title without a `prompt`. */
+export type AskedFor = Partial<Pick<AskPart, "prompt" | "action">>;
 
 export interface AcpAsk {
   readonly parts: readonly AskPart[];
@@ -32,6 +41,8 @@ export interface AcpAsk {
   readonly cancelled: unknown;
   /** The agent's id for the tool call it waits to run, when it names one. */
   readonly toolCallId?: string;
+  /** The option that says no to a permission. */
+  readonly no?: string;
 }
 
 /** One question of an agent's own form, with the value each option sends. */
@@ -81,45 +92,76 @@ function unreadable(
 const PERMISSION_CANCELLED = { outcome: { outcome: "cancelled" } };
 
 /**
- * `session/request_permission`: the tool call's title, and the agent's own options; with `kinds`,
- * only its options of those kinds.
+ * The options a card shows for the agent's `given` ones, in their order: a no, and at most one yes,
+ * both for this once, are the same as every program's, whatever the agent calls them. Any others
+ * are the agent's own.
+ */
+function shownOptions(given: readonly PermissionOption[]): readonly RequestOption[] {
+  const kinds = given.map(({ kind }) => kind ?? "");
+  const plain =
+    kinds.includes("reject_once") &&
+    new Set(kinds).size === kinds.length &&
+    kinds.every((kind) => Object.hasOwn(ONE_TIME, kind));
+  return given.map(({ optionId, name, kind }) =>
+    plain ? ONE_TIME[kind!]! : { id: optionId, label: name },
+  );
+}
+
+/**
+ * `session/request_permission`: what `asked` reads in the tool call, whole, or else its title, and
+ * the agent's options (`shownOptions`); with `kinds`, only its options of those kinds.
  */
 export function permissionAsk(
   params: unknown,
   agentName: string,
   kinds?: readonly string[],
+  asked?: (call: Record<string, unknown>) => AskedFor,
 ): AcpAsk {
   const fallback = `${agentName} asks to use a tool`;
   const call = isRecord(params) && isRecord(params.toolCall) ? params.toolCall : {};
   const given = isRecord(params) && Array.isArray(params.options) ? params.options : [];
   const options = given.flatMap((option): PermissionOption[] => {
     if (!isRecord(option)) return [];
-    if (kinds !== undefined && !kinds.includes(text(option.kind) ?? "")) return [];
+    const kind = text(option.kind);
+    if (kinds !== undefined && !kinds.includes(kind ?? "")) return [];
     const optionId = text(option.optionId);
     if (optionId === undefined || optionId === "") return [];
-    return [{ optionId, name: shown(option.name, ASK_LABEL_MAX_CHARS, optionId) }];
+    const name = shown(option.name, ASK_LABEL_MAX_CHARS, optionId);
+    return [{ optionId, name, ...(kind !== undefined && { kind }) }];
   });
+  const { prompt: said, action } = asked?.(call) ?? {};
   const callId = text(call.toolCallId);
   const named = callId ? { toolCallId: callId } : {};
-  if (options.length === 0)
+  // Two under one id: a no could reach the agent as its yes.
+  const ids = new Set(options.map(({ optionId }) => optionId));
+  if (options.length === 0 || ids.size < options.length)
     return {
-      ...unreadable(call.title, fallback, PERMISSION_CANCELLED, PERMISSION_CANCELLED),
+      ...unreadable(said ?? call.title, fallback, PERMISSION_CANCELLED, PERMISSION_CANCELLED),
       ...named,
     };
+  const offered = shownOptions(options);
+  const no = offered[options.findIndex(({ kind }) => kind === "reject_once")];
   return {
     ...named,
+    ...(no && { no: no.id }),
     parts: [
       {
         kind: "approval",
-        prompt: shown(call.title, ASK_PROMPT_MAX_CHARS, fallback),
-        options: options.map((option) => ({ id: option.optionId, label: option.name })),
+        prompt: said ?? shown(call.title, ASK_PROMPT_MAX_CHARS, fallback),
+        options: offered,
         freeText: false,
+        ...(action && { action }),
       },
     ],
-    reply: ([answer]) =>
-      answer !== undefined && "optionId" in answer
-        ? { outcome: { outcome: "selected", optionId: answer.optionId } }
-        : PERMISSION_CANCELLED,
+    reply: ([answer]) => {
+      const chosen =
+        answer !== undefined && "optionId" in answer
+          ? options[offered.findIndex(({ id }) => id === answer.optionId)]
+          : undefined;
+      return chosen
+        ? { outcome: { outcome: "selected", optionId: chosen.optionId } }
+        : PERMISSION_CANCELLED;
+    },
     cancelled: PERMISSION_CANCELLED,
   };
 }
@@ -179,6 +221,7 @@ export class OpenAsks {
       prompt: part.prompt,
       options: part.options,
       status: "open",
+      ...(part.action && { action: part.action }),
       // The tool call's own work item, as the turn's updates show it: it waits, not works.
       ...(ask.toolCallId === undefined ? {} : { itemId: toolItemId(turnId, ask.toolCallId) }),
     }));
@@ -192,11 +235,18 @@ export class OpenAsks {
     return [...this.#byEvent.values()].some(({ ask }) => ask.toolCallId === toolCallId);
   }
 
-  /** The answered event, and the agent's reply once the last part is answered. */
+  /**
+   * The answered event, and the agent's reply once the last part is answered; `refused` is the ask
+   * it says no to.
+   */
   answer(
     requestId: string,
     answer: RequestAnswer,
-  ): { readonly event: RequestEvent; readonly reply?: { id: RpcId; result: unknown } } {
+  ): {
+    readonly event: RequestEvent;
+    readonly reply?: { id: RpcId; result: unknown };
+    readonly refused?: AcpAsk;
+  } {
     const asked = this.#byEvent.get(requestId);
     if (!asked) throw new Error(`no open request ${requestId}`);
     const index = asked.events.findIndex((event) => event.id === requestId);
@@ -211,7 +261,8 @@ export class OpenAsks {
     const event: RequestEvent = { ...asked.events[index]!, status: "answered" };
     if (asked.answers.some((given) => given === undefined)) return { event };
     const result = asked.ask.reply(asked.answers as RequestAnswer[]);
-    return { event, reply: { id: asked.rpcId, result } };
+    const no = "optionId" in answer && answer.optionId === asked.ask.no;
+    return { event, reply: { id: asked.rpcId, result }, ...(no && { refused: asked.ask }) };
   }
 
   /**

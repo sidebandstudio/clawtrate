@@ -90,7 +90,7 @@ export type TurnErrorRow = {
    * On the engine, a usage limit that stopped the run, as the record says: when it resets, as
    * reported, and the subscription the run ran on (`usedUpOf`).
    */
-  limit: Pick<RunError, "kind" | "resetsAt" | "subscription"> | null;
+  limit: Pick<RunError, "kind" | "resetsAt" | "subscription" | "free"> | null;
   /** A routine's run: the routine Run now runs, and when the run began (`failedRunOffer`). */
   routine: { id: string; at: number } | null;
 };
@@ -110,8 +110,6 @@ export type RunLineRow = {
   text: string;
   /** The model the run used, as the gateway reported it. */
   model: string | null;
-  /** The session effort requested around this run, when this device recorded a change. */
-  effort?: string | null;
 };
 
 /**
@@ -266,7 +264,11 @@ export function turnErrorPlan(
   if (routineId !== null) return { ...said, resend: null, retry: null, routineId };
   const again = on !== undefined && anchor && isPersonsOwn(anchor, []) ? anchor.id : null;
   if (again === null) return { ...said, routineId };
-  const resend = isElses(transcript, again) ? null : ({ kind: "again", messageId: again } as const);
+  // Once its copy is in the chat, it isn't offered again (`Run.sentAgain`).
+  const resend =
+    isElses(transcript, again) || run.sentAgain
+      ? null
+      : ({ kind: "again", messageId: again } as const);
   return { ...said, resend, retry: null, routineId };
 }
 

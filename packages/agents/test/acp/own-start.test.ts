@@ -296,7 +296,7 @@ describe("#5467: OpenCode's version, read before each start", () => {
     return { opened, launches };
   };
 
-  it.each(["1.14.34\n", "1.14.100", "1.15.0", "v1.19.6", "1.99.0", "opencode v1.19.6"])(
+  it.each(["1.16.0\n", "1.16.100", "1.17.0", "v1.19.6", "1.99.0", "opencode v1.19.6"])(
     "#5467: %s runs a bot in either mode, with all of a start's own",
     async (version) => {
       for (const mode of ["ask", "full-access"] as const) {
@@ -308,7 +308,7 @@ describe("#5467: OpenCode's version, read before each start", () => {
     },
   );
 
-  it.each(["1.0.216", "1.1.14", "1.9.40", "1.14.33"])(
+  it.each(["1.0.216", "1.1.14", "1.9.40", "1.15.13"])(
     "#5467: %s runs a bot with full access, and asks for an update before one that asks",
     async (version) => {
       const full = await opening(version, "full-access");

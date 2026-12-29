@@ -1,0 +1,19 @@
+- status
+- region "Skills":
+  - button "Back to settings": Settings
+  - heading "Skills" [level=3]
+  - button "New skill"
+  - group "Shared":
+    - heading "Shared" [level=4]
+    - button "tide-table":
+      - text: tide-table
+      - strong: Otto
+      - text: Clawtrate couldn't remove this skill from the bot's folder, so the bot can still use it. The next run tries again.
+  - group:
+    - text: Deleted trip-costs Was on Otto
+    - strong: Otto
+    - text: Clawtrate couldn't remove this skill from the bot's folder, so the bot may still be able to use it. The next run tries again.
+    - button "Bring back trip-costs": Bring back
+    - paragraph: Kept for up to 30 days.
+  - status
+- status

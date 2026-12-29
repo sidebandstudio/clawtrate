@@ -75,9 +75,10 @@
       - button "More for Otto's message"
     - group "Otto":
       - paragraph: Here is the picture you asked for.
-    - figure "Couldn't show the picture. The gateway refused this picture's download ticket. Try again":
+    - figure "The picture didn't load. About this picture Try again":
       - alert:
-        - text: Couldn't show the picture. The gateway refused this picture's download ticket.
+        - text: The picture didn't load.
+        - button "About this picture"
         - button "Try again"
     - toolbar "Actions for Otto's message":
       - button "Add a reaction to Otto's message"

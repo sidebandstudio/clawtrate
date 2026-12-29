@@ -24,7 +24,7 @@ export type SkillDiff = {
 
 /** Blanks a person can't see the difference of. Any other hidden character is a change. */
 const isBlank = (line: string) => /^[ \t\r]*$/u.test(line);
-const bare = (text: string) => text.replace(/[ \t\r\n]+/gu, "");
+const bare = (head: string) => head.replace(/^\ufeff|[ \t\r\n]+/gu, "");
 const oneEnd = (text: string) => text.replaceAll("\r\n", "\n").replace(/\n$/u, "");
 
 /**

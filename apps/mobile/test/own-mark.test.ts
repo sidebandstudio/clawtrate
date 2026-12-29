@@ -62,6 +62,12 @@ vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Pa
 vi.mock("expo-clipboard", () => ({
   setStringAsync: async (text: string) => !!copied.push(text),
 }));
+// What Copy loads may reach the app's runtime, whose iOS host doesn't load in Node.
+vi.mock("../src/host/index.ts", () => ({
+  createIosHost: () => {
+    throw new Error("the unit tests start no iOS host");
+  },
+}));
 
 const PROGRAM = "/opt/clawtrate/bin/clawtrate-engine";
 const THERE = "Studio";

@@ -504,7 +504,7 @@ describe("#4146: marked with that computer's password", () => {
     // The same sheet goes on when it is looked at again.
     expect(await asks()).toMatchObject({ id: asked.id });
     host.stop();
-    expect(await host.ended(asked.id)).toBe("lost");
+    expect(await host.ended(asked.id)).toBe("replaced");
     expect(await host.password(ssh.homeId, PASSWORD, page)).toEqual({ kind: "failed" });
     // And when the connection it was looked at on is gone.
     const next = (await asks()) as { id: string };

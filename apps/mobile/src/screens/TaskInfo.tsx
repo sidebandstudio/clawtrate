@@ -2,6 +2,8 @@ import {
   changesUnlisted,
   commandsSince,
   finishedChanges,
+  modelsThere,
+  withModelsOf,
   type Bot,
   type ClawtrateState,
   type GatewayStamp,
@@ -37,6 +39,7 @@ import {
   folderOf,
   formatSize,
   taskFileKey,
+  uncheckedSentence,
 } from "../../../../packages/ui/src/work/files-format.ts";
 import { typeWords } from "../../../../packages/ui/src/work/file-kind.ts";
 import { BotDocument, BotFiles } from "../components/BotFiles.tsx";
@@ -776,13 +779,18 @@ export function TaskInfo({
   const modelTitle = pickingModel === "bot" ? `${redact(bot.name)}'s model` : "Model";
   const canChooseModel =
     task !== undefined && taskModelHere(state, task, opened, state.connection.connectedAt);
-  // On the engine a model goes by its name (desk rule 16).
+  const binding = state.accounts.bindings.find((each) => each.botId === bot.id);
+  const there = modelsThere(state.workMachines, bot.worksOn, binding?.provider);
+  const catalog = withModelsOf(state.accounts, binding?.account, there);
+  // As in the picker, the agent can still name an old choice missing from the bot's list.
+  const names =
+    catalog === state.accounts ? catalog.models : [...catalog.models, ...state.accounts.models];
   const summary = task
     ? taskModelSummary(
         task,
         redact(bot.name),
         redactExcerpt,
-        state.connection.engine === true ? state.accounts.models : undefined,
+        state.connection.engine === true ? names : undefined,
       )
     : "";
   const context = contextValue(task?.context);
@@ -835,6 +843,8 @@ export function TaskInfo({
   const marks = changeMarks(transcript);
   const sorted = sortFiles(list?.files ?? [], sort);
   const emptyList = !!list && sorted.length === 0;
+  const unchecked = list?.unchecked ?? 0;
+  const noFiles = emptyList && unchecked === 0;
   // Null: a command with no time (the engine's, #2504) may have run since the check.
   const commandsRan = list && transcript ? commandsSince(transcript, list.checkedAt) : false;
   const handedOver = transcript && handedOverEntries(transcript);
@@ -1020,7 +1030,7 @@ export function TaskInfo({
             ) : (
               // With no files, Refresh shows unless no command can have run since the check (F-448);
               // offline, the line still says when the list was last checked.
-              (!emptyList || commandsRan !== false || !online) && (
+              (!noFiles || commandsRan !== false || !online) && (
                 <ListingControls
                   sort={sort}
                   setSort={setSort}
@@ -1041,7 +1051,7 @@ export function TaskInfo({
                 online={online}
               />
             )}
-            {emptyList && !handedOver?.length && <Txt>No files yet</Txt>}
+            {noFiles && !handedOver?.length && <Txt>No files yet</Txt>}
             {(["modified", "read"] as const).map((kind) => {
               const entries = sorted.filter((entry) => entry.kind === kind);
               if (entries.length === 0) return null;
@@ -1087,6 +1097,11 @@ export function TaskInfo({
             })}
             {list && list.omitted > 0 && (
               <Txt color="text-muted">{list.omitted} more files couldn't fit in this list.</Txt>
+            )}
+            {unchecked > 0 && (
+              <Txt color="text-muted" testID="task-files-unchecked">
+                {uncheckedSentence(unchecked)}
+              </Txt>
             )}
             <FileRow
               name={redact(workspace)}

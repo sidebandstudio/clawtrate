@@ -1,0 +1,7 @@
+- list "Quoted":
+  - listitem:
+    - text: trail-report.docx under Trail maintenance report Trail maintenance reportPrepared for the…
+    - button "Remove the quote of under Trail maintenance report from trail-report.docx"
+- button "Attach files"
+- textbox "Message Otto"
+- button "Send"

@@ -1,7 +1,7 @@
 // Which bots may use a connected Google account: only those on some models (`mayUseGoogle`). What a
 // bot read stays in its chats, its memory and its files and goes to its model with every later
-// message, so a bot that has read an account keeps a mark for good, and from then on runs only on
-// those models. The mark says what it read. It outlives the account and the bot's access.
+// message, so a bot that may have seen an account keeps a mark for good, and from then on runs only on
+// those models. The mark says what it may have seen. It outlives the account and the bot's access.
 import type { DatabaseSync } from "node:sqlite";
 import {
   closedToGoogle,
@@ -18,7 +18,7 @@ import type { ToolContext } from "../tools/tool.ts";
 import type { Command, StateView, StoredEvent, Turn } from "../types.ts";
 import { AGENT_NAMES, isKnown, type ShellBot } from "../wire/frames.ts";
 
-/** What a bot has read of a Google account, in the order the words name it. */
+/** What a bot may have seen of a Google account, in the order the words name it. */
 const READS = ["mail", "calendar"] as const;
 export type GoogleRead = (typeof READS)[number];
 export const isGoogleReads = (value: unknown): value is GoogleRead[] =>
@@ -50,7 +50,8 @@ export const markGoogleRead = (db: DatabaseSync, botId: string, read: readonly u
 
 /**
  * What was read of a Google account in the chat `id`, or came into it from a chat with that mark. A
- * routine has one too: what had been read in the chat its bot made it in, or gave it new words in.
+ * routine has one too: what had been read in the chat its bot made it in, or gave it new words in, or
+ * that a file it keeps is from.
  */
 export const googleReadIn = (db: DatabaseSync, id: string): GoogleRead[] =>
   readsAt(db, readInKey(id));
@@ -166,11 +167,12 @@ export const botCantUseGoogle = (agent?: string): string =>
 export const RUNS_ELSEWHERE =
   "Another of your chats is running on a model that can't use a Google account. Try again when it has finished.";
 
-const readWords = (read: readonly GoogleRead[]): string => `your ${read.join(" and ")}`;
+const readWords = (read: readonly GoogleRead[]): string =>
+  `your ${read.map((item) => (item === "mail" ? "Gmail" : item)).join(" and ")}`;
 
 /**
- * Why a model that may not use a Google account can't be chosen for the bot, whichever it is: it has
- * read one, or its access to one is on. Undefined for every other bot, which may choose any. With
+ * Why a model that may not use a Google account can't be chosen for the bot, whichever it is: it may
+ * have seen one, or its access to one is on. Undefined for every other bot, which may choose any. With
  * `agent`, one that is closed as a whole (`closedToGoogle`), why that agent can't. `closed`: for
  * someone the accounts are closed to, who is told only that it can't, and who can see why.
  */
@@ -186,8 +188,8 @@ export function heldToGoogleModels(
     return `${name} can't run on ${whole ?? "this model"}. ${state.ownerName() ?? "The owner"} can see why.`;
   if (read.length > 0) {
     const why = `${whole ?? "this model's maker"} may use chats to improve its AI.`;
-    const way = whole === undefined ? "Make a new bot for it." : `To use ${whole}, make a new bot.`;
-    return `${name} has read ${readWords(read)}, and ${why} ${way}`;
+    const way = `To use ${whole ?? "this model"}, make a new bot.`;
+    return `${name} may have seen ${readWords(read)}, and ${why} ${way}`;
   }
   return state.googleAccessOn(id)
     ? `Turn off ${name}'s Google access first. ${whole ?? "This model's maker"} may use chats to improve its AI.`
@@ -260,8 +262,23 @@ export function googleRunRefused(
   const named = agent === "opencode" ? (entryFor(models, model)?.name ?? model) : undefined;
   const change = noModelMayUseGoogle(agent, models) ? "subscription" : "model";
   const bot = state.bot(botId)?.name ?? "This bot";
-  const why = state.team() ? bot : `${bot} has read ${readWords(read)}, so it`;
+  const why = state.team() ? bot : `${bot} may have seen ${readWords(read)}, so it`;
   return `${why} can't run on ${named ?? nameOf(agent)}. Choose another ${change}.`;
+}
+
+/**
+ * `googleRunRefused` before there is a run: on what the bot is set to now, in the chat `taskId` where
+ * it has one of its own to run in.
+ */
+export function googleStartRefused(
+  state: StateView,
+  botId: string,
+  taskId: string | null = null,
+): string | undefined {
+  const row = state.bot(botId);
+  if (row === undefined) return undefined;
+  const model = (taskId === null ? undefined : state.task(taskId)?.model) ?? row.model;
+  return googleRunRefused(state, botId, row.agent, model ?? undefined, modelsFor(state, row));
 }
 
 /** What a turn began on, whatever its bot is set to since; undefined for a subscription now gone. */
@@ -305,9 +322,9 @@ const isOf = (state: StateView, id: string, botId: string): boolean =>
   (state.task(id) ?? state.checkIn(id))?.botId === botId;
 
 /**
- * Whether what is in the chat `from` is kept from the bot: an account was read there and the bot is
- * given nothing of that. A bot's own chats are never kept from it: one that has read an account is
- * held to those models itself.
+ * Whether what is in the chat `from` is kept from the bot: the chat may have seen an account
+ * and the bot is given nothing of that. A bot's own chats are never kept from it, as a marked bot
+ * is held to those models itself.
  */
 export const keptFromBot = (state: StateView, from: string, botId: string, into: Into = {}) =>
   state.googleReadIn(from).length > 0 &&
@@ -340,12 +357,12 @@ export const googleReadOnly = (state: StateView, ids: readonly string[]): string
 
 // What a bot in the middle is told, who tells the person in its own words. With a team another
 // person's bot may read it: never whose account, nor what was read.
-const HAS_READ = "This chat has read a Google account, ";
+const MAY_HAVE_SEEN = "This chat may have seen a Google account, ";
 
 export const notSentTo = (name: string): string =>
-  `${HAS_READ}and ${name} runs on a model that can't use one. Nothing was sent.`;
+  `${MAY_HAVE_SEEN}and ${name} runs on a model that can't use one. Nothing was sent.`;
 
-const KEPT = "it has read a Google account, and you run on a model that can't use one.";
+const KEPT = "it may have seen a Google account, and you run on a model that can't use one.";
 export const cantPassOn = (name: string): string => `${name} can't pass on its answer: ${KEPT}`;
 /**
  * The same as a message in the chat of the bot `to`, which everyone who can open that chat reads:
@@ -353,15 +370,17 @@ export const cantPassOn = (name: string): string => `${name} can't pass on its a
  */
 export const cantPassOnTo = (name: string, to: string, team: boolean): string =>
   `${name} can't pass on its answer to ${to}` +
-  (team ? "." : `: it has read a Google account, and ${to} runs on a model that can't use one.`);
+  (team
+    ? "."
+    : `: it may have seen a Google account, and ${to} runs on a model that can't use one.`);
 export const cantBeGiven = (name: string): string =>
   `${name} wrote something you can't be given: ${KEPT}`;
 
-export const NOT_IN_TEAM = `${HAS_READ}so nothing from it goes into a bot team. Propose the team in a new chat.`;
-export const CANT_MAKE_FROM = `${HAS_READ}so a bot made from it needs a model that can use one.`;
-export const NOT_IN_PROFILE = `${HAS_READ}so nothing from it goes into what every bot is told about the person.`;
-export const NOT_IN_JOB = `${HAS_READ}so nothing from it goes into what other bots are told about you.`;
-export const NOT_IN_T3_CODE = `${HAS_READ}so nothing from it can be written in T3 Code, whose threads can run on any model.`;
+export const NOT_IN_TEAM = `${MAY_HAVE_SEEN}so nothing from it goes into a bot team. Propose the team in a new chat.`;
+export const CANT_MAKE_FROM = `${MAY_HAVE_SEEN}so a bot made from it needs a model that can use one.`;
+export const NOT_IN_PROFILE = `${MAY_HAVE_SEEN}so nothing from it goes into what every bot is told about the person.`;
+export const NOT_IN_JOB = `${MAY_HAVE_SEEN}so nothing from it goes into what other bots are told about you.`;
+export const NOT_IN_T3_CODE = `${MAY_HAVE_SEEN}so nothing from it can be written in T3 Code, whose threads can run on any model.`;
 
 /**
  * Why a call made in `turnIds` can't use a Google account, by the model each of them began on; with

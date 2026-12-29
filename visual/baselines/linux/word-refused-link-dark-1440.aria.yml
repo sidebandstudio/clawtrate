@@ -1,0 +1,6 @@
+- region "site-notes.docx":
+  - group "Page 1 of 1":
+    - heading "Trail contacts" [level=1]
+    - paragraph: https://…@trails.example/map
+    - paragraph:
+      - strong: Trail map

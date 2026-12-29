@@ -15,6 +15,9 @@ import {
   type Theme,
   THEMES,
 } from "./fixture.ts";
+import { ASKS_HELD, askStatuses, RULES_ENFORCED } from "../packages/agents/src/rules.ts";
+import { applyEvents, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
+import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
 import { approvalCard } from "../packages/engine-client/src/fold/cards.ts";
 import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 
@@ -78,11 +81,16 @@ const ASKED_ON = {
   codex: ["own"],
   opencode: ["own"],
 };
+/** How well each of `askFirst` holds, as the engine says it once it has looked at the program. */
+const statusOf = (agent: string, rules: Bot["rules"], askFirst: string[] = []) =>
+  askStatuses(askFirst, rules, RULES_ENFORCED[agent] ?? [], (kind) =>
+    (ASKS_HELD[agent] ?? []).includes(kind),
+  );
 const ROUTINES = OWN_TOOLS.slice(6).map((tool) => `mcp__clawtrate__${tool}`);
 const HELD: NonNullable<Bot["rules"]> = {
   deny: ["mcp__course__submit_assignment", "mcp__clawtrate__make_bot"],
   status: {
-    deny: { mcp__course__submit_assignment: "bypassable", mcp__clawtrate__make_bot: "enforced" },
+    deny: { mcp__course__submit_assignment: "bypassable", mcp__clawtrate__make_bot: "bypassable" },
   },
 };
 
@@ -99,11 +107,12 @@ async function withRules(
   rules: Bot["rules"],
   tools: string[] | undefined,
   askFirst?: string[],
-  more: Pick<Bot, "canAsk" | "worksOn" | "needsSubscription"> = {},
+  more: Pick<Bot, "askStatus" | "asksWithout" | "canAsk" | "worksOn" | "needsSubscription"> = {},
+  chat?: ReturnType<typeof transcriptOf>,
 ) {
-  await openFixture(page, PANE, theme);
+  await openFixture(page, chat ? `${OPEN}&panel=closed&tab=details` : PANE, theme);
   await page.evaluate(
-    ({ agent, rules, tools, askFirst, more, asked }) => {
+    ({ agent, rules, tools, askFirst, more, asked, chat }) => {
       type Command = {
         type: string;
         rules?: { deny: string[]; writeOnly?: string[] } | null;
@@ -136,8 +145,10 @@ async function withRules(
           ...state.connection,
           engine: true,
           computer: "this Mac",
+          ...(chat && { scopes: ["read", "operate", "manage", "owner"] }),
           ...(askFirst && { askFirst: asked }),
         },
+        ...(chat && { transcripts: { ...state.transcripts, [chat.sessionKey]: chat } }),
         ...(askFirst && {
           t3Code: true,
           bots: state.bots.map((each) =>
@@ -146,6 +157,7 @@ async function withRules(
         }),
         accounts: {
           ...state.accounts,
+          ...(chat && { readOn: state.discovery.tasksRead }),
           status: "ready",
           modelsStatus: "ready",
           error: null,
@@ -233,7 +245,12 @@ async function withRules(
             bots: state.bots.map((each) => {
               if (each.id !== "otto") return each;
               const left = (each.askFirst ?? []).filter((one) => !remove.includes(one));
-              return { ...each, askFirst: [...left, ...add] };
+              const added = Object.fromEntries(add.map((one) => [one, "bypassable"]));
+              return {
+                ...each,
+                askFirst: [...left, ...add],
+                askStatus: { ...each.askStatus, ...added },
+              };
             }),
           }));
         if (command.type === "setBotAskFirst") return;
@@ -253,13 +270,22 @@ async function withRules(
     },
     {
       agent,
+      chat,
       rules: rules ?? null,
       tools,
       askFirst,
-      more: { canAsk: { connected: agent === "claude" }, ...more },
+      more: {
+        askStatus: statusOf(agent, rules, askFirst),
+        canAsk: { connected: agent === "claude" },
+        ...more,
+      },
       asked: { tools: OWN_TOOLS, on: ASKED_ON },
     },
   );
+  if (chat) {
+    await page.getByRole("button", { name: "Show work panel" }).click();
+    await page.getByRole("button", { name: "Bot settings" }).click();
+  }
   const tab = page.getByTestId("bot-settings");
   await expect(tab).toBeVisible();
   return tab;
@@ -280,7 +306,111 @@ async function openRules(page: Page) {
   return tab;
 }
 
+function pastActions() {
+  const now = NOW.getTime();
+  let sequence = 0;
+  const event = (kind: string, payload: Record<string, unknown>) => ({
+    kind,
+    payload,
+    sequence: ++sequence,
+    taskId: TASK,
+    occurredAt: now - 600_000 + sequence * 1000,
+    eventId: String(sequence),
+    commandId: String(sequence),
+  });
+  const action = (engineTool: string) =>
+    event("item.changed", {
+      turnId: "run",
+      itemId: String(sequence),
+      kind: "tool_call",
+      status: "completed",
+      title: "Private tool details",
+      engineTool,
+    });
+  const record: TaskRecord = {
+    task: { id: TASK, botId: "otto" } as TaskRecord["task"],
+    sequence: 0,
+    messages: [],
+    turns: [],
+    items: [],
+    requests: [],
+    earlier: false,
+    live: {},
+  };
+  const held = applyEvents(record, [
+    event("message.sent", {
+      messageId: "mine",
+      role: "person",
+      ordinal: 1,
+      startsTurn: "run",
+      directInstruction: true,
+      text: "Pause the two nightly cleanups and move the disk report to Friday. Send me the updated schedule.",
+    }),
+    event("turn.began", { turnId: "run" }),
+    action("pause_routine"),
+    action("pause_routine"),
+    action("change_routine_schedule"),
+    action("send_file"),
+    event("bot.message", {
+      messageId: "reply",
+      role: "bot",
+      ordinal: 2,
+      turnId: "run",
+      status: "whole",
+      text: "I paused both cleanups and moved the disk report to Friday at 9 AM. I sent you the updated schedule.",
+    }),
+    event("turn.ended", { turnId: "run", status: "finished" }),
+  ]);
+  return transcriptOf(TASK, held, now);
+}
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`Rule preview at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    test("#6369: previews the selected rule in Settings before Add", async ({ page }) => {
+      const tab = await withRules(page, "dark", "claude", undefined, [], [], {}, pastActions());
+      await openRules(page);
+      const sent = () =>
+        page.evaluate(() => (window as unknown as { rulesSent: unknown[] }).rulesSent);
+      const preview = tab.getByRole("status");
+      const kind = await pickRule(page, "Change routines");
+      await expect(preview).toContainText("This rule would have blocked 3 of 4 actions.");
+      await expect(preview).toBeInViewport({ ratio: 1 });
+      await expect(preview).not.toContainText("Private");
+      await kind.click();
+      await page.getByRole("menuitemradio", { name: "Ask first" }).click();
+      await expect(preview).toHaveCount(0);
+      await pickRule(page, "Send you a file");
+      await expect(preview).toContainText("1 of 4 actions");
+      const follow = (behind: boolean) =>
+        page.evaluate(
+          ({ key, behind }) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state) => {
+              const { behind: _, ...chat } = state.transcripts[key]!;
+              return {
+                ...state,
+                transcripts: {
+                  ...state.transcripts,
+                  [key]: behind ? { ...chat, behind: true } : chat,
+                },
+              };
+            });
+          },
+          { key: TASK, behind },
+        );
+      await follow(true);
+      await expect(preview).toHaveText("Can't check past actions in this chat right now.");
+      await follow(false);
+      await expect(preview).toContainText("1 of 4 actions");
+      expect(await sent()).toEqual([]);
+      await tab.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(preview).toHaveCount(0);
+      expect(await sent()).toEqual([
+        expect.objectContaining({ botId: "otto", rules: { deny: ["mcp__clawtrate__send_file"] } }),
+      ]);
+    });
+  });
   for (const theme of THEMES) {
     test.describe(`A bot's rules at ${size.name}, ${theme}`, () => {
       test.use(contextFor(size, theme));
@@ -301,7 +431,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ]);
         await expect(rules.locator(".settings-card-state")).toHaveText(Array(4).fill("Enforced"));
         // Guidance and rules are kept apart: the bot's instructions only ask.
-        await expect(tab.getByText("Instructions only ask. Rules are enforced.")).toBeVisible();
+        await expect(
+          tab.getByText("Instructions only ask. Each rule says how well it holds."),
+        ).toBeVisible();
         await expect(tab.getByRole("checkbox", { name: "habits.md" })).toBeChecked();
         await expect(tab.getByRole("checkbox", { name: "plan.md" })).not.toBeChecked();
         await picture(page, `bot-rules-enforced-${theme}-${size.name}.png`);
@@ -502,6 +634,37 @@ test.describe("Changing a bot's rules", () => {
       await expect(files).toHaveCount(0);
     });
 
+  test("#5080: what a bot works without while it asks first stands under Ask before changes, until that is off", async ({
+    page,
+  }) => {
+    const asksWithout =
+      "While Otto asks before changes, it can't hand parts of its work to helper agents on OpenCode. " +
+      "It also works without the agent, the tools and the plugins you added to OpenCode.";
+    await withRules(page, "dark", "opencode", undefined, undefined, [], { asksWithout });
+    const show = (asks: boolean) =>
+      page.evaluate((asks) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state: ClawtrateState) => ({
+          ...state,
+          bots: state.bots.map((each) => {
+            if (each.id !== "otto") return each;
+            const { asksWithout: _, ...rest } = each;
+            return asks
+              ? { ...each, permissions: "ask" as const }
+              : { ...rest, permissions: "full" as const };
+          }),
+        }));
+      }, asks);
+    const line = page.getByTestId("bot-ask-first-line");
+    const does = "Otto asks you before it changes anything or runs a command.";
+    await show(true);
+    await expect(line).toHaveText(`${does} ${asksWithout}`);
+    await show(false);
+    await expect(line).toHaveText(
+      "Otto can change or delete files and run commands without checking with you.",
+    );
+  });
+
   test("#3548: adding, removing and choosing files sends the bot's rules whole", async ({
     page,
   }) => {
@@ -599,6 +762,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // The "i" is beside the heading, not in its name.
       await expect(tab.getByRole("heading", { name: "Ask first", exact: true })).toBeVisible();
       await expect(tab.getByRole("button", { name: "About Ask first" })).toBeVisible();
+      // The engine's own tools by the same measure as a rule.
+      await expect(
+        tab.getByTestId("bot-ask-first-tools").locator(".settings-card-state"),
+      ).toHaveText(Array(3).fill("Bypassable"));
       const kind = await pickRule(page, "Use mail to read inbox");
       await expect(kind).toHaveText("Can't use");
       await kind.click();
@@ -640,6 +807,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect
         .poll(() => page.evaluate(() => (window as unknown as { rulesSent: unknown[] }).rulesSent))
         .toEqual([expect.objectContaining({ type: "setBotAskFirst", add: ["web"] })]);
+    });
+
+    test("#4320: each tool a bot asks about first says how well that holds: Enforced, or Not known yet while its engine can't tell", async ({
+      page,
+    }) => {
+      const list = ["shell", "web", "mcp__mail__send", "mcp__clawtrate__message_bot"];
+      const files = { deny: [], writeOnly: ["habits.md"] };
+      const rules = { ...files, status: { deny: {}, writeOnly: "bypassable" } };
+      await withRules(page, "dark", "claude", rules, TOOLS, list);
+      const tab = await openRules(page);
+      const states = tab.getByTestId("bot-ask-first-tools").locator(".settings-card-state");
+      await expect(states).toHaveText(Array(4).fill("Enforced"));
+      for (const status of ["unknown", null]) {
+        await page.evaluate((status) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state: ClawtrateState) => ({
+            ...state,
+            bots: state.bots.map((each) => {
+              if (each.id !== "otto") return each;
+              const { askStatus: _, ...rest } = each;
+              if (status === null) return rest;
+              const said = each.askFirst!.map((tool) => [tool, status]);
+              return { ...rest, askStatus: Object.fromEntries(said) };
+            }),
+          }));
+        }, status);
+        await expect(states).toHaveText(Array(4).fill("Not known yet"));
+        await expect(tab.getByTestId("bot-ask-first-tools").getByText("Holds once")).toHaveCount(0);
+      }
     });
 
     test("#5080: on Codex running programs can only be turned off, and the page points to Ask before changes", async ({

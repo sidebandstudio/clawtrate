@@ -39,6 +39,11 @@ export interface RuleStatuses {
   readonly writeOnly?: RuleStatus;
 }
 
+/** Of a tool a bot asks about first; `unknown` while its program hasn't said whether it asks. */
+export type AskStatus = RuleStatus | "unknown";
+/** By each pattern of the bot's `askFirst` that its rules leave it to use. */
+export type AskStatuses = Readonly<Record<string, AskStatus>>;
+
 const ALL: readonly RuleKind[] = ["shell", "web", "server", "tool", "builtin", "write-only"];
 
 /**
@@ -295,6 +300,14 @@ function isInFolder(path: string): boolean {
 /** Claude Code's tools that write a file, as `rule-check.ts` reads their paths. */
 export const FILE_TOOLS: readonly string[] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 
+/** Whether `rules` keep the shell off, and the bot to files it was given, on such a program. */
+const limitsHeld = (rules: BotRules, enforced: readonly RuleKind[]) => ({
+  shellHeld: enforced.includes("shell") && rules.deny.includes("shell"),
+  writesHeld:
+    (enforced.includes("write-only") && rules.writeOnly !== undefined) ||
+    (enforced.includes("builtin") && FILE_TOOLS.every((tool) => rules.deny.includes(tool))),
+});
+
 /**
  * Each rule's status on an agent program that enforces the kinds `enforced`, less the tool servers
  * `unheld` and the tools `unheldTools` (`ToolsEvent`); one the engine holds itself is held on each.
@@ -308,10 +321,7 @@ export function ruleStatuses(
   unheld: readonly string[] = [],
   unheldTools: readonly string[] = [],
 ): RuleStatuses {
-  const shellHeld = enforced.includes("shell") && rules.deny.includes("shell");
-  const writesHeld =
-    (enforced.includes("write-only") && rules.writeOnly !== undefined) ||
-    (enforced.includes("builtin") && FILE_TOOLS.every((tool) => rules.deny.includes(tool)));
+  const { shellHeld, writesHeld } = limitsHeld(rules, enforced);
   const status = (kind: RuleKind, own = false): RuleStatus =>
     !own && !enforced.includes(kind)
       ? "not-enforced"
@@ -333,6 +343,31 @@ export function ruleStatuses(
     ),
     ...(rules.writeOnly === undefined ? {} : { writeOnly: status("write-only") }),
   };
+}
+
+/**
+ * How well asking before each tool of `askFirst` holds, by the measure of `ruleStatuses`: with the
+ * bot's writes held, and the shell denied or asked about too. `asks` says whether each kind is
+ * asked about where the bot works, "unknown" while that hasn't been said.
+ */
+export function askStatuses(
+  askFirst: readonly string[],
+  rules: BotRules | null | undefined,
+  enforced: readonly RuleKind[],
+  asks: (kind: AskKind) => boolean | "unknown",
+): AskStatuses {
+  const { shellHeld, writesHeld } = limitsHeld(rules ?? { deny: [] }, enforced);
+  const left = leftToAsk(askFirst, rules?.deny ?? []);
+  const shell = shellHeld || (left.includes("shell") && asks("shell"));
+  const status = (kind: AskKind): AskStatus => {
+    const asked = asks(kind);
+    if (asked === "unknown") return asked;
+    if (!asked) return "not-enforced";
+    if (!writesHeld) return "bypassable";
+    if (kind === "shell" || shell === true) return "enforced";
+    return shell === "unknown" ? shell : "bypassable";
+  };
+  return Object.fromEntries(left.map((pattern) => [pattern, status(askKindOf(pattern))]));
 }
 
 /** The rules of `rules` an agent program that enforces `enforced` cannot hold, in plain words. */

@@ -1,5 +1,8 @@
+import { execFile } from "node:child_process";
 import { existsSync, lstatSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { isGoogleGroup } from "../wire/frames.ts";
 import type { GoogleOptions } from "./accounts.ts";
 import type { GoogleToken } from "./google.ts";
@@ -63,11 +66,31 @@ export function macGoogle(file: string, home: string): { google?: GoogleOptions 
   }
 }
 
-export function macKeychain(load: () => NativeStore): ConnectionKeychain<GoogleToken> {
+/** Whether `list`, what `security list-keychains` printed, has the login keychain of `home`. */
+export const hasLoginKeychain = (list: string, home: string): boolean =>
+  ["login.keychain-db", "login.keychain"].some((name) =>
+    list.split("\n").some((line) => line.trim() === `"${join(home, "Library/Keychains", name)}"`),
+  );
+
+/** Whether this session searches it. The program lists keychains: it reads no entry and asks nobody. */
+const searchesLogin = async (): Promise<boolean> =>
+  hasLoginKeychain(
+    (await promisify(execFile)("/usr/bin/security", ["list-keychains"], { timeout: 3000 })).stdout,
+    homedir(),
+  );
+
+/** An entry is said to be gone only where `searched`: a session without the login keychain finds none. */
+export function macKeychain(
+  load: () => NativeStore,
+  searched: () => Promise<boolean> = searchesLogin,
+): ConnectionKeychain<GoogleToken> {
   return {
     async get(id) {
       const data = load().item(0, id);
-      if (data === undefined) return;
+      if (data === undefined) {
+        if (!(await searched())) throw new Error("The login keychain isn't searched here.");
+        return;
+      }
       try {
         return JSON.parse(data.toString()) as GoogleToken;
       } finally {

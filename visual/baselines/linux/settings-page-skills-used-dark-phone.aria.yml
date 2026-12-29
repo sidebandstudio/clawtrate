@@ -9,13 +9,13 @@
     - heading "On these bots" [level=4]
     - text: Juniper From its next run
     - switch "Juniper" [checked]
-    - text: Marlow
+    - text: Marlow editing
     - switch "Marlow" [checked]
-    - text: Otto
+    - text: Otto home server operations
     - switch "Otto"
     - text: Pip Has its own trip-costs.
     - switch "Pip"
-    - text: Quartermaster of the Family Calendar and Errands
+    - text: Quartermaster of the Family Calendar and Errands household logistics
     - switch "Quartermaster of the Family Calendar and Errands"
     - paragraph: They follow one text. A change here reaches all of them.
   - group "What it says":

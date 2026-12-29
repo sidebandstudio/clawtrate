@@ -301,6 +301,59 @@ it("#4187: a service that says it is another address, or takes the engine for an
   expect(service.calls).toEqual([]);
 });
 
+it("#5859: an engine too old for the service says so, tries again only after an hour, and is let in once updated", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const linkId = await engine.link();
+  const outdated = () =>
+    soon(() => expect(engine.links()).toMatchObject({ reachable: false, outdated: true }));
+  /** The service has a new version, which it can only have after a restart. */
+  service.protocol += 1;
+  service.cut();
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  expect(engine.links()).not.toHaveProperty("outdated");
+  engine.clock.advance(2_000);
+  await outdated();
+  expect(service.tried).toBe(2);
+  // Nor does a computer that slept try sooner.
+  engine.clock.advance(59 * 60_000);
+  await pause(50);
+  expect(service.tried).toBe(2);
+  engine.clock.advance(17 * 60_000);
+  await soon(() => expect(service.tried).toBe(3));
+  // It says so since the try before. This one has ended once the next is set, over an hour away.
+  const next = () => engine.clock.due().map((at) => (at - engine.clock.now()) / 60_000);
+  await soon(() => expect(next().some((away) => away > 59 && away <= 75)).toBe(true));
+  await outdated();
+  // The person asks for it.
+  await engine.call("retry");
+  await soon(() => expect(service.tried).toBe(4));
+  await outdated();
+  expect(service.signedIn).toHaveLength(1);
+
+  await engine.close();
+  service.protocol -= 1;
+  const updated = await chatEngine(service, { home: engine.home });
+  await soon(() => expect(updated.links()?.reachable).toBe(true));
+  expect(updated.links()).not.toHaveProperty("outdated");
+  expect(await service.got(service.deliver(linkId))).toBe("running");
+});
+
+it("#5859: an engine newer than the service signs nothing there, and isn't said to need an update", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  await engine.link();
+  service.protocol -= 1;
+  service.cut();
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  engine.clock.advance(2_000);
+  await soon(() => expect(service.tried).toBe(2));
+  await pause(50);
+  expect(engine.links()).toMatchObject({ reachable: false });
+  expect(engine.links()).not.toHaveProperty("outdated");
+  expect(service.signedIn).toHaveLength(1);
+});
+
 it("#4187: a cut line comes back, and what was said meanwhile is taken once", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
@@ -327,6 +380,30 @@ it("#4187: a silent line is dead after 45 seconds, and a Mac that slept looks at
   await soon(() => expect(service.signedIn).toHaveLength(2));
   await soon(() => expect(engine.links()?.reachable).toBe(true));
 });
+
+it.each([
+  ["ahead", 20 * 60_000],
+  ["behind", -20 * 60_000],
+])(
+  "#5841: a computer whose clock was twenty minutes %s is linked, and takes questions also once that is set right",
+  async (_, wrong) => {
+    const service = await chatService();
+    service.ahead = -wrong;
+    const engine = await chatEngine(service);
+    const linkId = await engine.link();
+    await engine.call("use", { linkId, on: true });
+    expect(await service.got(service.deliver(linkId))).toBe("running");
+    await soon(() => expect(service.texts()).toHaveLength(1));
+    engine.clock.advance(-wrong);
+    // Its next look comes within five seconds.
+    await soon(() => expect(service.signedIn).toHaveLength(2));
+    await soon(() => expect(engine.links()?.reachable).toBe(true));
+    expect(await service.got(service.deliver(linkId))).toBe("running");
+    await soon(() => expect(service.texts()).toHaveLength(2));
+    expect(service.signedIn).toHaveLength(2);
+  },
+  30_000,
+);
 
 it("#4187: a Mac that slept while the service was away doesn't wait out the pause it was in", async () => {
   const service = await chatService();
@@ -443,8 +520,12 @@ it("#4187: an end that is told again still says why, until its person takes it o
   await soon(() => expect(engine.links()?.links).toMatchObject([{ id: kept }]));
 });
 
-it("#4187: what the person was told won't run is stopped, and nothing of it is posted", async () => {
+it.each([
+  ["#4187: what the person was told won't run is stopped, and nothing of it is posted", 0],
+  ["#5841: the same on a computer whose clock is twelve minutes ahead", -12 * 60_000],
+])("%s", async (_, ahead) => {
   const service = await chatService();
+  service.ahead = ahead;
   const engine = await chatEngine(service, {
     answer: () => [
       { type: "pause", ms: 1_000 },

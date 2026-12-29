@@ -105,7 +105,7 @@ export function useOutline({
   bodyRef: RefObject<HTMLDivElement | null>;
   on: boolean;
   drawn: unknown;
-}): { button: ReactNode; list: ReactNode; start: () => void } {
+}): { button: ReactNode; list: ReactNode; start: () => void; dismiss: () => void } {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   // Kept here, not in the button: the button can fold into "More" while the list stays usable.
   const [open, setOpen] = useState(false);
@@ -123,10 +123,40 @@ export function useOutline({
     );
     setFound(outline ? { outline, elements } : null);
   }, [on, drawn, bodyRef]);
+
+  // A jump near the end can need room below the report. Give it back once the reader
+  // scrolls above that space, so scrolling down by hand still ends at the last paragraph.
+  const paneHeight = useRef(0);
+  useLayoutEffect(() => {
+    const report = found?.elements[0]?.closest<HTMLElement>("[data-markdown]");
+    if (!report) return;
+    const scroller = scrollerOf(report);
+    const release = () => {
+      if (!report.style.marginBottom) return;
+      const bottom = scroller.getBoundingClientRect().bottom;
+      if (scroller.scrollTop === 0 || report.getBoundingClientRect().bottom >= bottom)
+        report.style.marginBottom = "";
+    };
+    // A shorter pane can scroll past the last paragraph with the old space in place.
+    const resize = new ResizeObserver(() => {
+      if (scroller.clientHeight < paneHeight.current) report.style.marginBottom = "";
+      paneHeight.current = scroller.clientHeight;
+    });
+    resize.observe(scroller);
+    scroller.addEventListener("scrollend", release);
+    return () => {
+      resize.disconnect();
+      scroller.removeEventListener("scrollend", release);
+      // Compare hides this same report and restores its scroll position before Outline returns.
+      if (!report.closest(".reader-body[hidden]")) report.style.marginBottom = "";
+    };
+  }, [found]);
+
   const start = useCallback(() => {
     if (!open) toggleRef.current();
   }, [open]);
-  if (!found) return { button: null, list: null, start };
+  const dismiss = () => setOpen(false);
+  if (!found) return { button: null, list: null, start, dismiss };
   return {
     button: (
       <span className="reader-outline">
@@ -162,6 +192,7 @@ export function useOutline({
       </>
     ),
     start,
+    dismiss,
   };
 }
 
@@ -198,14 +229,29 @@ function sectionAt(placed: ReturnType<typeof placement>): number | null {
   return (tops[0] ?? Infinity) < placed.scroller.getBoundingClientRect().bottom ? 0 : null;
 }
 
-/** Focus back on Outline, or on "More" while Outline has folded into it. */
+/**
+ * Focus back on what opened the list (`from`: Outline, or "More"), while Tab still reaches it in
+ * this reader's head; once the head has folded it away, on Outline as the head is now, or on
+ * "More" while Outline has folded into it.
+ */
 function focusBack(
+  from: Element | null,
   buttonRef: RefObject<HTMLButtonElement | null>,
   bodyRef: RefObject<HTMLDivElement | null>,
 ): void {
+  const head = headOf(bodyRef.current);
+  const opener =
+    from instanceof HTMLElement &&
+    head?.contains(from) &&
+    from.tabIndex >= 0 &&
+    !from.matches(":disabled") &&
+    from.checkVisibility()
+      ? from
+      : null;
   (
+    opener ??
     buttonRef.current ??
-    headOf(bodyRef.current)?.querySelector<HTMLElement>('[data-testid="reader-more"]')
+    head?.querySelector<HTMLElement>('[data-testid="reader-more"]')
   )?.focus();
 }
 
@@ -239,6 +285,9 @@ function OutlineControl({
   const [over, setOver] = useState<HTMLElement | null>(null);
   const [current, setCurrent] = useState<number | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  // What had focus as the list opened: Outline, or "More" when it was chosen there. The head can
+  // fold differently while the list is open, so focus goes back to it, not to what shows now.
+  const fromRef = useRef<Element | null>(null);
   const noteId = useId();
   const cut = outlineCut(outline);
 
@@ -298,7 +347,7 @@ function OutlineControl({
         const active = document.activeElement;
         const selected = !(document.getSelection()?.isCollapsed ?? true);
         if (!selected && (!(active instanceof HTMLElement) || !active.matches(INTERACTIVE)))
-          focusBack(buttonRef, bodyRef);
+          focusBack(fromRef.current, buttonRef, bodyRef);
       });
     };
     document.addEventListener("pointerdown", onDown, true);
@@ -313,6 +362,7 @@ function OutlineControl({
 
   const toggle = () => {
     if (!open) {
+      fromRef.current = document.activeElement;
       setCurrent(sectionAt(placed()));
       const now = placed();
       const head = headOf(bodyRef.current);
@@ -332,7 +382,7 @@ function OutlineControl({
 
   const close = () => {
     setOpen(false);
-    focusBack(buttonRef, bodyRef);
+    focusBack(fromRef.current, buttonRef, bodyRef);
   };
 
   const choose = (index: number) => {
@@ -341,8 +391,16 @@ function OutlineControl({
     const now = placed();
     const heading = now?.listed[index];
     if (!now || !heading) return;
+    const headingTop = heading.getBoundingClientRect().top;
+    const top = now.scroller.scrollTop + headingTop - now.top;
+    const report = heading.closest<HTMLElement>("[data-markdown]");
+    if (report) {
+      const room = now.scroller.getBoundingClientRect().bottom - now.top;
+      const remaining = report.getBoundingClientRect().bottom - headingTop;
+      report.style.marginBottom = room > remaining ? `${room - remaining}px` : "";
+    }
     now.scroller.scrollTo({
-      top: now.scroller.scrollTop + heading.getBoundingClientRect().top - now.top,
+      top,
       behavior: reducedMotion() ? "instant" : "smooth",
     });
     // Reading, and a screen reader, go on from the heading.

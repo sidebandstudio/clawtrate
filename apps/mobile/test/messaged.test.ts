@@ -33,7 +33,6 @@ import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type { OpenTarget } from "../src/components/MessagedCard.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
-import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 
@@ -42,6 +41,7 @@ import {
   createSameView,
   isMessagedStep,
   messagedCards,
+  messagedKey,
   messagedView,
   rawToCopy,
   receivedView,
@@ -122,11 +122,6 @@ vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
-}));
-// The chat's read of its task has tests of its own (engine-task-read.test.ts).
-vi.mock("../src/gateway-read.ts", async (load) => ({
-  ...(await load<typeof GatewayReadModule>()),
-  useGatewayRead: () => {},
 }));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
@@ -264,6 +259,16 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
     expect(isMessagedStep(step)).toBe(true);
     expect(isMessagedStep({ ...step, raw: null })).toBe(false);
     expect(isMessagedStep({ ...step, toolName: "read" } as Step)).toBe(false);
+  });
+
+  it("#5781 #5802: a card reads Raw of its own run's call, and keeps its open state by its run and call", () => {
+    expect(viewOf(sent({ status: "ok", reply: "Yes." })).raw).toMatchObject({
+      kind: "call",
+      stepId: "tool:c1",
+      runId: "run-s",
+    });
+    const key = (runId: string) => messagedKey({ kind: "messaged", callId: "c1", runId });
+    expect(key("run-s")).not.toBe(key("run-t"));
   });
 
   it("F-122: folded, the card says Messaged, the recipient, the message's first line and the state, starting at Call started; its name is the line in full; every word scrubbed", () => {
@@ -809,7 +814,7 @@ async function chatOn(history: Earlier, botId = "otto") {
   return { client, task: task(botId, key, "Plans") };
 }
 
-const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn() };
+const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn(), cancelScroll: vi.fn() };
 const createNodeMock = (element: ReactElement) => (element.type === "ScrollView" ? scroll : null);
 
 type Screen = {
@@ -1109,13 +1114,40 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     expect(one(drawn, "transcript").props.maintainScrollAtEnd).toBe(true);
     scroll.scrollToEnd.mockClear();
     scroll.scrollTo.mockClear();
+    scroll.cancelScroll.mockClear();
     await press(card(drawn, "Messaged Marlow"));
     expect(one(drawn, "transcript").props.maintainScrollAtEnd).toBe(false);
+    // The list's own following of the end stops too, or it would go to the end once this closes.
+    expect(scroll.cancelScroll).toHaveBeenCalledTimes(1);
     await grows(drawn, 1500);
     expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     expect(scroll.scrollTo).not.toHaveBeenCalled();
     client.stop();
   });
+
+  it.each([
+    { where: "13 points above the end", y: 0, follows: false },
+    { where: "at the end", y: 13, follows: true },
+  ])(
+    "F-121: closed again $where, the chat stays where it was and follows the end only from there",
+    async ({ y, follows }) => {
+      const { client, task: shown } = await chatOn(SENT);
+      const drawn = await draw(client, shown, OTTO);
+      await settle(() => all(drawn, "messaged-card").length === 2);
+      // The reader's own drag, to a chat 13 points taller than the screen.
+      await act(async () => one(drawn, "transcript").props.onScrollBeginDrag());
+      await scrolled(drawn, y, 713);
+      await act(async () => one(drawn, "transcript").props.onScrollEndDrag());
+      await press(card(drawn, "Messaged Marlow"));
+      await grows(drawn, 900);
+      await press(card(drawn, "Messaged Marlow"));
+      await grows(drawn, 713);
+      expect(one(drawn, "transcript").props.maintainScrollAtEndThreshold).toBe(
+        follows ? 96 / 700 : 0,
+      );
+      client.stop();
+    },
+  );
 
   it("F-124: Open in Marlow names Marlow's task and the run the message started; for a task this phone doesn't list the card says so and offers nothing", async () => {
     const { client, task: shown } = await chatOn(SENT);
@@ -1283,6 +1315,7 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
 
   it("a chat under the one it opened marks nothing read until it shows again", async () => {
     const { client, task: shown } = await chatOn(SENT);
+    client.transcript(shown.key, (now) => ({ ...now, loadedAt: AT }));
     const drawn = await draw(client, shown, OTTO, { covered: true });
     await settle(() => all(drawn, "messaged-card").length === 2);
     expect(drawn.reads).toBe(0);

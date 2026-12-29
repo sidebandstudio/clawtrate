@@ -11,7 +11,12 @@ import {
   View,
 } from "react-native";
 import type Svg from "react-native-svg";
-import { FIRST_BOT_NAME, uncheckedAgent } from "../../../../packages/ui/src/bots/words.ts";
+import { asksNotYetFact, asksNotYetLine } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
+import {
+  ASK_FIRST_CHOICES,
+  FIRST_BOT_NAME,
+  uncheckedAgent,
+} from "../../../../packages/ui/src/bots/words.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
 import { Composer } from "../components/Composer.tsx";
 import {
@@ -19,8 +24,10 @@ import {
   CreaturePicker,
   PictureForCapture,
 } from "../components/CreaturePicker.tsx";
+import { FreeModels } from "../components/FreeModels.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
+import { useNavBar } from "../components/NavBar.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { FIRST_DRAFT, type FirstBotFlow } from "../presentation/first-bot.ts";
 import {
@@ -41,7 +48,8 @@ export function FirstBot({
   first: NonNullable<FirstBotFlow["first"]>;
   active: boolean;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
+  const navBar = useNavBar();
   const { send, redact } = useRuntime();
   const { connection } = state;
   const { readingAccounts, refresh } = useRefreshAccounts(send, active, connection.connectedAt);
@@ -136,7 +144,6 @@ export function FirstBot({
               onChangeText={(name) => patch({ name })}
               placeholder="Name"
               placeholderTextColor={c["text-faint"]}
-              keyboardAppearance={scheme}
               editable={!working}
               maxLength={40}
               selectTextOnFocus
@@ -249,10 +256,36 @@ export function FirstBot({
               </Txt>
             </View>
           )}
+          {first.notYet !== null && (
+            <View style={{ ...rule, gap: S["space-2"], paddingVertical: S["space-2"] }}>
+              <Txt testID="first-bot-asks-not-yet" size={S["text-sm"]} color="text-muted">
+                {first.full
+                  ? asksNotYetFact(first.notYet)
+                  : asksNotYetLine(first.notYet, redact(name))}
+              </Txt>
+              <View style={{ alignItems: "flex-start" }}>
+                <Button
+                  testID="first-bot-full"
+                  label={ASK_FIRST_CHOICES[1].name}
+                  small
+                  checked={first.full}
+                  disabled={working}
+                  onPress={() => patch({ full: !first.full })}
+                />
+              </View>
+            </View>
+          )}
           {choices.length ? (
             <Txt size={S["text-sm"]} color="text-muted">
               You can change the name and picture in Profile.
             </Txt>
+          ) : first.free ? (
+            <FreeModels
+              account={first.free}
+              connection={connection}
+              computer={machine}
+              testID="first-bot-free-models"
+            />
           ) : (
             (ready || failed) && (
               <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>
@@ -273,7 +306,8 @@ export function FirstBot({
           )}
         </View>
       </ScrollView>
-      <KeyboardPadding>
+      {/* Under Home's navigation bar, the message box's room for the keyboard is measured in the window. */}
+      <KeyboardPadding automaticOffset={navBar}>
         {(first.note || working) && (
           <Txt
             accessibilityLiveRegion="polite"

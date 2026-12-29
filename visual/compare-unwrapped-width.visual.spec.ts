@@ -200,6 +200,23 @@ for (const size of [WIDE, PHONE])
   test.describe(`compare unwrapped width ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
+    test("#1608: Find reaches a far change when long lines wrap", async ({ page }) => {
+      await openGauge(page);
+      const lines = await compareGauges(page);
+      await expect(lines).toHaveAttribute("data-wrap", "true");
+      expect((await reach(lines)).last).toBe(false);
+      await page.keyboard.press("ControlOrMeta+f");
+      await reader(page).getByRole("textbox", { name: /^Find/ }).fill("A ! 1598");
+      await expect(reader(page).locator(".find-count")).toHaveText("1 of 1");
+      await settle(page);
+      expect(await currentMatch(page)).toEqual({
+        words: "A ! 1598",
+        row: "del",
+        across: true,
+        down: true,
+      });
+    });
+
     test("F-638: unwrapped, a comparison of short lines scrolls sideways only as far as its lines reach: as it opens, by wheel, and down through it and back", async ({
       page,
     }) => {

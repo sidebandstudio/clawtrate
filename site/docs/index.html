@@ -106,10 +106,7 @@
         </nav>
         <div class="nav-actions">
           <a class="gitlink" href="https://github.com/sidebandstudio/clawtrate"
-            ><svg class="ico i-github" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
-              <path
-                d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
-              /></svg
+            ><span class="ico i-github" aria-hidden="true"></span
             ><span class="git-label">GitHub</span
             ><span class="star-figure"
               ><svg class="ico i-star" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
@@ -250,6 +247,7 @@
                 <li><a href="#agent-tools">Agent tools</a></li>
                 <li><a href="#t3-code">Hand work to T3 Code</a></li>
                 <li><a href="#daily-work">Tasks, files and routines</a></li>
+                <li><a href="#bot-teams">Bot teams</a></li>
                 <li><a href="#other-machines">Use another machine</a></li>
                 <li><a href="#mark-as-yours">Mark this Mac as yours</a></li>
                 <li><a href="#iphone-beta">Connect an iPhone</a></li>
@@ -1146,11 +1144,16 @@
                 the sign-in steps in Clawtrate.
               </li>
               <li>
-                <b>OpenCode or Kiro.</b> Run the install and sign-in commands shown in Clawtrate in
-                Terminal on that computer. For OpenCode, connect the provider you want to use.
-                Return to Clawtrate and choose <b>Check again</b>.
+                <b>OpenCode.</b> Choose <b>Set up</b>, then <b>Use free models</b>. You don’t need a
+                plan for these. The companies behind them may use your chats to improve them, so
+                don’t send anything private. To use another provider, open <b>Other ways</b>.
+              </li>
+              <li>
+                <b>Kiro.</b> Choose <b>Set up</b>, then the account you use with Kiro. Choose
+                <b>Open the page</b> and enter the code Clawtrate shows you.
               </li>
             </ul>
+            <p>If you don’t see OpenCode or Kiro, open <b>More agents</b>.</p>
             <p>Once a program says <b>Ready</b>, you can use it for a bot.</p>
             <p>
               When you choose a model for a bot on OpenCode, a free one says <b>Free</b>. If its
@@ -1195,6 +1198,12 @@
               <a href="../download/windows/">the Windows download page</a>. It isn't signed yet. The
               page explains the warning Windows may show when you open the installer. On Windows,
               closing the window quits Clawtrate for now, so minimize it instead.
+            </p>
+            <p>
+              Uninstalling Clawtrate on Windows leaves your local bots and chats on this PC. They
+              reappear when you reinstall. If you want to erase them, including each bot's memory
+              and files, open <code>%APPDATA%\Clawtrate</code> in File Explorer after uninstalling
+              and delete only the <b>engine</b> folder. Bots on other computers stay where they are.
             </p>
             <!-- /windows-installer -->
           </section>
@@ -1243,8 +1252,9 @@
               >
             </h3>
             <p>
-              Choose <b>Make a new bot</b> and give it a name. Open the <b>Write my own</b> menu
-              beside <b>What is it for?</b> Choose a job to try. Pick <b>Inbox triage</b>,
+              Choose <b>Start</b> and give your first bot a name. If Clawtrate found bots to bring
+              over, the button is <b>Make a new bot</b>. Open the <b>Write my own</b> menu beside
+              <b>What is it for?</b> Choose a job to try. Pick <b>Inbox triage</b>,
               <b>Meeting prep</b>, <b>Research</b> or <b>Daily brief</b>.
             </p>
             <p>
@@ -1253,12 +1263,21 @@
               to return to your own words. You can leave the job blank for your first bot.
             </p>
             <p>
-              Choose a subscription. You can also type a <b>First request</b> for the bot to start
-              on, or choose <b>Fill in an example</b> and edit it. <b>Create and ask</b> makes the
-              bot and sends that request once. <b>Create bot</b> makes the bot and opens its chat
-              with anything you typed waiting in the message box, unsent. The bot gets only the job
-              you selected. Choosing a job doesn’t connect your email or calendar, and doesn’t
-              schedule a routine.
+              Choose a subscription. Under <b>Ask before changes</b>, a new bot starts on
+              <b>Let it work without asking</b>, so it can change or delete files and run commands
+              on its computer without checking with you. Choose <b>Ask me first</b> if you want it
+              to ask before changes. Bots you already had keep their setting, and you can change a
+              bot later with <b>Ask before changes</b> in <b>Bot settings</b>.
+            </p>
+            <p>
+              You can also type a <b>First request</b> for the bot to start on, or choose
+              <b>Fill in an example</b> and edit it. <b>Create and ask</b> makes the bot and sends
+              that request once. <b>Create bot</b> makes the bot and opens its chat with anything
+              you typed waiting in the message box, unsent. Under <b>Add starter bots too</b>, you
+              can check <b>Scout</b>, <b>Sol</b>, <b>Patch</b> or <b>Keeper</b> to create them on
+              the same subscription and <b>Ask before changes</b> setting; only your first bot gets
+              the <b>First request</b>. The bot gets only the job you selected. Choosing a job
+              doesn’t connect your email or calendar, and doesn’t schedule a routine.
             </p>
             <p>
               Try a <a href="../#jobs">sample prompt</a>. For <b>Meeting prep</b>, paste a meeting
@@ -1266,10 +1285,11 @@
             </p>
             <p>
               Press <kbd>⌘</kbd> <kbd>N</kbd> for another bot. This time a job is required. You can
-              keep the suggested name or type your own. Choose <b>Next</b>, pick a subscription and
-              choose <b>Create</b>, or type a <b>First request</b> and choose
-              <b>Create and ask</b> to send it to the new bot once. To have the bots work together,
-              ask the first bot to message the second with a specific task.
+              keep the suggested name or type your own. Choose <b>Next</b>, pick a subscription,
+              leave <b>Let it work without asking</b> or choose <b>Ask me first</b>, and choose
+              <b>Create</b>. Or type a <b>First request</b> and choose <b>Create and ask</b> to send
+              it to the new bot once. To have bots work together, ask one to message another with a
+              specific task or put them in a <a href="#bot-teams">bot team</a>.
             </p>
           </section>
           <section class="sec" id="import-bot-file" aria-labelledby="import-bot-file-title">
@@ -1329,9 +1349,14 @@
             </figure>
             <p>
               Clawtrate leaves the originals alone. The main chat becomes a conversation and other
-              chats arrive as finished tasks. Check the summary for anything left behind. Sign-ins
-              and keys stay behind. Imported routines arrive paused so you can check their
-              instructions before turning them on.
+              chats arrive as finished tasks. Check the summary for anything left behind. The
+              sign-ins and keys that OpenClaw or Hermes keeps stay behind. A key saved in a chat,
+              note, routine or skill can come along. Imported routines arrive paused so you can
+              check their instructions before turning them on.
+            </p>
+            <p>
+              A bot you bring over doesn’t ask before changes. To change that, turn on
+              <b>Ask before changes</b> in the bot’s settings.
             </p>
             <p>
               A bot that doesn’t ask before changes can’t read a group chat brought over from
@@ -1419,6 +1444,48 @@
               refer to another task, drag it into the message or pick it with <b>@</b>.
             </p>
             <p>
+              In the Work pane, open <b>Library</b> → <b>Workspace</b> to read Word documents
+              (<code>.docx</code>, <code>.docm</code>), presentations (<code>.pptx</code>,
+              <code>.pptm</code>) and spreadsheets (<code>.xlsx</code>, <code>.xlsm</code>) beside
+              the chat. Macros never run here. When a file has parts the reader can’t show, a line
+              above the preview says so:
+            </p>
+            <ul>
+              <li>
+                <b>Word documents.</b> Tracked changes are shown as accepted. A comment shows as a
+                number in the text. Click the number to read it below the paragraph. The preview
+                leaves out text boxes, drawn shapes, charts, diagrams, equations, embedded objects,
+                pictures kept outside the file and pictures it can’t draw.
+              </li>
+              <li>
+                <b>Presentations.</b> The preview leaves out animations and transitions, charts,
+                diagrams, video and sound, embedded objects and the fonts it carries.
+              </li>
+              <li>
+                <b>Spreadsheets.</b> Formulas show their saved results, or
+                <b>No saved result</b> when the file has none. The preview leaves out charts,
+                pictures, formatting, hidden sheets, links to other workbooks and data connections.
+              </li>
+            </ul>
+            <p>
+              If a file is too long for the preview or can’t be shown, choose <b>Save</b> to open
+              the whole file in another app.
+            </p>
+            <p>
+              To compare two CSV or TSV reports sent in a task, open one in the Work pane, choose
+              <b>Compare with…</b> and pick the other file. Both tables must have the same column
+              names. Under <b>Match rows by</b>, choose a column with unique values in both files.
+              Clawtrate lists added, removed and edited rows. Choose <b>Swap</b> to switch their
+              order, or <b>Close comparison</b> to return to the file.
+            </p>
+            <p>
+              When a chat has two or more draft cards, the last one has a <b>Compare</b> button.
+              With two drafts, <b>Compare</b> opens <b>Compare drafts</b>; with more than two, pick
+              two under <b>Choose two drafts</b>. You see the line-by-line changes and can copy
+              either draft’s text with its copy button, such as <b>Copy draft 1</b> or
+              <b>Copy draft 2</b>, then choose <b>Close</b>.
+            </p>
+            <p>
               Everything a bot says while it works stays in the chat, in the order it said it, with
               your messages in between. Nothing it said goes away when the run ends.
             </p>
@@ -1498,8 +1565,9 @@
             </div>
             <p>
               For a recurring task, open <b>Routines</b>, choose <b>New routine</b>, pick a bot and
-              set the instruction and schedule. The computer running it needs to be available. Open
-              a past run to read its result.
+              set the instruction and schedule. The computer running it needs to be available. In
+              <b>Calendar</b>, past runs appear at their planned time with how they went; choose one
+              to open it and read its result.
             </p>
             <p>
               If a routine asks you a question and its next run is due before you answer, that run
@@ -1508,12 +1576,62 @@
               until you answer.
             </p>
             <p>
+              Scheduled work for a bot team stays in its original chat and pauses if the team or its
+              chat changes. Open it in <b>Routines</b>, or choose <b>See why</b> in the team’s chat.
+              If the team changed, the routine can’t run until the team is as it was. If its
+              original chat is settled, choose <b>Reopen original chat</b> first. Reopening the chat
+              doesn’t resume the routine. When a paused team routine can run again, use:
+            </p>
+            <ul>
+              <li>
+                <b>Resume schedule</b> (which starts at the next planned time and skips runs missed
+                while paused)
+              </li>
+              <li><b>Run once now</b> (which leaves it paused)</li>
+            </ul>
+            <p>
+              An older team routine may also pause after an update if Clawtrate couldn’t confirm its
+              team. Only then does its page offer <b>Keep using this team</b>. The page names the
+              chat it posts in and the lead bot. Choose <b>Keep using this team</b> to confirm the
+              team as it stands. If the routine was on before the update, that resumes its schedule.
+              If you had paused it yourself before the update, it confirms the team and leaves the
+              routine paused.
+            </p>
+            <p>
               To delete a bot, choose <b>Delete bot…</b> under <b>Manage</b> on the bot’s page. The
               dialog says what goes, what stays and whether you can undo it. If you can, leave
-              <b>Also remove this bot's folder</b> off. Type the bot’s name to confirm. The Mac app
+              <b>Also remove this bot's folder</b> off. <b>Routines that will stop</b> lists active
+              routines with their next planned times. Type the bot’s name to confirm. The Mac app
               then shows <b>Undo</b> for a few seconds. <b>Undo</b> brings back the bot, its tasks
-              and its routines. It doesn’t restore the bot’s access to your accounts or restart work
+              and its routines. Active ones resume on schedule and skip missed runs. The app names
+              the next routine and due time. Paused ones stay paused; one-time routines whose time
+              passed stay off. <b>Undo</b>
+              doesn’t restore the bot’s access to your accounts, a Slack or Discord link or work
               that was running or waiting.
+            </p>
+          </section>
+          <section class="sec" id="bot-teams" aria-labelledby="bot-teams-title">
+            <h3 id="bot-teams-title">
+              Bot teams<a class="mark" href="#bot-teams" aria-label="Link to Bot teams">#</a>
+            </h3>
+            <p>
+              Open <b>Bot teams</b> in the sidebar, above <b>Routines</b>. If you have more than one
+              team, pick one from the menu at the top, then choose <b>Open chat</b> to talk to it.
+            </p>
+            <p>
+              To make a team yourself, choose <b>New team</b>, pick two or more bots and choose
+              <b>Set roles</b>. Pick a lead, write what each bot does and choose <b>Create team</b>.
+              Or choose <b>Describe a team</b>, pick a bot, write what they should do together and
+              choose <b>Open chat</b> or <b>Open a new chat</b>. Nothing is sent until you send it,
+              and you review the suggested setup before saving.
+            </p>
+            <p>
+              In a team’s chat, messages go to the lead bot, or to any teammate you name with
+              <b>@</b>. Each bot keeps its own permissions; joining shares no logins, accounts,
+              memory or other chats. In some team chats, though, any bot on the team may see the
+              messages there, including details from your accounts. To check, click the team’s name
+              at the top of the chat to open <b>Who can see this?</b> From there, choose
+              <b>Bot teams</b> to open its settings and <b>Edit team</b> or <b>Remove team</b>.
             </p>
           </section>
           <section class="sec" id="other-machines" aria-labelledby="other-machines-title">
@@ -1526,11 +1644,20 @@
               >
             </h3>
             <p>
-              Open <b>Settings</b> → <b>Computers</b> → <b>Add computer</b>. Enter the name you use
-              with ssh, or choose <b>Have a setup code?</b> if that computer made one. Check the
+              Open <b>Settings</b> → <b>Computers</b> → <b>Add computer</b>, paste the setup code
+              from the other computer and choose <b>Connect</b>. To get the code, open Clawtrate
+              there and go to <b>Settings</b> → <b>Computers</b> → <b>This Mac</b> or
+              <b>This PC</b> → <b>Connect a phone or computer</b>. Choose <b>Make a code</b>. If it
+              asks for a way to connect, pick <b>On the same Wi-Fi</b>, or <b>With Tailscale</b> to
+              connect from anywhere. Choose <b>Turn on</b> beside it the first time, or
+              <b>Make a code</b> once it is on. Then choose <b>Copy code</b>.
+            </p>
+            <p>
+              For a computer you use with ssh, choose <b>Over SSH</b> and enter its name. Check the
               computer and account in the setup screen, then follow the steps to start the engine
-              there. Set up the agent program on that machine. A bot there uses that machine’s
-              programs, files and sign-in.
+              there. Set up the agent program on that machine. If Clawtrate asks for the ssh name
+              first, choose <b>Have a setup code?</b> to paste a code instead. A bot on another
+              machine uses that machine’s programs, files and sign-in.
             </p>
             <p>
               Every computer you add stays connected. The sidebar lists the bots from all of them,
@@ -1961,6 +2088,7 @@
             </p>
             <p>
               You don’t have to turn anything on first. The bot asks before it starts.
+              <b>Allow for this run</b> lasts until the bot is done, and it asks again next time.
               <b>Allow for this task</b> covers this task, also later. <b>Always allow</b> covers
               all of this bot’s tasks.
             </p>
@@ -2050,6 +2178,11 @@
               <b>Can use this Mac</b> on the bot’s page, or turn the bot off in <b>Settings</b> →
               <b>Computer use</b>. Or tell it in chat, for example “Stop using my Mac.” It stops
               computer use in all its chats and asks before it uses the Mac again.
+            </p>
+            <p>
+              <b>Settings</b> → <b>Computer use</b> also lists each task you allowed under
+              <b>Tasks allowed without asking</b>. Choose <b>Remove</b> beside one to make the bot
+              ask again in that task. Its other tasks stay as they are.
             </p>
             <p>
               While a bot uses This Mac, <b>Settings</b> → <b>Computer use</b> shows which one and
@@ -2405,7 +2538,9 @@
             </p>
             <p>
               An iPhone keeps its own notification settings, in Clawtrate’s <b>Settings</b> on the
-              phone. An answer you’re reading on your Mac doesn’t also go to your iPhone.
+              phone. Bots on <b>This Mac</b> work and notify your iPhone only while Clawtrate is
+              running and the Mac is awake. An answer you’re reading on your Mac doesn’t also go to
+              your iPhone.
             </p>
           </section>
           <section class="sec" id="ask-a-bot-to-change" aria-labelledby="ask-a-bot-to-change-title">
@@ -3048,6 +3183,13 @@
                 <b>Find in conversation</b>, or <b>Find in this file</b> in an open file.
               </li>
             </ul>
+            <p>
+              Find in a chat also searches older messages that aren’t loaded yet and shows
+              <b>Searching earlier messages…</b> while it does. Closing Find doesn’t take you back
+              to the line you were reading before. If you open another chat and come back while
+              Clawtrate is still open, the chat opens at the line where you left it, unless a lot of
+              new messages came in meanwhile.
+            </p>
           </section>
           <section
             class="sec"
@@ -3880,7 +4022,8 @@
                 from your Keychain. The iPhone keeps its pairing in its own Keychain.
               </li>
               <li>
-                <b>Bots you bring over.</b> Sign-ins and keys stay behind in OpenClaw or Hermes.
+                <b>Bots you bring over.</b> The sign-ins and keys that OpenClaw or Hermes keeps stay
+                behind. A key saved in a chat, note, routine or skill can come along.
               </li>
             </ul>
           </section>

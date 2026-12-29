@@ -40,7 +40,6 @@ import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
-import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { TaskTitleRow } from "../src/components/PriorityRow.tsx";
 import { Name, Txt } from "../src/components/ui.tsx";
 import { createDrafts, draftKey } from "../src/drafts.ts";
@@ -52,6 +51,8 @@ import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { Chat, NoChat } from "../src/screens/Chat.tsx";
 import { ThreadLinksContext } from "../src/thread-links.ts";
 import { homeThreadList, openHomeThread } from "../src/lists.ts";
+import { loadReads, readsOn, readTask } from "../src/reads.ts";
+import { isUnread } from "../../../packages/ui/src/unread.ts";
 import { dismissSheet, showSheet } from "../src/system-sheet.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
@@ -66,6 +67,7 @@ const native = vi.hoisted(() => ({
   /** Times a sheet was put away. */
   dismissed: 0,
   keyboard: 0,
+  appState: "active",
   fontScale: 1,
   copied: [] as string[],
   announced: [] as string[],
@@ -102,7 +104,12 @@ vi.mock("react-native", async () => {
       alert: (title: string, _message: string, buttons: Asked["buttons"]) =>
         native.alerts.push({ title, buttons }),
     },
-    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    AppState: {
+      get currentState() {
+        return native.appState;
+      },
+      addEventListener: () => ({ remove: () => {} }),
+    },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
@@ -135,11 +142,6 @@ vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
-}));
-// The chat's read of its task has tests of its own (engine-task-read.test.ts, held-tasks.test.ts).
-vi.mock("../src/gateway-read.ts", async (load) => ({
-  ...(await load<typeof GatewayReadModule>()),
-  useGatewayRead: () => {},
 }));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
@@ -206,6 +208,7 @@ beforeEach(() => {
   native.dismissed = 0;
   native.copied = [];
   native.announced = [];
+  native.appState = "active";
   native.fontScale = 1;
   stubAnimationFrames();
 });
@@ -220,12 +223,15 @@ async function phone(
   options: {
     question?: boolean;
     empty?: boolean;
+    opened?: Promise<void>;
     /** Lets the archive that Delete makes first go, or refuses it. */
     archived?: () => Promise<void>;
     deleted?: () => Promise<void>;
     links?: { sent: string; reply: string };
     /** The task has a page before its latest, given once this settles. */
     earlier?: Promise<void>;
+    /** The chat hears that the page came once this settles, after the page shows. */
+    answered?: Promise<void>;
   } = {},
 ) {
   const deleted = options.deleted ?? (async () => {});
@@ -297,6 +303,8 @@ async function phone(
   const send = async (command: BridgeCommand): Promise<unknown> => {
     sent.push(command);
     switch (command.type) {
+      case "openSession":
+        return options.opened;
       case "deleteTask":
         await archived();
         leave(command.key);
@@ -317,6 +325,7 @@ async function phone(
               })),
           hasMore: false,
         }));
+        await options.answered;
         return {};
       default:
         return undefined;
@@ -349,6 +358,7 @@ const createNodeMock = (element: ReactElement) =>
 
 type Drawn = {
   renderer: ReactTestRenderer;
+  onRead: () => void;
   runtime: Runtime;
   picks: { next: Picked; wait: Promise<void> | null; opened: number; removed: string[] };
   /** The chat beside the list goes, as Back would take it. */
@@ -361,6 +371,7 @@ async function draw(
   setupAsk: ComponentProps<typeof Chat>["setupAsk"] = null,
   places?: ComponentProps<typeof Chat>["places"],
 ): Promise<Drawn> {
+  const onRead = vi.fn();
   const store = new AttachmentStore({ newId: () => "file" });
   // The system's pickers: each gives what the test sets, once `wait` lets it, and each copy the
   // app deletes is noted.
@@ -435,7 +446,7 @@ async function draw(
             task,
             now: 0,
             onBack: () => {},
-            onRead: () => {},
+            onRead,
           }),
         ),
     );
@@ -448,11 +459,125 @@ async function draw(
     ),
     { createNodeMock },
   );
-  return { renderer, runtime, picks, closeChat: () => act(async () => close()) };
+  return { renderer, runtime, picks, onRead, closeChat: () => act(async () => close()) };
 }
 
 const all = (drawn: Drawn, id: string) =>
   drawn.renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+
+it("#6366: even with current history the chat waits for its open to succeed before reading", async () => {
+  const opened = deferred<void>();
+  const { client, sent } = await phone({ opened: opened.promise });
+  client.transcript(KEY, (now) => ({ ...now, loadedAt: 1 }));
+  await draw(client);
+  expect(sent("markTask")).toEqual([]);
+  await act(async () => opened.resolve());
+  expect(sent("markTask")).toEqual([{ type: "markTask", key: KEY, unread: false, opened: true }]);
+});
+
+it.each(["active", "inactive"])(
+  "#6366: a read-only phone waits for both the foreground and current history (%s)",
+  async (appState) => {
+    native.appState = appState;
+    const { client, sent } = await phone();
+    client.store.update((now) => ({
+      ...now,
+      connection: { ...now.connection, canOperate: false, onlyReads: true },
+    }));
+    client.transcript(KEY, (now) => ({ ...now, loadedAt: 1, behind: true }));
+    const { onRead } = await draw(client);
+    expect(onRead).not.toHaveBeenCalled();
+    await act(async () => client.transcript(KEY, ({ behind: _, ...now }) => now));
+    if (appState === "inactive") {
+      expect(onRead).not.toHaveBeenCalled();
+      native.appState = "active";
+      await act(async () => client.transcript(KEY, (now) => ({ ...now, loadedAt: 2 })));
+    }
+    expect(onRead).toHaveBeenCalledTimes(1);
+    expect(sent("markTask")).toEqual([]);
+  },
+);
+
+it("#6366: a local read of a repeated mark survives restarting the phone", () => {
+  const marked = task({
+    key: KEY,
+    botId: "otto",
+    sessionId: "s-disk",
+    title: "Saturday",
+    updatedAt: 100,
+    unread: true,
+    unreadMarker: 101,
+  });
+  const previous = { home: { usedAt: 10, seen: { [BACKUPS]: 10 } } };
+  const saved = JSON.stringify(readTask(previous, "home", marked, 101));
+  const seen = readsOn(loadReads({ get: () => saved, set: vi.fn() }), "home");
+  expect(seen[BACKUPS]).toBe(10);
+  expect(isUnread(marked, seen)).toBe(false);
+  expect(isUnread({ ...marked, unreadMarker: null, updatedAt: 101 }, seen)).toBe(true);
+});
+
+it("#6366: opening cached history while reconnecting leaves the latest reply unread", async () => {
+  const { client, sent } = await phone();
+  client.store.update((now) => ({
+    ...now,
+    connection: {
+      ...now.connection,
+      engine: true,
+      status: "reconnecting",
+      canOperate: false,
+      onlyReads: true,
+      connectedAt: null,
+    },
+  }));
+  client.task("otto", KEY, (now) => ({ ...now, unread: true, updatedAt: 20 }));
+  client.transcript(KEY, (now) => ({ ...now, loadedAt: 10 }));
+  const { onRead } = await draw(client);
+  expect(onRead).not.toHaveBeenCalled();
+  await act(async () =>
+    client.store.update((now) => ({
+      ...now,
+      connection: { ...now.connection, status: "connected", connectedAt: 30 },
+    })),
+  );
+  expect(onRead).not.toHaveBeenCalled();
+  await act(async () => client.transcript(KEY, (now) => ({ ...now, loadedAt: 31 })));
+  expect(onRead).toHaveBeenCalledTimes(1);
+  expect(sent("markTask")).toEqual([]);
+});
+
+it("#6366: a read-only phone keeps a newer manual mark when history arrives", async () => {
+  const { client, sent } = await phone();
+  client.store.update((now) => ({
+    ...now,
+    connection: { ...now.connection, canOperate: false, onlyReads: true },
+  }));
+  client.task("otto", KEY, (now) => ({ ...now, unread: true, unreadMarker: 10 }));
+  client.transcript(KEY, (now) => ({ ...now, loadedAt: 1, behind: true }));
+  const { onRead } = await draw(client);
+  await act(async () => client.task("otto", KEY, (now) => ({ ...now, unreadMarker: 20 })));
+  await act(async () => client.transcript(KEY, ({ behind: _, ...now }) => now));
+  expect(onRead).not.toHaveBeenCalled();
+  expect(sent("markTask")).toEqual([]);
+});
+
+it.each([false, true])(
+  "#6366: a ready chat waits for its follow after reconnect (marked again: %s)",
+  async (again) => {
+    const { client, sent } = await phone();
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    client.task("otto", KEY, (now) => ({ ...now, unread: true, unreadMarker: 10 }));
+    client.transcript(KEY, (now) => ({ ...now, loadedAt: 1, behind: true }));
+    const drawn = await draw(client);
+    expect(all(drawn, "transcript")).toHaveLength(1);
+    expect(sent("markTask")).toEqual([]);
+    if (again)
+      await act(async () => client.task("otto", KEY, (now) => ({ ...now, unreadMarker: 20 })));
+    await act(async () => client.transcript(KEY, ({ behind: _, ...now }) => now));
+    expect(sent("markTask")).toEqual(
+      again ? [] : [{ type: "markTask", key: KEY, unread: false, opened: true, unreadMarker: 10 }],
+    );
+  },
+);
 
 it("F-553: names and centers the empty chat pane in both appearances", async () => {
   for (const scheme of ["dark", "light"] as const) {
@@ -1146,64 +1271,96 @@ describe("#2284: a task with history before its latest page", () => {
     },
   );
 
-  it("#3400: an earlier page keeps the message being read at its place on screen", async () => {
-    const page = Promise.withResolvers<void>();
-    const { client, sent } = await phone({ earlier: page.promise });
-    try {
-      client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
-      client.transcript(KEY, (now) => ({
-        ...now,
-        items: [{ ...HISTORY[0]!, timestamp: 2 }, HISTORY[1]!],
-      }));
-      const drawn = await draw(client);
-      const view = () => one(drawn, "transcript");
-      const header = (height: number) =>
-        one(drawn, "transcript-start").parent!.props.onLayout({
-          nativeEvent: { layout: { width: 390, height } },
+  it.each([
+    "as the loading line goes",
+    "a render before the loading line goes",
+    "as rows above it measure anew",
+  ])(
+    "#3400: an earlier page that shows %s keeps the message being read at its place on screen",
+    async (when) => {
+      const page = Promise.withResolvers<void>();
+      const answered = Promise.withResolvers<void>();
+      const early = when === "a render before the loading line goes";
+      const anew = when === "as rows above it measure anew";
+      if (!early) answered.resolve();
+      const { client, sent } = await phone({ earlier: page.promise, answered: answered.promise });
+      try {
+        client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+        client.transcript(KEY, (now) => ({
+          ...now,
+          items: [{ ...HISTORY[0]!, timestamp: 2 }, HISTORY[1]!],
+        }));
+        const drawn = await draw(client);
+        const view = () => one(drawn, "transcript");
+        const header = (height: number) =>
+          one(drawn, "transcript-start").parent!.props.onLayout({
+            nativeEvent: { layout: { width: 390, height } },
+          });
+        const keys = () =>
+          (view().props.data as unknown[]).map(
+            view().props.keyExtractor as (row: unknown) => string,
+          );
+        await act(async () => {
+          view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+          view().props.onContentSizeChange(390, 1540);
+          header(8);
         });
-      const keys = () =>
-        (view().props.data as unknown[]).map(view().props.keyExtractor as (row: unknown) => string);
-      await act(async () => {
-        view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
-        view().props.onContentSizeChange(390, 1540);
-        header(8);
-      });
-      await act(async () => {
-        view().props.onScrollBeginDrag();
-        reportScroll(drawn, 0, 1540);
-      });
-      expect(sent("loadEarlier")).toHaveLength(1);
-      // The loading line shows above the first stamp, the message being read below it.
-      await act(async () => header(27));
-      const [stamp, message, reply] = keys();
-      expect(stamp).toMatch(/^stamp:/);
-      await act(async () =>
-        layRows(drawn, { [stamp!]: [27, 31], [message!]: [62, 40], [reply!]: [106, 60] }),
-      );
-      await act(async () => reportScroll(drawn, 0, 1540));
-      scroll.setVisibleContentAnchorOffset.mockClear();
-      await act(async () => {
-        page.resolve();
-        await page.promise;
-      });
-      await settle(() => words(client)[0] === "Pack the tent");
-      // As the list lays the page out: the loading line goes, the list moves the reader by the
-      // rows above, and the message's margin grows as its stamp moves to the page's top.
-      await act(async () => {
-        header(8);
-        reportScroll(drawn, 513, 2050);
-        layRows(drawn, { [message!]: [565, 40] });
-        view().props.onContentSizeChange(390, 2050);
-      });
-      await act(() => new Promise((done) => setTimeout(done, 20)));
-      // 565 - 513 puts it at 52 on screen, 10 points above the 62 it was read at.
-      expect(
-        scroll.setVisibleContentAnchorOffset.mock.calls.map(([change]) => change(100)),
-      ).toEqual([90]);
-    } finally {
-      client.stop();
-    }
-  });
+        await act(async () => {
+          view().props.onScrollBeginDrag();
+          reportScroll(drawn, 0, 1540);
+          view().props.onScrollEndDrag();
+        });
+        expect(sent("loadEarlier")).toHaveLength(1);
+        // The loading line shows above the first stamp, the message being read below it.
+        await act(async () => header(27));
+        const [stamp, message, reply] = keys();
+        expect(stamp).toMatch(/^stamp:/);
+        await act(async () =>
+          layRows(drawn, { [stamp!]: [27, 31], [message!]: [62, 40], [reply!]: [106, 60] }),
+        );
+        await act(async () => reportScroll(drawn, 0, 1540));
+        scroll.setVisibleContentAnchorOffset.mockClear();
+        await act(async () => {
+          page.resolve();
+          await page.promise;
+        });
+        await settle(() => words(client)[0] === "Pack the tent");
+        if (early) {
+          // The list moves the rows by the page before it moves the reader, and the loading line
+          // goes in between.
+          await act(async () => layRows(drawn, { [message!]: [565, 40] }));
+          expect(one(drawn, "earlier-loading")).toBeDefined();
+          await act(async () => {
+            answered.resolve();
+            await answered.promise;
+          });
+          await settle(() => all(drawn, "earlier-loading").length === 0);
+        }
+        // As the list lays the page out: the loading line goes, the list moves the reader by the
+        // rows above, and the message's margin grows as its stamp moves to the page's top.
+        await act(async () => {
+          header(8);
+          reportScroll(drawn, 513, 2050);
+          layRows(drawn, { [message!]: [565, 40] });
+          view().props.onContentSizeChange(390, 2050);
+        });
+        // Two rows above come out a point shorter each: the list places the message 2 points higher
+        // at once, and moves the reader with it by a scroll still to come.
+        if (anew) await act(async () => layRows(drawn, { [message!]: [563, 40] }));
+        await act(() => new Promise((done) => setTimeout(done, 20)));
+        const moves = () =>
+          scroll.setVisibleContentAnchorOffset.mock.calls.map(([change]) => change(100));
+        // 565 - 513 puts it at 52 on screen, 10 points above the 62 it was read at, and 563 at 50.
+        expect(moves()).toEqual([anew ? 88 : 90]);
+        // The pin's move lands as a scroll, with the list's own 2 points when they come late.
+        await act(async () => reportScroll(drawn, anew ? 513 - 12 - 2 : 513 - 10, 2050));
+        await act(() => new Promise((done) => setTimeout(done, 20)));
+        expect(moves()).toEqual(anew ? [88, 102] : [90]);
+      } finally {
+        client.stop();
+      }
+    },
+  );
 
   it("reads it with no scroll when the end the task opens at is near the top", async () => {
     const page = Promise.withResolvers<void>();
@@ -1259,6 +1416,26 @@ describe("#2284: a task with history before its latest page", () => {
       client.stop();
     }
   });
+});
+
+it("#1862: a More choice cannot open Task details before the replacement session renders", async () => {
+  const { client } = await phone();
+  try {
+    const drawn = await draw(client);
+    const offer = one(drawn, "chat-more").props.menu.offer;
+    await act(async () => {
+      client.task("otto", KEY, (task) => ({ ...task, sessionId: "replacement", updatedAt: 21 }));
+      // The store has changed, but the button still shows the old menu.
+      const more = one(drawn, "chat-more");
+      expect(more.props.menu.offer).toBe(offer);
+      more.props.onChoose({ nativeEvent: { id: "details", offer } });
+    });
+    expect(one(drawn, "chat-more").props.menu.offer).not.toBe(offer);
+    expect(native.alerts.at(-1)?.title).toContain("This task changed");
+    expect(all(drawn, "task-info")).toHaveLength(0);
+  } finally {
+    client.stop();
+  }
 });
 
 it("F-646 MENU: a choice for a replaced session does not open Task details", async () => {

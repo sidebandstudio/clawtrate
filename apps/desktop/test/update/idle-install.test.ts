@@ -3,7 +3,9 @@
 import type { Task } from "@clawtrate/core";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cameBackClosed, closedForUpdate, opensWindow } from "../../src/main/login-item.ts";
 import { asksForPassword } from "../../src/main/mac-install.ts";
 import { createSendsGoing } from "../../src/main/sends-going.ts";
@@ -58,6 +60,7 @@ const idle = (): IdleFacts => ({
     }),
   ]),
   unsent: false,
+  sending: false,
   devices: [{ id: "phone", activeAt: NOW - IDLE_INSTALL_AFTER_MS }, { id: "tablet" }],
   asksPassword: false,
   now: NOW,
@@ -123,7 +126,7 @@ describe("#4317: the decision", () => {
     ])
       expect(body).toContain(fact);
     expect(body).toContain("const held = anyway ? null : restartHeld({");
-    expect(body).toContain("if (held !== null) return held; quitting = true;");
+    expect(body).toContain("if (held !== null) return held; app.relaunch(); quitNow();");
     // Every command of a window goes through the one place that counts its sends.
     expect(main.match(/session\.apply\(/g)).toHaveLength(1);
     expect(main).toContain("sendsGoing.follow(command, session.apply(command))");
@@ -158,6 +161,59 @@ describe("#4317: the decision", () => {
       await sent;
       expect(sends.any(), type).toBe(false);
     }
+  });
+
+  it("#5864: a message on its way holds an update back for ten minutes and no longer, and an answer, which nobody keeps, until it ends", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const sends = createSendsGoing();
+    void sends.follow({ type: "sendMessage", kept: true }, new Promise(() => {}));
+    vi.advanceTimersByTime(10 * 60_000 - 1);
+    expect(idleInstallHold({ ...idle(), sending: sends.any() })).toBe("sending");
+    vi.advanceTimersByTime(1);
+    expect(idleInstallHold({ ...idle(), sending: sends.any() })).toBeNull();
+    const answer = Promise.withResolvers<void>();
+    const followed = sends.follow({ type: "answerQuestion" }, answer.promise);
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(idleInstallHold({ ...idle(), sending: sends.any() })).toBe("sending");
+    answer.resolve();
+    await followed;
+    expect(idleInstallHold({ ...idle(), sending: sends.any() })).toBeNull();
+  });
+
+  it("#5864: a message cut off by the app's own end isn't answered while its page keeps its words, and one nobody keeps is", async () => {
+    let quits = false;
+    const sends = createSendsGoing(() => quits);
+    const lost = () => Promise.reject(new Error("Not connected to the engine."));
+    const kept = { kept: true } as const;
+    const refused = (command: Parameters<typeof sends.follow>[0]) =>
+      expect(sends.follow(command, lost())).rejects.toThrow("Not connected");
+    await refused({ type: "sendMessage", ...kept });
+    quits = true;
+    const told = vi.fn();
+    sends.follow({ type: "sendMessage", ...kept }, lost()).then(told, told);
+    sends.follow({ type: "createTask", ...kept }, lost()).then(told, told);
+    // A page's edits, a message sent again, a secret, a storage with no room.
+    await refused({ type: "sendMessage" });
+    await refused({ type: "createTask" });
+    await refused({ type: "answerQuestion" });
+    const answered = sends.follow({ type: "sendMessage", ...kept }, Promise.resolve("m1"));
+    expect(await answered).toBe("m1");
+    expect(told).not.toHaveBeenCalled();
+    expect(sends.any()).toBe(false);
+  });
+
+  it("#5864: the answer a page isn't given as the app ends is held until then", async () => {
+    setFlagsFromString("--expose-gc");
+    const collect = runInNewContext("gc") as () => void;
+    const sends = createSendsGoing(() => true);
+    const lost = () => Promise.reject(new Error("Not connected to the engine."));
+    const held = sends.follow({ type: "sendMessage", kept: true }, lost()).catch(() => {});
+    const answer = new WeakRef(held);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    collect();
+    expect(answer.deref()).toBeDefined();
+    expect(sends.any()).toBe(false);
   });
 
   it("#4510: the quit for it keeps the app open for a run at work or waiting, and not for one that has ended", () => {
@@ -286,6 +342,7 @@ describe("#4317: the decision", () => {
       { engine: engine([], { accounts: { accounts: [{ ownSigningIn: true }] } as never }) },
       "engine-busy",
     ],
+    ["a message is on its way", { sending: true }, "sending"],
     ["the install would ask for a password", { asksPassword: true }, "asks-password"],
   ])("#4317: holds it when %s, alone", (_name, change, hold) => {
     expect(idleInstallHold({ ...idle(), ...change })).toBe(hold);
@@ -403,7 +460,11 @@ describe("#4317: the update service", () => {
   beforeEach(() => {
     password = false;
   });
-  const start = async (installer?: UpdateInstaller, platform = "darwin") => {
+  const start = async (
+    installer?: UpdateInstaller,
+    platform = "darwin",
+    more: Partial<Parameters<typeof DesktopUpdateService.start>[0]> = {},
+  ) => {
     const service = await DesktopUpdateService.start({
       packaged: true,
       version: "1.0.0",
@@ -417,14 +478,18 @@ describe("#4317: the update service", () => {
       store: createUpdatePreferenceStore(preferences()),
       ...(installer && { installer }),
       asksPassword: () => password,
+      ...more,
     });
     started.push(service);
     return service;
   };
 
   /** A service with the update downloaded in the background, waiting for Restart to Update. */
-  async function waiting(installer: UpdateInstaller) {
-    const service = await start(installer);
+  async function waiting(
+    installer: UpdateInstaller,
+    ...rest: [string?, Parameters<typeof start>[2]?]
+  ) {
+    const service = await start(installer, ...rest);
     await service.setBackgroundDownload(true);
     await service.checkQuietly();
     await vi.waitFor(() => expect(service.get().install.kind).toBe("restart-available"), {
@@ -585,6 +650,90 @@ describe("#4317: the update service", () => {
     await next.installIfIdle(async () => true, working);
     expect(again.installer.launch).not.toHaveBeenCalled();
     expect(next.get().install.kind).toBe("restart-available");
+  });
+
+  describe("#6079: no run starts while an update goes to its installer", () => {
+    /** What the updater did, in order: each pause and its end, the last look and the installer. */
+    function noted(failure?: "installer-failed") {
+      const { installer } = macStandIn(failure);
+      const steps: string[] = [];
+      const { launch } = installer;
+      installer.launch = vi.fn<UpdateInstaller["launch"]>((...args) => {
+        steps.push("installer");
+        return launch(...args);
+      });
+      const pauseRuns = async (on: boolean) => {
+        if (on) await new Promise((resolve) => setImmediate(resolve));
+        steps.push(on ? "paused" : "let go");
+      };
+      const looks = async () => (steps.push("look"), true);
+      return { installer, steps, pauseRuns, looks };
+    }
+
+    it("#6079: the runs are paused before the last look, and stay so as the app quits for the update", async () => {
+      const { installer, steps, pauseRuns, looks } = noted();
+      const service = await waiting(installer, "darwin", { pauseRuns });
+      await service.installIfIdle(looks, working);
+      expect(steps).toEqual(["look", "paused", "look", "installer"]);
+    });
+
+    it("#6079: a pressed Restart to Update pauses them too, with an installer that waits for the quit as on Windows, and a second press meanwhile lets none go", async () => {
+      const { steps, pauseRuns } = noted();
+      const running = Promise.withResolvers<void>();
+      const windows: UpdateInstaller = {
+        unavailable: null,
+        inspect: async () => null,
+        launch: async () => {
+          steps.push("installer");
+          await running.promise;
+          return null;
+        },
+      };
+      const quitAfterLaunch = () => void steps.push("quit");
+      const service = await start(windows, "darwin", { pauseRuns, quitAfterLaunch });
+      const { selectedTrack, revision } = service.get();
+      await service.check(selectedTrack, revision);
+      const { state } = service.get();
+      if (state.kind !== "offered") throw new Error(state.kind);
+      await service.download(state.offerId);
+      const pressed = service.restart(state.offerId);
+      await vi.waitFor(() => expect(steps).toEqual(["paused", "installer"]));
+      expect((await service.restart(state.offerId)).outcome).toBe("busy");
+      running.resolve();
+      await pressed;
+      expect(steps).toEqual(["paused", "installer", "quit"]);
+    });
+
+    it("#6079: they go on at once when the last look holds the update, the installer fails, or the update waits for the next quit", async () => {
+      const held = noted();
+      const service = await waiting(held.installer, "darwin", { pauseRuns: held.pauseRuns });
+      let looked = 0;
+      await service.installIfIdle(async () => ++looked === 1, working);
+      expect(held.steps).toEqual(["paused", "let go"]);
+      // A run that went on as the update was handed over keeps the app open.
+      working.mockReturnValueOnce(undefined).mockReturnValueOnce("keep");
+      await service.installIfIdle(async () => true, working);
+      expect(held.steps.slice(2)).toEqual(["paused", "installer", "let go"]);
+
+      const failing = noted("installer-failed");
+      const next = await waiting(failing.installer, "darwin", { pauseRuns: failing.pauseRuns });
+      expect(next.get().state.kind).toBe("verified");
+      await next.restart((next.get().state as { offerId: string }).offerId);
+      expect(next.get().state).toMatchObject({
+        kind: "handoff-failed",
+        reason: "installer-failed",
+      });
+      expect(failing.steps).toEqual(["paused", "installer", "let go"]);
+    });
+
+    it("#6079: an update refused before the installer pauses nothing", async () => {
+      const { installer, steps, pauseRuns, looks } = noted();
+      const service = await waiting(installer, "darwin", { pauseRuns });
+      installer.inspect = async () => "inspection-failed" as never;
+      await service.installIfIdle(looks, working);
+      expect(service.get().state.kind).toBe("handoff-failed");
+      expect(steps).toEqual(["look"]);
+    });
   });
 
   describe("#5276: a snapshot says whether the update installs by itself", () => {

@@ -18,6 +18,7 @@ import {
   type MessagedKey,
   type ReceivedState,
 } from "../src/cards/model.ts";
+import { HANDED_WORDS } from "../src/cards/HandedCard.tsx";
 import { stepRawState } from "../src/cards/raw-reads.ts";
 
 const task: Task = {
@@ -282,6 +283,13 @@ describe("what became of a message to another bot (#3844)", () => {
     expect(card!.error).toBeNull();
     // Its own words stay where they say why: a call that gave up on the reply.
     expect(selectMessageCards(told([failed]), {}).botMessages[0]!.error).toBe("Timed out.");
+  });
+
+  // The other bot's program may never have started, and the engine says only that its run failed.
+  it("#1326: when the other bot's run failed, neither card says the bot received the message", () => {
+    const words = "Marlow's run for this message failed.";
+    expect(read([{ status: "completed", ...STARTED, targetEnd: "failed" }]).note).toBe(words);
+    expect(HANDED_WORDS.failed("Marlow")).toBe(words);
   });
 
   it("#3844: a message the engine refused says it couldn't be sent and why; one the bot was given stays Messaged and says what happened", () => {

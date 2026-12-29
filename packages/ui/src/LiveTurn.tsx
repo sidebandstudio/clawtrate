@@ -4,18 +4,34 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { AppTag } from "./apps/AppChat.tsx";
 import { runsComputer } from "./access.ts";
 import { LIVE_FOLD, openLiveFold } from "./folds.ts";
 import { scrollToMessage } from "./reading-line.ts";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { canOperate } from "./access.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
-import { ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
+import { providerName, ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
+import { canChangeBots } from "./bots/line-words.ts";
 import { modelsOf } from "./bots/words.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
 import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
+import { useWeekOutlasts, WeekStopped } from "./usage/WeekRetry.tsx";
+import { WEEK_LIMIT_WORDS } from "./usage/week-limit-words.ts";
 import { requestAgentsPage } from "./setup/agents-page.ts";
+import { AgentUpdate, FirstRun } from "./setup/FirstRun.tsx";
+import {
+  canCheck,
+  canRetry,
+  canStop,
+  checkRunPlan,
+  closeCheck,
+  noteSignIn,
+  planForRun,
+  signInState,
+  type RunCheck,
+} from "./setup/run-sign-in.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./help-context.tsx";
 import {
@@ -35,7 +51,16 @@ import {
   type RunRawRead,
   type Transcript,
 } from "@clawtrate/core";
-import { Fragment, memo, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  memo,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { LiveCutNotice, PersonText } from "./whole-text.tsx";
 import { shallowEqual, useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { CardEnvContext } from "./cards/context.tsx";
@@ -48,6 +73,8 @@ import {
   endingOf,
   folderExplains,
   folderWords,
+  goesUnsaid,
+  ON_ITS_WAY_WORDS,
   replyCutOff,
   restartNoteOf,
   steersMayRun,
@@ -58,9 +85,13 @@ import {
   usageLimitReason,
   REASON_UNDER_DETAILS,
   shortReason,
+  STILL_SENDING_MS,
   type Resend,
 } from "./live.ts";
 import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
+import { draftHome } from "./Composer.tsx";
+import { beforeAgain } from "./edit-waiting.ts";
+import { NO_ROOM, useNoRoom } from "./kept-sends.ts";
 import { useShowCommands } from "./preferences.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { requestRunModel } from "./task-model-request.ts";
@@ -81,6 +112,20 @@ import { transcriptInSync } from "./live-flags.ts";
 
 const NOT_SENT_AGAIN = "Couldn't send it again.";
 
+/** Whether a message on its way to the engine has gone this long without an answer. */
+function useStillSending(goes: boolean): boolean {
+  const [still, setStill] = useState(false);
+  useEffect(() => {
+    if (!goes) return;
+    const timer = setTimeout(() => setStill(true), STILL_SENDING_MS);
+    return () => {
+      clearTimeout(timer);
+      setStill(false);
+    };
+  }, [goes]);
+  return goes && still;
+}
+
 /** Your message while the engine holds it, with what is known about its delivery. */
 export function OutgoingBubble({
   message,
@@ -96,6 +141,21 @@ export function OutgoingBubble({
     void bridge.send({ type: "retryMessage", key: taskKey, messageId: message.id });
   const remove = () =>
     void bridge.send({ type: "deleteMessage", key: taskKey, messageId: message.id });
+  // It goes back to the composer, whatever became of the connection.
+  const takeBack = (
+    <button
+      type="button"
+      className="link-button"
+      onClick={() =>
+        void bridge.send({ type: "cancelQueued", key: taskKey, messageId: message.id })
+      }
+    >
+      Take back
+    </button>
+  );
+  const goes = message.onItsWay === true && message.status === "sending" && !message.unanswered;
+  const still = useStillSending(goesUnsaid(message, connected));
+  const noRoom = useNoRoom(message);
   // Only a message the gateway accepted takes your colour.
   const accepted = message.status === "sent" || message.status === "unconfirmed";
   const hasText = message.text.trim() !== "";
@@ -120,8 +180,24 @@ export function OutgoingBubble({
       break;
     case "awaiting-access":
     case "sending":
-      // Only one that waits for the connection: one the engine never answered is not sent again.
-      if (!connected && !message.unanswered) caption = <span>Sends when reconnected</span>;
+      // One the engine took, whose own message is still to come, waits for nothing.
+      if (message.unanswered) break;
+      if (message.takingBack) caption = <span>{ON_ITS_WAY_WORDS.takingBack}</span>;
+      else if (!connected || message.carried === "waiting")
+        caption = (
+          <>
+            <span>Sends when reconnected</span>
+            {goes && takeBack}
+          </>
+        );
+      else if (message.carried === "again") caption = <span>{ON_ITS_WAY_WORDS.again}</span>;
+      else if (still)
+        caption = (
+          <>
+            <span>{ON_ITS_WAY_WORDS.still}</span>
+            {takeBack}
+          </>
+        );
       break;
     case "checking":
       caption = <span>No answer from the gateway yet. Checking whether it was sent…</span>;
@@ -175,6 +251,7 @@ export function OutgoingBubble({
       data-status={message.status}
       data-mode={message.mode}
     >
+      {message.app && <AppTag id={message.app} />}
       {/* Passages quoted with "Ask about this" stand above the words. */}
       {message.quotes && <SentReplyQuotes messageKey={message.id} quotes={message.quotes} />}
       {!hasText && (
@@ -190,6 +267,11 @@ export function OutgoingBubble({
       {caption && (
         <div className="msg-caption" data-tone={message.status === "failed" ? "danger" : undefined}>
           {caption}
+        </div>
+      )}
+      {noRoom && (
+        <div className="msg-caption" data-testid="no-room">
+          {NO_ROOM}
         </div>
       )}
     </div>
@@ -404,9 +486,14 @@ export const RunEnding = memo(function RunEnding(props: {
   const bots = useClawtrateSelector((s) => s.bots);
   const { run, transcript } = props;
   const routineId = transcript.items.find((item) => item.id === run.anchorItemId)?.routineId;
+  const week = run.atReset?.week;
   const card =
     routineId === undefined ? (
-      <RunEndingCard {...props} />
+      week === undefined ? (
+        <RunEndingCard {...props} />
+      ) : (
+        <WeekStoppedRunEnding {...props} week={week} />
+      )
     ) : (
       <RoutineRunEnding {...props} routineId={routineId} />
     );
@@ -455,6 +542,50 @@ function RoutineRunEnding({
   );
 }
 
+/** How a run ended whose message its bot's weekly limit stopped at the plan's reset (#6472). */
+function WeekStoppedRunEnding({
+  week,
+  ...props
+}: Omit<Parameters<typeof RunEndingCard>[0], "runNow" | "weekHolds"> & {
+  week: Parameters<typeof WeekStopped>[0]["week"];
+}) {
+  const now = useNowUntil([week.resetsAt]);
+  return (
+    <WeekStopped bot={props.bot} week={week} now={now}>
+      {(holds) => <RunEndingCard {...props} weekHolds={holds} />}
+    </WeekStopped>
+  );
+}
+
+/** Under a card whose message waits for the reset: that its bot's weekly pause outlasts it. */
+function WeekOutlasts({
+  botId,
+  atReset,
+  now,
+  announce,
+}: {
+  botId: string;
+  atReset: AtReset;
+  now: number;
+  announce: (text: string) => void;
+}) {
+  const { words, button, after } = useWeekOutlasts({
+    ...{ botId, at: atReset.at, now, announce },
+    fallbackFocus: atReset.button,
+  });
+  return (
+    <div className="turn-error-reason">
+      {words && (
+        <div className="reset-wait" data-testid="week-outlasts">
+          <span>{words}</span>
+          {button}
+        </div>
+      )}
+      {after}
+    </div>
+  );
+}
+
 /**
  * How a run ended, where the transcript says more than its text: the stop
  * note, a finish that beat Stop, a time limit, or a failed turn's card.
@@ -465,6 +596,7 @@ function RunEndingCard({
   transcript,
   taskKey,
   runNow,
+  weekHolds = false,
 }: {
   run: Run;
   bot: Bot;
@@ -472,6 +604,8 @@ function RunEndingCard({
   taskKey: string;
   /** On a routine's run, in place of every way to send its message again. */
   runNow?: RunNowParts;
+  /** The weekly limit that stopped its message at the plan's reset holds its bot still. */
+  weekHolds?: boolean;
 }) {
   const bridge = useBridge();
   const announce = useAnnounce();
@@ -524,6 +658,12 @@ function RunEndingCard({
     if (refused) setAtLimit({ refused, reason });
     else setRetryError(reason);
   };
+  /** Sends the message `messageId` again: a private file in it is known in the new one too. */
+  const goAgain = (messageId: string | null, go: () => Promise<unknown>) => {
+    const key = draftHome(`engine:${connection?.gatewayId}|${taskKey}`);
+    const first = messageId === null ? undefined : beforeAgain(bridge, key, taskKey, messageId);
+    void (first ? first.then(go) : go()).catch(retryRefused).finally(() => setRetrying(false));
+  };
   const [retrying, setRetrying] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
   const [settingReset, setSettingReset] = useState(false);
@@ -537,7 +677,7 @@ function RunEndingCard({
   ]);
   // While the limit refuses it, Try again would only be refused again: the refusal's own buttons
   // stand in its place.
-  const refusing = useStillRefused(atLimit?.refused, bots, now);
+  const refusing = useStillRefused(atLimit?.refused, bots, now) || weekHolds;
   const [computerUseResult, setComputerUseResult] = useState<ComputerUseChange | null>(null);
   const [changingComputerUse, setChangingComputerUse] = useState(false);
   // The latest Computer Use press: a failed Put back or Turn it back on says so while still off.
@@ -559,6 +699,29 @@ function RunEndingCard({
   const { copied: requestCopied, copy: copyRequestId } = useCopied();
   const requestRef = useRef<HTMLPreElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
+  const [check, setCheck] = useState<RunCheck | null>(null);
+  // A new viewer can have the same machine, welcome and task as the one that opened this.
+  const [viewer, setViewer] = useState(bridge);
+  if (viewer !== bridge) {
+    setViewer(bridge);
+    setCheck(null);
+  }
+  const activeCheck = useRef<RunCheck | null>(null);
+  useLayoutEffect(() => {
+    activeCheck.current = check?.closed ? null : check;
+    return () => {
+      activeCheck.current = null;
+    };
+  }, [check]);
+  const source = { connection, accounts, bots, engineAgents: programs.engineAgents };
+  if (
+    check &&
+    (check.plan.runId !== run.id ||
+      check.plan.botId !== bot.id ||
+      check.plan.subscription !== run.error?.subscription ||
+      !canCheck(source, check.plan))
+  )
+    setCheck(null);
   const recoveryRef = useRef<HTMLButtonElement>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
   // "Try again at …" and Cancel take each other's place: focus follows once the press is through.
@@ -616,16 +779,15 @@ function RunEndingCard({
     // A run with no message of its own here (one a history window began inside) has nothing to send.
     // Only a run whose message never reached its agent offers to send it again.
     const again = restart === undefined || restart.sendAgain;
-    const messageId = again && !elses && !runNow ? persons : null;
+    const messageId = again && !elses && !runNow && !run.sentAgain ? persons : null;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
     const sendAgain = (pastWeek = false) => {
       if (behind || !messageId) return;
       beforeRetry();
       const past = pastWeek && { pastWeekLimit: true as const };
-      void bridge
-        .invoke({ type: "sendAgain", key: taskKey, messageId, ...past })
-        .catch(retryRefused)
-        .finally(() => setRetrying(false));
+      goAgain(messageId, () =>
+        bridge.invoke({ type: "sendAgain", key: taskKey, messageId, ...past }),
+      );
     };
     return (
       <div className="turn-note" data-testid="stop-note" data-run={run.id}>
@@ -840,10 +1002,15 @@ function RunEndingCard({
       ? run.error.resetsAt
       : null;
   // On the engine, Try again sends the run's own message again, with its links and files, from
-  // what the engine holds: what this device still holds of it doesn't matter there.
+  // what the engine holds: what this device still holds of it doesn't matter there. Once the copy
+  // is in the chat, it isn't offered again (`Run.sentAgain`).
   const again = connection?.engine === true ? persons : null;
   const resend: Resend | null =
-    elses || runNow ? null : again === null ? planned.resend : { kind: "again", messageId: again };
+    elses || runNow || run.sentAgain
+      ? null
+      : again === null
+        ? planned.resend
+        : { kind: "again", messageId: again };
   const retry = again === null && !othersChat && !runNow ? planned.retry : null;
   if (resentAway) return null;
   // The clock alone on the day it failed, however much later it is read.
@@ -895,47 +1062,84 @@ function RunEndingCard({
         }
       : null;
   // Try again: the run's message sent again, as this card's button and the used-up card's send it.
+  // One whose agent was missing or wanted a sign-in goes only while the bot works as the run did, on
+  // its plan and computer: its words and files go nowhere else. This app may not have heard of a
+  // move, or not be told, so the engine checks. One that can't is sent nothing.
+  const asRan =
+    connection?.engine === true &&
+    (run.error?.kind === "not-found" ||
+      run.error?.kind === "not-signed-in" ||
+      run.error?.kind === "auth-required");
   const tryAgain = (pastWeek = false) => {
     if (!resend || behind) return;
     beforeRetry();
-    const past = pastWeek && { pastWeekLimit: true as const };
-    const again = notRun
-      ? bridge.invoke({
-          type: "retryNotRun",
-          key: taskKey,
-          runId: run.id,
-          stamp: gatewayStamp(connection),
-          ...past,
-        })
-      : resend.kind === "again"
+    const past = {
+      ...(pastWeek && { pastWeekLimit: true as const }),
+      ...(asRan && { asRun: run.id }),
+    };
+    const go = (): Promise<unknown> =>
+      notRun
         ? bridge.invoke({
-            type: "sendAgain",
+            type: "retryNotRun",
             key: taskKey,
-            messageId: resend.messageId,
+            runId: run.id,
+            stamp: gatewayStamp(connection),
             ...past,
           })
-        : resend.kind === "retained"
-          ? bridge.invoke({ type: "retryNotRun", key: taskKey, runId: resend.runId })
-          : bridge.invoke({
-              type: "sendMessage",
+        : resend.kind === "again"
+          ? bridge.invoke({
+              type: "sendAgain",
               key: taskKey,
-              text: resend.text,
-              mode: "auto",
-              attachmentIds: [],
-              ...(resend.replyToId ? { replyToId: resend.replyToId } : {}),
-            });
-    void again.catch(retryRefused).finally(() => setRetrying(false));
+              messageId: resend.messageId,
+              ...past,
+            })
+          : resend.kind === "retained"
+            ? bridge.invoke({ type: "retryNotRun", key: taskKey, runId: resend.runId })
+            : bridge.invoke({
+                type: "sendMessage",
+                key: taskKey,
+                text: resend.text,
+                mode: "auto",
+                attachmentIds: [],
+                ...(resend.replyToId ? { replyToId: resend.replyToId } : {}),
+              });
+    goAgain(run.anchorItemId, go);
   };
-  const refusedAtLimit = atLimit && (
+  const refusedOver = (send: typeof tryAgain) =>
+    atLimit && (
+      <WeekLimitRefusal
+        at={atLimit}
+        title={NOT_SENT_AGAIN}
+        replaces
+        announce={announce}
+        fallbackFocus={retryRef}
+        disabled={retrying || behind}
+        onSend={() => send(true)}
+        onOver={() => setAtLimit(null)}
+      />
+    );
+  const refusedAtLimit = refusedOver(tryAgain);
+  // Stopped at the plan's reset by its bot's weekly limit: why, until when, and what gets past it,
+  // as a press of Try again would say. It stays drawn once that is over, for the notice of a change.
+  const stoppedAt = resend === null || atLimit ? undefined : run.atReset?.week;
+  const mayChange = connection !== undefined && canChangeBots(connection);
+  const stoppedAtReset = stoppedAt && (
     <WeekLimitRefusal
-      at={atLimit}
-      title={NOT_SENT_AGAIN}
-      replaces
+      at={{
+        refused: { botId: bot.id, botName: bot.name, ...stoppedAt, mayChange },
+        reason: `${WEEK_LIMIT_WORDS.reached(
+          bot.name,
+          bot.weekLimit?.tokens ?? stoppedAt.tokens,
+          stoppedAt.resetsAt,
+        )}${mayChange ? "" : ` ${WEEK_LIMIT_WORDS.managers}`}`,
+      }}
+      title={RUNS_ON_WORDS.notTried(resetTime!)}
+      stands={weekHolds}
       announce={announce}
       fallbackFocus={retryRef}
       disabled={retrying || behind}
       onSend={() => tryAgain(true)}
-      onOver={() => setAtLimit(null)}
+      onOver={() => {}}
     />
   );
   // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
@@ -947,8 +1151,8 @@ function RunEndingCard({
     />
   );
   // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,
-  // the first-run page at that agent's row. Once the record shows that agent ready, it says so,
-  // with Try again. That page and record are the engine's computer's alone: of a turn on another
+  // setup for a missing program, or a fresh check of the failed run's own plan. Try again stays
+  // on the card. That page and record are the engine's computer's alone: of a turn on another
   // one, only Try again is offered, for once it is put right there.
   const agent = binding?.provider;
   const missing = run.error?.kind === "not-found";
@@ -964,15 +1168,42 @@ function RunEndingCard({
       (onePlan && run.error?.kind === "auth-required"))
   ) {
     const where = ranAt ?? "this computer";
-    const name = AGENT_FACTS[agent].name;
+    // A sign-in is one subscription's: named as Settings names it, for the one the run ran on.
+    const ran = missing || there !== undefined ? undefined : ranOn(run, accounts.accounts);
+    const name = ran ? providerName(ran, accounts.accounts) : AGENT_FACTS[agent].name;
     // Ready only by a look that ended after the turn did: an earlier one said ready before it failed.
     const look = programs.engineAgents?.find((each) => each.agent === agent);
-    const ready =
-      there === undefined &&
-      look?.state === "ready" &&
-      typeof look.lookedAt === "number" &&
-      run.endedAt !== null &&
-      look.lookedAt > run.endedAt;
+    const plan =
+      missing || there !== undefined
+        ? null
+        : planForRun(source, bot.id, run.id, run.endedAt, run.error?.subscription);
+    const account = plan && accounts.accounts.find((each) => each.id === plan.profileId);
+    const status = plan && account && look && signInState(plan, look, account, check);
+    const ready = missing
+      ? there === undefined &&
+        look?.state === "ready" &&
+        look.checkFailed === undefined &&
+        typeof look.lookedAt === "number" &&
+        run.endedAt !== null &&
+        look.lookedAt > run.endedAt
+      : status === "ready";
+    const canRepair =
+      connection.canManage && runsComputer(connection) && (missing || plan !== null);
+    const checkAgain = () => {
+      activeCheck.current = null;
+      if (plan)
+        void checkRunPlan(
+          plan,
+          () => bridge.getState(),
+          (command) => bridge.invoke(command),
+          setCheck,
+        );
+    };
+    // A press goes by the record as it is then: the bot can have moved to another computer or plan
+    // since the card was drawn.
+    const tryHere = (pastWeek?: boolean) => {
+      if (!plan || canRetry(bridge.getState(), plan, check)) tryAgain(pastWeek);
+    };
     const retries = ready || there !== undefined;
     return (
       <div className="card fr-notice" data-testid="agent-missing" data-run={run.id}>
@@ -987,14 +1218,12 @@ function RunEndingCard({
             {retryError}
           </p>
         )}
-        {retries && refusedAtLimit}
+        {retries && refusedOver(tryHere)}
         {retries && runNow?.button && <div className="fr-acts">{runNow.button}</div>}
         {retries && runNow?.under}
-        {(retries
-          ? resend !== null && !refusing
-          : (connection.canManage && runsComputer(connection)) || askHelp) && (
+        {(retries ? resend !== null && !refusing : canRepair || askHelp) && (
           <div className="fr-acts">
-            {(retries || (connection.canManage && runsComputer(connection))) && (
+            {(retries || canRepair) && (
               <button
                 ref={retryRef}
                 type="button"
@@ -1002,7 +1231,9 @@ function RunEndingCard({
                 data-size="sm"
                 data-variant="primary"
                 disabled={retries && (retrying || behind)}
-                onClick={retries ? () => tryAgain() : () => requestAgentsPage(agent)}
+                onClick={
+                  retries ? () => tryHere() : missing ? () => requestAgentsPage(agent) : checkAgain
+                }
               >
                 {retries ? "Try again" : missing ? FR.setUp : FR.signIn}
               </button>
@@ -1010,6 +1241,31 @@ function RunEndingCard({
             {/* Also for someone who can't sign it in: Get help says who can. */}
             {!retries && askHelp}
           </div>
+        )}
+        {check && !check.closed && canRepair && plan && look && account && status && (
+          <FirstRun
+            agents={[look]}
+            accounts={accounts.accounts}
+            computer={where}
+            away={!connection.scopes.includes("owner")}
+            hello={connection.hello}
+            first={false}
+            opened={look.agent}
+            repair={{
+              account,
+              status,
+              checkAgain,
+              current: () =>
+                activeCheck.current?.plan === check.plan && canCheck(bridge.getState(), check.plan),
+              canStop: () => canStop(bridge.getState(), check.plan),
+              note: (answer) => setCheck((was) => noteSignIn(was, check, answer)),
+            }}
+            onStart={() => {}}
+            onClose={() => {
+              activeCheck.current = null;
+              setCheck(closeCheck);
+            }}
+          />
         )}
       </div>
     );
@@ -1021,6 +1277,7 @@ function RunEndingCard({
     return (
       <UsedUp
         runId={run.id}
+        chat={transcript.items.length > 0 ? taskKey : undefined}
         botName={bot.name}
         used={used}
         binding={binding}
@@ -1029,6 +1286,7 @@ function RunEndingCard({
         help={askHelp}
         runNow={runNow}
         atReset={atReset}
+        announce={announce}
         retry={
           resend
             ? {
@@ -1118,6 +1376,8 @@ function RunEndingCard({
         onClick={() => toggle(false)}
       >
         {title}
+        {/* Put away, its message still goes at the reset. */}
+        {waits !== null && ` · ${RUNS_ON_WORDS.tryingAt(untilWords(waits, Math.min(waits, now)))}`}
       </button>
     );
   }
@@ -1161,6 +1421,14 @@ function RunEndingCard({
       {way === "model" ? "Change model" : "Change account"}
     </button>
   );
+  // On the engine, its program there is too old for this bot, as the record says now: no run of it
+  // starts until that is updated, which the last run's card offers.
+  const old = programs.engineAgents?.find((each) => each.agent === binding?.provider)?.programNeeds;
+  const updates =
+    run.error?.kind === "other" &&
+    bot.worksOn == null &&
+    (old === "runs" || (old === "asks" && bot.permissions === "ask")) &&
+    transcript.runs.at(-1)?.id === run.id;
   const requestId = run.requestId ?? null;
   // The engine keeps a failed turn's sentence, never its program's raw output: no Raw there.
   const raw = connection?.engine === true ? undefined : run.error?.raw;
@@ -1206,23 +1474,8 @@ function RunEndingCard({
         data-variant="quiet"
         aria-label="Dismiss this error"
         title="Dismiss this error"
-        onClick={() => {
-          toggle(true);
-          // On the engine, a message that never ran is removed with its card.
-          if (
-            notRun &&
-            !othersChat &&
-            !runNow &&
-            (again !== null || retry?.kind === "retained" || retry?.kind === "again")
-          )
-            void bridge.send({
-              type: "dismissNotRun",
-              key: taskKey,
-              runId: run.id,
-              // Held to the engine the card was drawn from, as its other writes are.
-              ...(again !== null ? { stamp: gatewayStamp(connection) } : {}),
-            });
-        }}
+        // Only the card is put away: its message stays in the chat, also one that never ran.
+        onClick={() => toggle(true)}
       >
         <CloseIcon />
       </button>
@@ -1248,13 +1501,19 @@ function RunEndingCard({
         </p>
       )}
       {atReset && <WaitsForReset atReset={atReset} now={now} className="turn-error-reason" />}
-      {(run.atReset?.state === "missed" || run.atReset?.state === "not-sent") && (
+      {atReset?.waiting && (
+        <WeekOutlasts botId={bot.id} atReset={atReset} now={now} announce={announce} />
+      )}
+      {(run.atReset?.state === "missed" ||
+        (run.atReset?.state === "not-sent" && !(stoppedAt && weekHolds))) && (
         <p className="turn-error-reason" data-testid="not-tried-at-reset">
           {RUNS_ON_WORDS.notTriedAt(
             resetTime!,
             run.atReset.state === "missed"
               ? `${connection.computer ?? "this computer"} ${awayWords(connection)}`
-              : `${bot.name} couldn't run`,
+              : run.atReset.week
+                ? WEEK_LIMIT_WORDS.hadReached(bot.name)
+                : `${bot.name} couldn't run`,
           )}
         </p>
       )}
@@ -1338,6 +1597,7 @@ function RunEndingCard({
           The full text of this message isn't available here. To try again, send it again in full.
         </p>
       )}
+      {updates && <AgentUpdate agent={binding?.provider} className="turn-error-reason" />}
       {runNow?.under}
       {(resend ||
         runNow?.button ||
@@ -1351,6 +1611,7 @@ function RunEndingCard({
         (turnBackOn && canManage)) && (
         <div className="turn-error-actions">
           {refusedAtLimit}
+          {stoppedAtReset}
           {connectAccount && (
             <button
               type="button"

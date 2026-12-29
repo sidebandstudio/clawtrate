@@ -5,6 +5,7 @@ import {
   type BotChangedPart,
   type BotChangesSaid,
   boundHistoryBriefs,
+  boundRoutineMade,
   type BriefRow,
   type BriefSource,
   type BriefSummary,
@@ -21,6 +22,7 @@ import {
   type MessageReaction,
   type LimitLowered,
   type MissedRun,
+  type RoutineMade,
   MAX_HISTORY_ITEMS,
   MAX_REACTION_NAMES,
   MAX_REACTIONS_PER_MESSAGE,
@@ -32,6 +34,7 @@ import {
   type PersonShown,
   type RoutineBrief,
   type Run,
+  sendAgainPrefix,
   type SentThreadLink,
   storedRunPrefix,
   type TaskCall,
@@ -51,22 +54,27 @@ import type {
   WorkItem,
 } from "@clawtrate/engine/wire";
 import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS } from "@clawtrate/engine/wire";
+import { scheduleOf } from "../schedule.ts";
 import {
   answeredByStanding,
   answerWords,
   approvalCard,
   cardId,
+  chosen,
   drawnAs,
   questionCard,
   sentFilesOf,
   settingId,
 } from "./cards.ts";
 import { filesRefusedLine } from "./files-refused.ts";
-import { onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
+import { earlierFrom, onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
 import { type Messaged, recoveryReplies, type ReplyInfo, runOf } from "./runs.ts";
 
 /** The words a transcript has for a task the engine does not have. */
 export const NO_SUCH_TASK = "This task no longer exists.";
+
+/** How long what `sendAgainPrefix` gives is, the same for every message. */
+const SEND_AGAIN_PREFIX_CHARS = sendAgainPrefix("").length;
 
 const ROLES: Record<string, TranscriptItem["role"]> = {
   person: "user",
@@ -106,9 +114,11 @@ function documentOf(file: { document?: unknown }): { document?: ChatDocument } {
  * The file a bot's message hands over, as a gateway's bot gives one: a picture, or a file to open
  * or save. Its id is the one `readChatPicture` and `readChatFile` read it by.
  */
-function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> {
+function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files" | "handedOrdinal"> {
   const file = message.role === "bot" ? message.file : null;
-  return file === null ? {} : handedFile(file, message.createdAt, message.id);
+  return file === null
+    ? {}
+    : { ...handedFile(file, message.createdAt, message.id), handedOrdinal: message.ordinal };
 }
 
 /** One file a bot handed over: a picture, or a file to open or save. */
@@ -145,6 +155,7 @@ export function handedFile(
             ...sent,
             ...(file.updates && { updates: file.updates }),
             ...(file.page && { page: file.page }),
+            ...(file.app && { app: file.app }),
             ...documentOf(file),
           },
         ],
@@ -180,7 +191,12 @@ function changesSaid(said: WireChangesSaid): BotChangesSaid {
 function drawnLine(line: NonNullable<Message["line"]>, messageId: string): EngineLine | null {
   switch (line.kind) {
     case "fresh-start":
-      return { kind: line.kind, product: line.product, at: line.at };
+      return {
+        kind: line.kind,
+        product: line.product,
+        at: line.at,
+        ...(line.goesOn === true && { goesOn: true }),
+      };
     case "skill-left":
       return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
     case "skills-left":
@@ -285,11 +301,15 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     }
     case "bot-moved": {
       const { kind, botId, from, permissions, decides, rules, routines } = line;
+      const { notYet, limited, others } = line;
       return {
         ...{ kind, botId, permissions, routines },
         ...(from !== undefined && { from }),
         ...(decides !== undefined && { decides }),
         ...(rules && { rules }),
+        ...(notYet !== undefined && { notYet }),
+        ...(limited && { limited }),
+        ...(others && { others }),
       };
     }
     case "run-setting-changed": {
@@ -513,7 +533,18 @@ function answerOf(
   const request = requestByKey.get(requestKey(answers.turnId, answers.requestId));
   if (request === undefined) return null;
   const words = answerWords(request) ?? message.text;
-  return { answers: { id: cardId(request), question: request.prompt }, words };
+  const reply =
+    answers.replyId &&
+    request.kind === "question" &&
+    request.status === "answered" &&
+    !request.secret &&
+    typeof (request.answer as { optionId?: unknown } | null)?.optionId === "string" &&
+    (!request.answeredBy || request.answeredBy.you) &&
+    (!message.from || message.from.you) &&
+    !message.writerUnknown
+      ? { replyId: answers.replyId }
+      : {};
+  return { answers: { id: cardId(request), question: request.prompt, ...reply }, words };
 }
 
 // A brief is read as given, a field at a time: a newer engine can add a source's kind, an action's
@@ -690,6 +721,27 @@ function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
 }
 
 /**
+ * A routine its bot scheduled, whole, as it was saved then. One of a kind this app can't read is its
+ * text. An item keeps it within its bound (`boundRoutineMade`).
+ */
+export function madeRoutine({
+  role,
+  routineMade,
+}: Pick<Message, "role" | "routineMade">): RoutineMade | null {
+  if (role !== "system" || routineMade === undefined) return null;
+  const { checkInId, turnId, name, schedule, text, newTask, firstRunAt } = routineMade;
+  if (!isId(checkInId) || !isId(name) || typeof text !== "string") return null;
+  if (!["once", "every", "cron"].includes(schedule?.kind)) return null;
+  return {
+    routineId: checkInId,
+    ...(isId(turnId) && { runId: turnId }),
+    ...{ name, schedule: scheduleOf(schedule), text },
+    ...(newTask === true && { newTask }),
+    firstRunAt: isCount(firstRunAt) ? firstRunAt : null,
+  };
+}
+
+/**
  * `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's.
  * `answer`: the question it answers and the answer's words (`answerOf`). `handedAnswer`: the answer
  * that came back to a message sent straight to another bot (`handedAnswers`).
@@ -714,6 +766,8 @@ function itemOf(
   const bot = role === "assistant";
   const line = message.line === null ? null : drawnLine(message.line, message.id);
   const missedRun = missedLine(message);
+  const made = madeRoutine(message);
+  const routineMade = made && boundRoutineMade(made);
   const sender = brief ? "bot" : senderOf(message);
   const lowered = message.limitLowered ?? message.weekLowered;
   const item: TranscriptItem = {
@@ -729,6 +783,7 @@ function itemOf(
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
+    ...(message.status === "steered" && message.callsBefore === 0 ? { beforeFirstCall: true } : {}),
     ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
     ...(message.turnId !== null && (message.status === "steered" || message.answers !== undefined)
       ? { intoRun: message.turnId }
@@ -737,9 +792,11 @@ function itemOf(
     ...(sender === null ? {} : { sender }),
     ...(sender === "check-in" && message.checkInId !== null && { routineId: message.checkInId }),
     ...whoseOf(message),
+    ...(message.directInstruction === true && { directInstruction: true as const }),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
+    ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
     ...((message.quotes || message.replyTo) &&
       message.commandId && { idempotencyKey: message.commandId }),
@@ -747,6 +804,7 @@ function itemOf(
     ...handedOf(message),
     ...handedOfItem(message, handedAnswer),
     ...(missedRun === null ? {} : { missedRun }),
+    ...(routineMade === null ? {} : { routineMade }),
     ...(role === "system" && isCount(message.runsUsed) ? { runsUsed: message.runsUsed } : {}),
     ...(lowered === undefined ? {} : { limitLowered: loweredOf(lowered) }),
     ...(message.chatStopped && {
@@ -763,6 +821,12 @@ function itemOf(
     ...(message.call === undefined ? {} : { callId: message.call.id }),
     ...(message.heardUpTo === undefined ? {} : { heardUpTo: message.heardUpTo }),
     ...(message.progress && { progress: true }),
+    ...(bot &&
+      message.status === "whole" &&
+      !message.progress &&
+      !message.importedReply &&
+      !message.file &&
+      (message.turnId !== null || message.fromTask !== undefined) && { answerToSave: true }),
     ...(bot && typeof message.brief === "object" && message.brief !== null
       ? { routineBrief: routineBriefOf(message.brief) }
       : {}),
@@ -1044,6 +1108,7 @@ function outgoing(
   message: Message,
   turn: Turn,
   answer: ReturnType<typeof answerOf>,
+  running: Turn | undefined,
 ): OutgoingMessage {
   return {
     id: message.id,
@@ -1056,6 +1121,7 @@ function outgoing(
     createdAt: message.createdAt,
     error: null,
     attachments: attachmentsOf(message),
+    ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
     ...(message.replyTo && {
       replyToId: message.replyTo.messageId,
@@ -1064,6 +1130,10 @@ function outgoing(
     ...(message.call && { callId: message.call.id }),
     // Where its turn was bound as it was queued, whatever its bot moved to since.
     ...(turn.worksOn !== undefined && { waitsFor: turn.worksOn }),
+    ...(turn.meantFor !== undefined && { meantFor: turn.meantFor }),
+    ...(turn.runsOn !== undefined &&
+      running?.runsOn !== undefined &&
+      turn.runsOn !== running.runsOn && { apart: true as const }),
     ...whoseOf(message),
   };
 }
@@ -1173,6 +1243,48 @@ function gaveBack(
 }
 
 /**
+ * Whose no the turn finished on (`Run.endedOnNo`): its last answer declined an approval for a step
+ * of its agent's own, and by the record's times no message, no question and no step but thinking
+ * began or went on after it. The refused step doesn't count, nor one whose card the run's end closed,
+ * which never ran. None on one of the engine's own cards, whose call hears the no itself.
+ */
+function endedOnNo(
+  turn: Turn,
+  work: readonly WorkItem[],
+  requests: readonly AgentRequest[],
+  messages: readonly Message[],
+): Run["endedOnNo"] {
+  if (turn.status !== "finished" || turn.stepsLeftOut === true) return undefined;
+  let no: AgentRequest | undefined;
+  for (const request of requests)
+    if (request.status === "answered" && (request.answeredAt ?? 0) >= (no?.answeredAt ?? 0))
+      no = request;
+  const at = no?.answeredAt;
+  if (no?.itemId === undefined || at === undefined) return undefined;
+  if (drawnAs(no) !== "approval" || chosen(no) !== "deny") return undefined;
+  const place = work.find((item) => item.id === no.itemId)?.ordinal ?? -1;
+  const neverRan = new Set([
+    no.itemId,
+    ...requests.flatMap(({ status, itemId }) => (status === "closed" ? [itemId] : [])),
+  ]);
+  // One that never ended was still running. An older engine kept no times: then its place says it.
+  const goesOn = ({ startedAt, endedAt, ordinal }: WorkItem) =>
+    endedAt === undefined ? startedAt !== undefined || ordinal > place : endedAt >= at;
+  const wentOn =
+    messages.some(
+      ({ turnId, createdAt, text, file, files }) =>
+        turnId === turn.id &&
+        createdAt >= at &&
+        (text.trim() !== "" || file !== null || files.length > 0),
+    ) ||
+    work.some((item) => item.kind !== "thinking" && !neverRan.has(item.id) && goesOn(item)) ||
+    requests.some((request) => drawnAs(request) === "question" && request.createdAt >= at);
+  if (wentOn) return undefined;
+  // Theirs only where the engine says so: a no from before a team began names nobody.
+  return no.answeredBy?.you === true ? "you" : "other";
+}
+
+/**
  * With a team, everyone's reactions on a message, counted, with the first others by name. Of more
  * than the state keeps, one's own stay and then the newest.
  */
@@ -1269,6 +1381,7 @@ type StaticFold = {
   requests: TaskRecord["requests"];
   task: TaskRecord["task"];
   earlier: boolean;
+  skipped: TaskRecord["skipped"];
   begun: TaskRecord["begun"];
   bots: readonly Named[];
   tasks: Listed;
@@ -1294,6 +1407,21 @@ type StaticFold = {
   repliesByTurn: Map<string, { id: string; ordinal: number }[]>;
 };
 
+/** What stands in place of messages too large to show, and above a run whose steps are. */
+const TOO_LARGE = {
+  messages: "This part of the chat is too large to show here.",
+  steps: "The steps of this run are too large to show here.",
+};
+
+/** That line, by the message it stands at: an id of its own each time it stands somewhere else. */
+const tooLargeHere = (what: keyof typeof TOO_LARGE, at: string): TranscriptItem => ({
+  id: `too-large-${what}:${at}`,
+  role: "system",
+  timestamp: null,
+  blocks: [{ kind: "text", text: TOO_LARGE[what] }],
+  model: null,
+});
+
 const staticFoldCache = new WeakMap<readonly Message[], StaticFold>();
 
 function foldTurn(
@@ -1307,8 +1435,10 @@ function foldTurn(
   gave: boolean,
   messaged: (item: WorkItem) => Messaged | null,
   started: (item: WorkItem) => string | null,
+  sentAgain = false,
+  onNo?: Run["endedOnNo"],
 ): Run {
-  const from = [work, requests, reply, messagedList, startedList, limit, gave];
+  const from = [work, requests, reply, messagedList, startedList, limit, gave, sentAgain, onNo];
   const prev = folded.get(turn);
   if (prev !== undefined && alike(prev.from, from)) return prev.run;
   const made = runOf(turn, work, requests, reply, messaged, started);
@@ -1316,6 +1446,8 @@ function foldTurn(
     ...made,
     ...(limit === undefined ? {} : { turnLimit: limit }),
     ...(gave ? { gaveBack: true as const } : {}),
+    ...(sentAgain ? { sentAgain: true as const } : {}),
+    ...(onNo === undefined ? {} : { endedOnNo: onNo }),
   };
   folded.set(turn, { from, run });
   return run;
@@ -1342,6 +1474,7 @@ function staticFoldOf(
     cached.requests === held.requests &&
     cached.task === held.task &&
     cached.earlier === held.earlier &&
+    cached.skipped === held.skipped &&
     cached.begun === held.begun &&
     cached.bots === bots &&
     cached.tasks === tasks &&
@@ -1356,10 +1489,20 @@ function staticFoldOf(
   const listedIndex = listedIndexOf(tasks);
 
   const waiting = new Map<string, Turn>();
+  // The runs here without their steps, by their id and by the message that started each.
+  const stepless = new Map<string, string>();
+  const steplessTold = new Set<string>();
   for (let i = 0; i < record.turns.length; i += 1) {
     const turn = record.turns[i]!;
     if (turn.status === "queued") waiting.set(turn.messageId, turn);
+    if (turn.stepsLeftOut) stepless.set(turn.id, turn.id).set(turn.messageId, turn.id);
   }
+  // An engine that names none of them ends the chat there, which `earlierLimit` says.
+  const passedOver = new Map(
+    record.skipped?.flatMap(({ below, from, tooLarge }) =>
+      tooLarge && from !== undefined ? [[below, from] as const] : [],
+    ),
+  );
 
   const outbox: OutgoingMessage[] = [];
   const shown: TranscriptItem[] = [];
@@ -1371,12 +1514,25 @@ function staticFoldOf(
   const repliesByTurn = new Map<string, { id: string; ordinal: number }[]>();
   const lastSteerByTurn = new Map<string, Message>();
   const messageFirstIndex = new Map<string, number>();
+  // What the ids the messages here were sent under begin with: of one that is another sent again,
+  // what that one's are known by (`sendAgainPrefix`).
+  const sentUnder = new Set<string>();
 
   const brief = briefOf(record);
+  const running = record.turns.find((turn) => turn.status === "running");
   const handed = handedAnswers(record.messages);
   for (let i = 0; i < record.messages.length; i += 1) {
     const message = record.messages[i]!;
     if (!messageFirstIndex.has(message.id)) messageFirstIndex.set(message.id, i);
+    if (message.commandId) sentUnder.add(message.commandId.slice(0, SEND_AGAIN_PREFIX_CHARS));
+    const passed = passedOver.get(message.id);
+    const run = stepless.get(message.turnId ?? "") ?? stepless.get(message.id);
+    if (passed !== undefined) shown.push(tooLargeHere("messages", passed));
+    // Once a run, above the first of its messages here.
+    if (run !== undefined && !steplessTold.has(run)) {
+      steplessTold.add(run);
+      shown.push(tooLargeHere("steps", message.id));
+    }
     // The engine's word that the bot's run didn't finish is no reply of the bot's.
     if (message.fromTask !== undefined && message.unfinished === undefined)
       repliedFrom.add(message.fromTask);
@@ -1399,7 +1555,7 @@ function staticFoldOf(
     const own = message.role === "person" && senderOf(message) === null && message.id !== brief;
     if (from !== null) incoming.push(from);
     if (turn !== undefined && own) {
-      outbox.push(outgoing(message, turn, answerOf(turnIndexes.requestByKey, message)));
+      outbox.push(outgoing(message, turn, answerOf(turnIndexes.requestByKey, message), running));
     } else if (
       message.line &&
       message.line.kind !== "main-started" &&
@@ -1447,9 +1603,14 @@ function staticFoldOf(
       messageFirstIndex,
     );
     const limit = turn.stopReason === "limit" ? turnLimitMinutes : undefined;
-    const gave = gaveBack(record, lastSteerByTurn.get(turn.id), work, reqs);
+    // Without its steps, whether it gave something back isn't known: it isn't said that it didn't.
+    const gave =
+      turn.stepsLeftOut === true || gaveBack(record, lastSteerByTurn.get(turn.id), work, reqs);
     const messagedList = work.map(messaged);
     const startedList = work.map(started);
+    const sentAgain =
+      (turn.status === "failed" || turn.status === "stopped") &&
+      sentUnder.has(sendAgainPrefix(turn.messageId));
     gaveBackByTurn.push(gave);
     messagedByTurn.push(messagedList);
     startedByTurn.push(startedList);
@@ -1466,6 +1627,8 @@ function staticFoldOf(
           gave,
           messaged,
           started,
+          sentAgain,
+          endedOnNo(turn, work, reqs, record.messages),
         ),
         turn,
         repliesByTurn.get(turn.id) ?? [],
@@ -1498,6 +1661,7 @@ function staticFoldOf(
     requests: held.requests,
     task: held.task,
     earlier: held.earlier,
+    skipped: held.skipped,
     begun: held.begun,
     bots,
     tasks,
@@ -1617,17 +1781,35 @@ export function transcriptOf(
     items: sf.finalItems,
     error: record.task === null ? NO_SUCH_TASK : null,
     hasMore: record.earlier,
-    // Older messages there are, but no room to keep them: the screen stops asking and says so.
-    ...(record.earlier && record.messages.length >= MAX_HISTORY_ITEMS
+    // Older messages there are, but no room to keep them, or no way to them: the screen stops
+    // asking and says so.
+    ...(record.earlier &&
+    (record.messages.length >= MAX_HISTORY_ITEMS || earlierFrom(record) === null)
       ? { earlierLimit: true as const }
       : {}),
     live: active === undefined ? null : { runId: active.id, text: active.text },
+    ...runningOn(record.turns),
     linkedRuns: {},
     interSession: sf.incoming,
     mcpTools: NO_MCP_TOOLS,
     reactions: sf.reactions,
     loadedAt,
     ...callsOf(held.calls),
+  };
+}
+
+/** What the turn that runs now is on, as it began (`Transcript.running`); none while none runs. */
+function runningOn(turns: readonly Turn[]): Pick<Transcript, "running"> {
+  const turn = turns.findLast(({ status }) => status === "running");
+  if (turn === undefined) return {};
+  const { id, subscriptionId, worksOn, fast } = turn;
+  return {
+    running: {
+      runId: id,
+      ...(subscriptionId && { subscription: subscriptionId }),
+      ...(worksOn !== undefined && { worksOn }),
+      ...(fast !== undefined && { fast }),
+    },
   };
 }
 

@@ -1,12 +1,15 @@
 // The bot profile's reads on the engine, answered from what its client already holds (the bot as
-// the shell carries it, its agent's folded models) and from the engine's own reads of the bot's
-// instruction files (`bot.file`), of what its agent offers by name (`bot.commands`) and of a skill
-// in the bot's own folder (`bot.skill`), whose card is its text. The agent's own skills have no
-// text here. What the engine doesn't give of a skill (on or off, a path) is left out, never made up.
+// the shell carries it, the folded models of the subscription it runs on) and from the engine's
+// own reads of the bot's instruction files (`bot.file`), of what its agent offers by name
+// (`bot.commands`) and of a skill in the bot's own folder (`bot.skill`), whose card is its text.
+// The agent's own skills have no text here. What the engine doesn't give of a skill (on or off, a
+// path) is left out, never made up.
 import {
   gatewayStamp,
   INSTRUCTION_FILES,
+  modelsThere,
   sameStamp,
+  withModelsOf,
   type AccountsState,
   type CatalogModel,
   type FastMode,
@@ -124,9 +127,16 @@ export function engineProfile(engine: EngineClient): ProfileReads {
       throw new Error("The bot profile's connection changed.");
     return answer;
   };
-  /** The bot's agent's models, as the client last folded them. */
-  const modelsOf = (agent: string): CatalogModel[] =>
-    engine.state.accounts.models.filter((each) => each.provider === agent);
+  /**
+   * The models a bot chooses from, as its settings on the Mac read them: its program's on the
+   * machine it works on, once known, else its own subscription's.
+   */
+  const modelsOf = (botId: string, agent: string): CatalogModel[] => {
+    const { accounts, workMachines } = engine.state;
+    const account = accounts.bindings.find((each) => each.botId === botId)?.account;
+    const there = modelsThere(workMachines, engine.bot(botId)?.worksOn, agent);
+    return withModelsOf(accounts, account, there).models.filter((each) => each.provider === agent);
+  };
 
   return {
     async refreshProfileBot(botId, stamp) {
@@ -135,7 +145,7 @@ export function engineProfile(engine: EngineClient): ProfileReads {
     async readProfileSettings(botId, stamp) {
       const bot = botOn(botId, stamp);
       const id = bot.model ?? DEFAULT_MODEL;
-      const model = modelsOf(bot.agent).find((each) => each.id === id);
+      const model = modelsOf(botId, bot.agent).find((each) => each.id === id);
       return {
         model: shown(`${bot.agent}/${id}`, 512),
         // The agent's default is no model of the bot's own.
@@ -149,7 +159,7 @@ export function engineProfile(engine: EngineClient): ProfileReads {
     },
     async readProfileModel(botId, stamp, ref: ModelRef) {
       botOn(botId, stamp);
-      return modelsOf(ref.provider).find((each) => each.id === ref.model) ?? null;
+      return modelsOf(botId, ref.provider).find((each) => each.id === ref.model) ?? null;
     },
     async readProfileInstruction(botId, stamp, name: InstructionFile) {
       if (!INSTRUCTION_FILES.includes(name)) throw new Error("Unknown instruction file.");

@@ -473,6 +473,27 @@ it("#5651: after a check that held a pasted link ended, the Add made again has a
   expect(await isUnused(box, code)).toBe("yes");
 });
 
+it("#5680: a link pasted on a listed computer's page only connects: the check that held it names no install", async () => {
+  const at = await waiting();
+  const { box, runtime, fake } = at;
+  const { link } = await linkOf(box);
+  await cancel(at);
+  expect(await runtime.connect(link())).toEqual({ kind: "connected" });
+  await inUse(at);
+  const mine = (await box.devices()).find(({ name }) => name === "Studio Mac")!;
+  await box.owner.call("device.revoke", { deviceId: mine.id });
+  await until(runtime.client.store, ({ connection }) => connection.machine?.kept?.revoked === true);
+  const homeId = runtime.client.state.botHomeId!;
+
+  const page = "https://login.tailscale.com/a/made-up-box";
+  fake.say.check = { link: page, answered: Promise.resolve("expired") };
+  const next = await linkOf(box);
+  expect(await runtime.connect(next.link(), undefined, homeId)).toEqual(NOT_REACHED);
+  const { check } = runtime.client.state.connection.machine!;
+  expect(check).toMatchObject({ state: "ended", name: "box", id: homeId });
+  expect(check).not.toHaveProperty("target");
+});
+
 it("#4124: a link this Mac's own engine made is used here, not over SSH", async () => {
   const mine = await engineBox({ control: { platform: process.platform } });
   const box = await engineBox();

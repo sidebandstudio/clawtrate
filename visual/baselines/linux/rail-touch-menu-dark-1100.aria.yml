@@ -1,0 +1,28 @@
+- navigation "Bots":
+  - button "Expand sidebar"
+  - button "Search"
+  - button "New task"
+  - list:
+    - listitem:
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto, working, 14 tasks, unread, home server operations"
+          - button "More for Otto"
+        - listitem:
+          - button "Juniper, 3 tasks, unread, research"
+          - button "More for Juniper"
+        - listitem:
+          - button "Marlow, editing"
+          - button "More for Marlow"
+        - listitem:
+          - button "Pip, a run failed, 4 tasks, unread, planning"
+          - button "More for Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics"
+          - button "More for Quartermaster of the Family Calendar and Errands"
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"

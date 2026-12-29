@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
-import { CantAskEveryTimeError, type AgentEvent, type Recording } from "../../src/index.ts";
+import {
+  CantAskEveryTimeError,
+  ProgramNeedsError,
+  type AgentEvent,
+  type Recording,
+} from "../../src/index.ts";
 import type { OpenSessionInput } from "../../src/adapter.ts";
 import { ClaudeAdapter } from "../../src/claude/adapter.ts";
 import { limitWindow } from "../../src/claude/events.ts";
@@ -11,7 +16,16 @@ import { MAX_PICTURE_BYTES } from "../../src/claude/session.ts";
 import { FILES_ARE_YOURS } from "../../src/files.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
 import { loadRecording } from "../recordings.ts";
-import { claude, fakeClaudeFolder, open, play, prompts, saysVersion, Watched } from "./harness.ts";
+import {
+  claude,
+  fakeClaudeFolder,
+  open,
+  play,
+  prompts,
+  saysVersion,
+  Watched,
+  writeInto,
+} from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -352,7 +366,8 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(e.replay.opened).toEqual([]);
     // The engine asks about its own, whatever the version.
     await (await open(["mcp__clawtrate__send_file"])).close();
-    expect(e.at.asked).toBe(3);
+    // Once for each start.
+    expect(e.at.asked).toBe(2);
   });
 
   it("#3617: a Claude Code changed since it was looked at can't be held to ask every time until its version is read again", async () => {
@@ -428,24 +443,26 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(e.replay.opened).toEqual([]);
     expect(e.can()).toBe("needs-update");
     await e.adapter.openSession(input);
-    expect(e.at.asked).toBe(4);
+    expect(e.at.asked).toBe(3);
   });
 
   it.each([
     ["2.1.331", true],
     ["2.2.0", true],
-    ["2.1.330", false],
-    ["2.0.400", false],
-    ["unknown", false],
+    ["2.1.330", CantAskEveryTimeError],
+    ["2.1.326", CantAskEveryTimeError],
+    ["2.1.325", ProgramNeedsError],
+    ["2.0.400", ProgramNeedsError],
+    ["unknown", CantAskEveryTimeError],
   ])(
     "#5080: a bot that asks before changes opens on Claude Code %s: %s",
     async (version, opens) => {
       const e = versioned(version);
       const input = { ...e.input, instructions: "", model: "claude-sonnet-4-6" };
       const opening = e.adapter.openSession({ ...input, permissionMode: "ask" });
-      if (opens) await (await opening).close();
-      else await expect(opening).rejects.toThrow(CantAskEveryTimeError);
-      expect(e.replay.opened).toHaveLength(opens ? 1 : 0);
+      if (opens === true) await (await opening).close();
+      else await expect(opening).rejects.toThrow(opens);
+      expect(e.replay.opened).toHaveLength(opens === true ? 1 : 0);
     },
   );
 
@@ -1396,7 +1413,7 @@ describe("Claude turns are bound to the messages they sent, by uuid", () => {
     const watched = await open(played);
     await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
     await watched.next((event) => event.type === "work_item" && event.status === "running");
-    await watched.session.steerTurn({ text: steer! });
+    await writeInto(watched.session, { text: steer! });
     await watched.session.interruptTurn();
     expect(of(watched.events, "turn_ended")).toEqual([
       { type: "turn_ended", turnId: "t1", outcome: "stopped" },

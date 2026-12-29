@@ -56,7 +56,9 @@ function engine(failure: TurnFailure | "settings") {
     record,
     agents: new Map([["claude", agent]]),
     resolveBot: async (id) => {
-      if (failure === "settings") db.exec("UPDATE bots SET fast = 1 - fast");
+      // What the bot may do: a person's message keeps all else as it was sent.
+      if (failure === "settings")
+        db.exec("UPDATE bots SET permissions = iif(permissions = 'full', 'ask', 'full')");
       return { folder: `/bots/${id}`, agent: "claude", instructions: "" };
     },
     live: new Live(),
@@ -122,4 +124,11 @@ describe.each(LINES)("a run stopped as its bot's %s", (_, failure, whole, short)
 
 it("#5675: a failure without the mark keeps the words it came with, a routine's too", async () => {
   expect(await engine({ kind: "other", message: FOLDER }).routine()).toBe(FOLDER);
+});
+
+it("#5648: a run its program was too old to go on with says which to update and where, whoever began it", async () => {
+  const message = "Update Claude Code to use Ask before changes.";
+  const e = engine({ kind: "other", tooOldToAsk: true, message });
+  const line = "Update Claude Code on this computer to use Ask before changes.";
+  for (const run of [e.person, e.routine, e.otherBot, e.ownTask]) expect(await run()).toBe(line);
 });

@@ -1,0 +1,84 @@
+- button "Otto, gauge-readings.pptx": Otto ·gauge-readings.pptx
+- button "Slides" [expanded]
+- textbox "Go to slide": "10"
+- text: of 10
+- button "Find in this file"
+- button "Save gauge-readings.pptx"
+- button "Close"
+- region "gauge-readings.pptx":
+  - navigation "Slides":
+    - list:
+      - listitem:
+        - button "Slide 1 of 10"
+      - listitem:
+        - button "Slide 2 of 10"
+      - listitem:
+        - button "Slide 3 of 10"
+      - listitem:
+        - button "Slide 4 of 10"
+      - listitem:
+        - button "Slide 5 of 10"
+      - listitem:
+        - button "Slide 6 of 10"
+      - listitem:
+        - button "Slide 7 of 10"
+      - listitem:
+        - button "Slide 8 of 10"
+      - listitem:
+        - button "Slide 9 of 10"
+      - listitem:
+        - button "Slide 10 of 10"
+  - list "gauge-readings.pptx, 10 slides":
+    - listitem:
+      - group "Slide 1 of 10":
+        - paragraph:
+          - strong: Reading 1
+        - paragraph: • The gauge read 1 cm.
+    - listitem:
+      - group "Slide 2 of 10":
+        - paragraph:
+          - strong: Reading 2
+        - paragraph: • The gauge read 2 cm.
+    - listitem:
+      - group "Slide 3 of 10":
+        - paragraph:
+          - strong: Reading 3
+        - paragraph: • The gauge read 3 cm.
+    - listitem:
+      - group "Slide 4 of 10":
+        - paragraph:
+          - strong: Reading 4
+        - paragraph: • The gauge read 4 cm.
+    - listitem:
+      - group "Slide 5 of 10":
+        - paragraph:
+          - strong: Reading 5
+        - paragraph: • The gauge read 5 cm.
+    - listitem:
+      - group "Slide 6 of 10":
+        - paragraph:
+          - strong: Reading 6
+        - paragraph: • The gauge read 6 cm.
+    - listitem:
+      - group "Slide 7 of 10":
+        - paragraph:
+          - strong: Reading 7
+        - paragraph: • The gauge read 7 cm.
+    - listitem:
+      - group "Slide 8 of 10":
+        - paragraph:
+          - strong: Reading 8
+        - paragraph: • The gauge read 8 cm.
+    - listitem:
+      - group "Slide 9 of 10":
+        - paragraph:
+          - strong: Reading 9
+        - paragraph: • The gauge read 9 cm.
+    - listitem:
+      - group "Slide 10 of 10":
+        - paragraph:
+          - strong: Reading 10
+        - paragraph: • The gauge read 1 cm.
+- button "Attach files"
+- textbox "Ask Otto about this file"
+- button "Send" [disabled]

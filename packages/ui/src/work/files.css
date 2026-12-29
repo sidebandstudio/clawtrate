@@ -333,6 +333,10 @@
   color: var(--text-muted);
 }
 
+.library-pin-note {
+  overflow-wrap: anywhere;
+}
+
 .files-alert .glyph {
   margin: 0;
 }
@@ -793,6 +797,31 @@
   outline-offset: 2px;
 }
 
+/* When there are no differences, centre the message and Close in the space below the file names. */
+#work-tabpanel-files:not([hidden]):has(.reader-compare[data-result="same"]) {
+  display: grid;
+  min-height: 100%;
+}
+
+.artifact-reader:has(> .reader-compare[data-result="same"]) {
+  display: flex;
+  flex-direction: column;
+}
+
+.reader-compare[data-result="same"] {
+  flex: 1 0 auto;
+  padding-bottom: 10px;
+}
+
+.reader-compare[data-result="same"] .reader-why {
+  margin: auto auto 0;
+  text-align: center;
+}
+
+.reader-compare[data-result="same"] .compare-bar {
+  margin: 0 auto auto;
+}
+
 .compare-title,
 .compare-count,
 .compare-sides p {
@@ -974,6 +1003,7 @@
 }
 
 .change-note {
+  overflow-wrap: anywhere;
   margin: -2px 4px 8px;
   font-size: var(--text-xs);
   color: var(--text-faint);
@@ -1265,6 +1295,44 @@
   right: 0;
   z-index: 20;
   min-width: 120px;
+}
+
+/* Give a video the space left below the reader's head and above the composer. */
+#work-tabpanel-files:has(> .files > .artifact-reader[data-body="video"]),
+.files:has(> .artifact-reader[data-body="video"]),
+.artifact-reader[data-body="video"] {
+  height: 100%;
+}
+
+.artifact-reader[data-body="video"] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.artifact-reader[data-body="video"] > .reader-body {
+  flex: 1;
+  min-height: 0;
+}
+
+.media-player[data-kind="video"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-height: 100%;
+}
+
+/* Reserve the frame before metadata arrives. In short windows it shrinks first. */
+.media-player .reader-video {
+  min-width: 0;
+  min-height: 72px;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+}
+
+.media-player[data-kind="video"] .media-speed-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
 }
 
 /* A handed-over file's head (#1370): one row that never wraps, its name cut with "…" to fit, the

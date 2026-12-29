@@ -3,6 +3,7 @@
 // files, and at its right only what acts on the file; the strip of pages closed at first; the chat's
 // composer floating at its foot to ask about the file; one way out. Dark, at 1440 and phone width.
 // The scene is the engine's record (apps/desktop/src/fixture/bot-files.ts).
+import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 
@@ -47,6 +48,40 @@ async function reading(page: Page, name = PDF, access = "write") {
   if (name === PDF) await expect(count(page)).toHaveText("1 / 2");
 }
 
+const codeButton = (page: Page) => page.getByRole("button", { name: /^disk_sizes\.py, Code/ });
+
+async function searchWhileReading(
+  page: Page,
+  group: string,
+  term: string,
+  match: string,
+  extra = "",
+) {
+  await openFixture(
+    page,
+    `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write&search=on${extra}`,
+    "dark",
+  );
+  const opener = codeButton(page);
+  await opener.focus();
+  await expect(opener).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(reader(page)).toHaveAttribute("data-state", "content");
+  await page.getByTestId("artifact-wide").click();
+  await expect(bar(page)).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByTestId("search-palette");
+  await palette.getByRole("combobox", { name: "Search" }).fill(term);
+  await palette
+    .getByTestId(`search-group-${group}`)
+    .getByRole("option")
+    .filter({ hasText: match })
+    .click();
+  await expect(palette).toHaveCount(0);
+  await expect(bar(page)).toHaveCount(0);
+  await expect(page.locator(".transcript")).toBeInViewport();
+}
+
 /** Rested: no pointer over anything, nothing focused, the pages drawn. */
 async function rest(page: Page) {
   await page.mouse.move(0, 0);
@@ -57,6 +92,20 @@ async function rest(page: Page) {
 for (const size of [WIDE, PHONE])
   test.describe(`the reading view, ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+
+    test("#1411: Search uncovers a message in the open task and keeps the file beside it where it fits", async ({
+      page,
+    }) => {
+      const match = "Write up the disk report";
+      await searchWhileReading(page, "messages", "disk report", match);
+      if (size.phone) await expect(page.getByTestId("work-panel")).toBeHidden();
+      else await expect(reader(page)).toBeVisible();
+      const found = page.locator(".transcript .msg-unit[data-found]");
+      await expect(found).toContainText(match);
+      await expect(found).toBeInViewport();
+      await expect(page.locator(".transcript")).toBeFocused();
+      await picture(found.getByRole("paragraph"), `reading-search-dark-${size.name}.png`);
+    });
 
     test("F-307: a PDF opens as the file alone under one bar, the composer at its foot; its strip and its pill's menu", async ({
       page,
@@ -124,6 +173,65 @@ for (const size of [WIDE, PHONE])
     });
   });
 
+test.describe("Search over a file on a phone", () => {
+  test.use(contextFor(PHONE, "dark"));
+
+  test("#1411: a delayed message result leaves focus alone when the old chat file button disappears", async ({
+    page,
+  }) => {
+    await searchWhileReading(
+      page,
+      "messages",
+      "transcode",
+      "Old transcode settings",
+      "&src=unlisted",
+    );
+    await expect(page.locator(".transcript [data-found]")).toBeInViewport();
+    await expect(codeButton(page)).toHaveCount(0);
+    await settle(page);
+    await expect(page.locator(".conversation h1")).not.toBeFocused();
+    await expect(page.locator(".transcript")).not.toBeFocused();
+    await expect(page.locator(".composer-input")).toBeVisible();
+    await expect(page.locator(".composer-input")).not.toBeFocused();
+  });
+
+  test("#1411: once Search has landed, losing a focused file button returns focus to the composer", async ({
+    page,
+  }) => {
+    await searchWhileReading(page, "messages", "disk report", "Write up the disk report");
+    await expect(page.locator(".transcript [data-found]")).toBeInViewport();
+    await settle(page);
+    await codeButton(page).focus();
+    await expect(codeButton(page)).toBeFocused();
+    // The next snapshot of the same chat no longer has the file.
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState: (change: (state: ClawtrateState) => ClawtrateState) => void };
+      };
+      clawtrateFixture.setState((state) => {
+        const key = "agent:otto:disk-space";
+        const transcript = state.transcripts[key]!;
+        const items = transcript.items.slice(0, 1);
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...transcript, items } } };
+      });
+    });
+    await expect(codeButton(page)).toHaveCount(0);
+    await expect(page.locator(".composer-input")).toBeFocused();
+  });
+
+  for (const [which, term, title] of [
+    ["the open task", "disk almost", "Disk almost full on the media box"],
+    ["another task", "router", "Router firmware"],
+  ] as const)
+    test(`#1411: choosing ${which} in Search closes the drawer and focuses the chat heading`, async ({
+      page,
+    }) => {
+      await searchWhileReading(page, "tasks", term, title);
+      await expect(page.getByTestId("work-panel")).toBeHidden();
+      await expect(page.getByRole("heading", { name: title, level: 1 })).toBeFocused();
+    });
+});
+
 // Below 960 beside the sidebar Work is a drawer, and the window alone can be wider than that.
 test.describe("the whole window at every width", () => {
   test.use(contextFor(WIDE, "dark"));
@@ -186,6 +294,53 @@ test.describe("the whole window at every width", () => {
       .locator(".bot-file-open");
     await expect(row).toBeFocused();
     await expect(row).toBeInViewport();
+  });
+
+  for (const [group, term, match, width] of [
+    ["tasks", "disk almost", "Disk almost full on the media box", 1440],
+    ["tasks", "disk almost", "Disk almost full on the media box", 1100],
+    ["bots", "marlow", "Marlow", 900],
+  ] as const)
+    test(`#1411: at ${width} choosing a result in ${group} uncovers the chat and keeps the file where it fits`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await searchWhileReading(page, group, term, match);
+      if (width === 1440) await expect(reader(page)).toBeVisible();
+      else await expect(page.getByTestId("work-panel")).toBeHidden();
+      if (group === "bots") await expect(page.locator(".title-pill")).toContainText(match);
+    });
+
+  test("#1411: Escape from the floating composer returns to the file in the drawer first", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 800 });
+    await reading(page, CODE);
+    await field(page).fill("What does this do?");
+    await page.keyboard.press("Escape");
+    await expect(bar(page)).toHaveCount(0);
+    await expect(reader(page)).toBeVisible();
+    await expect(page.getByTestId("artifact-wide")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(reader(page)).toBeHidden();
+    await expect(page.locator(".composer-input")).toHaveValue("What does this do?");
+  });
+
+  test("#1411: Tab wraps both ways between the last link in a file and the first button in the drawer", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 800 });
+    await openFixture(page, `scene=artifact-word&${OTTO_DISK}&panel=closed`, "dark");
+    await openFile(page, "trail-report.docx");
+    const first = page
+      .getByRole("dialog", { name: "Work" })
+      .getByRole("button", { name: "Bot settings" });
+    const link = reader(page).getByRole("link", { name: "the trail page" });
+    await first.focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(link).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(first).toBeFocused();
   });
 
   test("#4995: at 1100 a message opened from Search over the whole window shows in its chat, the drawer closed", async ({

@@ -21,7 +21,7 @@ import {
 import { defaultModelName } from "@clawtrate/engine-client";
 import { AccessibilityInfo } from "react-native";
 import { createElement, type ReactElement } from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentModels } from "../../../packages/engine-client/src/fold/accounts.ts";
 import { KNOWN_AGENTS } from "../../../packages/engine/src/wire/frames.ts";
@@ -153,6 +153,21 @@ describe("the account a new bot runs on", () => {
       model: "model",
     });
   });
+
+  it("#5922: a subscription with its own models gives the new bot its model and effort from that list, not its agent's", () => {
+    const listed = { provider: "openai", name: null, available: true };
+    const accounts = {
+      ...initialAccountsState,
+      status: "ready" as const,
+      modelsStatus: "ready" as const,
+      labels: true,
+      accounts: [
+        { ...account, models: [{ ...listed, id: "model", levels: ["low"], defaultLevel: "low" }] },
+      ],
+      models: [{ ...listed, id: "model", levels: ["low", "medium", "high"], defaultLevel: "high" }],
+    };
+    expect(accountPlan(accounts, "openai:work")).toMatchObject({ model: "model", effort: "low" });
+  });
 });
 
 function setupState(): ClawtrateState {
@@ -174,6 +189,7 @@ async function sheet(
     engine?: true;
     simulator?: true;
     nodes?: (node: ReactElement) => object | null;
+    connection?: Partial<ClawtrateState["connection"]>;
     engineAgents?: ClawtrateState["engineAgents"];
   },
 ) {
@@ -189,6 +205,7 @@ async function sheet(
       canOperate: true,
       canManage: admin,
       ...(options?.engine && { engine: true, computer: "Garden Mac" }),
+      ...options?.connection,
     },
     accounts: {
       ...initialAccountsState,
@@ -507,7 +524,6 @@ describe("New bot on iPhone", () => {
         (node) => typeof node.type === "string" && node.props.testID === "job",
       );
       expect(input.props).toMatchObject({
-        keyboardAppearance: scheme,
         returnKeyType: "done",
         submitBehavior: "blurAndSubmit",
         style: { backgroundColor: theme.c["bg-inset"], color: theme.c.text },
@@ -818,6 +834,34 @@ describe("New bot on iPhone", () => {
     await gateway.job();
     await gateway.press("new-bot-next");
     expect(gateway.text()).not.toContain("Ask me first");
+  });
+
+  it("where the agent's bots can't ask before changes yet, New bot keeps the choice in sight and off, says why, and chooses nothing", async () => {
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [{ ...account, id: "opencode:work", provider: "opencode", asksNotYet: true }],
+      models: agentModels("opencode", { sequence: 0, bots: [], tasks: [], subscriptions: [] }),
+    });
+    await ui.job();
+    await ui.press("new-bot-next");
+    const ask = ui.radio("Ask me first").props;
+    expect(ask.disabled).toBe(true);
+    expect(ask.accessibilityState.checked).toBe(false);
+    const free = ui.radio("Let it work without asking");
+    expect(free.props.accessibilityState.checked).toBe(false);
+    const inkOf = (choice: typeof free) =>
+      (choice.find((node) => String(node.type) === "Text").props.style as { color?: string }[])[0];
+    expect(inkOf(ui.radio("Ask me first"))?.color).not.toBe(inkOf(free)?.color);
+    expect(ui.text()).toContain(
+      "Asking before changes doesn't work with OpenCode on Windows yet. Choose another agent, or give",
+    );
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+    await ui.press("new-bot-ask-first-full");
+    expect(ui.text()).not.toContain("Choose another agent");
+    await ui.press("new-bot-create");
+    expect(ui.send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "createBot", permissions: "full" }),
+    );
   });
 
   it("#5616: on an agent that decides by itself when it asks, New bot says so in the place of Ask before changes", async () => {
@@ -1188,6 +1232,37 @@ describe("New bot on iPhone", () => {
     expect(ui.host("new-bot-name").props.value).toBe("Fern");
   });
 
+  it("#5864: what was typed over a bot's suggestion is there again when its card is set up after New bot was left, until its bot is made", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.type("Fern");
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.type("Willow");
+    await ui.job("Keeps my reading list and my notes.");
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    await ui.leave();
+    // Another card starts from its own words.
+    await ui.suggest({
+      name: "Birch",
+      job: JOB,
+      proposal: { messageId: "m-birch", proposalId: "p" },
+    });
+    expect(ui.host("new-bot-name").props.value).toBe("Birch");
+    await ui.leave();
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    expect(ui.host("new-bot-name").props.value).toBe("Willow");
+    expect(ui.host("new-bot-job").props.value).toBe("Keeps my reading list and my notes.");
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(creates(ui.send)).toEqual([
+      expect.objectContaining({ name: "Willow", proposal: SUGGESTION }),
+    ]);
+    await ui.leave();
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
+  });
+
   it("F-692: with no accounts, points to desktop Settings › Accounts and reads accounts again in place", async () => {
     const ui = await sheet(null, true, { accounts: [] });
     await ui.type("Test bot");
@@ -1355,4 +1430,49 @@ it("F-627: Save writes nothing until the job is changed, and a masked job opens 
     stamp,
   });
   expect(JSON.stringify(send.mock.calls)).not.toContain("••••");
+});
+
+describe("#5740: OpenCode's free models in New bot on iPhone", () => {
+  const LINE =
+    "The companies behind these models may use your chats to improve them. Don't send anything private.";
+  const openCode: GatewayAccount = {
+    ...account,
+    id: "opencode:opencode",
+    provider: "opencode",
+    label: null,
+    status: "unknown",
+    freeModels: "offered",
+  };
+  const words = (node: ReactTestInstance | string): string =>
+    typeof node === "string" ? node : node.children.map(words).join("");
+  const opened = async (connection?: Partial<ClawtrateState["connection"]>) => {
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [openCode],
+      ...(connection && { connection }),
+    });
+    await ui.job();
+    await ui.press("new-bot-next");
+    return ui;
+  };
+
+  it("#5740: under OpenCode, while it can't be used yet, New bot says what its free models may do with chats above Use free models, and nothing chooses them by itself", async () => {
+    const ui = await opened();
+    expect(words(ui.host("new-bot-free-models-opencode:opencode"))).toBe(`${LINE}Use free models`);
+    // The only agent there, and still not chosen, nor its free models; no sign-in is asked for.
+    expect(ui.radio("OpenCode").props.accessibilityState.checked).toBe(false);
+    expect(ui.text()).toContain("OpenCode isn't set up on Garden Mac, so it can't run this bot.");
+    expect(ui.text()).not.toContain("Sign in to OpenCode");
+    expect(ui.send.mock.calls.map(([command]) => command.type)).not.toContain("useFreeModels");
+    await ui.press("new-bot-free-models-opencode:opencode-use");
+    expect(ui.send).toHaveBeenLastCalledWith({ type: "useFreeModels" });
+  });
+
+  it("#5740: in New bot only the owner can choose OpenCode's free models; anyone else reads why", async () => {
+    const ui = await opened({ cantRunComputer: true });
+    expect(words(ui.host("new-bot-free-models-opencode:opencode"))).toBe(
+      "Not set up. Only the owner can do this.",
+    );
+    expect(ui.text()).not.toContain("Use free models");
+  });
 });

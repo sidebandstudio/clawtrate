@@ -311,7 +311,7 @@ export const CALL_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt !== null) return { refused: ARCHIVED };
     const bot = state.bot(task.botId);
-    if (bot?.status !== "ready")
+    if (bot?.status !== "ready" || bot.failure === "missing")
       return { refused: missingFolderLine(bot) ?? "That bot is not ready." };
     if (payload.speech !== "local") return { refused: CALL_SPEECH };
     const voice = voiceOf(payload.voice);

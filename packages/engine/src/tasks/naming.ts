@@ -151,16 +151,12 @@ export function createNamer(options: NamerOptions): Namer {
       // Nor from a task with a message sent for another machine: this engine's agent never reads
       // what was meant for that machine. A task with a message from Slack or Discord is named only by
       // an agent that can be held to only answering, as its runs are.
-      const heard = record.view((state) =>
-        state.messages(taskId).some((message) => message.via !== undefined),
-      );
+      const heard = record.view((state) => state.heardIn(taskId));
       const offered = record.view(
         (state) =>
           isOffered(state.bot(task.botId)?.agent) &&
           whyNotRunnable(state, task) === undefined &&
-          state
-            .messages(taskId)
-            .every((message) => state.turnOfMessage(message.id)?.worksOn === undefined),
+          !state.sentElsewhere(taskId),
       );
       const adapter = bot === undefined || !offered ? undefined : agents.get(bot.agent);
       if (bot === undefined || adapter?.nameTask === undefined) return NO_MODEL;
@@ -237,7 +233,7 @@ export function createNamer(options: NamerOptions): Namer {
     if (closed || given?.aborted === true) return NOT_SAVED;
     const found = record.view((state) => {
       const task = state.task(taskId);
-      const messages = state.messages(taskId).filter((each) => !waitsForStart(state, each));
+      const messages = state.ownMessages(taskId).filter((each) => !waitsForStart(state, each));
       return task && { task, from: nameFrom(messages) };
     });
     if (found === undefined) return NOT_SAVED;

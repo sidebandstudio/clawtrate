@@ -1,0 +1,41 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "People"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+- separator "Sidebar width"
+- region "People":
+  - heading "People" [level=3]
+  - text: You Owner Studio Mac, Ana's iPhone Sam Member Sam's iPhone
+  - button "Add a device for Sam": Add a device
+  - button "More for Sam"
+  - button "Invite someone": Invite someone They can use your bots, with their own code.
+  - status
+- status
+- dialog "Another device for Sam":
+  - heading "Another device for Sam" [level=2]
+  - button "Close"
+  - alert: Tried again, with the same result. Clawtrate can't read the key your devices check. Restart this computer first. If that doesn't help, make a new key; every device then has to be added again.
+  - button "Make a new key"
+  - button "Try again"

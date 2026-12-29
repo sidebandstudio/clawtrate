@@ -114,9 +114,12 @@ export type BackgroundUpdateWhy =
 /**
  * Where an update of it stands. `waiting`: it goes on once the bots at work finish. `missing`: with
  * `no-room`, how many bytes more have to be free. `back`: it goes back to the version before.
+ * `restarting`: the engine is away for the restart, and with `long` has been for `LONG_RESTART_MS`.
  */
 export type BackgroundEngineUpdate = {
   back?: true;
+  restarting?: true;
+  long?: true;
   state: "running" | "waiting" | "failed";
   why?: BackgroundUpdateWhy;
   missing?: number;

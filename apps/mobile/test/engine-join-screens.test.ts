@@ -43,6 +43,7 @@ const sheets = vi.hoisted(() => ({
 const opened = vi.hoisted(() => [] as string[]);
 /** What went on the clipboard. */
 const copied = vi.hoisted(() => [] as string[]);
+const announced = vi.hoisted(() => [] as string[]);
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
@@ -70,7 +71,7 @@ vi.mock("react-native", async () => {
     },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
-      announceForAccessibilityWithOptions: () => {},
+      announceForAccessibilityWithOptions: (words: string) => void announced.push(words),
       sendAccessibilityEvent: () => {},
       addEventListener: () => ({ remove: () => {} }),
       isReduceMotionEnabled: async () => false,
@@ -109,6 +110,7 @@ const redeemed = vi.fn();
 afterEach(() => {
   for (const renderer of drawn.splice(0)) act(() => renderer.unmount());
   sheets.shown = [];
+  announced.length = 0;
   redeemed.mockClear();
 });
 
@@ -182,11 +184,11 @@ async function scanAndReview(outcome: SetupCodeProblem | "paired") {
   await scanned(renderer, LINK);
   return renderer;
 }
-const scanned = (renderer: ReactTestRenderer, value: string) =>
+const scanned = (renderer: ReactTestRenderer, value: string, count = 1) =>
   act(async () =>
     renderer.root
       .find((node) => (node.type as unknown) === "SetupCodeScanner")
-      .props.onCode({ nativeEvent: { count: 1, value } }),
+      .props.onCode({ nativeEvent: { count, value } }),
   );
 
 /** The paste page, on an engine or on a gateway, with the link pasted and reviewed. */
@@ -202,12 +204,16 @@ async function pasteAndReview(
     { setupCodes: engineCodes(outcome, host), ...(engine && { engine: true as const }) },
   );
   const ids = buttons(renderer).map((button) => button.props.testID);
+  await pasteLink(renderer);
+  return { renderer, pasteButtons: ids };
+}
+
+async function pasteLink(renderer: ReactTestRenderer) {
   const field = renderer.root.find(
     (node) => (node.type as unknown) === "TextInput" && node.props.testID === "setup-code-field",
   );
   await act(async () => field.props.onChangeText(LINK));
   await press(renderer, "review-setup-code");
-  return { renderer, pasteButtons: ids };
 }
 
 /** Every button's name, as VoiceOver reads it. */
@@ -342,6 +348,49 @@ describe("joining an engine, on screen", () => {
     });
     await press(renderer, "setup-code-back");
     expect(ids(renderer)).toContain("review-setup-code");
+  });
+
+  it.each(["ready", "camera-off"] as const)(
+    "#1399: Back from review returns to Paste after leaving Scan in the %s state",
+    async (status) => {
+      const prepareScan = vi.fn(async () => status);
+      const renderer = await draw(
+        createElement(SetupCodeEntry, { source: "scan", onBack: () => {} }),
+        { engine: true, setupCodes: engineCodes("paired"), prepareScan },
+      );
+      if (status === "ready") await press(renderer, "scan-setup-code-paste");
+      await pasteLink(renderer);
+      expect(ids(renderer)).toContain("connect-setup-code");
+      await press(renderer, "setup-code-back");
+      expect(ids(renderer)).toEqual(["setup-code-back", "review-setup-code"]);
+      expect(prepareScan).toHaveBeenCalledOnce();
+      expect(redeemed).not.toHaveBeenCalled();
+    },
+  );
+
+  it("#1399: Back from review returns to Scan for a scanned code", async () => {
+    const renderer = await scanAndReview("paired");
+    await press(renderer, "setup-code-back");
+    expect(ids(renderer)).toContain("scan-setup-code-paste");
+    expect(redeemed).not.toHaveBeenCalled();
+  });
+
+  it("#1399: VoiceOver reads the fixed scan feedback once each time it changes", async () => {
+    const scan = await draw(createElement(SetupCodeEntry, { source: "scan", onBack: () => {} }), {
+      engine: true,
+      setupCodes: { ...engineCodes("paired"), inspect: () => ({ problem: "invalid" }) },
+      prepareScan: async () => "ready",
+    });
+    await scanned(scan, "unreadable");
+    await scanned(scan, "another unreadable code");
+    await scanned(scan, "", 2);
+    await scanned(scan, "", 2);
+    await scanned(scan, "");
+    expect(announced).toEqual([
+      SETUP_CODE_WORDS.unreadable,
+      SETUP_CODE_WORDS.severalCodes,
+      SETUP_CODE_WORDS.unreadable,
+    ]);
   });
 
   it("#3748: reviews an engine's code as Connect to your computer?, with its address on a grey line, no time, and no approval", async () => {

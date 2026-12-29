@@ -392,8 +392,24 @@ export function pressChoice(
 const gone = new Set<string>();
 const MAX_GONE = 200;
 const listeners = new Set<() => void>();
+let revision = 0;
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** A reader's neighbours can change even when the list stays the same size at MAX_GONE. */
+export function useGoneChanges(): void {
+  useSyncExternalStore(
+    subscribe,
+    () => revision,
+    () => 0,
+  );
+}
+
 /** The task's list gives a file's id and not its message: the same file, loaded later, is still gone. */
 const keyOf = (file: ChatFile) => `${file.artifactId ?? `\0${file.messageId ?? ""}`}\0${file.name}`;
+export const isGone = (file: ChatFile) => gone.has(keyOf(file));
 
 /** The engine answered that the file's content is no longer kept: it is never offered again. */
 export function markGone(file: ChatFile): void {
@@ -401,18 +417,16 @@ export function markGone(file: ChatFile): void {
   if (gone.has(key)) return;
   gone.add(key);
   if (gone.size > MAX_GONE) gone.delete(gone.values().next().value!);
+  revision += 1;
   for (const listener of [...listeners]) listener();
 }
 
 /** Those of `files` the engine hasn't answered are gone, drawn again when it does. */
 export function useKept(files: readonly Handed[]): Handed[] {
   useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => files.filter((each) => gone.has(keyOf(each.file))).length,
+    subscribe,
+    () => files.filter((each) => isGone(each.file)).length,
     () => 0,
   );
-  return files.filter((each) => !gone.has(keyOf(each.file)));
+  return files.filter((each) => !isGone(each.file));
 }

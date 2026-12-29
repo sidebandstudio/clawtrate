@@ -42,6 +42,8 @@ import {
   RECORD,
   isFull,
   type Needed,
+  NoSpaceError,
+  noSpaceOr,
   removeExpired,
   restoreRecord,
   roomFor,
@@ -513,7 +515,8 @@ function pointLink(root: string, name: string, target: string): void {
  * decides how it starts: open, closed until it commits, or held. A record too new for this version
  * is put back from the copy its newer version made when that is allowed (`backFromNewer`), or
  * answered by pointing `current` at the newer version that opened it; otherwise refused as it
- * always was (`RecordTooNewError`).
+ * always was (`RecordTooNewError`). A full disk while it changes the record or puts it back fails the
+ * start with `NoSpaceError`, the record whole.
  */
 export function openForStart(home: string, options: StartOpen): Opened {
   const lock = takeHomeLock(home);
@@ -542,7 +545,11 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   if (mine?.held === true) mine = { ...mine, failures: 0, held: false };
   const peek = peekRecord(recordPath);
   if (peek !== undefined && peek.schema > reads) {
-    backFromNewer(home, options, lock);
+    try {
+      backFromNewer(home, options, lock);
+    } catch (error) {
+      throw noSpaceOr(error);
+    }
     return openLocked(home, options, lock);
   }
   // Another version's migration that was never committed, the record still as it left it: carried
@@ -567,7 +574,13 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     room?: { needed: number; free: number },
     copyGone = false,
   ): Decided => {
-    if (why === "failing" && mine !== undefined) writeAttempt(home, { ...mine, held: true });
+    if (why === "failing" && mine !== undefined) {
+      try {
+        writeAttempt(home, { ...mine, held: true });
+      } catch (error) {
+        throw noSpaceOr(error);
+      }
+    }
     const db = holdRaw(recordPath);
     return {
       mode: "held",
@@ -619,14 +632,24 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       }
     });
   } catch (error) {
-    if (!(error instanceof HeldStart)) throw error;
-    return held(error.why, error.message, error.room);
+    if (error instanceof HeldStart) return held(error.why, error.message, error.room);
+    // Before its attempt is noted, nothing was changed.
+    if (attempt === undefined || !isFull(error)) throw error;
+    const full = new NoSpaceError(error);
+    try {
+      writeAttempt(home, { ...attempt, reason: full.message });
+    } catch {
+      // Its note stays as it was, without the reason.
+    }
+    throw full;
   }
   if (attempt !== undefined) return { mode: "closed", db, attempt };
+  let carriesOn = false;
   try {
     const schema = schemaOf(db);
     if (mine !== undefined && openedFor(db) < schema && mine.to === schema) {
       // An earlier start of this version migrated it and ended before it committed.
+      carriesOn = true;
       if (mine.failures >= MAX_FAILED_STARTS) {
         db.close();
         let copyGone = false;
@@ -660,7 +683,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   } catch (error) {
     // Let go of, so the next start in this process can open it.
     if (db.isOpen) db.close();
-    throw error;
+    throw carriesOn ? noSpaceOr(error) : error;
   }
 }
 

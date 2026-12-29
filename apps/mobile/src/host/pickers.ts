@@ -4,7 +4,10 @@
 // on a device that has one (`modules/clawtrate-camera`); Files is the document picker. Each gives
 // the app a copy in its cache, read only when the message is sent and deleted once it no longer
 // needs it (`attached.ts`); a file a held message gives back to be edited becomes such a copy
-// again (`write`). Photos asks the system for its compatible form of each, so a HEIC
+// again (`write`). A copy kept with a draft across launches moves to a folder of the app's own,
+// one per session, in Application Support, which iOS doesn't clear as it may the cache and the
+// Files app never shows (`keep`, `kept`, `keptFolders`). Photos asks the system for its
+// compatible form of each, so a HEIC
 // photo comes as the JPEG the system makes of it, which every bot can read; nothing else makes a
 // picture smaller. A camera photo is a JPEG at quality 0.8, so a 12-megapixel one fits the
 // gateway's picture limit. A file goes by the name, type and size of the copy handed over.
@@ -15,6 +18,7 @@ import { fromBase64 } from "@clawtrate/core";
 import * as DocumentPicker from "expo-document-picker";
 import { Directory, File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
+import { DeviceFull } from "../attached.ts";
 
 /** A file the person chose: the app's copy, with its name, type and size. */
 export type PickedFile = { uri: string; name: string; mimeType: string; bytes: number };
@@ -60,9 +64,27 @@ export type Pickers = {
   read(uri: string): Promise<string>;
   /** Keep a file given back to be edited, from its base64, as a new copy; the copy's address. */
   write(content: string): Promise<string>;
-  /** Let go of a copy: only the app's own, in its cache, is ever deleted. */
+  /**
+   * Move a copy into the app's own `folder`, out of the cache, under a new name; its address. Throws
+   * `DeviceFull` when that failed for want of space.
+   */
+  keep(uri: string, folder: string): string;
+  /**
+   * The copies `keep` put in `folder`, by name: each one's address, in order, or null where it is
+   * no longer there. Every other copy there is deleted: no draft holds it any more.
+   */
+  kept(folder: string, names: readonly string[]): Array<string | null>;
+  /**
+   * Delete the kept folders of every session but these: a phone restored from a backup has the
+   * files of sessions it no longer has.
+   */
+  keptFolders(folders: readonly string[]): void;
+  /**
+   * Let go of a copy: only the app's own, in its cache, its kept folders or opened in the app, is
+   * ever deleted.
+   */
   remove(uri: string, strict?: boolean): void;
-  /** Delete the copies an earlier launch left: no file chosen then is kept for this one. */
+  /** Delete the copies an earlier launch left in the cache: those kept with a draft stay. */
   sweep(): void;
 };
 
@@ -70,6 +92,11 @@ export type Pickers = {
 const EDITED = "Edited";
 /** The folders in the app's cache the pickers put their copies in, and nothing else. */
 const COPIES = ["ImagePicker", "DocumentPicker", "Pasted", EDITED];
+/** Room iOS keeps for itself: with less free beyond a file, writing it fails for want of space. */
+const FULL_BELOW = 100 * 1024 * 1024;
+
+/** Where copies kept with drafts go (`keep`), a folder for each session in it. */
+const keptRoot = () => new Directory(Paths.cache.parentDirectory, "Application Support", "Drafts");
 
 /** The type a file goes as when its picker names none, as the desktop's. */
 const UNTYPED = "application/octet-stream";
@@ -96,6 +123,15 @@ function nameOf(uri: string, given: string | null | undefined): string {
 /** A copy as chosen, its size read from the copy itself: the bytes that will go. */
 function picked(uri: string, name: string | null | undefined, mimeType: string | undefined) {
   return { uri, name: nameOf(uri, name), mimeType: mimeType || UNTYPED, bytes: new File(uri).size };
+}
+
+/** iOS's copies of files opened in Clawtrate, in a folder of the app's that iOS chooses. */
+const handedOver = new Set<string>();
+
+/** A file opened in Clawtrate from another app: iOS's copy, as if chosen. */
+export function openedFile(uri: string): PickedFile {
+  handedOver.add(uri);
+  return picked(uri, null, undefined);
 }
 
 export function createPickers(device: CameraCheck, paste: NativePaste): Pickers {
@@ -165,14 +201,58 @@ export function createPickers(device: CameraCheck, paste: NativePaste): Pickers 
       await copy.write(bytes);
       return copy.uri;
     },
+    keep: (uri, folder) => {
+      const file = new File(uri);
+      try {
+        const into = new Directory(keptRoot(), folder);
+        into.create({ intermediates: true, idempotent: true });
+        const copy = new File(into, `${Date.now()}-${(written += 1)}`);
+        file.moveSync(copy);
+        return copy.uri;
+      } catch (error) {
+        // Expo passes on no error code, so the free space the system reports says if it was room.
+        // shortcut: another failure with this little room left is put down to it too; read the
+        // error's code once Expo passes it on.
+        if (Paths.availableDiskSpace < file.size + FULL_BELOW) throw new DeviceFull();
+        throw error;
+      }
+    },
+    kept: (folder, names) => {
+      const into = new Directory(keptRoot(), folder);
+      const named = new Set(names);
+      try {
+        for (const each of into.exists ? into.list() : []) if (!named.has(each.name)) each.delete();
+      } catch {
+        // What is left goes at the next launch.
+      }
+      return names.map((name) => {
+        const copy = new File(into, name);
+        return copy.exists ? copy.uri : null;
+      });
+    },
+    keptFolders: (folders) => {
+      const root = keptRoot();
+      const saved = new Set(folders);
+      try {
+        for (const each of root.exists ? root.list() : []) if (!saved.has(each.name)) each.delete();
+      } catch {
+        // What is left goes at the next launch.
+      }
+    },
     remove: (uri, strict) => {
-      if (!uri.startsWith(Paths.cache.uri)) return;
+      if (
+        !uri.startsWith(Paths.cache.uri) &&
+        !uri.startsWith(keptRoot().uri) &&
+        !handedOver.delete(uri)
+      )
+        return;
       try {
         const copy = new File(uri);
         if (copy.exists) copy.delete();
       } catch (error) {
         if (strict) throw error;
-        // A copy that can't be deleted now is iOS's to clear with the rest of the cache.
+        // A copy that can't be deleted now is iOS's to clear with the rest of the cache, or, kept,
+        // the next launch's (`kept`).
       }
     },
     sweep: () => {

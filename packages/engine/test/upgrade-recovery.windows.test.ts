@@ -7,7 +7,15 @@
 // Windows refused every such start at that note, after the copy and before the migration, so
 // each case here fails there until the note is written as Windows allows.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
@@ -19,7 +27,16 @@ import { ATTEMPT_FILE, MAX_FAILED_STARTS, openedFor, readAttempt } from "../src/
 import { SCHEMA_VERSION } from "../src/schema.ts";
 import { EngineHeldError, startEngine } from "../src/start.ts";
 import { asReleaseWrote, recordAt } from "./helpers.ts";
-import { manualClock, owner, SECRET, waitedHandoff, type Frame } from "./socket.ts";
+import {
+  keepFolderHelper,
+  manualClock,
+  owner,
+  SECRET,
+  waitedHandoff,
+  type Frame,
+} from "./socket.ts";
+
+keepFolderHelper();
 
 const BEFORE = SCHEMA_VERSION - 1;
 const TURN_LIMIT = 45;
@@ -51,10 +68,35 @@ function schemaOf(path: string): { schema: number; opened: number } {
   }
 }
 
+/** Each takes a second or two. One that took longer is named, so a slow run says which it was. */
+async function timed<T>(what: string, run: () => Promise<T>): Promise<T> {
+  const began = performance.now();
+  try {
+    return await run();
+  } finally {
+    const took = Math.round(performance.now() - began);
+    if (took > 5000) console.warn(`${what} took ${took} ms`);
+  }
+}
+
+const folder = tempDir("windows-upgrade-");
+/** What the first engine left in its home, kept once for every case to start from its own copy. */
+const LEFT = join(folder, "left");
+let ran = false;
+
 /** A home a release before the last migration ran and left, opened to apps at its schema. */
 async function olderHome() {
-  const home = join(tempDir("windows-upgrade-"), "home");
-  const record = await waitedHandoff(startEngine, ScriptedAgent, home);
+  // At the same path for each case, as the record can name folders in its home. Nothing the case
+  // before did is left in it.
+  const home = join(folder, "home");
+  rmSync(home, { recursive: true, force: true, maxRetries: 8 });
+  if (!ran) {
+    await timed("the first engine's run", () => waitedHandoff(startEngine, ScriptedAgent, home));
+    rmSync(LEFT, { recursive: true, force: true });
+    cpSync(home, LEFT, { recursive: true });
+    ran = true;
+  } else cpSync(LEFT, home, { recursive: true });
+  const record = join(home, "record.sqlite");
   const open = openRecord(record);
   try {
     const set = { turnLimitMinutes: TURN_LIMIT };
@@ -81,15 +123,17 @@ async function olderHome() {
 
 /** The app's engine on `home`: no control socket, so a start that is held fails with why. */
 const start = (home: string, clock = manualClock()) =>
-  startEngine({
-    home,
-    ownerSecret: SECRET,
-    agents: new Map(),
-    env: {},
-    version: "2.0.0",
-    clock,
-    closedMs: 0,
-  });
+  timed("a start", () =>
+    startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: new Map(),
+      env: {},
+      version: "2.0.0",
+      clock,
+      closedMs: 0,
+    }),
+  );
 
 /** What the owner's app is shown on connecting: each bot's name and the turn limit. */
 async function shown(port: number) {
@@ -117,7 +161,7 @@ async function launch(home: string, clock = manualClock()) {
   try {
     return await shown(engine.port);
   } finally {
-    await engine.close();
+    await timed("a close", () => engine.close());
   }
 }
 
@@ -176,6 +220,8 @@ async function killedWhileClosed(home: string): Promise<void> {
   await ended;
 }
 
+// A start goes on only once its files are safely on the disk, and that alone has taken a Windows runner
+// 16 seconds, so each case gets 60.
 describe("#312: a start of the app's engine that migrates an older record", () => {
   it("migrates it, opens, and shows the same bots, tasks, messages and settings on two launches", async () => {
     const { home, record, before } = await olderHome();
@@ -195,7 +241,7 @@ describe("#312: a start of the app's engine that migrates an older record", () =
     expect(schemaOf(join(home, copy.name)).schema).toBe(BEFORE);
     expect(await launch(home)).toEqual(first);
     expect(kept(record)).toEqual(before);
-  });
+  }, 60_000);
 
   it("whose note of the start is refused, start after start, holds the record as it was, and once it can be written the next start finishes and opens twice", async () => {
     const { home, record, before } = await olderHome();
@@ -236,7 +282,7 @@ describe("#312: a start of the app's engine that migrates an older record", () =
     expect(await launch(home, later)).toEqual(first);
     expect(kept(record)).toEqual(before);
     expect(latestCopy(home)?.name).toBe(copyName(BEFORE, KEPT_MS + 3));
-  });
+  }, 60_000);
 
   it(
     "killed while it is closed, starts again on the copy from before and opens",

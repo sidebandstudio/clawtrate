@@ -67,6 +67,8 @@ export const SEARCH_WORDS = {
   placeholder: "Search bots, tasks, messages, files, links, routines and settings",
   /** On the engine, which can't search routines yet (`asksRoutines`). */
   placeholderOnEngine: "Search bots, tasks, messages, files, links and settings",
+  /** On an engine that keeps apps. */
+  placeholderWithApps: "Search bots, apps, tasks, messages, files, links and settings",
   botsStale: "Couldn't load the gateway's bots. Showing the bots loaded before.",
   /** On the engine, the machine whose bots couldn't be loaded. */
   botsStaleOn: (on: string) => `Couldn't load the bots on ${on}. Showing the ones loaded before.`,
@@ -603,7 +605,8 @@ export function itemOf(
 
 /**
  * A message opens only once its task's loaded history holds it (search.md §9), and only while
- * the task still holds the session the result came from. Null while the history is loading.
+ * the task still holds the session the result came from. Null while the history is loading, and
+ * while what is held is from before and its first fresh page hasn't come (`Transcript.behind`).
  * `drawn` is what the conversation draws of the history: a message it leaves out never opens.
  */
 export function openingOutcome(
@@ -615,7 +618,7 @@ export function openingOutcome(
   where = "the gateway",
 ): OpeningOutcome | null {
   const transcript = state.transcripts[open.key];
-  if (!transcript || transcript.status === "loading") return null;
+  if (!transcript || transcript.status === "loading" || transcript.behind) return null;
   const gone = goneLine(state, botName, open.botId, open.key, open.sessionId);
   if (gone) return { status: "gone", line: gone };
   if (transcript.status === "error")
@@ -650,6 +653,7 @@ function notInPlace(
 export const GROUP_WORD = {
   commands: ["command", "commands"],
   bots: ["bot", "bots"],
+  apps: ["app", "apps"],
   tasks: ["task", "tasks"],
   messages: ["message", "messages"],
   older: ["older message", "older messages"],

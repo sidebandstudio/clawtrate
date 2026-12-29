@@ -1,6 +1,6 @@
 import { graphemes } from "@clawtrate/agents";
 import { BotError } from "../bots/files.ts";
-import { chatPerson } from "../devices/writes.ts";
+import { chatPerson, writesIn } from "../devices/writes.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
 import { googleChoiceRefused } from "../connections/google-models.ts";
 import { closedUnanswered, goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
@@ -36,7 +36,8 @@ const isSpace = (grapheme: string | undefined): boolean =>
  * boundary when that keeps at least half of `max`; in the word otherwise.
  */
 export function cutAtWord(text: string, max: number): string {
-  const chars = graphemes(text);
+  // One more than fits says that it is cut: a long text isn't read to its end for that.
+  const chars = graphemes(text, max + 1);
   if (chars.length <= max) return text;
   let end = max - 1;
   if (!isSpace(chars[end])) {
@@ -120,6 +121,27 @@ function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effe
     effects.push(...stopped.effects);
   }
   return { events, effects };
+}
+
+/**
+ * Why a chat isn't settled while `count` of the person's own messages wait in it. In words of its
+ * own, not as a running turn: an app that doesn't ask about them first shows them as they are.
+ */
+export const messagesWait = (count: number): string =>
+  count === 1
+    ? "You have a message waiting in this chat. Edit or cancel it first."
+    : "You have messages waiting in this chat. Edit or cancel them first.";
+
+/** Only the chat writer's own messages go back in their box. */
+export function waitingToSettle(state: StateView, taskId: string): string[] {
+  const ids = state.queuedForSettle(taskId);
+  if (!ids.length || !state.team()) return ids;
+  const person = chatPerson(state, taskId);
+  const writers = state.writersOf(ids);
+  return ids.filter((id) => {
+    const writer = writers.get(id);
+    return person === null ? writer?.owners : writer?.person === person;
+  });
 }
 
 const archivedNow = (state: StateView, taskId: string): NewEvent[] => [
@@ -215,11 +237,28 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const person =
       command.from === undefined ? chatPerson(state, task.id) : marksOf(team, senderOf(command));
     if (person === undefined) return NOTHING;
-    const was = person === null ? task.unread : state.unreadOf(person).has(task.id);
-    if (unread === was) return NOTHING;
-    if (unread && task.archivedAt !== null) return { refused: "That task is archived." };
-    // The engine's own mark, for a reply nobody saw, is a report; any other is a person's.
+    const marks = person === null ? null : state.unreadOf(person);
+    const was = marks === null ? task.unread : marks.has(task.id);
+    // A person can mark an unread task again. Only a repeated report keeps the old mark.
     const byPerson = unread && !command.id.startsWith(REPORT_ID_PREFIX);
+    if (unread === was && !byPerson) return NOTHING;
+    // A second device may have marked it unread while an automatic read was in flight.
+    if (!unread && command.payload.ifMarkedAt !== undefined) {
+      const at = marks === null ? (task.markedUnreadAt ?? null) : marks.get(task.id);
+      if (at !== command.payload.ifMarkedAt) return NOTHING;
+      const { readThrough } = command.payload;
+      if (readThrough !== undefined) {
+        if (
+          typeof readThrough !== "number" ||
+          !Number.isSafeInteger(readThrough) ||
+          readThrough < 0
+        )
+          return NOTHING;
+        if (readThrough < task.lastSequence && state.newsAfter(task.id, readThrough))
+          return NOTHING;
+      }
+    }
+    if (unread && task.archivedAt !== null) return { refused: "That task is archived." };
     const speaker = person === null ? { owner: true } : { person };
     const payload = { unread, ...(byPerson ? { byPerson } : {}), ...(team && { speaker }) };
     return { events: [{ kind: "task.marked", taskId: task.id, payload }], effects: [] };
@@ -236,6 +275,10 @@ export const TASK_DECIDERS: Record<string, Decider> = {
         return { refused: "That task has a turn running.", refusedKind: "active-run" };
       if (open.length > 0)
         return { refused: "That task has a question open.", refusedKind: "active-run" };
+    } else if (command.from === undefined || writesIn(state, command.from, task.id)) {
+      // A message may have arrived since the last take-back. Stop nothing until it is safe.
+      const waiting = waitingToSettle(state, task.id).length;
+      if (waiting > 0) return { refused: messagesWait(waiting) };
     }
     // Its turns stop and what it asked is closed, so nothing waits on the person in a hidden task.
     const stopped = stopTurns(state, task.id);

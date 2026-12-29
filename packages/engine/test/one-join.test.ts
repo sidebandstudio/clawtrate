@@ -607,3 +607,26 @@ it("#2531: a copy of the record put back keeps which joins two computers are on,
   restoreRecord(at.engineHome, copy.name, SCHEMA_VERSION, Date.now(), () => {});
   expect(meta()).toEqual([noticed]);
 });
+
+it("a copy of the record put back keeps which computers' agents can't ask before changes yet as they last said", async () => {
+  const at = await homeAndComputer();
+  await at.running.close();
+  const path = join(at.engineHome, "record.sqlite");
+  const kept = (change?: string) => {
+    const db = new DatabaseSync(path);
+    if (change !== undefined) db.exec(change);
+    const rows = db.prepare("SELECT key, value FROM meta WHERE key LIKE 'asks-not-yet:%'").all();
+    db.close();
+    return rows.map(({ key, value }) => [key, value]);
+  };
+  const [mine, one, other] = [`asks-not-yet:${at.machineId}`, '{"agents":["opencode"]}', "{}"];
+  // What it said then: one that has said since that it can ask, or that was removed, says nothing.
+  kept(
+    `INSERT INTO meta (key, value) VALUES ('${mine}', '${other}'), ('asks-not-yet:gone', '${one}')`,
+  );
+  const copy = copyRecord(at.engineHome, Date.now());
+  kept(`DELETE FROM meta WHERE key = 'asks-not-yet:gone'`);
+  kept(`UPDATE meta SET value = '${one}' WHERE key = '${mine}'`);
+  restoreRecord(at.engineHome, copy.name, SCHEMA_VERSION, Date.now(), () => {});
+  expect(kept()).toEqual([[mine, one]]);
+});

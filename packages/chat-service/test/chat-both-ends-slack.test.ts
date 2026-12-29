@@ -1,12 +1,171 @@
 // Slack, from what a person types to what they see: `chat-both-ends.ts`.
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { soon } from "../../engine/test/chat-service-stand-in.ts";
+import { Awake } from "../src/day.ts";
+import { EngineRoom } from "../src/engine-room.ts";
 import { InstallationRoom } from "../src/installation-room.ts";
+import { LINES } from "../src/words.ts";
 import { ANSWER, MINUTE, SLACK, talks } from "./chat-both-ends.ts";
-import { atSlack, bothEnds, chosen } from "./chat-ends.ts";
+import { atSlack, bothEnds, chosen, type Ends } from "./chat-ends.ts";
 import { BOT } from "./stand-ins.ts";
 
 talks(SLACK);
+
+/** Slack tells that this direct message was deleted, and only then brings it. Gives what brought it. */
+async function deletedFirst({ world }: Ends, text: string, more: object = {}) {
+  const ts = (world.now() / 1000).toFixed(6);
+  const message = world.direct(text, { ts, ...more });
+  const { channel } = message;
+  await world.post(
+    world.event({
+      ...{ type: "message", subtype: "message_deleted", channel_type: "im", channel },
+      ...{ deleted_ts: ts, previous_message: message },
+    }),
+  );
+  await world.host.settled();
+  const late = world.event(message);
+  await world.post(late);
+  await world.host.settled();
+  return late;
+}
+
+it("#5896: Slack can report a deleted direct message before the message itself, also the first one", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  await ends.link(person, "own");
+  await deletedFirst(ends, "Is it raining?");
+  await ends.quiet();
+  expect(ends.given).toEqual([]);
+  expect(person.sees()).toEqual([]);
+  await person.types("Is the light on?");
+  await soon(() => expect(person.sees()).toEqual([ANSWER]));
+  await ends.quiet();
+  await deletedFirst(ends, "Which one?");
+  await ends.quiet();
+  expect(ends.given).toHaveLength(1);
+  expect(person.sees()).toEqual([ANSWER]);
+  expect(ends.world.waiting()).toEqual([]);
+});
+
+it("#5896: a deleted reply leaves the line of a question that waits in its thread", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  await ends.link(person, "own");
+  await ends.offline();
+  const thread_ts = await person.types("Is the light on?");
+  await ends.waits(1);
+  await ends.passes(11_000);
+  const waits = person.sees();
+  expect(waits).toHaveLength(1);
+  await deletedFirst(ends, "Which one?", { thread_ts });
+  expect(person.sees()).toEqual(waits);
+  await ends.online();
+  await soon(() => expect(person.sees()).toEqual([ANSWER]));
+  await ends.quiet();
+  expect(ends.given).toHaveLength(1);
+});
+
+/** The word of a new chat comes back late from the engine's room, as over a slow network. */
+function slowNewChat() {
+  let slowed = 0;
+  const { deliver } = EngineRoom.prototype;
+  const spy = vi.spyOn(EngineRoom.prototype, "deliver").mockImplementation(async function (
+    this: EngineRoom,
+    delivery,
+  ) {
+    const said = await deliver.call(this, delivery);
+    if (!("text" in delivery) || !delivery.text.includes("new chat")) return said;
+    // Longer than the sign waits for it.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    slowed += 1;
+    return said;
+  });
+  onTestFinished(() => spy.mockRestore());
+  return () => slowed;
+}
+
+describe.each(["at once", "late"])("a new chat beside a waiting question, answered %s", (when) => {
+  /** A question that waits for its computer, with the line that says so. */
+  async function waiting() {
+    const ends = await bothEnds();
+    const person = atSlack(ends);
+    await ends.link(person, "own");
+    await ends.offline();
+    const thread = await person.types("Is the light on?");
+    await ends.waits(1);
+    await ends.passes(11_000);
+    const waits = person.sees();
+    expect(waits).toEqual([LINES.held("Maple")]);
+    return { ends, person, thread, waits, slowed: when === "late" ? slowNewChat() : () => 1 };
+  }
+
+  it.each(["Slack's own sign", "a line of the service's own"])(
+    "#6548: deleted before it came, it leaves the question's line, beside %s",
+    async (sign) => {
+      const { ends, person, thread, waits, slowed } = await waiting();
+      if (sign !== "Slack's own sign")
+        ends.world.slack.next("agents.sessions.setStatus", {
+          answer: { ok: false, error: "feature_disabled" },
+        });
+      await deletedFirst(ends, "new chat", { thread_ts: thread });
+      expect(slowed()).toBe(1);
+      expect(person.sees()).toEqual(waits);
+      expect(ends.world.waiting()).toHaveLength(1);
+      await ends.online();
+      await soon(() => expect(person.sees()).toEqual([ANSWER]));
+      await ends.quiet();
+      expect(person.sees()).toEqual([ANSWER]);
+      expect(ends.given).toHaveLength(1);
+    },
+  );
+
+  it("#6548: deleted before it came, it does nothing when Slack brings it again after a restart", async () => {
+    const { ends, person, thread, waits } = await waiting();
+    const late = await deletedFirst(ends, "new chat", { thread_ts: thread });
+    expect(person.sees()).toEqual(waits);
+    await ends.world.restart();
+    await ends.world.post(late);
+    await ends.world.host.settled();
+    expect(person.sees()).toEqual(waits);
+    // A question's words are never written down, so one that waited over a restart won't run.
+    await ends.online();
+    await soon(() => expect(person.sees()).toEqual([LINES.unreachable("Maple")]));
+    await ends.quiet();
+    expect(person.sees()).toEqual([LINES.unreachable("Maple")]);
+    expect(ends.given).toEqual([]);
+  });
+
+  it("#6548: not deleted, it takes the question's place and its line away", async () => {
+    const { ends, person, thread, waits, slowed } = await waiting();
+    const [first] = ends.world.waiting();
+    await person.types("new chat", "own", { thread });
+    await ends.world.host.settled();
+    expect(slowed()).toBe(1);
+    expect(person.sees()).not.toEqual(expect.arrayContaining(waits));
+    expect(ends.world.waiting().map(({ eventId }) => eventId)).not.toContain(first!.eventId);
+    await ends.online();
+    await soon(() => expect(person.sees()).toEqual(["New chat. What should Maple do?"]));
+    await ends.quiet();
+    expect(ends.given).toEqual([]);
+  });
+});
+
+it("#5896: a late new chat at Slack starts the chat before the later question runs", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  await ends.link(person, "own");
+  ends.world.still();
+  await ends.offline();
+  await ends.passes(5_000);
+  const thread = await person.types("Is the light on?");
+  await ends.waits(1);
+  await person.types("new chat", "own", { thread, late: 2_000 });
+  await ends.waits(2);
+  await ends.online();
+  await soon(() => expect(person.sees()).toEqual(["New chat. What should Maple do?", ANSWER]));
+  await ends.quiet();
+  expect(ends.given).toHaveLength(1);
+});
 
 it("#4187: unlinked at Slack, the row stays until Slack confirms that the app's sign-in there ended", async () => {
   const ends = await bothEnds();
@@ -23,6 +182,128 @@ it("#4187: unlinked at Slack, the row stays until Slack confirms that the app's 
   await soon(() => expect(engine.links()?.links).toEqual([]));
   expect(world.slack.of("auth.revoke")).toHaveLength(1);
 });
+
+it("#5895: the bot gets the first person's mention in a direct message, a channel and Ask", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  const { world } = ends;
+  await ends.link(person, "own");
+  await ends.link(person, "channel");
+  const direct = "<@U0SAM> is on call. Who's on call?";
+  const channel = "<@U0SAM> new chat";
+  const quoted = `<@${BOT}> <@U0SAM> is on call.`;
+  await person.types(direct);
+  await soon(() => expect(person.sees()).toEqual([ANSWER]));
+  await person.types(channel, "channel");
+  await soon(() => expect(person.sees("channel").join()).toContain("[Post]"));
+  await world.post(
+    world.slackAction({
+      type: "message_action",
+      callback_id: "ask",
+      trigger_id: "trigger-1",
+      response_url: "https://hooks.slack.com/actions/T0/1/abc",
+      channel: { id: "C0GENERAL" },
+      message: { user: "U0OTHER", text: quoted, ts: world.stamp() },
+    }),
+  );
+  await soon(() => expect(world.slack.of("respond").at(-1)?.body.text).toBe(ANSWER));
+  await ends.quiet();
+  const questions = (await ends.chats()).map(([first]) => first);
+  expect(questions).toEqual(
+    expect.arrayContaining([
+      `person: ${direct}`,
+      `person: ${channel}`,
+      `person: [Someone else wrote this in Slack, and the person asks about it.]\n\n${quoted}`,
+    ]),
+  );
+  for (const [index, text] of [direct, channel, quoted].entries())
+    expect(ends.given[index]).toContain(text);
+});
+
+it("#5895: mentioning only the app gives private help and a file alone starts a run", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  await ends.link(person, "own");
+  await ends.link(person, "channel");
+  const before = person.sees("channel");
+  const prompt = "Write your question after @Clawtrate.";
+  await person.types(`<@${BOT}>`);
+  await person.types("", "channel");
+  await ends.quiet();
+  expect(person.sees()).toEqual([prompt]);
+  expect(person.sees("channel")).toEqual([...before, `(only you) ${prompt}`]);
+  expect(await ends.chats()).toEqual([]);
+  expect(ends.given).toEqual([]);
+  expect(await ends.engine.waiting()).toEqual([]);
+  await person.types("", "own", { file: { name: "notes.txt", size: 5 } });
+  await soon(() => expect(person.sees()).toEqual([prompt, ANSWER]));
+  expect(ends.given).toHaveLength(1);
+  expect(ends.given[0]).toContain("notes.txt");
+});
+
+it("#5895: Stop removes the working message when Slack declines its own status", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  ends.answer = () => [
+    { type: "pause", ms: 60_000 },
+    { type: "say", pieces: [ANSWER] },
+  ];
+  await ends.link(person, "own");
+  ends.world.slack.next("agents.sessions.setStatus", {
+    answer: { ok: false, error: "feature_disabled" },
+  });
+  const thread = await person.types("Is the light on?");
+  await soon(() => expect(person.sees()).toEqual(["Maple is working on it."]));
+  await soon(() => expect(ends.given).toHaveLength(1));
+  await person.stops!(thread);
+  await soon(() => expect(person.sees()).toEqual([]));
+  await ends.quiet();
+  expect(ends.world.slack.of("chat.delete")).toHaveLength(1);
+});
+
+it.each(["kept", "ended", "sent again"] as const)(
+  "#5895: Slack gets the whole-answer notice only on a live link that still lacks the answer (%s)",
+  async (then) => {
+    const ends = await bothEnds();
+    const person = atSlack(ends);
+    const { slack } = ends.world;
+    const linkId = await ends.link(person, "own");
+    const first = "A".repeat(2_000);
+    const second = "B".repeat(2_000);
+    ends.answer = () => `${first}\n\n${second}`;
+    const busy = { status: 429, headers: { "retry-after": "15" } };
+    slack.next(
+      "chat.postMessage",
+      { answer: { ok: true, channel: "D0ANA", ts: "1800000001.000100" } },
+      busy,
+      busy,
+    );
+    // The service clock advances independently of the timer that keeps its room awake.
+    const timer = vi.spyOn(Awake.prototype, "after").mockImplementation(() => () => {});
+    onTestFinished(() => timer.mockRestore());
+    await person.types("Say it all.");
+    await soon(() => expect(slack.refused).toEqual(["chat.postMessage", "chat.postMessage"]));
+    await ends.quiet();
+    expect(person.sees()).toEqual([first]);
+    await ends.passes(10_000);
+    expect(person.sees()).toEqual([first]);
+    const notice = "Maple's whole answer is in Clawtrate.";
+    if (then === "ended") {
+      await ends.engine.call("unlink", { linkId });
+      await soon(() => expect(slack.of("auth.revoke")).toHaveLength(1));
+    }
+    if (then === "sent again") await ends.engine.call("again", { seq: 1 });
+    await ends.passes(6_000);
+    expect(timer).toHaveBeenCalledWith(15_000, expect.any(Function));
+    timer.mock.calls.find(([ms]) => ms === 15_000)![1]();
+    await ends.world.host.settled();
+    await ends.passes(MINUTE);
+    const posts = slack.of("chat.postMessage").map(({ body }) => body.text);
+    const gone = "No bot is linked here anymore. Link one in Clawtrate › Settings › Connections.";
+    expect(posts).toEqual([first, { kept: notice, ended: gone, "sent again": second }[then]]);
+    expect(timer.mock.calls.filter(([ms]) => ms === 15_000)).toHaveLength(1);
+  },
+);
 
 it("#4187: at Slack an answer full of signs fits in its posts, in the words its card showed", async () => {
   const ends = await bothEnds();

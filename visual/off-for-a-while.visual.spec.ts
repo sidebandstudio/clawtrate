@@ -2,6 +2,10 @@
 // line that says until when, the time "Until…" opens, and a task's own in its Details. The fixture's
 // host is a stand-in (`notify=`): no system notification is shown. Its clock stands at 5:40 PM.
 import { test, type Page } from "@playwright/test";
+import type {
+  DesktopNotifications,
+  NotificationsSnapshot,
+} from "../packages/core/src/notifications.ts";
 import { onEngine } from "./bots-helpers.ts";
 import {
   contextFor,
@@ -70,8 +74,103 @@ const connection = (page: Page, status: "reconnecting" | "connected") =>
 
 const said = (page: Page) => page.getByTestId("b-announcer").filter({ hasText: /./ });
 
+/** Refuse the first save at once or when the next arrives. The fixture keeps the rest. */
+const holdFirstSave = (page: Page, rejectOn: 1 | 2 = 2) =>
+  page.evaluate((rejectOn) => {
+    const host = (window as unknown as { clawtrateNotifications: DesktopNotifications })
+      .clawtrateNotifications;
+    const first = Promise.withResolvers<NotificationsSnapshot>();
+    let sent = 0;
+    const hold =
+      <Args extends unknown[]>(write: (...args: Args) => Promise<NotificationsSnapshot>) =>
+      (...args: Args) => {
+        if (++sent === rejectOn) first.reject(new Error("not kept"));
+        return sent === 1 ? first.promise : write(...args);
+      };
+    host.setBot = hold(host.setBot);
+    host.setOffFor = hold(host.setOffFor);
+  }, rejectOn);
+
 test.describe("notifications off for a while", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  for (const rejectOn of [1, 2] as const)
+    test(`#1414: retrying in Settings clears the bot's own error even when the first save fails ${rejectOn === 1 ? "before" : "during"} the retry`, async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings&notify=on`,
+      );
+      await onEngine(page);
+      await holdFirstSave(page, rejectOn);
+      const row = page.getByRole("region", { name: "Notifications" });
+      const toggle = row.getByRole("switch");
+      await toggle.click();
+      if (rejectOn === 1)
+        await expect(row.getByRole("alert")).toHaveText("Couldn't keep this on this device.");
+      await page.keyboard.press("ControlOrMeta+,");
+      const settings = settingsPage(page);
+      await settings.getByRole("button", { name: "Notifications", exact: true }).click();
+      const otto = settings.getByRole("switch", { name: "Otto" });
+      await otto.click();
+      await expect(otto).toHaveAttribute("aria-checked", "false");
+      await page.keyboard.press("Escape");
+      await expect(toggle).toBeVisible();
+      await expect(toggle).toHaveAttribute("aria-checked", "false");
+      await expect(row.getByRole("alert")).toHaveCount(0);
+    });
+
+  for (const view of ["Settings", "the bot's own settings"])
+    for (const retry of ["switch", "pause"])
+      test(`#1414: retrying a ${retry} in ${view} keeps focus and leaves no earlier error`, async ({
+        page,
+      }) => {
+        const settings = view === "Settings";
+        if (settings) await notificationsPage(page, "bot-off");
+        else {
+          await openFixture(
+            page,
+            `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings&notify=bot-off`,
+          );
+          await onEngine(page);
+        }
+        await holdFirstSave(page);
+        const name = settings ? "Otto" : "Notifications";
+        const toggle = page.getByRole("switch", { name, exact: true });
+        if (retry === "switch") {
+          await toggle.click();
+          await toggle.click();
+          await expect(toggle).toHaveAttribute("aria-checked", "true");
+          await expect(toggle).toBeFocused();
+        } else {
+          const menu = page.getByRole("button", { name: `${name}: Off for a while` });
+          for (const choice of ["For an hour", "Until…"]) {
+            await menu.click();
+            await page.getByRole("menuitem", { name: choice }).click();
+          }
+          await expect(toggle).toHaveAccessibleDescription(/^Off until 7 PM/);
+          await expect(page.getByTestId("off-until-time")).toBeFocused();
+        }
+        await expect(page.getByRole("alert")).toHaveCount(0);
+      });
+
+  test("#1414: saving another bot's switch or pause keeps the first bot's error", async ({
+    page,
+  }) => {
+    const shown = await notificationsPage(page, "bot-off");
+    await holdFirstSave(page);
+    await shown.getByRole("switch", { name: "Pip" }).click();
+    await shown.getByRole("button", { name: "Otto: Off for a while" }).click();
+    await page.getByRole("menuitem", { name: "Until…" }).click();
+    const otto = shown.getByRole("switch", { name: "Otto" });
+    await expect(otto).toHaveAccessibleDescription("Off until 7 PM");
+    await expect(shown.getByTestId("off-until-time")).toBeFocused();
+    await expect(shown.getByRole("alert")).toHaveText("Couldn't keep this for Pip.");
+    await otto.click();
+    await expect(otto).toHaveAttribute("aria-checked", "true");
+    await expect(shown.getByRole("alert")).toHaveText("Couldn't keep this for Pip.");
+  });
 
   test("#5081: a bot's switch off, then an hour by keyboard: the row says until when, and one press turns it on", async ({
     page,
@@ -194,7 +293,7 @@ test.describe("notifications off for a while", () => {
     for (const words of ["For an hour", "Until…"]) {
       await choice.click();
       await page.getByRole("menuitem", { name: words }).click();
-      await expect(shown.getByRole("alert")).toHaveText("Couldn't keep this for Otto: not kept");
+      await expect(shown.getByRole("alert")).toHaveText("Couldn't keep this for Otto.");
       await expect(choice).toBeFocused();
       await expect(shown.getByText("Off until")).toHaveCount(0);
       await expect(shown.getByTestId("off-until-time")).toHaveCount(0);
@@ -268,6 +367,18 @@ for (const size of [{ ...WIDE, height: 1040 }, PHONE])
   test.describe(`off for a while in Settings, dark ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
+    test(`#1414: a failed switch names the bot in Settings and leaves it on, ${size.name}`, async ({
+      page,
+    }) => {
+      const shown = await notificationsPage(page, "failing");
+      const bots = shown.getByTestId("notify-bots");
+      const toggle = bots.getByRole("switch", { name: "Otto" });
+      await toggle.click();
+      await expect(bots.getByRole("alert")).toHaveText("Couldn't keep this for Otto.");
+      await expect(toggle).toHaveAttribute("aria-checked", "true");
+      await picture(bots, `notification-switch-refused-dark-${size.name}.png`);
+    });
+
     test(`#5081: until tomorrow morning, a time being chosen, and the choice open, ${size.name}`, async ({
       page,
     }) => {
@@ -300,6 +411,30 @@ for (const size of [{ ...WIDE, height: 1040 }, PHONE])
 for (const size of [WIDE, PHONE])
   test.describe(`off for a while in a task and a bot's settings, dark ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+
+    for (const pause of [false, true])
+      test(`#1414: the bot's own settings explain a failed ${pause ? "pause" : "switch"} and keep the switch as it was, ${size.name}`, async ({
+        page,
+      }) => {
+        const notify = pause ? "failing-off" : "failing";
+        await openFixture(
+          page,
+          `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings&notify=${notify}`,
+          "dark",
+        );
+        await onEngine(page);
+        const row = page.getByRole("region", { name: "Notifications" });
+        const toggle = row.getByRole("switch", { name: "Notifications" });
+        if (pause) {
+          await row.getByRole("button", { name: "Notifications: Off for a while" }).click();
+          await page.getByRole("menuitem", { name: "For an hour" }).click();
+        } else await toggle.click();
+        await expect(row.getByRole("alert")).toHaveText("Couldn't keep this on this device.");
+        await expect(toggle).toHaveAttribute("aria-checked", String(!pause));
+        await expect(row.getByText(/Off until/)).toHaveCount(0);
+        await expect(said(page)).toHaveCount(0);
+        if (pause) await picture(row, `notification-pause-refused-dark-${size.name}.png`);
+      });
 
     test(`#5081: a task's Details, closed, open and with a time being chosen, ${size.name}`, async ({
       page,

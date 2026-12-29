@@ -8,8 +8,8 @@ export const scrollOffset = vi.fn((_ref: unknown) => ({ value: 0 }));
 // Reanimated and worklets share one stand-in (vitest.config.ts), so this mock covers both, and a
 // separate worklets mock would replace Reanimated's exports too.
 vi.mock("react-native-reanimated", async (load) => ({
-  ...(await load<object>()),
-  default: { View: "Animated.View" },
+  ...(await load<{ default: object }>()),
+  default: { ...(await load<{ default: object }>()).default, View: "Animated.View" },
   useSharedValue: (value: unknown) =>
     useRef({
       value,

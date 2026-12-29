@@ -36,6 +36,7 @@ function setUp(
       registration: async () => ({ apnsToken: "a1b2c3", environment: "development" }),
     },
     briefs: null,
+    keychain: { get: async () => null, set: async () => {}, delete: async () => {} },
   };
   const kept = {
     get: (key: string) => settings.get(key) ?? null,

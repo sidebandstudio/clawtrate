@@ -1,6 +1,6 @@
 # The push sender
 
-The push sender takes the engine's notifications to Apple's push service (APNs). It lives in [`packages/push-sender`](../../packages/push-sender). It runs at `https://push.clawtrate.dev`, which every released engine is built with (`PUSH_SENDER_URL` in `apps/desktop/packaging/release-beta.ts`) and every TestFlight build registers with (`EXPO_PUBLIC_CLAWTRATE_PUSH_URL`). Its APNs signing key is limited to `dev.clawtrate.mobile` and never enters the repository.
+The push sender takes the engine's notifications to Apple's push service (APNs). It lives in [`packages/push-sender`](../../packages/push-sender). It runs at `https://push.clawtrate.dev`, which every released engine is built with, the Mac app's own too (`PUSH_SENDER_URL` in `apps/desktop/packaging/release-beta.ts`) and every TestFlight build registers with (`EXPO_PUBLIC_CLAWTRATE_PUSH_URL`). Its APNs signing key is limited to `dev.clawtrate.mobile` and never enters the repository.
 
 ## Payload limits
 

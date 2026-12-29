@@ -35,6 +35,7 @@ import {
   taskNotifyChoice,
   taskOffUntil,
   TASK_NOTIFY_NOTE,
+  useBotNotificationSaves,
   useNotificationsSnapshot,
   type TaskChoice,
 } from "../notify.ts";
@@ -79,7 +80,7 @@ export function NotificationsSwitch({
     : until === null
       ? null
       : OFF_FOR_A_WHILE.off(until, now, snapshot.clock);
-  const systemOff = !deviceOff && snapshot.system === "off";
+  const systemWarning = !deviceOff && (snapshot.system === "off" || snapshot.system === "failed");
   return (
     <>
       {/* One row that carries the card's name: no label above it (rule 14). */}
@@ -93,7 +94,7 @@ export function NotificationsSwitch({
             <span className="b-row-main">
               <span className="b-notify-name">
                 <span id="bot-notify-label">Notifications</span>
-                {systemOff && (
+                {systemWarning && (
                   <WarnIcon className="b-notify-warn" data-testid="system-notify-off" />
                 )}
                 <InfoTip id="bot-notify-note" about="Notifications" />
@@ -103,7 +104,9 @@ export function NotificationsSwitch({
           ) : (
             <span className="b-notify-name">
               <span id="bot-notify-label">Notifications</span>
-              {systemOff && <WarnIcon className="b-notify-warn" data-testid="system-notify-off" />}
+              {systemWarning && (
+                <WarnIcon className="b-notify-warn" data-testid="system-notify-off" />
+              )}
               <InfoTip id="bot-notify-note" about="Notifications" />
             </span>
           )}
@@ -161,49 +164,37 @@ export function NotificationsRow({
 }) {
   const host = useBridge().notifications;
   const snapshot = useNotificationsSnapshot(host);
-  const [error, setError] = useState<{ botId: string; text: string } | null>(null);
   const field = useUntilField((whose) =>
     whose === botId ? snapshot && botOffUntil(snapshot, botId) : undefined,
   );
+  const { errors, save } = useBotNotificationSaves(host, field.refused);
   if (!host || !snapshot) return null;
-  const refused = (failure: unknown) => {
-    field.refused();
-    setError({
-      botId,
-      text: `Couldn't keep this: ${failure instanceof Error ? failure.message : String(failure)}`,
-    });
-  };
   const speak = (until: number) =>
     announce(offUntilAnnouncement(`for ${name}`, until, snapshot.clock));
-  const pause = (offFor: OffFor) => {
-    setError(null);
-    return host.setOffFor({ botId }, offFor);
-  };
+  const pause = (offFor: OffFor) => save(botId, host.setOffFor({ botId }, offFor));
   return (
     <NotificationsSwitch
       botId={botId}
       snapshot={snapshot}
-      error={error?.botId === botId ? error.text : null}
+      error={errors.get(botId) ?? null}
       field={field.isOf(botId) ? field : null}
       onPause={(offFor, timed) => {
         if (timed) field.open(botId);
         else field.close();
         void pause(offFor).then((kept) => {
           // With its time field open it is said on leaving that.
-          if (!timed) speak(botOffUntil(kept, botId)!);
-        }, refused);
+          if (!timed && kept) speak(botOffUntil(kept, botId)!);
+        });
       }}
-      onTime={(time) => pause(time).then(() => {}, refused)}
+      onTime={async (time) => {
+        await pause(time);
+      }}
       speak={speak}
       onToggle={(on) => {
-        setError(null);
         field.close();
-        void host
-          .setBot(botId, on)
-          .then(
-            () => announce(on ? `Notifications on for ${name}` : `Notifications off for ${name}`),
-            refused,
-          );
+        void save(botId, host.setBot(botId, on)).then((kept) => {
+          if (kept) announce(on ? `Notifications on for ${name}` : `Notifications off for ${name}`);
+        });
       }}
     />
   );
@@ -246,7 +237,7 @@ export function TaskNotificationsRow({
       redraw();
       if (end === null || end.task !== shown) return;
       if (end.refused !== null) {
-        refused();
+        refused(end.task);
         setError({ task: end.task, text: end.refused });
       } else if (typeof end.choice === "object") {
         // With its time field open it is said on leaving that.

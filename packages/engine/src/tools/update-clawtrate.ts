@@ -65,10 +65,11 @@ export const updateClawtrate = defineTool({
   name: "update_clawtrate",
   description:
     "Updates Clawtrate on the computer you run on to the newest version, as Update engine in " +
-    "Settings › Updates does. Use it only when the person asks for it. It restarts Clawtrate there, " +
-    "for about a minute. when idle, the usual one, waits until no bot is at work, you included, so " +
-    "finish your reply after it. when now stops every run at once, yours too, so it always asks the " +
-    "person on a card; use it only when they said not to wait. It doesn't update the Clawtrate app " +
+    "Settings › Updates does. Use it only when the person asks for it. It restarts Clawtrate there. " +
+    "This usually takes about a minute. With a long chat history it can take longer. when idle, the " +
+    "usual one, waits until no bot is at work, you included, so finish your reply after it. when " +
+    "now stops every run at once, yours too, so it always asks the person on a card; use it only " +
+    "when they said not to wait. It doesn't update the Clawtrate app " +
     "they are writing from: check_app_update downloads that. The task shows a line now, and " +
     "another after the restart that says whether it worked, so don't say yourself that it did. " +
     "cancel_update calls off one that still waits. Returns what was started, or why nothing was.",

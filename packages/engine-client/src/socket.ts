@@ -129,6 +129,7 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
       (each) => each === undefined || typeof each === "string",
     ),
   pong: () => true,
+  part: (f) => strings(f, ["text"]) && (f.last === undefined || f.last === true),
 };
 
 /** A frame the engine sent, or undefined for anything the client cannot fold. */

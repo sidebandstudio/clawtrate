@@ -24,6 +24,7 @@ import {
   EyeIcon,
   LockIcon,
 } from "../icons.tsx";
+import { focusNextFrame } from "../chat-focus.ts";
 import { Markdown } from "../Markdown.tsx";
 import { unmarkedChangeWords } from "../others-chat-words.ts";
 import { FILE_TITLE, useInstructionsEditor } from "../bots/Instructions.tsx";
@@ -252,7 +253,7 @@ function Sheet({
       event.preventDefault();
       event.stopPropagation();
       setPreview(false);
-      requestAnimationFrame(() => area.current?.focus());
+      focusNextFrame(() => area.current);
     } else if (event.key === "Escape" && wide) {
       // The width goes back before Escape closes anything else.
       event.preventDefault();
@@ -282,7 +283,7 @@ function Sheet({
               data-size="sm"
               onClick={() => {
                 setPreview(false);
-                requestAnimationFrame(() => area.current?.focus());
+                focusNextFrame(() => area.current);
               }}
             >
               <EditIcon /> Edit
@@ -448,7 +449,7 @@ function Sheet({
             disabled={!unsaved || saving}
             onClick={() => {
               editor.discard(read.name);
-              requestAnimationFrame(() => area.current?.focus());
+              focusNextFrame(() => area.current);
             }}
           >
             Cancel

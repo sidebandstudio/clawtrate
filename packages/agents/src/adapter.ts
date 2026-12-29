@@ -1,11 +1,22 @@
 // What every agent adapter offers. Code above an adapter reads its capabilities and its events and
 // never asks which agent it is.
 
+import type { ProgramNeeds } from "./find.ts";
 import type { Blocked, BotRules } from "./rules.ts";
 import type { OwnSettings } from "./settings-files.ts";
 
 /** A permission mode the agent enforces itself. An adapter never fakes one by answering for the person. */
 export type PermissionMode = "read-only" | "ask" | "auto-edit" | "full-access";
+
+/**
+ * Whether the agent these are of offers no `ask` where it runs, though it takes permission modes
+ * (`AsksNotYetError`). One that asks as its own settings say takes none, and isn't meant.
+ */
+export const asksNotYet = (capabilities: AgentCapabilities | undefined): boolean =>
+  capabilities !== undefined &&
+  capabilities.ownPermissions !== true &&
+  capabilities.permissionModes.length > 0 &&
+  !capabilities.permissionModes.includes("ask");
 
 export interface AgentCapabilities {
   /** Text can be added to a turn while it runs. */
@@ -358,9 +369,10 @@ export interface DeviceSignIn {
   readonly exited: Promise<void>;
 }
 
+/** `find-late`: the look for the program took too long, so nothing was started. */
 export type DeviceSignInStart =
   | { readonly started: DeviceSignIn }
-  | { readonly failed: "not-found" | "device-off" | "could-not-start" };
+  | { readonly failed: "not-found" | "device-off" | "could-not-start" | "find-late" };
 
 export interface LookInput {
   readonly env: Readonly<Record<string, string>>;
@@ -405,12 +417,14 @@ export type AgentLook =
    * `signedIn` is left out when nothing the program gave says whether it is signed in.
    * `onlyFree`, only then: it has no sign-in, and every model it can run is one of its own free ones.
    * `needs` is what a newer version of the program is needed for: any bot (`runs`), or one that
-   * asks before changes (`asks`). `untried` is the first number of a version too new to have been
+   * asks before changes (`asks`), and `tooOld` is then the version it said; `version` when it
+   * should have said one and didn't. `untried` is the first number of a version too new to have been
    * tried here: no bot runs on it, and nothing else of the program was looked at.
    */
   | {
       readonly found: true;
-      readonly needs?: "runs" | "asks";
+      readonly needs?: ProgramNeeds;
+      readonly tooOld?: string;
       readonly untried?: number;
       readonly signedIn?: boolean;
       readonly signedOutBecause?: "unreachable";
@@ -490,6 +504,8 @@ export interface SteerInput {
   readonly text: string;
   readonly files?: readonly TurnFile[];
   readonly links?: readonly TurnLink[];
+  /** Called once the program has the words, which it may take only later. */
+  readonly written?: () => void;
 }
 
 export interface TurnInput {
@@ -517,16 +533,61 @@ export interface TurnInput {
   readonly choice?: TurnChoice;
 }
 
+/** What a program said of input after its time to answer was over; `why` is its refusal's words. */
+export type LateAnswer = { readonly took: true } | { readonly took: false; readonly why: string };
+
+/**
+ * Input went to the agent's program, which never said whether it took it: it ended first, its
+ * session was closed, or, with `later`, it runs and didn't answer in time. `later` is its answer,
+ * if one still comes, and undefined once none can.
+ */
+export class UnansweredError extends Error {
+  readonly later: Promise<LateAnswer | undefined> | undefined;
+  constructor(message: string, later?: Promise<LateAnswer | undefined>) {
+    super(message);
+    this.name = "UnansweredError";
+    this.later = later;
+  }
+}
+
+/** An answer the program was handed nothing of: its request is open there still, for another. */
+export class NotTakenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NotTakenError";
+  }
+}
+
 export type RequestAnswer = { readonly optionId: string } | { readonly text: string };
 
 export interface AgentSession {
   /** A new listener first receives the session's current state. Returns the unsubscribe. */
   subscribe(listener: (event: AgentEvent) => void): () => void;
+  /**
+   * Resolves once the program has shown that it started, or has ended, and never rejects. Only for a
+   * session handed over before that is known. A program that ends before this resolves was given
+   * nothing: the session is closed by then, or its next turn says why.
+   */
+  started?(): Promise<void>;
   startTurn(input: TurnInput): Promise<void>;
-  /** Rejects when the adapter's capabilities say it cannot steer. */
+  /**
+   * Resolves once the agent took the input, which can be long after it was `written`: a program takes
+   * it as it next asks its model. One that never says so took it when its turn finishes. Rejects
+   * when the adapter's capabilities say it cannot steer. An `UnansweredError` says that the agent may
+   * have the input all the same; any other rejection, that it hasn't taken it and won't.
+   */
   steerTurn(input: SteerInput): Promise<void>;
   interruptTurn(): Promise<void>;
-  respond(input: { readonly requestId: string; readonly answer: RequestAnswer }): Promise<void>;
+  /**
+   * Resolves once the program has been handed the answer. A program that takes the answers to what it
+   * asked together at once says which requests' it was handed by now: none while it still waits for
+   * another. One that says nothing was handed this one. Throws `NotTakenError` only where the
+   * request is known to wait still; after any other throw the program may have the answer.
+   */
+  respond(input: {
+    readonly requestId: string;
+    readonly answer: RequestAnswer;
+  }): Promise<readonly string[] | void>;
   close(): Promise<void>;
   /**
    * Asks the running program for its plan's limits, sending nothing to a model. Undefined when it
@@ -552,6 +613,8 @@ export interface SessionEvent {
    * `ready`, it was; with `closed`, it could not be.
    */
   readonly retired?: true;
+  /** With `closed`, when no turn went on that could say it: why the program ended, when known. */
+  readonly failure?: TurnFailure;
   /**
    * With the agent's session id: the model, effort and speed tier the program said it started the
    * session on, as it said them; each left out when it said none.
@@ -566,6 +629,14 @@ export interface TurnStartedEvent {
   readonly turnId: string;
 }
 
+/** Settings confirmed by the program at dispatch, after any per-turn changes. */
+export interface TurnSettingsEvent {
+  readonly type: "turn_settings";
+  readonly turnId: string;
+  readonly model: string;
+  readonly effort?: string;
+}
+
 export interface MessageEvent {
   readonly type: "message";
   readonly turnId: string;
@@ -573,6 +644,8 @@ export interface MessageEvent {
   /** The whole text so far. */
   readonly text: string;
   readonly streaming: boolean;
+  /** The turn ended with this stream still open. Its last piece stays in the chat. */
+  readonly unfinished?: true;
   /** When the program distinguishes progress from parts of its answer. */
   readonly phase?: "commentary" | "partial_answer" | "final_answer";
   /** When one response comes as several whole text blocks, their common id. */
@@ -646,6 +719,20 @@ export interface RequestOption {
 export type RequestStatus = "open" | "answered" | "dismissed";
 
 /**
+ * One place on the computer a call runs on: where it really is, links followed, when the call was
+ * asked about.
+ */
+export interface AskedPlace {
+  /** Its own name: "june.pdf". */
+  readonly name: string;
+  /** The folder it is in, whole, in short from the user's own folder: "~/Documents". */
+  readonly folder: string;
+  readonly search?: true;
+  /** The path the call gave is this place's own, whole: no link, and nothing left out of it. */
+  readonly asGiven?: true;
+}
+
+/**
  * What an approval asks to do, taken from the call itself: a command and its text, a change and
  * its files, a tool and its name, or more access. None where the call shows no such thing.
  */
@@ -657,9 +744,21 @@ export interface RequestAction {
   readonly tool?: string;
   /**
    * Why the program says it asks, in its own words: Codex gives one with a command or a change,
-   * Claude Code a command's description.
+   * Claude Code a command's description. Or the engine's words in their place (`botReason`).
    */
   readonly reason?: string;
+  /** `reason` is the program's own words, none of the engine's. */
+  readonly botReason?: true;
+  /**
+   * On a command that starts in the bot's folder: that folder, where the command names it, else "."
+   * with a `botReason`. Left out where it starts elsewhere, or where that isn't known.
+   */
+  readonly folder?: string;
+  /**
+   * On a tool that reads: the one file it reads, or with `search` the one folder or file it
+   * searches. Left out where the call doesn't come down to one place, or not for sure.
+   */
+  readonly place?: AskedPlace;
   /**
    * Its command, its one path or its tool's name tells this call apart from every other, uncut: a
    * person may allow it for good (`allowedOf`). A path is the bot's folder's.
@@ -786,17 +885,33 @@ export type TurnFailure =
     }
   /** `not_found`: the agent's program is not on this computer. */
   | {
-      readonly kind: "not_found" | "not_signed_in" | "process_ended" | "busy";
+      readonly kind: "not_found" | "not_signed_in" | "busy";
       readonly message?: string;
+    }
+  /**
+   * `tooOld`: the program ended before it said anything, and its version is older than any its bots
+   * run on. A mark, so an engine from before it takes a machine's failure as it always did.
+   * `unsure`: it never showed that it started, so whether it has the turn's message isn't known.
+   */
+  | {
+      readonly kind: "process_ended";
+      readonly message?: string;
+      readonly tooOld?: true;
+      readonly unsure?: true;
     }
   /**
    * `tooLong`: the program said its conversation no longer fits its model. A mark on `other`, not a
    * kind of its own, so an engine from before it takes a machine's failure as it always did.
    * `acted`, beside it: the program did something in the turn that none of the turn's events show.
+   * `conversationGone`: it doesn't have the conversation any more, and the session closes. `acted`,
+   * beside it: it had begun with the turn.
    * `rulesNotHeld`: the program can't be held to a rule of the bot's, or couldn't be asked, and
    * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
    * `rulesNotTaken`: the program doesn't say it runs by the rules of the bot's permission mode, so
-   * nothing was sent. The next turn starts it anew. `rulesLeft`: it left them in the turn.
+   * nothing was sent. The next turn starts it anew. `toolTwice`, beside it: the person's own tool
+   * under this name of the program's own can't be left out. `stillLoading`, beside it: the program
+   * was still loading what the person added to it, and the next turn goes on with it.
+   * `rulesLeft`: it left them in the turn.
    * `rulesOverruled`: an administrator's settings are stronger than those rules. `notChecked`: it did
    * something for a bot that asks before changes that was never put to the engine.
    * `notKept`: the program didn't say it started with no tool but those an `ownFolderOnly` session has.
@@ -804,27 +919,38 @@ export type TurnFailure =
    * `folderChanged`: the program can't go on as its folder is now, and starts anew with the next turn.
    * Who began the turn decides the line for the person (`folderChangedLine`). `message` is a person's,
    * for an engine from before the mark.
+   * `tooOldToAsk`: the program is too old for a bot that asks before changes to go on where it works.
    */
   | {
       readonly kind: "other";
       readonly message?: string;
       readonly requestLimit?: true;
       readonly tooLong?: true;
+      readonly conversationGone?: true;
       readonly acted?: true;
       readonly rulesNotHeld?: true;
       readonly rulesNotTaken?: true;
+      readonly toolTwice?: string;
+      readonly stillLoading?: true;
       readonly rulesLeft?: true;
       readonly rulesOverruled?: true;
       readonly notChecked?: true;
       readonly notKept?: true;
       readonly notLimited?: true;
       readonly folderChanged?: true;
+      readonly tooOldToAsk?: true;
     }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the
    * exact one confirmed when the prompt was sent: that attempt's, not a sign-out of the program.
+   * `withoutPlugins`: the bot works without the person's plugins, which can bring a sign-in.
    */
-  | { readonly kind: "auth_required"; readonly choice?: string; readonly message?: string }
+  | {
+      readonly kind: "auth_required";
+      readonly choice?: string;
+      readonly message?: string;
+      readonly withoutPlugins?: true;
+    }
   /** The program would not run the turn's model, effort or speed; `message`, its own words. */
   | { readonly kind: "model_refused"; readonly message?: string }
   /** The agent did not answer this step of the protocol in time. */
@@ -882,12 +1008,22 @@ export interface UsageEvent {
   readonly covers?: "whole" | "part";
 }
 
+/**
+ * The turn waits for the program to load the tools the person added to it, before its message goes:
+ * said once that has taken `LOADING_SAID_MS`, and again when the wait is over but by the turn's end.
+ */
+export interface LoadingEvent {
+  readonly type: "loading";
+  readonly turnId: string;
+  readonly loading: boolean;
+}
+
 /** What a bot can do without of its folder, in the order it is said. */
 export const FOLDER_PARTS = ["helpers", "commands", "tools", "plugins"] as const;
 export type FolderPart = (typeof FOLDER_PARTS)[number];
 
 /** What a bot can do without on its program while it asks first, wherever it works. */
-export const ASK_PARTS = ["helpers"] as const;
+export const ASK_PARTS = ["helpers", "agent", "tools", "plugins"] as const;
 export type AskPart = (typeof ASK_PARTS)[number];
 
 /**
@@ -897,7 +1033,8 @@ export type AskPart = (typeof ASK_PARTS)[number];
  * own settings (`folder_asks_each`) or works without them (`folder_settings_off`: `missing`, the
  * other parts of it the bot does without, and `skills`, whether some or all of its skills are left
  * out; `mark` is another once those are; `helpers` is for an engine from before `missing`), what it does
- * without in any folder while it asks first (`asks_without`), or, for a session given the engine's `toolServer`,
+ * without in any folder while it asks first (`asks_without`), that a file wasn't read because its
+ * question didn't say which it is (`file_unsaid`), or, for a session given the engine's `toolServer`,
  * that the server it has under that server's name is up (`engine_tools_ready`). Whether that
  * server is the engine's is the engine's to know: it heard from the session, or it did not. One
  * said before anyone listened is given to the first listener, at most `UNHEARD_NOTICES` of them.
@@ -917,6 +1054,7 @@ export interface NoticeEvent {
         readonly skills?: "some" | "all";
       }
     | { readonly kind: "asks_without"; readonly parts: readonly AskPart[] }
+    | { readonly kind: "file_unsaid" }
     | { readonly kind: "engine_tools_ready" };
 }
 
@@ -932,11 +1070,13 @@ export const STOP_TASKS_WAIT_MS = 15_000;
 export type AgentEvent =
   | SessionEvent
   | TurnStartedEvent
+  | TurnSettingsEvent
   | MessageEvent
   | WorkItemEvent
   | RequestEvent
   | TurnEndedEvent
   | UsageEvent
+  | LoadingEvent
   | LimitsEvent
   | CommandsEvent
   | ToolsEvent

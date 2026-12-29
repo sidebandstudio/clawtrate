@@ -5,7 +5,15 @@
 // width, and the middle in light; then the behaviour on the same scene
 // (apps/desktop/src/fixture/bot-files.ts, all of it made up).
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pressFileRow,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -49,14 +57,29 @@ async function rest(page: Page) {
 type Item = { id: string; files?: Array<{ name: string }> };
 type Fixture = {
   clawtrateFixture: {
+    invoke(command: { type: string; artifactId?: string }): Promise<unknown>;
     setState(change: (state: { transcripts: Record<string, { items: Item[] }> }) => unknown): void;
   };
 };
 
+const reportGone = (page: Page, delay = false) =>
+  page.evaluateHandle((wait) => {
+    const bridge = (window as unknown as Fixture).clawtrateFixture;
+    const invoke = bridge.invoke.bind(bridge);
+    const report = "artifact_managed_media_2f6c1d0a-7b3e-4c59-8e21-5a9d0b7c3e14";
+    const { promise, resolve } = Promise.withResolvers<void>();
+    if (!wait) resolve();
+    bridge.invoke = (command) =>
+      command.type === "readChatFile" && command.artifactId === report
+        ? promise.then(() => ({ status: "failed", message: "This file is gone.", gone: true }))
+        : invoke(command);
+    return resolve;
+  }, delay);
+
 /** Change the open task's history as a new message or a reread would. */
-const history = (page: Page, change: string, name?: string) =>
+const history = (page: Page, change: string, ...names: string[]) =>
   page.evaluate(
-    ([task, kind, file]) => {
+    ([task, kind, files]) => {
       (window as unknown as Fixture).clawtrateFixture.setState((state) => {
         const transcript = state.transcripts[task!]!;
         const items =
@@ -82,12 +105,16 @@ const history = (page: Page, change: string, name?: string) =>
             : kind === "leave"
               ? transcript.items.map((item) => ({
                   ...item,
-                  ...(item.files ? { files: item.files.filter((each) => each.name !== file) } : {}),
+                  ...(item.files
+                    ? { files: item.files.filter((each) => !files.includes(each.name)) }
+                    : {}),
                 }))
-              : // Only `file` is left of what the bot handed over.
+              : // Keep only the named files.
                 transcript.items.map((item) => ({
                   ...item,
-                  ...(item.files ? { files: item.files.filter((each) => each.name === file) } : {}),
+                  ...(item.files
+                    ? { files: item.files.filter((each) => files.includes(each.name)) }
+                    : {}),
                 }));
         return {
           ...state,
@@ -95,12 +122,49 @@ const history = (page: Page, change: string, name?: string) =>
         };
       });
     },
-    [TASK, change, name ?? ""] as const,
+    [TASK, change, names] as const,
   );
 
 for (const size of [WIDE, PHONE]) {
   test.describe(`reader steps ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+
+    test("#1501: Next and Previous follow both formats on the report card before the rota", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=artifact-document&${OTTO_DISK}&panel=closed`, "dark");
+      // The rota arrived between the two formats of the report.
+      await page.evaluate((task) => {
+        (window as unknown as Fixture).clawtrateFixture.setState((state) => {
+          const transcript = state.transcripts[task]!;
+          const items = [...transcript.items];
+          const word = items.findIndex((item) => item.files?.[0]?.name === "trail-report.docx");
+          if (word < 0 || items[word + 1]?.files?.[0]?.name !== "crew-rota.docx")
+            throw new Error("Expected the Word report followed by the rota.");
+          [items[word], items[word + 1]] = [items[word + 1]!, items[word]!];
+          return {
+            ...state,
+            transcripts: { ...state.transcripts, [task]: { ...transcript, items } },
+          };
+        });
+      }, TASK);
+      await pressFileRow(
+        page,
+        page.getByRole("button", { name: "Preview trail-report.pdf from chat" }),
+      );
+      await next(page).click();
+      await expect(heading(page)).toHaveText("trail-report.docx");
+      await expect(place(page)).toHaveText("File 8 of 9");
+      await expect(reader(page)).toHaveAttribute("data-state", "content");
+      await rest(page);
+      await expect(reader(page).locator(".files-head")).toHaveScreenshot(
+        `reader-steps-formats-dark-${size.name}.png`,
+      );
+      await next(page).click();
+      await expect(heading(page)).toHaveText("crew-rota.docx");
+      await previous(page).click();
+      await expect(heading(page)).toHaveText("trail-report.docx");
+    });
 
     for (const [where, name, words] of [
       ["middle", "disk-report.md", "File 5 of 8"],
@@ -136,6 +200,91 @@ test.describe("reader steps light", () => {
 
 test.describe("reader steps behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  for (const focus of ["Next", "composer"]) {
+    const outcome = focus === "Next" ? "focus moves to the preview" : "focus stays in the composer";
+    test(`#1501: when a late reply removes the file buttons, ${outcome}`, async ({ page }) => {
+      await open(page);
+      const reply = await reportGone(page, true);
+      await history(page, "only", "disk-report.md", "disk_sizes.py");
+      await opener(page, "disk-report.md").click();
+      await expect(reader(page)).toHaveAttribute("data-state", "loading");
+      await next(page).click();
+      const preview = reader(page).locator(".reader-body");
+      await expect(preview).toBeVisible();
+      await expect(next(page)).toBeFocused();
+      const composer = page.getByTestId("composer-input");
+      if (focus === "composer") await composer.focus();
+      await reply.evaluate((release) => release());
+      await expect(steps(page)).toHaveCount(0);
+      await expect(focus === "Next" ? preview : composer).toBeFocused();
+    });
+  }
+
+  for (const source of ["chat", "Sent in chat"]) {
+    test(`#1501: the reader opened from ${source} skips a file found gone during comparison`, async ({
+      page,
+    }) => {
+      const chat = source === "chat";
+      await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=open&tab=files&files=loaded`);
+      await reportGone(page);
+      if (chat) await show(page, "disk_sizes.py");
+      else
+        await page
+          .getByTestId("sent-in-chat")
+          .locator(".file-row")
+          .filter({ hasText: "disk_sizes.py" })
+          .click();
+      await expect(place(page)).toHaveText(chat ? "File 6 of 8" : "File 3 of 8");
+      await reader(page).getByTestId("reader-compare").click();
+      await reader(page).locator(".compare-choice").filter({ hasText: "disk-report.md" }).click();
+      await expect(reader(page).locator(".reader-compare")).toContainText("couldn't be read");
+      await expect(place(page)).toHaveText(chat ? "File 5 of 7" : "File 3 of 7");
+      await (chat ? previous(page) : next(page)).click();
+      await expect(heading(page)).toHaveText("route.csv");
+    });
+  }
+
+  for (const name of ["disk_sizes.py", "cleanup.log"]) {
+    test(`#1501: stepping to ${name} alone focuses its preview or Back and a later arrival leaves focus there`, async ({
+      page,
+    }) => {
+      await open(page);
+      await reportGone(page);
+      await history(page, "only", "disk-report.md", name);
+      await show(page, "disk-report.md");
+      await next(page).click();
+      await expect(heading(page)).toHaveText(name);
+      await expect(steps(page)).toHaveCount(0);
+      const target =
+        name === "cleanup.log"
+          ? reader(page).getByRole("button", { name: "Back to this task's files" })
+          : reader(page).locator(".reader-body");
+      await expect(target).toBeFocused();
+      await history(page, "arrive");
+      await expect(place(page)).toHaveText("File 1 of 2");
+      await expect(target).toBeFocused();
+    });
+  }
+
+  test("#1501: leaving a gone file announces the position shown on the new file", async ({
+    page,
+  }) => {
+    await open(page);
+    await reportGone(page);
+    const announcement = page.getByTestId("work-announcer");
+    await show(page, "disk-report.md");
+    await expect(reader(page).getByTestId("artifact-failed")).toContainText("This file is gone.");
+    await next(page).click();
+    await expect(place(page)).toHaveText("File 5 of 7");
+    await expect(announcement).toHaveText("disk_sizes.py, File 5 of 7");
+    await show(page, "disk-report.md");
+    await previous(page).click();
+    await expect(place(page)).toHaveText("File 4 of 7");
+    await expect(announcement).toHaveText("route.csv, File 4 of 7");
+    await next(page).click();
+    await expect(heading(page)).toHaveText("disk_sizes.py");
+  });
 
   test("F-633: Next opens the file below in the conversation and the place reads File 2 of 8, passing by files that can't be opened; focus stays on Next and the new file and place are announced", async ({
     page,

@@ -3,6 +3,7 @@
 
 import { realpath, stat } from "node:fs/promises";
 import {
+  asksNotYet,
   COULD_NOT_LOOK,
   type AgentAdapter,
   type AskOnceAnswer,
@@ -15,6 +16,7 @@ import {
   type DeviceSignInInput,
   type DeviceSignInStart,
   type LookInput,
+  type PermissionMode,
   type OpenSessionInput,
   type SignInAccount,
   type SignInInput,
@@ -22,8 +24,9 @@ import {
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { Secrets } from "../codex/scrub.ts";
-import { spawnCodex as spawnStdio, type CodexProcess } from "../codex/transport.ts";
+import { exitOf, spawnCodex as spawnStdio, type CodexProcess } from "../codex/transport.ts";
 import {
+  AsksNotYetError,
   ProgramNeedsError,
   programNeedsLine,
   ProgramNotFoundError,
@@ -51,7 +54,7 @@ import { askLocal } from "./local-status.ts";
 import type { OpenCodeRule } from "./opencode-rules.ts";
 import { ACP_ERRORS, isFrom } from "./protocol.ts";
 import { AcpRpcError } from "./rpc.ts";
-import { AcpSession, exitOf, RETIRED_EXIT_MS, shownId, type StartedProgram } from "./session.ts";
+import { AcpSession, RETIRED_EXIT_MS, shownId, type StartedProgram } from "./session.ts";
 
 export interface AcpAdapterOptions {
   readonly agent: AcpAgent;
@@ -121,6 +124,10 @@ function takesOf(
     throw new ProgramNeedsError(programNeedsLine(agent.name, needs), needs);
   return version !== null && isFrom(version, agent.from!.runs) ? "local" : "none";
 }
+
+/** What a look says of the program's version (`AgentLook`): too old, too new, or not heard. */
+type VersionLook = Pick<Extract<AgentLook, { needs?: unknown }>, "needs" | "tooOld" | "untried">;
+const UNHEARD: VersionLook = { needs: "version" };
 
 /** A version the program said, and of which file (`fileOf`); none when that could not be read. */
 interface SaidVersion {
@@ -209,7 +216,7 @@ export class AcpAdapter implements AgentAdapter {
    * the protocol has neither.
    */
   capabilities(): AgentCapabilities {
-    const permissionModes = this.#options.agent.permissionModes ?? [];
+    const permissionModes = this.#permissionModes();
     return {
       canSteer: false,
       canResumeAfterRestart: this.#options.agent.canResumeAfterRestart,
@@ -221,6 +228,15 @@ export class AcpAdapter implements AgentAdapter {
     };
   }
 
+  /** The permission modes the agent takes on the system its program runs on. */
+  #permissionModes(): readonly PermissionMode[] {
+    const { permissionModes = [], asksNotOn = [] } = this.#options.agent;
+    const { platform } = this.#options.host ?? THIS_HOST;
+    return asksNotOn.includes(platform)
+      ? permissionModes.filter((mode) => mode !== "ask")
+      : permissionModes;
+  }
+
   /**
    * One process a session. Resolves once the conversation is started, loaded or resumed. Fails
    * with `ProgramNotFoundError` when the program is not there to start, and `SignInNeededError`
@@ -228,6 +244,8 @@ export class AcpAdapter implements AgentAdapter {
    */
   async openSession(given: OpenSessionInput): Promise<AgentSession> {
     const { agent } = this.#options;
+    if (given.permissionMode === "ask" && asksNotYet(this.capabilities()))
+      throw new AsksNotYetError(`${agent.name} doesn't ask before changes on this system yet`);
     // Taken once, before anything is awaited: a change to the caller's object later changes nothing.
     const mode = given.permissionMode && agent.sessionModes?.[given.permissionMode];
     const input: OpenSessionInput = {
@@ -245,7 +263,7 @@ export class AcpAdapter implements AgentAdapter {
     if (cannot.length > 0) throw new RulesNotHeldError(notHeldLine(agent.name, cannot));
     if (
       input.permissionMode !== undefined &&
-      !(agent.permissionModes ?? []).includes(input.permissionMode)
+      !this.#permissionModes().includes(input.permissionMode)
     )
       throw new Error(
         `${agent.name} does not offer the permission mode ${shownId(input.permissionMode)}`,
@@ -322,6 +340,8 @@ export class AcpAdapter implements AgentAdapter {
           throw error;
         }
         process.transport.onExit(() => file?.drop());
+        /** What it answers once it has loaded, while it is asked: the next turn waits for the same. */
+        let loading: Promise<unknown> | undefined;
         /** It can be updated after its version was read: what it reports is held to the same. */
         const reports = (said: string) => {
           if (isFrom(said, "0.0.0") === undefined || takesOf(said, input, agent) === takes) return;
@@ -336,13 +356,55 @@ export class AcpAdapter implements AgentAdapter {
             freeLimit: async (id: string) =>
               limit!.read(await askProgram(access, limit!.path(input.cwd)), id, Date.now()),
           }),
+          ...(agent.otherFolder !== undefined &&
+            takes !== "none" && {
+              otherFolder: async (id: string) => {
+                const { path, read } = agent.otherFolder!;
+                return read(await askProgram(access, path(input.cwd, id)), input.cwd);
+              },
+            }),
+          ...(agent.gone !== undefined &&
+            takes !== "none" && {
+              gone: async (id: string) => {
+                const { path, read } = agent.gone!;
+                return read(await askProgram(access, path(input.cwd, id), undefined, false, 404));
+              },
+            }),
+          ...(agent.openQuestion !== undefined &&
+            takes === "all" && {
+              openQuestion: async (id: string, callId: string) => {
+                const { paths, read, refusal } = agent.openQuestion!;
+                const asked = paths(input.cwd).map((path) => askProgram(access, path));
+                const { says, refuse } = read(await Promise.all(asked), input.cwd, id, callId);
+                if (refuse !== undefined) await askProgram(access, refuse, refusal);
+                return says;
+              },
+            }),
+          ...(agent.saysNo !== undefined &&
+            takes === "all" && {
+              refuse: async (id: string, callId: string) => {
+                const { path, read, refusal } = agent.saysNo!;
+                const open = await askProgram(access, path(input.cwd));
+                const refuse = read(open, input.cwd, id, callId);
+                if (refuse !== undefined) await askProgram(access, refuse, refusal);
+              },
+            }),
           ...(rules !== undefined &&
             input.permissionMode !== undefined &&
             agent.sessionModes?.[input.permissionMode] !== undefined && {
-              rulesInForce: async (id: string) => {
+              rulesInForce: async (id, inTime) => {
+                loading ??= askProgram(access, rules.loaded(input.cwd), undefined, true).finally(
+                  () => (loading = undefined),
+                );
+                const last = loading;
                 const asked = rules.paths(input.cwd, id).map((path) => askProgram(access, path));
-                const said = rules.read(await Promise.all(asked), held, bound);
-                if (typeof said !== "object") return said;
+                const answers = await Promise.all(asked);
+                if (answers.includes(undefined)) return undefined;
+                const loaded = await inTime(last);
+                if (loaded === undefined) return { stillLoading: true };
+                const said = rules.read([...answers, loaded.answer], held, bound);
+                if (typeof said !== "object" || "toolTwice" in said) return said;
+                if ("without" in said) return said.without;
                 theirs = said.theirs;
                 return "again";
               },
@@ -547,8 +609,8 @@ export class AcpAdapter implements AgentAdapter {
     const run = async (): Promise<AgentLook> => {
       try {
         // Before anything else of it runs: on a version not tried here, nothing else does.
-        const { version, asked } = await this.#lookVersion(program, input, host);
-        const early = version === undefined ? undefined : this.#cannot(version);
+        const { version, asked, unheard } = await this.#lookVersion(program, input, host);
+        const early = version === undefined ? unheard && UNHEARD : this.#cannot(version);
         if (early?.untried !== undefined) return { found: true, ...early };
         const before = this.#said;
         /** What its version keeps from it: as a start in this look read it since, if one did. */
@@ -625,13 +687,13 @@ export class AcpAdapter implements AgentAdapter {
    * file is as it was and that version runs every bot; else what the program says now, `asked` too
    * when it can be read. One that can't run every bot is asked again each time, as an update can
    * leave the file that was found as it was. When no answer comes in time, what was kept of the
-   * same file stands.
+   * same file stands; with nothing kept, it is `unheard`.
    */
   async #lookVersion(
     program: string,
     { cwd, env, signal }: LookInput,
     host: LaunchHost,
-  ): Promise<{ version?: string; asked?: string }> {
+  ): Promise<{ version?: string; asked?: string; unheard?: true }> {
     const { agent } = this.#options;
     if (agent.from === undefined) return {};
     const launch = launchWith(agent, program, { cwd, env, instructions: "" }, host);
@@ -643,16 +705,18 @@ export class AcpAdapter implements AgentAdapter {
     const asked = await this.#versionOf(launch, agent, signal, LOOK_VERSION_DEADLINE_MS);
     if (typeof asked === "string")
       return { version: asked, ...(majorOf(asked) !== undefined && { asked }) };
-    return kept === undefined ? {} : { version: kept };
+    if (kept !== undefined) return { version: kept };
+    // A scripted program has none to say.
+    return asked === undefined ? {} : { unheard: true };
   }
 
   /** What a program of `version` can't do here, as a look says it (`AgentLook`). */
-  #cannot(version: string): { untried?: number; needs?: "runs" | "asks" } {
+  #cannot(version: string): VersionLook {
     const { agent } = this.#options;
     const untried = agent.majors && untriedMajor(version, agent.majors);
     if (untried !== undefined) return { untried };
     const needs = needsOf(version, agent);
-    return needs === "runs" || needs === "asks" ? { needs } : {};
+    return needs === undefined ? {} : { needs, tooOld: version };
   }
 
   /**

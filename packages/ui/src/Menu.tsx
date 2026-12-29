@@ -23,6 +23,7 @@ export type MenuEntry =
     }
   | {
       kind: "radio";
+      icon?: ReactNode;
       label: string;
       checked: boolean;
       onSelect: () => void;
@@ -126,6 +127,12 @@ export function Menu({
     const menu = ref.current;
     if (!menu) return;
     const margin = 8;
+    // A menu anchored to one side of its button can run past the window's other edge at phone
+    // width (#6243). Shift it back in; a menu in a hidden rail has no width and stays put.
+    menu.style.translate = "";
+    const { left, right, width } = menu.getBoundingClientRect();
+    const shift = width && Math.max(margin - left, Math.min(0, window.innerWidth - margin - right));
+    if (shift) menu.style.translate = `${shift}px`;
     // Windows keeps its title row even in full screen. Use the whole list's height, including
     // what scrolls, so both bounds follow a change of zoom while the menu is open.
     if (menu.matches(':root[data-host="desktop"][data-platform="win32"] .rail-menu')) {
@@ -142,7 +149,7 @@ export function Menu({
     const { top, height } = menu.getBoundingClientRect();
     const fits = Math.max(margin, window.innerHeight - margin - height);
     if (top > fits) menu.style.top = `${fits}px`;
-  }, [fitWindow, entries, style?.top, style?.bottom]);
+  }, [fitWindow, entries, style?.top, style?.bottom, style?.left, style?.right]);
 
   // Whether the menu had focus: true when focus lands in it, false when focus lands on anything
   // else. A focused row that is removed moves focus to the page with no focus event, so this still
@@ -321,6 +328,7 @@ export function Menu({
                   tabIndex={-1}
                   onClick={entry.disabled ? undefined : entry.onSelect}
                 >
+                  {entry.icon}
                   <span className="menu-item-text">
                     {entry.label}
                     {entry.note && <span className="menu-note">{entry.note}</span>}

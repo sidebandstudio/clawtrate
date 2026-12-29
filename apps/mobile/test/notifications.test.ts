@@ -6,7 +6,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import type { ClawtrateState, WebSocketLike } from "@clawtrate/core";
+import type { ClawtrateState, KeyValueStore, WebSocketLike } from "@clawtrate/core";
 import { createEngineClient, type EngineClient, type EngineSocket } from "@clawtrate/engine-client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -16,6 +16,7 @@ import { pairLink } from "../../../packages/engine/src/serve.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { EngineSession } from "../src/host/engine-session.ts";
 import type { IosHost } from "../src/host/index.ts";
+import type { Pickers } from "../src/host/pickers.ts";
 import {
   apnsEnvironment,
   pushSender,
@@ -62,18 +63,25 @@ vi.mock("expo", () => ({
   requireNativeModule: () => ({ isSimulator: () => false, sweep: async () => {} }),
 }));
 vi.mock("expo-application", () => ({ nativeApplicationVersion: "0.2.42" }));
-vi.mock("expo-crypto", () => ({ randomUUID, getRandomBytes: randomBytes }));
+vi.mock("expo-crypto", async (actual) => ({
+  ...(await actual<object>()),
+  randomUUID,
+  getRandomBytes: randomBytes,
+}));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-file-system", () => ({ Directory: class {}, Paths: {} }));
 vi.mock("expo-image-picker", () => ({}));
 vi.mock("expo-secure-store", () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
   getItem: () => null,
+  setItemAsync: vi.fn(async () => {}),
   deleteItemAsync: async () => {},
 }));
 vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
 vi.mock("../src/host/index.ts", () => {
   const iosHost: Partial<IosHost> = {
+    // A joined session's drafts keep their files' copies in a folder: none here.
+    pickers: { kept: () => [], keptFolders: () => {} } as Partial<Pickers> as Pickers,
     createWebSocket: (url) => {
       host.opened.push(url);
       // Nothing listens on port 9 (discard).
@@ -154,6 +162,14 @@ const server = createServer((request, response) => {
     response.writeHead(200).end();
   });
 });
+
+/** This phone's Keychain, kept across launches. */
+const keychainItems = new Map<string, string>();
+const keychain: KeyValueStore = {
+  get: async (key) => keychainItems.get(key) ?? null,
+  set: async (key, value) => void keychainItems.set(key, value),
+  delete: async (key) => void keychainItems.delete(key),
+};
 
 const system: PushHost["system"] = {
   permission: async () => host.permission,
@@ -308,6 +324,7 @@ afterEach(async () => {
   });
   sender.registered = [];
   sender.pushed = [];
+  keychainItems.clear();
 });
 
 afterAll(async () => {
@@ -318,7 +335,7 @@ afterAll(async () => {
 
 describe("F-011: notifications on the engine", () => {
   it("are asked for at the first message sent, never at pairing or launch, and the sender's address goes to device.push.set", async () => {
-    host.push = { sender: sender.url, system, briefs: null };
+    host.push = { sender: sender.url, system, briefs: null, keychain };
     const paired = await pair();
     await settle();
     expect(host.asks).toBe(0);
@@ -331,7 +348,7 @@ describe("F-011: notifications on the engine", () => {
 
     const key = await botAndTask(runtime);
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     expect(host.asks).toBe(1);
     expect(sender.registered).toEqual([{ apnsToken: "a1b2c3", environment: "development" }]);
@@ -348,7 +365,7 @@ describe("F-011: notifications on the engine", () => {
   });
 
   it("clear the engine's address after a No, and nothing asks again", async () => {
-    host.push = { sender: sender.url, system, briefs: null };
+    host.push = { sender: sender.url, system, briefs: null, keychain };
     host.answer = "denied";
     const paired = await pair();
     const key = await botAndTask(paired);
@@ -373,11 +390,11 @@ describe("F-011: notifications on the engine", () => {
   });
 
   it("clear the engine's address once turned off in iOS, when the app comes back", async () => {
-    host.push = { sender: sender.url, system, briefs: null };
+    host.push = { sender: sender.url, system, briefs: null, keychain };
     host.permission = "granted";
     const runtime = await pair();
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
 
     host.permission = "denied";
@@ -387,7 +404,7 @@ describe("F-011: notifications on the engine", () => {
     await connected(runtime);
     await vi.waitFor(() =>
       expect(pushCalls()).toEqual([
-        ["device.push.set", { address: "address-1" }],
+        ["device.push.set", { address: "address-1", botCode: true }],
         ["device.push.clear", {}],
       ]),
     );
@@ -404,25 +421,86 @@ describe("F-011: notifications on the engine", () => {
 
     // The same phone, in a build that names one, asks at its next message.
     runtime.client.stop();
-    host.push = { sender: sender.url, system, briefs: null };
+    host.push = { sender: sender.url, system, briefs: null, keychain };
     const named = await launch();
     await connected(named);
     await named.send({ type: "openSession", key });
     await named.send({ type: "sendMessage", key, text: "Now?", mode: "auto", attachmentIds: [] });
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     expect(host.asks).toBe(1);
   });
 });
 
-describe("F-206: what iOS says, read each time the app comes to the foreground", () => {
-  it("clears the engine's address when turned off in iOS, and sets it again when turned back on, with the socket still open", async () => {
-    host.push = { sender: sender.url, system, briefs: null };
+describe("#5925: the push address this phone keeps", () => {
+  it("#5925: moves to a new address when a computer is removed while it can't be reached", async () => {
+    host.push = { sender: sender.url, system, briefs: null, keychain };
     host.permission = "granted";
     const runtime = await pair();
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
+    );
+    expect([...keychainItems.values()]).toEqual(["address-1"]);
+    runtime.away!(true);
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
+
+    await runtime.engineSession!.forget();
+    // Nothing is given back, so the sender moves the phone to a new address.
+    await vi.waitFor(() =>
+      expect(sender.registered).toEqual([
+        { apnsToken: "a1b2c3", environment: "development" },
+        { apnsToken: "a1b2c3", environment: "development" },
+      ]),
+    );
+    await vi.waitFor(() => expect([...keychainItems.values()]).toEqual(["address-2"]));
+  });
+
+  it("#5925: keeps its address when the removed computer heard it", async () => {
+    host.push = { sender: sender.url, system, briefs: null, keychain };
+    host.permission = "granted";
+    const runtime = await pair();
+    await vi.waitFor(() =>
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
+    );
+    const phone = host.session!.id;
+    await runtime.engineSession!.forget();
+    await vi.waitFor(async () => {
+      const listed = (await asOwner((owner) => owner.read("devices.list", {}))) as { id: string }[];
+      expect(listed.map(({ id }) => id)).not.toContain(phone);
+    });
+    await settle();
+    expect(sender.registered).toHaveLength(1);
+    expect([...keychainItems.values()]).toEqual(["address-1"]);
+  });
+
+  it("#5925: is kept in this phone's Keychain alone, never backed up or synced", async () => {
+    vi.resetModules();
+    vi.doMock("expo-notifications", () => ({ setNotificationCategoryAsync: async () => {} }));
+    vi.stubEnv("EXPO_PUBLIC_CLAWTRATE_PUSH_URL", "https://push.example.invalid");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const { createIosHost } = await vi.importActual<{ createIosHost(): IosHost }>(
+      "../src/host/index.ts",
+    );
+    const SecureStore = await import("expo-secure-store");
+    await createIosHost().push!.keychain.set("clawtrate.push.address", "address-1");
+    expect(SecureStore.setItemAsync).toHaveBeenCalledWith(
+      expect.any(String),
+      "address-1",
+      expect.objectContaining({ keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }),
+    );
+  });
+});
+
+describe("F-206: what iOS says, read each time the app comes to the foreground", () => {
+  it("clears the engine's address when turned off in iOS, and sets it again when turned back on, with the socket still open", async () => {
+    host.push = { sender: sender.url, system, briefs: null, keychain };
+    host.permission = "granted";
+    const runtime = await pair();
+    await vi.waitFor(() =>
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     expect(runtime.push!.permission.get()).toBe("granted");
     const opened = host.opened.length;
@@ -435,7 +513,10 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
     host.permission = "granted";
     runtime.away!(false);
     await vi.waitFor(() =>
-      expect(pushCalls().at(-1)).toEqual(["device.push.set", { address: "address-1" }]),
+      expect(pushCalls().at(-1)).toEqual([
+        "device.push.set",
+        { address: "address-1", botCode: true },
+      ]),
     );
     expect(runtime.push!.permission.get()).toBe("granted");
 
@@ -443,16 +524,16 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
     runtime.away!(false);
     await settle();
     expect(pushCalls()).toEqual([
-      ["device.push.set", { address: "address-1" }],
+      ["device.push.set", { address: "address-1", botCode: true }],
       ["device.push.clear", {}],
-      ["device.push.set", { address: "address-1" }],
+      ["device.push.set", { address: "address-1", botCode: true }],
     ]);
     expect(host.opened).toHaveLength(opened);
     expect(host.asks).toBe(0);
   });
 
   it("leaves the address cleared when turned off in iOS while an Allow was still registering", async () => {
-    host.push = { sender: sender.url, system, briefs: null };
+    host.push = { sender: sender.url, system, briefs: null, keychain };
     let registered!: () => void;
     host.registering = new Promise((resolve) => (registered = resolve));
     const runtime = await pair();
@@ -470,11 +551,11 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
   });
 
   it("shows what iOS says on coming back even before the engine can be reached again, which then hears it", async () => {
-    host.push = { sender: sender.url, system, briefs: null };
+    host.push = { sender: sender.url, system, briefs: null, keychain };
     host.permission = "granted";
     const runtime = await pair();
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     runtime.away!(true);
     await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
@@ -490,30 +571,48 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
     await connected(runtime);
     await vi.waitFor(() =>
       expect(pushCalls()).toEqual([
-        ["device.push.set", { address: "address-1" }],
+        ["device.push.set", { address: "address-1", botCode: true }],
         ["device.push.clear", {}],
       ]),
     );
   });
 
   it("is known before anything is asked, and asking from Settings sets the address", async () => {
-    host.push = { sender: sender.url, system, briefs: null };
+    host.push = { sender: sender.url, system, briefs: null, keychain };
     const runtime = await pair();
     await vi.waitFor(() => expect(runtime.push!.permission.get()).toBe("undetermined"));
     expect(pushCalls()).toEqual([]);
 
     runtime.push!.ask();
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     expect(host.asks).toBe(1);
     expect(runtime.push!.permission.get()).toBe("granted");
   });
 });
 
+it("#5925: forgetting the computer takes its bots' names from the notification extension", async () => {
+  const briefs = {
+    key: async () => ({ p256dh: "", auth: "" }),
+    names: vi.fn(async (_engineId: string, _json: string) => {}),
+    forgetNames: vi.fn(async (_engineId: string) => {}),
+    forget: vi.fn(async () => {}),
+  };
+  host.push = { sender: sender.url, system, briefs, keychain };
+  const runtime = await pair();
+  runtime.push!.showWords!.set(true);
+  const engineId = runtime.client.state.connection.gatewayId!;
+  await vi.waitFor(() => expect(briefs.names).toHaveBeenCalledWith(engineId, expect.any(String)));
+
+  await runtime.engineSession!.forget();
+  expect(briefs.forgetNames.mock.calls).toEqual([[engineId]]);
+  expect(briefs.forget).not.toHaveBeenCalled();
+});
+
 describe("in the background", () => {
   it("the engine socket closes, so the engine notifies the sender, and it opens again on coming back", async () => {
-    host.push = { sender: sender.url, system, briefs: null };
+    host.push = { sender: sender.url, system, briefs: null, keychain };
     host.permission = "granted";
     const runtime = await pair();
     const key = await botAndTask(runtime);
@@ -522,7 +621,7 @@ describe("in the background", () => {
       (state) => state.transcripts[key]?.runs[0]?.state === "completed",
     );
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     const opened = host.opened.length;
     const phone = host.session!.id;
@@ -638,7 +737,7 @@ describe("F-207: a tapped notification", () => {
   });
 
   it("opens a task made while the phone was away on the first route after reconnecting", async () => {
-    host.push = { sender: sender.url, system, briefs: null };
+    host.push = { sender: sender.url, system, briefs: null, keychain };
     host.permission = "granted";
     const runtime = await pair();
     const key = await botAndTask(runtime);
@@ -650,7 +749,7 @@ describe("F-207: a tapped notification", () => {
       (state) => state.transcripts[key]?.runs[0]?.state === "completed",
     );
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     runtime.away!(true);
     await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
@@ -665,9 +764,10 @@ describe("F-207: a tapped notification", () => {
     );
     const taskId = made[0]!;
     await vi.waitFor(() => expect(sender.pushed).toHaveLength(1));
-    // The sender hands APNs these ids as they came (packages/push-sender).
+    // The sender hands APNs these ids as they came (packages/push-sender). With no key, the task's
+    // id stands for the bot (#6376).
     const tap = tapOf(sender.pushed[0])!;
-    expect(tap).toEqual({ engineId: engine.engineId, botId, taskId });
+    expect(tap).toEqual({ engineId: engine.engineId, botId: taskId, taskId });
 
     // Tapped before the engine says welcome: nothing opens yet.
     expect(tappedRoute(tap, runtime.client.state)).toBeNull();
@@ -680,7 +780,13 @@ describe("F-207: a tapped notification", () => {
     expect(tappedRoute(tap, state)).toEqual({ name: "task", botId, key: taskId });
     expect(tappedRoute({ ...tap, engineId: "another-engine" }, state)).toBe(HOME);
     expect(tappedRoute({ ...tap, taskId: "a-task-that-is-gone" }, state)).toBe(HOME);
-    expect(tappedRoute({ ...tap, botId: "a-bot-that-is-gone" }, state)).toBe(HOME);
+    // The task alone finds the bot, whatever stands for it: a code, the bot's id, or nothing known.
+    for (const stands of ["3_cnHevGmBIt8Uj4iOMnFV", botId!, "a-bot-that-is-gone"])
+      expect(tappedRoute({ ...tap, botId: stands }, state)).toEqual({
+        name: "task",
+        botId,
+        key: taskId,
+      });
   });
 });
 
@@ -849,5 +955,63 @@ it("#3718: the iPhone screens use the installed app’s version", async () => {
     expect(APP_VERSION).toBe("0.2.42");
   } finally {
     vi.doUnmock("expo-notifications");
+  }
+});
+
+it("#6036: a file that launched the app, kept by the scene, goes to the first listener alone; then each file opened while it runs; each is taken from the scene's keeping", async () => {
+  vi.resetModules();
+  const inbox = "file:///app/tmp/dev.clawtrate.mobile-Inbox";
+  const PLUGIN = "../config/with-opened-files.mjs";
+  const { OPENED_FILE } = (await import(PLUGIN)) as { OPENED_FILE: string };
+  // What the scene kept (`config/with-opened-files.mjs`): the url event that came with it was lost.
+  const kept: Record<string, unknown> = { [OPENED_FILE]: `${inbox}/wren.clawtrate-bot.json` };
+  let deliver!: (event: { url: string }) => void;
+  vi.doMock("expo-notifications", () => ({}));
+  vi.doMock("react-native", () => ({
+    Settings: {
+      get: (key: string) => kept[key],
+      set: (values: Record<string, unknown>) => Object.assign(kept, values),
+    },
+    Linking: {
+      addEventListener: (_: "url", listener: typeof deliver) => {
+        deliver = listener;
+        return { remove: vi.fn() };
+      },
+    },
+  }));
+  vi.doMock("expo-file-system", () => ({
+    Directory: class {},
+    Paths: {},
+    File: class {
+      size = 120;
+    },
+  }));
+  try {
+    const { createIosHost } = await vi.importActual<{ createIosHost(): IosHost }>(
+      "../src/host/index.ts",
+    );
+    const file = (name: string) => ({
+      uri: `${inbox}/${name}`,
+      name,
+      mimeType: "application/octet-stream",
+      bytes: 120,
+    });
+    const first = vi.fn();
+    createIosHost().opened(first);
+    expect(first).toHaveBeenCalledExactlyOnceWith(file("wren.clawtrate-bot.json"));
+    expect(kept[OPENED_FILE]).toBe("");
+    // A screen drawn again listens again: the file that launched the app is already taken.
+    const again = vi.fn();
+    createIosHost().opened(again);
+    deliver({ url: "https://example.invalid/otto" });
+    kept[OPENED_FILE] = `${inbox}/otto.clawtrate-bot.json`;
+    deliver({ url: `${inbox}/otto.clawtrate-bot.json` });
+    expect(again).toHaveBeenCalledExactlyOnceWith(file("otto.clawtrate-bot.json"));
+    expect(kept[OPENED_FILE]).toBe("");
+    expect(first).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.doUnmock("expo-notifications");
+    vi.doUnmock("react-native");
+    vi.doUnmock("expo-file-system");
   }
 });

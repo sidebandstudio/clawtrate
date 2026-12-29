@@ -72,6 +72,18 @@ function pipeAt(path: string) {
 }
 const FILE = { kind: "file", name: "trip.txt" } as const;
 
+function expectOnlyTripMissing(read: ReturnType<typeof setUp>["read"]) {
+  const listed = read("bot.references") as {
+    value: { files: { name: string; missing?: true }[] };
+  };
+  const files = listed.value.files.toSorted((a, b) => a.name.localeCompare(b.name));
+  expect(files).toEqual([
+    expect.objectContaining({ name: "notes.txt" }),
+    expect.objectContaining({ name: "trip.txt", missing: true }),
+  ]);
+  expect(files[0]).not.toHaveProperty("missing");
+}
+
 describe("references a person gives a bot", () => {
   it("#3857: Use this file puts it in the bot's references/, and its next session is told of it as information", async () => {
     const { folder, call, read, start } = setUp();
@@ -205,6 +217,22 @@ describe("references a person gives a bot", () => {
     // Removing the memory item leaves the folder as it is.
     rmSync(join(folder, "MEMORY.md"));
     expect(await start()).toContain("The owner has given you no files in references/.");
+  });
+
+  it("#6390: of two memories that read the same, the one removed is the one listed there", () => {
+    const { folder, call, read } = setUp();
+    call("bot.memory.add", { scope: "bot", text: "The hall is open late.", from: FILE });
+    const at = join(folder, "MEMORY.md");
+    const one = readFileSync(at, "utf8");
+    writeFileSync(at, `${one}- The [hall](https://example.com/hall) is open late.\n`);
+    const listed = read("bot.references") as {
+      value: { memory: { id: string; revision?: string }[] };
+    };
+    const [first, second] = listed.value.memory;
+    expect(first?.id).toBe(second?.id);
+    const { id, revision } = second!;
+    expect(call("bot.memory.remove", { id, revision })).toHaveProperty("value");
+    expect(readFileSync(at, "utf8")).toBe(one);
   });
 
   it("#3857: a reference's text grants no capability and authorizes no send", async () => {
@@ -460,14 +488,7 @@ describe("references a person gives a bot", () => {
     const locked = join(folder, "references", "trip.txt");
     chmodSync(locked, 0o000);
     onTestFinished(() => chmodSync(locked, 0o644));
-    const listed = read("bot.references") as {
-      value: { files: { name: string; missing?: true }[] };
-    };
-    expect(listed.value.files).toEqual([
-      expect.objectContaining({ name: "trip.txt", missing: true }),
-      expect.objectContaining({ name: "notes.txt" }),
-    ]);
-    expect(listed.value.files[1]).not.toHaveProperty("missing");
+    expectOnlyTripMissing(read);
     const given = await turn();
     expect(given).toContain("- references/notes.txt");
     expect(given).not.toContain("- references/trip.txt");
@@ -569,13 +590,7 @@ describe("references a person gives a bot", () => {
     rmSync(at);
     const pipe = pipeAt(at);
     expect(read("bot.reference", { name: "trip.txt" })).toEqual({ refused: REFERENCE_GONE });
-    const listed = read("bot.references") as {
-      value: { files: { name: string; missing?: true }[] };
-    };
-    expect(listed.value.files).toEqual([
-      expect.objectContaining({ name: "trip.txt", missing: true }),
-      expect.objectContaining({ name: "notes.txt" }),
-    ]);
+    expectOnlyTripMissing(read);
     const given = await turn();
     expect(given).toContain("- references/notes.txt");
     expect(given).not.toContain("- references/trip.txt");

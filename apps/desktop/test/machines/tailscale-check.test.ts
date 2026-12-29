@@ -1,5 +1,6 @@
 // Tailscale SSH's check: the page read from its banner, and the main process's own check before it
 // opens one. Every page here is made up.
+import { parseBridgeCommand } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 
 import type { MachinesRuntime } from "../../src/host/machines.ts";
@@ -76,7 +77,7 @@ describe("F-716: Verify with Tailscale", () => {
   it("opens the check's page only once the main process checks it again, for the app's own page", async () => {
     const opened: string[] = [];
     const open = async (page: string) => void opened.push(page);
-    const verify = { type: "machineVerify" } as const;
+    const verify = { type: "machineVerify", key: 1, target: "box" } as const;
     await answerMachineCommand(verify, holding(PAGE), () => true, open);
     await answerMachineCommand(verify, holding(PAGE), () => false, open);
     await answerMachineCommand(verify, holding(null), () => true, open);
@@ -84,4 +85,16 @@ describe("F-716: Verify with Tailscale", () => {
       await answerMachineCommand(verify, holding(page), () => true, open);
     expect(opened).toEqual([PAGE]);
   });
+});
+
+it("#6056: Verify carries the check key and either the listed computer's id or the new computer's target", () => {
+  const verify = { type: "machineVerify", key: 12 };
+  for (const machine of [{ homeId: "home-box" }, { target: "box" }]) {
+    const command = { ...verify, ...machine };
+    expect(parseBridgeCommand({ ...command, link: PAGE })).toEqual(command);
+    for (const key of [undefined, -1, "12", 0.5])
+      expect(() => parseBridgeCommand({ ...command, key })).toThrow();
+  }
+  expect(() => parseBridgeCommand(verify)).toThrow();
+  expect(() => parseBridgeCommand({ ...verify, target: "x".repeat(1000) })).toThrow();
 });

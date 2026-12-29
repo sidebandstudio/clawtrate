@@ -6,7 +6,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Your bots run on an agent on your computer.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -28,13 +28,17 @@
   - button "Close"
   - list:
     - listitem:
-      - paragraph: Sign-ins and keys
-      - paragraph: Never opened. Your bots use the agent signed in here.
+      - paragraph: Skill files that look like keys
+      - paragraph: Clawtrate leaves the ones it recognizes where they are.
       - text: "6"
     - listitem:
       - paragraph: Pictures and files inside messages
       - paragraph: The messages came over without them.
       - text: "38"
+    - listitem:
+      - paragraph: Other files in a bot's folder
+      - paragraph: They stay where they are. Copy the ones your bot needs by hand.
+      - text: "2"
     - listitem:
       - paragraph: Links to files kept elsewhere
       - paragraph: Not followed.

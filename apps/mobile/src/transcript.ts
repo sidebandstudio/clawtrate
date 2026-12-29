@@ -46,6 +46,7 @@ import {
   type EngineLine,
   type FeedEntry,
   type InterSessionMessage,
+  type MissedRun,
   type PersonShown,
   type ReadingContext,
   type ChatFile,
@@ -65,7 +66,11 @@ import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentat
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
 import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
-import { shownEngineLine, type BotOwnLine } from "./presentation/engine-lines.ts";
+import {
+  shownEngineLine,
+  type BotOwnLine,
+  type ShownEngineLine,
+} from "./presentation/engine-lines.ts";
 import { proposalSummary, type Proposed } from "../../../packages/ui/src/brief/proposals.ts";
 import { BOT_PROPOSAL_WORDS, isEarlier } from "../../../packages/ui/src/bots/bot-proposal-words.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
@@ -85,11 +90,8 @@ import {
 } from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
 
-import {
-  modelChangeWords,
-  requestedTaskEffort,
-  type ModelChange,
-} from "./presentation/task-model.ts";
+import { changesDue } from "../../../packages/ui/src/task-model.ts";
+import { modelChangeWords, type ModelChange } from "./presentation/task-model.ts";
 
 /** In the transcript a gateway image keeps its description and dimensions for the inline view. */
 export type BotAttachment = ChatFile & { picture?: ChatPicture };
@@ -113,6 +115,7 @@ export type ChatRow =
       question?: string;
       /** The passages of the bot's replies it quotes, as the engine recorded them. */
       quotes?: ReplyQuote[];
+      app?: string;
       /** With a team, who sent it (`TranscriptItem.from`). */
       from?: PersonShown;
       /** The service it came through (`TranscriptItem.via`). */
@@ -149,19 +152,22 @@ export type ChatRow =
       /** Its call, or a fold's calls in order: what it opens to. */
       calls: readonly ActionCall[];
     }
-  /** A bot's message to another bot: its Messaged card, by the call's id (F-119, F-439). */
-  | { kind: "messaged"; id: string; callId: string }
+  /** A bot's message to another bot: its Messaged card, by the call's id and run (F-119, F-439). */
+  | { kind: "messaged"; id: string; callId: string; runId: string }
   /**
    * A message from another bot: the "Message from" card of the run it started, by that run's id,
    * or a line when it started none (F-125). A routine's (`routine`) is the same row, as "Routine".
    */
   | { kind: "received"; id: string; itemId: string; runId: string | null; routine?: true }
   /** A system line, such as the engine's own "Otto scheduled the routine …". */
-  | { kind: "event"; id: string; text: string }
+  | { kind: "event"; id: string; text: string; missedRun?: MissedRun }
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
-  /** A line the engine wrote in the task, its path apart for the code face (`shownEngineLine`). */
-  | { kind: "engine-line"; id: string; before: string; path: string | null; after: string }
+  /**
+   * A line the engine wrote in the task, its path apart for the code face, and its title above it
+   * where it has one (`shownEngineLine`).
+   */
+  | ({ kind: "engine-line"; id: string } & ShownEngineLine)
   | {
       kind: "brief-proposal";
       id: string;
@@ -221,6 +227,7 @@ export type RunningLine = {
 export type Link = {
   connected: boolean;
   closed: boolean;
+  engine?: boolean;
   current?: boolean;
   canApprove?: boolean;
   quick?: ReadonlySet<string>;
@@ -252,6 +259,8 @@ type Ref = {
   messageId?: string | undefined;
   replyToId?: string | undefined;
   cut?: "local" | "gateway";
+  /** A Messaged card's run. */
+  runId?: string;
 };
 
 /**
@@ -297,15 +306,23 @@ function entriesOf(
           step.output &&
           block.text.startsWith(step.output.text) &&
           (block.text.length === step.output.totalChars || item.cut?.includes(`blocks[${i}].text`))
-            ? { ...segmentFromStep(step), text: block.text }
+            ? { ...segmentFromStep(step, run?.id), text: block.text }
             : { id: `${item.id}:r${i}`, text: block.text, startedAt: null, endedAt: null },
       });
     } else {
       const found = index.get(block.callId, item.runId);
       // A message to another bot is its card in the column: it never folds (7.4, section 10).
-      if (isMessagedStep(found?.step))
-        entries.push({ type: "card", id: block.callId, ref: { text: "" } });
-      else entries.push({ type: "action", call: callFromBlock(block, found?.step, found?.run) });
+      if (found && isMessagedStep(found.step))
+        entries.push({ type: "card", id: block.callId, ref: { text: "", runId: found.run.id } });
+      else
+        entries.push({
+          type: "action",
+          // Of its message's run without its step too, as another run can use the same call id.
+          call: {
+            ...(item.runId === undefined ? {} : { runId: item.runId }),
+            ...callFromBlock(block, found?.step, found?.run),
+          },
+        });
     }
   });
   return entries;
@@ -330,6 +347,7 @@ export function runningWords(
   if (run && transcript) {
     const view = statusLineFor(run, transcript, {
       connected: link.connected,
+      engine: link.engine === true,
       current,
       interactive: answersHere(transcript, run, link.canApprove),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
@@ -612,7 +630,13 @@ function rowsOf(
     const texts = item.blocks.map((block) => (block.kind === "text" ? block.text : ""));
     const said = texts.join(" ").trim();
     const text = item.settingChange && aboutItsMac(item.settingChange) ? macAsk(said, mac) : said;
-    if (text) rows.push({ kind: "event", id: item.id, text });
+    if (text)
+      rows.push({
+        kind: "event",
+        id: item.id,
+        text,
+        ...(item.missedRun && { missedRun: item.missedRun }),
+      });
     rows.push(...noteRow(item));
     return rows;
   }
@@ -633,6 +657,7 @@ function rowsOf(
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),
         ...(item.answers ? { question: item.answers.question } : {}),
+        ...(item.app && { app: item.app }),
         ...(item.quotes?.length ? { quotes: item.quotes } : {}),
         ...(item.from ? { from: item.from } : {}),
         ...(item.via ? { via: item.via } : {}),
@@ -680,7 +705,7 @@ function rowsOf(
       });
     } else if (group.type === "card") {
       thought(group.thought);
-      turn.push({ kind: "messaged", id: group.key, callId: group.key });
+      turn.push({ kind: "messaged", id: group.key, callId: group.key, runId: group.ref.runId! });
     } else if (group.type === "fold") {
       for (const member of group.members) thought(member.thought);
       const calls = group.members.map((member) => seen(member.call, link));
@@ -742,14 +767,9 @@ export function chatRows(
   ends: Ends = {},
 ): ChatRow[] {
   const rows: ChatRow[] = [];
-  const changes = ends.modelChanges ?? [];
-  const effortChanges = changes.filter(
-    ({ patch }) => patch.model !== undefined || patch.thinkingLevel !== undefined,
-  );
-  let changeIndex = 0;
+  const changes = [...(ends.modelChanges ?? [])];
   const changesBefore = (at: number) => {
-    while (changeIndex < changes.length && changes[changeIndex]!.at <= at) {
-      const change = changes[changeIndex++]!;
+    for (const change of changesDue(changes, at)) {
       rows.push({
         kind: "note",
         id: `model-change:${change.id}`,
@@ -760,19 +780,7 @@ export function chatRows(
   const places = endPlaces(transcript);
   const ended = (runs: readonly Run[] | undefined) =>
     (runs ?? []).flatMap((run) =>
-      endingRows(
-        run,
-        transcript,
-        botName,
-        ends.writes ?? false,
-        ends.bots,
-        ends.on,
-        ends.machines,
-      ).map((row) =>
-        row.kind === "run-line" && effortChanges.length > 0
-          ? { ...row, effort: requestedTaskEffort(effortChanges, run.startedAt, task.effort) }
-          : row,
-      ),
+      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots, ends.on, ends.machines),
     );
   // Earlier messages the chat can read come as the reader nears the top: the line is only for those
   // it keeps no more of, or a run whose start wasn't read.
@@ -812,6 +820,14 @@ export function chatRows(
     // A failed run's row that only repeats its error: its card says it, once.
     if (places.echoes.has(item.id)) continue;
     if (places.resent.items.has(item.id)) continue;
+    // Older engines can send the words of a private answer as a message.
+    if (
+      item.answers &&
+      transcript.questions.some(
+        (card) => card.id === item.answers?.id && card.questions.some((each) => each.secret),
+      )
+    )
+      continue;
     const at = item.timestamp;
     if (at !== null) changesBefore(at);
     if (stampBefore(previous, at))
@@ -933,7 +949,7 @@ export function chatRows(
           .filter((step) => step.output?.text.trim())
           .map((step) => ({
             type: "reasoning",
-            segment: segmentFromStep(step),
+            segment: segmentFromStep(step, run.id),
           })),
       )[0];
       if (thought?.type === "thought")

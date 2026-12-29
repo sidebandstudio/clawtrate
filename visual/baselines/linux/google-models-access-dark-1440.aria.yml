@@ -30,19 +30,19 @@
   - heading "Otto" [level=3]
   - paragraph: Otto can't use your Google account on this model. Its maker may use chats to improve its AI.
   - group "Google desk@example.com":
-    - text: Google desk@example.com Read Gmail Reads messages without asking each time.
-    - switch "Read Gmail" [disabled]
-    - text: Save drafts
+    - text: Google desk@example.com Read Gmail, Otto, desk@example.com Reads messages without asking each time.
+    - switch "Read Gmail, Otto, desk@example.com" [disabled]
+    - text: Save drafts, Otto, desk@example.com
     - button "About Save drafts"
     - text: Write drafts in Gmail without sending them.
-    - switch "Save drafts" [disabled]
-    - text: Read calendar Reads events without asking each time.
-    - switch "Read calendar" [checked]
+    - switch "Save drafts, Otto, desk@example.com" [disabled]
+    - text: Read calendar, Otto, desk@example.com Reads events without asking each time.
+    - switch "Read calendar, Otto, desk@example.com" [checked]
     - text: Send email Not available yet. Off
-    - button "Remove Otto's access"
+    - button "Remove Otto's access, desk@example.com": Remove Otto's access
   - group "Google club@example.com":
-    - text: Google club@example.com Read calendar Reads events without asking each time.
-    - switch "Read calendar" [disabled]
+    - text: Google club@example.com Read calendar, Otto, club@example.com Reads events without asking each time.
+    - switch "Read calendar, Otto, club@example.com" [disabled]
   - button "Remove all of Otto's access": Remove all of Otto's access Keep this account connected for other bots.
   - status
 - status

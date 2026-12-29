@@ -5,6 +5,7 @@ import {
   botMainConversation,
   GIVE_UP_MS,
   initialState,
+  RESTART_WAIT_MS,
   shownKeyOf,
   type ClawtrateState,
   type MachineRun,
@@ -39,7 +40,6 @@ import {
   createEngineClient,
   createEngineSession,
   createStartRecovery,
-  RESTART_WAIT_MS,
   engineLink,
   parseEngineLink,
   START_ELSEWHERE,
@@ -51,6 +51,7 @@ import {
   closesAfter,
   boxTransport,
   byAccount,
+  chat,
   doorCode,
   engineBox,
   hadDevice,
@@ -737,6 +738,29 @@ describe("a machine reached over SSH", () => {
     expect(done.map((row) => row?.unread)).toEqual([false, true]);
   });
 
+  it("#6091: the machine's engine hears which of its chats somebody is at, and when nobody is", async () => {
+    const said: unknown[] = [];
+    const { runtime } = await inUse({}, 20, undefined, (socketPath, url) => {
+      const socket = throughSocket(socketPath, url);
+      const send = socket.send.bind(socket);
+      socket.send = (data) => {
+        const frame = JSON.parse(String(data));
+        if (frame.kind === "task.present") said.push(frame.payload.taskId);
+        send(data);
+      };
+      return socket;
+    });
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    const window = runtime.session({});
+    onTestFinished(() => window.dispose());
+    const ada = runtime.client.state.bots[0]!.id;
+    const { key } = await window.apply({ type: "newTask", botId: ada, label: "Seed order" });
+    await window.apply({ type: "openSession", key });
+    window.present!(key);
+    window.present!(null);
+    expect(said).toEqual([key, null]);
+  });
+
   it("#4730: tells the machine's engine it reads the mark on a bot's notes, as it pairs and once it is kept", async () => {
     /** What each socket to the machine said, in the order dialled: how it was let in, and of the mark. */
     const said: { pairs?: boolean; progress?: unknown }[] = [];
@@ -760,6 +784,45 @@ describe("a machine reached over SSH", () => {
     await onMachine(runtime);
     expect(said.at(-1)).toEqual({ pairs: false, progress: true });
   });
+
+  it.each([
+    ["its forward drops", "words"],
+    ["its forward drops", "answer"],
+    ["its forward drops and the next tries fail", "words"],
+    ["its engine moves to another port", "words"],
+    ["its engine moves to another port", "answer"],
+  ] as const)(
+    "#2195: a message sent just as %s gets there once, with its %s lost",
+    async (when, lost) => {
+      let socket!: EngineSocket;
+      const { box, fake, runtime } = await inUse({}, 20, undefined, (socketPath, url) => {
+        const opened = throughSocket(socketPath, url);
+        if (url.endsWith("/ws")) socket = opened;
+        return opened;
+      });
+      const { send, received } = await chat(runtime, box.owner);
+      if (lost === "words") socket.send = () => {};
+      else socket.onmessage = () => {};
+      const sent = send("Water the roses");
+      if (lost === "answer") await received("Water the roses");
+      // The way there opens again, and nothing answers in it.
+      if (when !== "its forward drops") fake.say.leadsTo = 1;
+      await fake.drop();
+      await until(runtime.client.store, (state) => state.connection.status !== "connected");
+      if (when !== "its forward drops") {
+        const { port } = box.engine;
+        await vi.waitFor(() => expect(forwardsOf(fake)).toBeGreaterThan(3));
+        if (when === "its engine moves to another port") {
+          await box.restart(undefined, true);
+          expect(box.engine.port).not.toBe(port);
+        }
+        delete fake.say.leadsTo;
+      }
+      await onMachine(runtime);
+      await sent;
+      expect(await received("Water the roses")).toBe(1);
+    },
+  );
 
   it("reconnects at once on Try now, not waiting for its next try", async () => {
     const { fake, runtime } = await inUse({}, 60_000);
@@ -805,8 +868,9 @@ describe("a machine reached over SSH", () => {
       expect(runtime.client.state.connection.status).not.toBe("connected");
       expect(runtime.checkLink()).toBe(PAGE);
       const opened: string[] = [];
+      const check = runtime.client.state.connection.machine!.check!;
       await answerMachineCommand(
-        { type: "machineVerify" },
+        { type: "machineVerify", homeId: check.id!, key: check.key },
         runtime,
         () => true,
         async (page) => {
@@ -836,8 +900,9 @@ describe("a machine reached over SSH", () => {
       expect(failed.machine?.check?.state).toBe("ended");
       expect(runtime.checkLink()).toBeNull();
       const opened: string[] = [];
+      const check = runtime.client.state.connection.machine!.check!;
       await answerMachineCommand(
-        { type: "machineVerify" },
+        { type: "machineVerify", homeId: check.id!, key: check.key },
         runtime,
         () => true,
         async (page) => {
@@ -2325,6 +2390,28 @@ describe("#3744 #3772: the machine's engine restarting with the forward up", () 
     // Three times the dial's wait: it never came, and the usual waits take over from the first.
     await pause(1_500);
     expect(away.dials).toBe(from);
+  });
+
+  it("#5984: goes on trying over SSH while the engine restarts on its update, past the time an ordinary wait ends, and gives up once the restart's own wait is over", async () => {
+    const { fake, runtime, session } = await updating({ giveUpMs: 0 });
+    const waits = heldWaits(RESTART_WAIT_MS);
+    await session.apply({ type: "updateEngine", now: true });
+    await until(runtime.client.store, (state) => state.engineUpdate?.phase === "restarting");
+    // SSH goes too: each try over it fails, and an ordinary wait would end at the first.
+    fake.say.down = true;
+    await fake.drop();
+    await until(runtime.client.store, (state) => (state.connection.wait?.failed ?? 0) >= 3);
+    expect(runtime.client.state.connection.wait?.gaveUp).toBeUndefined();
+    expect(runtime.client.state.engineUpdate).toEqual({ phase: "restarting" });
+    waits.pass(RESTART_WAIT_MS);
+    expect(runtime.client.state.engineUpdate).toMatchObject({
+      phase: "failed",
+      reason: "not-running",
+    });
+    await until(
+      runtime.client.store,
+      (state) => state.connection.wait?.gaveUp?.why === "unreachable",
+    );
   });
 
   it("dials again through the forward it holds on the usual waits after an ordinary restart, and is back with no press", async () => {

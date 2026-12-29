@@ -60,15 +60,53 @@
   background: var(--bg-raised);
 }
 .conversation:has(> .conversation-wallpaper)
-  :is(.stamp, .event-line, .msg-caption, .turn-note, .task-line, .status-line, .empty > div) {
+  :is(
+    .stamp,
+    .event-line,
+    .msg-caption,
+    .turn-note,
+    .task-context,
+    .task-line,
+    .status-line,
+    .empty > div
+  ) {
   background: var(--bg-pane);
   border-radius: 10px;
   padding: 4px 9px;
   max-width: 100%;
   width: fit-content;
 }
-.conversation:has(> .conversation-wallpaper) :is(.stamp, .task-line) {
+.conversation:has(> .conversation-wallpaper) :is(.stamp, .task-context, .task-line) {
   margin-inline: auto;
+}
+.conversation:has(> .conversation-wallpaper) :is(.reply-quote, .replies-link) {
+  background: var(--bg-pane);
+  border-radius: 10px;
+  padding: 4px 9px;
+  width: fit-content;
+}
+.conversation:has(> .conversation-wallpaper) .reply-quote {
+  margin-block: 3px 2px;
+}
+/* The same ground under what a bot thinks, and under the lines on loading and on what is kept. */
+.conversation:has(> .conversation-wallpaper)
+  :is(.status-thought, .thought-body, .load-note, .saved-wait .other-wrap) {
+  background: var(--bg-pane);
+  border-radius: 10px;
+}
+.conversation:has(> .conversation-wallpaper) :is(.thought-body, .saved-wait .other-wrap) {
+  padding: 4px 9px;
+  width: fit-content;
+}
+.conversation:has(> .conversation-wallpaper) .thought-body {
+  margin-bottom: 6px;
+}
+/* Round its box, whose top cuts off the lines before the last three. */
+.conversation:has(> .conversation-wallpaper) .status-thought {
+  width: fit-content;
+  margin-block: 8px 4px;
+  border-radius: 6px;
+  box-shadow: 0 0 0 4px var(--bg-pane);
 }
 .conversation:has(> .conversation-wallpaper) .turn[data-role="user"] .msg-caption {
   margin-left: auto;

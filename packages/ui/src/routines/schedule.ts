@@ -1,9 +1,5 @@
-// A routine's schedule in words, its times in zones, and the calendar's
-// occurrences (automation.md sections 4 and 5). The gateway gives only a
-// routine's next run, so later occurrences are computed here from the
-// schedule. As the gateway's scheduler (OpenClaw 2026.10.6) does, a time the
-// clocks skip does not run that day, and a time the clock passes twice runs
-// once, the first time. What cannot be computed is drawn only at its next run.
+// Calendar keeps the recorded next run. For later dates the engine moves a missing
+// wall time across the gap, while the gateway skips it. Both run a repeated time once.
 
 import {
   validTimeZone,
@@ -13,6 +9,7 @@ import {
   type RoutineRun,
   type RoutineSchedule,
 } from "@clawtrate/core";
+import { nextRun } from "@clawtrate/engine/schedule";
 import {
   cronWords,
   everyWords,
@@ -37,6 +34,12 @@ export function wallMinutes(ms: number, tz: string): number {
 /** The viewer's own zone. */
 export function viewerZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+/** The zone a routine's own times are in, where it isn't the viewer's: "London time". */
+export function otherZone({ schedule }: Routine): string | null {
+  const tz = schedule.kind === "cron" ? schedule.tz : null;
+  return tz === null || tz === viewerZone() ? null : `${zoneCity(tz)} time`;
 }
 
 type Parts = {
@@ -73,6 +76,11 @@ export function partsIn(ms: number, tz: string): Parts {
   };
 }
 
+function offsetAt(at: number, tz: string): number {
+  const p = partsIn(at, tz);
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(at / MINUTE) * MINUTE;
+}
+
 /** The instant a wall-clock time in `tz` names. */
 export function zonedTime(
   year: number,
@@ -83,12 +91,7 @@ export function zonedTime(
   tz: string,
 ): number {
   const wall = Date.UTC(year, month - 1, day, hour, minute);
-  const offset = (at: number) => {
-    const p = partsIn(at, tz);
-    return (
-      Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(at / MINUTE) * MINUTE
-    );
-  };
+  const offset = (at: number) => offsetAt(at, tz);
   const first = wall - offset(wall);
   const second = wall - offset(first);
   if (first === second) return second;
@@ -243,26 +246,24 @@ export function frequent(routine: Routine): boolean {
 
 /**
  * The scheduled times of a routine from `from` to `to`; empty for a paused one.
- * The gateway's next run is authoritative: nothing is drawn before it (a
- * top-of-the-hour run may be moved a few minutes later), and the times
- * computed after it follow the schedule.
+ * Nothing is drawn before the recorded next run, even when it was moved a few minutes later.
  */
-export function occurrences(routine: Routine, from: number, to: number): number[] {
+export function occurrences(routine: Routine, from: number, to: number, engine = false): number[] {
   const next = routine.nextRunAt;
-  if (!routine.enabled || next === null) return [];
-  const own = next >= from && next < to ? [next] : [];
+  if (!routine.enabled || next === null || next >= to) return [];
+  const own = next >= from ? [next] : [];
   if (!computable(routine) || routine.schedule.kind === "at") return own;
-  return [...own, ...scheduled(routine.schedule, next, Math.max(from, next + 1), to)];
+  return [...own, ...scheduled(routine.schedule, next, Math.max(from, next + 1), to, engine)];
 }
 
-export function hasOccurrence(routine: Routine, from: number, to: number): boolean {
+export function hasOccurrence(routine: Routine, from: number, to: number, engine = false): boolean {
   const next = routine.nextRunAt;
   if (!routine.enabled || next === null || next >= to) return false;
   if (next >= from) return true;
   return (
     computable(routine) &&
     routine.schedule.kind !== "at" &&
-    scheduled(routine.schedule, next, Math.max(from, next + 1), to, 1).length > 0
+    scheduled(routine.schedule, next, Math.max(from, next + 1), to, engine, 1).length > 0
   );
 }
 
@@ -271,6 +272,7 @@ function scheduled(
   next: number,
   from: number,
   to: number,
+  engine: boolean,
   limit = 2_000,
 ): number[] {
   if (schedule.kind === "every") {
@@ -283,8 +285,25 @@ function scheduled(
     }
     return out;
   }
-  const cron = parseCron(schedule.expr!)!;
   const tz = schedule.tz!;
+  if (engine) {
+    const out: number[] = [];
+    let at: number | null = from - 1;
+    // A search started just after a forward jump misses the run the engine moved
+    // across it. Replay at most the gap, and never go behind the recorded run.
+    if (at > next) {
+      const offset = offsetAt(at, tz);
+      const gap = offset - offsetAt(at - DAY, tz);
+      if (gap > 0 && offsetAt(at - gap, tz) < offset) at = Math.max(next, at - gap);
+    }
+    while (out.length < limit) {
+      at = nextRun({ kind: "cron", expression: schedule.expr!, timeZone: tz }, at);
+      if (at === null || at >= to) break;
+      if (at >= from) out.push(at);
+    }
+    return out;
+  }
+  const cron = parseCron(schedule.expr!)!;
   const start = partsIn(from, tz);
   const times = new Set<number>();
   for (let offset = 0; offset * DAY <= to - from + DAY; offset += 1) {
@@ -339,6 +358,7 @@ export const ENGINE_RUN = {
   started: "Started",
   running: "Running",
   done: "Done",
+  "no-brief": "No brief posted",
   stopped: "Stopped",
 } as const;
 

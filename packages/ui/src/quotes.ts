@@ -14,7 +14,8 @@ import {
   type ReplyQuote,
 } from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
-import { onDropped, storage } from "./kept-drafts.ts";
+import { inOrder } from "./came-back.ts";
+import { keepWords, keptWords, onDropped, storage } from "./kept-drafts.ts";
 
 /**
  * Where a passage belongs: the gateway, by its identity, the task, and the gateway's id of the
@@ -28,6 +29,31 @@ export type QuotePlace = {
 };
 type DraftQuote = Quote & { reply?: Pick<ReplyQuote, "at" | "messageId" | "comment"> };
 export type HeldQuote = DraftQuote & { id: string };
+
+// A comment before Add is separate from the passages a message can send. Two occurrences of
+// the same words in a reply, or different selections starting there, can each have a comment.
+type Passage = Pick<ReplyQuote, "messageId" | "at" | "text" | "cut">;
+function commentKey({ gatewayId, taskKey, sessionId }: QuotePlace, part: Passage) {
+  const at = [sessionId, part.messageId, part.at, part.text.length, !!part.cut];
+  return gatewayId ? `engine:${gatewayId}|${taskKey}|quote-comment|${JSON.stringify(at)}` : null;
+}
+
+export function quoteComment(place: QuotePlace, part: Passage): string {
+  const key = commentKey(place, part);
+  const words = key && keptWords(key);
+  if (!words) return "";
+  try {
+    const saved = JSON.parse(words) as { text: unknown; comment: unknown };
+    return saved.text === part.text && typeof saved.comment === "string" ? saved.comment : "";
+  } catch {
+    return "";
+  }
+}
+
+export function keepQuoteComment(place: QuotePlace, part: Passage, comment: string): void {
+  const key = commentKey(place, part);
+  if (key) keepWords(key, comment && JSON.stringify({ text: part.text, comment }));
+}
 
 const NONE: readonly HeldQuote[] = [];
 type Held = { session: string | undefined; quotes: readonly HeldQuote[] };
@@ -120,6 +146,11 @@ function bound(): void {
     unkept.delete(key);
     looked.delete(key);
   }
+}
+/** Writes the passages of `place` once more, if storage had no room for them: there may be now. */
+export function storeQuotes(place: QuotePlace): void {
+  const key = keyOf(place);
+  if (key !== null && unkept.has(key)) keep(key, NONE);
 }
 /** What waits at `key`: what an earlier window left there is read once. */
 function entryAt(key: string | null): Held | undefined {
@@ -279,6 +310,10 @@ export function addQuote(place: QuotePlace, quote: DraftQuote): "added" | "full"
   if (now.length >= MAX_QUOTES) return "full";
   made += 1;
   store(place, [...now, { ...quote, id: `quote-${born}-${made}` }], true);
+  if (quote.reply?.comment) {
+    const part = { ...quote.reply, text: quote.text, cut: quote.cut };
+    if (quoteComment(place, part) === part.comment) keepQuoteComment(place, part, "");
+  }
   return "added";
 }
 
@@ -311,9 +346,9 @@ const NOTHING_TAKEN: QuoteSend = { quotes: NONE, settle: () => {} };
  * Take every passage in `place` to send it: none are left there. Null, and nothing taken, while a
  * send of this place's passages is still on its way, unless this one goes `behind` it, only after
  * it and only if it goes, and so comes back before it. A send with no passages takes nothing and
- * holds nothing, so settling it ends no other send's hold.
+ * holds nothing, so settling it ends no other send's hold. `at`: when it was pressed.
  */
-export function takeQuotes(place: QuotePlace, behind = false): QuoteSend | null {
+export function takeQuotes(place: QuotePlace, behind = false, at?: number): QuoteSend | null {
   const key = keyOf(place);
   // Bound to the session they go to before they go.
   bindQuotes(place);
@@ -331,7 +366,7 @@ export function takeQuotes(place: QuotePlace, behind = false): QuoteSend | null 
       if (sending.get(key) !== owners || !owners.delete(owner)) return;
       if (owners.size === 0) sending.delete(key);
       // Didn't go: its passages come back.
-      if (!went) putQuotesBack(place, now);
+      if (!went) putQuotesBack(place, now, at);
     },
   };
 }
@@ -340,9 +375,10 @@ export function takeQuotes(place: QuotePlace, behind = false): QuoteSend | null 
  * A send that didn't go: its passages come back in front of any added since, every one of them.
  * That alone can take a place past `MAX_QUOTES`, to twice it at most (one message's, and one more
  * message's added while it was on its way), and once more for each send behind it; the composer
- * then says how many to remove to send.
+ * then says how many to remove to send. With `at`, its press, they go after those of a message
+ * pressed before it.
  */
-export function putQuotesBack(place: QuotePlace, quotes: readonly HeldQuote[]): void {
+export function putQuotesBack(place: QuotePlace, quotes: readonly HeldQuote[], at?: number): void {
   const key = keyOf(place);
   if (!key || quotes.length === 0) return;
   const entry = stillAt(key);
@@ -351,7 +387,9 @@ export function putQuotesBack(place: QuotePlace, quotes: readonly HeldQuote[]): 
   if (entry?.session && place.sessionId && entry.session !== place.sessionId) return;
   // Whatever is kept here is this session's, seen or not yet: these join it, never replace it.
   const kept = entry?.quotes ?? NONE;
-  const back = [...quotes, ...kept.filter((each) => !quotes.includes(each))];
+  const others = kept.filter((each) => !quotes.includes(each));
+  const back =
+    at === undefined ? [...quotes, ...others] : inOrder(key, at, quotes, others, ({ id }) => id);
   store(place, back, false);
 }
 
@@ -367,12 +405,11 @@ export function recalled(text: string): { words: string; quotes: Quote[] } {
   return { words: [command, words.trim()].filter(Boolean).join("\n"), quotes };
 }
 
-/** A recalled message's passages, back in `place` ahead of any there, as a failed send's are. */
-export function bringBack(
-  place: QuotePlace,
+/** A recalled message's passages as a draft holds them, those of replies first. */
+export function heldAgain(
   work: readonly Quote[],
   replies: readonly ReplyQuote[] = [],
-): void {
+): HeldQuote[] {
   const quotes: DraftQuote[] = [
     ...replies.map(({ from, text, cut, ...reply }) => ({
       title: from ?? "Bot",
@@ -383,13 +420,19 @@ export function bringBack(
     })),
     ...work,
   ];
-  putQuotesBack(
-    place,
-    quotes.map((quote) => {
-      made += 1;
-      return { ...quote, id: `quote-${born}-${made}` };
-    }),
-  );
+  return quotes.map((quote) => {
+    made += 1;
+    return { ...quote, id: `quote-${born}-${made}` };
+  });
+}
+
+/** Those, back in `place` ahead of any there, as a failed send's are. */
+export function bringBack(
+  place: QuotePlace,
+  work: readonly Quote[],
+  replies?: readonly ReplyQuote[],
+): void {
+  putQuotesBack(place, heldAgain(work, replies));
 }
 
 /** Every passage a restart would end, in every place (`quotePlaces`). */

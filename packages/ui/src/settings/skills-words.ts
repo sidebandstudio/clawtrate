@@ -1,12 +1,31 @@
 // What Settings › Skills says.
+import type { WaitingSkill } from "@clawtrate/core";
+import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
+
 const one = (names: string, count: number, single: string, several: string) =>
   `${names} ${count === 1 ? single : several}`;
 const their = (count: number) => (count === 1 ? "its" : "their");
 /** At the start of a line: "the shared one" is "The shared one". */
 export const capital = (words: string) => words.slice(0, 1).toUpperCase() + words.slice(1);
 
+/**
+ * Why one of a bot's own skills is still in its archive, as the engine says it, and what that means
+ * for a newer one of the name, where the bot's program can't see it.
+ */
+export const waitingLine = ({ why, unseenBy }: WaitingSkill) => {
+  const program = unseenBy && ENGINE_AGENT_NAMES[unseenBy];
+  return program ? `${why} ${program} doesn't see the newer skill now.` : why;
+};
+/** The same where the skill `shown` is what a person looks at, so another name is said first. */
+export const waitingBeside = (skill: WaitingSkill, shown: string) =>
+  skill.name === undefined || skill.name === shown
+    ? waitingLine(skill)
+    : `${skill.name}: ${waitingLine(skill)}`;
+
 export const SKILLS_WORDS = {
   loading: "Loading skills…",
+  /** One of a bot's own whose name isn't said to this person. */
+  ownUnnamed: "One of its own skills",
   again: "Try again",
   find: "Find a skill",
   findHint: "Find a skill or a bot",
@@ -61,6 +80,7 @@ export const SKILLS_WORDS = {
   see: "See what's different",
   different: "What's different",
   comparing: "Comparing…",
+  cantOpen: "This device can't open a bot's files, so it can't show what's different.",
   followsAgain: (bot: string) =>
     `${bot} follows the shared one from its next run. Its own goes to its archive.`,
   useEvery: "Use for every bot",

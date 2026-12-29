@@ -93,7 +93,13 @@ function usePreview(
   const opener = useRef<ComponentRef<typeof Pressable>>(null);
   const [error, setError] = useState<{ note: string; retry: boolean } | null>(null);
 
-  const open = (file: ChatFile, onTooLarge?: () => void) => {
+  const open = (
+    file: ChatFile,
+    options?: {
+      onTooLarge?: () => void;
+      focusOnClose?: () => ComponentRef<typeof Pressable> | undefined;
+    },
+  ) => {
     const { artifactId, name } = file;
     if (artifactId === null || active.current) return;
     if (onOpen)
@@ -127,7 +133,7 @@ function usePreview(
       .then(async (read) => {
         if (!read || shown.gone()) return;
         if (read.status === "too-large") {
-          onTooLarge?.();
+          options?.onTooLarge?.();
           return fail(W.tooLarge, false);
         }
         if (read.status === "failed")
@@ -136,8 +142,10 @@ function usePreview(
         const time = file.sentAt === undefined ? null : `Sent ${stampTime(file.sentAt)}`;
         const end = await previews.open(name, read.bytes, shown, time);
         if (end !== "closed") fail(PREVIEW_WORDS[end], end !== "unsupported");
-        else if (!shown.gone() && opener.current)
-          AccessibilityInfo.sendAccessibilityEvent(opener.current, "focus");
+        else if (!shown.gone()) {
+          const target = options?.focusOnClose?.() ?? opener.current;
+          if (target) AccessibilityInfo.sendAccessibilityEvent(target, "focus");
+        }
       })
       .catch(() => fail(PREVIEW_WORDS.failed, true))
       .finally(() => {
@@ -187,7 +195,8 @@ function BotFile({
   const thumbnail = useThumbnail(file, taskKey, drawnOn, onScreen && canRead);
 
   const preview = () => {
-    if (canRead && !view.busy) openFile(file, () => setPhase({ status: "too-large" }));
+    if (canRead && !view.busy)
+      openFile(file, { onTooLarge: () => setPhase({ status: "too-large" }) });
   };
 
   // A link in the bot's reply to this file opens it here, by this same path (`file-links.ts`).
@@ -377,11 +386,16 @@ export function BotDocument({
   const views = files.map((file) => botFileView(file, { status: "ready" }, canLoad, engine));
   const canRead = views.map((view) => view.action !== null);
   const thumbnail = useThumbnail(first, taskKey, drawnOn, onScreen && canRead[0]!);
-  const [tried, setTried] = useState(first);
-  const openFormat = (index: number) => {
-    if (!canRead[index]) return;
-    setTried(files[index]!);
-    open(files[index]!);
+  const tried = useRef<Parameters<typeof open>>([first]);
+  const formats = useRef(new Map<string, ComponentRef<typeof Pressable>>());
+  const openFormat = (chip?: number) => {
+    const index = chip ?? 0;
+    const file = files[index]!;
+    const id = file.artifactId;
+    if (!canRead[index] || id === null) return;
+    tried.current =
+      chip === undefined ? [file] : [file, { focusOnClose: () => formats.current.get(id) }];
+    open(...tried.current);
   };
   // Why none of its formats opens, when none does; else what the last press came to.
   const note =
@@ -408,7 +422,7 @@ export function BotDocument({
         accessibilityState={canRead[0] ? { busy: reading } : undefined}
         accessibilityLabel={[name, note].filter(Boolean).join(". ")}
         disabled={!canRead[0] || reading}
-        onPress={() => openFormat(0)}
+        onPress={() => openFormat()}
         style={({ pressed }) => ({
           flexDirection: "row",
           alignItems: "center",
@@ -438,6 +452,11 @@ export function BotDocument({
         {files.map((file, index) => (
           <Pressable
             key={`${file.artifactId ?? "none"}:${index}`}
+            ref={(button) => {
+              if (file.artifactId === null) return;
+              if (button) formats.current.set(file.artifactId, button);
+              else formats.current.delete(file.artifactId);
+            }}
             testID="bot-document-format"
             accessibilityRole={canRead[index] ? "button" : undefined}
             accessibilityLabel={
@@ -476,7 +495,7 @@ export function BotDocument({
           label={W.tryAgain}
           spoken="Try again to open the file"
           testID="bot-file-preview-retry"
-          onPress={() => open(tried)}
+          onPress={() => open(...tried.current)}
           style={{ minHeight: TOUCH.taskRow }}
         />
       )}

@@ -209,12 +209,13 @@ describe("Try again beside a message no person wrote", () => {
     }
   });
 
-  it("#5682: putting its card away asks the engine for nothing, as its message stays", async () => {
-    const own = await drawn([], true, neverRan);
-    await own.dismiss();
-    expect(own.sent).toMatchObject([{ type: "dismissNotRun", runId: "run-1" }]);
-    const card = await drawn([], { sender: "bot" }, neverRan);
-    await card.dismiss();
-    expect(card.sent).toEqual([]);
+  it("#5899: closing its card asks the engine for nothing, whoever wrote the message", async () => {
+    for (const asked of [true, { sender: "bot" }]) {
+      const card = await drawn([], asked, neverRan);
+      await card.dismiss();
+      expect(card.sent).toEqual([]);
+      // The one line left in its place, which opens it again.
+      expect(card.names()).toHaveLength(1);
+    }
   });
 });

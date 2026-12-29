@@ -563,6 +563,29 @@ for (const size of [WIDE, PHONE])
     });
   });
 
+for (const size of [WIDE, PHONE])
+  test.describe(`Windows notifications ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#5949: Settings warns about one failed Windows notification and keeps the switch on", async ({
+      page,
+    }) => {
+      const settings = await notificationSettings(page, "windows-failed");
+      const row = settings.getByTestId("device-notifications");
+      const toggle = row.getByRole("switch", { name: "Notifications on this PC" });
+      const message =
+        "Windows couldn't show the last notification. If none show, look in Settings › System › Notifications › Clawtrate. Turns off system notifications here without changing your bots, tasks or quiet hours. Unread marks stay. Kept on this device.";
+      await expect(row.getByTestId("system-notify-off")).toBeVisible();
+      await expect(toggle).toBeChecked();
+      await expect(toggle).toHaveAccessibleDescription(message);
+      await row.getByRole("button", { name: "About Notifications on this PC" }).focus();
+      const note = settings.locator("#device-notify-note");
+      await expect(note).toBeVisible();
+      await expect(note).toHaveText(message);
+      await picture(page, `settings-notifications-windows-failed-dark-${size.name}.png`);
+    });
+  });
+
 test.describe("quiet hours", () => {
   test.use(contextFor(WIDE, "dark"));
 

@@ -348,7 +348,7 @@ describe("Task details", () => {
     expect(texts(renderer)).toContain("Ada's workspace");
   });
 
-  const listed = (files: Array<{ name: string; updatedAt: number }>) => () =>
+  const listed = (files: Array<{ name: string; updatedAt: number }>, unchecked?: number) => () =>
     Promise.resolve({
       key: TASK.key,
       files: files.map((file) => ({
@@ -360,6 +360,7 @@ describe("Task details", () => {
         size: 45,
       })),
       omitted: 0,
+      ...(unchecked !== undefined && { unchecked }),
       checkedAt: 2,
     });
   const fileRows = (renderer: ReactTestRenderer) =>
@@ -485,6 +486,72 @@ describe("Task details", () => {
     const renderer = await draw(TASK, listed([]), false, state, handed);
     expect(byId(renderer, "task-handed-over-files")).toHaveLength(1);
     expect(texts(renderer)).not.toContain("No files yet");
+  });
+
+  const uncheckedLine = (renderer: ReactTestRenderer) =>
+    byId(renderer, "task-files-unchecked").map(textOf);
+
+  it.each([
+    [1, "1 file couldn't be checked."],
+    [3, "3 files couldn't be checked."],
+  ])(
+    "#6063: with every file unchecked (%i), the page says how many and offers Refresh, not No files yet",
+    async (count, words) => {
+      const renderer = await draw(TASK, listed([], count), true);
+      expect(uncheckedLine(renderer)).toEqual([words]);
+      expect(texts(renderer)).not.toContain("No files yet");
+      expect(fileRows(renderer)).toEqual([]);
+      expect(buttons(renderer).some((label) => label?.startsWith("Sort"))).toBe(false);
+      // Refresh asks again; once they could all be checked, the line goes.
+      renderer.send.mockImplementationOnce(listed([{ name: "a.txt", updatedAt: 1 }]));
+      const refresh = renderer.root.find(
+        (node) =>
+          (node.type as unknown) === "Pressable" && node.props.accessibilityLabel === "Refresh",
+      );
+      await act(async () => refresh.props.onPress({ nativeEvent: {} }));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(fileRows(renderer)).toHaveLength(1);
+      expect(uncheckedLine(renderer)).toEqual([]);
+    },
+  );
+
+  it("#6063: with some files unchecked, the page counts them beside the files it lists", async () => {
+    const files = [
+      { name: "a.txt", updatedAt: 1 },
+      { name: "z.txt", updatedAt: 5 },
+    ];
+    const renderer = await draw(TASK, listed(files, 2), true);
+    expect(fileRows(renderer)).toHaveLength(2);
+    expect(uncheckedLine(renderer)).toEqual(["2 files couldn't be checked."]);
+    expect(texts(renderer)).not.toContain("No files yet");
+  });
+
+  it("#6063: with files handed over and the rest unchecked, the page shows both", async () => {
+    const handed = {
+      items: [
+        {
+          id: "reply",
+          timestamp: 1,
+          files: [{ artifactId: "map", name: "Map.pdf", mimeType: "application/pdf", size: 3 }],
+        },
+      ],
+      runs: [],
+    };
+    const renderer = await draw(TASK, listed([], 1), true, state, handed);
+    expect(byId(renderer, "task-handed-over-files")).toHaveLength(1);
+    expect(uncheckedLine(renderer)).toEqual(["1 file couldn't be checked."]);
+  });
+
+  it("#6063: with nothing unchecked, or an engine that doesn't say, the page has no such line", async () => {
+    for (const count of [undefined, 0]) {
+      const empty = await draw(TASK, listed([], count), true);
+      expect(texts(empty)).toContain("No files yet");
+      expect(uncheckedLine(empty)).toEqual([]);
+      expect(buttons(empty)).not.toContain("Refresh");
+      const some = await draw(TASK, listed([{ name: "a.txt", updatedAt: 1 }], count), true);
+      expect(fileRows(some)).toHaveLength(1);
+      expect(uncheckedLine(some)).toEqual([]);
+    }
   });
 
   it("F-448: with no files and the connection gone, still says when the list was last checked, with no sort or Refresh (#2432)", async () => {

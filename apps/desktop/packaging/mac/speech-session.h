@@ -55,6 +55,6 @@
 - (void)refused:(NSString *)what;
 /** Listening stopped on its own: the microphone off, then `why`, then exit. */
 - (void)fail:(NSString *)why;
-/** Done: the microphone off at once, then the settled words, or the last heard after a wait. */
+/** Done: the microphone off at once, then the settled words, or a failure when they don't come. */
 - (void)stop;
 @end

@@ -16,6 +16,7 @@ import type {
   NoticeEvent,
   OpenSessionInput,
   RequestAction,
+  RequestAnswer,
   RequestEvent,
   RequestOption,
   SessionEvent,
@@ -71,6 +72,8 @@ export type ScriptStep =
       readonly kind: "question" | "approval";
       readonly prompt: string;
       readonly options?: readonly RequestOption[];
+      /** A reply that depends on the answer. A stopped turn never calls it. */
+      readonly reply?: (answer: RequestAnswer) => string;
       readonly action?: RequestAction;
       readonly itemId?: string;
       readonly within?: string;
@@ -214,7 +217,7 @@ interface Turn {
   readonly id: string;
   messages: number;
   asking: RequestEvent | null;
-  wake: (() => void) | null;
+  wake: ((answer?: RequestAnswer) => void) | null;
   /** The engine tool call in flight, ended with the turn. */
   calling: AbortController | null;
   /** The last engine tool call's result text, or its failure's: what a `found` say says. */
@@ -313,7 +316,10 @@ class ScriptedSession implements AgentSession {
     this.#stop();
   }
 
-  async respond(input: { readonly requestId: string }): Promise<void> {
+  async respond(input: {
+    readonly requestId: string;
+    readonly answer: RequestAnswer;
+  }): Promise<void> {
     const turn = this.#turn;
     const asking = turn?.asking;
     if (!turn || asking?.id !== input.requestId) {
@@ -322,7 +328,7 @@ class ScriptedSession implements AgentSession {
     this.#beforeActing?.();
     turn.asking = null;
     this.#emitFor(turn, { ...asking, status: "answered" });
-    turn.wake?.();
+    turn.wake?.(input.answer);
   }
 
   async close(): Promise<void> {
@@ -394,10 +400,12 @@ class ScriptedSession implements AgentSession {
           ...(secret === undefined ? {} : { secret }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
-        const answered = new Promise<void>((resolve) => (turn.wake = resolve));
+        const answered = new Promise<RequestAnswer | undefined>((resolve) => (turn.wake = resolve));
         this.#emitFor(turn, turn.asking);
-        await answered;
+        const answer = await answered;
         turn.wake = null;
+        if (this.#turn === turn && answer && step.reply)
+          this.#say(turn, { type: "say", pieces: [step.reply(answer)] });
       } else if (step.type === "limits") {
         this.#emit({ type: "limits", limits: step.limits });
       } else if (step.type === "usage") {

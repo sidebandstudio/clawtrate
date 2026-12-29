@@ -550,7 +550,8 @@ describe("a steered message", () => {
     await vi.waitFor(() => expect(e.turnOf(steered)).toBe("queued"));
     await e.release();
     await vi.waitFor(() => expect(e.given).toHaveLength(2));
-    const told = 'The person unlinked the thread "Budget": you can no longer read it.';
+    // Budget is the bot's own: it still reads it.
+    const told = 'The person unlinked the thread "Budget" from a message.';
     expect(e.given[1]).toMatchObject({ text: "Steered", links: undefined });
     expect(e.given[1]?.context).toContain(told);
   });
@@ -673,7 +674,7 @@ describe("a steered message", () => {
     commit("request.answer", { turnId, requestId: "q1", answer: { text: "Friday" } });
     commit("turn.end", { turnId, status: "failed" });
 
-    commit("message.requeue", { messageId: steered });
+    commit("message.requeue", { messageId: steered, refused: true });
     const own = record.view((state) => state.turnOfMessage(steered));
     expect(own).toMatchObject({ status: "failed", failureMessage: LEFT_ITS_MACHINE });
     const before = record.snapshot(taskId).messages.length;

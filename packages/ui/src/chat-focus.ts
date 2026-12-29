@@ -12,6 +12,27 @@ export function canFocus(element: HTMLElement | null): element is HTMLElement {
   );
 }
 
+export function keepTabInside(event: React.KeyboardEvent<HTMLElement>): void {
+  if (event.key !== "Tab" || event.defaultPrevented) return;
+  // Tab stays inside: from the last control to the first, and back.
+  const items = [
+    ...event.currentTarget.querySelectorAll<HTMLElement>(
+      "button, a[href], input, select, textarea, summary, [tabindex]",
+    ),
+  ].filter(
+    (element) => element.tabIndex >= 0 && !element.matches(":disabled") && canFocus(element),
+  );
+  const first = items[0];
+  const last = items.at(-1);
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last?.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first?.focus();
+  }
+}
+
 /**
  * Whether the keyboard, asked later, is still where it is now, or on the page as its control went.
  * A focus move made a frame later only then: one a key or a link made meanwhile stays (#531).
@@ -22,6 +43,20 @@ export function focusUnmoved(): () => boolean {
     const now = document.activeElement;
     return now === was || now === null || now === document.body;
   };
+}
+
+let latest = 0;
+
+/**
+ * Focus on `target` a frame on, once it is drawn, unless the keyboard has moved meanwhile (#531).
+ * Of several asked for before that frame, only the last moves it.
+ */
+export function focusNextFrame(target: () => HTMLElement | null | undefined): void {
+  const unmoved = focusUnmoved();
+  const mine = ++latest;
+  requestAnimationFrame(() => {
+    if (mine === latest && unmoved()) target()?.focus();
+  });
 }
 
 /** Gives the chat the keyboard, unless something has it. */

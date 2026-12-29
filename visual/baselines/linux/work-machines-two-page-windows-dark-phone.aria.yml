@@ -1,0 +1,12 @@
+- banner
+- status
+- region "Office PC":
+  - button "Back to Computers": Computers
+  - heading "Office PC" [level=3]
+  - text: Two computers have connected as Office PC. That can happen after a PC is copied to a new one. Remove Office PC here, then connect the one you want to keep.
+  - heading "Bots that work here" [level=4]
+  - button "Marlow Works without asking"
+  - button "Pip Asks before changes · 2 routines on"
+  - button "Remove Office PC from this PC…"
+  - status
+- status

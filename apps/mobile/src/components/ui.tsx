@@ -5,6 +5,7 @@
 import { buttonStyle, foregroundStyle, tint } from "@expo/ui/swift-ui/modifiers";
 import type { ComponentProps, ComponentRef, ReactNode, Ref } from "react";
 import {
+  type ColorValue,
   Pressable,
   Text,
   type ModalProps,
@@ -16,7 +17,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import type { ColorToken, Palette } from "../theme/tokens.ts";
+import { DARK, LIGHT, type ColorToken, type Palette } from "../theme/tokens.ts";
 
 /**
  * The ways a sheet may turn: whatever its window allows. A `Modal` that names none is upright only on
@@ -24,6 +25,16 @@ import type { ColorToken, Palette } from "../theme/tokens.ts";
  * other window stays upright all the same (`ClawtrateOrientation`).
  */
 export const SHEET_TURNS: ModalProps["supportedOrientations"] = ["portrait", "landscape"];
+
+/**
+ * The accent for a form's native controls, as one colour iOS draws in light or dark itself. A menu
+ * picker keeps the tint it was made with, so given `c.accent` it stayed in the look the form opened
+ * in when the appearance switched (#6033). The shape `DynamicColorIOS` makes, built by hand because
+ * the tests' stand-ins for react-native have no `DynamicColorIOS`.
+ */
+export const NATIVE_ACCENT = {
+  dynamic: { light: LIGHT.accent, dark: DARK.accent },
+} as unknown as ColorValue;
 
 type Weight = "regular" | "medium" | "strong";
 
@@ -158,6 +169,7 @@ export function Button({
   labelColor,
   hint,
   testID,
+  ref,
   style,
   fill = "button-fill",
 }: {
@@ -180,6 +192,7 @@ export function Button({
   labelColor?: ColorToken;
   hint?: string;
   testID?: string;
+  ref?: Ref<ComponentRef<typeof Pressable>> | undefined;
   style?: StyleProp<ViewStyle>;
 }) {
   const { c } = useTheme();
@@ -197,6 +210,7 @@ export function Button({
       : (labelColor ?? (variant === "quiet" ? "text-muted" : "text"));
   return (
     <Pressable
+      ref={ref}
       accessibilityRole={checked === undefined ? "button" : "radio"}
       accessibilityLabel={spoken}
       accessibilityHint={hint}
@@ -405,7 +419,14 @@ const WHOLE_TEXT =
  * line break mode, so each word is its own line of text in a wrapping row. It never shrinks.
  * Wrapping, the row is read as one text with the whole name, and `style` lays out the row.
  */
-export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
+export function Name({
+  renderPart,
+  ...props
+}: ComponentProps<typeof Txt> & {
+  children: string;
+  /** Style a word, or the whole name when it stays together, at its offset in the name. */
+  renderPart?: (part: string, offset: number) => ReactNode;
+}) {
   const {
     children,
     numberOfLines,
@@ -417,9 +438,8 @@ export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
     ...text
   } = props;
   const { fontScale } = useWindowDimensions();
-  const words = children.split(/\s+/).filter(Boolean);
-  if (numberOfLines !== undefined || words.length === 0 || WHOLE_TEXT.test(children)) {
-    return <Txt {...props} />;
+  if (numberOfLines !== undefined || !children.trim() || WHOLE_TEXT.test(children)) {
+    return <Txt {...props}>{renderPart ? renderPart(children, 0) : children}</Txt>;
   }
   const scale = Math.min(fontScale, maxFontSizeMultiplier || fontScale);
   const space = (text.size ?? S["text-base"]) * scale * SPACE_EM;
@@ -427,7 +447,7 @@ export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
   return (
     <View
       testID={testID}
-      accessible
+      accessible={text.accessible ?? true}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={children}
       onLayout={onLayout}
@@ -437,7 +457,7 @@ export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
         style,
       ]}
     >
-      {words.map((word, index) => (
+      {Array.from(children.matchAll(/\S+/g), ({ 0: word, index: offset }, index) => (
         <Txt
           key={index}
           {...text}
@@ -446,7 +466,7 @@ export function Name(props: ComponentProps<typeof Txt> & { children: string }) {
           ellipsizeMode="tail"
           style={{ maxWidth: "100%" }}
         >
-          {word}
+          {renderPart ? renderPart(word, offset) : word}
         </Txt>
       ))}
     </View>

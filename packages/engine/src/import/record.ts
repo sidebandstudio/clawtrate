@@ -7,18 +7,23 @@ import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import { checkPicture } from "../bots/bot.ts";
 import { botWorkWaitingSql, createBot, pictureInput, WORKING } from "../bots/record.ts";
+import { importChoice, isHere } from "../bots/reviewed.ts";
 import { othersWrote } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
-import { landedWriter, type KeptWriter, type Writer } from "../moved-writer.ts";
+import { landedWriter, ownersOwn, type KeptWriter, type Writer } from "../moved-writer.ts";
+import { readMeta, transaction, writeMeta } from "../schema.ts";
 import { TASK_DECIDERS } from "../tasks/commands.ts";
 import { SEVERAL } from "../turns/speaker.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
   CHAT_CHANGED,
   CHAT_WRITTEN_IN,
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
+  NOT_REVIEWED,
+  REMOVED_SINCE,
   type ImportProgress,
   type ShellImport,
   type TaskLine,
@@ -55,31 +60,43 @@ export const MAX_IMPORT_BOTS = 500;
 const MAX_SOURCE_CHARS = 512;
 
 /** The text kept for a `fresh-start` line: a plain fallback for a reader that cannot draw its kind. */
-export const FRESH_START_TEXT =
-  "The conversation above was brought over from another app. The bot starts fresh from here.";
+export const FRESH_START_TEXT = "The conversation above was brought over from another app.";
 
 /** A fresh-start line's source: one a task for each import, so a second write adds none. */
 const lineSource = (product: string, importId: string): string =>
   `import-line:${product}:${importId}`;
 const LINE_SOURCE = /^import-line:(openclaw|hermes):/;
 
-/** Where a main chat read to its end leaves off: the import and product its line names. */
+/** Where a chat read to its end leaves off: the import and product its line names. */
 interface LineFor {
   importId: string;
   product: string;
 }
 
 /**
- * Whether a line goes after what the import wrote: in a task a person talks in, holding an imported
- * message after its last line (`added`, one this commit adds), and none of this import's yet.
+ * Whether a line goes after what the import wrote: in a task holding an imported message after its
+ * last line (`added`, one this commit adds), and none of this import's yet. With nothing added, not
+ * under what was said here in an imported chat since: the line would call that brought over.
  */
 const wantsLine = (state: ImportView, taskId: string, given: LineFor, added: boolean): boolean =>
-  !state.isImportedTask(taskId) &&
-  (added || state.needsLine(taskId)) &&
+  (added ||
+    (state.needsLine(taskId) && !(state.isImportedTask(taskId) && state.saidSince(taskId)))) &&
   state.knownMessages(taskId, [lineSource(given.product, given.importId)]).size === 0;
 
-/** The line after an import's part of a task a person talks in, at `ordinal`. */
-const lineEvent = (taskId: string, given: LineFor, ordinal: number, at: number, id: string) => ({
+/**
+ * The line after an import's part of a task, at `ordinal`. Its bot goes on from there (`goesOn`)
+ * when the person is known to have written in it (`own`, in what this commit adds), and while nothing
+ * was said in the task here: a conversation it has already isn't given what comes over later.
+ */
+const lineEvent = (
+  state: ImportView,
+  taskId: string,
+  given: LineFor,
+  ordinal: number,
+  at: number,
+  id: string,
+  own = false,
+) => ({
   kind: "message.sent",
   taskId,
   payload: {
@@ -89,9 +106,89 @@ const lineEvent = (taskId: string, given: LineFor, ordinal: number, at: number, 
     status: "whole",
     ordinal,
     source: lineSource(given.product, given.importId),
-    line: { kind: "fresh-start", product: given.product, at },
+    line: {
+      kind: "fresh-start",
+      product: given.product,
+      at,
+      ...((own || state.persons(taskId)) && !state.saidHere(taskId) && { goesOn: true }),
+    },
   },
 });
+
+/** The product a chat came from, by its own source or its line's; undefined for any other. */
+const productOf = (source: unknown): Product | undefined =>
+  /^(?:import-line:)?(openclaw|hermes):/.exec(String(source))?.[1] as Product | undefined;
+
+/** Of a messages row brought over: the person is known to have written it (`ownersOwn`). */
+export const PERSONS = `role = 'person' AND source IS NOT NULL
+  AND json_extract(line_json, '$.by.who') = 'owner' AND json_extract(line_json, '$.by.owners') = 1`;
+
+/** The messages brought over into the task not known to be the person's: how many, the first at `since`. */
+export function othersIn(
+  db: DatabaseSync,
+  taskId: string,
+): { count: number; since: number } | undefined {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS count, MIN(ordinal) AS since FROM messages
+       WHERE task_id = ? AND role = 'person' AND source IS NOT NULL AND NOT COALESCE(${PERSONS}, 0)`,
+    )
+    .get(taskId);
+  return row?.since == null ? undefined : { count: Number(row.count), since: Number(row.since) };
+}
+
+const personsIn = (db: DatabaseSync, taskId: string): boolean =>
+  db.prepare(`SELECT 1 FROM messages WHERE task_id = ? AND ${PERSONS} LIMIT 1`).get(taskId) !==
+  undefined;
+
+export function broughtFrom(
+  db: DatabaseSync,
+  taskId: string,
+): { product: Product; goesOn: boolean } | undefined {
+  const lines = db
+    .prepare(
+      `SELECT source, json_extract(line_json, '$.goesOn') AS goes_on FROM messages
+       WHERE task_id = ? AND source LIKE 'import-line:%'`,
+    )
+    .all(taskId);
+  const task = db.prepare("SELECT source, imported FROM tasks WHERE id = ?").get(taskId);
+  const product = productOf(task?.source) ?? productOf(lines[0]?.source);
+  if (product === undefined) return undefined;
+  // An imported chat's own task had no line before #6695: its lines only say where it came from.
+  const goesOn =
+    task?.imported === 1 || lines.length === 0 || lines.some((line) => line.goes_on === 1);
+  return { product, goesOn: goesOn && personsIn(db, taskId) };
+}
+
+/** The meta key kept, as `LINES_RULE`, once the lines of an older home are marked by it. */
+const LINES_MARKED = "import_lines_go_on";
+const LINES_RULE = 2;
+
+/**
+ * Marks the lines there are of each chat brought over that nobody has gone on with, once, at the
+ * engine's start: its bot goes on from it, or doesn't, as from one brought over now. For one that
+ * somebody has gone on with: `anew.ts`.
+ */
+export function markLines(db: DatabaseSync): void {
+  if (Number(readMeta(db, LINES_MARKED) ?? 0) >= LINES_RULE) return;
+  transaction(db, () => {
+    const lines = db.prepare(
+      `SELECT id, task_id, role, source, created_at FROM messages WHERE source LIKE 'import-line:%'
+         AND NOT EXISTS (SELECT 1 FROM messages AS here WHERE here.task_id = messages.task_id
+           AND here.source IS NULL AND here.role <> 'system')`,
+    );
+    const mark = db.prepare("UPDATE messages SET line_json = ? WHERE id = ?");
+    for (const row of lines.all())
+      mark.run(
+        JSON.stringify({
+          ...lineOf(row),
+          ...(personsIn(db, String(row.task_id)) && { goesOn: true }),
+        }),
+        row.id!,
+      );
+    writeMeta(db, LINES_MARKED, LINES_RULE);
+  });
+}
 
 /** A message row's line, read from its source: only a system line of an import has one. */
 export function lineOf(row: Record<string, unknown>): TaskLine | null {
@@ -128,10 +225,21 @@ export interface ImportedBot {
    * At most `LEFT_ITEMS_MAX` across a run; absent on a run recorded before this was kept.
    */
   items?: LeftItem[];
+  /** Why no bot was made for it, for the person: they can choose again for this one alone. */
+  refused?: string;
 }
 
 export type LeftItem = { code: string; where: string; count?: number };
 
+/** The id of a commit of an import's own work: what it did is found in the log by it. */
+export const importCommandId = (importId: string, key: string): string =>
+  `${REPORT_ID_PREFIX}import:${importId}:${key}`;
+
+/**
+ * An import as recorded. Of `bots`, the first `progress.bots.done` are finished. Once it ended
+ * without being done, one after those with a `botId` may be missing something, and one with none
+ * was not brought over.
+ */
 export interface ImportRow {
   id: string;
   home: string;
@@ -163,11 +271,17 @@ export type ChatEntry =
 export interface ImportView {
   importRow(id: string): ImportRow | undefined;
   runningImport(): ImportRow | undefined;
+  /** What the running import of a process that ended had brought over, read back from its commits. */
+  importLeftBy(row: ImportRow): Pick<ImportRow, "progress" | "bots">;
+  /** Of this preview page's bots already here, which the last import to touch them didn't finish. */
+  unfinishedBots(product: Product, ids: readonly string[]): Set<string>;
   /**
    * The bot brought over from `source` while it holds it: a removed bot's source is free once its
    * bot work has settled, so a bot still being removed or put back holds it.
    */
   botOfSource(source: string): string | undefined;
+  /** Whether any bot, a removed one too, has a source that starts so. */
+  hasSourceOf(start: string): boolean;
   /** A bot here, not removed, whose source ends so. */
   botWithSourceEnd(end: string): string | undefined;
   /** The task brought over from `source`, while its bot holds its source. */
@@ -176,18 +290,30 @@ export interface ImportView {
   isImportedTask(taskId: string): boolean;
   /** Whether the task holds an imported message after its last line, or imported messages and no line. */
   needsLine(taskId: string): boolean;
+  /** When an import last wrote messages into the task. */
+  broughtAt(taskId: string): number | undefined;
   /** Each file and skill brought into the bot, by name, with its hash as copied. */
   importedFiles(botId: string): Record<string, string>;
-  /** Whether the task holds a message no import wrote, or any past `ordinal`. */
+  /** Whether the person is known to have written any of what was brought over into the task. */
+  persons(taskId: string): boolean;
+  /** Whether the person or the bot said anything in the task here, sent or still waiting. */
+  saidHere(taskId: string): boolean;
+  /** The same, after the last message an import wrote there. */
+  saidSince(taskId: string): boolean;
+  /** Whether the task holds a message no import wrote, or any but a line past `ordinal`. */
   writtenSince(taskId: string, ordinal: number): boolean;
   /**
    * What a person changes of a task besides its messages, as one text: its title and the title's
    * source, pin, archive, model, effort, speed and files, sent or not. Whether it was read is not.
    */
   taskLook(taskId: string): string | undefined;
+  /** How a task an import makes under `title` looks when made. */
+  madeLook(title: string): string;
   /** Each of `sources` the task already has, with the turn its message belongs to or starts. */
   knownMessages(taskId: string, sources: readonly string[]): Map<string, string | undefined>;
   lastOrdinal(taskId: string): number;
+  /** The ordinal of the last message an import wrote in the task. */
+  lastImported(taskId: string): number;
   firstTurn(taskId: string): string | undefined;
   /** The work item `id` of the turn, and whether it has its result. */
   itemOf(turnId: string, id: string): { done: boolean } | undefined;
@@ -222,10 +348,137 @@ const RUNNING = "SELECT * FROM imports WHERE status = 'running' ORDER BY rowid L
 /** Whether the row of `bots` holds its source: it is not removed, or its bot work is waiting. */
 const HOLDS_SOURCE = `(bots.status <> 'removed' OR ${botWorkWaitingSql("bots.id")})`;
 
+/** How a task looks (`taskLook`), of these values and the files `which` selects. */
+const lookOf = (values: string, which: string): string =>
+  `json_array(${values},
+     (SELECT json_group_array(id) FROM (SELECT id FROM files WHERE ${which} ORDER BY id)))`;
+
+/**
+ * What the commits of the running import `row` say it brought over. A bot it finished is as its
+ * `import.landed` has it; an import begun by an engine that kept none has those its last counts
+ * give. Any other bot it wrote for has what was committed of it, with the reasons its last counts
+ * give; the files copied into it are not counted, as the log doesn't say which were new.
+ */
+function leftBy(
+  db: DatabaseSync,
+  view: ImportView,
+  row: ImportRow,
+): Pick<ImportRow, "progress" | "bots"> {
+  const from = importCommandId(row.id, "");
+  // Every id that starts with `from`: ";" comes right after ":".
+  const until = `${from.slice(0, -1)};`;
+  const mine = "command_id >= ? AND command_id < ?";
+  const landings = db
+    .prepare(
+      `SELECT sequence, payload_json FROM events
+       WHERE ${mine} AND kind = 'import.landed' ORDER BY sequence`,
+    )
+    .all(from, until);
+  const saved = row.bots.slice(0, row.progress.bots.done);
+  const landed =
+    landings.length >= saved.length
+      ? landings.map((each) => (JSON.parse(String(each.payload_json)) as { bot: ImportedBot }).bot)
+      : saved;
+  const finished = new Set(landed.map((bot) => bot.source));
+
+  const parts = new Map<string, ImportedBot>();
+  const partOf = (botId: string): ImportedBot | undefined => {
+    const bot = db.prepare("SELECT source, status FROM bots WHERE id = ?").get(botId);
+    if (bot?.source == null || finished.has(String(bot.source))) return undefined;
+    let part = parts.get(botId);
+    if (part === undefined) {
+      const source = String(bot.source);
+      const { left = {}, items } = row.bots.find((each) => each.source === source) ?? {};
+      const here = bot.status === "removed" ? null : botId;
+      part = { source, botId: here, came: {}, left, ...(items && { items }) };
+      parts.set(botId, part);
+    }
+    return part;
+  };
+  const count = (counts: Counts, code: string, by: number) => {
+    if (by > 0) counts[code] = (counts[code] ?? 0) + by;
+  };
+  const events = db
+    .prepare(
+      `SELECT kind, task_id, CASE kind WHEN 'import.messages' THEN '{}' ELSE payload_json END AS payload,
+         json_array_length(payload_json, '$.messages') AS messages,
+         json_array_length(payload_json, '$.items') AS items,
+         (SELECT bot_id FROM tasks WHERE id = task_id) AS bot_id
+       FROM events WHERE ${mine} AND sequence > ? ORDER BY sequence`,
+    )
+    .iterate(from, until, Number(landings.at(-1)?.sequence ?? 0));
+  const titles = new Map<string, string>();
+  for (const event of events) {
+    const payload = JSON.parse(String(event.payload)) as Payload;
+    const taskId = String(event.task_id);
+    const checkIn = payload.checkIn as { botId: string } | undefined;
+    const part = partOf(String(event.bot_id ?? payload.botId ?? checkIn?.botId));
+    if (part === undefined) continue;
+    switch (event.kind) {
+      case "import.bot":
+        part.made = true;
+        break;
+      case "import.files": {
+        const names = Object.keys(payload.files as Record<string, string>);
+        count(part.came, "skills", names.filter((name) => name.startsWith("skills/")).length);
+        break;
+      }
+      case "checkin.created":
+        count(part.came, "schedules", 1);
+        break;
+      case "task.created":
+        titles.set(taskId, String(payload.title));
+        break;
+      case "import.main":
+      case "import.task":
+        count(part.came, "chats", 1);
+        // Undo of a chat made for a bot already here, as `copyChat` keeps it.
+        if (event.kind === "import.task" && part.made !== true)
+          (part.added ??= {})[taskId] = {
+            ordinal: view.lastImported(taskId),
+            look: view.madeLook(titles.get(taskId) ?? ""),
+          };
+        break;
+      case "import.messages":
+        count(part.came, "messages", Number(event.messages ?? 0));
+        count(part.came, "workItems", Number(event.items ?? 0));
+    }
+  }
+
+  const under = [...parts.values()];
+  const known = new Set([...finished, ...under.map((bot) => bot.source)]);
+  const chosen = db
+    .prepare(
+      `SELECT json_extract(payload_json, '$.bots') AS bots FROM effects
+       WHERE kind = 'import.run' AND status IN ('pending', 'running')
+         AND json_extract(payload_json, '$.importId') = ?`,
+    )
+    .get(row.id)?.bots;
+  const sources = chosen == null ? [] : (JSON.parse(String(chosen)) as string[]);
+  const bots = [...landed, ...under, ...notReached(sources, known)];
+  const { chats, messages } = row.progress;
+  const came = (code: string) => bots.reduce((total, bot) => total + (bot.came[code] ?? 0), 0);
+  const copied = Math.max(chats.done, came("chats"));
+  return {
+    bots,
+    progress: {
+      bots: { done: landed.length, total: bots.length },
+      chats: { done: copied, total: Math.max(chats.total, copied) },
+      messages: { done: Math.max(messages.done, came("messages")) },
+    },
+  };
+}
+
+/** The bots chosen for an import that ended before it began them: `sources` but for the `known`. */
+export const notReached = (sources: readonly string[], known: ReadonlySet<string>): ImportedBot[] =>
+  sources
+    .filter((source) => !known.has(source))
+    .map((source) => ({ source, botId: null, came: {}, left: {} }));
+
 export function importView(db: DatabaseSync): ImportView {
   const one = (sql: string, ...values: (string | number)[]): Row | undefined =>
     db.prepare(sql).get(...values);
-  return {
+  const view: ImportView = {
     importRow(id) {
       const row = one("SELECT * FROM imports WHERE id = ?", id);
       return row === undefined ? undefined : toImport(row);
@@ -234,8 +487,27 @@ export function importView(db: DatabaseSync): ImportView {
       const row = one(RUNNING);
       return row === undefined ? undefined : toImport(row);
     },
+    importLeftBy: (row) => leftBy(db, view, row),
+    unfinishedBots(product, ids) {
+      const waiting = new Set(ids);
+      const unfinished = new Set<string>();
+      if (!waiting.size) return unfinished;
+      const rows = db.prepare("SELECT * FROM imports WHERE product = ? ORDER BY rowid DESC");
+      for (const row of rows.iterate(product)) {
+        const { status, progress, bots } = toImport(row);
+        bots.forEach(({ botId }, at) => {
+          // Neither an unstarted bot nor a previous holder of its source counts.
+          if (botId === null || !waiting.delete(botId)) return;
+          if (status !== "done" && at >= progress.bots.done) unfinished.add(botId);
+        });
+        if (!waiting.size) break;
+      }
+      return unfinished;
+    },
     botOfSource: (source) =>
       one(`SELECT id FROM bots WHERE source = ? AND ${HOLDS_SOURCE}`, source)?.id as string,
+    hasSourceOf: (start) =>
+      one("SELECT 1 FROM bots WHERE substr(source, 1, ?) = ?", start.length, start) !== undefined,
     botWithSourceEnd: (end) =>
       one(
         "SELECT id FROM bots WHERE status <> 'removed' AND substr(source, ?) = ?",
@@ -257,21 +529,45 @@ export function importView(db: DatabaseSync): ImportView {
          FROM messages WHERE task_id = ? AND source IS NOT NULL`,
         taskId,
       )?.needs === 1,
+    broughtAt: (taskId) =>
+      (one(
+        "SELECT MAX(occurred_at) AS at FROM events WHERE task_id = ? AND kind = 'import.messages'",
+        taskId,
+      )?.at ?? undefined) as number | undefined,
+    persons: (taskId) => personsIn(db, taskId),
+    saidHere: (taskId) =>
+      one(
+        "SELECT 1 FROM messages WHERE task_id = ? AND source IS NULL AND role <> 'system' LIMIT 1",
+        taskId,
+      ) !== undefined,
+    saidSince: (taskId) =>
+      one(
+        `SELECT 1 FROM messages WHERE task_id = ?1 AND source IS NULL AND role <> 'system'
+           AND ordinal > (SELECT COALESCE(MAX(ordinal), 0) FROM messages
+             WHERE task_id = ?1 AND source IS NOT NULL) LIMIT 1`,
+        taskId,
+      ) !== undefined,
     writtenSince: (taskId, ordinal) =>
       one(
-        "SELECT 1 FROM messages WHERE task_id = ? AND (ordinal > ? OR source IS NULL) LIMIT 1",
+        `SELECT 1 FROM messages WHERE task_id = ? AND (source IS NULL
+           OR (ordinal > ? AND source NOT LIKE 'import-line:%')) LIMIT 1`,
         taskId,
         ordinal,
       ) !== undefined,
     taskLook: (taskId) =>
       one(
-        `SELECT json_array(title, title_source, pinned, archived_at, model, effort, fast,
-           (SELECT json_group_array(id) FROM (SELECT id FROM files WHERE task_id = ? ORDER BY id)))
-           AS look
-         FROM tasks WHERE id = ?`,
+        `SELECT ${lookOf(
+          "title, title_source, pinned, archived_at, model, effort, fast",
+          "task_id = ?",
+        )} AS look FROM tasks WHERE id = ?`,
         taskId,
         taskId,
       )?.look as string | undefined,
+    madeLook: (title) =>
+      one(
+        `SELECT ${lookOf("?1, iif(?1 = '', NULL, 'person'), 0, NULL, NULL, NULL, NULL", "0")} AS look`,
+        title,
+      )?.look as string,
     importedFiles(botId) {
       const rows = db.prepare("SELECT name, hash FROM imported_files WHERE bot_id = ?").all(botId);
       return Object.fromEntries(rows.map((row) => [String(row.name), String(row.hash)]));
@@ -290,6 +586,13 @@ export function importView(db: DatabaseSync): ImportView {
     },
     lastOrdinal: (taskId) =>
       Number(one("SELECT MAX(ordinal) AS last FROM messages WHERE task_id = ?", taskId)?.last ?? 0),
+    lastImported: (taskId) =>
+      Number(
+        one(
+          "SELECT MAX(ordinal) AS last FROM messages WHERE task_id = ? AND source IS NOT NULL",
+          taskId,
+        )?.last ?? 0,
+      ),
     firstTurn: (taskId) =>
       one("SELECT id FROM turns WHERE task_id = ? ORDER BY rowid LIMIT 1", taskId)?.id as string,
     itemOf(turnId, id) {
@@ -297,6 +600,7 @@ export function importView(db: DatabaseSync): ImportView {
       return row === undefined ? undefined : { done: row.detail_json !== "null" };
     },
   };
+  return view;
 }
 
 /** The running import as the shell carries it, or nothing when none is running. */
@@ -437,7 +741,8 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     ) {
       return { refused: "Choose an agent for the bots." };
     }
-    for (const choice of bySource ? Object.values(agent) : [agent]) {
+    for (const each of bySource ? Object.values(agent) : [agent]) {
+      const { agent: choice } = importChoice(each);
       if (!isOffered(choice))
         return { refused: isKnown(choice) ? NOT_OFFERED_LINE : "Choose an agent for the bots." };
     }
@@ -445,6 +750,14 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
       return { refused: "A bot's picture isn't one." };
     }
     if (state.runningImport() !== undefined) return { refused: "An import is running." };
+    // A bot already here keeps what it runs on: what its choice says is of nothing new.
+    const here = [...sources].filter((source) => isHere(state, source));
+    for (const source of sources) {
+      if (here.includes(source)) continue;
+      // OpenCode's name alone says nothing of the model: its default can be a free one nobody saw.
+      if ((bySource ? (agent as Payload)[source] : agent) === "opencode")
+        return { refused: NOT_REVIEWED };
+    }
     const importId = newId();
     const product = home.slice(0, home.indexOf("-"));
     return {
@@ -459,6 +772,7 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
             ...(path === undefined ? {} : { path }),
             bots: [...sources],
             agent,
+            ...(here.length > 0 && { here }),
             ...(pictures === undefined ? {} : { pictures }),
           },
           diesWithAgent: true,
@@ -512,15 +826,23 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
       return { refused: NOT_OFFERED_LINE };
     }
     if (found !== undefined) return { ...NOTHING, made: [found] };
-    const { name, label, agent, picture } = command.payload;
+    const { name, label, picture } = command.payload;
+    // It was here as the import started, so nobody chose what a new one would run on.
+    if (command.payload.wasHere === true) return { refused: REMOVED_SINCE };
+    const { agent, reviewed } = importChoice(command.payload.agent);
+    if (agent === "opencode" && reviewed === undefined && command.kind === "import.bot")
+      return { refused: NOT_REVIEWED };
     // A bot brought over works as it did, without asking first; a moved one comes with its own.
     const payload = {
       name,
       label: label ?? null,
       job: "",
       agent,
+      ...(reviewed && {
+        ...{ subscription: reviewed.subscription, model: reviewed.model, effort: reviewed.effort },
+      }),
       picture: picture ?? null,
-      permissions: command.payload.permissions ?? "full",
+      permissions: command.payload.permissions ?? reviewed?.permissions ?? "full",
     };
     // A bot comes in with its name, even one another bot has.
     const decided = createBot(state, { ...command, payload }, newId, true);
@@ -658,17 +980,18 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     const others = from?.others === true && { others: true };
     const payload = { turns, messages, items, results, carry: next, ...others };
     const events: NewEvent[] = [{ kind: "import.messages", taskId, payload }];
-    // The page that ends a main chat carries its line, in the same commit.
+    // The page that ends a chat carries its line, in the same commit.
     const ends = command.payload.line as LineFor | undefined;
     if (ends !== undefined && wantsLine(state, taskId, ends, messages.length > 0)) {
-      events.push(lineEvent(taskId, ends, ordinal + 1, command.at, newId()));
+      const own = messages.some(({ writer }) => writer && ownersOwn(writer as KeptWriter));
+      events.push(lineEvent(state, taskId, ends, ordinal + 1, command.at, newId(), own));
     }
     return { events, effects: [] };
   },
 
   /**
-   * After a main chat was read to its end into a task a person talks in, when its last page had
-   * nothing new: the line, if the task holds an imported message after its last line.
+   * After a chat was read to its end into its task, when its last page had nothing new: the line,
+   * if the task holds an imported message after its last line.
    */
   "import.line"(state, command, newId) {
     const taskId = textOf(command.payload, "taskId");
@@ -680,7 +1003,15 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     if (!isOffered(state.bot(task.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     if (!wantsLine(state, taskId, given, false)) return NOTHING;
-    const event = lineEvent(taskId, given, state.lastOrdinal(taskId) + 1, command.at, newId());
+    const event = lineEvent(
+      state,
+      taskId,
+      given,
+      state.lastOrdinal(taskId) + 1,
+      // A chat an engine brought over before its own task had a line: when it came, not now.
+      (state.isImportedTask(taskId) ? state.broughtAt(taskId) : undefined) ?? command.at,
+      newId(),
+    );
     return { events: [event], effects: [] };
   },
 
@@ -688,6 +1019,13 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     const importId = textOf(command.payload, "importId");
     if (state.importRow(importId)?.status !== "running") return NOTHING;
     return { events: [{ kind: "import.counted", payload: command.payload }], effects: [] };
+  },
+
+  /** A bot the import finished, kept as it landed: the start after a restart reads it back. */
+  "import.land"(state, command) {
+    const importId = textOf(command.payload, "importId");
+    if (state.importRow(importId)?.status !== "running") return NOTHING;
+    return { events: [{ kind: "import.landed", payload: command.payload }], effects: [] };
   },
 
   /** The import's report. Never refused, so the work is never run again. */
@@ -701,7 +1039,7 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.check"(state) {
     const row = state.runningImport();
     if (row === undefined) return NOTHING;
-    const payload = { importId: row.id, status: "stopped", progress: row.progress, bots: row.bots };
+    const payload = { importId: row.id, status: "stopped", ...state.importLeftBy(row) };
     return { events: [{ kind: "import.ended", payload }], effects: [] };
   },
 };
@@ -727,6 +1065,8 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
       String(event.payload.importId),
     );
   },
+  /** Kept in the log alone, a bot at a time: `import.check` reads it there. */
+  "import.landed"() {},
   "import.ended"(db, event) {
     const { importId, status, failure } = event.payload;
     db.prepare(

@@ -22,6 +22,7 @@ import { findCodex } from "../packages/agents/src/codex/launch.ts";
 import { withInstallerFolders } from "../packages/engine/src/agents/installers.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { FORBIDDEN_PORTS } from "../e2e/ports.ts";
+import { ownWindow } from "./desktop-driver.ts";
 import { CHECKOUT, launchArgs, launchPlace, packagedExecutable } from "./global-setup.ts";
 import { codexStandIn, standInEnvironment } from "./stand-in-codex.ts";
 import {
@@ -351,15 +352,59 @@ async function finish(launch: Started): Promise<string[]> {
   return problems;
 }
 
-/** The app's page over its debugging port, once it shows its bots. */
-async function appPage(launch: Launch): Promise<{ browser: Browser; page: Page }> {
+/** How far a start came, in ms since its launch began. A step it didn't reach is left out. */
+interface Reached {
+  launch?: Launch;
+  port?: number;
+  page?: number;
+  bots?: number;
+  /** When its window's title was first asked for. */
+  asked?: number;
+  /** Its pages by kind alone. */
+  pages?: string;
+}
+
+/** The app's page over its debugging port, once it shows its bots. `reached` notes when each came. */
+async function appPage(
+  launch: Launch,
+  reached: Reached = {},
+  began = Date.now(),
+): Promise<{ browser: Browser; page: Page }> {
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${launch.port}`);
-  await expect
-    .poll(() => browser.contexts().flatMap((context) => context.pages()).length)
-    .toBeGreaterThan(0);
-  const page = browser.contexts().flatMap((context) => context.pages())[0]!;
-  await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 45_000 });
-  return { browser, page };
+  try {
+    // Its helper started it, so no exit of it is reported here.
+    const page = await ownWindow(browser, () => "not reported");
+    reached.page = Date.now() - began;
+    await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 45_000 });
+    reached.bots = Date.now() - began;
+    return { browser, page };
+  } finally {
+    const pages = browser.contexts().flatMap((context) => context.pages());
+    reached.pages = pages.map((page) => page.url().split(":")[0] || "blank").join(", ") || "none";
+  }
+}
+
+/** What a failure says of a start: its steps, and its pages and processes by kind, never a path. */
+function howFar({ launch, port, page, bots, asked, pages }: Reached): string {
+  const at = (ms: number | undefined) => (ms === undefined ? "not reached" : `${ms} ms`);
+  let processes = "not listed";
+  try {
+    if (launch)
+      processes =
+        appProcesses(launch.userData)
+          .map(({ command }) => {
+            const type = /\s--type=([\w-]+)/.exec(command)?.[1] ?? "main";
+            const service = /\s--utility-sub-type=([\w.]+)/.exec(command)?.[1];
+            return service ? `${type} ${service}` : type;
+          })
+          .join(", ") || "none";
+  } catch {
+    // The start's own failure is what counts.
+  }
+  return (
+    `since its launch began: port ${at(port)}, own page ${at(page)}, bot list ${at(bots)}, ` +
+    `title first asked for ${at(asked)}; pages: ${pages ?? "not listed"}; processes: ${processes}`
+  );
 }
 
 const hello = (page: Page) =>
@@ -518,22 +563,41 @@ test("#312: a launch Electron logs to standard error stays in its console, one l
     [["--enable-logging=file"], false],
     [["--", "--enable-logging"], false],
   ] as const;
+  const reached = cases.map((): Reached => ({}));
+  const began = Date.now();
   // Each launch has its own console and profile. Wait for all four starts
   // even on failure so teardown cannot race a launcher. Close them in order.
   const starts = await Promise.allSettled(
-    cases.map(async ([args, stays]) => {
+    cases.map(async ([args, stays], index) => {
       const launch = await launchFromConsole({ args: [...args] });
+      Object.assign(reached[index]!, { launch, port: Date.now() - began });
+      // The bot list first: the port opens early in a start, and the window is shown only at its end.
+      const { browser } = await appPage(launch, reached[index]!, began);
+      // Only the connection ends: the app goes on with nothing attached to it.
+      await browser.close();
       return { launch, args, stays };
     }),
   );
   for (const [index, start] of starts.entries()) {
+    const which = `Windows logging case ${index + 1} (${cases[index]![0].join(" ")})`;
     if (start.status === "rejected")
-      throw new Error(`Windows logging case ${index + 1} did not start`, { cause: start.reason });
+      throw new Error(`${which} did not start; ${howFar(reached[index]!)}`, {
+        cause: start.reason,
+      });
     const { launch, args, stays } = start.value;
     const mains = appProcesses(launch.userData).filter(isMain);
     expect(mains, `the app's main process, launched with ${args.join(" ")}`).toHaveLength(1);
-    // The debugging port can open before Windows will let us close the window.
-    await expect.poll(() => mainWindowTitle(mains[0]!.pid), { timeout: 20_000 }).toBe("Clawtrate");
+    // The page can be ready before Windows shows the window and will let us close it.
+    reached[index]!.asked = Date.now() - began;
+    try {
+      await expect
+        .poll(() => mainWindowTitle(mains[0]!.pid), { timeout: 20_000 })
+        .toBe("Clawtrate");
+    } catch (error) {
+      throw new Error(`${which} showed no window named Clawtrate; ${howFar(reached[index]!)}`, {
+        cause: error,
+      });
+    }
     const list = await lookAt(launch);
     expect(
       list.includes(mains[0]!.pid),

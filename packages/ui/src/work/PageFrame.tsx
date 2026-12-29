@@ -5,6 +5,7 @@
 // makes. Frames are few (`live-frame.ts`).
 
 import { useEffect, useMemo, useState } from "react";
+import { useLiveFrame } from "./live-frame.ts";
 import { pageDocument, type PreparedPage } from "./page.ts";
 
 /** Whether an element is on screen, any part of it; false until it has been seen. */
@@ -37,6 +38,25 @@ export function usePreparedPage(html: string | null): PreparedPage | null {
           : pageDocument(html),
     [html],
   );
+}
+
+/**
+ * A page in the conversation, made ready while it has one of the few live frames, and whether it
+ * has one. A page that couldn't be made ready draws no frame, so it gives its room to one that
+ * waits, and keeps saying why (#1417).
+ */
+export function useLivePage(
+  html: string | null,
+  onScreen: boolean,
+  expanded = false,
+): [live: boolean, page: PreparedPage | null] {
+  const [refused, setRefused] = useState<{ html: string; page: PreparedPage } | null>(null);
+  const kept = refused !== null && refused.html === html ? refused.page : null;
+  const live = useLiveFrame(onScreen && html !== null && kept === null, expanded);
+  const prepared = usePreparedPage(live && kept === null ? html : null);
+  if (html !== null && prepared !== null && prepared.status !== "ready")
+    setRefused({ html, page: prepared });
+  return [live, kept ?? prepared];
 }
 
 /** The page in its frame, as `usePreparedPage` made it. `title` names it for a screen reader. */

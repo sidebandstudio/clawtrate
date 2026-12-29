@@ -25,7 +25,7 @@ import { filePathsOf } from "./file-paths.ts";
 import type { ReferenceRead } from "./memory.ts";
 import { neverRan, notRunCause, startSeen } from "./not-run.ts";
 import { steersInto } from "./no-reply.ts";
-import type { MessageFile, Transcript, TranscriptItem } from "./types.ts";
+import type { MessageFile, Transcript, TranscriptItem, WeekLimitRefused } from "./types.ts";
 import { capId, digestOf, extendDigest, jsonLength, sameDigest, type Digest } from "./bounds.ts";
 import {
   MAX_CLOSED_CARDS_PER_RUN,
@@ -558,6 +558,8 @@ export type Run = {
   /** True once the gateway has named this run. */
   bound: boolean;
   state: RunState;
+  /** The engine says this finished run received a routine brief and posted none. */
+  noBrief?: true;
   /** Who started it: this client, another client or the gateway, or only known from history. */
   origin: "local" | "gateway" | "history";
   /** The outgoing message that started it, while it is in the outbox. */
@@ -568,8 +570,14 @@ export type Run = {
    * On the engine, on a run its plan's limit stopped, once the person asked for its message to go
    * again at the reset, `at`: it waits, went (`sent`), or didn't, as the engine wasn't running then
    * (`missed`) or its bot couldn't run (`not-sent`). None once anything else ended the wait.
+   * `week`: on `not-sent`, the weekly limit that held its bot then, and when new work can start;
+   * not there for any other reason, or from an engine that doesn't say.
    */
-  atReset?: { at: number; state: "waiting" | "sent" | "missed" | "not-sent" };
+  atReset?: {
+    at: number;
+    state: "waiting" | "sent" | "missed" | "not-sent";
+    week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
+  };
   /** The direct address now answers as another gateway. This run's message stays here. */
   retryGatewayChanged?: true;
   /** A Computer Use change from this card belongs to the previous gateway. */
@@ -589,6 +597,8 @@ export type Run = {
   /** Latest preparation phase from `chat` status or `agent` run_status events. */
   phase: string | null;
   model: string | null;
+  /** An engine run's own effort. Null when the program gave none, absent on legacy runs. */
+  reportedEffort?: string | null;
   /** Reply text streaming right now. The durable transcript owns it after the run. */
   text: string;
   /** Which projection the text comes from. The map says a run's text arrives as one or the other. */
@@ -657,6 +667,8 @@ export type Run = {
   stopErrorAt?: number;
   /** With `stopError`: no answer came to that Stop, so the run may be stopped all the same. */
   stopUnconfirmed?: true;
+  /** On the engine: the run's message went again, from any device, and that one is in its task. */
+  sentAgain?: true;
   /** Highest per-run `agent` event seq seen, for gap detection. */
   lastSeq: number | null;
   /** The terminal lifecycle or chat event's structured fields, when it carried any. */
@@ -733,6 +745,12 @@ export type Run = {
    * otherwise.
    */
   gaveBack?: true;
+  /**
+   * On the engine, the run finished on a no to what its agent asked to do: it did nothing and said
+   * nothing after it. `you`: this person's no, as the engine says; `other`: someone else's, or one
+   * nobody is named for.
+   */
+  endedOnNo?: "you" | "other";
   /** On the engine, the engine stopped the run because it restarted while the run was working. */
   restarted?: true;
   /**
@@ -910,6 +928,17 @@ export type OutgoingStatus =
   | "failed"
   | "cancelled";
 
+/**
+ * What a waiting message was sent for: its agent's subscription, with the name the person had given
+ * it (null for the agent's own), and the machine, not there for the engine's own computer.
+ */
+export interface MeantFor {
+  agent: string;
+  subscriptionId: string;
+  name: string | null;
+  worksOn?: string;
+}
+
 export type OutgoingMessage = {
   /** Also the `idempotencyKey`, so a retry can never deliver it twice. */
   id: string;
@@ -955,6 +984,7 @@ export type OutgoingMessage = {
    */
   idempotencyKey?: string;
   quotes?: TranscriptItem["quotes"];
+  app?: string;
   /**
    * On the engine, the call a spoken message is said in (`TranscriptItem.callId`), while it goes or
    * waits for the turn before it. Absent on every other message.
@@ -967,6 +997,13 @@ export type OutgoingMessage = {
    * runs there or nowhere, and waits while that machine isn't connected.
    */
   waitsFor?: string;
+  /**
+   * On the engine, what a queued message was sent for and can't run on any more, while its bot runs
+   * on something else: it stays until the person sends it with that (`sendQueuedWith`).
+   */
+  meantFor?: MeantFor;
+  /** On the engine, a queued message the running turn can't be told: it was sent for another setup. */
+  apart?: true;
   /** On the engine, with a team, a waiting message's: who sent it (`TranscriptItem.from`). */
   from?: TranscriptItem["from"];
   /** On the engine, the service a waiting message came through (`TranscriptItem.via`). */
@@ -1007,6 +1044,17 @@ export type OutgoingMessage = {
    * (`queued`), where Cancel, Edit and Tell it now act on it.
    */
   onItsWay?: true;
+  /**
+   * With `onItsWay`: its connection ended before its answer came. It is `waiting` for the next one,
+   * then goes `again` by itself under its own id once its task was read, or comes back to the
+   * composer. Cancel gives it back to the composer it came from.
+   */
+  carried?: "waiting" | "again";
+  /**
+   * With `onItsWay`: the person took it back, and the engine is asked whether it can still come.
+   * Nothing can be done to it until that is said, or no answer came in time.
+   */
+  takingBack?: true;
   /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.
@@ -1090,6 +1138,13 @@ export type QuestionCard = {
   sent: SentRequest | null;
   /** The records the gateway sent that settled it, by source: `question.resolved`, the reply. */
   settledBy: SettlingRecord[];
+  /**
+   * On the engine, what became of the answer to a secret question, whose words nothing keeps: the
+   * bot has it (`given`), nobody can tell (`unsure`), or it never got it (`not-given`).
+   */
+  delivery?: "sending" | "given" | "unsure" | "not-given";
+  /** When it was answered, where the engine recorded that. */
+  answeredAt?: number;
   /** On the engine with a team, who can answer it, as an approval says it (`ApprovalCard`). */
   you?: ApprovalCard["you"];
   canAnswer?: ApprovalCard["canAnswer"];

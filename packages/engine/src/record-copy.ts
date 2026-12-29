@@ -29,7 +29,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { TWO_CONNECTED } from "./devices/rows.ts";
+import { ASKS_NOT_YET, TWO_CONNECTED } from "./devices/rows.ts";
 import { flushToDrive } from "./schema.ts";
 import { birthTimesOwn } from "./subscriptions/home.ts";
 
@@ -391,6 +391,23 @@ export const isFull = (error: unknown): boolean => {
   const { code, errcode } = (error ?? {}) as { code?: unknown; errcode?: unknown };
   return code === "ENOSPC" || code === "EDQUOT" || errcode === 13;
 };
+
+/** What a person reads when an update has no room to change the record, or to put it back. */
+export const NO_SPACE_LINE =
+  "Not enough space to update your chats. Free up some space, then try again. Your chats are safe.";
+
+/** A full disk while a start changes the record for a new version, or puts it back. */
+export class NoSpaceError extends Error {
+  readonly code = "NO_SPACE";
+  constructor(cause: unknown) {
+    super(NO_SPACE_LINE, { cause });
+    this.name = "NoSpaceError";
+  }
+}
+
+/** `error` as such a start fails with it: a full disk in the person's words, any other as it is. */
+export const noSpaceOr = (error: unknown): unknown =>
+  isFull(error) ? new NoSpaceError(error) : error;
 
 const sizeOf = (path: string): number => {
   try {
@@ -819,12 +836,15 @@ export function restoreRecord(
             "INSERT OR IGNORE INTO main.machines_ended (token_hash, id) SELECT token_hash, id FROM aside.machines_ended",
           );
         }
-        // Which joins two computers have connected on, as the migrated record says it.
+        // Which joins two computers have connected on, and which computers' agents can't ask before
+        // changes yet, as the migrated record says it.
         if (hasTable(db, "main", "meta") && hasTable(db, "aside", "meta")) {
-          db.exec(`DELETE FROM main.meta WHERE key GLOB '${TWO_CONNECTED}*'`);
-          db.exec(
-            `INSERT INTO main.meta (key, value) SELECT key, value FROM aside.meta WHERE key GLOB '${TWO_CONNECTED}*'`,
-          );
+          for (const kept of [TWO_CONNECTED, ASKS_NOT_YET]) {
+            db.exec(`DELETE FROM main.meta WHERE key GLOB '${kept}*'`);
+            db.exec(
+              `INSERT INTO main.meta (key, value) SELECT key, value FROM aside.meta WHERE key GLOB '${kept}*'`,
+            );
+          }
         }
         const [before, after] = [headOf(db, "main"), headOf(db, "aside")];
         lost = Math.max(after - before, 0);
@@ -838,7 +858,8 @@ export function restoreRecord(
         }
         db.exec("COMMIT");
       } catch (error) {
-        db.exec("ROLLBACK");
+        // SQLite may have rolled it back itself, as it can on a full disk.
+        if (db.isTransaction) db.exec("ROLLBACK");
         throw error;
       }
       db.exec("DETACH DATABASE aside");

@@ -1,13 +1,17 @@
 // What a bot can be made to ask about before each use (#4320): what `bot.update` takes into its
 // `askFirst`, and what its row in the shell offers an app. Both go by `canAsk` here, which goes by
 // what the turn runner holds (`asksHeld`), so an app is offered what the engine takes, and no more.
+// How well what is on the list holds is `askStatus` here, by the same answers.
 import {
   ASK_FIRST_TOOLS,
   type AgentCapabilities,
+  type AskStatuses,
   type BotRules,
+  askStatuses,
   asksHeld,
   heldByEngine,
   notAsked,
+  RULES_ENFORCED,
   serverOf,
   TOOL_SERVER_NAME,
 } from "@clawtrate/agents";
@@ -59,6 +63,30 @@ export const canAsk = (where: AskingWhere) => (): ((bot: AskingBot) => CanAsk) =
     const connected = can(asks === "unknown" || asks);
     // The engine there asks about connected tools, but is from before commands and the web.
     return held.includes("shell") ? connected : { ...connected, shellAndWeb: "needs-update-there" };
+  };
+};
+
+/**
+ * How well each tool on a bot's `askFirst` holds where the bot works, as `canAsk` gives what can go
+ * on it; undefined for a bot with none on it.
+ */
+export const askStatus = (where: Pick<AskingWhere, "here" | "there">) => () => {
+  const here = askedOnce(where.here);
+  return (bot: AskingBot & { readonly askFirst?: readonly string[] }): AskStatuses | undefined => {
+    if (bot.askFirst === undefined || bot.askFirst.length === 0) return undefined;
+    const says = bot.worksOn == null ? here(bot.agent) : where.there(bot.worksOn, bot);
+    const held = asksHeld(bot.agent, says);
+    // The engine asks about its own tools itself. The rest goes by the program's version.
+    const asks = says?.asksEveryTime ?? "unknown";
+    return askStatuses(bot.askFirst, bot.rules, RULES_ENFORCED[bot.agent] ?? [], (kind) =>
+      !held.includes(kind)
+        ? false
+        : kind === "own"
+          ? true
+          : asks === "unknown"
+            ? asks
+            : asks === true,
+    );
   };
 };
 

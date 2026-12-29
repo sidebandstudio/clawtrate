@@ -20,11 +20,16 @@ vi.mock("../src/sent-pictures.ts", () => ({ loadSentPicture: load }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: () => runtime }));
 vi.mock("../src/machine.ts", () => ({ useMachine: () => undefined }));
 vi.mock("react-native", () => ({
+  AccessibilityInfo: {
+    addEventListener: () => ({ remove: () => {} }),
+    isReduceMotionEnabled: async () => false,
+  },
   Image: "Image",
   Text: "Text",
   View: "View",
   Modal: "Modal",
   Pressable: "Pressable",
+  ScrollView: "ScrollView",
   StyleSheet: { absoluteFill: {} },
   useWindowDimensions: () => ({ fontScale: 1 }),
 }));

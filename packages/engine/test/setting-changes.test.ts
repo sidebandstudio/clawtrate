@@ -1308,7 +1308,11 @@ describe("#3873: a bot changes its own access", () => {
       for (const [before, line] of [
         [{ askFirst: ["shell"] }, `${web}\n${files}`],
         [{ rules: { deny: ["shell"] } }, `${web}\n${files}`],
-        [{ rules: { deny: [], writeOnly: ["notes.md"] } }, web],
+        [
+          { rules: { deny: [], writeOnly: ["notes.md"] } },
+          `${web}\nFor this to hold, have Ada ask before running programs.`,
+        ],
+        [{ askFirst: ["shell"], rules: { deny: [], writeOnly: ["notes.md"] } }, web],
       ] as const) {
         const s = claude();
         s.ok("bot.update", { botId: "ada", ...before });

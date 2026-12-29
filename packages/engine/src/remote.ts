@@ -6,8 +6,11 @@
 // through `tool` frames, which this side answers with the session's token, kept here.
 import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:http";
+import { isDeepStrictEqual } from "node:util";
 import {
+  asksNotYet,
   blockedBy,
+  AsksNotYetError,
   CantAskEveryTimeError,
   RULES_NOT_TAKEN,
   RulesNotTakenError,
@@ -76,7 +79,13 @@ import {
   NAME_CHARS,
 } from "./tools/server.ts";
 import type { Payload } from "./types.ts";
-import { isOffered, type AgentState, type BotAgent, type MachineModels } from "./wire/frames.ts";
+import {
+  isOffered,
+  type AgentState,
+  type AsksNotYetThere,
+  type BotAgent,
+  type MachineModels,
+} from "./wire/frames.ts";
 
 /** A machine's socket, as the server holds it: what it says, and its end. */
 export interface MachineLink {
@@ -143,6 +152,8 @@ export interface MachineHub {
    * With `first`, one linked that has said none yet is waited for too, as just after it linked.
    */
   look(machineId: string, first?: boolean): Promise<boolean>;
+  /** Which agents' bots can't ask before changes there yet, as it last said, also while it is away. */
+  asksNotYet(machineId: string): AsksNotYetThere | undefined;
   /** Drops what a machine said, once it no longer works for this engine. */
   forget(machineId: string): void;
   /**
@@ -403,6 +414,8 @@ function fitsEvent(event: Members): boolean {
       );
     case "turn_started":
       return isText(turnId);
+    case "turn_settings":
+      return isText(turnId) && isName(event.model) && maybe(event.effort, isName);
     case "message":
       return (
         isText(turnId) && isText(id) && isText(event.text) && typeof event.streaming === "boolean"
@@ -455,14 +468,20 @@ function fitsEvent(event: Members): boolean {
         ["message", "resetsAt", "choice", "step"].every((key) => maybe(failure[key], isText)) &&
         maybe(failure.requestLimit, (flag) => flag === true) &&
         maybe(failure.tooLong, (flag) => flag === true) &&
+        maybe(failure.conversationGone, (flag) => flag === true) &&
         maybe(failure.acted, (flag) => flag === true) &&
         maybe(failure.rulesNotHeld, (flag) => flag === true) &&
         maybe(failure.folderChanged, (flag) => flag === true) &&
+        maybe(failure.tooOldToAsk, (flag) => flag === true) &&
         maybe(failure.rulesNotTaken, (flag) => flag === true) &&
+        maybe(failure.toolTwice, isName) &&
+        maybe(failure.stillLoading, (flag) => flag === true) &&
         maybe(failure.rulesLeft, (flag) => flag === true) &&
         maybe(failure.rulesOverruled, (flag) => flag === true) &&
         maybe(failure.notChecked, (flag) => flag === true) &&
         maybe(failure.free, (flag) => flag === true) &&
+        maybe(failure.tooOld, (flag) => flag === true) &&
+        maybe(failure.withoutPlugins, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
     }
@@ -497,6 +516,7 @@ function fitsEvent(event: Members): boolean {
           (notice.kind === "tool_server_failed" && isName(notice.name)) ||
           notice.kind === "folder_tools_off" ||
           notice.kind === "folder_asks_each" ||
+          notice.kind === "file_unsaid" ||
           (notice.kind === "folder_settings_off" &&
             typeof notice.helpers === "boolean" &&
             isName(notice.mark) &&
@@ -516,6 +536,8 @@ function fitsEvent(event: Members): boolean {
           notice.kind === "engine_tools_ready")
       );
     }
+    case "loading":
+      return isText(turnId) && typeof event.loading === "boolean";
     case "limits":
       // The machine's own subscription's: the runner keeps none of it here.
       return isObject(event.limits);
@@ -539,7 +561,7 @@ const ACTION_KINDS = new Set(["command", "file_change", "tool", "access"]);
  */
 function actionOf(value: unknown): RequestAction | undefined {
   if (!isObject(value) || !ACTION_KINDS.has(value.kind as string)) return undefined;
-  const { command, paths, tool, reason, exact } = value;
+  const { command, paths, tool, reason, botReason, folder, place, exact } = value;
   const fits =
     maybe(command, (text) => isText(text) && text.length <= APPROVAL_CHARS) &&
     maybe(
@@ -548,6 +570,17 @@ function actionOf(value: unknown): RequestAction | undefined {
     ) &&
     maybe(tool, isName) &&
     maybe(reason, isText) &&
+    maybe(botReason, (flag) => flag === true) &&
+    maybe(folder, (path) => isText(path) && path.length <= APPROVAL_CHARS) &&
+    maybe(
+      place,
+      (at) =>
+        isObject(at) &&
+        isLine(at.name) &&
+        isLine(at.folder) &&
+        maybe(at.search, (flag) => flag === true) &&
+        maybe(at.asGiven, (flag) => flag === true),
+    ) &&
     maybe(exact, (flag) => flag === true);
   if (!fits) return undefined;
   return {
@@ -556,6 +589,13 @@ function actionOf(value: unknown): RequestAction | undefined {
     ...(paths !== undefined && { paths: [...(paths as string[])] }),
     ...(tool !== undefined && { tool: tool as string }),
     ...(reason !== undefined && { reason: shortened(reason as string) }),
+    ...(reason !== undefined && botReason === true && { botReason }),
+    ...(folder !== undefined && { folder: folder as string }),
+    ...(place !== undefined && {
+      place: only(place, ["name", "folder", "search", "asGiven"]) as unknown as NonNullable<
+        RequestAction["place"]
+      >,
+    }),
     // Reading what a tool server offers is never exact: its tool's name says nothing of the server.
     ...(exact === true && !(isText(tool) && isAboutOffers(tool)) && { exact: true }),
   };
@@ -568,9 +608,11 @@ const FIELDS: Record<string, readonly string[]> = {
   message: ["id", "text", "streaming", "responseId"],
   work_item: ["id", "kind", "status", "within", "input", "startedTaskId", "engineReceipt"],
   request: ["id", "kind", "status", "itemId", "within", "text"],
+  turn_settings: ["model", "effort"],
   turn_ended: ["outcome"],
-  failure: ["kind", "message", "resetsAt", "choice", "step"],
+  failure: ["kind", "message", "resetsAt", "choice", "step", "toolTwice"],
   tools: ["tools", "unheld", "unheldTools"],
+  loading: ["loading"],
 };
 const FLAGS: Record<string, readonly string[]> = {
   session: ["conversationGone", "retired"],
@@ -578,13 +620,18 @@ const FLAGS: Record<string, readonly string[]> = {
   failure: [
     "requestLimit",
     "tooLong",
+    "conversationGone",
     "acted",
     "rulesNotHeld",
     "folderChanged",
+    "tooOldToAsk",
     "rulesNotTaken",
+    "stillLoading",
     "rulesLeft",
     "rulesOverruled",
     "notChecked",
+    "tooOld",
+    "withoutPlugins",
   ],
 };
 /** Those of `keys` that `from` has and those of `flags` true in it, and nothing else of it. */
@@ -653,6 +700,9 @@ function heardEvent(event: Members, rules: BotRules | undefined): AgentEvent | u
     } as unknown as AgentEvent;
   }
   const heard = namedFields(event, rules);
+  // Older machines also stop streaming when a turn cuts a message short.
+  if (event.type === "message" && !event.streaming && event.whole !== true)
+    return { ...heard, unfinished: true } as unknown as AgentEvent;
   if (event.type !== "request") return heard as unknown as AgentEvent;
   const action = event.action === undefined ? undefined : actionOf(event.action);
   const prompt = event.prompt as string;
@@ -814,10 +864,16 @@ export interface MachineHubOptions {
   back?(machineId: string): void;
   /** The machine's newest link closed. */
   lost?(machineId: string): void;
+  /** A linked machine said its agents' sign-ins, the first time or again. */
+  saidSignIns?(machineId: string): void;
   /** Whether two computers have connected on this join: nothing new starts there then. */
   twoConnected?(machineId: string): boolean;
   /** Keeps that they have. */
   foundTwo?(machineId: string): void;
+  /** What is kept of which agents' bots can't ask before changes there yet. */
+  asksNotYet?(machineId: string): AsksNotYetThere | undefined;
+  /** Keeps what it says of that now, which replaces what it said before. */
+  keepAsksNotYet?(machineId: string, said: AsksNotYetThere | undefined): void;
   /** The bot's own name now, for a card of its own settings: sent with each turn that has tools. */
   name?(botId: string): string | undefined;
   /** What a person here calls the machine. */
@@ -871,6 +927,21 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   const bringing = (link: Link | undefined): boolean =>
     link?.moves?.landed === true && link.moves.until >= Date.now();
   const twoConnected = (machineId: string): boolean => options.twoConnected?.(machineId) === true;
+  /** Keeps which agents' bots can't ask first there yet, written only once that changes. */
+  const keepAsksNotYet = (
+    machineId: string,
+    says: Readonly<Record<string, AgentCapabilities>>,
+    limited: boolean,
+  ): void => {
+    const agents = Object.keys(says)
+      .filter(isOffered)
+      .filter((agent) => asksNotYet(says[agent]))
+      .toSorted();
+    const said =
+      agents.length === 0 ? undefined : { agents, ...(limited && { limited: true as const }) };
+    if (isDeepStrictEqual(said, options.asksNotYet?.(machineId))) return;
+    options.keepAsksNotYet?.(machineId, said);
+  };
   /**
    * Each computer joins with a code of its own, and its `work` closes one link before it dials the
    * next. So an older link that answers a ping sent once a newer one is ready is another computer's.
@@ -1280,7 +1351,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         ended,
         answered,
       ).then(
-        () => {},
+        (value) => value,
         (error: unknown) => {
           if (unanswered(error)) {
             closeThere();
@@ -1391,7 +1462,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           undefined,
           remote.calls.signal,
         ).then(() => {}),
-      respond: (answer) => ask("respond", answer),
+      respond: async (answer) => {
+        // A machine from before it says which answers its program has says nothing.
+        const { given } = ((await ask("respond", answer)) ?? {}) as { given?: unknown };
+        return Array.isArray(given) ? given.filter(isText) : undefined;
+      },
       async close() {
         if (state.status === "closed") return;
         // Its turn and tool calls end here at once, whatever the machine answers.
@@ -1472,6 +1547,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                 }),
               );
               if (links.get(machineId) === link) {
+                keepAsksNotYet(machineId, link.agents, body.fullNotAllowed === true);
                 const lists = listed.get(machineId) ?? new Map<string, readonly KeptModel[]>();
                 const given = isObject(body.models) ? body.models : {};
                 const looked = isObject(body.signIns) ? body.signIns : {};
@@ -1506,12 +1582,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                 link.lookedAt = Date.now();
                 for (const settle of link.looks) settle(true);
               }
+              const saidSignIns = () => {
+                if (isObject(body.signIns)) options.saidSignIns?.(machineId);
+              };
               // What waits for it is started once a link is ready: another list only says it again.
-              if (link.ready) return;
+              if (link.ready) return saidSignIns();
               link.ready = true;
               askOlder(machineId);
               if (!twoConnected(machineId)) options.back?.(machineId);
-              return;
+              return saidSignIns();
             }
             case "answer": {
               const waiting = isText(body.id) ? link.calls.get(body.id) : undefined;
@@ -1531,16 +1610,18 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                     )
                   : body.cantAsk === true
                     ? new CantAskEveryTimeError()
-                    : notTaken !== undefined
-                      ? new RulesNotTakenError(notTaken, reason)
-                      : refusal !== undefined
-                        ? new FolderSettingsError(refusal)
-                        : (notCarriedOf(body.notCarried) ??
-                          (needs !== undefined
-                            ? new ProgramNeedsError(reason, needs)
-                            : untried !== undefined
-                              ? new UntriedVersionError(reason, untried)
-                              : new Error(reason))),
+                    : body.asksNotYet === true
+                      ? new AsksNotYetError(reason, body.fullNotAllowed === true)
+                      : notTaken !== undefined
+                        ? new RulesNotTakenError(notTaken, reason)
+                        : refusal !== undefined
+                          ? new FolderSettingsError(refusal)
+                          : (notCarriedOf(body.notCarried) ??
+                            (needs !== undefined
+                              ? new ProgramNeedsError(reason, needs)
+                              : untried !== undefined
+                                ? new UntriedVersionError(reason, untried)
+                                : new Error(reason))),
               );
               return;
             }
@@ -1611,6 +1692,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     },
     models: (machineId, agent) => listed.get(machineId)?.get(agent),
     allModels: (machineId) => shownLists.get(machineId),
+    asksNotYet: (machineId) => options.asksNotYet?.(machineId),
     look(machineId, first = false) {
       const link = links.get(machineId);
       if (link?.ready !== true || (link.signIns === undefined && !first))

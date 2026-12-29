@@ -7,11 +7,13 @@ import {
   firstChoice,
   pictureWithChoice,
   randomId,
+  withModelsOf,
   type AccountsState,
   type AvatarChoice,
   type BotCreationState,
   type BotTeamPress,
   type BridgeCommand,
+  type GatewayAccount,
   type GatewayStamp,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
@@ -28,6 +30,7 @@ import {
   setupAskFor,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import {
+  engineCreateLine,
   engineState,
   defaultRef,
   ENGINE_AGENT_NAMES,
@@ -64,11 +67,20 @@ export const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or c
 export const NO_ACCOUNTS_POINTER =
   "Connect an account in Clawtrate's Settings › Accounts on a computer connected to this gateway.";
 /**
+ * An agent's own free models, offered and not chosen yet: a new bot waits for that choice. Never
+ * on a program too old to run a bot, which the Mac's first run asks to update first.
+ */
+export const offersFreeModels = (account: GatewayAccount) =>
+  account.freeModels === "offered" && account.programNeeds !== "runs";
+
+/**
  * On the engine, where no plan on `on`, its machine, can answer: sign in to the services of the
- * agents found there ("Claude or ChatGPT"), or set one up where none was found.
+ * agents found there ("Claude or ChatGPT"), or set one up where none was found. An agent's free
+ * models need no sign-in: with nothing else found, it isn't set up until they are chosen.
  */
 export function noAccountsOn(on: string, accounts: AccountsState): string {
-  const found = sharedAccounts(accounts).filter((each) => each.status !== "not-found");
+  const shared = sharedAccounts(accounts);
+  const found = shared.filter((each) => each.status !== "not-found" && !offersFreeModels(each));
   const names = [
     ...new Set(
       found.map(
@@ -79,7 +91,11 @@ export function noAccountsOn(on: string, accounts: AccountsState): string {
       ),
     ),
   ];
-  if (names.length === 0) return `Set up an agent on ${on} first, in Clawtrate on your computer.`;
+  const free = shared.find(offersFreeModels);
+  if (names.length === 0)
+    return free
+      ? engineCreateLine(free, false, on)!
+      : `Set up an agent on ${on} first, in Clawtrate on your computer.`;
   const last = names.pop()!;
   const either = names.length === 0 ? last : `${names.join(", ")} or ${last}`;
   return `Sign in to ${either} on ${on} first, in Clawtrate on your computer.`;
@@ -155,6 +171,10 @@ export function useNewBotDraft(gatewayId: string | null) {
   const [draft, setDraft] = useState(freshNewBot);
   // The person's own draft, put by while New bot holds a bot's suggestion.
   const own = useRef<NewBotDraft | null>(null);
+  // Each suggestion as it was when New bot was left, by its card, until its bot is made (#5864).
+  const suggestions = useRef(new Map<string, NewBotDraft>());
+  const cardOf = ({ messageId, proposalId }: BotTeamPress) =>
+    JSON.stringify([messageId, proposalId]);
   const [gateway, setGateway] = useState(gatewayId);
   if (gatewayId !== null && gatewayId !== gateway) {
     setGateway(gatewayId);
@@ -172,15 +192,30 @@ export function useNewBotDraft(gatewayId: string | null) {
   return {
     draft,
     patch: (patch: Partial<NewBotDraft>) => setDraft((current) => ({ ...current, ...patch })),
-    reset: () => setDraft((current) => ownAgain(current, freshNewBot())),
-    /** New bot filled in with a bot's suggestion. */
+    reset: () =>
+      setDraft((current) => {
+        if (current.suggested) suggestions.current.delete(cardOf(current.suggested));
+        return ownAgain(current, freshNewBot());
+      }),
+    /** New bot filled in with a bot's suggestion, as it was left there before. */
     suggest: ({ name, job, proposal }: Pick<SuggestedBot, "name" | "job" | "proposal">) =>
       setDraft((current) => {
         if (!current.suggested) own.current = current;
-        return { ...freshNewBot(), name, job, suggested: proposal };
+        return (
+          suggestions.current.get(cardOf(proposal)) ?? {
+            ...freshNewBot(),
+            name,
+            job,
+            suggested: proposal,
+          }
+        );
       }),
-    /** New bot was left: a suggestion's draft goes with it, and the person's own is back. */
-    leave: () => setDraft((current) => ownAgain(current, current)),
+    /** New bot was left: a suggestion's draft is put by for its card, and the person's own is back. */
+    leave: () =>
+      setDraft((current) => {
+        if (current.suggested) suggestions.current.set(cardOf(current.suggested), current);
+        return ownAgain(current, current);
+      }),
   };
 }
 
@@ -238,13 +273,15 @@ export function accountPlan(
   // A shared account needs the models read too, as the desktop's New bot does.
   if (!provider || (!gateway && (accounts.status !== "ready" || accounts.modelsStatus !== "ready")))
     return null;
-  const model = gateway ? ref?.model : firstModel(accounts, provider);
+  // A subscription's own models where it has them, as the desktop's New bot reads them.
+  const offered = gateway ? accounts : withModelsOf(accounts, choice);
+  const model = gateway ? ref?.model : firstModel(offered, provider);
   return model
     ? {
         account: gateway ? null : choice,
         provider,
         model,
-        effort: firstEffort(accounts, provider, model),
+        effort: firstEffort(offered, provider, model),
       }
     : null;
 }

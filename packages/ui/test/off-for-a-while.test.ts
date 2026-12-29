@@ -287,7 +287,8 @@ describe("a switch that is off for a while", () => {
         page((text) => said.push(text)),
       );
       await choose(shown, shown.choices()[0]!, row);
-      expect(shown.text()).toContain("Couldn't keep this for Otto: the disk is full");
+      expect(shown.text()).toContain("Couldn't keep this for Otto.");
+      expect(shown.text()).not.toContain("the disk is full");
       expect(shown.text()).not.toContain("Off until");
       expect(said).toEqual([]);
       // Turned off for a while by something else later: still no field.
@@ -295,6 +296,23 @@ describe("a switch that is off for a while", () => {
       expect(shown.byId("off-until-time")).toHaveLength(0);
     },
   );
+
+  it("#1414: a late pause failure stays quiet after the bot's switch succeeds", async () => {
+    const { host, tell } = hostOf(snapshot({}, { off: ["otto"] }), snapshot());
+    const first = Promise.withResolvers<NotificationsSnapshot>();
+    host.setOffFor = () => first.promise;
+    const said: string[] = [];
+    const shown = await draw(
+      host,
+      page((text) => said.push(text)),
+    );
+    await choose(shown, shown.choices()[0]!, 0);
+    await act(() => shown.switches()[2]!.props.onClick());
+    await tell(snapshot());
+    await act(() => first.reject(new Error("not kept")));
+    expect(shown.text()).not.toContain("Couldn't keep");
+    expect(said).toEqual(["Notifications on for Otto"]);
+  });
 
   it("#5081: a row, its menu and what is said write a time as this device does", async () => {
     const until = new Date(2026, 11, 23, 21, 30).getTime();

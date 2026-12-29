@@ -109,6 +109,10 @@ async function shown(
   return {
     buttons: decisions.map((node) => node.props["data-decision"]),
     note: all((node) => node.type === "p" && node.children[0] === ALLOWED_ON)[0]?.children.join(""),
+    /** The lines of its reason, each a paragraph. */
+    reasons: all(({ type, props }) => type === "p" && props.className === "request-reason").map(
+      ({ children }) => children.join(""),
+    ),
     /** Every line in place of a button the card doesn't have. */
     lines: all(({ type, props }) => type === "p" && props.className === "request-ended").map(
       ({ children }) => children.join(""),
@@ -280,6 +284,11 @@ it.each([
     expect(whoAllows({ action, canAnswer: second }, "studio")).toBe(
       "Only an Owner can allow this.",
     );
+    // One more look at it is the same people's, and allows nothing.
+    const look = { kind: "access", macBlocked: "locked" } as const;
+    expect(whoAllows({ action: look, canAnswer: second }, "studio")).toBe(
+      "Only an Owner can check again.",
+    );
     // A Manager can allow anything else, and is named by their role.
     expect(whoAllows({ canAnswer: second }, "studio")).toBe(ROLES);
     // One for the owner alone names them, however many Owners there are.
@@ -311,9 +320,53 @@ it.each([
   expect(command.buttons).toEqual(["allow-once", "allow-always", "deny"]);
   expect(command.lines).toEqual([]);
   await command.close();
-  const mac = await shown(request({ ...MAC, ...says }), OWNER);
-  expect(mac).toMatchObject({ words: ["Allow for this task", "Always allow"], lines: [] });
+  const mac = await shown(
+    request({
+      ...MAC,
+      ...says,
+      options: [
+        { id: "allow_once", label: "Allow for this task" },
+        { id: "always_allow", label: "Always allow" },
+      ],
+    }),
+    OWNER,
+  );
+  expect(mac).toMatchObject({
+    words: ["Allow for this task", "Always allow", "Don't allow"],
+    lines: [],
+  });
   await mac.close();
+});
+
+it.each([
+  ["one person", {}],
+  ["an owner on a team", { you: BOTH }],
+])("#6456: a one-run request offers %s only that run and a refusal", async (_, says) => {
+  const mac = await shown(
+    request({
+      ...MAC,
+      ...says,
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Don't allow" },
+      ],
+    }),
+    OWNER,
+  );
+  expect(mac.words).toEqual(["Allow for this run", "Don't allow"]);
+  await mac.pressWord("Allow for this run");
+  expect(mac.sent).toEqual(["allow-once"]);
+  await mac.close();
+});
+
+it.each<NonNullable<AgentRequest["action"]>>([
+  { kind: "command", command: "ls" },
+  { kind: "file_change", paths: ["/work/a.md"] },
+])("#6050: a card has each of Clawtrate's own lines in a paragraph: $kind", async (action) => {
+  const lines = ["This is on another computer: nas", "This may be on another computer: docs"];
+  const card = await shown(request({ action: { ...action, reason: lines.join("\n") } }), OWNER);
+  expect(card.reasons).toEqual(lines);
+  await card.close();
 });
 
 it("#3873: a card in lines asks on its first and says what a yes does under it, with nothing to open", () => {

@@ -21,7 +21,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Your bots run on an agent on your computer.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -50,5 +50,5 @@
       - paragraph: Hermes
       - paragraph: 2 bots on Otto's Mac mini
       - button "Bring over"
-  - paragraph: Sign-ins and keys never come over.
+  - paragraph: The sign-ins and keys that OpenClaw or Hermes keeps stay behind. A key saved in a chat, note, routine or skill can come along.
 - status

@@ -549,7 +549,7 @@ describe("#4146: marking it with that computer's password", () => {
     await asks();
     field.value = PASSWORD;
     const was = field;
-    await act(async () => ends.get("ask-1")!("lost"));
+    await act(async () => ends.get("ask-1")!("replaced"));
     expect(sheet()).toBeUndefined();
     expect(was.value).toBe("");
     expect(given()).toEqual([]);
@@ -557,7 +557,7 @@ describe("#4146: marking it with that computer's password", () => {
     found = { kind: "asks", id: "ask-2", account: "maria" };
     await press("Mark as yours");
     await send();
-    await act(async () => ends.get("ask-2")!("lost"));
+    await act(async () => ends.get("ask-2")!("replaced"));
     expect(sheet()).toBeDefined();
     await answer("stopped");
     expect(sheet()).toBeUndefined();
@@ -592,6 +592,25 @@ describe("#4146: marking it with that computer's password", () => {
     await answer("lost");
     expect(textOf(sheet()!)).toContain("The connection to Studio was lost. Nothing changed.");
     expect(tree!.root.findAll((each) => each.type === "input")).toEqual([]);
+  });
+
+  it("#4146: a connection lost while the password is typed is said in the sheet, with nothing left of it", async () => {
+    await asks();
+    field.value = PASSWORD;
+    const was = field;
+    await rerender(null);
+    await act(async () => ends.get("ask-1")!("lost"));
+    expect(textOf(sheet()!)).toContain("The connection to Studio was lost. Nothing changed.");
+    expect(tree!.root.findAll((each) => each.type === "input")).toEqual([]);
+    expect(was.value).toBe("");
+    expect(JSON.stringify(sent)).not.toContain(PASSWORD);
+    // Back again, it is asked for anew at a press.
+    await rerender("engine 1 2");
+    await act(async () => (sheet()!.props.onClose as () => void)());
+    found = { kind: "asks", id: "ask-2", account: "maria" };
+    await press("Mark as yours");
+    expect(field.value).toBe("");
+    expect(textOf(sheet()!)).not.toContain("lost");
   });
 
   it("#4146: an answer nobody heard is read once the connection is back", async () => {

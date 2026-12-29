@@ -82,6 +82,32 @@ for (const size of [WIDE, PHONE]) {
       );
       await expect(page).toHaveScreenshot(`word-fallback-dark-${size.name}.png`);
     });
+
+    test("#1558: a .docx served as an unreadable spreadsheet names the spreadsheet in both places", async ({
+      page,
+    }) => {
+      await open(page);
+      await page.evaluate(() => {
+        type Read = { status: string; bytes: number; transfer: object };
+        type Fixture = { invoke(command: { type: string }): Promise<Read> };
+        const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          const answer = await invoke(command);
+          if (command.type !== "readChatFile" || answer.status !== "content") return answer;
+          return {
+            ...answer,
+            mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            transfer: { ...answer.transfer, data: btoa("x".repeat(answer.bytes)) },
+          };
+        };
+      });
+      await show(page, "old-minutes.docx", "none");
+      const fallback = reader(page).getByTestId("artifact-cannot");
+      await expect(fallback.getByText("Spreadsheet", { exact: true })).toBeVisible();
+      await expect(reader(page)).toHaveScreenshot(`word-as-sheet-dark-${size.name}.png`);
+      await expect(fallback).toContainText("This spreadsheet can't be shown here.");
+    });
   });
 }
 

@@ -475,6 +475,9 @@ function undoOf(root: string, id: string, change: LearnedSkill, at: number): () 
 
 /** The links the engine made to a skill that left, where the agents' programs look, go with it. */
 export function unlinkSkill(folder: string, name: string): void {
+  // A matching Windows junction may belong to the person. Leave it pointing at the
+  // absent skill. Restoring the skill makes the junction work again.
+  if (process.platform === "win32") return;
   for (const place of SKILL_PLACES) {
     const at = join(folder, ...place);
     if (isEngineSkillEntry(at, place, name)) unlinkSync(join(at, name));

@@ -1,6 +1,7 @@
 // Notifications to a device with no socket open: the engine asks a sender to notify the push
 // address the device gave. What is sent names the moment's kind and ids, and the sender has its
 // own fixed words for each kind. A bot's words leave only as a brief sealed to the device's key.
+import { createHash } from "node:crypto";
 import { ALLOW_ONCE } from "@clawtrate/agents";
 import type { StateView, StoredEvent } from "../types.ts";
 import { ENGINE_PUSH, httpsAddressProblem } from "../address.ts";
@@ -77,10 +78,32 @@ export interface PushTarget {
   id: string;
   address: string;
   key: PushKey | null;
+  /** What it chose: here, whether a code stands for the bot. */
+  choices?: Pick<PushChoices, "botCode"> | null;
 }
 
-export function pushBody(address: string, moment: PushMoment, key: PushKey | null): string {
-  const { kind, engineId, botId, taskId, brief, approval } = moment;
+/** Sets this use of a device's `auth` apart from the sealing of its briefs. */
+const BOT_CODE = "clawtrate-bot-code-1";
+/**
+ * What stands for the bot in a notification: a bot's id is made from its name, and only a device
+ * that holds `auth` can tell which bot the code is. The app makes the same one, so its form stays.
+ */
+export const botCodeOf = (auth: string, engineId: string, botId: string): string =>
+  createHash("sha256")
+    .update([BOT_CODE, auth, engineId, botId].join(":"), "utf8")
+    .digest("base64url")
+    .slice(0, 22);
+
+/** `botCode`: the device takes a code for the bot, and with no key its task's id. */
+export function pushBody(
+  address: string,
+  moment: PushMoment,
+  key: PushKey | null,
+  botCode = false,
+): string {
+  const { kind, engineId, taskId, brief, approval } = moment;
+  const coded = key === null ? taskId : botCodeOf(key.auth, engineId, moment.botId);
+  const botId = botCode ? coded : moment.botId;
   // Older senders require a string and use the app title when it is empty.
   const body = { address, kind, engineId, botId, taskId, botName: "" };
   if (key !== null && brief !== undefined) {
@@ -109,6 +132,8 @@ export function pushKindOf(event: StoredEvent, state: StateView): PushKind | und
   }
   if (kind !== "turn.ended") return undefined;
   if (payload.status === "failed") {
+    // Its message had failed already, and was told of then: only why is known now.
+    if (payload.late === true) return undefined;
     return payload.failureKind === "machine-away" ? "disconnected" : "failed";
   }
   if (payload.status !== "finished") return undefined;
@@ -176,8 +201,8 @@ export interface PushClockTime {
 
 /**
  * What a device chose about its notifications, as `device.push.set` gives them with its address:
- * quiet hours in its own time zone, the kinds and the bots it switched off, and tasks with their
- * own On or Off, which is over their bot's switch.
+ * quiet hours in its own time zone, the kinds and the bots it switched off, tasks with their own
+ * On or Off, which is over their bot's switch, and whether a code stands for the bot.
  */
 export interface PushChoices {
   /** As the desktop's `QuietHours`: `on: false` is none at all. */
@@ -186,6 +211,8 @@ export interface PushChoices {
   offKinds?: PushKind[];
   off?: string[];
   tasks?: { taskId: string; on: boolean }[];
+  /** Its notifications carry a code for the bot (`botCodeOf`) in place of the bot's id. */
+  botCode?: true;
 }
 
 /** `off` and `tasks` each hold this many at most. */
@@ -228,8 +255,9 @@ const timeZoneOf = (value: unknown): string | undefined => {
  * payload with an address alone. Undefined when any part given can't be used.
  */
 export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices | undefined {
-  if (!only(payload, ["address", "key", "quiet", "offKinds", "off", "tasks"])) return undefined;
-  const { quiet, offKinds, off, tasks } = payload;
+  if (!only(payload, ["address", "key", "quiet", "offKinds", "off", "tasks", "botCode"]))
+    return undefined;
+  const { quiet, offKinds, off, tasks, botCode } = payload;
   const choices: PushChoices = {};
   if (quiet !== undefined) {
     if (!only(quiet, ["on", "from", "to", "timeZone"])) return undefined;
@@ -264,6 +292,10 @@ export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices |
       own.push({ taskId, on });
     }
     choices.tasks = own;
+  }
+  if (botCode !== undefined) {
+    if (botCode !== true) return undefined;
+    choices.botCode = true;
   }
   return choices;
 }
@@ -315,8 +347,8 @@ export interface PushNotifierOptions {
   clock: PushClock;
   /** The sender said `address` is no longer valid for the device `id`. */
   gone(id: string, address: string): void;
-  /** Whether the device `id` still keeps `address`: a retry is sent only then. */
-  keeps(id: string, address: string): boolean;
+  /** The device `id` as it is now, while it still keeps `address`: a retry is sent only then. */
+  kept(id: string, address: string): PushTarget | undefined;
   log?: (line: string) => void;
 }
 
@@ -328,7 +360,7 @@ export interface PushNotifier {
 }
 
 export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
-  const { url, clock, gone, keeps, log = () => {} } = options;
+  const { url, clock, gone, kept, log = () => {} } = options;
   const closing = new AbortController();
   let inFlight = 0;
   const timers = new Set<() => void>();
@@ -362,13 +394,18 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
     }
   };
 
-  const deliver = async (target: PushTarget, body: string): Promise<void> => {
-    let status = await attempt(body);
+  const bodyFor = ({ address, key, choices }: PushTarget, moment: PushMoment): string =>
+    pushBody(address, moment, key, choices?.botCode === true);
+
+  const deliver = async (target: PushTarget, moment: PushMoment): Promise<void> => {
+    let status = await attempt(bodyFor(target, moment));
     if ((status === undefined || status >= 500) && !closing.signal.aborted) {
       await wait(PUSH_RETRY_MS);
       // A device revoked, or one whose address went, meanwhile gets nothing more.
-      if (!keeps(target.id, target.address)) return;
-      status = await attempt(body);
+      const now = kept(target.id, target.address);
+      if (now === undefined) return;
+      // Made again: it may have asked for a code for the bot, or given another key, meanwhile.
+      status = await attempt(bodyFor(now, moment));
     }
     if (closing.signal.aborted) return;
     if (status === PUSH_GONE_STATUS) return gone(target.id, target.address);
@@ -385,7 +422,7 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
           continue;
         }
         inFlight += 1;
-        void deliver(target, pushBody(target.address, moment, target.key))
+        void deliver(target, moment)
           .catch(() => {})
           .finally(() => (inFlight -= 1));
       }

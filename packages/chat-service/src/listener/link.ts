@@ -1,11 +1,13 @@
 // The listener's one connection to the service. What was heard stays in memory until the service
-// has taken it, and goes again after a cut. The service knows each message by Discord's own id, so
-// one that comes twice counts once.
+// has taken it, two minutes from when it was written at most, and goes again after a cut. The service
+// knows each message by Discord's own id, so one that comes twice counts once.
 import { CHAT_PROTOCOL } from "@clawtrate/core";
+import { HOLD_MS, MINUTE } from "../room.ts";
 import type { CallAnswer } from "../slack.ts";
 import { record } from "../slack.ts";
 import {
   callOf,
+  deletedId,
   FILE_PIECE,
   FILE_WINDOW,
   HEARD_A_MINUTE,
@@ -15,6 +17,7 @@ import {
   MAX_FILES,
   PING,
   readPiece,
+  type Deleted,
   type FromListener,
   type Heard,
   type ListenerCall,
@@ -38,6 +41,11 @@ const REPLACED = 4_409;
 export const MAX_WAITING = 200;
 const MAX_WAITING_CHARS = 2 * 1024 * 1024;
 const MAX_CALLS = 100;
+/**
+ * How long a message can be taken back, from when it was written: a little longer than it may wait
+ * at the service for its computer.
+ */
+export const DELETED_MS = 3 * MINUTE;
 
 interface Incoming {
   body: ReadableStream<Uint8Array>;
@@ -92,11 +100,23 @@ export interface LinkParts {
   call(call: ListenerCall, file?: ReadableStream<Uint8Array>): Promise<CallAnswer>;
   /** The service has it, or it was given up. */
   done(id: string): void;
+  /** A message whose time is up, and which never left. */
+  late(id: string): void;
+}
+interface Waiting {
+  frame: string;
+  tries: number;
+  /** The service may have it. */
+  left: boolean;
+  /** It stays here until `release`. */
+  held: boolean;
+  until: number;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 export class ServiceLink {
   readonly #parts: LinkParts;
-  readonly #waiting = new Map<string, { frame: string; tries: number }>();
+  readonly #waiting = new Map<string, Waiting>();
   /** Whose turn is next on this connection. */
   readonly #turns: string[] = [];
   #pausing = false;
@@ -115,27 +135,57 @@ export class ServiceLink {
     return this.#waiting.size;
   }
 
-  hear(message: Heard): void {
-    if (this.#waiting.has(message.id)) return;
-    const frame = JSON.stringify({ t: "heard", message } satisfies FromListener);
-    if (frame.length > LISTENER_FRAME_MAX_BYTES / 3) return this.#giveUp(message.id);
-    this.#waiting.set(message.id, { frame, tries: 0 });
+  /**
+   * `at`: when it was written. `left`: the service may have it from before this program started.
+   * `held`: its deletion may still be on its way from Discord, so it stays here until `release`.
+   */
+  hear(message: Heard, at: number, { left = false, held = false } = {}): void {
+    this.#queue(message.id, { t: "heard", message }, at + HOLD_MS, left, held);
+  }
+  release(): void {
+    for (const [id, one] of this.#waiting) {
+      if (!one.held) continue;
+      one.held = false;
+      this.#hand(id);
+    }
+  }
+  /** Its person deleted one that was heard. One that never left goes with nobody told: then false. */
+  takeBack(message: Deleted, at: number): boolean {
+    const left = this.#waiting.get(message.id)?.left ?? true;
+    this.#forget(message.id);
+    if (left) this.#queue(deletedId(message), { t: "deleted", message }, at + DELETED_MS, left);
+    return left;
+  }
+  #queue(id: string, what: FromListener, until: number, left: boolean, held = false): void {
+    if (this.#waiting.has(id)) return;
+    const frame = JSON.stringify(what);
+    if (frame.length > LISTENER_FRAME_MAX_BYTES / 3) return this.#giveUp(id);
+    const timer = setTimeout(() => this.#expire(id), until - this.#parts.now());
+    this.#waiting.set(id, { frame, tries: 0, left, held, until, timer });
     this.#size += frame.length;
     while (this.#waiting.size > MAX_WAITING || this.#size > MAX_WAITING_CHARS)
       this.#giveUp(this.#waiting.keys().next().value!);
-    this.#hand(message.id);
+    this.#hand(id);
   }
   #giveUp(id: string): void {
     this.dropped += 1;
     this.#forget(id);
   }
   #forget(id: string): void {
-    this.#size -= this.#waiting.get(id)?.frame.length ?? 0;
+    const one = this.#waiting.get(id);
+    clearTimeout(one?.timer);
+    this.#size -= one?.frame.length ?? 0;
     this.#waiting.delete(id);
     this.#parts.done(id);
   }
+  /** Nothing comes of it any more, so its words go. */
+  #expire(id: string): void {
+    const { left } = this.#waiting.get(id)!;
+    this.#giveUp(id);
+    if (!left) this.#parts.late(id);
+  }
   #hand(id: string): void {
-    if (!this.up) return;
+    if (!this.up || this.#waiting.get(id)?.held) return;
     this.#turns.push(id);
     if (!this.#pausing) this.#next();
   }
@@ -151,28 +201,36 @@ export class ServiceLink {
     const one = this.#waiting.get(id);
     const socket = this.#socket;
     if (!one || !this.up || !socket) return;
+    // Its timer can be late, on a machine that slept.
+    if (one.until <= this.#parts.now()) return this.#expire(id);
     if (one.tries >= MAX_TRIES) return this.#giveUp(id);
     one.tries += 1;
+    one.left = true;
     socket.send(one.frame);
     setTimeout(() => {
       if (this.#waiting.has(id) && this.#socket === socket) socket.close(4_000);
     }, TAKEN_MS).unref();
   }
 
-  async run(): Promise<void> {
+  /** Runs until `stop`, or until another listener has taken this one's place: then true. */
+  async run(): Promise<boolean> {
     const { log, pause, random } = this.#parts;
     let tries = 0;
     while (!this.#stopped) {
       const { code, wasUp } = await this.#connection();
-      if (this.#stopped) return;
+      if (this.#stopped) return false;
       tries = wasUp ? 1 : tries + 1;
       log(`The service's connection ended (${code ?? 0}).`);
+      // The two would take it from each other for ever.
+      if (code === REPLACED) return true;
       const longest = Math.min(LONGEST_WAIT_MS, 1_000 * 2 ** Math.min(tries, 6));
-      await pause((code === REPLACED ? LONGEST_WAIT_MS : longest) * (0.5 + random() / 2));
+      await pause(longest * (0.5 + random() / 2));
     }
+    return false;
   }
   stop(): void {
     this.#stopped = true;
+    for (const { timer } of this.#waiting.values()) clearTimeout(timer);
     this.#socket?.close(1_000);
   }
 

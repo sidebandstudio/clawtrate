@@ -156,7 +156,7 @@ describe("a look at OpenCode", () => {
     const given = { PATH: folder, KEPT: "yes" };
     const cwd = tempDir("engine-cwd-");
     const look = await adapter.look(lookOf({ env: given, cwd }));
-    const env = { ...given, npm_config_audit: "false" };
+    const env = { ...given, npm_config_audit: "false", OPENCODE_DISABLE_SHARE: "1" };
     expect(look).toEqual({
       found: true,
       signedIn: true,
@@ -227,8 +227,8 @@ describe("a look at OpenCode", () => {
   it.each([
     ["1.0.215\n", "runs"],
     ["1.0.216\n", "asks"],
-    ["1.14.33\n", "asks"],
-    ["1.14.34\n", undefined],
+    ["1.15.13\n", "asks"],
+    ["1.16.0\n", undefined],
     ["local\n", "asks"],
     ["", "asks"],
   ])("#5467: says what a newer version than %j is needed for", async (version, needs) => {
@@ -255,7 +255,8 @@ describe("a look at OpenCode", () => {
     expect(runs.splice(0)).toEqual(["auth"]);
     appendFileSync(join(input.env.PATH!, "opencode"), "# another\n");
     answers.version = "1.4.11\n";
-    expect(await adapter.look(input)).toEqual({ found: true, signedIn: true, needs: "asks" });
+    const old = { needs: "asks", tooOld: "1.4.11\n" };
+    expect(await adapter.look(input)).toEqual({ found: true, signedIn: true, ...old });
     expect(runs.splice(0)).toEqual(["--version", "auth"]);
     // Another program found, as a change of the PATH brings one.
     await adapter.look(lookOf({ readModels: () => false }));
@@ -299,12 +300,13 @@ describe("a look at OpenCode", () => {
       await vi.waitFor(() => expect(look).toBeDefined());
       return look;
     };
-    expect(await cutOff()).toEqual({ found: true, signedIn: true });
+    expect(await cutOff()).toEqual({ found: true, signedIn: true, needs: "version" });
     answers.version = "1.4.11\n";
     expect(await adapter.look(input)).toMatchObject({ needs: "asks" });
     // What was known of the same file stands.
     answers.version = null;
-    expect(await cutOff()).toEqual({ found: true, signedIn: true, needs: "asks" });
+    const old = { needs: "asks", tooOld: "1.4.11\n" };
+    expect(await cutOff()).toEqual({ found: true, signedIn: true, ...old });
     expect(seen).toEqual([{ signedIn: true }, { signedIn: true }, { signedIn: true }]);
   });
 
@@ -387,6 +389,14 @@ describe("`opencode auth list`, read", () => {
     expect(openCodeSignedIn(SIGNED_IN)).toBe(true);
     expect(openCodeSignedIn(BY_ENVIRONMENT)).toBe(true);
     expect(openCodeSignedIn(SIGNED_OUT)).toBe(false);
+  });
+
+  it("#3024: reads the mark a Windows console gives each of them", () => {
+    const none = "T  Credentials \u001b[90mD:\\somewhere\\auth.json\n|\n—  0 credentials\n\n";
+    const kept = none.replace("—  0", "\u001b[34m•\u001b[39m  Bravo api\n|\n—  1");
+    const byEnvironment = `${none}T  Environment\n|\n•  Bravo BRAVO_KEY\n|\n—  1 environment variable\n`;
+    expect([none, kept, byEnvironment].map(openCodeSignedIn)).toEqual([false, true, true]);
+    expect(openCodeSignedIn("•  Bravo api\n")).toBeUndefined();
   });
 
   it("reads nothing from output that isn't that list", () => {
@@ -517,7 +527,10 @@ describe("OpenCode's free models", () => {
     // OpenCode didn't say: a model the terms name, and one named free.
     expect(line("big-pickle")).toBe("Free. Its maker may use your chats.");
     expect(line("new-one-free")).toBe("Free. Its maker may use your chats.");
-    expect(line("new-one")).toBeUndefined();
+    expect(line("new-one")).toBe(
+      "OpenCode didn't say what it costs. Its maker may use your chats.",
+    );
+    expect(line("new-one", false)).toBeUndefined();
     expect(freeModelLine({ id: "local/new-one-free" })).toBeUndefined();
     // No longer free.
     expect(line("big-pickle", false)).toBeUndefined();
@@ -534,6 +547,9 @@ describe("OpenCode's free models", () => {
       `${line} Don't send anything private.`,
     );
     expect(pick("opencode/big-pickle", false)).toBeUndefined();
+    expect(pick("opencode/new-one")).toBe(
+      "OpenCode didn't say what it costs. The model's maker may use your chats.",
+    );
     expect(pick("bravo/large")).toBeUndefined();
   });
 

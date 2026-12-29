@@ -108,6 +108,18 @@ export const MAX_QUOTE_HEADING_CHARS = 80;
 /** Characters that turn the direction text is drawn in. */
 const DIRECTION_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
+/** Cut the original words so a direction code is either shown whole or left out. */
+function shortHeading(words: string): string {
+  let limit = MAX_QUOTE_HEADING_CHARS;
+  for (const { index } of words.slice(0, limit).matchAll(DIRECTION_CONTROLS)) {
+    if (index >= limit) break;
+    // One character becomes eight, as in ⟨U+2066⟩.
+    limit -= 7;
+    if (index >= limit) return `${words.slice(0, index).trimEnd()}…`;
+  }
+  return words.length > limit ? `${cutTo(words, limit - 1).trimEnd()}…` : words;
+}
+
 /**
  * Where a passage of a Word document is: under the nearest heading above it, in the document's own
  * words on one line, cut to `MAX_QUOTE_HEADING_CHARS` ("under Costs"); in a table, so said ("in a
@@ -121,11 +133,7 @@ export function headingWhere(heading: string | null, inTable = false): string | 
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  const cut =
-    words.length > MAX_QUOTE_HEADING_CHARS
-      ? `${cutTo(words, MAX_QUOTE_HEADING_CHARS - 1).trimEnd()}…`
-      : words;
-  const name = cut
+  const name = shortHeading(words)
     .replace(
       DIRECTION_CONTROLS,
       (control) => `⟨U+${control.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}⟩`,
@@ -139,12 +147,15 @@ export function headingWhere(heading: string | null, inTable = false): string | 
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
+/** A cell's tabs and line breaks are spaces, so only the table itself adds columns and rows. */
+export const quoteCell = (cell: string) => cell.replace(/[\t\r\n]+/g, " ").replace(CONTROL, "");
+
 /**
  * `text` cut to `limit` code units at the last whole character a reader sees within them: never
  * between a letter and its combining mark, or inside a joined emoji. Where the runtime can't tell
  * those apart, never between the two halves of one code point.
  */
-function cutTo(text: string, limit: number): string {
+export function cutTo(text: string, limit: number): string {
   if (text.length <= limit) return text;
   if (typeof Intl.Segmenter === "function") {
     let end = 0;

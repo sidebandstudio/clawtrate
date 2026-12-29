@@ -37,9 +37,35 @@ import {
 
 const TOKEN = "test-access-token";
 const hosts: Array<ReturnType<typeof startWebHost>> = [];
-afterEach(async () => {
+async function endHosts() {
   for (const host of hosts.splice(0)) await host.close();
-});
+}
+afterEach(endHosts);
+
+const addressOf = ({ server }: ReturnType<typeof startWebHost>) =>
+  `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+/** Never opens and never closes, so a bridge that is given it tries no more. */
+const NOWHERE: WebSocketLike = {
+  readyState: WebSocket.CONNECTING,
+  send() {},
+  close() {},
+  onopen: null,
+  onmessage: null,
+  onerror: null,
+  onclose: null,
+};
+/**
+ * A browser's bridge to the host at `base`. A bridge goes on trying for as long as its page is there.
+ * This one ends with its test: the port can be another test's by then.
+ */
+const connectTo = (base: string, options: Parameters<typeof createRemoteBridge>[0]) => {
+  const itsHost = hosts.find((each) => addressOf(each) === base)!;
+  return createRemoteBridge({
+    ...options,
+    open: () => (hosts.includes(itsHost) ? options.open() : NOWHERE),
+  });
+};
 
 async function host(
   policy: WebHostOptions["runtime"]["policy"] = {},
@@ -93,7 +119,7 @@ async function host(
   });
   hosts.push(started);
   await new Promise((resolve) => started.server.once("listening", resolve));
-  const base = `http://127.0.0.1:${(started.server.address() as AddressInfo).port}`;
+  const base = addressOf(started);
   return { base, interest, refusing, failures, store: state };
 }
 
@@ -105,11 +131,32 @@ const until = async (check: () => boolean, ms = 3_000) => {
   }
 };
 
+it("#6296: no bridge of a test that is over tries its host's port again", async () => {
+  const { base } = await host();
+  let tries = 0;
+  const bridge = await connectTo(base, {
+    open: () => {
+      tries += 1;
+      return new WebSocket(`${base.replace("http", "ws")}/bridge`, {
+        headers: { cookie: `${ACCESS_COOKIE}=${TOKEN}`, origin: base },
+      }) as unknown as WebSocketLike;
+    },
+    attach: async () => {
+      throw new Error("unused");
+    },
+  });
+  await endHosts();
+  await until(() => bridge.getState().connection.status === "reconnecting");
+  // Longer than a bridge waits before its first try.
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  expect(tries).toBe(1);
+});
+
 describe("browser reconnect (F-104)", () => {
   it("restores this viewer's open tasks after the socket comes back", async () => {
     const { base, interest } = await host();
     const sockets: WebSocket[] = [];
-    const bridge = await createRemoteBridge({
+    const bridge = await connectTo(base, {
       open: () => {
         const socket = new WebSocket(`${base.replace("http", "ws")}/bridge`, {
           headers: { cookie: `${ACCESS_COOKIE}=${TOKEN}`, origin: base },
@@ -145,7 +192,7 @@ describe("what a viewer is sent after its hello, through a reconnect", () => {
   const viewer = async (base: string, query: string) => {
     const sockets: WebSocket[] = [];
     const frames: string[][] = [];
-    const bridge = await createRemoteBridge({
+    const bridge = await connectTo(base, {
       open: () => {
         const socket = new WebSocket(`${base.replace("http", "ws")}/bridge${query}`, {
           headers: { cookie: `${ACCESS_COOKIE}=${TOKEN}`, origin: base },
@@ -209,7 +256,7 @@ describe("what a viewer is sent after its hello, through a reconnect", () => {
 describe("a refused command, through the web host", () => {
   it("names the one task its refusal is for, and why when it is its state; nothing else crosses", async () => {
     const { base, failures } = await host();
-    const bridge = await createRemoteBridge({
+    const bridge = await connectTo(base, {
       open: () =>
         new WebSocket(`${base.replace("http", "ws")}/bridge`, {
           headers: { cookie: `${ACCESS_COOKIE}=${TOKEN}`, origin: base },
@@ -261,7 +308,7 @@ describe("a browser that loses the preview host", () => {
       connection: { ...initialState.connection, status: "reconnecting", restart: "restarting" },
     });
     const sockets: WebSocket[] = [];
-    const bridge = await createRemoteBridge({
+    const bridge = await connectTo(base, {
       open: () => {
         const socket = new WebSocket(`${base.replace("http", "ws")}/bridge`, {
           headers: { cookie: `${ACCESS_COOKIE}=${TOKEN}`, origin: base },
@@ -290,7 +337,7 @@ describe("the tasks a browser asks to have open again", () => {
   it("are the ones the host accepted: a refused open is not asked again after a reconnect", async () => {
     const { base, interest } = await host();
     const sockets: WebSocket[] = [];
-    const bridge = await createRemoteBridge({
+    const bridge = await connectTo(base, {
       open: () => {
         const socket = new WebSocket(`${base.replace("http", "ws")}/bridge`, {
           headers: { cookie: `${ACCESS_COOKIE}=${TOKEN}`, origin: base },
@@ -325,7 +372,7 @@ describe("a task the host refuses to open again after a reconnect", () => {
     const { base, interest, refusing } = await host();
     const sockets: WebSocket[] = [];
     const sentBySocket: Array<Array<{ type: string; key?: string }>> = [];
-    const bridge = await createRemoteBridge({
+    const bridge = await connectTo(base, {
       open: () => {
         const socket = new WebSocket(`${base.replace("http", "ws")}/bridge`, {
           headers: { cookie: `${ACCESS_COOKIE}=${TOKEN}`, origin: base },
@@ -385,7 +432,7 @@ describe("a task the host refuses to open again after a reconnect", () => {
     let holdRefusals = false;
     const held: string[] = [];
     const deliver = new Map<WebSocket, (event: { data: unknown }) => void>();
-    const bridge = await createRemoteBridge({
+    const bridge = await connectTo(base, {
       open: () => {
         const socket = new WebSocket(`${base.replace("http", "ws")}/bridge`, {
           headers: { cookie: `${ACCESS_COOKIE}=${TOKEN}`, origin: base },
@@ -470,7 +517,7 @@ describe("a second viewer of a task the host already follows", () => {
     const { base, interest, store } = await host();
     const sockets: WebSocket[] = [];
     const viewer = () =>
-      createRemoteBridge({
+      connectTo(base, {
         open: () => {
           const socket = new WebSocket(`${base.replace("http", "ws")}/bridge`, {
             headers: { cookie: `${ACCESS_COOKIE}=${TOKEN}`, origin: base },

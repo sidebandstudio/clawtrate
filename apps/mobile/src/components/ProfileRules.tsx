@@ -43,7 +43,7 @@ import {
   ASK_FIRST_GROUP,
   askFirstAround,
   askFirstLead,
-  askHoldsLine,
+  askHolds,
   type AskOffer,
   askRows,
   cantAskNote,
@@ -56,8 +56,6 @@ import {
   ruleChoices,
   ruleRows,
   rulesLead,
-  statusWord,
-  stopsLine,
   takenIn,
   toolChoices,
   toolsLater,
@@ -97,11 +95,30 @@ function Words({
   );
 }
 
+/** How well a rule holds: its word after a dot, a faint one while that isn't known. */
+function Status({ word, tone }: { word: string; tone: RuleTone | null }) {
+  const { c } = useTheme();
+  return (
+    <>
+      <UIImage
+        systemName="circle.fill"
+        size={8}
+        color={dotColor(c, tone === null ? "off" : DOTS[tone])}
+        modifiers={[accessibilityHidden()]}
+      />
+      <Words color="text-muted" sub>
+        {word}
+      </Words>
+    </>
+  );
+}
+
 const hintColor = (tone: RuleTone): Tone => (tone === "bad" ? "danger" : "warn");
 
 export function ProfileRules({
   bot,
   agent,
+  decides,
   name,
   shown,
   offer,
@@ -110,6 +127,8 @@ export function ProfileRules({
   bot: Bot;
   /** The bot's agent program (`claude`, `codex`), for its statuses' words. */
   agent: string | null;
+  /** That one, where it decides by itself when it asks. */
+  decides: string | undefined;
   name: string;
   shown: ShownStamp | null;
   /** What the bot can be made to ask about first; undefined on an engine that can't, for the page without it. */
@@ -246,15 +265,7 @@ export function ProfileRules({
                     )}
                   </VStack>
                   <Spacer />
-                  <UIImage
-                    systemName="circle.fill"
-                    size={8}
-                    color={dotColor(c, DOTS[row.tone])}
-                    modifiers={[accessibilityHidden()]}
-                  />
-                  <Words color="text-muted" sub>
-                    {row.statusWord}
-                  </Words>
+                  <Status word={row.statusWord} tone={row.tone} />
                   {row.hint !== null && <UIImage systemName="info.circle" color={c.accent} />}
                 </HStack>
               );
@@ -300,33 +311,30 @@ export function ProfileRules({
             modifiers={[surface]}
           >
             {asked.map((row) => {
-              const stops = stopsLine(row, agent, bot, offer, name);
-              const holds = stops === null ? askHoldsLine(row, bot, name) : null;
+              const { word, tone, line } = askHolds(row, agent, bot, offer, name);
               return (
                 <SwipeActions key={row.key} modifiers={[surface]}>
-                  <VStack
+                  <HStack
                     testID={`profile-ask-first-${row.patterns[0]}`}
-                    alignment="leading"
-                    spacing={2}
+                    spacing={12}
                     modifiers={[frame({ maxWidth: Infinity, alignment: "leading" })]}
                   >
-                    <Words>{row.title}</Words>
-                    {row.detail !== null && (
-                      <Words color="text-muted" sub>
-                        {row.detail}
-                      </Words>
-                    )}
-                    {stops !== null && (
-                      <Words color="danger" sub>
-                        {stops}
-                      </Words>
-                    )}
-                    {holds !== null && (
-                      <Words color="warn" sub>
-                        {`${statusWord("bypassable", agent)}. ${holds}`}
-                      </Words>
-                    )}
-                  </VStack>
+                    <VStack alignment="leading" spacing={2}>
+                      <Words>{row.title}</Words>
+                      {row.detail !== null && (
+                        <Words color="text-muted" sub>
+                          {row.detail}
+                        </Words>
+                      )}
+                      {line !== null && (
+                        <Words color={hintColor(tone ?? "warn")} sub>
+                          {line}
+                        </Words>
+                      )}
+                    </VStack>
+                    <Spacer />
+                    {word !== null && <Status word={word} tone={tone} />}
+                  </HStack>
                   <SwipeActions.Actions edge="trailing" allowsFullSwipe={false}>
                     <UIButton
                       label="Remove"
@@ -350,7 +358,9 @@ export function ProfileRules({
             title={ALLOWED_LABEL}
             footer={
               <Words color="text-muted" sub>
-                {[allowedLead(name, asks), allowedAskedLine(bot, name)].filter(Boolean).join(" ")}
+                {[allowedLead(name, asks, decides), allowedAskedLine(bot, name)]
+                  .filter(Boolean)
+                  .join(" ")}
               </Words>
             }
             modifiers={[surface]}
@@ -381,7 +391,10 @@ export function ProfileRules({
                       systemImage="trash"
                       role="destructive"
                       onPress={() =>
-                        change({ type: "removeAllowedAction", action }, allowedRemoved(name, asks))
+                        change(
+                          { type: "removeAllowedAction", action },
+                          allowedRemoved(name, asks, decides),
+                        )
                       }
                     />
                   </SwipeActions.Actions>

@@ -4,7 +4,7 @@
 // the instructions in the folders further down (`LOADED_BELOW`). Read only, and no text is kept: a
 // file is told apart by a hash of its bytes, a large one by its size and time, and a link by where
 // it leads, never followed.
-import { opendirSync, readlinkSync, type Dirent } from "node:fs";
+import { opendirSync, readlinkSync, type Dirent, type Stats } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   LOADED_BELOW,
@@ -15,21 +15,52 @@ import {
   writtenByProgram,
 } from "@clawtrate/agents";
 import type { ChangedPart } from "../wire/frames.ts";
-import { entryAt, hashText, isUnfinishedName, readSteadyBytes, type Folder } from "./files.ts";
+import {
+  codeOf,
+  entryAt,
+  folderSeen,
+  hashText,
+  idAt,
+  isUnfinishedName,
+  readSteadyBytes,
+  type Folder,
+} from "./files.ts";
 import { BOT_COPY_MAX_BYTES, CLAUDE_MD } from "./index.ts";
 import { LEFTOVERS, SKILL_LISTED_MAX, sumOf } from "./skill-files.ts";
 import { isEngineSkillEntry, listUpTo, SKILL_PLACES } from "./skills.ts";
 
-/** What one look found. */
-export interface OwnFiles {
-  /** Each file's part, by its key, and its state, by path. */
-  files: ReadonlyMap<string, { part: string; state: string }>;
-  /** Where the look ended as the folder holds too much: nothing at or below these was seen whole. */
-  unseen: readonly string[];
+/** A file's state, and what tells whether it is as it was when only one of two looks could read it. */
+interface FileState {
+  state: string;
+  /** Its size and times; absent for a link, or a file that couldn't be looked up. */
+  seen?: string;
+  /** It couldn't be read, so its state isn't that of its bytes. */
+  unread?: true;
+  /** What is at or below this path couldn't be looked at, so nothing is known of it. */
+  hidden?: true;
 }
 
-/** The state of a file that couldn't be read, or was being written. */
+/** A file in a look: its part, by its key, and its state. */
+export interface OwnFile extends FileState {
+  part: string;
+}
+
+/** What one look found. */
+export interface OwnFiles {
+  /** Each file, by path. */
+  files: ReadonlyMap<string, OwnFile>;
+  /** Where the look ended as the folder holds too much: nothing at or below these was seen whole. */
+  unseen: readonly string[];
+  /** Places that couldn't be looked at, and are here as an earlier look knew them (`changes.ts`). */
+  filled?: readonly string[];
+}
+
+/** The state of a folder, or of a place that couldn't be looked at, which counts as none (`stateOf`). */
+const FOLDER = "folder";
+/** The state of what is there and is neither a link nor a file that could be looked up. */
 export const UNREAD = "unread";
+/** The state of a `CLAUDE.md` that is as the engine wrote it, which counts as none (`stateOf`). */
+const ENGINES = "engine";
 /** A file over this many bytes is told apart by its size and the time it last changed. */
 const READ_MAX_BYTES = 1024 * 1024;
 /** How far a file that `CLAUDE.md` pulls in may pull in others: as Claude Code goes. */
@@ -59,6 +90,7 @@ const PLACES = [
   "references",
 ];
 const LAST_PLACES = [...LOADED_FOLDERS, "skills"];
+const LOADED_BY_PROGRAM = new Set([...LOADED_FILES, ...LOADED_FOLDERS]);
 /** Before the path of a pulled-in file, which is no place of its own. */
 const PULLED = "@";
 /** Before that of a script the settings run, and before that of instructions further down. */
@@ -75,9 +107,34 @@ const BELOW_DEPTH = 4;
 const BELOW_MAX = 2_000;
 const NOT_BELOW = new Set([...PLACES, ...LAST_PLACES, "archive"]);
 
+/** The state of a file over `READ_MAX_BYTES`, or of one that couldn't be read. */
+const unreadState = ({ size, mtimeMs }: Stats): string => `${size}:${mtimeMs}`;
+const seenOf = ({ size, mtimeMs, ctimeMs }: Stats): string => `${size}:${mtimeMs}:${ctimeMs}`;
+
+/**
+ * What a file's state counts as; undefined for none, and for one that holds the engine's own text.
+ * Of one that couldn't be read all that was seen counts, as a change can leave its size and time.
+ */
+export const stateOf = (file: OwnFile | undefined): string | undefined => {
+  if (file === undefined || file.state === ENGINES || file.state === FOLDER) return undefined;
+  return (file.unread && file.seen) || file.state;
+};
+
+/**
+ * Whether a file is as it was, though only one of the looks could read it. Its bytes can't tell, but
+ * its size and times can. Who may run it is in them, as a change of that moves the last one.
+ */
+export const sameUnread = (was: OwnFile, now: OwnFile): boolean =>
+  was.unread !== now.unread && was.seen !== undefined && was.seen === now.seen;
+
+/** Why a path is none, rather than one that can't be looked at now: no file could be there. */
+const NO_PATH = new Set(["ENOENT", "ENOTDIR", "ENAMETOOLONG", "EINVAL", "ELOOP"]);
+const isNoPath = (error: unknown): boolean =>
+  NO_PATH.has(String(codeOf(error))) || codeOf(error) === "ERR_INVALID_ARG_VALUE";
+
 /** What a look goes through, as a later one is told apart from it: the number goes up with how it does. */
 export const LOOKED_AT = hashText(
-  JSON.stringify([1, PLACES, LAST_PLACES, PULLS, LOADED_BELOW, BELOW_DEPTH, BELOW_MAX]),
+  JSON.stringify([2, PLACES, LAST_PLACES, PULLS, LOADED_BELOW, BELOW_DEPTH, BELOW_MAX]),
 );
 
 /** The part a path in the bot's folder is of; none for one that is no part of what it goes by. */
@@ -103,7 +160,7 @@ function partAt(path: string): ChangedPart | undefined {
 export function ownFiles(root: string, botId: string): OwnFiles {
   const home = join(root, botId);
   const top = foldersTo([], [home])!;
-  const files = new Map<string, { part: string; state: string }>();
+  const files = new Map<string, OwnFile>();
   const unseen: string[] = [];
   const left = { entries: SKILL_LISTED_MAX, bytes: BOT_COPY_MAX_BYTES };
   let full = false;
@@ -125,32 +182,70 @@ export function ownFiles(root: string, botId: string): OwnFiles {
     if (path === "memory/tasks" || writtenByProgram(path)) return;
     if (LEFTOVERS.has(name) || isUnfinishedName(name)) return;
     const place = SKILL_PLACES.find((each) => each.join("/") === below);
-    if (place && isEngineSkillEntry(at.at(-1)!.path, place, name)) return;
+    const isEngines = () => place && isEngineSkillEntry(at.at(-1)!.path, place, name);
+    if (isEngines()) return;
     const file = join(at.at(-1)!.path, name);
     const part = partAt(path);
-    let state = UNREAD;
+    // A folder that is none of the parts counts as the instructions, as anything not told apart does.
+    const folder = (more: Partial<FileState>) =>
+      void files.set(path, {
+        part: keyOf(part ?? { what: "instructions" }),
+        state: FOLDER,
+        ...more,
+      });
+    let found: FileState = { state: UNREAD };
+    let entry: ReturnType<typeof idAt>;
     try {
-      const entry = entryAt(file);
-      if (entry === undefined) return;
-      if (!takes(1, 0)) return void unseen.push(path);
-      if (entry.isDirectory()) {
-        const names = listUpTo(file, left.entries + 1).sort();
-        // Which names a cut list holds is chance, so none of them is looked at.
-        if (names.length > left.entries) {
-          takes(names.length, 0);
-          return void unseen.push(path);
-        }
-        const inside = [...at, { path: file, dev: entry.dev, ino: entry.ino }];
-        for (const each of names) look(inside, each, path);
-        return;
+      entry = idAt(file);
+    } catch {
+      return folder({ hidden: true });
+    }
+    if (entry === undefined) return;
+    if (!takes(1, 0)) return void unseen.push(path);
+    let names: string[] | undefined;
+    if (entry.isDirectory())
+      try {
+        names = listUpTo(file, left.entries + 1).sort();
+      } catch {
+        // It can't be opened now.
       }
-      state = `${entry.size}:${entry.mtimeMs}`;
-      if (entry.isSymbolicLink()) state = `link:${readlinkSync(file)}`;
+    // On Windows a link of the engine's is a folder first, so what was one may be the link by now.
+    if (isEngines()) return;
+    if (entry.isDirectory()) {
+      const seen = `${entry.mtimeNs}:${entry.ctimeNs}`;
+      if (names === undefined) return folder({ seen, hidden: true });
+      // Which names a cut list holds is chance, so none of them is looked at.
+      if (names.length > left.entries) {
+        takes(names.length, 0);
+        return void unseen.push(path);
+      }
+      folder({ seen });
+      const inside = [...at, folderSeen(file, entry)];
+      for (const each of names) look(inside, each, path);
+      return;
+    }
+    try {
+      // Keep the saved fractional timestamp even when the file's bytes cannot be read.
+      if (part && !entry.isSymbolicLink()) {
+        const stats = entryAt(file);
+        if (stats) {
+          const large = entry.size > READ_MAX_BYTES;
+          found = {
+            state: unreadState(stats),
+            seen: seenOf(stats),
+            ...(!large && { unread: true }),
+          };
+        }
+      }
+      if (entry.isSymbolicLink()) found = { state: `link:${readlinkSync(file)}` };
       else if (part && entry.isFile() && entry.size <= READ_MAX_BYTES) {
-        if (!takes(0, entry.size)) return void unseen.push(path);
+        if (!takes(0, Number(entry.size))) return void unseen.push(path);
         const bytes = readSteadyBytes(at, name, READ_MAX_BYTES)!;
-        if (path === "CLAUDE.md" && Buffer.from(bytes).toString() === CLAUDE_MD) return;
-        state = sumOf(bytes, entry.mode);
+        const engines = path === "CLAUDE.md" && Buffer.from(bytes).toString() === CLAUDE_MD;
+        found = {
+          state: engines ? ENGINES : sumOf(bytes, Number(entry.mode)),
+          ...(found.seen && { seen: found.seen }),
+        };
         if (part.what === "allowed" && (runText += bytes.length) <= RUN_TEXT_MAX)
           for (const word of wordsRun(Buffer.from(bytes).toString()))
             if (run.add(word).size > RUN_WORDS_MAX) break;
@@ -158,56 +253,71 @@ export function ownFiles(root: string, botId: string): OwnFiles {
     } catch {
       // It can't be read, or is being written now.
     }
-    if (part !== undefined) files.set(path, { part: keyOf(part), state });
+    if (part !== undefined) files.set(path, { part: keyOf(part), ...found });
   };
 
   for (const name of PLACES) look(top, name, "");
-  for (const [path, state] of pulledIn(top, takes))
+  /** What is told by a place of these can't all be found now. */
+  const hide = (place: string, what: ChangedPart["what"]) =>
+    void files.set(place, { part: keyOf({ what }), state: FOLDER, hidden: true });
+  const pulled = pulledIn(top, takes);
+  for (const [path, found] of pulled.found)
     if (partAt(path) === undefined)
-      files.set(`${PULLED}/${path}`, { part: keyOf({ what: "instructions" }), state });
+      files.set(`${PULLED}/${path}`, { part: keyOf({ what: "instructions" }), ...found });
   if (full) unseen.push(PULLED);
+  if (!pulled.all) hide(PULLED, "instructions");
   for (const name of LAST_PLACES) look(top, name, "");
 
   /**
-   * The state of the file at `path`, no place of its own; undefined for none, or no file. A path
-   * that can't be looked up is none: it may be no path at all.
+   * The state of the file at `path`, no place of its own; undefined for none, or no file. Of one
+   * that can't be looked up now nothing is known, unless it is no path at all.
    */
-  const stateAt = (path: string, counts: (mode: number) => boolean): string | undefined => {
+  const stateAt = (path: string, counts: (mode: number) => boolean): FileState | undefined => {
     const names = path.split("/");
     const name = names.pop()!;
-    let found = false;
+    let found: FileState | undefined;
     try {
       const folders = foldersTo(top, names);
       const file = folders && join(folders.at(-1)!.path, name);
       const entry = file === undefined ? undefined : entryAt(file);
-      found = entry !== undefined;
-      if (entry?.isSymbolicLink()) return `link:${readlinkSync(file!)}`;
+      if (entry !== undefined) found = { state: UNREAD };
+      if (entry?.isSymbolicLink()) return { state: `link:${readlinkSync(file!)}` };
       if (!entry?.isFile() || !counts(entry.mode)) return undefined;
-      if (entry.size > READ_MAX_BYTES) return `${entry.size}:${entry.mtimeMs}`;
+      const seen = seenOf(entry);
+      if (entry.size > READ_MAX_BYTES) return { state: unreadState(entry), seen };
       if (!takes(1, entry.size)) return undefined;
-      return sumOf(readSteadyBytes(folders!, name, READ_MAX_BYTES)!, entry.mode);
-    } catch {
-      return found ? UNREAD : undefined;
+      found = { state: unreadState(entry), seen, unread: true };
+      return { state: sumOf(readSteadyBytes(folders!, name, READ_MAX_BYTES)!, entry.mode), seen };
+    } catch (error) {
+      return found ?? (isNoPath(error) ? undefined : { state: FOLDER, hidden: true });
     }
   };
+  // What a settings file runs is known only once it is read.
+  const unreadSettings = [...files].some(
+    ([path, { part, unread, hidden }]) =>
+      (unread && partOf(part).what === "allowed") ||
+      (hidden && LOADED_BY_PROGRAM.has(path.split("/")[0]!)),
+  );
+  if (unreadSettings) hide(RUN, "allowed");
   // Looked up only where they are told apart (`changedIn`).
   const runAll = runText <= RUN_TEXT_MAX && run.size <= RUN_WORDS_MAX;
   for (const word of runAll ? [...run].sort() : []) {
     const path = insideOf(home, resolve(home, word));
     if (path === undefined || partAt(path) !== undefined) continue;
-    const state = stateAt(path, (mode) => SCRIPT.test(basename(path)) || (mode & 0o111) !== 0);
+    const found = stateAt(path, (mode) => SCRIPT.test(basename(path)) || (mode & 0o111) !== 0);
     // By a hash of its path: a word of a settings file is never kept, whatever it is.
-    if (state !== undefined)
-      files.set(`${RUN}/${hashText(path)}`, { part: keyOf({ what: "allowed" }), state });
+    if (found !== undefined)
+      files.set(`${RUN}/${hashText(path)}`, { part: keyOf({ what: "allowed" }), ...found });
   }
   if (full || !runAll) unseen.push(RUN);
   const below = instructionsBelow(home);
   for (const path of below.all ? below.paths : []) {
-    const state = stateAt(path, () => true);
-    if (state !== undefined)
-      files.set(`${BELOW}/${path}`, { part: keyOf({ what: "instructions" }), state });
+    const found = stateAt(path, () => true);
+    if (found !== undefined)
+      files.set(`${BELOW}/${path}`, { part: keyOf({ what: "instructions" }), ...found });
   }
   if (full || !below.all) unseen.push(BELOW);
+  for (const path of below.hidden) hide(path === "" ? BELOW : `${BELOW}/${path}`, "instructions");
   return { files, unseen };
 }
 
@@ -221,9 +331,11 @@ function insideOf(home: string, path: string): string | undefined {
 /**
  * The paths of the instructions in the folders below `home`, the nearest first, and whether all was
  * gone through. What has to be opened counts twice, as that is what takes time. No link is followed.
+ * `hidden`: the folders that couldn't be opened.
  */
-function instructionsBelow(home: string): { paths: string[]; all: boolean } {
+function instructionsBelow(home: string): { paths: string[]; all: boolean; hidden: string[] } {
   const paths: string[] = [];
+  const hidden: string[] = [];
   let left = BELOW_MAX;
   let level = [""];
   for (let depth = 0; depth <= BELOW_DEPTH; depth += 1) {
@@ -232,10 +344,11 @@ function instructionsBelow(home: string): { paths: string[]; all: boolean } {
       let names: Dirent[];
       try {
         names = entriesUpTo(join(home, at), left + 1);
-      } catch {
+      } catch (error) {
+        if (!isNoPath(error)) hidden.push(at);
         continue;
       }
-      if (names.length > left) return { paths, all: false };
+      if (names.length > left) return { paths, all: false, hidden };
       left -= names.length;
       for (const entry of names) {
         const path = at === "" ? entry.name : `${at}/${entry.name}`;
@@ -253,11 +366,11 @@ function instructionsBelow(home: string): { paths: string[]; all: boolean } {
           left -= 1;
         }
       }
-      if (left < 0) return { paths, all: false };
+      if (left < 0) return { paths, all: false, hidden };
     }
     level = next.sort();
   }
-  return { paths, all: true };
+  return { paths, all: true, hidden };
 }
 
 /** At most `max` entries of the folder at `path`, read one at a time and no more. */
@@ -280,9 +393,9 @@ function foldersTo(top: readonly Folder[], names: readonly string[]): Folder[] |
   const folders = [...top];
   for (const name of names) {
     const path = join(folders.at(-1)?.path ?? "", name);
-    const entry = entryAt(path);
+    const entry = idAt(path);
     if (!entry?.isDirectory()) return undefined;
-    folders.push({ path, dev: entry.dev, ino: entry.ino });
+    folders.push(folderSeen(path, entry));
   }
   return folders;
 }
@@ -290,14 +403,16 @@ function foldersTo(top: readonly Folder[], names: readonly string[]): Folder[] |
 /**
  * The state of each file of the bot's folder that its `CLAUDE.md` pulls in with an `@` line, and of
  * those they pull in, by path from the folder. Not one in code, as Claude Code reads none there, and
- * none outside. It ends where `takes` says there is no more to take.
+ * none outside. It ends where `takes` says there is no more to take. `all`: each of them could be
+ * read, so no file that one names is missing.
  */
 function pulledIn(
   top: readonly Folder[],
   takes: (entries: number, bytes: number) => boolean,
-): Map<string, string> {
+): { found: Map<string, FileState>; all: boolean } {
   const home = top[0]!.path;
-  const found = new Map<string, string>();
+  const found = new Map<string, FileState>();
+  let all = true;
   const asked = new Set<string>();
   const follow = (path: string, depth: number): boolean => {
     asked.add(path);
@@ -309,13 +424,16 @@ function pulledIn(
       const folders = foldersTo(top, names);
       const entry = folders && entryAt(join(folders.at(-1)!.path, name));
       if (!entry?.isFile()) return true;
-      found.set(path, `${entry.size}:${entry.mtimeMs}`);
+      const seen = seenOf(entry);
+      found.set(path, { state: unreadState(entry), seen });
       if (entry.size > READ_MAX_BYTES) return true; // Too large to be read as instructions.
       if (!takes(0, entry.size)) return false;
+      found.set(path, { state: unreadState(entry), seen, unread: true });
       const bytes = readSteadyBytes(folders!, name, READ_MAX_BYTES)!;
-      found.set(path, sumOf(bytes, entry.mode));
+      found.set(path, { state: sumOf(bytes, entry.mode), seen });
       text = Buffer.from(bytes).toString();
-    } catch {
+    } catch (error) {
+      all &&= isNoPath(error);
       return true;
     }
     if (depth === 0) return true;
@@ -328,5 +446,5 @@ function pulledIn(
     return true;
   };
   for (const path of PULLS) if (!follow(path, PULL_DEPTH)) break;
-  return found;
+  return { found, all };
 }

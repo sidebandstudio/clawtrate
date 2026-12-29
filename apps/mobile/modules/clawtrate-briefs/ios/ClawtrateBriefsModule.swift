@@ -23,13 +23,18 @@ public final class ClawtrateBriefsModule: Module {
       ]
     }
 
-    AsyncFunction("names") { (json: String) throws in
-      try BriefKeychain.write("names", Data(json.utf8))
+    AsyncFunction("names") { (engineId: String, json: String) throws in
+      try BriefKeychain.write("names.\(engineId)", Data(json.utf8))
+      // An older build's one engine's names: each connected engine writes its own from now on.
+      BriefKeychain.delete("names")
+    }
+
+    AsyncFunction("forgetNames") { (engineId: String) -> Void in
+      BriefKeychain.delete("names.\(engineId)")
     }
 
     AsyncFunction("forget") { () -> Void in
-      BriefKeychain.delete("key")
-      BriefKeychain.delete("names")
+      BriefKeychain.delete(nil)
     }
   }
 

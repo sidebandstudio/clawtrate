@@ -314,6 +314,80 @@ describe("connect", () => {
     forward,
   });
 
+  /** A connect over streams, as on Windows. */
+  const overStreams = async (
+    pair?: Partial<Answer>,
+    options?: Parameters<typeof connect>[2],
+    run?: ReturnType<typeof fakeTransport>["run"],
+  ) => {
+    const transport = fakeTransport(connectTable({ stdout: RUNNING }, pair, "streams"));
+    const inner = transport.run.bind(transport);
+    if (run) transport.run = (...call) => (call[1] === PAIR ? run(...call) : inner(...call));
+    const result = await connect(transport, "box", options);
+    if (result.state !== "connected" || result.socketPath !== null) throw new Error("No streams.");
+    return { transport, result };
+  };
+
+  it("#2195: over streams makes a code only when asked, a new one each time, on the same terms", async () => {
+    const { transport, result } = await overStreams();
+    expect(runs(transport)).toEqual([STATUS, "forward"]);
+    expect(JSON.stringify(result)).not.toContain(CODE);
+    expect(result.dial()).not.toBe(result.dial());
+    expect(await result.pair()).toEqual({ state: "made", code: CODE, expiresAt: EXPIRES });
+    expect(runs(transport)).toEqual([STATUS, "forward", PAIR]);
+    expect(await result.pair()).toMatchObject({ state: "made" });
+    expect(runs(transport)).toEqual([STATUS, "forward", PAIR, PAIR]);
+    expect(transport.closed.count).toBe(0);
+    await result.close();
+    expect(transport.closed.count).toBe(1);
+  });
+
+  it("#2195: refuses a code over streams as over a socket, and leaves the forward to the caller", async () => {
+    const paired = JSON.parse(PAIRED) as object;
+    for (const pair of [
+      json({ refused: "no-engine" }, { code: 1 }),
+      json({ code: "abc", expiresAt: EXPIRES }),
+      json({ code: CODE, expiresAt: "soon" }),
+      json({ ...paired, port: 4791 }),
+      json({ ...paired, engineId: ENGINE_ID.replace("0", "1") }),
+      { code: null, timedOut: true },
+    ]) {
+      const { transport, result } = await overStreams(pair);
+      const failed = { state: "connect-failed", at: "pair" };
+      expect(await result.pair(), JSON.stringify(pair)).toEqual(failed);
+      expect(transport.closed.count).toBe(0);
+    }
+  });
+
+  it("#2195: a code asked for over streams hears Tailscale's check, and stops with connect's signal", async () => {
+    const page = "https://login.tailscale.com/a/0example1";
+    const said: (string | null)[] = [];
+    const checked = await overStreams(
+      undefined,
+      { onCheck: (link) => said.push(link) },
+      async (_name, _command, { onCheck }) => {
+        onCheck?.(page);
+        return answer({ stdout: PAIRED });
+      },
+    );
+    said.length = 0;
+    expect(await checked.result.pair()).toMatchObject({ state: "made" });
+    expect(said).toEqual([page, null]);
+
+    const stop = new AbortController();
+    const stopping = await overStreams(
+      undefined,
+      { signal: stop.signal },
+      (_name, _command, { signal }) =>
+        new Promise((_, reject) => {
+          signal!.addEventListener("abort", () => reject(signal!.reason));
+          stop.abort(new Error("aborted"));
+        }),
+    );
+    await expect(stopping.result.pair()).rejects.toThrow("aborted");
+    expect(stopping.transport.closed.count).toBe(0);
+  });
+
   it("checks the engine runs, holds a forward to its port, then makes a code", async () => {
     const transport = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
     const result = await connect(transport, "box");
@@ -370,6 +444,23 @@ describe("connect", () => {
       const transport = fakeTransport(connectTable(status));
       expect(await saysStopped(transport, "box"), JSON.stringify(status)).toBe(says);
       expect(runs(transport)).toEqual([STATUS]);
+    }
+  });
+
+  it("#5907: an engine that doesn't answer while its update goes on is not said to have stopped", async () => {
+    const no = { running: false, home: "/srv/sam/.clawtrate-engine" };
+    const update = { from: "0.2.60", to: "1.4.0" };
+    for (const [lastUpdate, says] of [
+      [{ ...update, result: "running" }, false],
+      [{ result: "running" }, false],
+      [{ ...update, result: "updated" }, true],
+      // One that was killed: `status` says "running" only of a run that lives.
+      [{ ...update, result: "unfinished" }, true],
+      [{ ...update, result: "cut-off" }, true],
+      [null, true],
+    ] as const) {
+      const transport = fakeTransport(connectTable(json({ ...no, lastUpdate }, { code: 1 })));
+      expect(await saysStopped(transport, "box"), JSON.stringify(lastUpdate)).toBe(says);
     }
   });
 
@@ -740,8 +831,8 @@ describe("update", () => {
     });
     expect(runs(transport)).toEqual([UPDATE_NOW]);
     // Longer than its own waits together, the way back included.
-    const { feed, download, unpack, codesign, version, up, settle } = UPDATE_WAITS;
-    const own = 2 * feed + download + unpack + codesign + version + 2 * (up + settle);
+    const { feed, download, unpack, codesign, version, up, start, settle } = UPDATE_WAITS;
+    const own = 2 * feed + download + unpack + codesign + version + 2 * (up + start + settle);
     expect(UPDATE_TIMEOUT_MS).toBeGreaterThan(own);
     expect(transport.calls[0]?.args[2]).toMatchObject({ timeoutMs: UPDATE_TIMEOUT_MS });
   });

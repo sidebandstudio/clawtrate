@@ -252,7 +252,7 @@ describe("a failed turn's card on the engine, on iPhone: its presses", () => {
     expect(sent).toEqual([{ type: "retryNotRun", key: KEY, runId: "u1", stamp: OPENED }]);
   });
 
-  it("Dismiss removes a message that never ran, held to the engine the chat was opened on", async () => {
+  it("Dismiss of a message that never ran is held to the engine the chat was opened on", async () => {
     const { sent, press } = await drawn(false);
     await press("turn-error-dismiss");
     expect(sent).toEqual([{ type: "dismissNotRun", key: KEY, runId: "u1", stamp: OPENED }]);
@@ -544,6 +544,48 @@ describe("#5258: the used-up card, on iPhone", () => {
     expect(textOf("turn-error-reason")).toBe(RUNS_ON_WORDS.turnUsageLimit);
     expect(drawnIds()).not.toContain("turn-error-reset");
     expect(drawnIds()).not.toContain("turn-error-move");
+  });
+
+  it("#5740: OpenCode's free models used up say so by OpenCode's name, until when or for now, beside Try again at the reset", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(NOW);
+    /** Ada on OpenCode's own, which has only its free models, used up as `out` says. */
+    const openCode =
+      (out: GatewayAccount["out"]) =>
+      (state: ClawtrateState): ClawtrateState => ({
+        ...state,
+        connection: { ...state.connection, canManage: true, sendsAtReset: true },
+        accounts: {
+          ...state.accounts,
+          status: "ready",
+          readOn: { ...OPENED, connectedAt: 5 },
+          accounts: [
+            {
+              id: "opencode:opencode",
+              provider: "opencode",
+              label: null,
+              status: "unknown",
+              kind: "subscription",
+              subscription: "opencode",
+              out,
+            } as GatewayAccount,
+          ],
+          bindings: [
+            { botId: "ada", provider: "opencode", account: "opencode:opencode" } as BotBinding,
+          ],
+        },
+      });
+    const free = (resetsAt: number | null) =>
+      ({ ...limited("opencode", resetsAt), failureChoice: "free-models" }) as Partial<Turn>;
+    await drawn(true, undefined, free(UNTIL), openCode({ until: UNTIL }));
+    expect(textOf("turn-error-title")).toBe(
+      `OpenCode's free models are used up until ${untilWords(UNTIL, NOW)}.`,
+    );
+    expect(drawnIds()).toContain("turn-error-try-at-reset");
+    await act(async () => view?.unmount());
+
+    await drawn(true, undefined, free(null), openCode({ until: null }));
+    expect(textOf("turn-error-title")).toBe("OpenCode's free models are used up for now.");
   });
 
   describe("#5516: the message again at the reset, on iPhone", () => {

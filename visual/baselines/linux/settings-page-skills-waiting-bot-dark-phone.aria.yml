@@ -1,0 +1,25 @@
+- status
+- region "tide-table":
+  - button "Back to Skills": Skills
+  - heading "tide-table" [level=3]
+  - group "On these bots":
+    - heading "On these bots" [level=4]
+    - text: Juniper research
+    - switch "Juniper"
+    - text: Marlow editing
+    - switch "Marlow"
+    - text: Otto Has its own tide-table. The bot's own skill is still in its archive, because something else is at skills/tide-table and at .agents/skills/tide-table in the bot's folder. Move or delete them, and the bot's next run puts the skill back. Codex doesn't see the newer skill now.
+    - switch "Otto"
+    - text: Pip planning
+    - switch "Pip"
+    - text: Quartermaster of the Family Calendar and Errands From its next run
+    - switch "Quartermaster of the Family Calendar and Errands" [checked]
+    - paragraph: Turn on another bot and both follow this text.
+  - group "What it says":
+    - heading "What it says" [level=4]
+    - button "Edit tide-table": Edit
+    - paragraph: Reads the tide table of a harbor
+    - paragraph: Ask which harbor.
+  - button "Delete skill"
+  - status
+- status

@@ -21,7 +21,17 @@ import {
   utimesSync,
 } from "node:fs";
 import { basename, join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { UpdateEngine } from "../../src/main/update/engine.ts";
 import { DesktopUpdateService } from "../../src/main/update/service.ts";
 import { windowsInstaller, type RunScript } from "../../src/main/windows-install.ts";
@@ -141,6 +151,28 @@ async function offer(service: DesktopUpdateService) {
   if (state.kind !== "offered") throw Error(JSON.stringify(state));
   return state.offerId;
 }
+it("#5730: from macOS's hidden place nothing downloads by itself and nothing ever goes to the macOS updater", async () => {
+  // Kept from a time when this copy could update itself.
+  writeFileSync(join(dir.path, "preferences.json"), JSON.stringify({ backgroundDownload: "true" }));
+  const launch = vi.fn(async () => "mac-updater-refused" as const);
+  const installer: UpdateInstaller = {
+    unavailable: "mac-translocated",
+    inspect: async () => null,
+    launch,
+  };
+  const service = await start({ installer });
+  const id = await offer(service);
+  expect(feedRequests()).toEqual(["/stable"]);
+  expect(service.get().install).toMatchObject({ reason: "mac-translocated" });
+  // No screen offers either; asked anyway, neither leads to the updater's refusal.
+  await service.download(id);
+  expect((await service.restart(id)).outcome).toBe("invalid");
+  expect(launch).not.toHaveBeenCalled();
+  expect(snapshots.map(({ state }) => state.kind)).not.toContain("handoff-failed");
+  expect(new Set(snapshots.map(({ install }) => install.kind))).toEqual(
+    new Set(["unavailable-in-this-build"]),
+  );
+});
 it("removes old files and makes zero requests at launch, on get, and on choosing a track", async () => {
   mkdirSync(updates);
   writeFileSync(join(updates, "old.partial"), "old");
@@ -1752,6 +1784,60 @@ describe.skipIf(process.platform === "win32")(
       expect((await service.restart(id, () => "cancel")).snapshot).toEqual(before);
       expect(updater.checkForUpdates).not.toHaveBeenCalled();
       service.shutdown();
+    });
+
+    async function ready() {
+      updater.checkForUpdates.mockClear();
+      const service = await start({ installer: macInstaller("arm64", async () => null) });
+      onTestFinished(() => service.shutdown());
+      const id = await offer(service);
+      await service.download(id);
+      return { service, id, seen: service.get().revision };
+    }
+    it("#385: a restart says it was taken before it asks the person", async () => {
+      const { service, id, seen } = await ready();
+      const before = service.get();
+      let told: DesktopUpdateSnapshot | undefined;
+      await service.askRestart(id, seen, () => {
+        told = snapshots.at(-1);
+        return "cancel";
+      });
+      expect(told).toEqual({ ...before, revision: seen + 1 });
+    });
+
+    it("#385: a second request made while the person was asked is the first one, and asks nothing", async () => {
+      const { service, id, seen } = await ready();
+      const asks = vi.fn(() => "cancel" as const);
+      const first = await service.askRestart(id, seen, asks);
+      // Pressed again while the question stood, and read only after its answer.
+      for (const at of [seen, seen + 1])
+        expect(await service.askRestart(id, at, asks)).toEqual(first);
+      expect(asks).toHaveBeenCalledOnce();
+      expect(updater.checkForUpdates).not.toHaveBeenCalled();
+      // Pressed after it, it is a new one.
+      await service.askRestart(id, service.get().revision, asks);
+      expect(asks).toHaveBeenCalledTimes(2);
+    });
+
+    it("#385: a second request made while the first still runs joins it, and one restart begins", async () => {
+      updater.checkForUpdates.mockImplementation(() => updater.emit("update-downloaded"));
+      const { service, id, seen } = await ready();
+      const asks = vi.fn(() => "keep" as const);
+      const both = [service.askRestart(id, seen, asks), service.askRestart(id, seen, asks)];
+      for (const { outcome, snapshot } of await Promise.all(both))
+        expect([outcome, snapshot.state.kind]).toEqual(["accepted", "handed-to-system"]);
+      expect(asks).toHaveBeenCalledOnce();
+      expect(updater.checkForUpdates).toHaveBeenCalledOnce();
+    });
+
+    it("#385: a request that was refused is not joined", async () => {
+      const { service, id, seen } = await ready();
+      const asks = vi.fn(() => "cancel" as const);
+      expect((await service.askRestart(undefined, seen, asks)).outcome).toBe("invalid");
+      expect((await service.askRestart("other", seen, asks)).outcome).toBe("stale");
+      expect((await service.askRestart("other", seen, asks)).outcome).toBe("stale");
+      expect((await service.askRestart(id, seen, asks)).outcome).toBe("accepted");
+      expect(asks).toHaveBeenCalledOnce();
     });
 
     // The stand-in updater reads what Squirrel would: the feed, then perhaps the archive.

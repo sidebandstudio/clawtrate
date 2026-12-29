@@ -5,6 +5,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import type { Message, Scope } from "../src/wire/frames.ts";
+import { moveSaid } from "../src/move.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
 import { moveTo, otherComputer } from "./moved.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
@@ -141,6 +142,41 @@ it.each([
     if (name !== "MacBook") expect(JSON.stringify(all)).not.toContain("MacBook");
   },
 );
+
+it("a Member is told whom to ask where a bot that moved here doesn't run yet, and a Manager what to do", async () => {
+  const path = recordPath();
+  const deciders = {
+    "move.said": moveSaid(
+      () => true,
+      () => "limited",
+    ),
+  };
+  const record = testRecord(path, { deciders });
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  const home = { record, botsRoot: tempDir("told-home-") };
+  const { botId } = await moveTo(home, await otherComputer());
+  const main = record.shell().tasks.find((task) => task.botId === botId && task.isMain)!.id;
+  const devices = ["manager", "member"].map((role) => {
+    addPerson(db, role, role, Date.now());
+    return { role, credential: addDevice(record, db, role, ["read", "operate", "manage"]) };
+  });
+  const { port } = await serve(record);
+  for (const { role, credential } of devices) {
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+    const said = { id: role, kind: "move.said", payload: { botId }, at: Date.now() };
+    const { live, snapshot } = await told(peer, main, () => record.commit(said));
+    const line = (live.events as Frame[]).at(-1)!.payload as { line: Frame };
+    expect(line.line).toMatchObject({ kind: "bot-moved", limited: true });
+    expect(line.line.notYet).toBeDefined();
+    expect(line.line.others).toBe(role === "member" ? true : undefined);
+    // The line the bot arrived with, which names a computer too.
+    const [first] = (snapshot.messages as Message[]).flatMap((each) => each.line ?? []);
+    expect(first).toMatchObject({ limited: true });
+    expect((first as Frame).others).toBe(role === "member" ? true : undefined);
+  }
+});
 
 it.each([["the owner first"], ["the Member first"]])(
   "#2531: with the chat open on several devices, each is told the computer as it may see them, %s",

@@ -286,6 +286,15 @@ export const AppsIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** The apps made with the bots, each its own thing: a triangle, a square and a circle. */
+export const ShapesIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8 2.5 5.35 6.9h5.3Z" />
+    <rect x="2.5" y="9.25" width="4.25" height="4.25" rx="1" />
+    <circle cx="11.4" cy="11.4" r="2.15" />
+  </Icon>
+);
+
 /** A bot: a head with two eyes and an antenna. */
 export const BotIcon = (props: IconProps) => (
   <Icon {...props}>

@@ -39,6 +39,18 @@ it("#4187: a question asked with a command is answered at that command's own add
   expect(await engine.waiting()).toEqual([]);
 });
 
+it("#5841: a command is answered at its address by a computer whose clock is twenty minutes ahead", async () => {
+  const { at, engine, linkId, service } = await linked(DISCORD_DIRECT.placeId);
+  service.cut();
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  engine.clock.advance(20 * 60_000);
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
+  const asked = at.interaction();
+  service.deliver(linkId, asked);
+  expect(await service.got(asked.eventId)).toBe("running");
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+});
+
 it("#4187: the words, the sender and the time are Discord's own, never the service's", async () => {
   const { at, linkId, seen, service } = await linked(DISCORD_DIRECT.placeId);
   const asked = at.interaction();
@@ -198,6 +210,7 @@ describe("an answer at a command's own address, whose press may have come too la
   it("#5427: loses it in time too while its message only waits for Start", async () => {
     const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
     const asked = at.interaction();
+    service.ahead += 11 * 60_000;
     engine.clock.advance(11 * 60_000);
     await soon(() => expect(service.signedIn).toHaveLength(2));
     await soon(() => expect(engine.links()?.reachable).toBe(true));
@@ -234,6 +247,7 @@ it("#4187: an answer whose address went with a restart is in Clawtrate alone", a
   // Eleven minutes on, it waits for Start, and its address is still good for four. To the engine
   // that was a sleep, so it signs in again.
   const asked = f.at.interaction();
+  f.service.ahead += 11 * 60_000;
   f.engine.clock.advance(11 * 60_000);
   await soon(() => expect(f.service.signedIn).toHaveLength(2));
   await soon(() => expect(f.engine.links()?.reachable).toBe(true));
@@ -279,6 +293,7 @@ it("#4187: a direct message is answered there, and one older than ten minutes wa
   service.deliver(linkId, written("direct"));
   await soon(() => expect(service.texts()).toEqual(["The light is on."]));
   // The time is the message's own, whatever the service says.
+  service.ahead += 12 * 60_000;
   engine.clock.advance(12 * 60_000);
   // To the engine that was a sleep, so it signs in again.
   await soon(() => expect(service.signedIn).toHaveLength(2));

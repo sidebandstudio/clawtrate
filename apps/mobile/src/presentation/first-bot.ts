@@ -1,4 +1,5 @@
 import {
+  botMainConversation,
   reviewOf,
   sameStamp,
   STARTER_BOTS,
@@ -19,6 +20,7 @@ import {
   FIRST_BOT_NAME,
   uncheckedAgent,
 } from "../../../../packages/ui/src/bots/words.ts";
+import { asksNotYetLine, notYetOn } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
 import { botListStamp, editStamp } from "../../../../packages/ui/src/stamp.ts";
 import { makesBots } from "../../../../packages/ui/src/whose.ts";
 import { READS_STORE } from "../reads-store.ts";
@@ -32,6 +34,7 @@ import {
   engineCreate,
   newBotFoot,
   noAccountsOn,
+  offersFreeModels,
   PICTURE_FAILED,
   firstLook,
   type TriedCreate,
@@ -42,6 +45,8 @@ const initial = (picture: AvatarChoice) => ({
   name: FIRST_BOT_NAME,
   picture,
   account: null as string | null,
+  /** The person's yes to a bot that works without asking, where its agent can't ask yet. */
+  full: false,
 });
 type Offer = { botId: string; agent: string; use: StarterUse };
 type Attempt = {
@@ -97,18 +102,27 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   function openChat(attempt: Attempt, botId: string, automatic: boolean) {
     const { text, agent, use } = attempt;
     tried.current = null;
+    // Kept as a sent message's words are until they are in the chat: if iOS ends the app first,
+    // they come back to the bot's main chat box. `hold` empties that box: words typed there stay.
+    const main = botMainConversation(botId, client.store.get().tasksByBot[botId]).key;
+    const box = drafts.place(connection, main).key;
+    const [typed, chip] = [drafts.get(box), drafts.chip(box)];
+    const held = drafts.hold(box, text);
+    if (typed || chip) drafts.set(box, typed, chip);
     created(botId, {
       botId,
       stamp: use.stamp,
       text,
       state: automatic ? "send" : "unasked",
       firstMessage: true,
+      held,
     });
     const field = drafts.place(connection, FIRST_DRAFT).key;
     if (drafts.get(field) === text) drafts.set(field, "");
     setDraft(initial(firstLook(simulator)));
     setProblem(null);
-    if (READS_STORE.get(key) !== "dismissed") {
+    // Starter bots ask before changes, so none is offered where they can't yet.
+    if (READS_STORE.get(key) !== "dismissed" && notYetOn(state, use.provider, null) === null) {
       setTicked([]);
       setProgress({});
       setOffer({ botId, agent, use });
@@ -260,7 +274,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
         }
       : null;
   if (!shown || state.bots.length) return { first: null, starters };
-  const { on, answering, failed, ready } = botAccounts(state, shown);
+  const { on, shared, answering, failed, ready } = botAccounts(state, shown);
   const agents = new Map<string, (typeof answering)[number]>();
   for (const account of answering) {
     if (account.startsHere || !agents.has(account.provider)) agents.set(account.provider, account);
@@ -270,8 +284,11 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
     choices.length === 1 ? choices[0] : choices.find((each) => each.id === draft.account);
   const plan = choice ? accountPlan(accounts, choice.id) : null;
   const name = draft.name.trim();
+  const notYet = notYetOn(state, choice?.provider, null);
   const foot = newBotFoot(accounts.creation, working, problem, !!plan && !!name, on);
   const machine = on!;
+  // With nothing else to run on, the way on is to choose an agent's free models: never by itself.
+  const free = choices.length ? undefined : shared.find(offersFreeModels);
   let disabled = null;
   if (foot.busy) disabled = foot.label;
   else if (!name) disabled = "Enter a name.";
@@ -280,6 +297,8 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   else if (!choices.length) disabled = noAccountsOn(machine, accounts);
   else if (!choice) disabled = engineCreateLine(null, true, machine);
   else if (!plan) disabled = "Loading accounts…";
+  // Nothing is chosen for them: the screen has the choice.
+  else if (notYet !== null && !draft.full) disabled = asksNotYetLine(notYet, name);
   const submit = async (text: string, capture: () => Promise<string>) => {
     if (pending.current || foot.disabled || !plan || !choice || !text.trim()) return;
     pending.current = true;
@@ -300,7 +319,10 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       const use = { ...plan, account: choice.id, stamp };
       attempt = { name, text, agent: uncheckedAgent(choice), use };
       const asks = now.engineAgents?.find((each) => each.agent === plan.provider)?.canAskFirst;
-      const permissions = asks === false ? "full" : "ask";
+      const permissions =
+        asks === false || (draft.full && notYetOn(now, plan.provider, null) !== null)
+          ? "full"
+          : "ask";
       const made = engineCreate(
         tried.current,
         { ...plan, account: choice.id, name, avatar, permissions },
@@ -336,6 +358,8 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       ...draft,
       account: choice?.id ?? null,
       choices,
+      notYet,
+      free,
       on: machine,
       ready,
       failed,

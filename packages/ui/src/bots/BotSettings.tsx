@@ -17,6 +17,9 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { focusUnmoved } from "../chat-focus.ts";
+import { isMembers } from "../access.ts";
+import { ACCESS_WORDS } from "../connections/words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { BackIcon, ChevronIcon, ClockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
@@ -24,15 +27,24 @@ import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./s
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { BotFastMode, FastSwitch } from "./FastModeSwitch.tsx";
 import { BotAskFirst } from "./AskFirstSwitch.tsx";
+import { botNotYet } from "./asks-not-yet.ts";
 import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "./MacLevel.tsx";
 import { RunLimit } from "./RunLimit.tsx";
-import { allowedRemoved, askOffer, rulesOffered, rulesSeen } from "./rule-words.ts";
-import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
+import {
+  allowedRemoved,
+  askOffer,
+  changesAppsUnasked,
+  hasAskRule,
+  rulesOffered,
+  rulesSeen,
+} from "./rule-words.ts";
+import { KeptEffort, NotListed, RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
-import { copyOffer, copyUnavailable } from "./copy-words.ts";
+import { leftOut, movedEffort, reviewedStart } from "./reviewed-start.ts";
+import { duplicateReason } from "./copy-words.ts";
 import { decidesItself, decidesThere } from "./decides-itself.ts";
 import { DecidesItselfRow } from "./DecidesItself.tsx";
 import { ManageGroup } from "./DeleteBot.tsx";
@@ -46,7 +58,13 @@ import { JobRow } from "./JobRow.tsx";
 import { useHasUnsaved } from "./Instructions.tsx";
 import { InstructionsTab } from "../work/InstructionsTab.tsx";
 import { forgetSkillEdit } from "./page-drafts.ts";
-import { AddSkillPage, SkillPage, SkillsSection, type RemovedSkill } from "./BotSkills.tsx";
+import {
+  AddSkillPage,
+  SkillPage,
+  SkillsSection,
+  useUnusedSkills,
+  type RemovedSkill,
+} from "./BotSkills.tsx";
 import { KnowledgePage } from "./BotKnowledge.tsx";
 import { KNOWLEDGE } from "./knowledge-words.ts";
 import { useBotChanges } from "./use-changes.ts";
@@ -56,11 +74,13 @@ import {
   MORE_GROUP,
   PERSONALITY,
 } from "./settings-sections.ts";
+import { AgentUpdate } from "../setup/FirstRun.tsx";
 import { Note, StateDot } from "./parts.tsx";
 import {
   accountInSentence,
   accountName,
   cantAskLine,
+  engineCreateLine,
   EFFORT_LABEL,
   EFFORT_SAVED,
   effortFor,
@@ -71,7 +91,7 @@ import {
   providerName,
   stateWord,
 } from "./words.ts";
-import { availableMac, engineMachine } from "../format.ts";
+import { availableMac } from "../format.ts";
 import { folderWords } from "../live.ts";
 
 type View =
@@ -93,6 +113,7 @@ export function BotSettings({
   accounts,
   bots,
   tasks,
+  task = null,
   transcripts,
   connection,
   visible,
@@ -110,6 +131,7 @@ export function BotSettings({
   accounts: AccountsState;
   bots: readonly Bot[];
   tasks: readonly Task[];
+  task?: Task | null;
   transcripts: Record<string, Transcript>;
   connection: ConnectionState;
   visible: boolean;
@@ -147,6 +169,8 @@ export function BotSettings({
   const [pick, setPick] = useState<string | null>(null);
   const [pickModel, setPickModel] = useState<string | null>(null);
   const [pickEffort, setPickEffort] = useState<string | null>(null);
+  // The model picked is one the person typed, or said they had.
+  const [pickTyped, setPickTyped] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [effortNote, setEffortNote] = useState<string | null>(null);
@@ -233,8 +257,10 @@ export function BotSettings({
   const word = binding ? accountWord(binding) : null;
   // On an agent that decides by itself when it asks, a row says so in the setting's place.
   const asksFirst = !decidesItself(engineAgents, binding?.provider);
+  const notYet = botNotYet({ accounts, workMachines, connection }, bot);
   const computerSwitch = bot.canUseMac === undefined ? undefined : availableMac(connection);
   const name = bot.name;
+  const chat = task?.botId === bot.id ? task.key : undefined;
   const unsavedHow = useHasUnsaved(connection.gatewayId, bot.id, "AGENTS.md");
   const unsavedPersonality = useHasUnsaved(connection.gatewayId, bot.id, "SOUL.md");
   // The editor's width is the pane's only while the editor shows.
@@ -284,10 +310,12 @@ export function BotSettings({
   useLayoutEffect(() => {
     saveAttempt.current = null;
   }, [bot.id]);
-  const focusIn = useCallback((selector: string) => {
+  // Within the page, keep focus where a key moved it. For a request from outside, the shell
+  // may focus the drawer's Close button or restore focus as Settings closes before this frame.
+  const focusIn = useCallback((selector: string, unmoved?: () => boolean) => {
     const forBot = drawnBot.current;
     requestAnimationFrame(() => {
-      if (drawnBot.current !== forBot) return;
+      if (drawnBot.current !== forBot || (unmoved && !unmoved())) return;
       rootRef.current?.querySelector<HTMLElement>(selector)?.focus();
     });
   }, []);
@@ -330,7 +358,7 @@ export function BotSettings({
     setPick(pick);
     setPickModel(null);
     setPickEffort(null);
-    if (focus) focusIn(focus);
+    if (focus) focusIn(focus, focusUnmoved());
   };
 
   // "Change model" or "Change account" under a message the bot couldn't run (#663), or "Set what
@@ -342,6 +370,21 @@ export function BotSettings({
   const [knowledgeFile, setKnowledgeFile] = useState<{ name: string } | null>(null);
   // The Memory page asked for from outside opens afresh, not on a note or preview open in it.
   const [memoryAsked, setMemoryAsked] = useState(0);
+  const [memoryItem, setMemoryItem] = useState<string | null>(null);
+  const running = (state.tasksByBot[bot.id] ?? [])
+    .filter((task) => task.status === "running")
+    .map((task) => task.key)
+    .sort()
+    .join();
+  // Held here for the list and a skill's page: both say the same, from the first.
+  const [unusedSkills, lookAgain] = useUnusedSkills(
+    bot.id,
+    connection.engine === true && bot.permissions === "ask" && bot.worksOn == null,
+    JSON.stringify([
+      ...[mainProvider, bot.commandsRev, running, removedSkill, view === "skill"],
+      connection.connectedAt,
+    ]),
+  );
   // Another bot: a request still open for the bot left is applied again when its page is back.
   const [requestBot, setRequestBot] = useState(bot.id);
   if (requestBot !== bot.id) {
@@ -367,6 +410,7 @@ export function BotSettings({
     const file = request.file ?? null;
     if (request.part === "skill") setSkill(file);
     if (request.part === "memory") setMemoryAsked(request.seq);
+    setMemoryItem(request.part === "memory" ? file : null);
     setKnowledgeFile(request.part === "knowledge" && file !== null ? { name: file } : null);
     setError(null);
     setPick(null);
@@ -417,6 +461,7 @@ export function BotSettings({
           connection={connection}
           announce={announce}
           onBack={() => go("main", "[data-bs='memory']")}
+          {...(connection.engine && { asked: memoryItem, onAsked: () => setMemoryItem(null) })}
         />
       </div>
     );
@@ -457,6 +502,7 @@ export function BotSettings({
           name={name}
           agent={agentName}
           skill={skill}
+          unused={unusedSkills.includes(skill)}
           admin={admin}
           connection={connection}
           announce={announce}
@@ -603,7 +649,7 @@ export function BotSettings({
       onDelete={onDeleteBot}
       onDuplicate={onDuplicateBot}
       onExport={onExportBot}
-      duplicateReason={copyUnavailable(name, copyOffer(connection), engineMachine(connection))}
+      duplicateReason={duplicateReason(bot, connection)}
     />
   );
 
@@ -635,12 +681,9 @@ export function BotSettings({
       botId={bot.id}
       name={name}
       agent={agentName}
+      unused={unusedSkills}
       commandsRev={bot.commandsRev ?? 0}
-      runs={(state.tasksByBot[bot.id] ?? [])
-        .filter((task) => task.status === "running")
-        .map((task) => task.key)
-        .sort()
-        .join()}
+      runs={running}
       admin={admin}
       connection={connection}
       removed={removedSkill}
@@ -652,6 +695,7 @@ export function BotSettings({
       onAdd={() => go("skill-add", null)}
       onUndo={() => (undoneSkill.current = removedSkill)}
       onUndone={() => setRemovedSkill(null)}
+      onReread={lookAgain}
       announce={announce}
     />
   );
@@ -693,6 +737,7 @@ export function BotSettings({
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         <BotRules
           bot={bot}
+          task={task}
           name={name}
           agent={provider}
           decides={decidesThere(state, bot)}
@@ -736,7 +781,8 @@ export function BotSettings({
               action,
               stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
             });
-            announce(allowedRemoved(name, bot.permissions !== "full", decidesThere(state, bot)));
+            const decides = decidesThere(state, bot);
+            announce(allowedRemoved(name, bot.permissions !== "full", decides, hasAskRule(bot)));
           }}
           onBack={() => go("main", "[data-bs='rules']")}
         />
@@ -827,6 +873,7 @@ export function BotSettings({
     ].join("\n");
     const runsOnRow = (
       <SubscriptionRow
+        botId={bot.id}
         account={account}
         bindings={accounts.bindings}
         siblings={accounts.accounts}
@@ -844,10 +891,20 @@ export function BotSettings({
             <BotAskFirst
               key={`ask-first-${bot.id}`}
               name={name}
+              agent={mainProvider}
               permissions={bot.permissions}
               admin={admin}
               // What is known of its program is of the one on this computer.
               cant={bot.worksOn == null ? cantAskLine(account, computer) : null}
+              notYet={notYet}
+              without={bot.asksWithout ?? null}
+              ruled={hasAskRule(bot)}
+              apps={
+                connection.apps === true &&
+                connection.canOperate &&
+                connection.onlyReads !== true &&
+                changesAppsUnasked(bot)
+              }
               changed={changes.by("asking")}
               save={async (permissions) => {
                 await bridge.invoke({
@@ -862,6 +919,12 @@ export function BotSettings({
               }}
             />
           )}
+          {asksFirst &&
+            bot.worksOn == null &&
+            notYet === null &&
+            cantAskLine(account, computer) !== null && (
+              <AgentUpdate agent={provider} className="fr-under-card" />
+            )}
           {bot.canUseMac !== undefined && computerSwitch && (
             <ComputerSwitch
               name={computerSwitch}
@@ -913,6 +976,16 @@ export function BotSettings({
               }}
             />
           )}
+          {isMembers(connection) && (
+            <div className="facts b-notify b-fast" data-testid="bot-owner-connects">
+              <div>
+                <span className="b-fast-text">
+                  <span>{ACCESS_WORDS.section}</span>
+                  <span className="b-fast-line">{ACCESS_WORDS.askOwner(name)}</span>
+                </span>
+              </div>
+            </div>
+          )}
         </section>
         {places.length > 0 && (
           <WhereItWorks
@@ -922,6 +995,7 @@ export function BotSettings({
             connection={connection}
             announce={announce}
             homeRunsOn={runsOnRow}
+            chat={chat}
             next={modelGroup}
           />
         )}
@@ -936,6 +1010,15 @@ export function BotSettings({
               {runsOnRow}
             </dl>
           )}
+          {/* What is known of its program is of the one on this computer. */}
+          {bot.worksOn == null && account?.programNeeds === "runs" && (
+            <>
+              <p className="fr-line" style={{ marginTop: 10 }}>
+                {engineCreateLine(account, true, computer)}
+              </p>
+              <AgentUpdate agent={provider} />
+            </>
+          )}
           {moving && (
             <RunsOnSheet
               botId={bot.id}
@@ -947,6 +1030,7 @@ export function BotSettings({
               announce={announce}
               onClose={() => setMoving(false)}
               chosen={bot.needsSubscription !== true}
+              chat={chat}
             />
           )}
           {provider && (model || needed) && (
@@ -1011,7 +1095,7 @@ export function BotSettings({
                 requestAnimationFrame(() => {
                   const at = document.activeElement;
                   if (drawnBot.current === bot.id && (at === null || at === document.body))
-                    focusIn("[data-testid='model-select']");
+                    focusIn("[data-testid='model-select']", focusUnmoved());
                 });
               }}
             />
@@ -1038,14 +1122,20 @@ export function BotSettings({
     // Another provider's never keeps or infers one: the person chooses one of its models.
     const sameProvider = targetProvider !== null && targetProvider === binding.provider;
     const needModel = changed && targetProvider !== null && !sameProvider;
+    // Unless that one doesn't list it: then the person says it was typed, or chooses another.
+    const left = changed && target ? leftOut(accounts, target, binding) : undefined;
     const offered = withModelsOf(accounts, chosen);
-    const model = needModel
-      ? pickModel
-      : (binding.model ?? (targetProvider ? firstModel(offered, targetProvider) : null));
+    const model =
+      needModel || left
+        ? pickModel
+        : (binding.model ?? (targetProvider ? firstModel(offered, targetProvider) : null));
+    const row = rowFor(offered, targetProvider, model);
     const effort =
-      targetProvider && model
-        ? effortFor(rowFor(offered, targetProvider, model), pickEffort ?? binding.effort)
-        : null;
+      !target || model === null
+        ? null
+        : sameProvider && model === binding.model
+          ? movedEffort(accounts, target, { model, effort: pickEffort ?? binding.effort })
+          : effortFor(row, pickEffort ?? binding.effort);
     const running = tasks.some((task) =>
       transcripts[task.key]?.runs.some((run) => run.state === "running" || run.state === "waiting"),
     );
@@ -1058,14 +1148,21 @@ export function BotSettings({
       saveAttempt.current = attempt;
       setSaving(true);
       setError(null);
+      const to = { account: chosen, provider: targetProvider, model, effort };
+      const permissions = bot.permissions === "ask" ? "ask" : "full";
+      const reviewed =
+        chosen === null
+          ? undefined
+          : reviewedStart(
+              { connection, accounts },
+              { ...to, account: chosen, permissions, typed: pickModel !== null && pickTyped },
+            );
       try {
         await bridge.invoke({
           type: "changeBotAccount",
           botId: bot.id,
-          account: chosen,
-          provider: targetProvider,
-          model,
-          effort,
+          ...{ ...to, model: reviewed?.model ?? model },
+          ...(reviewed && { reviewed }),
           stamp: await screenStamp(bridge, choicesRead),
         });
         announce(`${name} now runs on ${target ? accountInSentence(target, accounts) : chosen}`);
@@ -1114,27 +1211,47 @@ export function BotSettings({
           keptToo
           engine={{ computer }}
         />
-        {needModel && targetProvider && (
+        {(needModel || left) && target && targetProvider && (
           <>
             <h4 className="b-group">Model</h4>
             <ModelPair
               accounts={offered}
               provider={targetProvider}
               announce={announce}
-              model={pickModel}
+              model={pickModel ?? (left ? binding.model : null)}
               list={changeModels}
               effort={effort}
               disabled={!admin}
               placeholder="Choose"
               onModel={(next, row) => {
                 setPickModel(next);
+                setPickTyped(row === undefined);
                 setPickEffort(effortFor(row, binding.effort));
               }}
               onEffort={setPickEffort}
             />
-            <p className="b-hint">
-              Choose one of {providerName(targetProvider)}'s models for {name}.
-            </p>
+            {left && pickModel === null && (
+              <NotListed
+                agent={agentName}
+                disabled={!admin}
+                onKeep={
+                  left === "ask"
+                    ? () => {
+                        // Its button goes with the press: Save, which it lets go, takes the focus.
+                        setPickModel(binding.model);
+                        setPickTyped(true);
+                        focusIn("[data-bs='save-account']");
+                      }
+                    : undefined
+                }
+              />
+            )}
+            {model !== null && row === undefined && effort && <KeptEffort effort={effort} />}
+            {needModel && (
+              <p className="b-hint">
+                Choose one of {providerName(targetProvider)}'s models for {name}.
+              </p>
+            )}
           </>
         )}
         {changed && running && (
@@ -1155,6 +1272,7 @@ export function BotSettings({
             className="button"
             data-variant="primary"
             data-size="sm"
+            data-bs="save-account"
             disabled={!ready || saving || !admin}
             onClick={() => void save()}
           >

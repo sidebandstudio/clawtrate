@@ -1,6 +1,7 @@
 // Addresses the build or the engine's environment names, checked one way: https only. Kept out of
 // `version.ts`, which a package built with no Node or browser types imports.
-// `CLAWTRATE_ENGINE_PUSH_URL`, given to the build (`scripts/build.ts`), fixes `ENGINE_PUSH`.
+// `CLAWTRATE_ENGINE_PUSH_URL`, given to the build of the engine (`scripts/build.ts`) or of the desktop
+// app with its own (`update-defines.ts` there), fixes `ENGINE_PUSH`.
 declare const __CLAWTRATE_ENGINE_PUSH__: string | undefined;
 
 /**

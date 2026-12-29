@@ -50,8 +50,8 @@ test("F-227: Cmd/Ctrl+, opens Settings in the window, which has a Gateway sectio
   await page.keyboard.press("ControlOrMeta+,");
   const dialog = settingsPage(page);
   await expect(dialog.first()).toBeVisible();
-  // It opens on Accounts, with focus on its heading.
-  await expect(dialog.locator("#b-section-title")).toHaveText("Accounts");
+  // It opens on General, with focus on its heading.
+  await expect(dialog.locator("#b-section-title")).toHaveText("General");
   await expect(dialog.locator("#b-section-title")).toBeFocused();
   await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
   await expect(dialog.locator("#b-section-title")).toHaveText("Gateway");

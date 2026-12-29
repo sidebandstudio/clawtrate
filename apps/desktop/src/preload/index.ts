@@ -2,6 +2,7 @@
 // objects cross the bridge.
 
 import type {
+  AppExportFile,
   AppSettingAnswer,
   AppSettingAsk,
   DesktopUpdates,
@@ -16,6 +17,8 @@ import type {
   MacPermission,
   ClawtrateState,
   DesktopNotifications,
+  DraftCopyHost,
+  DraftCopyState,
   HostInfo,
   NoticeTarget,
   NotificationsSnapshot,
@@ -26,6 +29,7 @@ import type {
   SpeechSource,
   CallSpeechSource,
   VoiceSource,
+  WorkFilePlace,
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
 import { desktopCall } from "./call.ts";
@@ -54,6 +58,13 @@ export type DesktopHostApi = {
    * nowhere. A Mac's only: absent on other systems.
    */
   setUnsent?(unsent: boolean | number): void;
+  /** The page changed what it keeps in its storage, such as a draft: it goes to the disk soon. */
+  storageWritten(atOnce: boolean): void;
+  /** The second copy of its unsent messages (`draft-copy.ts` in packages/ui). */
+  draftCopy: DraftCopyHost["draftCopy"];
+  draftsAre: DraftCopyHost["draftsAre"];
+  draftsChanged: DraftCopyHost["draftsChanged"];
+  onDraftCopyState: DraftCopyHost["onDraftCopyState"];
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
   /** On Windows, leave F10 with the focused computer view while it handles keys. */
@@ -73,10 +84,17 @@ export type DesktopHostApi = {
   attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
   /** Save bytes the Work pane holds to a file the person chooses in the system's save dialog. */
   save(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
+  saveAppExport(file: AppExportFile): Promise<HandedSaveResult>;
   /** Save a file a bot handed over on the engine, by its ids: the main process reads its bytes. */
   saveHanded(file: {
     taskId: string;
     fileId: string;
+    name: string;
+    stamp: GatewayStamp;
+  }): Promise<HandedSaveResult>;
+  /** Save a file of a bot's folder, by where it is: the main process reads its bytes. */
+  saveWorkFile(file: {
+    file: WorkFilePlace;
     name: string;
     stamp: GatewayStamp;
   }): Promise<HandedSaveResult>;
@@ -119,7 +137,7 @@ export type DesktopHostApi = {
   notifications: DesktopNotifications;
   /** Trackpad feedback for a moment, by its kind alone. A Mac's only: absent on other systems. */
   haptic?(kind: HapticKind): void;
-  /** Which task's chat is on screen, for whether somebody is at it. A Mac's only, as `haptic`. */
+  /** Which task's chat is on screen, for whether somebody is at it. On a Mac and on Windows. */
   chatOnScreen?(key: string | null): void;
 };
 
@@ -267,9 +285,9 @@ const api: DesktopHostApi = {
         ? invokeUpdateTrack("clawtrate:update:check", track, revision)
         : ipcRenderer.invoke("clawtrate:update:check"),
     chooseTrack: (track) => invokeUpdateTrack("clawtrate:update:track", track),
-    restart: (id) =>
+    restart: (id, revision) =>
       typeof id === "string"
-        ? ipcRenderer.invoke("clawtrate:update:restart", id)
+        ? ipcRenderer.invoke("clawtrate:update:restart", id, Number(revision))
         : ipcRenderer.invoke("clawtrate:update:restart"),
     download: (id) =>
       typeof id === "string"
@@ -277,6 +295,7 @@ const api: DesktopHostApi = {
         : ipcRenderer.invoke("clawtrate:update:download"),
     setBackgroundDownload: (on) => ipcRenderer.invoke("clawtrate:update:background", on === true),
     setIdleInstall: (on) => ipcRenderer.invoke("clawtrate:update:idle", on === true),
+    moveToApplications: () => ipcRenderer.invoke("clawtrate:update:move"),
     subscribe(listener) {
       const changed = (_event: IpcRendererEvent, snapshot: DesktopUpdateSnapshot) => {
         try {
@@ -298,7 +317,9 @@ const api: DesktopHostApi = {
   send: (command) => ipcRenderer.invoke("clawtrate:command", command, origin),
   attach: (file) => ipcRenderer.invoke("clawtrate:attach", file, origin),
   save: (file) => ipcRenderer.invoke("clawtrate:save", file),
+  saveAppExport: (file) => ipcRenderer.invoke("clawtrate:saveAppExport", file),
   saveHanded: (file) => ipcRenderer.invoke("clawtrate:saveHanded", file),
+  saveWorkFile: (file) => ipcRenderer.invoke("clawtrate:saveWorkFile", file),
   saveHandedFiles: (files) => ipcRenderer.invoke("clawtrate:saveHandedFiles", files),
   openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),
   pasteSetupLink: () => ipcRenderer.invoke("clawtrate:pasteSetupLink"),
@@ -319,6 +340,15 @@ const api: DesktopHostApi = {
     return () => ipcRenderer.removeListener("clawtrate:state-patch", handler);
   },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
+  storageWritten: (atOnce) => ipcRenderer.send("clawtrate:storage-written", atOnce),
+  draftCopy: () => ipcRenderer.invoke("clawtrate:draft-copy"),
+  draftsAre: (all) => ipcRenderer.send("clawtrate:drafts-are", all),
+  draftsChanged: (changes, atOnce) => ipcRenderer.send("clawtrate:drafts-changed", changes, atOnce),
+  onDraftCopyState(listener) {
+    const handler = (_event: IpcRendererEvent, state: DraftCopyState) => listener(state);
+    ipcRenderer.on("clawtrate:draft-copy-state", handler);
+    return () => ipcRenderer.removeListener("clawtrate:draft-copy-state", handler);
+  },
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
   computerKeys: (focused) => ipcRenderer.send("clawtrate:computer-keys", focused),
   windowMenu: (at) => ipcRenderer.send("clawtrate:window-menu", at),
@@ -384,11 +414,13 @@ const api: DesktopHostApi = {
     ipcRenderer.on("clawtrate:app-setting", handler);
     return () => ipcRenderer.removeListener("clawtrate:app-setting", handler);
   },
+  ...((process.platform === "darwin" || process.platform === "win32") && {
+    chatOnScreen: (key: string | null) => ipcRenderer.send("clawtrate:chat-on-screen", key),
+  }),
   // Only the kind word crosses; the main process checks it, the window and the time since the last.
   ...(process.platform === "darwin"
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
-        chatOnScreen: (key: string | null) => ipcRenderer.send("clawtrate:chat-on-screen", key),
         setUnsent: (unsent: boolean | number) => ipcRenderer.send("clawtrate:unsent", unsent),
         macPermissions: {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),

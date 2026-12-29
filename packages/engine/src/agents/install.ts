@@ -41,7 +41,7 @@ import { mkdir, mkdtemp } from "node:fs/promises";
 import { request as httpsRequest } from "node:https";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { ProgramLaunch } from "@clawtrate/agents";
-import type { BotAgent } from "../wire/frames.ts";
+import type { BotAgent, InstallStep } from "../wire/frames.ts";
 import { COPILOT_VERSION, KIRO_VERSION, OPENCODE_VERSION } from "./installers.ts";
 
 /** Where an agent's installer is fetched from, and the variables and arguments its script needs
@@ -58,6 +58,8 @@ export interface InstallerSpec {
   /** The lock file's and the start records' names, in the folder every copy of the app shares. */
   readonly lock: string;
   readonly starts: string;
+  /** How a line it prints as it begins a step starts; none for one that names no step. */
+  readonly says?: readonly (readonly [line: string, step: InstallStep])[];
 }
 
 /** The installers the engine runs: a kind with none here is offered no install. */
@@ -69,6 +71,8 @@ export const INSTALLERS: Readonly<Partial<Record<BotAgent, InstallerSpec>>> = {
     // The desktop app's own names: it and the engine share one lock.
     lock: "claude-code-install.lock",
     starts: "claude-code-install-starts",
+    // It says nothing while it downloads.
+    says: [["Setting up Claude Code...", "place"]],
   },
   codex: {
     url: "https://chatgpt.com/codex/install.sh",
@@ -78,6 +82,10 @@ export const INSTALLERS: Readonly<Partial<Record<BotAgent, InstallerSpec>>> = {
     env: { CODEX_NON_INTERACTIVE: "1" },
     lock: "codex-install.lock",
     starts: "codex-install-starts",
+    says: [
+      ["==> Downloading Codex CLI", "download"],
+      ["==> Installing standalone package", "place"],
+    ],
   },
   opencode: {
     url: "https://opencode.ai/install",
@@ -97,6 +105,10 @@ export const INSTALLERS: Readonly<Partial<Record<BotAgent, InstallerSpec>>> = {
     args: ["--version", KIRO_VERSION, "--no-modify-path"],
     lock: "kiro-install.lock",
     starts: "kiro-install-starts",
+    says: [
+      ["Downloading package...", "download"],
+      ["✓ Downloaded and extracted", "place"],
+    ],
   },
   copilot: {
     url: "https://gh.io/copilot-install",
@@ -106,6 +118,10 @@ export const INSTALLERS: Readonly<Partial<Record<BotAgent, InstallerSpec>>> = {
     env: { VERSION: COPILOT_VERSION },
     lock: "copilot-install.lock",
     starts: "copilot-install-starts",
+    says: [
+      ["Downloading from: ", "download"],
+      ["✓ Checksum validated", "place"],
+    ],
   },
 };
 
@@ -387,6 +403,49 @@ export async function prepareAttempt(
   return path;
 }
 
+/**
+ * A new file for what `script` prints, open and with its name already gone: nothing is left of it
+ * once the installer and the engine have let go of it. Never a pipe, which would end an installer
+ * that prints after its engine has stopped. Undefined when it can't be made: the install goes on
+ * and names no step.
+ */
+export function outputOf(script: string): number | undefined {
+  const path = join(dirname(script), "output");
+  try {
+    const fd = openSync(path, "ax+", 0o600);
+    unlinkSync(path);
+    return fd;
+  } catch {
+    return undefined;
+  }
+}
+
+/** How much of what an installer prints is looked at for its steps. */
+export const INSTALL_OUTPUT_MAX_BYTES = 64 * 1024;
+
+/** A size as an installer words it, on the line that says it downloads. */
+const SIZE = /(?<![\w.])\d{1,5}(?:\.\d{1,2})? ?[KMG]i?B\b/;
+
+/**
+ * The last step the installer has named in what it printed to `fd`, and the size it gave with it.
+ * Only that leaves here: nothing else it printed is kept or handed on.
+ */
+export function stepSaid(
+  fd: number,
+  { says = [] }: InstallerSpec,
+): { step: InstallStep; size?: string } | undefined {
+  const bytes = Buffer.alloc(INSTALL_OUTPUT_MAX_BYTES);
+  const text = bytes.toString("utf8", 0, readSync(fd, bytes, 0, bytes.length, 0));
+  // The piece after the last line break is a line still being printed.
+  for (const line of text.split("\n").slice(0, -1).reverse()) {
+    const step = says.find(([start]) => line.startsWith(start))?.[1];
+    if (step === undefined) continue;
+    const size = step === "download" ? SIZE.exec(line)?.[0] : undefined;
+    return { step, ...(size !== undefined && { size }) };
+  }
+  return undefined;
+}
+
 /** An attempt's folder, removed by the run that saw that attempt end. */
 export const removeAttempt = (script: string): void =>
   rmSync(dirname(script), { recursive: true, force: true });
@@ -642,7 +701,7 @@ const same = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value, index) => value === b[index]);
 
 /** `launch` in a scope of its own when `scoped`, with the one variable `systemd-run` needs. */
-const inScope = (
+export const inScope = (
   { scope }: InstallLock,
   scoped: boolean,
   { command, args, env, ...rest }: ProgramLaunch,

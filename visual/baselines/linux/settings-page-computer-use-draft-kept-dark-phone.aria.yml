@@ -1,0 +1,6 @@
+- status: Your draft is still here. The example wasn't added to it.
+- button "Use it in a new task"
+- button "Dismiss"
+- button "Attach files"
+- textbox "Message Otto": Keep this note for the morning.
+- button "Send"

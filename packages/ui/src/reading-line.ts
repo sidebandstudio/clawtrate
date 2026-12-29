@@ -1,3 +1,5 @@
+import type { Caret } from "./hold-place.ts";
+
 /**
  * The blocks of text a reader's place is held by (`useHoldPlace` in
  * hold-place.ts): the first one drawn at or below the reading line, just
@@ -36,11 +38,23 @@ export function prepareHistoryJump(node: Node): void {
   );
 }
 
-export function scrollToMessage(target: Element, block: ScrollLogicalPosition): void {
+/** Centred while it takes up to two thirds of the chat; a taller one at its top. */
+const placeOf = (target: Element, scroller: Element | null): "center" | "start" =>
+  !scroller || target.getBoundingClientRect().height <= (scroller.clientHeight * 2) / 3
+    ? "center"
+    : "start";
+
+/** `block`: "fit" keeps the top of a tall message in view, where its line has the focus (#6626). */
+export function scrollToMessage(target: Element, block: ScrollLogicalPosition | "fit"): void {
   prepareHistoryJump(target);
-  target.scrollIntoView({ block });
+  target.scrollIntoView({
+    block: block === "fit" ? placeOf(target, target.closest(".transcript")) : block,
+  });
   keepShown(target);
 }
+
+/** The character held through reflows and the fraction lost in rounding the scroll. */
+export type HeldCaret = Caret & { remainder: number };
 
 /** What a scroller that keeps a place (`useHoldPlace`) is told of where the reader was taken in it. */
 interface PlaceHolder {
@@ -49,7 +63,9 @@ interface PlaceHolder {
   /** Find opened a fold and has put the view at its match. */
   revealed(): void;
   /** The app has put the view where this shows. */
-  shown(node: Node): void;
+  shown(node: Node, caret?: HeldCaret | null): void;
+  /** The character the reader is still on, even when its line now starts further back. */
+  reading(): HeldCaret | null;
   /** A pointer went down in this page's frame, or came up. */
   pressedIn(frame: Element, down: boolean): void;
 }
@@ -86,8 +102,12 @@ export function leaveLanding(scroller: Element): void {
  * something, a file that loads after it grows down, away from it, and one before it moves it no more
  * (#4266).
  */
-export function keepShown(node: Node): void {
-  holderOf(node)?.shown(node);
+export function keepShown(node: Node, caret?: HeldCaret | null): void {
+  holderOf(node)?.shown(node, caret);
+}
+
+export function heldCaret(scroller: Element): HeldCaret | null {
+  return holders.get(scroller)?.reading() ?? null;
 }
 
 /** The view stays at the match Find opened a fold for, even in a chat that was following its end. */
@@ -104,9 +124,7 @@ export function keepRevealed(scroller: Element): void {
 export function landOn(target: Element, words?: Range): void {
   prepareHistoryJump(target);
   const scroller = target.closest<HTMLElement>(".transcript");
-  const fits =
-    !scroller || target.getBoundingClientRect().height <= (scroller.clientHeight * 2) / 3;
-  target.scrollIntoView({ block: fits ? "center" : "start" });
+  target.scrollIntoView({ block: placeOf(target, scroller) });
   if (!scroller) return;
   if (words) showWords(words, scroller);
   const said = words?.startContainer.parentElement?.closest(TEXT_BLOCKS);

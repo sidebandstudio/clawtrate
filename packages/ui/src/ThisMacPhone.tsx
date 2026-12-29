@@ -13,14 +13,22 @@ import type {
   TailscaleOff,
   TailscaleProblem,
   TunnelState,
+  WifiProblem,
 } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { PAIRED_LINES } from "@clawtrate/engine/paired-words";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useMachineChange } from "./machine-change.ts";
 import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
-import { KEY_WORDS, keyLine, MakeNewKey, ownsEngine } from "./EngineKey.tsx";
+import {
+  askedAgain,
+  KEY_WORDS,
+  keyLine,
+  keyUnreadable,
+  MakeNewKey,
+  ownsEngine,
+} from "./EngineKey.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { machineName } from "./format.ts";
@@ -298,13 +306,18 @@ export function useTailscaleLook(connection: ConnectionState): TailscaleLooking 
   return tunnel?.available === false && tunnel.reason === "failed" ? "failed" : null;
 }
 
+/** Whether what had the keyboard went, and nothing took it since. */
+const focusNowhere = () =>
+  document.activeElement === null || document.activeElement === document.body;
+
 /** The host a code's link names, for the sheet's line under it. */
 export const linkHost = (link: string) =>
   new URLSearchParams(link.slice(link.indexOf("?") + 1)).get("host") ?? "";
 
 /**
  * Why the Wi-Fi is on and doesn't listen, as the engine already says it to its owner: its port taken
- * by another program, its key gone or unreadable, or anything else. Null while it listens, while it is off, or with no reason.
+ * by another program, its key gone or unreadable, or anything else. Null while it listens, while it
+ * is off, or with no reason.
  */
 export function knownProblem(
   lan: ConnectionState["lan"],
@@ -417,7 +430,7 @@ export function ThisMacPhoneCards({
 }) {
   const makeCode = useWifiCode();
   const [making, setMaking] = useState(false);
-  const [opened, setOpened] = useState<WifiScreen | null>(null);
+  const [opened, setOpened] = useState<WifiScreen | "recorded" | null>(null);
   /** Opened from Settings › Your iPhone, where only a phone is meant. */
   const [forPhone, setForPhone] = useState(false);
   const stillOwned = useMachineChange(owner, () => {
@@ -426,10 +439,8 @@ export function ThisMacPhoneCards({
   });
   const press = () => {
     if (making) return;
-    if (connection.lan?.listening !== true || connection.tunnel !== undefined) {
-      const problem = knownProblem(connection.lan);
-      return setOpened(problem ? { kind: "problem", answer: problem } : { kind: "offer" });
-    }
+    if (connection.lan?.listening !== true || connection.tunnel !== undefined)
+      return setOpened("recorded");
     setMaking(true);
     const still = stillOwned;
     void makeCode().then((screen) => {
@@ -512,7 +523,29 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
       ? connection.tunnel
       : null;
   const listening = connection.lan?.listening === true;
-  const problem = knownProblem(connection.lan);
+  const known = knownProblem(connection.lan);
+  // What a failed Try again was answered, until the engine's own reason is another: the answer comes
+  // a moment before it, and the old reason must not be said again meanwhile. One that stays the same
+  // is the one that was tried again.
+  const [answered, setAnswered] = useState<{ over: string | undefined; why: WifiProblem } | null>(
+    null,
+  );
+  if (answered !== null && answered.over !== connection.lan?.reason) setAnswered(null);
+  const problem = known && (answered?.why ?? known);
+  const unreadable = keyUnreadable(problem);
+  const gone = problem?.kind === "no-key" && !unreadable;
+  // The tries that failed. Each says its answer aloud, in a new element, so the same one is said
+  // again; not as the page opens, nor while a try asks, when the sentence stays where it is.
+  const [failures, setFailures] = useState(0);
+  const title = useRef<HTMLSpanElement>(null);
+  const pressed = useRef(false);
+  // The button pressed goes once the Wi-Fi is on, and Make a new key once the key can be read: the
+  // card's first line then has the keyboard's place.
+  useEffect(() => {
+    if (unreadable || !pressed.current) return;
+    if (listening) pressed.current = false;
+    if (focusNowhere()) title.current?.focus({ preventScroll: true });
+  }, [listening, unreadable]);
   // While the look runs long, or when it couldn't tell, Tailscale's line says so, on or off,
   // except while Turn off still waits: its own line stays.
   const looking = useTailscaleLook(connection);
@@ -524,9 +557,28 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
   );
   const turnOn = () => {
     if (turning) return;
+    pressed.current = true;
     setTurning(true);
-    // Its answer is in the shell: listening, or why not, which the line says.
-    void bridge.invoke({ type: "phoneWifiOn" }).finally(() => setTurning(false));
+    void bridge
+      .invoke({ type: "phoneWifiOn" })
+      .then(
+        (answer) => {
+          // The engine says next that it is on: nothing is said before.
+          if (answer.kind === "on" || answer.kind === "no-network") return;
+          setAnswered({ over: connection.lan?.reason, why: askedAgain(problem, answer) });
+          setFailures((now) => now + 1);
+        },
+        () => {
+          setAnswered(null);
+          setFailures((now) => now + 1);
+        },
+      )
+      .finally(() => setTurning(false));
+  };
+  const askKey = () => {
+    if (turning) return;
+    pressed.current = true;
+    setAskingKey(true);
   };
   const card = (
     <>
@@ -537,6 +589,8 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
             <span className="settings-card-text">
               <span
                 className="settings-card-title other-wrap"
+                ref={title}
+                tabIndex={-1}
                 data-state={listening ? undefined : "not-listening"}
               >
                 {listening ? WIFI_WORDS.reachable : WIFI_WORDS.notReachable}
@@ -544,27 +598,35 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
               {listening ? (
                 <small>{WIFI_WORDS.reachableLine(here)}</small>
               ) : (
-                problem && <small>{problemLine(problem, here)}</small>
+                problem && (
+                  <small key={failures} role={failures > 0 ? "alert" : undefined}>
+                    {problemLine(problem, here)}
+                  </small>
+                )
               )}
             </span>
             {listening && tunnel === null && offButton}
           </div>
         )}
-        {/* Two pills with a long title: under the text, left-aligned, at every width. */}
+        {/* Its pills with a long title: under the text, left-aligned, at every width. */}
         {wifi && !listening && (
           <div className="settings-card-row other-actions phone-sharing-acts">
-            {problem?.kind === "no-key" ? (
-              <button type="button" className="button" onClick={() => setAskingKey(true)}>
-                {KEY_WORDS.make}
-              </button>
-            ) : (
+            <button
+              type="button"
+              className="button"
+              aria-disabled={turning || undefined}
+              onClick={gone ? askKey : turnOn}
+            >
+              {turning ? WIFI_WORDS.turningOn : gone ? KEY_WORDS.make : WIFI_WORDS.tryAgain}
+            </button>
+            {unreadable && (
               <button
                 type="button"
                 className="button"
                 aria-disabled={turning || undefined}
-                onClick={turnOn}
+                onClick={askKey}
               >
-                {WIFI_WORDS.tryAgain}
+                {KEY_WORDS.make}
               </button>
             )}
             {tunnel === null && offButton}
@@ -625,12 +687,16 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
         <TurnOffTailscale connection={connection} onClose={() => setAskingTailscale(false)} />
       )}
       {/* The engine listens again by itself once it has one. */}
-      {askingKey && <MakeNewKey here={here} onClose={() => setAskingKey(false)} />}
+      {askingKey && <MakeNewKey here={here} after={title} onClose={() => setAskingKey(false)} />}
     </>
   );
 }
 
-/** The sheet, opened on `initial`: the code, the ways to turn on, or why the Wi-Fi couldn't. */
+/**
+ * The sheet, opened on `initial`: the code, the ways to turn on, or why the Wi-Fi couldn't.
+ * `recorded`: the last two as the engine records them, also as that changes, until the Wi-Fi's
+ * first answer here.
+ */
 export function ThisMacPhoneSheet({
   connection,
   initial,
@@ -638,14 +704,17 @@ export function ThisMacPhoneSheet({
   onClose,
 }: {
   connection: ConnectionState;
-  initial: WifiScreen;
+  initial: WifiScreen | "recorded";
   /** Opened where only a phone is meant (`PhoneCodeSheet`). */
   forPhone?: boolean;
   onClose: () => void;
 }) {
   const bridge = useBridge();
   const makeCode = useWifiCode();
-  const [screen, setScreen] = useState<WifiScreen>(initial);
+  const [shown, setScreen] = useState<WifiScreen | "recorded">(initial);
+  const known = knownProblem(connection.lan);
+  const recorded: WifiScreen = known ? { kind: "problem", answer: known } : { kind: "offer" };
+  const screen = shown === "recorded" ? recorded : shown;
   const [making, setMaking] = useState(false);
   // Until the person's first press, the step is what the engine recorded, and its look over an old
   // reason once it runs long. A quick look leaves the reason where it is.
@@ -658,14 +727,17 @@ export function ThisMacPhoneSheet({
       : knownTailscale(connection.tunnel));
   // Only the newest ask's answer is taken.
   const asked = useRef(0);
-  const ask = (shown: WifiScreen | null) => {
+  const ask = (meanwhile: WifiScreen | null) => {
     const mine = ++asked.current;
-    if (shown) setScreen(shown);
+    if (meanwhile) setScreen(meanwhile);
     else setMaking(true);
+    const before = screen.kind === "problem" ? screen.answer : null;
     void makeCode().then((next) => {
       if (mine !== asked.current) return;
       setMaking(false);
-      setScreen(next);
+      setScreen(
+        next.kind === "problem" ? { ...next, answer: askedAgain(before, next.answer) } : next,
+      );
     });
   };
   // Whether this sheet is still the one open, for an answer that comes after it closed.
@@ -677,8 +749,11 @@ export function ThisMacPhoneSheet({
     };
   }, []);
   const [address, setAddress] = useState<AddressState>(null);
-  /** Make a new key's question, open, with what to ask for again once there is one. */
-  const [newKey, setNewKey] = useState<{ then: () => void } | null>(null);
+  /** Make a new key's question, open, with what to ask for again once there is one (`AskNewKey`). */
+  const [newKey, setNewKey] = useState<{
+    then: () => void;
+    after: RefObject<HTMLElement | null>;
+  } | null>(null);
   /** A code for the secure address the person typed; the sheet stays on the Wi-Fi while it is made. */
   const askAddress = (text: string) => {
     const mine = ++asked.current;
@@ -687,7 +762,8 @@ export function ThisMacPhoneSheet({
       (answer) => {
         if (mine !== asked.current) return;
         setMaking(false);
-        if (answer.kind !== "made") return setAddress(answer.kind === "no-key" ? answer : "failed");
+        if (answer.kind !== "made")
+          return setAddress(answer.kind === "no-key" ? askedAgain(address, answer) : "failed");
         setAddress(null);
         setScreen({ kind: "made", code: answer, host: new URL(text.trim()).host });
       },
@@ -702,17 +778,21 @@ export function ThisMacPhoneSheet({
   const askTailscale = () => {
     if (typeof engineId !== "string") return;
     const mine = ++asked.current;
+    const before = tailscale.kind === "no-key" ? tailscale.answer : null;
     setTailscale({ kind: "busy" });
     // No code: back to the ways from a Tailscale code's sheet, so the reason shows under its row.
     const refused = (step: Extract<TailscaleStep, { kind: "problem" | "no-key" }>) => {
       setMaking(false);
       setTailscale(step);
-      setScreen((now) => (now.kind === "made" && now.tailscale ? { kind: "offer" } : now));
+      setScreen((now) =>
+        now !== "recorded" && now.kind === "made" && now.tailscale ? { kind: "offer" } : now,
+      );
     };
     bridge.invoke({ type: "phoneTailscaleCode", engineId }).then(
       (answer) => {
         if (mine !== asked.current) return;
-        if (answer.kind === "no-key") return refused({ kind: "no-key", answer });
+        if (answer.kind === "no-key")
+          return refused({ kind: "no-key", answer: askedAgain(before, answer) });
         if (answer.kind !== "made") return refused({ kind: "problem", reason: answer.reason });
         setMaking(false);
         setTailscale({ kind: "idle" });
@@ -802,12 +882,51 @@ export function ThisMacPhoneSheet({
           }
           onTurnOn={() => ask({ kind: "turning" })}
           onAddress={askAddress}
-          onNewKey={(then) => setNewKey({ then })}
+          onNewKey={(then, after) => setNewKey({ then, after })}
           onClose={onClose}
         />
       )}
-      {newKey && <MakeNewKey here={here} onMade={newKey.then} onClose={() => setNewKey(null)} />}
+      {newKey && (
+        <MakeNewKey
+          here={here}
+          after={newKey.after}
+          onMade={newKey.then}
+          onClose={() => setNewKey(null)}
+        />
+      )}
     </Dialog>
+  );
+}
+
+/**
+ * Make a new key pressed: `then` asks again for what needed it, and `after`, its row's main button,
+ * has the keyboard once the button that was pressed goes.
+ */
+type AskNewKey = (then: () => void, after: RefObject<HTMLElement | null>) => void;
+
+/** Under a key that can't be read, whose main button is Try again: the second choice. */
+function NewKeyChoice({
+  way,
+  waits,
+  onPress,
+}: {
+  /** Which of the sheet's ways it goes on with, where there are two. */
+  way?: string | undefined;
+  waits: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="button phone-new-key"
+      aria-disabled={waits || undefined}
+      aria-label={way && `${KEY_WORDS.make}, ${way}`}
+      onClick={() => {
+        if (!waits) onPress();
+      }}
+    >
+      {KEY_WORDS.make}
+    </button>
   );
 }
 
@@ -849,8 +968,7 @@ export function WifiOffer({
     | undefined;
   onTurnOn: () => void;
   onAddress?: (text: string) => void;
-  /** Make a new key pressed; `then` asks again for what needed it. */
-  onNewKey?: (then: () => void) => void;
+  onNewKey?: AskNewKey;
   onClose: () => void;
 }) {
   const info = useId();
@@ -858,7 +976,17 @@ export function WifiOffer({
   const [unfolded, setUnfolded] = useState(false);
   const [text, setText] = useState("");
   const turning = screen.kind === "turning";
-  const noKey = screen.kind === "problem" && screen.answer.kind === "no-key";
+  const wifiMain = useRef<HTMLButtonElement>(null);
+  const tailscaleMain = useRef<HTMLButtonElement>(null);
+  const unreadable = screen.kind === "problem" && keyUnreadable(screen.answer);
+  const noKey = screen.kind === "problem" && screen.answer.kind === "no-key" && !unreadable;
+  // Make a new key goes with its reason, also by itself: the row's button has the keyboard then.
+  const hadChoice = useRef(false);
+  useEffect(() => {
+    if (hadChoice.current && !unreadable && focusNowhere())
+      wifiMain.current?.focus({ preventScroll: true });
+    hadChoice.current = unreadable;
+  }, [unreadable]);
   const wifiWords = turning
     ? wifiOn
       ? WIFI_WORDS.making
@@ -892,11 +1020,12 @@ export function WifiOffer({
               className="button"
               data-variant="primary"
               data-b-focus
+              ref={wifiMain}
               aria-disabled={busy || turning || undefined}
               aria-label={tailscale ? `${wifiWords}, Wi-Fi` : undefined}
               onClick={() => {
                 if (busy || turning) return;
-                if (noKey) onNewKey(onTurnOn);
+                if (noKey) onNewKey(onTurnOn, wifiMain);
                 else onTurnOn();
               }}
             >
@@ -913,7 +1042,8 @@ export function WifiOffer({
             first={!wifi}
             busy={busy}
             infoId={tailscaleInfo}
-            onNewKey={() => onNewKey(tailscale.onPress)}
+            main={tailscaleMain}
+            onNewKey={() => onNewKey(tailscale.onPress, tailscaleMain)}
           />
         )}
       </div>
@@ -933,6 +1063,13 @@ export function WifiOffer({
           {problemLine(screen.answer, here)}
         </p>
       )}
+      {wifi && unreadable && (
+        <NewKeyChoice
+          way={tailscale && "Wi-Fi"}
+          waits={busy}
+          onPress={() => onNewKey(onTurnOn, wifiMain)}
+        />
+      )}
       {/* Until something is asked: while the sheet's look runs long, or when it couldn't tell. */}
       {tailscale?.looking && tailscale.step.kind === "idle" && (
         <p className="phone-stop" role="status" data-testid="tailscale-look">
@@ -945,6 +1082,13 @@ export function WifiOffer({
             ? keyLine(tailscale.step.answer)
             : tailscaleLine(tailscale.step.reason, here)}
         </p>
+      )}
+      {tailscale?.step.kind === "no-key" && keyUnreadable(tailscale.step.answer) && (
+        <NewKeyChoice
+          way={wifi ? "Tailscale" : undefined}
+          waits={busy || tailscale.tunnel.working === true}
+          onPress={() => onNewKey(tailscale.onPress, tailscaleMain)}
+        />
       )}
       <button
         type="button"
@@ -963,7 +1107,7 @@ export function WifiOffer({
           busy={busy}
           onText={setText}
           onMake={() => onAddress(text)}
-          onNewKey={() => onNewKey(() => onAddress(text))}
+          onNewKey={(after) => onNewKey(() => onAddress(text), after)}
         />
       )}
     </div>
@@ -973,8 +1117,8 @@ export function WifiOffer({
 /**
  * Panel 4's With Tailscale row: Turn on while the engine's look sees no entry serving it, Make a
  * code once one does, Turning on… or Making a code… while its ask is under way, Try again after it
- * made none, and Make a new key when the engine's key is gone. The filled button only when it is
- * the sheet's first way.
+ * made none, also for a key that can't be read, and Make a new key when it is gone. The filled
+ * button only when it is the sheet's first way.
  */
 function TailscaleRow({
   step,
@@ -985,6 +1129,7 @@ function TailscaleRow({
   first,
   busy,
   infoId,
+  main,
 }: {
   step: TailscaleStep;
   tunnel: TunnelState;
@@ -995,15 +1140,17 @@ function TailscaleRow({
   first: boolean;
   busy: boolean;
   infoId: string;
+  main: RefObject<HTMLButtonElement | null>;
 }) {
+  const noKey = step.kind === "no-key" && !keyUnreadable(step.answer);
   const label =
     step.kind === "busy"
       ? tunnel.on
         ? TAILSCALE_WORDS.making
         : TAILSCALE_WORDS.turningOn
-      : step.kind === "no-key"
+      : noKey
         ? KEY_WORDS.make
-        : step.kind === "problem"
+        : step.kind === "problem" || step.kind === "no-key"
           ? TAILSCALE_WORDS.tryAgain
           : tunnel.on
             ? TAILSCALE_WORDS.makeCode
@@ -1032,11 +1179,12 @@ function TailscaleRow({
         className="button"
         data-variant={first ? "primary" : undefined}
         data-b-focus={first || undefined}
+        ref={main}
         aria-disabled={waits || undefined}
         aria-label={first ? undefined : `${label}, Tailscale`}
         onClick={() => {
           if (waits) return;
-          if (step.kind === "no-key") onNewKey();
+          if (noKey) onNewKey();
           else onPress();
         }}
       >
@@ -1071,11 +1219,15 @@ export function AddressFields({
   busy?: boolean;
   onText: (text: string) => void;
   onMake: () => void;
-  onNewKey: () => void;
+  /** `after`: what has the keyboard once the button that was pressed goes. */
+  onNewKey: (after: RefObject<HTMLElement | null>) => void;
 }) {
+  const main = useRef<HTMLButtonElement>(null);
   const ready = addressReady(text) && state !== "busy" && !busy;
   const noKey = state !== null && typeof state === "object";
-  const press = noKey ? onNewKey : onMake;
+  const unreadable = keyUnreadable(state);
+  const newKey = () => onNewKey(main);
+  const press = noKey && !unreadable ? newKey : onMake;
   return (
     <div className="phone-address" data-testid="phone-address">
       <div className="other-field">
@@ -1099,6 +1251,7 @@ export function AddressFields({
         <button
           type="button"
           className="button"
+          ref={main}
           aria-disabled={!ready || undefined}
           onClick={() => {
             if (ready) press();
@@ -1106,9 +1259,9 @@ export function AddressFields({
         >
           {state === "busy"
             ? WIFI_WORDS.making
-            : noKey
+            : noKey && !unreadable
               ? KEY_WORDS.make
-              : state === "failed"
+              : state === "failed" || unreadable
                 ? WIFI_WORDS.tryAgain
                 : WIFI_WORDS.makeCode}
         </button>
@@ -1119,6 +1272,7 @@ export function AddressFields({
           {noKey ? keyLine(state) : WIFI_WORDS.addressFailed}
         </p>
       )}
+      {unreadable && <NewKeyChoice waits={!ready} onPress={newKey} />}
     </div>
   );
 }

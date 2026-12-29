@@ -1,12 +1,13 @@
 // The words of Duplicate <Bot> (copy-words.ts, F-048): who may duplicate, the copy's name, each
 // row's word of a copy's result from its read-back, and the endings. Bots are made up.
-import type { CopyPlan, CopyRow } from "@clawtrate/core";
+import { initialState, type CopyPlan, type CopyRow } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   copyEnding,
   copyOffer,
   copyUnavailable,
   defaultCopyName,
+  duplicateReason,
   refusedLine,
   reviewLines,
   rowLabel,
@@ -41,6 +42,31 @@ describe("F-048 who may duplicate", () => {
     expect(copyOffer({ status: "disconnected", canManage: true })).toBe("offline");
     expect(copyUnavailable("Pip", "offline")).toBe(
       "Not connected to the gateway. Duplicating Pip needs the connection.",
+    );
+  });
+});
+
+describe("who can be duplicated", () => {
+  const connection = {
+    ...initialState.connection,
+    ...{ status: "connected" as const, canManage: true, engine: true as const },
+    computer: "this Mac",
+  };
+  const away = { name: "Ben", worksOn: "machine-1" };
+
+  it("a bot on another computer isn't duplicated, with the reason, and one that works here is", () => {
+    expect(duplicateReason(away, connection)).toBe(
+      "Ben works on another computer, so Clawtrate can't duplicate it yet.",
+    );
+    expect(duplicateReason({ name: "Ben" }, connection)).toBeNull();
+  });
+
+  it("the connection's own reason comes before the bot's", () => {
+    expect(duplicateReason(away, { ...connection, canManage: false })).toBe(
+      "Duplicating Ben needs admin access.",
+    );
+    expect(duplicateReason(away, { ...connection, status: "disconnected" })).toBe(
+      "Not connected to this Mac. Duplicating Ben needs the connection.",
     );
   });
 });

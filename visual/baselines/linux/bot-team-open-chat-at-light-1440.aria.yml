@@ -50,6 +50,7 @@
     - listitem:
       - button "Show all 5 bots": All 5 bots
   - status
+  - button "Bot teams"
   - button "Routines"
   - button "This Mac, running."
   - button "Settings"
@@ -111,5 +112,6 @@
   - button "Attach files"
   - textbox "Message Pip": How many bathrooms does it have? @
   - button "Send to Pip"
+  - text: Runs on Claude Code
   - status
 - status

@@ -1,0 +1,54 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+- separator "Sidebar width"
+- region "Connections":
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - button "Add app"
+  - radiogroup "Show connections":
+    - radio "By app" [checked]
+    - radio "By bot"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google, desk@example.com No access"
+    - button "Google, club@example.com No access": Google, club@example.com Waiting to confirm No access
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Set up a task": Set up a task Choose a job and review the access it needs.
+    - button "Looking for another app?": Looking for another app? Find a way to work with an app you haven't connected.
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
+  - dialog "Review access":
+    - heading "Review access" [level=2]
+    - button "Close"
+    - paragraph: Otto · desk@example.com
+    - alert: Otto can't use Gmail on this model. Choose another bot.
+    - text: Save drafts Write drafts in Gmail without sending them.
+    - paragraph: Sending permissions won't change.
+    - button "Back"
+    - button "Allow access" [disabled]
+  - status
+- status

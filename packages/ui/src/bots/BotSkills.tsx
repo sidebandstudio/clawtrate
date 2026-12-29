@@ -13,11 +13,12 @@ import { useEffect, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { OWN_MARK } from "../menu-rows.ts";
-import { SKILLS_WORDS } from "../settings/skills-words.ts";
+import { SKILLS_WORDS, waitingLine } from "../settings/skills-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { usePageDraft, type DraftKind } from "./page-drafts.ts";
 import { SKILLS_GROUP } from "./settings-sections.ts";
 import type { ShownChanges } from "./use-changes.ts";
+import { unusedLine } from "./words.ts";
 
 /** A skill Remove archived, and the name Undo puts it back by, of the bot on its engine `on`. */
 export type RemovedSkill = { name: string; archived: string; botId: string; on: string | null };
@@ -28,11 +29,39 @@ const message = (failure: unknown) =>
 export const notReported = (agent: string, bot: string) =>
   `${agent} hasn't listed its skills yet. They show here after ${bot}'s next run.`;
 
+/**
+ * The names of the skills in the bot's folder that it works without while it asks first, looked for
+ * again with each new `when`, and the way to look again. A look that fails says nothing.
+ */
+export function useUnusedSkills(
+  botId: string,
+  asksFirst: boolean,
+  when: string,
+): [names: readonly string[], lookAgain: () => void] {
+  const bridge = useBridge();
+  const [found, setFound] = useState<{ botId: string; names: readonly string[] } | null>(null);
+  const [looks, setLooks] = useState(0);
+  useEffect(() => {
+    if (!asksFirst) return;
+    let live = true;
+    bridge.invoke({ type: "listUnusedSkills", botId }).then(
+      ({ names }) => live && setFound({ botId, names }),
+      () => live && setFound(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [bridge, botId, asksFirst, when, looks]);
+  const names = asksFirst && found?.botId === botId ? found.names : [];
+  return [names, () => setLooks((n) => n + 1)];
+}
+
 /** The Skills group: its rows, Add skill, and Undo of the last Remove. */
 export function SkillsSection({
   botId,
   name,
   agent,
+  unused,
   commandsRev,
   runs,
   admin,
@@ -43,12 +72,15 @@ export function SkillsSection({
   onAdd,
   onUndo,
   onUndone,
+  onReread,
   announce,
 }: {
   botId: string;
   name: string;
   /** The agent program's name, as the app shows it: "Claude Code". */
   agent: string;
+  /** The skills it works without while it asks first (`useUnusedSkills`). */
+  unused: readonly string[];
   /** The bot's `commandsRev`: the list is read again when its agent reports a new one. */
   commandsRev: number;
   /** The bot's running tasks: read again as one starts or ends, which is when shared skills come. */
@@ -62,6 +94,8 @@ export function SkillsSection({
   /** Undo was pressed. */
   onUndo: () => void;
   onUndone: () => void;
+  /** Try again was pressed: the list is read again. */
+  onReread: () => void;
   announce: (text: string) => void;
 }) {
   const bridge = useBridge();
@@ -102,9 +136,18 @@ export function SkillsSection({
 
   const own = skills?.own ?? [];
   const theirs = skills?.agent ?? [];
-  const left = skills?.left ?? [];
-  const whyOf = (skill: string) => left.find((each) => each.name === skill)?.why;
-  const missing = left.filter((each) => !own.some((skill) => skill.name === each.name));
+  // A renamed copy and a new shared skill can both be waiting on the old name.
+  const reasons = new Map<string, Set<string>>();
+  for (const { name, why } of skills?.left ?? []) {
+    const lines = reasons.get(name) ?? new Set<string>();
+    lines.add(why);
+    reasons.set(name, lines);
+  }
+  const warnings = (skill: string) =>
+    [...(reasons.get(skill) ?? [])].map((line) => <small key={line}>{line}</small>);
+  const missing = [...reasons.keys()].filter((name) => !own.some((skill) => skill.name === name));
+  const waiting = skills?.waiting ?? [];
+  const count = own.length + theirs.length + missing.length + waiting.length;
   return (
     // A heading and its rows, as More and Manage are: not one of the six sections.
     <div className="b-skills" data-testid="bot-skills">
@@ -112,7 +155,7 @@ export function SkillsSection({
         {SKILLS_GROUP}
       </h3>
       {skills === null && !error && <p role="status">Loading skills…</p>}
-      {skills !== null && own.length + theirs.length + missing.length > 0 && (
+      {skills !== null && count > 0 && (
         <dl className="facts">
           {own.map((skill) => (
             <div key={`own-${skill.name}`}>
@@ -125,7 +168,8 @@ export function SkillsSection({
                 <span className="b-open-body">
                   <span className="b-row-main">
                     <span>{nameInWords(skill.name)}</span>
-                    {whyOf(skill.name) && <small>{whyOf(skill.name)}</small>}
+                    {warnings(skill.name)}
+                    {unused.includes(skill.name) && <small>{unusedLine(name)}</small>}
                     {changes.by("skill", skill.name) && (
                       <small>{changes.by("skill", skill.name)}</small>
                     )}
@@ -139,12 +183,24 @@ export function SkillsSection({
             </div>
           ))}
           {missing.map((skill) => (
-            <div key={`left-${skill.name}`} className="b-row" data-skill-source="shared">
+            <div key={`left-${skill}`} className="b-row" data-skill-source="shared">
               <dt className="b-row-main">
-                <span>{skill.name}</span>
-                <small>{skill.why}</small>
+                <span>{skill}</span>
+                {warnings(skill)}
               </dt>
               <dd>{SKILLS_WORDS.shared}</dd>
+            </div>
+          ))}
+          {/* Each its own row, by its own name: a newer one of that name can stand above. */}
+          {waiting.map((skill, at) => (
+            <div key={`waits-${at}`} className="b-row" data-skill-source="archive">
+              <dt className="b-row-main">
+                <span>
+                  {skill.name === undefined ? SKILLS_WORDS.ownUnnamed : nameInWords(skill.name)}
+                </span>
+                <small>{waitingLine(skill)}</small>
+              </dt>
+              <dd>{`${name}${OWN_MARK}`}</dd>
             </div>
           ))}
           {theirs.map((skill) => (
@@ -158,9 +214,7 @@ export function SkillsSection({
           ))}
         </dl>
       )}
-      {skills !== null && own.length + theirs.length + missing.length === 0 && (
-        <p className="b-hint">No skills yet.</p>
-      )}
+      {skills !== null && count === 0 && <p className="b-hint">No skills yet.</p>}
       {skills !== null && skills.agent === null && (
         <p className="b-hint">{notReported(agent, name)}</p>
       )}
@@ -192,7 +246,7 @@ export function SkillsSection({
             type="button"
             className="button"
             data-size="sm"
-            onClick={() => setReads(reads + 1)}
+            onClick={() => (setReads(reads + 1), onReread())}
           >
             Try again
           </button>
@@ -233,6 +287,7 @@ export function SkillPage({
   name,
   agent,
   skill,
+  unused,
   admin,
   connection,
   announce,
@@ -243,6 +298,8 @@ export function SkillPage({
   name: string;
   agent: string;
   skill: string;
+  /** The bot works without it while it asks first. */
+  unused: boolean;
   admin: boolean;
   connection: ConnectionState;
   announce: (text: string) => void;
@@ -314,6 +371,7 @@ export function SkillPage({
       {!read && !error && <p role="status">Loading skill…</p>}
       {read && (
         <>
+          {unused && <p className="b-hint">{unusedLine(name)}</p>}
           {!read.editable && (
             <p className="b-hint">
               {`${name} wrote this skill where ${agent} keeps skills, so only ${name} changes it.`}

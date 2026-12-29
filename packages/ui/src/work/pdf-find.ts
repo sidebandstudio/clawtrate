@@ -263,10 +263,11 @@ export class PdfSearch {
 export const stepMatch = (current: number, by: number, total: number): number =>
   total === 0 ? 0 : (((current + by) % total) + total) % total;
 
+const count = (value: number) => value.toLocaleString("en-US");
+
 /** What the count beside the field says. */
 export function searchCount(state: SearchState | null, current: number): string {
   if (!state || !state.query.trim()) return "";
-  const count = (value: number) => value.toLocaleString("en-US");
   if (!state.done)
     return state.matches.length > 0
       ? `${count(current + 1)} of ${count(state.matches.length)}, searching… page ${count(state.searched + 1)} of ${count(state.pages)}`
@@ -280,8 +281,8 @@ export function searchCount(state: SearchState | null, current: number): string 
   return `${count(current + 1)} of ${state.more ? `the first ${total}` : total}`;
 }
 
-/** The one sentence under the field, when something can't be searched; null when all of it can. */
-export function searchNote(state: SearchState | null): string | null {
+/** What Find couldn't search. The full PDF may have more pages than the preview. */
+export function searchNote(state: SearchState | null, totalPages?: number): string | null {
   if (!state?.done || !state.query.trim()) return null;
   const { unread, leftOut } = state;
   const sentences = [
@@ -295,16 +296,25 @@ export function searchNote(state: SearchState | null): string | null {
       : leftOut.length === 1
         ? `Page ${leftOut[0]} is past the text Clawtrate reads of a document, so it isn't searched.`
         : `Pages ${leftOut.join(", ")} are past the text Clawtrate reads of a document, so they aren't searched.`,
-    ...limitNotes(state),
+    ...limitNotes(state, totalPages),
   ].filter((each): each is string => each !== null);
   return sentences.length > 0 ? sentences.join(" ") : null;
 }
 
-/** The sentences for what Clawtrate's limits leave out of the search: the document's, then a page's. */
-function limitNotes(state: SearchState): Array<string | null> {
-  if (state.noText) return ["This PDF has no text to search."];
+/** What the preview, document and page limits leave out of the search. */
+function limitNotes(state: SearchState, totalPages = state.pages): Array<string | null> {
   const { covered, pages, pagesCut } = state;
+  const preview =
+    totalPages > pages
+      ? `Find searches only the preview, which shows the first ${count(pages)} of ${count(totalPages)} pages.`
+      : null;
+  if (state.noText)
+    return [
+      preview,
+      preview ? "This preview has no text to search." : "This PDF has no text to search.",
+    ];
   return [
+    preview,
     covered !== null && covered < pages
       ? `The search covers pages 1 to ${covered} of ${pages}: the rest is past the text Clawtrate reads of a document.`
       : null,

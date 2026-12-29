@@ -34,6 +34,8 @@ import {
 } from "../../packaging/speech.ts";
 import { HAPTICS_FILE } from "../../src/main/haptics.ts";
 import { macVoice } from "../../src/main/call-voice.ts";
+import { listen, type Dictate, type Helper } from "../../src/main/dictate.ts";
+import { createDictation } from "../../../../packages/ui/src/dictation.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 
 // Compile both architectures once as fixture setup. The compiler can take longer than a
@@ -459,6 +461,18 @@ async function script(
   return { lines: run.lines(), run };
 }
 
+/** A Mac that can listen, as the helper's `--probe` answers. */
+function capable(): Helper {
+  const answer = {
+    locale: "en-US",
+    onDevice: true,
+    input: true,
+    microphone: "authorized",
+    speech: "authorized",
+  };
+  return spawn("/bin/echo", [JSON.stringify(answer)]);
+}
+
 describe.runIf(process.platform === "darwin")("the speech helper's recording, on stand-ins", () => {
   it.each([
     [48_000, 1],
@@ -520,6 +534,7 @@ describe.runIf(process.platform === "darwin")("the speech helper's recording, on
 
 describe.runIf(process.platform === "darwin")("the speech helper's words, on stand-ins", () => {
   const ready = { ready: true };
+  const unsettled = { failed: "The last words weren’t confirmed." };
   it.each([
     [
       "an empty settle after words keeps them",
@@ -567,9 +582,9 @@ describe.runIf(process.platform === "darwin")("the speech helper's words, on sta
       ],
     ],
     [
-      "a revision replaces the words, and Done's wait ends with them",
+      "a revision replaces the words, and Done sends them once they settle",
       ["ready", "words new frase", "words new phrase"],
-      [],
+      ["final new phrase"],
       [ready, { words: "new frase" }, { words: "new phrase" }, { final: "new phrase" }],
     ],
     [
@@ -601,6 +616,29 @@ describe.runIf(process.platform === "darwin")("the speech helper's words, on sta
     const { lines } = await script(before, after);
     expect(lines).toEqual(expected);
   });
+
+  it.each([
+    ["words heard", ["words Tomorrow"], [], [{ words: "Tomorrow" }]],
+    ["nothing heard", [], [], []],
+    [
+      "a settled phrase and more after it",
+      ["final Send the order.", "words Tomorrow"],
+      [],
+      [{ words: "Send the order." }, { words: "Send the order. Tomorrow" }],
+    ],
+    [
+      "a word that comes after Done and doesn't settle",
+      ["words Tomorrow"],
+      ["words Tomorrow before"],
+      [{ words: "Tomorrow" }, { words: "Tomorrow before" }],
+    ],
+  ])(
+    "#6486: a recognizer that never answers Done leaves %s unconfirmed",
+    async (_, before, after, words) => {
+      const { lines } = await script(["ready", ...before], after);
+      expect(lines).toEqual([ready, ...words, unsettled]);
+    },
+  );
 
   it("starts a new piece when the recognizer settles one at a pause", async () => {
     const { run } = await script(["ready", "final first phrase", "words second", "final"]);
@@ -637,6 +675,85 @@ describe.runIf(process.platform === "darwin")("the speech helper's words, on sta
 });
 
 describe.runIf(process.platform === "darwin")(
+  "the hint after Done, from the helper's own wait",
+  () => {
+    it.each([
+      ["words it never settled", "Tomorrow", null, ["Tomorrow"], { kind: "unconfirmed" }],
+      ["nothing heard", "", null, [], { kind: "unheard" }],
+      [
+        "words it settled",
+        "Tomorrow",
+        "final Tomorrow before noon.",
+        ["Tomorrow before noon."],
+        null,
+      ],
+      ["an error after a partial", "Tomorrow", "error", ["Tomorrow"], { kind: "unconfirmed" }],
+      [
+        "an error with more words",
+        "Tomorrow",
+        "words+error Tomorrow at",
+        ["Tomorrow at"],
+        { kind: "unconfirmed" },
+      ],
+      [
+        "a silence error after a partial",
+        "Tomorrow",
+        "silence",
+        ["Tomorrow"],
+        { kind: "unconfirmed" },
+      ],
+    ])(
+      "#6486: the helper's wait ends before the app's, with %s",
+      async (_, heard, result, inserted, line) => {
+        const run = session();
+        const put: string[] = [];
+        const start = (mode: string) => {
+          if (mode === "--probe") return capable();
+          // Only once the app reads the helper: a line before that would be lost.
+          run.event("ready");
+          if (heard) run.event(`words ${heard}`);
+          return run.child as unknown as Helper;
+        };
+        const dictation = createDictation(
+          {
+            listen(report) {
+              const active: Dictate = listen(start, (event) => {
+                if (event.kind === "hidden") return;
+                report(event);
+                active.received();
+              });
+              return active;
+            },
+          },
+          () => {},
+          (words) => put.push(words),
+        );
+        try {
+          dictation.start();
+          await until(() => {
+            const view = dictation.view();
+            return view.phase === "listening" && view.words === heard;
+          }, "the words heard");
+          // The app and the page also stop waiting after a second. "stop" reaches the helper first
+          // here, as when they are held up.
+          run.stop();
+          await until(() => capture(run) !== undefined, "the microphone off");
+          await sleep(300);
+          dictation.done();
+          if (result) run.event(result);
+          await until(() => dictation.view().phase === "off", "the end of the dictation");
+          expect(put).toEqual(inserted);
+          expect(dictation.view()).toEqual({ phase: "off", line });
+        } finally {
+          run.child.kill();
+          await run.exit;
+        }
+      },
+    );
+  },
+);
+
+describe.runIf(process.platform === "darwin")(
   "the speech helper's output, read slowly or not at all",
   () => {
     /** Enough words, each a different line, to fill the pipe many times over. */
@@ -669,8 +786,11 @@ describe.runIf(process.platform === "darwin")(
         // One second for the settled words, half a second for the last line, and room for a busy runner.
         expect(ended).toBeLessThan(3_000);
       }
-      // Read, the last words and the settled ones arrive whole.
-      expect(read.run.lines().slice(-2)).toEqual([{ words: "flooded" }, { final: "flooded" }]);
+      // Read, the last words and the reason it ended arrive whole.
+      expect(read.run.lines().slice(-2)).toEqual([
+        { words: "flooded" },
+        { failed: "The last words weren’t confirmed." },
+      ]);
       // Unread, the lines that were written are whole and in order, and newer words replaced unsent ones.
       const lines = unread.run.lines();
       expect(lines[0]).toEqual({ ready: true });

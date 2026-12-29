@@ -1,21 +1,37 @@
 // A line the engine wrote in a task (`presentation/engine-lines.ts`), as the desktop's
-// `EngineLine` draws it: a quiet centred line that wraps, its path in the code face, not a link.
+// `EngineLine` draws it: a quiet centred line that wraps, its path in the code face, not a link,
+// and its title, where it has one, in a heavier line above it, under a rule across that shows where
+// the old chat ends.
 
-import { FONTS, S } from "../theme/index.ts";
+import { StyleSheet } from "react-native";
+import type { ShownEngineLine } from "../presentation/engine-lines.ts";
+import { FONTS, S, useTheme } from "../theme/index.ts";
 import { Txt } from "./ui.tsx";
 
-export function EngineLine({
-  words,
-}: {
-  words: { before: string; path: string | null; after: string };
-}) {
+export function EngineLine({ words }: { words: ShownEngineLine }) {
+  const { c } = useTheme();
   return (
     <Txt
       testID="engine-line"
       size={S["text-sm"]}
       color="text-faint"
-      style={{ textAlign: "center", paddingHorizontal: 14, paddingVertical: 5 }}
+      style={{
+        textAlign: "center",
+        paddingHorizontal: 14,
+        paddingVertical: 5,
+        ...(words.title !== undefined && {
+          marginTop: S["space-4"],
+          paddingTop: S["space-4"],
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: c.border,
+        }),
+      }}
     >
+      {words.title !== undefined && (
+        <Txt size={S["text-sm"]} color="text-muted" weight="strong">
+          {`${words.title}\n`}
+        </Txt>
+      )}
       {words.before}
       {words.path !== null && (
         <Txt size={S["text-sm"] * 0.92} color="text-faint" style={{ fontFamily: FONTS.mono }}>

@@ -297,12 +297,14 @@ const BOT_SYMBOLS: Record<BotAction, string> = {
 
 /**
  * The system's context menu for a held bot: its name, then the choices with their symbols; a
- * change kept on this phone alone says "This device only" under it.
+ * change kept on this phone alone says "This device only" under it, and Duplicate… where the bot
+ * can't be copied is off, with why (`noCopy`) under it.
  */
 export function botMenu(
   name: string,
   actions: BotAction[],
   place: ArrangementPlace,
+  noCopy: string | null = null,
 ): { title: string; rows: ChatMenuRow[] } {
   return {
     title: name,
@@ -311,6 +313,7 @@ export function botMenu(
       title: botActionWords(action),
       symbol: BOT_SYMBOLS[action],
       ...(!place.synced && arranges(action) && { subtitle: W.deviceOnly }),
+      ...(action === "duplicate" && noCopy && { subtitle: noCopy, disabled: true as const }),
     })),
   };
 }

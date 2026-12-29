@@ -59,6 +59,8 @@ export function BotJob({
   const loaded = read.status === "ready" ? read.value : null;
   const [saved, setSaved] = useState<{ read: JobRead; job: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // A draft the field closed on because the job changed under it: kept here to copy.
+  const [kept, setKept] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const job = saved && saved.read === loaded ? saved.job : (loaded?.job ?? null);
@@ -74,6 +76,7 @@ export function BotJob({
   } else if (draft && loaded && (document || draft.masked !== masked)) {
     setDraft(null);
     setProblem(JOB_CHANGED);
+    if (draft.text.trim() && jobDigest(draft.text) !== draft.original) setKept(draft.text);
   } else if (draft && loaded && scope && draft.at !== connection.connectedAt) {
     setDraft({ ...draft, at: connection.connectedAt, scope });
   }
@@ -124,6 +127,7 @@ export function BotJob({
       field.current = null;
       setSaved({ read: loaded, job: result.job });
       setDraft(null);
+      setKept(null);
       say("Saved");
       onSaved?.();
     } catch (error) {
@@ -146,6 +150,17 @@ export function BotJob({
     <Txt testID="bot-job-value" color={job?.trim() ? "text" : "text-muted"}>
       {job?.trim() ? redact(job) : NOT_SET_YET}
     </Txt>
+  );
+  const keptDraft = kept !== null && (
+    <>
+      <Txt accessibilityRole="alert">
+        The Personality was changed somewhere else, so your draft wasn't saved. You can copy it
+        here.
+      </Txt>
+      <Txt selectable color="text-muted" testID="bot-job-draft">
+        {kept}
+      </Txt>
+    </>
   );
   return (
     <View style={{ gap: S["space-2"] }} testID="bot-job">
@@ -205,11 +220,15 @@ export function BotJob({
           />
         </>
       ) : document && onPersonality ? (
-        <Button label="View personality" testID="bot-job-personality" onPress={onPersonality} />
+        <>
+          <Button label="View personality" testID="bot-job-personality" onPress={onPersonality} />
+          {keptDraft}
+        </>
       ) : loaded ? (
         <>
           {value}
           {problem === JOB_CHANGED && <Txt accessibilityRole="alert">{problem}</Txt>}
+          {keptDraft}
           {canEdit && (
             <Button
               label="Change"

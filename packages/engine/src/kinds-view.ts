@@ -3,10 +3,11 @@
 // before it, reads Codex and Claude Code alone (`KINDS_READ_UNNAMED`). Such an app's fold has no
 // title or name for another kind and throws on its subscription; and a bot on one, with no account
 // it knows, it would show as broken. So that app is sent nothing of another kind: not its
-// subscriptions, its agent rows, its place among the offered agents, its bots or those bots' tasks.
+// subscriptions, its agent rows, its place among the offered agents, its bots or those bots' tasks and apps.
 // The bot runs on, untouched; only what that app is shown changes. A kind the engine adds later is
 // left out the same way, with no change here.
 import type {
+  AppSummary,
   ShellAgent,
   ShellBot,
   ShellConnection,
@@ -18,6 +19,7 @@ import type {
 interface KindsCarried {
   bots: ShellBot[];
   tasks: ShellTask[];
+  apps?: AppSummary[];
   subscriptions: ShellSubscription[];
   connections?: ShellConnection[];
   agents?: ShellAgent[];
@@ -44,6 +46,7 @@ export function shellForKinds<T extends KindsCarried>(shell: T, kinds: ReadonlyS
       })),
     }),
     tasks: shell.tasks.filter((task) => !left.has(task.botId)),
+    ...(shell.apps && { apps: shell.apps.filter((app) => !left.has(app.botId)) }),
     subscriptions: shell.subscriptions.filter((each) => reads(each.agent)),
     ...(shell.agents === undefined
       ? {}

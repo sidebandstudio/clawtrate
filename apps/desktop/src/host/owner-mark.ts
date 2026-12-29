@@ -82,7 +82,8 @@ type Asking = {
   sends: boolean;
   open: boolean;
   ended: Promise<OwnMarkEnd>;
-  end(): void;
+  /** `lost`: its connection went. `replaced`: it was called off. */
+  end(how: "lost" | "replaced"): void;
 };
 
 /** Where this app is a device, and its connection then. */
@@ -157,14 +158,14 @@ export function ownMarkHost(
       id: `ask-${++made}`,
       open: true,
       ended: promise,
-      end() {
+      end(how) {
         next.open = false;
         unfollow();
-        resolve("lost");
+        resolve(how);
       },
     };
     const unfollow = looked.was.at.client.store.subscribe(() => {
-      if (next.open && !still(looked.was)) next.end();
+      if (next.open && !still(looked.was)) next.end("lost");
     });
     return next;
   };
@@ -320,7 +321,7 @@ export function ownMarkHost(
       if (asking?.open && asking.homeId === homeId && still(asking.was))
         Object.assign(asking, looked);
       else {
-        asking?.end();
+        asking?.end("replaced");
         asking = askNow(looked);
       }
       return { kind: "asks", id: asking!.id, account, ...(sends && { sends }) };
@@ -333,7 +334,7 @@ export function ownMarkHost(
     },
     stop() {
       steps?.stop();
-      asking?.end();
+      asking?.end("replaced");
     },
     async drop(caller) {
       const was = here();

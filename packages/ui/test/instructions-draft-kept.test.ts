@@ -70,6 +70,7 @@ vi.stubGlobal("localStorage", {
   removeItem: (key: string) => void storage.delete(key),
 });
 vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+vi.stubGlobal("document", { activeElement: null });
 afterAll(() => vi.unstubAllGlobals());
 
 let tree: Renderer | null = null;

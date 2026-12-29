@@ -4,6 +4,7 @@
 
 import {
   connectionEnded,
+  longRestartLine,
   type BackgroundEngine,
   type BackgroundEngineAnswer,
   type BackgroundEngineDrawn,
@@ -82,6 +83,10 @@ export const BACKGROUND_WORDS = {
   update: "Update",
   updating: "Updating…",
   updatingLine: "This can take a few minutes.",
+  /** While its update restarts it: over a chat, and in its place. */
+  restarting: "Restarting your bots on this Mac…",
+  /** The same at the rail's foot. */
+  restartingNow: "Restarting…",
   /** While bots there work: the update's restart would stop them. */
   updateWaits: "Bots are still working, so the update waits until they finish.",
   tooNew: "Clawtrate needs an update",
@@ -290,6 +295,10 @@ function stateRow(engine: BackgroundEngine, on: boolean, app: string): Backgroun
   ): BackgroundRow => ({ kind: "state", moving: false, title, line, main, without: on });
   const { back, update } = engine;
   if (updates(engine)) {
+    if (update!.restarting) {
+      const line = update!.long ? longRestartLine() : W.updatingLine;
+      return { ...row(W.restarting, line, null), moving: true };
+    }
     const line = update!.state === "waiting" ? W.updateWaits : W.updatingLine;
     const running = update!.back
       ? row(W.held, line, { send: "back", to: back ?? null, label: W.goingBack, busy: true })
@@ -549,8 +558,15 @@ export const backgroundUpdating = ({
   engine?.app === "on" && updates(engine) && status !== "connected" && !otherComputer?.current
     ? engine.update?.back
       ? W.goingBack
-      : W.updating
+      : engine.update?.restarting
+        ? W.restartingNow
+        : W.updating
     : null;
+/** Its bots are shown while its update restarts it. */
+export const backgroundRestarting = (connection: ConnectionState) =>
+  onBackground(connection) &&
+  connection.status !== "connected" &&
+  connection.backgroundEngine?.update?.restarting === true;
 /** Its bots are shown and it stopped: a look helps at once, as often as one is asked for, or Start. */
 export const backgroundStopped = (connection: ConnectionState) =>
   onBackground(connection) &&

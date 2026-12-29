@@ -20,7 +20,7 @@ export function jobDigest(job: string | null): string | null {
 
 export const JOB_CHANGED = "The saved job changed. Open it again to edit the new version.";
 
-/** What a job can't be without: New bot and Settings say it. */
+/** Prompt for an empty job in Settings and bot commands. */
 export const NEEDS_A_JOB = "Say what it's for.";
 
 // Control characters (C0, DEL and C1, line breaks and tabs among them) and the characters that

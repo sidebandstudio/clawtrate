@@ -319,6 +319,25 @@ describe("the main window and a task on the engine", () => {
     }
   });
 
+  it("a bot on another computer has Duplicate… turned off in its Settings, with the reason", () => {
+    kept["clawtrate.workTab"] = "settings";
+    try {
+      const button = (html: string) => /<button[^>]*data-bs="duplicate-bot"[^>]*>/.exec(html)?.[0];
+      const why = "Ada works on another computer, so Clawtrate can&#x27;t duplicate it yet.";
+      const here = draw(true);
+      expect(button(here)).not.toContain("disabled");
+      expect(here).not.toContain(why);
+      const away = draw(true, undefined, (state) => ({
+        ...state,
+        bots: state.bots.map((bot) => ({ ...bot, worksOn: "machine-1" })),
+      }));
+      expect(button(away)).toContain("disabled");
+      expect(away).toContain(why);
+    } finally {
+      kept["clawtrate.workTab"] = "computer";
+    }
+  });
+
   it("offers Change picture on the engine, as on a gateway", () => {
     expect(text(draw(true))).toContain('aria-label="Change Ada\'s picture"');
     expect(text(draw(false))).toContain('aria-label="Change Ada\'s picture"');

@@ -7,6 +7,25 @@ export default {
   ...config,
   main: {
     ...config.main,
+    // The folder helper calls its own PowerShell function, so an import
+    // alias alone would time only the read-back.
+    plugins: [
+      ...(config.main?.plugins ?? []),
+      {
+        name: "time-update-powershell",
+        enforce: "pre" as const,
+        transform(source: string, id: string) {
+          if (!id.endsWith("/src/main/private-update-directory.ts")) return;
+          const declaration = "export function runUpdatePowerShell(";
+          if (!source.includes(declaration)) throw Error("Missing update PowerShell helper");
+          return [
+            'import { timePowerShell } from "../../test/update/screen-test-phases.ts";',
+            source.replace(declaration, "function originalPowerShell("),
+            "export const runUpdatePowerShell = timePowerShell(originalPowerShell);",
+          ].join("\n");
+        },
+      },
+    ],
     resolve: {
       alias: {
         "../private-update-directory.ts": fileURLToPath(

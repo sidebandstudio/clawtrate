@@ -593,6 +593,27 @@ it("#4146: on that page a connection lost before anything was marked is said in 
   stop();
 });
 
+it("#4146: on that page a connection lost while the password is typed is said in the sheet, with no field left", async () => {
+  const { join } = await shared(true);
+  const { laptop, id } = await join();
+  const over = Promise.withResolvers<unknown>();
+  const answers = { ...byPassword, ownMarkEnd: () => over.promise };
+  const stop = await show(laptop, id, answers, false, STUDIO);
+  await waitFor(() => expect(button("Mark as yours")).toBeDefined());
+  await press("Mark as yours");
+  await waitFor(() => expect(sheet()).toBeDefined());
+  field.value = "open sesame";
+  await act(async () => {
+    laptop.sockets.at(-1)!.socket.terminate();
+    await until(laptop.client, (state) => state.connection.status !== "connected");
+  });
+  await act(async () => over.resolve("lost"));
+  expect(textOf(sheet()!)).toContain("The connection to Studio was lost. Nothing changed.");
+  expect(fields()).toEqual([]);
+  expect(JSON.stringify(sent)).not.toContain("open sesame");
+  stop();
+});
+
 it("#4146: with another program there the page says what helps, and has the other ways", async () => {
   const { join } = await shared(true);
   const { laptop, id } = await join();

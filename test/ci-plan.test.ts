@@ -235,6 +235,15 @@ describe("the plan", () => {
       expect(pr([file]), file).toMatchObject({ macos: true, windows: true });
   });
 
+  it("#1903: a change to the words of Updates runs the update tests on both systems", () => {
+    for (const file of ["packages/ui/src/Updates.tsx", "packages/ui/src/update-restart.ts"])
+      for (const event of ["pull_request", "merge_group", "push"])
+        expect(plan({ event, files: [file] }).plan, `${file} on ${event}`).toMatchObject({
+          macos: true,
+          windows: true,
+        });
+  });
+
   it("#309: a change to the update helper or its guard's test runs the guard on Windows", () => {
     for (const file of [
       "apps/desktop/src/main/windows-install.ts",
@@ -1159,11 +1168,15 @@ describe("what the skipped jobs run", () => {
       ],
       macos: [...tests("macos"), ...updates, ...app],
       "macos-package": app,
-      // The older records' check reads its record by path.
+      // The older records' check reads its record by path, and Kiro's and
+      // OpenCode's start their stand-ins so.
       windows: [
         ...tests("windows"),
+        ...tests("windows-engine"),
         ...tracked(":(glob)**/*.windows.test.ts"),
         "packages/engine/test/fixtures/waited-handoff-74.json",
+        "packages/agents/test/acp/fake-kiro.mjs",
+        "packages/agents/test/acp/fake-opencode.mjs",
         ...updates,
         ...app,
       ],
@@ -1193,7 +1206,8 @@ describe("what the skipped jobs run", () => {
   });
 
   it("the engine's suite and the Windows job import no iPhone code", () => {
-    const windows = [...workflow.jobs.windows!.steps, ...workflow.jobs["windows-package"]!.steps]
+    const windows = [...NATIVE_JOBS.windows, "windows-package"]
+      .flatMap((job) => workflow.jobs[job]!.steps)
       .map((step) => step.run ?? "")
       .join("\n");
     const tests = [...new Set(windows.match(/[\w./-]+\.test\.ts/g) ?? [])];
@@ -1215,6 +1229,7 @@ describe("what the skipped jobs run", () => {
     const entries = [
       ...app,
       ...tests.map((file) => file.replace(/^\.\//, "")),
+      ...tracked(":(glob)**/*.windows.test.ts"),
       "playwright.updates.config.ts",
       ...tracked("e2e-updates/*.ts"),
       "playwright.packaged.config.ts",
@@ -1694,6 +1709,22 @@ describe("the check's verdict", () => {
       const incomplete = needs({}, result);
       delete incomplete.changes.outputs[job];
       expect(verdict(incomplete).passed).toBe(false);
+    }
+  });
+
+  it("#312: check requires both Windows jobs when a pull request or merge group needs them", () => {
+    for (const event of ["pull_request", "merge_group"]) {
+      const decision = plan({ event, files: ["packages/engine/test/new.windows.test.ts"] }).plan;
+      expect(decision.windows).toBe(true);
+      for (const job of ["windows", "windows-engine"]) {
+        for (const result of ["skipped", "cancelled", "failure"])
+          expect(
+            verdict(needs({ windows: String(decision.windows) }, { [job]: result })).passed,
+          ).toBe(false);
+        const missing: Record<string, unknown> = needs({});
+        delete missing[job];
+        expect(verdict(missing as ReturnType<typeof needs>).passed).toBe(false);
+      }
     }
   });
 

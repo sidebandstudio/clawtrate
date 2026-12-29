@@ -260,13 +260,15 @@ export type DialGate = (dials: number | null) => number | null;
  * Let go of a session: what the phone keeps goes first, whatever else happens (`drop`). Then the
  * engine is told to revoke it, if it can be reached: at once when connected, or once the dial
  * under way or one more lets it in, within `wait`. Nothing is dialled after that, and the client
- * stops. Nothing waits on the engine's answer.
+ * stops. Nothing waits on the engine's answer. A revoke that didn't go through calls `untold`, after
+ * the client stopped.
  */
 export async function forgetEngine(
   engine: Pick<EngineClient, "state" | "store" | "call" | "retry" | "stop">,
   deviceId: string,
   drop: () => Promise<void>,
   dials: DialGate,
+  untold: () => void,
   wait = REVOKE_WAIT_MS,
 ): Promise<void> {
   const { status } = engine.state.connection;
@@ -280,7 +282,10 @@ export async function forgetEngine(
     dials(before);
     throw error;
   }
-  if (!live) return engine.stop();
+  if (!live) {
+    engine.stop();
+    return untold();
+  }
   if (status === "reconnecting") engine.retry();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const gone = new Promise<void>((resolve) => (timer = setTimeout(resolve, wait)));
@@ -294,10 +299,14 @@ export async function forgetEngine(
     check();
     void gone.then(stop);
   });
-  void Promise.race([connected.then(() => engine.call("device.revoke", { deviceId })), gone])
-    .catch(() => {})
-    .finally(() => {
+  void Promise.race([
+    connected.then(() => engine.call("device.revoke", { deviceId })).then(() => true),
+    gone.then(() => false),
+  ])
+    .catch(() => false)
+    .then((told) => {
       clearTimeout(timer);
       engine.stop();
+      if (!told) untold();
     });
 }

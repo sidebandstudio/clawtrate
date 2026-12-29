@@ -92,6 +92,60 @@ describe("#3537: why a run was skipped", () => {
     expect(runOf({ ...run, turn: other })).not.toHaveProperty("cutOff");
   });
 
+  it("#6493: a run can wait in a helper's chat and still show the lead's own conversation", () => {
+    const turn = { state: "running" as const, waitingTaskId: "fern" };
+    const waiting = runOf({ ...run, taskId: "garden", turnId: "lead-run", turn });
+    expect(waiting).toMatchObject({
+      waiting: true,
+      waitingSessionKey: "fern",
+      sessionKey: "garden",
+      turnId: "lead-run",
+    });
+    const direct = runOf({ ...run, taskId: "garden", turn: { ...turn, waiting: true } });
+    expect(direct).toMatchObject({ sessionKey: "garden", waiting: true });
+    expect(direct).not.toHaveProperty("waitingSessionKey");
+    for (const state of ["done", "stopped", "failed"] as const) {
+      const ended = runOf({ ...run, taskId: "garden", turn: { ...turn, state } });
+      expect(ended).not.toHaveProperty("waiting");
+      expect(ended).not.toHaveProperty("waitingSessionKey");
+    }
+  });
+
+  it("#6493: the schedule follows the blocking chat across a skip and clears it on the next read", async () => {
+    const check = { ...checkIn, lastStatus: "sent" };
+    const sent = { ...run, taskId: "garden", turn: { state: "running", waitingTaskId: "fern" } };
+    const reads: Record<string, unknown> = {
+      "checkin.get": check,
+      "checkin.runs": { runs: [sent] },
+      "checkins.runs": { runs: [{ ...sent, name: check.name, botId: check.botId }], next: null },
+    };
+    const client = { read: async (kind: string) => reads[kind] } as unknown as EngineClient;
+    const read = () =>
+      ROUTINE_COMMANDS.readRoutine({ type: "readRoutine", id: check.id }, { client } as never);
+    expect(await read()).toMatchObject({
+      waitingSessionKey: "fern",
+      waitingOnHelper: true,
+      botId: "wren",
+    });
+    const history = await ROUTINE_COMMANDS.readRoutineHistory(
+      { type: "readRoutineHistory", botId: null, offset: 0 },
+      { client } as never,
+    );
+    expect(history.runs[0]).toMatchObject({
+      botId: "wren",
+      sessionKey: "garden",
+      waitingSessionKey: "fern",
+      waiting: true,
+    });
+    check.lastStatus = "skipped-busy";
+    expect(await read()).toMatchObject({ waitingSessionKey: "fern", lastStatus: "skipped" });
+    reads["checkin.runs"] = { runs: [{ ...sent, turn: { state: "running", waiting: true } }] };
+    expect(await read()).toMatchObject({ waitingSessionKey: "garden" });
+    expect(await read()).not.toHaveProperty("waitingOnHelper");
+    reads["checkin.runs"] = { runs: [{ ...sent, turn: { state: "running" } }] };
+    expect(await read()).not.toHaveProperty("waitingSessionKey");
+  });
+
   it("#2532: a routine's run not begun yet names the computer it waits for, until it begins", () => {
     const turn = { state: "running", waitsFor: "laptop" } as never;
     expect(routineOf(checkIn, turn)).toMatchObject({ lastTurn: "running", waitsFor: "laptop" });

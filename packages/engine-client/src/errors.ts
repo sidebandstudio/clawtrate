@@ -20,10 +20,13 @@ export class OutcomeUnknownError extends Error {
    * lost: the command was taken, and these are what it made.
    */
   readonly made: readonly string[] | undefined;
-  constructor(message = "The engine didn't confirm it.", made?: readonly string[]) {
+  /** When the engine took it, where its answer came and said so (`Committed.at`). */
+  readonly at: number | undefined;
+  constructor(message = "The engine didn't confirm it.", made?: readonly string[], at?: number) {
     super(message);
     this.name = "OutcomeUnknownError";
     this.made = made;
+    this.at = at;
   }
 }
 
@@ -46,6 +49,19 @@ export class CameBack extends Error {
   constructor(message?: string) {
     super(message);
     this.name = "CameBack";
+  }
+}
+
+/**
+ * A message that comes back to the composer after its connection ended, with why, in the words the
+ * person reads. `kind` when the task may hold it, or when the person took it back.
+ */
+export class GivenBack extends Error {
+  readonly kind: "send-unsure" | "send-taken-back" | undefined;
+  constructor(message: string, kind?: "send-unsure" | "send-taken-back") {
+    super(message);
+    this.name = "GivenBack";
+    this.kind = kind;
   }
 }
 

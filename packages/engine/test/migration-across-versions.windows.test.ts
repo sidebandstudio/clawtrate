@@ -14,7 +14,7 @@
 // limit set.
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:net";
-import { readdirSync, rmSync } from "node:fs";
+import { cpSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
@@ -48,7 +48,16 @@ import {
 } from "../src/schema.ts";
 import { PortTakenError, startEngine } from "../src/start.ts";
 import { asReleaseWrote, recordAt } from "./helpers.ts";
-import { manualClock, owner, SECRET, waitedHandoff, type Frame } from "./socket.ts";
+import {
+  keepFolderHelper,
+  manualClock,
+  owner,
+  SECRET,
+  waitedHandoff,
+  type Frame,
+} from "./socket.ts";
+
+keepFolderHelper();
 
 const TURN_LIMIT = 45;
 
@@ -83,10 +92,35 @@ function schemaOf(path: string): { schema: number; opened: number } {
   }
 }
 
+/** Each takes a second or two. One that took longer is named, so a slow run says which it was. */
+async function timed<T>(what: string, run: () => Promise<T>): Promise<T> {
+  const began = performance.now();
+  try {
+    return await run();
+  } finally {
+    const took = Math.round(performance.now() - began);
+    if (took > 5000) console.warn(`${what} took ${took} ms`);
+  }
+}
+
+const folder = tempDir("across-versions-");
+/** What the first engine left in its home, kept once for every case to start from its own copy. */
+const LEFT = join(folder, "left");
+let ran = false;
+
 /** A home a release whose last migration is `schema` ran and left, opened to apps at it. */
 async function olderHome(schema: number) {
-  const home = join(tempDir("across-versions-"), "home");
-  const record = await waitedHandoff(startEngine, ScriptedAgent, home);
+  // At the same path for each case, as the record can name folders in its home. Nothing the case
+  // before did is left in it.
+  const home = join(folder, "home");
+  rmSync(home, { recursive: true, force: true, maxRetries: 8 });
+  if (!ran) {
+    await timed("the first engine's run", () => waitedHandoff(startEngine, ScriptedAgent, home));
+    rmSync(LEFT, { recursive: true, force: true });
+    cpSync(home, LEFT, { recursive: true });
+    ran = true;
+  } else cpSync(LEFT, home, { recursive: true });
+  const record = join(home, "record.sqlite");
   const open = openRecord(record);
   try {
     const set = { turnLimitMinutes: TURN_LIMIT };
@@ -151,25 +185,27 @@ async function heldPort(): Promise<{ port: number; close(): Promise<void> }> {
 const start = (home: string, version: string, at: number, port?: number) => {
   const clock = manualClock();
   clock.jump(at);
-  return startEngine({
-    home,
-    ownerSecret: SECRET,
-    agents: new Map(),
-    env: {},
-    version,
-    clock,
-    closedMs: 0,
-    ...(port !== undefined && {
-      fixedPort: { fallback: port, free: () => Promise.resolve(true) },
+  return timed(`the start of ${version}`, () =>
+    startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: new Map(),
+      env: {},
+      version,
+      clock,
+      closedMs: 0,
+      ...(port !== undefined && {
+        fixedPort: { fallback: port, free: () => Promise.resolve(true) },
+      }),
     }),
-  });
+  );
 };
 
 /** What the owner's app is shown on connecting: each bot's name, the tasks and the turn limit. */
 async function launch(home: string, version: string, at: number) {
   const engine = await start(home, version, at);
   try {
-    const peer = await owner(engine.port);
+    const peer = await timed("the app's connection", () => owner(engine.port));
     try {
       peer.send({ t: "follow", stream: "shell" });
       for (;;) {
@@ -185,7 +221,7 @@ async function launch(home: string, version: string, at: number) {
       peer.socket.close();
     }
   } finally {
-    await engine.close();
+    await timed("the engine's close", () => engine.close());
   }
 }
 
@@ -245,7 +281,8 @@ describe("#312: a start of one version on a migration another version left uncom
   it(`of the same schema, killed while closed ${MAX_FAILED_STARTS} times, stays closed, counts its own starts from none, puts the copy back when its start fails, and a restart opens twice`, async () => {
     const before = SCHEMA_VERSION - 1;
     const { home, record, before: was } = await olderHome(before);
-    for (let killed = 1; killed <= MAX_FAILED_STARTS; killed += 1) await killedWhileClosed(home);
+    for (let killed = 1; killed <= MAX_FAILED_STARTS; killed += 1)
+      await timed(`the engine's process ${killed}`, () => killedWhileClosed(home));
     const left = readAttempt(home)!;
     expect(left).toMatchObject({
       version: "2.0.0",
@@ -306,7 +343,7 @@ describe("#312: a start of one version on a migration another version left uncom
       turnLimit: TURN_LIMIT,
     });
     expect(kept(record)).toEqual(was);
-  });
+  }, 60_000);
 
   it("of a newer schema, keeps the copy from before the first migration, puts it back when its start fails, and a restart opens twice", async () => {
     const [from, middle] = [SCHEMA_VERSION - 2, SCHEMA_VERSION - 1];

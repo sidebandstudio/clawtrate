@@ -13,6 +13,11 @@ export class AsyncQueue<T> implements AsyncIterableIterator<T> {
     this.#wake?.();
   }
 
+  /** Whether the reader hasn't got `item` yet. */
+  holds(item: T): boolean {
+    return this.#items.includes(item);
+  }
+
   /** With an error, the reading throws it after the last value. */
   end(error?: { readonly error: unknown }): void {
     if (this.#ended) return;

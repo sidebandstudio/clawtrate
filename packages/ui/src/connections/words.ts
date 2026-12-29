@@ -9,6 +9,7 @@ import type {
   GoogleSendActivity,
 } from "@clawtrate/core";
 import { MAIL_NOT_CONFIRMED } from "../cards/mail-words.ts";
+import type { Job } from "./task-words.ts";
 
 export const ACCESS_WORDS = {
   section: "Connections",
@@ -25,7 +26,12 @@ export const ACCESS_WORDS = {
   notHereYet: (computer: string) =>
     `Emails and Google accounts aren't available yet for bots on ${computer}.`,
   listNote: "Access to an account is separate for every bot. A new bot starts with none.",
+  /** To a Member, who is shown no account: who connects one, for `bot` or for each. */
+  askOwner: (bot = "each bot") =>
+    `Ask the owner to connect an account, such as Gmail, and choose what ${bot} can do with it.`,
   bot: "Bot",
+  taskBlocked: (bot: string, job: Job) =>
+    `${bot} can't ${job === "calendar" ? "read Calendar" : "use Gmail"} on this model. Choose another bot.`,
   allBots: "All bots",
   today: "Today",
   send: "Send email",
@@ -48,7 +54,9 @@ export const ACCESS_WORDS = {
     `Turned off when ${bot}'s setup changed. Once it's on, ${bot} asks each time, because several people use this engine.`,
   readAsks: "Asks each time, because several people use this engine.",
   whyNote:
-    "Google words its draft permission as managing drafts and sending mail. Save drafts never sends. An email goes only when Send email is on Ask and you approve that email.",
+    "Google has one permission for drafts and sending, so it mentions sending. Save drafts alone never sends: a draft stays in Gmail until you send it.",
+  /** After it, only where the bot asks to send or can be set to. */
+  whySends: "An email goes only when Send email is on Ask and you approve that email.",
   approveLine:
     "Only the person who connected this account can approve an email. Every send needs a separate review.",
   startsOff: (bot: string) => `Everything here starts off. Choose only what ${bot} needs.`,
@@ -58,7 +66,6 @@ export const ACCESS_WORDS = {
     `${bot} will lose access to ${address}. Other bots keep their access.`,
   removeAction: "Remove access",
   removeLine: "Keep this account connected for other bots.",
-  removed: (bot: string) => `${bot}'s access removed`,
   cancel: "Cancel",
   close: "Close",
   disconnected: "Account disconnected",
@@ -75,11 +82,20 @@ export const ACCESS_WORDS = {
   googleOffLine: "Bots can't use this account.",
   chooseNeedsUpdate: "Update the engine to choose which bots can use this account.",
   noBots: "No bots yet. A new bot starts with all access off.",
+  /** In the permissions' place once the bot chosen is gone. */
+  botGone: "That bot is gone. Choose another.",
+  chooseBot: "Choose a bot",
   notConnected: "An account that isn't connected",
   notConnectedIn: "an account that isn't connected",
+  /** In the page's place while it has no account to show. */
+  loadingAccounts: "Loading…",
+  shownOn: (computer: string) => `Google accounts are only shown on ${computer}.`,
+  notShown: "Google accounts aren't shown here.",
   noActivity: "No activity today",
   noActivityLine: "Allowed and refused actions will appear here.",
   loading: "Reading today's activity…",
+  /** Beside Today: when all of it was last read. */
+  updatedAt: (time: string) => `Updated at ${time}`,
   readFailed: (addresses: readonly string[]) =>
     `Today's activity on ${listed(addresses)} couldn't be read.`,
   tryAgain: "Try again",
@@ -120,6 +136,18 @@ export const sendOf = (account: GoogleAccount, botId: string): "ask" | "stale" |
 /** Whether the owner can set Ask there: the engine takes it, and the sign-in may send. */
 export const mayAsk = (account: GoogleAccount, canAsk: boolean): boolean =>
   canAsk && account.offered.includes("draft");
+
+/**
+ * An email of the bot's can wait for approval there: it is on Ask, or the owner can set that (`canAsk`,
+ * which is false where this app doesn't offer it).
+ */
+export const canSend = (
+  account: GoogleAccount,
+  bot: Pick<Bot, "id" | "google">,
+  canAsk: boolean,
+): boolean =>
+  sendOf(account, bot.id) === "ask" ||
+  (bot.google?.access === undefined && mayAsk(account, canAsk));
 
 /**
  * Send email's line: what is recorded, or else why it can't be set, or how. Not `onModel`: the bot's

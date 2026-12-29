@@ -37,7 +37,7 @@ export const NO_RULES = "None";
 /** What rules are, apart from the bot's instructions, which only ask. */
 export const rulesLead = (name: string) =>
   `Clawtrate stops ${name} from doing these, whatever its instructions say. A blocked call shows in the chat.`;
-export const RULES_APART = "Instructions only ask. Rules are enforced.";
+export const RULES_APART = "Instructions only ask. Each rule says how well it holds.";
 /** Under the choices while the engine has no tools of the bot's to offer. */
 export const toolsLater = (name: string) => `${name}'s tool servers show here after its next run.`;
 /** Under "Only these files". */
@@ -155,6 +155,12 @@ export function statusWord(status: string, agent: string | null): string {
 const toneOf = (status: string): RuleTone =>
   status === "enforced" ? "ok" : status === "bypassable" ? "warn" : "bad";
 
+const wontRun = (name: string) => `${name} won't run while this rule is set.`;
+/** Only Claude Code can be held to the files a bot may change, which is what makes a rule hold. */
+const cantLimitFiles = (agent: string | null) => agent !== null && agent !== "claude";
+const gotAround = (agent: string | null, name: string) =>
+  `${programOf(agent)} can't limit which files ${name} changes, so this can be got around.`;
+
 /**
  * One line on how to make a bypassable rule hold, steering to "Only these files" and no shell,
  * which is what makes rules hold; for one its program can't hold, that the bot doesn't run.
@@ -167,10 +173,8 @@ function hintOf(
   name: string,
 ) {
   if (status === "enforced") return null;
-  if (status !== "bypassable") return `${name} won't run while this rule is set.`;
-  // Only Claude Code can be held to the files a bot may change.
-  if (agent !== null && agent !== "claude")
-    return `${programOf(agent)} can't limit which files ${name} changes, so this can be got around.`;
+  if (status !== "bypassable") return wontRun(name);
+  if (cantLimitFiles(agent)) return gotAround(agent, name);
   const writesHeld =
     rules.writeOnly !== undefined || FILE_TOOLS.every((tool) => rules.deny.includes(tool));
   const shellHeld = rules.deny.includes("shell");
@@ -288,20 +292,26 @@ export function rulesSummary(rules: Rules | undefined): string {
 
 /** Under the rules, what the bot does without asking. */
 export const ALLOWED_LABEL = "Allowed without asking";
-export const allowedLead = (name: string, asks = true, decides?: string) =>
-  `You answered Always allow for these. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name)}`;
-/** Said once one is removed. */
-export const allowedRemoved = (name: string, asks: boolean, decides?: string) =>
+export const allowedLead = (name: string, asks = true, decides?: string, ruled = false) =>
+  `You answered Always allow for these. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name, ruled)}`;
+/** Said once one is removed. `ruled`: the bot has a rule to ask (`hasAskRule`). */
+export const allowedRemoved = (name: string, asks: boolean, decides?: string, ruled = false) =>
   decides !== undefined
     ? "Removed"
     : asks
       ? `${name} asks again next time`
-      : `Removed. ${neverAsks(name)}`;
+      : `Removed. ${neverAsks(name, ruled)}`;
 /** For a bot on `agent`, which decides by itself when it asks: what is allowed here doesn't count there. */
 export const allowedDecides = (agent: string) =>
   `${programOf(agent)} decides by itself when it asks, whatever is on this list.`;
-/** A bot with Ask before changes off, whatever is on its list. */
-const neverAsks = (name: string) => `${name} never asks: Ask before changes is off.`;
+/** A bot with Ask before changes off, whatever is on its list. With a rule to ask, it may still ask. */
+const neverAsks = (name: string, ruled: boolean) =>
+  ruled
+    ? `Ask before changes is off for ${name}. A rule can still make it ask.`
+    : `${name} never asks: Ask before changes is off.`;
+/** Whether the bot asks before each use of something, also with Ask before changes off. */
+export const hasAskRule = ({ askFirst }: Pick<Bot, "askFirst">): boolean =>
+  askFirst !== undefined && askFirst.length > 0;
 
 /** Characters of a command a sentence names; Details and Rules show the whole. */
 const SAID_COMMAND_CHARS = 60;
@@ -310,9 +320,20 @@ const SAID_COMMAND_CHARS = 60;
 export function allowedDoes(action: AllowedAction): string {
   if (action.kind === "file_change") return `changes ${fileName(action.path)}`;
   if (action.kind === "tool") return toolUse(action.tool).does;
-  const [line = ""] = action.command.split("\n");
-  const cut = line.length > SAID_COMMAND_CHARS || line !== action.command;
-  return `runs ${cut ? `${line.slice(0, SAID_COMMAND_CHARS).trimEnd()}…` : line}`;
+  return `runs ${saidCommand(action.command)}`;
+}
+
+/** The same after "to": "run git status", "change notes.md". */
+function allowedTo(action: AllowedAction): string {
+  if (action.kind === "file_change") return `change ${fileName(action.path)}`;
+  if (action.kind === "tool") return toolUse(action.tool).always;
+  return `run ${saidCommand(action.command)}`;
+}
+
+function saidCommand(command: string): string {
+  const [line = ""] = command.split("\n");
+  const cut = line.length > SAID_COMMAND_CHARS || line !== command;
+  return cut ? `${line.slice(0, SAID_COMMAND_CHARS).trimEnd()}…` : line;
 }
 
 /** How far a tool allowed for good goes, under its row's title. */
@@ -343,13 +364,18 @@ export const allowedOnlyOn = (computer: string | undefined): string =>
 /**
  * Settings › Allowed without asking, over every bot's: with several computers, of which one, and
  * what Remove does where a row has it. With `kept`, the page also lists what a program kept, where
- * another rule may still allow the same, so it says which ones it is about.
+ * another rule may still allow the same, so it says which ones it is about. `ruled`: a bot listed has
+ * Ask before changes off and a rule to ask, so whether it asks again isn't said.
  */
 export const allowedPageLead = (
   computer: string | undefined,
-  { kept = false, removes = true }: { kept?: boolean; removes?: boolean } = {},
+  {
+    kept = false,
+    removes = true,
+    ruled = false,
+  }: { kept?: boolean; removes?: boolean; ruled?: boolean } = {},
 ): string =>
-  `${computer === undefined ? "" : `On ${computer}: `}Answered with Always allow${kept ? " in Clawtrate" : ""}.${removes ? " Remove one and that bot asks again." : ""}`;
+  `${computer === undefined ? "" : `On ${computer}: `}Answered with Always allow${kept ? " in Clawtrate" : ""}.${removes ? (ruled ? " Remove one to take back that answer." : " Remove one and that bot asks again.") : ""}`;
 export const ALLOWED_NONE = "Nothing yet. When you answer Always allow, it shows here.";
 
 /** Under a bot's rows, for an agent program that may keep an "always" of its own from before. */
@@ -394,14 +420,18 @@ export const macRowTitle = (computer: string, level?: "control" | "view"): strin
 /**
  * The line for bots with Ask before changes off, whose names a screen draws as links: how many are
  * named, what stands before each, and what follows the last. "Pip and Otto never ask: Ask before
- * changes is off for them."
+ * changes is off for them." `ruled`: they have a rule to ask, which is never said away.
  */
-export function neverAskWords(names: readonly string[]): {
+export function neverAskWords(
+  names: readonly string[],
+  ruled = false,
+): {
   named: number;
   between: string[];
   after: string;
 } {
-  if (names.length === 1)
+  const one = names.length === 1;
+  if (one && !ruled)
     return { named: 1, between: [""], after: " never asks: Ask before changes is off." };
   const named = names.length > 3 ? 2 : names.length;
   const more = names.length - named;
@@ -409,12 +439,20 @@ export function neverAskWords(names: readonly string[]): {
     named,
     between: names
       .slice(0, named)
-      .map((_, at) => (at === 0 ? "" : at === names.length - 1 ? " and " : ", ")),
-    after: `${more > 0 ? ` and ${more} more` : ""} never ask: Ask before changes is off for them.`,
+      .map((_, at) =>
+        at === 0
+          ? ruled
+            ? "Ask before changes is off for "
+            : ""
+          : at === names.length - 1
+            ? " and "
+            : ", ",
+      ),
+    after: `${more > 0 ? ` and ${more} more` : ""}${ruled ? `. A rule can still make ${one ? "it" : "them"} ask.` : " never ask: Ask before changes is off for them."}`,
   };
 }
 
-/** The chat's line after "Always allow"; with the computer it counts on, when that is another. */
+/** The iPhone's line after "Always allow"; with the computer it counts on, when that is another. */
 export const alwaysAllowedLine = (
   name: string,
   action: AllowedAction,
@@ -422,6 +460,16 @@ export const alwaysAllowedLine = (
 ): string => {
   const there = action.on === undefined ? "" : `On ${computer ?? "that computer"}, `;
   return `Always allowed. ${there}${name} ${allowedDoes(action)} without asking.`;
+};
+
+/**
+ * The Mac's line after "Always allow", with the computer it was given on when that is another. It
+ * stays in the chat after Rules takes the action back, so it says what was allowed then, never what
+ * the bot may do now.
+ */
+export const wasAllowedLine = (name: string, action: AllowedAction, computer?: string): string => {
+  const there = action.on === undefined ? "" : `On ${computer ?? "another computer"}, `;
+  return `${there}${name} was allowed to ${allowedTo(action)} without asking.`;
 };
 
 // "Ask first" (`Bot.askFirst`): the tools a bot asks about before each use, beside its rules.
@@ -532,6 +580,17 @@ const covers = (list: readonly string[], pattern: string): boolean =>
       (kindOf(pattern) === "tool" && sameAs(each) === sameAs(`mcp__${partsOf(pattern).server}`)),
   );
 
+/** What the bot's rules make of messaging another bot, if anything: off, or asked about each time. */
+export const messagingRule = ({ rules, askFirst }: Pick<Bot, "rules" | "askFirst">) => {
+  const message = `${OWN}message_bot`;
+  if (covers(rules?.deny ?? [], message)) return "off";
+  return covers(askFirst ?? [], message) ? "asks" : null;
+};
+
+/** Whether the bot changes its apps' entries with no card, however it asks: no rule says otherwise. */
+export const changesAppsUnasked = ({ rules, askFirst }: Pick<Bot, "rules" | "askFirst">): boolean =>
+  !covers([...(rules?.deny ?? []), ...(askFirst ?? [])], `${OWN}change_app_records`);
+
 /** A tool by what it does: "Message another bot", "Use mail to send"; `deny` is what is off. */
 function toolLine(pattern: string, deny: readonly string[]): Omit<ToolLine, "patterns" | "asks"> {
   const own = ownOf(pattern);
@@ -600,16 +659,35 @@ export function stopsLine(
   return `${updateFirst(pattern, now, programOf(agent), bot.worksOn !== undefined, name)} ${name} won't run until you do, or remove this rule.`;
 }
 
+/** Where the engine hasn't said how well an Ask first row holds, or is from before it says. */
+export const NOT_KNOWN_YET = "Not known yet";
+
 /**
- * Under an Ask first row its program asks about, while the bot may change any file: what makes it
- * hold, as `hintOf` says of a rule. Null once it holds, and for Clawtrate's own tools.
+ * How well an Ask first row holds, as the engine says it (`Bot.askStatus`), in the words of a rule's
+ * status, and the line under it: what makes it hold, that nothing does, or what keeps the bot from
+ * running. A row the bot can't run with has that line alone when the engine gives no status.
  */
-export function askHoldsLine(
-  { patterns }: ToolLine,
-  { rules, askFirst = [] }: Pick<Bot, "rules" | "askFirst">,
+export function askHolds(
+  row: ToolLine,
+  agent: string | null,
+  bot: Pick<Bot, "rules" | "askStatus" | "worksOn">,
+  offer: AskOffer,
   name: string,
-): string | null {
-  return holdsOnce(patterns[0]!, rules, askFirst, name);
+): { word: string | null; tone: RuleTone | null; line: string | null } {
+  const stops = stopsLine(row, agent, bot, offer, name);
+  // The routines' tools are one row, and one that is turned off has no status.
+  const status = row.patterns.map((each) => bot.askStatus?.[each]).find(Boolean);
+  if (status === "not-enforced")
+    return { word: statusWord(status, agent), tone: "bad", line: stops ?? wontRun(name) };
+  if (stops !== null) return { word: null, tone: "bad", line: stops };
+  if (status === "enforced") return { word: statusWord(status, agent), tone: "ok", line: null };
+  if (status !== "bypassable") return { word: NOT_KNOWN_YET, tone: null, line: null };
+  // Programs on the list count only once the engine says that asking before them works.
+  const asksPrograms = ["enforced", "bypassable"].includes(bot.askStatus?.shell ?? "");
+  const line = cantLimitFiles(agent)
+    ? gotAround(agent, name)
+    : holdsOnce(row.patterns[0]!, bot.rules, asksPrograms, name);
+  return { word: statusWord(status, agent), tone: "warn", line };
 }
 
 /**

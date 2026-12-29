@@ -322,10 +322,10 @@ describe("#3873: a bot copies a bot when the person asks", () => {
     await e.worker.drain();
     const { id: _id, name: _name, ...asked } = e.bot("asked")!;
     const { id: _other, name: _called, ...pressed } = e.bot("pressed")!;
-    // Of the two only when each was made differs, and that a bot opens no copy to more bots.
-    const made = { botSequence: 0, createdAt: 0, closedTo: null };
+    // Of the two only when each was made differs.
+    const made = { botSequence: 0, createdAt: 0 };
     expect({ ...asked, ...made }).toEqual({ ...pressed, ...made });
-    expect([asked.closedTo, pressed.closedTo]).toEqual([["kit"], null]);
+    expect([asked.closedTo, pressed.closedTo]).toEqual([["kit"], ["kit"]]);
     expect(JSON.parse(readFileSync(join(e.root, "asked", "bot.json"), "utf8"))).toMatchObject({
       closedTo: ["kit"],
     });
@@ -346,6 +346,27 @@ describe("#3873: a bot copies a bot when the person asks", () => {
     e.asked();
     await e.call(copyBot, { bot: "Writer" });
     expect(e.bot("writer-copy")).toMatchObject({ usesProfile: false });
+  });
+
+  it("a copy a bot made keeps both switches when its Undo is taken back, and a copy of an open bot is open", async () => {
+    const e = await bots();
+    e.asked();
+    await e.call(copyBot, { bot: "Writer", name: "Open" });
+    expect(e.bot("open")).toMatchObject({ usesProfile: true, closedTo: null });
+    const shut = { usesProfile: false, closedTo: ["kit"] };
+    e.ok("bot.update", { botId: "writer", ...shut });
+    await e.worker.drain();
+    await e.call(copyBot, { bot: "Writer", name: "Shut" });
+    const { makeId } = e.said().at(-1)!.line as { makeId: string };
+    e.ok("bot.make.undo", { makeId });
+    await e.worker.drain();
+    expect(e.bot("shut")).toMatchObject({ status: "removed", ...shut });
+    e.ok("bot.restore", { botId: "shut" });
+    await e.worker.drain();
+    expect(e.bot("shut")).toMatchObject({ status: "ready", ...shut });
+    expect(JSON.parse(readFileSync(join(e.root, "shut", "bot.json"), "utf8"))).toMatchObject({
+      closedTo: ["kit"],
+    });
   });
 
   it("#3873: a copy that fails leaves no bot, and the chat says it couldn't be made", async () => {
@@ -435,6 +456,54 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
         },
       },
     ]);
+  });
+
+  it("#7014: the card counts the apps saved from the bot and names none, and a yes covers only as many as it said", async () => {
+    const e = await bots();
+    const save = (name: string) => {
+      const made = e.ok("app.make", {
+        ...{ botId: "writer", taskId: e.mainOf("writer"), name, icon: "dumbbell", tint: "green" },
+        ...{ kind: "html", source: "<p>Lifts</p>" },
+      });
+      return () => e.ok("app.save", { appId: made.receipt.made[0]! });
+    };
+    const goes = () =>
+      e.cards
+        .at(-1)!
+        .text!.split("\n\n")
+        .find((part) => part.startsWith("What goes"))!
+        .split("\n")
+        .slice(1);
+    const without = [
+      "- Writer, with its settings and its place in your sidebar",
+      "- Any access to your accounts and any Slack or Discord link; Undo doesn't bring these back",
+    ];
+    const keepLifts = save("Lifts");
+    const keepBudget = save("Budget");
+    e.asked();
+    // Made in a chat and kept by nobody: not one of the person's apps.
+    e.answers.push(DECLINE);
+    await e.call(deleteBot, { bot: "Writer" });
+    expect(goes()).toEqual(without);
+
+    keepLifts();
+    // A second one is saved while the card is up.
+    e.meanwhile.push(keepBudget);
+    e.answers.push(ALLOW, DECLINE);
+    expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: CHANGED });
+    expect(goes()).toEqual([
+      without[0],
+      "- The app it made, with everything kept in it",
+      without[1],
+    ]);
+    expect(e.bot("writer")?.status).toBe("ready");
+    await e.call(deleteBot, { bot: "Writer" });
+    expect(goes()).toEqual([
+      without[0],
+      "- The 2 apps it made, with everything kept in them",
+      without[1],
+    ]);
+    expect(e.cards.map((card) => `${card.prompt} ${card.text}`).join()).not.toMatch(/Lifts|Budget/);
   });
 
   it("#2531: the card of a bot whose move here hasn't ended says first that this may be its only full copy", async () => {

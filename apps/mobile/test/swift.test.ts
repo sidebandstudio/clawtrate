@@ -116,6 +116,12 @@ describe.runIf(process.platform === "darwin")("the iPhone app's Swift", () => {
     ).toEqual([`opened ${text}`, "wrong key nil"]);
   }, 125_000);
 
+  it("#5925: the extension names the bot from its own engine's names, with two engines paired, and reads an older build's names", () => {
+    expect(
+      swift("../config/briefs/Brief.swift", "./fixtures/brief-names.swift", undefined, 120_000),
+    ).toEqual(["engine-1 Otto", "engine-2 Iris", "engine-3 nil", "engine-1 Otto", "engine-2 nil"]);
+  }, 125_000);
+
   it("F-535: ImageIO checks the actual picture format, canvas and frame budget before display", () => {
     expect(
       swift(

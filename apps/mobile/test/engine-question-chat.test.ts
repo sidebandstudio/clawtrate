@@ -1,7 +1,6 @@
 // A bot's question card in a task's chat on iPhone on the engine (#57, #54), rendered over a real
 // engine in this process whose agent answers your first message and asks in your second's turn
-// (fixtures/engine-chat.ts): the
-// composer takes the app's appearance and follows it; a hold on
+// (fixtures/engine-chat.ts): a hold on
 // the bot's message above the card offers that message's actions and leaves the card as it is;
 // and files sent while the question is open go with their message, which the engine keeps queued
 // behind the turn until the card is answered. Every name and text is invented.
@@ -15,10 +14,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
-import type { Picked, Pickers } from "../src/host/pickers.ts";
+import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
+import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
+import { createDrafts, DRAFTS_KEY } from "../src/drafts.ts";
+import { homeWork } from "../src/lists.ts";
+import type { Pasted, Picked, Pickers } from "../src/host/pickers.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { chatScreen, drawAppearing, engineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
-import { sleep, until } from "./fixtures/waits.ts";
+import { memoryStorage, sleep, until } from "./fixtures/waits.ts";
 
 type Sheet = {
   options: { title?: string; options: string[]; cancelButtonIndex?: number };
@@ -37,6 +40,7 @@ vi.mock("react-native", async () => {
     ...motion,
     View: "View",
     Text: "Text",
+    Image: "Image",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
     Switch: "Switch",
@@ -123,6 +127,7 @@ const ASKING: ScriptStep[] = [
 const AFTER: ScriptStep[] = [{ type: "say", pieces: ["Noted."] }];
 
 beforeEach(() => {
+  listHeight = 700;
   vi.mocked(notificationAsync).mockClear();
   native.sheets = [];
   native.opened = [];
@@ -133,12 +138,14 @@ afterEach(() => vi.unstubAllGlobals());
 const focus = vi.fn();
 const scrollToEnd = vi.fn();
 const scrollTo = vi.fn();
+/** The list's height as drawn, which can change before its layout says so. */
+let listHeight = 700;
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView"
     ? {
         scrollTo,
         scrollToEnd,
-        measureInWindow: (done: (...at: number[]) => void) => done(0, 0, 390, 700),
+        measureInWindow: (done: (...at: number[]) => void) => done(0, 0, 390, listHeight),
       }
     : element.type === "TextInput"
       ? { focus }
@@ -165,9 +172,18 @@ function fakePickers() {
     camera: async (): Promise<Picked> => (pickers.asked.push("camera"), { status: "cancelled" }),
     read: async () => toBase64(NOTES),
     write: async () => "file:///cache/Edited/notes",
-    remove: () => {},
+    keep: (uri: string) => uri,
+    kept: () => [],
+    keptFolders: () => {},
+    removed: [] as string[],
+    remove: (uri: string) => void pickers.removed.push(uri),
     sweep: () => {},
-    pasted: () => () => {},
+    /** Who listens for pasted images now: the field, while it is focused. */
+    pasting: [] as Array<(paste: Pasted) => void>,
+    pasted: (listener: (paste: Pasted) => void) => {
+      pickers.pasting.push(listener);
+      return () => void (pickers.pasting = pickers.pasting.filter((each) => each !== listener));
+    },
   };
   return pickers;
 }
@@ -176,15 +192,16 @@ function fakePickers() {
  * The bot answered your first message, and asks in the turn of your second; the chat is drawn
  * with its card open. With `reply`, the second is a reply to the bot's answer, sent from another
  * client, so the answer has a thread. With `file`, the chat opens with a file already attached.
- * `more` gives the chat more props and the runtime more of its parts.
+ * `more` gives the chat more props and the runtime more of its parts, and `after` is the turn of
+ * your third message.
  */
 async function asked(
   steps = ASKING,
   reply = false,
   file = false,
-  more: { props?: object; runtime?: Partial<Runtime> } = {},
+  more: { props?: object; runtime?: Partial<Runtime>; after?: ScriptStep[] } = {},
 ) {
-  const chat = await engineChat([ANSWERED, steps, AFTER]);
+  const chat = await engineChat([ANSWERED, steps, more.after ?? AFTER]);
   const transcript = () => chat.me.client.state.transcripts[chat.key]!;
   const send = (text: string, replyToId?: string) =>
     chat.session.apply({
@@ -319,9 +336,9 @@ describe("a bot's question card in a chat on the engine", () => {
     await show(true, true);
     await settle(() => all(renderer, "proposal-edit").length === 1);
     await press(one(renderer, "proposal-edit"));
-    await act(async () => one(renderer, "proposal-time").props.onChangeText("27:61"));
-    expect(one(renderer, "proposal-confirm").props.disabled).toBe(true);
-    await act(async () => one(renderer, "proposal-time").props.onChangeText("09:15"));
+    await act(async () =>
+      one(renderer, "proposal-time").props.onDateChange(new Date(2000, 0, 1, 9, 15)),
+    );
     chat.held.hold();
     const turnOn = one(renderer, "proposal-confirm").props.onPress;
     await act(async () => {
@@ -335,6 +352,63 @@ describe("a bot's question card in a chat on the engine", () => {
     await settle(() => textOf(renderer.root).includes("Turned on for weekdays at 9:15"));
     expect(all(renderer, "proposal-confirm")).toHaveLength(0);
     expect(chat.sent("checkin.create")).toHaveLength(1);
+  });
+
+  it("#6387: a brief proposal's time shows in the system's time picker and turns on as the time picked", async () => {
+    const chat = await engineChat([
+      [
+        {
+          type: "tool",
+          id: "brief",
+          tool: "propose_brief",
+          input: { days: [1, 2, 3, 4, 5], time: "08:00", time_zone: "America/New_York" },
+        },
+      ],
+    ]);
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "Summarise each weekday",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const { store } = chat.me.client;
+    await until(() => store.get().transcripts[chat.key]?.runs[0]?.state === "completed");
+    const { renderer } = await drawAppearing(chat, chatScreen(chat), {
+      runtime: chat.runtime({ session: chat.session }),
+      createNodeMock,
+    });
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, proposalReceipts: true, canManage: true },
+      })),
+    );
+    await settle(() => all(renderer, "proposal-edit").length === 1);
+    await press(one(renderer, "proposal-edit"));
+    const picker = () => one(renderer, "proposal-time");
+    const shown = () => {
+      const at = picker().props.selection as Date;
+      return [at.getHours(), at.getMinutes()];
+    };
+    expect(picker().type).toBe("DatePicker");
+    expect(picker().props.displayedComponents).toEqual(["hourAndMinute"]);
+    expect(picker().props.title).toBe("Time");
+    // Drawn where its host was laid out, also where the chat runs under the screen's bars.
+    expect(picker().parent!.props.ignoreSafeArea).toBe("all");
+    expect(textOf(renderer.root)).not.toContain("24-hour");
+    expect(shown()).toEqual([8, 0]);
+    // The picker gives back a moment in this device's zone; the brief keeps its hours and minutes.
+    await act(async () => picker().props.onDateChange(new Date(2000, 0, 1, 18, 5)));
+    expect(shown()).toEqual([18, 5]);
+    await act(async () => one(renderer, "proposal-confirm").props.onPress({ nativeEvent: {} }));
+    await settle(() => chat.sent("checkin.create").length > 0);
+    expect(chat.sent("checkin.create")).toMatchObject([
+      {
+        schedule: { kind: "cron", expression: "5 18 * * 1-5", timeZone: "America/New_York" },
+        proposal: { time: "18:05" },
+      },
+    ]);
   });
 
   it("F-555: folding keeps the same field, draft and answer target", async () => {
@@ -355,12 +429,9 @@ describe("a bot's question card in a chat on the engine", () => {
   });
 
   it("F-704 F-303: Own answer and Answer focus the one composer, which sends to the question", async () => {
-    const { chat, renderer, appearance, runtime, transcript } = await asked();
+    const { chat, renderer, runtime, transcript } = await asked();
     const field = () => one(renderer, "composer-field").props;
     expect(field().placeholder).toBe("Your answer");
-    expect(field().keyboardAppearance).toBe("light");
-    await appearance("dark");
-    expect(field().keyboardAppearance).toBe("dark");
     expect(renderer.root.findAll((node) => node.type === ("TextInput" as never))).toHaveLength(1);
     // With the keyboard down the card shows the question: no bar says it twice (#2805).
     expect(all(renderer, "answer-bar")).toHaveLength(0);
@@ -814,11 +885,14 @@ describe("a bot's question card in a chat on the engine", () => {
     // The card's row is the last 450 points of the content, its question above the end's view.
     let row = one(renderer, "question-card").parent!;
     while (!row.props.onLayout) row = row.parent!;
+    scrollTo.mockClear();
     await act(async () => {
       transcript.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
       transcript.props.onContentSizeChange(390, 1000);
       row.props.onLayout({ nativeEvent: { layout: { x: 0, y: 550, width: 358, height: 450 } } });
     });
+    // The card takes its initial place on the next frame, before the keyboard opens.
+    await settle(() => scrollTo.mock.calls.some(([options]) => options.animated === false));
     const risen = async (during?: () => Promise<void>) => {
       scrollTo.mockClear();
       await act(async () => {
@@ -850,6 +924,126 @@ describe("a bot's question card in a chat on the engine", () => {
     });
     expect(scrollTo).not.toHaveBeenCalled();
   });
+
+  /** The chat laid out 700 points tall over 1000 of content, the card's row at 550, `height` tall. */
+  async function laidOut(renderer: ReactTestRenderer, height: number) {
+    const transcript = one(renderer, "transcript");
+    let row = one(renderer, "question-card").parent!;
+    while (!row.props.onLayout) row = row.parent!;
+    await act(async () => {
+      transcript.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+      transcript.props.onContentSizeChange(390, 1000);
+      row.props.onLayout({ nativeEvent: { layout: { x: 0, y: 550, width: 358, height } } });
+    });
+    await settle(() => scrollTo.mock.calls.some(([options]) => options.animated === false));
+    const scrolled = (y: number, inset?: number) =>
+      act(async () =>
+        transcript.props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentInset: { bottom: inset },
+            contentSize: { height: 1000 },
+            layoutMeasurement: { height: 700 },
+          },
+        }),
+      );
+    const keyboard = (event: string) =>
+      act(async () => {
+        for (const heard of native.keyboard)
+          if (heard.event === event) heard.run({ endCoordinates: { height: 336 } });
+      });
+    return { scrolled, keyboard };
+  }
+  /** Where each scroll since `scrollTo` was cleared went. */
+  const scrolledTo = () => scrollTo.mock.calls.map(([options]) => (options as { y: number }).y);
+
+  it("#6442: with the keyboard already up, Own answer and Answer bring the question's top into view from the end", async () => {
+    const { renderer } = await asked();
+    const { scrolled, keyboard } = await laidOut(renderer, 450);
+    await focusField(renderer);
+    await keyboard("keyboardWillShow");
+    await keyboard("keyboardDidShow");
+    // The waiting jump leaves the chat at its end, the keyboard over its foot: only the card's
+    // choices show.
+    await scrolled(636, 336);
+    scrollTo.mockClear();
+    await press(one(renderer, "question-own"));
+    // Taller than the room left, the card shows from its top.
+    await settle(() => scrollTo.mock.calls.length > 0);
+    expect(scrolledTo()).toEqual([542]);
+    await scrolled(636, 336);
+    await press(one(renderer, "answer-clear"));
+    scrollTo.mockClear();
+    await press(one(renderer, "answer-resume"));
+    await settle(() => scrollTo.mock.calls.length > 0);
+    expect(scrolledTo()).toEqual([542]);
+    // Only a press moves the chat: the reader's own place above stays as the field takes the focus.
+    await scrolled(300, 336);
+    scrollTo.mockClear();
+    await focusField(renderer);
+    await sleep(5);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("#6442: the answer bar that comes with the field's focus counts in the room the question is brought into", async () => {
+    const { renderer } = await asked();
+    const { scrolled, keyboard } = await laidOut(renderer, 280);
+    await scrolled(300);
+    await press(one(renderer, "question-own"));
+    // The bar takes 48 points of the list before its layout says so.
+    listHeight = 652;
+    scrollTo.mockClear();
+    await keyboard("keyboardWillShow");
+    await scrolled(300, 336);
+    await keyboard("keyboardDidShow");
+    await settle(() => scrollTo.mock.calls.length > 0);
+    // The whole card, 8 points clear of the bar: 550 + 280 + 8 - (652 - 336).
+    expect(scrolledTo()).toEqual([522]);
+  });
+
+  it.each([
+    ["is cleared", "answer-clear"],
+    ["settles", "question-option-A"],
+  ])(
+    "#6442: Own answer on a stopped run's question that %s before the keyboard has risen brings no other question into view",
+    async (_, before) => {
+      const { chat, renderer, transcript } = await asked(ASKING, false, false, { after: ASKING });
+      const { scrolled, keyboard } = await laidOut(renderer, 100);
+      const { id, runId } = transcript().questions[0]!;
+      await act(async () => {
+        await chat.session.apply({ type: "stopRun", key: chat.key, runId: runId! });
+        await until(() => transcript().runs.find((run) => run.id === runId)?.state === "stopped");
+        await chat.session.apply({
+          type: "sendMessage",
+          key: chat.key,
+          text: "And Sunday?",
+          mode: "auto",
+          attachmentIds: [],
+        });
+      });
+      await settle(() => all(renderer, "question-card").length === 2);
+      let row = all(renderer, "question-card").at(-1)!.parent!;
+      while (!row.props.onLayout) row = row.parent!;
+      await act(async () =>
+        row.props.onLayout({ nativeEvent: { layout: { x: 0, y: 700, width: 358, height: 300 } } }),
+      );
+      await scrolled(100);
+      await press(all(renderer, "question-own")[0]!);
+      await focusField(renderer);
+      scrollTo.mockClear();
+      await keyboard("keyboardWillShow");
+      await press(all(renderer, before)[0]!);
+      if (before !== "answer-clear")
+        await settle(
+          () => transcript().questions.find((card) => card.id === id)?.status === "answered",
+        );
+      // The box now answers the run going on, whose question nobody pressed for.
+      expect(one(renderer, "composer-field").props.placeholder).toBe("Your answer");
+      await keyboard("keyboardDidShow");
+      await sleep(5);
+      expect(scrollTo).not.toHaveBeenCalled();
+    },
+  );
 
   it("a hold on a message above the card offers the message's actions, no Reply, and leaves the card as it is", async () => {
     const { chat, renderer, transcript } = await asked();
@@ -909,6 +1103,454 @@ describe("a bot's question card in a chat on the engine", () => {
       ["Take these too", 1],
     ]);
     expect(transcript().outbox).toEqual([]);
+  });
+});
+
+describe("#5923: words for a bot's question and for a message stay apart, on the engine", () => {
+  const SECRET: ScriptStep[] = [{ ...ASKING[0]!, secret: true } as ScriptStep];
+  const EARLIER = "Pack snacks for the ridge";
+  const TYPED = "sk-example-not-a-real-key";
+  const draftOf = (chat: Awaited<ReturnType<typeof asked>>) =>
+    chat.runtime.drafts.place(chat.chat.me.client.state.connection, chat.chat.key).key;
+  /** Words in the box as the question arrives. */
+  const written = (chat: Awaited<ReturnType<typeof asked>>, words: string) =>
+    act(async () => chat.runtime.drafts.set(draftOf(chat), words));
+  const sentText = (chat: Awaited<ReturnType<typeof asked>>) =>
+    JSON.stringify([chat.chat.sent("message.send"), chat.chat.sent("request.answer")]);
+
+  it("#6952: Stop leaves a private question dismissible with no answer controls or way to send the words in the box", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript } = drawn;
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await press(one(renderer, "stop"));
+    await settle(() => transcript().runs[1]?.state === "stopped");
+    expect(textOf(one(renderer, "question-note"))).toBe(
+      "This run ended. Otto has to ask again before you can answer.",
+    );
+    for (const id of ["question-item", "question-own", "answer-resume", "send-as-answer"])
+      expect(all(renderer, id)).toHaveLength(0);
+    expect(one(renderer, "send").props.disabled).toBe(true);
+    await press(one(renderer, "secret-clear"));
+    expect(one(renderer, "composer-field").props.placeholder).toBe("Ask Otto");
+    await press(one(renderer, "question-dismiss"));
+    await settle(() => all(renderer, "question-card").length === 0);
+    expect(sentText(drawn)).not.toContain(TYPED);
+  });
+
+  it("#5923: words typed for a secret are never sent once its question closes, and Clear brings back the words from before", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, chat } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "question-own"));
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await press(one(renderer, "question-option-A"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(textOf(one(renderer, "secret-closed"))).toBe(
+      "That question has closed.What you typed was only meant as its answer, so it won't be sent as a message.Clear",
+    );
+    expect(all(renderer, "answer-clear")).toHaveLength(0);
+    expect(one(renderer, "send").props.disabled).toBeTruthy();
+    await press(one(renderer, "send"));
+    await chooseFiles(renderer);
+    expect(drawn.pickers.asked).toEqual([]);
+    await press(one(renderer, "secret-clear"));
+    await settle(() => one(renderer, "composer-field").props.value === EARLIER);
+    expect(all(renderer, "secret-closed")).toHaveLength(0);
+    await press(one(renderer, "send"));
+    await settle(() => chat.sent("message.send").length === 3);
+    expect(chat.sent("message.send")[2]).toMatchObject({ text: EARLIER });
+    expect(sentText(drawn)).not.toContain(TYPED);
+  });
+
+  it("#5923: emptying the box keeps the words from before set aside until the question is answered", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, runtime } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(""));
+    await sleep(10);
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(one(renderer, "composer-field").props.placeholder).toBe("Your answer");
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
+    await press(one(renderer, "question-option-B"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    await settle(() => one(renderer, "composer-field").props.value === EARLIER);
+    expect(sentText(drawn)).not.toContain(TYPED);
+  });
+
+  it("#5923: words typed for a secret never reach the Keychain, and a relaunch drops them while the words set aside come back", async () => {
+    const storage = memoryStorage();
+    const writes: string[] = [];
+    const keychain = {
+      ...storage,
+      set: (key: string, value: string) => (writes.push(value), storage.set(key, value)),
+    };
+    const first = await asked(SECRET, false, false, {
+      runtime: { drafts: createDrafts(keychain, undefined) },
+    });
+    const { chat, renderer, transcript } = first;
+    await written(first, EARLIER);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await settle(() => writes.some((value) => value.includes(EARLIER)));
+    await act(async () => renderer.unmount());
+    const drafts = createDrafts(storage, undefined);
+    await drafts.ready;
+    const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+      runtime: chat.runtime({ drafts }),
+      createNodeMock,
+    });
+    await settle(() => all(again, "question-card").length === 1);
+    expect(one(again, "composer-field").props).toMatchObject({
+      value: "",
+      placeholder: "Your answer",
+    });
+    for (const line of ["secret-closed", "as-message", "composer-notice"])
+      expect(all(again, line), line).toHaveLength(0);
+    await press(one(again, "question-option-A"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    await settle(() => one(again, "composer-field").props.value === EARLIER);
+    expect(writes.join("")).not.toContain(TYPED);
+    expect(sentText(first)).not.toContain(TYPED);
+  });
+
+  it("#5923: leaving the chat and coming back keeps words typed for a secret in the box", async () => {
+    const drawn = await asked(SECRET);
+    const { chat, renderer, runtime, transcript } = drawn;
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await act(async () => renderer.unmount());
+    const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+      runtime,
+      createNodeMock,
+    });
+    // The chat is read again first: its question is open all along, never said to be closed.
+    expect(one(again, "composer-field").props.value).toBe(TYPED);
+    expect(all(again, "secret-closed")).toHaveLength(0);
+    await settle(() => one(again, "composer-field").props.placeholder === "Your answer");
+    expect(all(again, "secret-closed")).toHaveLength(0);
+    await press(one(again, "send"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: TYPED } }]);
+  });
+
+  it("#5923: while words typed for a secret stand in the box, Edit and Add to Chat add nothing and say so", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript } = drawn;
+    const refused = "Send or clear the answer in the box first.";
+    await written(drawn, EARLIER);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().outbox[0]?.status === "queued");
+    await settle(() => one(renderer, "composer-field").props.placeholder === "Your answer");
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await press(one(renderer, "outgoing-takeBackMessage"));
+    expect(all(renderer, "outgoing-note").map(textOf)).toEqual([refused]);
+    expect(transcript().outbox.map((each) => [each.text, each.status])).toEqual([
+      [EARLIER, "queued"],
+    ]);
+    await heldOn(one(renderer, "turn-bot")).choose("Select Text");
+    await press(one(renderer, "add-to-chat"));
+    expect(textOf(one(renderer, "add-to-chat-note"))).toBe(refused);
+    expect(all(renderer, "select-text")).toHaveLength(1);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+  });
+
+  it("#5864: a quote left unsent while words typed for a secret stand in the box waits with the words set aside, and comes back with them", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await heldOn(one(renderer, "turn-bot")).choose("Select Text");
+    await act(async () =>
+      one(renderer, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: 0, end: "Saturday".length } },
+      }),
+    );
+    await press(one(renderer, "select-quote"));
+    await act(async () => one(renderer, "quote-comment").props.onChangeText("Is this right?"));
+    await press(one(renderer, "quote-close"));
+    expect(all(renderer, "quote-sheet")).toHaveLength(0);
+    expect(all(renderer, "composer-quote")).toHaveLength(0);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    await press(one(renderer, "question-option-A"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    await press(one(renderer, "secret-clear"));
+    await settle(
+      () =>
+        one(renderer, "composer-field").props.value ===
+        `${EARLIER}\n\n> Saturday\n\nIs this right?`,
+    );
+    expect(all(renderer, "composer-quote")).toHaveLength(0);
+  });
+
+  it("#5923: a task's row says Unsent answer for words typed for a secret, which the box still shows", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, runtime, chat } = drawn;
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    const { state } = chat.me.client;
+    const rows = runtime.drafts.list(state.connection.gatewayId);
+    expect(rows.get(chat.key)?.text).toBe("Unsent answer");
+    const row = homeWork(state, {}, rows).all.find((each) => each.key === chat.key);
+    expect(row?.preview).toBe("Unsent answer");
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+  });
+
+  it("#5923: while words typed for a secret stand in the box, Add to draft adds no quote and says so", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer } = drawn;
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await heldOn(one(renderer, "turn-bot")).choose("Select Text");
+    await act(async () =>
+      one(renderer, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: 0, end: 5 } },
+      }),
+    );
+    await press(one(renderer, "select-quote"));
+    await press(one(renderer, "quote-add"));
+    expect(textOf(one(renderer, "quote-note"))).toBe("Send or clear the answer in the box first.");
+    expect(all(renderer, "quote-sheet")).toHaveLength(1);
+    expect(all(renderer, "composer-quote")).toHaveLength(0);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+  });
+
+  it("#6952: a sent secret stays out of the saved draft, preview, chat and VoiceOver, and the earlier message comes back", async () => {
+    const storage = memoryStorage();
+    const drawn = await asked(SECRET, false, false, {
+      runtime: { drafts: createDrafts(storage, undefined) },
+    });
+    const { renderer, transcript, chat, runtime } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: TYPED } }]);
+    await settle(() => one(renderer, "composer-field").props.value === EARLIER);
+    expect(chat.sent("message.send")).toHaveLength(2);
+    await settle(() => transcript().questions[0]?.delivery === "given");
+    expect(textOf(one(renderer, "question-note"))).toMatch(/^You answered /);
+    const { state } = chat.me.client;
+    const previews = runtime.drafts.list(state.connection.gatewayId);
+    expect(
+      JSON.stringify([[...storage.data], homeWork(state, {}, previews), state, renderer.toJSON()]),
+    ).not.toContain(TYPED);
+  });
+
+  it("#6952: after Stop, Take back over words typed for a secret sets the message aside, the secret goes nowhere, and Clear brings the message back", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, chat, runtime } = drawn;
+    // Only a question its run left open, after Stop, leaves a send to wait for the connection.
+    await press(one(renderer, "stop"));
+    await settle(() => transcript().runs[1]?.state === "stopped");
+    // The connection dies but still looks open: what the phone writes reaches nothing.
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    socket.send = ((data: string) => void sent.push(JSON.parse(data))) as typeof socket.send;
+    chat.held.hold(() => true);
+    await written(drawn, EARLIER);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().outbox.length === 1);
+    chat.held.drop();
+    socket.terminate();
+    await settle(() => all(renderer, "outgoing-cancelQueued").length === 1);
+    await act(async () =>
+      runtime.drafts.set(draftOf(drawn), TYPED, undefined, undefined, {
+        answer: transcript().questions[0]!.id,
+        secret: true,
+      }),
+    );
+    await press(one(renderer, "outgoing-cancelQueued"));
+    await settle(() => transcript().outbox.length === 0);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    expect(
+      one(renderer, "composer-notice")
+        .findAll((node) => node.type === ("Text" as never))
+        .map(textOf),
+    ).toEqual([
+      "Couldn't confirm this message.",
+      "It may have arrived. It comes back to the box after your answer.",
+    ]);
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
+    await act(() => chat.held.release());
+    await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
+    await settle(() => chat.me.client.state.connection.status === "connected");
+    await press(one(renderer, "question-dismiss"));
+    await settle(() => all(renderer, "question-card").length === 0);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    await press(one(renderer, "secret-clear"));
+    await settle(() => one(renderer, "composer-field").props.value === EARLIER);
+    expect(JSON.stringify(transcript().items)).not.toContain(EARLIER);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().runs[2]?.state === "completed");
+    expect(chat.sent("message.send")[2]).toMatchObject({ text: EARLIER });
+    expect(JSON.stringify(chat.me.sockets.map((each) => each.sent))).not.toContain(TYPED);
+    expect(JSON.stringify(transcript())).not.toContain(TYPED);
+  });
+
+  it("#6952: a message the connection gives up on over words typed for a secret is set aside, and its notice says it may have arrived", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, chat, runtime } = drawn;
+    await press(one(renderer, "stop"));
+    await settle(() => transcript().runs[1]?.state === "stopped");
+    // The connection dies but still looks open: what the phone writes reaches nothing.
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    socket.send = ((data: string) => void sent.push(JSON.parse(data))) as typeof socket.send;
+    chat.held.hold(() => true);
+    await written(drawn, EARLIER);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().outbox.length === 1);
+    chat.held.drop();
+    socket.terminate();
+    await settle(() => all(renderer, "outgoing-cancelQueued").length === 1);
+    await act(async () =>
+      runtime.drafts.set(draftOf(drawn), TYPED, undefined, undefined, {
+        answer: transcript().questions[0]!.id,
+        secret: true,
+      }),
+    );
+    vi.mocked(notificationAsync).mockClear();
+    await act(async () => chat.me.clock.advance(SENDS_ITSELF_MS));
+    await settle(() => transcript().outbox.length === 0);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    expect(
+      one(renderer, "composer-notice")
+        .findAll((node) => node.type === ("Text" as never))
+        .map(textOf),
+    ).toEqual([
+      "Couldn't confirm this message.",
+      "It may have arrived. It comes back to the box after your answer.",
+    ]);
+    expect(notificationAsync).toHaveBeenCalledWith("error");
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
+  });
+
+  it("#5923: an image pasted beside words typed for a secret adds nothing and says so, before and after its question closes", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, pickers } = drawn;
+    const image = {
+      uri: "file:///cache/Pasted/shot.png",
+      name: "shot.png",
+      mimeType: "image/png",
+      bytes: 2048,
+    };
+    const paste = () =>
+      act(async () =>
+        pickers.pasting.forEach((listener) => listener({ files: [image], unread: 0 })),
+      );
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await act(async () => one(renderer, "composer-field").props.onFocus({}));
+    await paste();
+    expect(textOf(one(renderer, "attach-line"))).toBe("Send or clear the answer in the box first.");
+    expect(all(renderer, "attached-remove")).toHaveLength(0);
+    await press(one(renderer, "question-option-A"));
+    await settle(() => all(renderer, "secret-closed").length === 1);
+    await paste();
+    expect(textOf(one(renderer, "attach-line"))).toBe("Send or clear the answer in the box first.");
+    expect(all(renderer, "attached-remove")).toHaveLength(0);
+    expect(pickers.removed).toEqual([image.uri, image.uri]);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    expect(transcript().questions[0]?.status).toBe("answered");
+  });
+
+  it("#6952: a message already in the box cannot be sent as a secret answer", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, chat } = drawn;
+    await written(drawn, EARLIER);
+    for (const id of ["send-as-answer", "as-message", "answer-resume"])
+      expect(all(renderer, id)).toHaveLength(0);
+    await press(one(renderer, "send"));
+    await settle(() => chat.sent("message.send").length === 3);
+    expect(chat.sent("message.send")[2]).toMatchObject({ text: EARLIER });
+    expect(chat.sent("request.answer")).toEqual([]);
+  });
+
+  const refuseAnswer = (frame: Record<string, unknown>) => {
+    if (frame.kind === "request.answer")
+      (frame.payload as { requestId: string }).requestId = "gone";
+  };
+
+  it("#6952: Own answer sets a separate message aside and a failed secret answer stays out of storage and previews", async () => {
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage);
+    const drawn = await asked(SECRET, false, false, { runtime: { drafts } });
+    drawn.chat.held.rewrite = refuseAnswer;
+    const { renderer, chat } = drawn;
+    await focusField(renderer);
+    await press(one(renderer, "answer-clear"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(EARLIER));
+    await press(one(renderer, "question-own"));
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(drafts.aside(draftOf(drawn))).toBe(EARLIER);
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await press(one(renderer, "send"));
+    await settle(() => all(renderer, "answer-try-again").length === 1);
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: TYPED } }]);
+    expect(drafts.list(chat.me.client.state.connection.gatewayId).get(chat.key)?.text).toBe(
+      "Unsent answer",
+    );
+    expect(storage.data.get(DRAFTS_KEY)).toContain(EARLIER);
+    expect(storage.data.get(DRAFTS_KEY)).not.toContain(TYPED);
+  });
+
+  it.each(["before", "after"])(
+    "#6952: an older answer loaded %s its secret question stays private even if sending fails",
+    async (when) => {
+      const drawn = await asked(SECRET);
+      const { chat, renderer, transcript } = drawn;
+      const key = draftOf(drawn);
+      const id = transcript().questions[0]!.id;
+      if (when === "before") await act(async () => renderer.unmount());
+      const storage = memoryStorage({
+        [DRAFTS_KEY]: JSON.stringify({ drafts: { [key]: TYPED }, answers: { [key]: id } }),
+      });
+      const drafts = createDrafts(storage, chat.me.client.store);
+      await drafts.ready;
+      const preview = () =>
+        drafts.list(chat.me.client.state.connection.gatewayId).get(chat.key)?.text;
+      expect(preview()).toBe("Unsent answer");
+      expect(drafts.secret(key)).toBe(when === "after");
+      if (when === "after") await act(async () => renderer.unmount());
+      const runtime = chat.runtime({ drafts });
+      const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+        runtime,
+        createNodeMock,
+      });
+      chat.held.rewrite = refuseAnswer;
+      await settle(() => one(again, "composer-field").props.placeholder === "Your answer");
+      await press(one(again, "send"));
+      await settle(() => all(again, "answer-try-again").length === 1);
+      expect(drafts.secret(key)).toBe(true);
+      expect(preview()).toBe("Unsent answer");
+      expect(JSON.stringify([...storage.data])).not.toContain(TYPED);
+    },
+  );
+
+  it("#5923: words written before a question arrives go as a message, not as its answer", async () => {
+    const drawn = await asked();
+    const { renderer, chat } = drawn;
+    await written(drawn, EARLIER);
+    expect(textOf(one(renderer, "as-message"))).toBe("This goes as a message, not as the answer.");
+    expect(all(renderer, "answer-resume")).toHaveLength(0);
+    await press(one(renderer, "send"));
+    await settle(() => chat.sent("message.send").length === 3);
+    expect(chat.sent("message.send")[2]).toMatchObject({ text: EARLIER });
+    expect(chat.sent("request.answer")).toEqual([]);
+    // Empty once, the box answers the question again.
+    await settle(() => all(renderer, "as-message").length === 0);
+    expect(one(renderer, "composer-field").props.placeholder).toBe("Your answer");
+  });
+
+  it("#5923: Send as the answer sends the words written before the question as its answer", async () => {
+    const drawn = await asked();
+    const { renderer, chat, transcript } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "send-as-answer"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: EARLIER } }]);
+    expect(chat.sent("message.send")).toHaveLength(2);
+    expect(one(renderer, "composer-field").props.value).toBe("");
   });
 });
 

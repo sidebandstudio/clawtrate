@@ -143,8 +143,8 @@ export type OwnMarkTry = {
  * Whether the password may be asked for: only once the computer was found to be the one this app
  * knows, by its host key and its engine's id and key. `account`: whose password it is, as that
  * computer says who signed in. `sends`: a bot may send email now, which the mark turns off. `id`:
- * until its `ownMarkEnd`, when the field is to go: this computer sleeps, is locked or quits the app,
- * or the connection went.
+ * until its `ownMarkEnd`, when the field is to go: `lost` once the connection went, else this
+ * computer sleeps, is locked or quits the app.
  */
 export type OwnMarkAsk =
   | { kind: "asks"; id: string; account: string; sends?: true }

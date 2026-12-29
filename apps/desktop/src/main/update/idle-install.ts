@@ -32,6 +32,8 @@ export interface IdleFacts {
    * a field of it that keeps them nowhere.
    */
   unsent: boolean | number;
+  /** A message is on its way to a bot, on any computer (`createSendsGoing`). */
+  sending: boolean;
   /** `devices.list` as this Mac's engine answered it, [] with no engine; undefined when unread. */
   devices: unknown;
   /** The install would ask for an administrator's password. */
@@ -45,6 +47,7 @@ export type IdleHold =
   | "bot-working"
   | "run-waiting"
   | "unsent"
+  | "sending"
   | "device-in-use"
   | "engine-busy"
   | "asks-password";
@@ -117,6 +120,7 @@ export function idleInstallHold(facts: IdleFacts): IdleHold | null {
   // Half a sentence left in a field for days never keeps an old version here.
   if (typeof facts.unsent === "number" ? now - facts.unsent < LEFT_WORDS_MS : facts.unsent)
     return "unsent";
+  if (facts.sending) return "sending";
   // An upload from a device sends a piece at least once a minute or ends, so a device quiet for
   // this long has none running.
   if (

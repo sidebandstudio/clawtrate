@@ -2,7 +2,7 @@
 // account was read in, a bot on one that may is given it and is held to that too, and any other is
 // given nothing. The bots run on scripted agents, through the engine's own runner and tools; what
 // must not reach a bot is looked for in everything its program was given.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -33,25 +33,25 @@ import { manualClock, serve } from "./socket.ts";
 const SECRET = "Harbour lunch at noon";
 
 const NOT_SENT =
-  "This chat has read a Google account, and Otto runs on a model that can't use one. Nothing was sent.";
+  "This chat may have seen a Google account, and Otto runs on a model that can't use one. Nothing was sent.";
 const NO_ANSWER =
-  "Maple can't pass on its answer: it has read a Google account, and you run on a model that can't use one.";
+  "Maple can't pass on its answer: it may have seen a Google account, and you run on a model that can't use one.";
 const NO_ANSWER_LATER =
-  "Maple can't pass on its answer to Otto: it has read a Google account, and Otto runs on a model that can't use one.";
+  "Maple can't pass on its answer to Otto: it may have seen a Google account, and Otto runs on a model that can't use one.";
 const NOT_GIVEN =
-  "Maple wrote something you can't be given: it has read a Google account, and you run on a model that can't use one.";
+  "Maple wrote something you can't be given: it may have seen a Google account, and you run on a model that can't use one.";
 const NOT_MADE =
-  "This chat has read a Google account, so a bot made from it needs a model that can use one.";
+  "This chat may have seen a Google account, so a bot made from it needs a model that can use one.";
 const NOT_PROFILE =
-  "This chat has read a Google account, so nothing from it goes into what every bot is told about the person.";
+  "This chat may have seen a Google account, so nothing from it goes into what every bot is told about the person.";
 const NOT_JOB =
-  "This chat has read a Google account, so nothing from it goes into what other bots are told about you.";
+  "This chat may have seen a Google account, so nothing from it goes into what other bots are told about you.";
 const SUGGESTED =
   "The person sees a card with this name and job. They make the bot there, or change it first. Nothing is made yet. Don't say it's ready. The iPhone app shows only the name, so say in a few words what the bot is for.";
 const NOT_IN_TEAM =
-  "This chat has read a Google account, so nothing from it goes into a bot team. Propose the team in a new chat.";
+  "This chat may have seen a Google account, so nothing from it goes into a bot team. Propose the team in a new chat.";
 const NOT_T3 =
-  "This chat has read a Google account, so nothing from it can be written in T3 Code, whose threads can run on any model.";
+  "This chat may have seen a Google account, so nothing from it can be written in T3 Code, whose threads can run on any model.";
 
 const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
 const use = (tool: string, input: Record<string, unknown> = {}): ScriptStep => ({
@@ -369,7 +369,7 @@ describe("a message to another bot", () => {
     expect([s.chatRead(there!), s.botRead("zoe")]).toEqual([["calendar"], ["calendar"]]);
     expect(s.chatRead(s.main("zoe"))).toEqual([]);
     // Held from then on as a bot that read one itself, and so is what Zoe sends on from there.
-    expect(s.refused("bot.update", { botId: "zoe", model: FREE })).toContain("Zoe has read");
+    expect(s.refused("bot.update", { botId: "zoe", model: FREE })).toContain("Zoe may have seen");
     s.plays("zoe", [use("message_bot", { bot: "Otto", message: SECRET })]);
     await s.says(there!, "Tell Otto");
     expect(s.told(there!)).toBe(NOT_SENT);
@@ -385,7 +385,7 @@ describe("a message to another bot", () => {
     s.ok("task.start", { botId: "zoe", text: SECRET, replyBack: true, startedBy });
     expect(s.given("zoe")).toBe("");
     expect(s.botRead("zoe")).toEqual(["calendar"]);
-    expect(s.refused("bot.update", { botId: "zoe", model: FREE })).toContain("Zoe has read");
+    expect(s.refused("bot.update", { botId: "zoe", model: FREE })).toContain("Zoe may have seen");
   });
 
   it("#5570: not to one that may but is at work on a model that may not", async () => {
@@ -583,6 +583,121 @@ describe("a bot's own chats", () => {
     expect(s.chatRead(kept)).toEqual(["calendar"]);
     // The chat it was made in has none, though what it runs with now came from the other.
     expect(s.chatRead(plain)).toEqual([]);
+  });
+});
+
+describe("a file a routine keeps", () => {
+  const HOURLY = { kind: "every", ms: 3_600_000, anchor: 0 };
+  const HELD =
+    "Maple may have seen your calendar, so it can't run on Free One. Choose another model.";
+  /** `bots`, with files in chats and the routines a person gives them to. */
+  const kept = async (at?: Parameters<typeof bots>[0]) => {
+    const s = await bots(at);
+    /** A file put in the chat: sent there, or only for a routine's save. */
+    const file = (taskId: string, name = "lunch.txt", forRoutine = false) => {
+      const hash = createHash("sha256").update(randomUUID()).digest("hex");
+      const put = { taskId, name, type: "text/plain", size: 5, hash, forRoutine };
+      const fileId = s.ok("file.put", put).receipt.made[0]!;
+      if (!forRoutine) s.ok("message.send", { taskId, text: "Here.", files: [fileId] });
+      return fileId;
+    };
+    const routine = (files: string[], more: Payload = {}) => ({
+      ...{ botId: "maple", name: "Lunch", text: "Plan", schedule: HOURLY, target: "new-task" },
+      ...{ files, ...more },
+    });
+    const creates = (files: string[], more: Payload = {}) =>
+      s.ok("checkin.create", routine(files, more)).receipt.made[0]!;
+    const filesOf = (id: string) => s.record.view((state) => state.keptFiles(id));
+    return { ...s, file, routine, creates, filesOf };
+  };
+
+  it("#6571: one from a chat that read an account keeps that mark in every run, after a restart and once the chat is deleted", async () => {
+    const s = await kept();
+    const taskId = await s.readChat();
+    const checkInId = s.creates([s.file(taskId)]);
+    await s.drained();
+    s.ok("task.archive", { taskId });
+    s.ok("task.delete", { taskId });
+    s.stop();
+    const again = await kept({ path: s.path, root: s.root, home: s.home });
+    expect(again.refused("bot.update", { botId: "maple", model: FREE })).toBe(
+      "Maple may have seen your calendar, and this model's maker may use chats to improve its AI. To use this model, make a new bot.",
+    );
+    const ran = again.runs(checkInId);
+    expect(again.messages(ran)[0]!.files.map(({ name }) => name)).toEqual(["lunch.txt"]);
+    await again.drained();
+    again.plays("maple", [use("message_bot", { bot: "Otto", message: SECRET })]);
+    await again.says(ran, "Tell Otto");
+    expect(again.told(ran)).toBe(NOT_SENT);
+    again.nothingToOtto();
+    expect([again.chatRead(checkInId), again.chatRead(ran)]).toEqual([["calendar"], ["calendar"]]);
+  });
+
+  it("#6571: the mark goes with a copy into a duplicate, an edited routine and one put back", async () => {
+    const s = await kept();
+    const [plain, read] = [s.chat("maple"), await s.readChat()];
+    const first = s.creates([s.file(read)]);
+    const [copy] = s.filesOf(first);
+    s.ok("checkin.remove", { checkInId: first });
+    const duplicate = s.creates([copy!.id]);
+    const edited = s.creates([s.file(plain, "menu.txt")], { name: "Menu" });
+    expect(s.chatRead(edited)).toEqual([]);
+    s.ok("checkin.update", { checkInId: edited, files: [s.filesOf(duplicate)[0]!.id] });
+    s.ok("checkin.restore", { checkInId: first });
+    for (const id of [first, duplicate, edited]) expect(s.chatRead(id), id).toEqual(["calendar"]);
+    // What its earlier runs had stays in its one chat, so the file taken out takes no mark along.
+    s.ok("checkin.update", { checkInId: edited, files: [] });
+    expect(s.chatRead(edited)).toEqual(["calendar"]);
+  });
+
+  it("#6571: a file with no known source counts as read only where its chat does", async () => {
+    const s = await kept();
+    const [plain, read] = [s.chat("maple"), await s.readChat()];
+    const marks = [plain, read].map((taskId) => {
+      const added = s.file(taskId, "added.txt", true);
+      return s.chatRead(s.creates([added]));
+    });
+    expect(marks).toEqual([[], ["calendar"]]);
+    expect(s.chatRead(s.runs(s.creates([s.file(plain)])))).toEqual([]);
+  });
+
+  it("#6571: choosing one for a bot that can't run with it is refused in the words its run would fail with", async () => {
+    const s = await kept();
+    const [plain, read] = [s.chat("maple"), await s.readChat()];
+    const [fine, marked] = [s.file(plain, "menu.txt"), s.file(read)];
+    const [first, other] = [s.creates([marked]), s.creates([fine], { name: "Menu" })];
+    const looks = (taskId: string, text: string, files: string[] = []) =>
+      s.record.readers()["checkin.files"]!({ taskId, text, files }) as {
+        value: { held?: { why: string; files: string[] } };
+      };
+    expect(looks(read, "Open lunch.txt").value).not.toHaveProperty("held");
+    // As it is found, not as it was chosen: a model that stopped costing something, say.
+    s.db.prepare("UPDATE bots SET model = ? WHERE id = 'maple'").run(FREE);
+    const [copy] = s.filesOf(first);
+    expect(looks(read, "Open lunch.txt").value.held).toEqual({ why: HELD, files: [marked] });
+    expect(looks(plain, "Open menu.txt", [copy!.id]).value.held).toEqual({
+      ...{ why: HELD, files: [copy!.id] },
+    });
+    expect(looks(plain, "Open menu.txt").value).not.toHaveProperty("held");
+    expect(s.refused("checkin.create", s.routine([marked]))).toBe(HELD);
+    expect(s.refused("checkin.create", s.routine([copy!.id]))).toBe(HELD);
+    expect(s.refused("checkin.update", { checkInId: other, files: [marked] })).toBe(HELD);
+    expect(s.chatRead(other)).toEqual([]);
+    // One it has already stands in no other change's way.
+    s.ok("checkin.update", { checkInId: first, name: "Lunch plan" });
+    // With a team, others can read why: it says nothing of an account.
+    addPerson(s.db);
+    expect(s.refused("checkin.create", s.routine([marked]))).toBe(
+      "Maple can't run on Free One. Choose another model.",
+    );
+    // Nor is a file of a chat that is someone else's answered for, named by its id.
+    const answers = () => looks(plain, "Plan", [marked, copy!.id]).value.held?.files;
+    expect(answers()).toEqual([marked, copy!.id]);
+    s.db.prepare("UPDATE tasks SET person_id = 'sam' WHERE id = ?").run(read);
+    s.db.prepare("UPDATE check_ins SET person_id = 'sam' WHERE id = ?").run(first);
+    expect(answers()).toBeUndefined();
+    s.db.prepare("UPDATE bots SET model = ? WHERE id = 'maple'").run(PAID);
+    s.ok("checkin.create", s.routine([marked]));
   });
 });
 

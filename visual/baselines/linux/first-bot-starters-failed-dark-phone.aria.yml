@@ -6,6 +6,7 @@
   - heading "Juniper" [level=1]
   - heading "Nothing here yet" [level=2]
   - paragraph: Ask Juniper anything. Bigger work can go in its own task.
+  - button "Fill in an example"
   - region "What Juniper is for":
     - paragraph: Juniper has no job yet.
     - button "Set what it's for"

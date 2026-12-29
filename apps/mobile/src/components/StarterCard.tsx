@@ -10,7 +10,7 @@ import { CheckIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["starters"]> }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const [typed, setTyped] = useState<Partial<Record<StarterBotId, string>>>({});
   const stack = stacked(useWindowDimensions().fontScale);
   const pictures = useRef(new Map<StarterBotId, Svg>());
@@ -125,7 +125,6 @@ export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["
                     onChangeText={(value) => setTyped((before) => ({ ...before, [id]: value }))}
                     editable={!working}
                     autoCorrect={false}
-                    keyboardAppearance={scheme}
                     style={{
                       alignSelf: "stretch",
                       minHeight: S["tap-min"],

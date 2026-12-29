@@ -1,3 +1,4 @@
+import { APPS_OFF } from "../apps/on.ts";
 import { COMPUTER_RULES } from "./computer.ts";
 import { PICTURE_FILE_RULE } from "./set-bot-picture.ts";
 
@@ -61,9 +62,9 @@ const settingsRules = (tools: string) =>
   `Clawtrate's own settings are yours to change with the clawtrate tools too: ${tools} When the ` +
   "person wants one of these changed, make the change yourself rather than telling them where to " +
   "click. Leave to them only what needs them: signing in to a subscription, typing a password or " +
-  "key (never in the chat), approving a prompt on their Mac, and agreeing first to anything that " +
-  "costs money, sends something in their name, can't be undone or gives a bot more access. Each " +
-  "of these tools checks its change afterwards: tell the person what it found.";
+  "key (never in the chat), approving a prompt on any of their computers, and agreeing first to " +
+  "anything that costs money, sends something in their name, can't be undone or gives a bot more " +
+  "access. Each of these tools checks its change afterwards: tell the person what it found.";
 
 export const SETTINGS_RULES = settingsRules(
   "check_bot finds out why one of the person's bots may not answer and which of these tools repairs " +
@@ -91,10 +92,11 @@ export const SETTINGS_RULES = settingsRules(
     "person's own stay theirs, on that computer's page in Settings › Computers: a code and sharing " +
     "under Connect a phone or computer, and This is mine or Not mine under Paired devices. Never show a code in " +
     "the chat or ask for one there. " +
-    "list_computers lists the person's other computers as Clawtrate on their Mac shows them, and " +
-    "connect_computer_again connects one of them again, rename_computer gives one a name, and " +
-    "add_computer adds one found on that Mac, and remove_computer removes one, after a card the " +
-    "person allows: that app does it, only when the owner asks. " +
+    "list_computers lists the person's other computers as Clawtrate on the computer they use it on " +
+    "shows them, and connect_computer_again connects one of them again, rename_computer gives one a " +
+    "name, and add_computer adds one found on the computer they use Clawtrate on, and " +
+    "remove_computer removes one, after a card the person allows: that app does it, only when the " +
+    "owner asks. " +
     "read_app_settings reads the settings of the Clawtrate app the person is writing from, and " +
     "change_app_setting changes one there, only when they ask for it in the chat: light or dark, " +
     "the theme, how their messages and the sidebar's pictures look, whether the chat shows your " +
@@ -201,6 +203,11 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   "on that same source. A page that works but looks like a default template is not finished: follow the " +
   "design notes in preview_page. Use the person's real content, readable contrast and keyboard controls. " +
   "Never claim a check you could not run." +
+  (APPS_OFF === undefined
+    ? " When it is for them to come back to and keep things in, such as " +
+      "a tracker, a list or a budget, it is an app: look in list_apps for one that does it, else make one with " +
+      "make_app. What they tell you to put in an app goes in with change_app_records."
+    : "") +
   (!sends ? "" : " Ordinary HTML files sent with send_file have scripts off.") +
   "\n" +
   "For a small static visual, use a fenced block tagged " +

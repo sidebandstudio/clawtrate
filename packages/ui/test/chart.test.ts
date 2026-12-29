@@ -115,6 +115,29 @@ describe("#1370 F-640: scales and their ticks", () => {
     expect(valueWords(null)).toBe("No value");
   });
 
+  it("#1584: month and year marks stay in the first century of the ISO calendar", () => {
+    const months = dateTicks(Date.parse("0099-10-01"), Date.parse("0100-03-01"));
+    expect(months.ticks).toEqual([
+      { at: Date.parse("0099-11-01"), words: "Nov 99" },
+      { at: Date.parse("0100-01-01"), words: "Jan 100" },
+      { at: Date.parse("0100-03-01"), words: "Mar 100" },
+    ]);
+    const years = dateTicks(Date.parse("0000-01-01"), Date.parse("0099-01-01"));
+    expect(years.ticks.map(({ at }) => new Date(at).getUTCFullYear())).toEqual([0, 20, 40, 60, 80]);
+  });
+
+  it("#1584: the chart accepts leap day in year zero and rejects it in year one", () => {
+    expect(dateOf("0000-02-29")).toBe(Date.parse("0000-02-29"));
+    expect(dateOf("0001-02-29")).toBeNull();
+  });
+
+  it("#1584: years 0 to 99 survive a space before a time with a zone", () => {
+    expect([dateOf("0000-02-29 00:00Z"), dateOf("0099-01-01 03:00+02:00")]).toEqual([
+      Date.parse("0000-02-29T00:00Z"),
+      Date.parse("0099-01-01T03:00+02:00"),
+    ]);
+  });
+
   it("F-640: dates have ticks at whole days, months or years as the span asks", () => {
     const days = dateTicks(Date.UTC(2026, 4, 14), Date.UTC(2026, 4, 21));
     expect(days.ticks[0]!.words).toBe("14 May");
@@ -188,8 +211,23 @@ describe("#1370 F-640: what a chart draws", () => {
       },
     );
     expect(labelled.rows[0]!.whole).toBe(long);
-    expect(CHART_WORDS.cut(500, 100)).toBe(
+    expect(CHART_WORDS.cut(one)).toBe(
       "The chart draws the first 500 rows shown; 100 more are in the table.",
+    );
+  });
+
+  it("#1584: a capped line describes the rows it takes in axis order even when the table runs backwards", () => {
+    const columns = ["day", "north", "south", "east", "west"];
+    const rows = Array.from({ length: 252 }, (_, row) => [String(252 - row), "1", "2", "3", "4"]);
+    const data = chartData(columns, rows, columnKinds(rows, columns.length), {
+      kind: "line",
+      x: 0,
+      values: [1, 2, 3, 4],
+    });
+    expect(data.rows[0]!.x).toBe(1);
+    expect(data.rows.at(-1)!.x).toBe(250);
+    expect(CHART_WORDS.cut(data)).toBe(
+      "The chart draws the first 250 rows along the horizontal axis, leaving 2 more in the table.",
     );
   });
 

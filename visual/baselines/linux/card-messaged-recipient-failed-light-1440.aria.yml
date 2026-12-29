@@ -1,5 +1,7 @@
 - group:
   - text: "Messaged Marlow · Write a two-line entry for the house log: the weekly backup finished, 41 GB across three machines. Recipient failed"
+  - button "Open this message in Marlow's task": Open in Marlow
+  - button "Raw"
   - list:
     - listitem:
       - text: Otto sent
@@ -7,6 +9,4 @@
       - paragraph: "Write a two-line entry for the house log: the weekly backup finished, 41 GB across three machines."
     - listitem:
       - text: Marlow
-      - paragraph: Marlow received it, and its run for this message then failed.
-  - button "Open this message in Marlow's task": Open in Marlow
-  - button "Raw"
+      - paragraph: Marlow's run for this message failed.

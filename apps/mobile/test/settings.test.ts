@@ -8,7 +8,9 @@ import {
   figureOf,
   gatewayStamp,
   initialState,
+  longRestartLine,
   MAX_LIMIT_TEXT_CHARS,
+  notBackLine,
   parseLimits,
   QUIET_HOURS_DEFAULT,
   type BridgeCommand,
@@ -62,6 +64,7 @@ import {
 } from "../../../packages/ui/src/setup/first-run-words.ts";
 import { Bar } from "../src/screens/Usage.tsx";
 import { Access } from "../src/components/Access.tsx";
+import { NATIVE_ACCENT } from "../src/components/ui.tsx";
 import { createSwitchSaves } from "../src/switch-saves.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { themeFor, ThemeContext, useAppearance } from "../src/theme/index.ts";
@@ -2767,6 +2770,46 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
   });
 
+  describe("OpenCode's free models", () => {
+    const FREE_LINE =
+      "The companies behind these models may use your chats to improve them. Don't send anything private.";
+    const offered = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [
+          account("claude:claude", {}),
+          account("opencode:opencode", { status: "unknown", freeModels: "offered" }),
+        ],
+        bindings: [],
+      },
+    };
+    const opened = (connection = connected) => {
+      const send = vi.fn(async (_command: BridgeCommand): Promise<unknown> => undefined);
+      const { renderer } = settings(send, connection, null, () => {}, undefined, true, {}, offered);
+      press(renderer, "providers-open");
+      const free = (id: string) =>
+        renderer.root.findAll((node) => node.props.testID === `provider-free-models-${id}`);
+      return { renderer, send, free };
+    };
+
+    it("#5740: OpenCode's row in Providers says what its free models may do with chats above Use free models, and only that press chooses them", () => {
+      const { renderer, send, free } = opened();
+      // The line comes first, then the one button.
+      expect(textOf(free("opencode:opencode")[0]!)).toBe(`${FREE_LINE}Use free models`);
+      expect(free("claude:claude")).toEqual([]);
+      expect(send.mock.calls.map(([command]) => command.type)).not.toContain("useFreeModels");
+      press(renderer, "provider-free-models-opencode:opencode-use");
+      expect(send).toHaveBeenLastCalledWith({ type: "useFreeModels" });
+    });
+
+    it("#5740: in Providers only the owner can choose OpenCode's free models; anyone else reads why", () => {
+      const { renderer, free } = opened({ ...connected, cantRunComputer: true });
+      expect(textOf(free("opencode:opencode")[0]!)).toBe("Not set up. Only the owner can do this.");
+      expect(byRole(renderer, "button", "Use free models")).toEqual([]);
+    });
+  });
+
   it("#5615: a signed-out agent the engine signs in by a code has Sign in in place of its command, which asks how, sends the account chosen and shows the code; an engine from before keeps the command", async () => {
     const kiro = {
       agent: "kiro",
@@ -2865,6 +2908,60 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(
       old.renderer.root.findAll((node) => node.props.testID === "providers-sign-in-start-kiro"),
     ).toEqual([]);
+  });
+
+  it("#5929: switching sign-ins on iPhone stops the displaced one and leaving stops the second", async () => {
+    const agents = ["kiro", "copilot"] as const;
+    const starts = agents.map(() => Promise.withResolvers<unknown>());
+    const send = vi.fn(async (command: BridgeCommand) => {
+      if (command.type === "signInAgent") return starts[command.agent === "kiro" ? 0 : 1]!.promise;
+    });
+    const { renderer } = settings(
+      send,
+      { ...connected, clientId: "phone" },
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      {
+        accounts: {
+          ...accounts,
+          accounts: agents.map((agent) => account(`${agent}:${agent}`, { status: "missing" })),
+          bindings: [],
+        },
+        engineAgents: agents.map(
+          (agent) => ({ agent, signsInBy: "code", signInCommand: "login" }) as EngineAgent,
+        ),
+      },
+    );
+    press(renderer, "providers-open");
+    for (const agent of agents) press(renderer, `providers-sign-in-start-${agent}`);
+    const answer = {
+      result: "started",
+      way: "device",
+      url: "https://example.invalid",
+      expiresAt: Date.now() + 60_000,
+    };
+    await act(async () => starts[1]!.resolve({ ...answer, code: "SECOND" }));
+    await act(async () => starts[0]!.resolve({ ...answer, code: "FIRST" }));
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-code-copilot" }))).toBe(
+      "SECOND",
+    );
+    act(() => renderer.unmount());
+    const calls = send.mock.calls
+      .map(([command]) => command)
+      .filter((command) => command.type === "signInAgent" || command.type === "stopAgentSignIn");
+    expect(calls.map((command) => command.type)).toEqual([
+      "signInAgent",
+      "stopAgentSignIn",
+      "signInAgent",
+      "stopAgentSignIn",
+    ]);
+    for (const index of [0, 2]) {
+      expect(calls[index]!.ref).toEqual(expect.any(String));
+      expect(calls[index + 1]).toEqual({ ...calls[index], type: "stopAgentSignIn" });
+    }
   });
 
   it("#5615: on iPhone, Cancel beside Kiro's code in Subscriptions stops its sign-in, and Sign in comes back once the engine has stopped it", async () => {
@@ -3697,7 +3794,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "ready",
       update: available,
       title: "Clawtrate 1.2.0 is available for Garden Mac",
-      line: "Updating restarts Clawtrate on Garden Mac for about a minute.",
+      line: "This usually takes about a minute. With a long chat history it can take longer.",
       buttons: [["Update Clawtrate on Garden Mac", { type: "updateEngine" }]],
     },
     {
@@ -3774,6 +3871,14 @@ describe("F-791: Update engine in iPhone Settings", () => {
       buttons: [],
     },
     {
+      name: "restarting, a long one",
+      update: { phase: "restarting", long: true },
+      state: { connection: { ...managing, status: "reconnecting" } },
+      title: "Garden Mac is restarting Clawtrate…",
+      line: longRestartLine(),
+      buttons: [],
+    },
+    {
       name: "updated",
       update: { phase: "updated", from: "1.0.0", to: "1.2.0" },
       state: { connection: { ...managing, serverVersion: "1.2.0" } },
@@ -3839,7 +3944,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       update: { phase: "failed", reason: "not-running", asked: true },
       state: { connection: { ...managing, status: "reconnecting" } },
       title: "Couldn't update Clawtrate on Garden Mac.",
-      line: "Clawtrate on Garden Mac hasn't come back after 5 minutes.",
+      line: notBackLine("Clawtrate on Garden Mac"),
       buttons: [again],
     },
   ];
@@ -4031,7 +4136,7 @@ describe("#3453: Settings as a system grouped list", () => {
     expect(form.type).toBe("Form");
     expect(modifierOf(form.props, "scrollContentBackground")).toBe("hidden");
     expect(modifierOf(form.props, "background")).toBe(c.bg);
-    expect(modifierOf(form.props, "tint")).toBe(c.accent);
+    expect(modifierOf(form.props, "tint")).toBe(NATIVE_ACCENT);
     expect(titles(renderer)).toEqual([SETTINGS_WORDS.title]);
     expect(groups(renderer)).toEqual([
       { title: "Gateway", rows: ["gateway-details-open"] },
@@ -4144,7 +4249,7 @@ describe("#3453: Settings as a system grouped list", () => {
         (node) => typeof node.type === "string" && node.props.testID === "recent-on-home",
       );
       expect(tinted(close), scheme).toBe(theme.c.text);
-      expect(tinted(toggle), scheme).toBe(theme.c.accent);
+      expect(tinted(toggle), scheme).toBe(NATIVE_ACCENT);
       expect(theme.c.text).not.toBe(theme.c.accent);
       act(() => renderer.unmount());
     }

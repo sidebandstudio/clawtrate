@@ -73,11 +73,13 @@ const GIVEN = `AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL
   AND COALESCE(json_extract(line_json, '$.kind'), '') <> 'bot-changed'`;
 
 /**
- * What was said in the task `?1` here, and what an import wrote after its last line
- * (`import/record.ts`), if it wrote none yet: never what a line says was brought over.
+ * The parts of a task that holds a chat brought over (`StateView.broughtFrom`): what was said in it
+ * here, and what was brought over.
  */
-const HERE = `AND (source IS NULL OR ordinal > COALESCE((SELECT max(ordinal) FROM messages
-  WHERE task_id = ?1 AND source LIKE 'import-line:%'), -9007199254740991))`;
+const PARTS = {
+  here: "AND source IS NULL",
+  brought: "AND source IS NOT NULL AND source NOT LIKE 'import-line:%'",
+};
 
 export function givenMessage(db: DatabaseSync, taskId: string, id: string): Message | undefined {
   const row = db
@@ -86,21 +88,41 @@ export function givenMessage(db: DatabaseSync, taskId: string, id: string): Mess
   return row === undefined ? undefined : toMessages(db, [row])[0];
 }
 
+/** What was brought over into the task from the message `id` on, at most `limit`, oldest first. */
+export function broughtSince(
+  db: DatabaseSync,
+  taskId: string,
+  id: string,
+  limit: number,
+): Message[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM messages WHERE task_id = ?1 AND role <> 'system' ${GIVEN} ${PARTS.brought}
+         AND ordinal >= (SELECT ordinal FROM messages WHERE task_id = ?1 AND id = ?2)
+       ORDER BY ordinal LIMIT ?3`,
+    )
+    .all(taskId, id, limit);
+  return toMessages(db, rows);
+}
+
 /**
  * The newest `limit` messages of the task before the message at ordinal `before` (or the newest of
  * all), oldest first, with the turns they belong to and those turns' items and requests. With
  * `atWork`, also every turn queued or running and every turn with an open request, whatever page
- * their messages are on.
+ * their messages are on. With `steps` false no items, and each turn that has some says so.
  */
 /**
- * The task's opening: its first message a bot's agent program was given, never a system line nor
- * one that a line says was brought over from another app. Read on its own, so it is known however
- * many messages came after it.
+ * The opening of a part of the task: its first message a bot's agent program was given, never a
+ * system line. Read on its own, so it is known however many messages came after it.
  */
-export function opening(db: DatabaseSync, taskId: string): Message | undefined {
+export function opening(
+  db: DatabaseSync,
+  taskId: string,
+  part?: keyof typeof PARTS,
+): Message | undefined {
   const row = db
     .prepare(
-      `SELECT * FROM messages WHERE task_id = ?1 AND role <> 'system' ${GIVEN} ${HERE}
+      `SELECT * FROM messages WHERE task_id = ?1 AND role <> 'system' ${GIVEN} ${part ? PARTS[part] : ""}
        ORDER BY ordinal LIMIT 1`,
     )
     .get(taskId);
@@ -110,12 +132,19 @@ export function opening(db: DatabaseSync, taskId: string): Message | undefined {
 export function page(
   db: DatabaseSync,
   taskId: string,
-  options: { limit: number; before?: number; atWork?: boolean; given?: boolean | "here" },
+  options: {
+    limit: number;
+    before?: number;
+    atWork?: boolean;
+    given?: boolean | keyof typeof PARTS;
+    steps?: boolean;
+  },
 ): Page {
   const { limit, before = Number.MAX_SAFE_INTEGER, atWork = false, given = false } = options;
+  const { steps = true } = options;
   // With `given`, only what a bot's agent program was given: no message of a person's (sent here,
-  // not imported) that has no handover mark. With `here`, of that only `HERE`.
-  const ungiven = given === "here" ? `${GIVEN} ${HERE}` : given ? GIVEN : "";
+  // not imported) that has no handover mark. With a part's name, of that only the part.
+  const ungiven = typeof given === "string" ? `${GIVEN} ${PARTS[given]}` : given ? GIVEN : "";
   const rows = db
     .prepare(
       `SELECT * FROM messages WHERE task_id = ?1 AND ordinal < ?2 ${ungiven}
@@ -140,10 +169,15 @@ export function page(
       JSON.stringify(turns.map((turn) => turn.id)),
     );
   const earlier = rows.length > limit;
+  const leftOut = new Set(
+    steps ? [] : ofTurns("SELECT turn_id FROM items").map((row) => String(row.turn_id)),
+  );
   return {
     messages,
-    turns,
-    items: ofTurns(ITEMS).map(toItem),
+    turns: steps
+      ? turns
+      : turns.map((turn) => (leftOut.has(turn.id) ? { ...turn, stepsLeftOut: true } : turn)),
+    items: steps ? ofTurns(ITEMS).map(toItem) : [],
     requests: ofTurns("SELECT * FROM requests").map(toRequest),
     earlier,
     // A bot's agent reads no calls: only what is served.

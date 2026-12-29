@@ -10,13 +10,14 @@
 import { taskLinkMarkdown, type Task } from "@clawtrate/core";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import * as Clipboard from "expo-clipboard";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MAX_QUOTE_CHARS } from "@clawtrate/core";
 import { AccessibilityInfo, Modal, ScrollView, TextInput, View } from "react-native";
 import { passageAt, QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
 import { CloseIcon } from "../components/icons.tsx";
+import { passageFill } from "../components/ReplyQuotes.tsx";
 import { Button, lineHeight, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { MESSAGE_ACTION_WORDS as W, selectedText } from "../presentation/message-actions.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
@@ -58,27 +59,44 @@ export function SelectText({
   whole: boolean;
   canUse?: (() => boolean) | undefined;
   onRetry?: (() => void) | undefined;
-  /** Where the connection writes: the words go into the composer as a block quote. */
-  onAddToChat: ((words: string) => void) | null;
+  /**
+   * Where the connection writes: the words go into the composer as a block quote, or nothing
+   * does and it says why.
+   */
+  onAddToChat: ((words: string) => string | null) | null;
   /** In a bot's reply, where the engine takes quotes and the connection writes. */
   quote?: {
     bot: string;
     /** The composer holds nothing else: Send may go with the passage alone. */
     offersSend: () => boolean;
-    /** False when the draft can't take another. */
-    onAdd: (passage: Passage, comment: string) => boolean;
-    /** Why it didn't go, or null once sent. */
-    onSend: (passage: Passage, comment: string) => Promise<string | null>;
+    /** Why the draft didn't take it, or null once added. */
+    onAdd: (passage: Passage, comment: string) => string | null;
+    /** Where an unsent comment and its passage wait once the sheet goes. */
+    keep: (passage: Passage, comment: string) => void;
+    /** Why it didn't go, or null once sent; `shown` says whether this sheet is still there. */
+    onSend: (passage: Passage, comment: string, shown: () => boolean) => Promise<string | null>;
   } | null;
   onClose: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const sheet = useSheetAnimation();
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const [quoting, setQuoting] = useState<{ passage: Passage; sends: boolean } | null>(null);
   const [comment, setComment] = useState("");
   const [quoteNote, setQuoteNote] = useState<string | null>(null);
+  const [addNote, setAddNote] = useState<string | null>(null);
   const [quoteSending, setQuoteSending] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // A comment typed for a quote is kept with its passage (`keep`) once the sheet goes while it
+  // holds it, by Done or with the chat (#5864). Add to draft and Send end it.
+  const unsent = useRef<(() => void) | null>(null);
+  useEffect(() => () => unsent.current?.(), []);
   // Only a whole reply's words can be checked against the engine's.
   const passage =
     quote && result && result.failure === undefined && selection
@@ -127,11 +145,7 @@ export function SelectText({
                 testID="quote-excerpt"
                 accessible
                 accessibilityLabel={`${quote.bot}: ${quoting.passage.text}`}
-                style={{
-                  borderLeftWidth: 2,
-                  borderLeftColor: c["accent-line"],
-                  paddingLeft: S["space-2"],
-                }}
+                style={passageFill(c)}
               >
                 <Txt size={S["text-sm"]} weight="medium" color="text-muted">
                   {quote.bot}
@@ -150,12 +164,16 @@ export function SelectText({
                 autoFocus
                 multiline
                 value={comment}
+                // The sheet closes once it is sent: words typed meanwhile would go with it.
+                editable={!quoteSending}
                 maxLength={MAX_QUOTE_CHARS}
                 placeholder={QUOTE_WORDS.comment}
                 placeholderTextColor={c["text-faint"]}
                 accessibilityLabel="Comment"
-                keyboardAppearance={scheme}
-                onChangeText={setComment}
+                onChangeText={(text) => {
+                  setComment(text);
+                  unsent.current = text.trim() ? () => quote.keep(quoting.passage, text) : null;
+                }}
                 style={{
                   maxHeight: 120,
                   fontFamily: FONTS.regular,
@@ -178,8 +196,10 @@ export function SelectText({
                   style={{ minHeight: TOUCH.taskRow }}
                   onPress={() => {
                     if (canUse?.() === false) return;
-                    if (quote.onAdd(quoting.passage, comment)) onClose();
-                    else setQuoteNote(QUOTE_WORDS.full);
+                    const refused = quote.onAdd(quoting.passage, comment);
+                    if (refused !== null) return setQuoteNote(refused);
+                    unsent.current = null;
+                    onClose();
                   }}
                 />
                 {quoting.sends && (
@@ -192,11 +212,17 @@ export function SelectText({
                       if (canUse?.() === false) return;
                       setQuoteSending(true);
                       setQuoteNote(null);
-                      void quote.onSend(quoting.passage, comment).then((refused) => {
-                        setQuoteSending(false);
-                        if (refused === null) onClose();
-                        else setQuoteNote(refused);
-                      });
+                      const kept = unsent.current;
+                      unsent.current = null;
+                      void quote
+                        .onSend(quoting.passage, comment, () => mounted.current)
+                        .then((refused) => {
+                          if (!mounted.current) return;
+                          setQuoteSending(false);
+                          if (refused === null) return onClose();
+                          unsent.current = kept;
+                          setQuoteNote(refused);
+                        });
                     }}
                   />
                 )}
@@ -213,7 +239,6 @@ export function SelectText({
       editable={false}
       multiline
       scrollEnabled={whole}
-      keyboardAppearance={scheme}
       onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
       style={{
         ...(whole ? { flex: 1, textAlignVertical: "top" } : {}),
@@ -299,6 +324,16 @@ export function SelectText({
             )}
           </>
         )}
+        {addNote && (
+          <Txt
+            testID="add-to-chat-note"
+            size={S["text-sm"]}
+            color="text-muted"
+            style={{ paddingHorizontal: S["space-4"] }}
+          >
+            {addNote}
+          </Txt>
+        )}
         {result && (
           <View
             style={{
@@ -316,8 +351,10 @@ export function SelectText({
                 style={{ minHeight: TOUCH.taskRow }}
                 onPress={() => {
                   if (canUse?.() === false) return;
-                  onAddToChat(selectedText(result.text, selection));
-                  onClose();
+                  const refused = onAddToChat(selectedText(result.text, selection));
+                  if (refused === null) return onClose();
+                  setAddNote(refused);
+                  AccessibilityInfo.announceForAccessibilityWithOptions(refused, { queue: true });
                 }}
               />
             )}

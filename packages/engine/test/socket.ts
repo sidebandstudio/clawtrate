@@ -1,7 +1,7 @@
 import { connect as connectTcp } from "node:net";
 import { join } from "node:path";
 import type { ScriptedAgent } from "@clawtrate/agents";
-import { expect, onTestFinished } from "vitest";
+import { afterAll, beforeAll, expect, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import {
   ENGINE_PROTOCOL,
@@ -18,6 +18,21 @@ export { freePort, listenOn } from "./ports.ts";
 export const SECRET = "owner-secret-4f1c-0b7e-49d2-a3c8-5e6f";
 
 export type Frame = Record<string, unknown>;
+
+/**
+ * For the top of a file whose tests start engines on Windows. An engine there starts a PowerShell to
+ * read folders through, unless one runs already. This keeps one through the file, so not every
+ * engine starts its own. It holds no folder between two reads, so nothing of one test reaches the next.
+ */
+export function keepFolderHelper(): void {
+  if (process.platform !== "win32") return;
+  let close: (() => Promise<void>) | undefined;
+  beforeAll(async () => {
+    const { prepareFolderReads } = await import("../src/bots/hold-windows.ts");
+    close = await prepareFolderReads();
+  });
+  afterAll(() => close?.());
+}
 
 /** Calls and people are on here, whatever `CALLS` and `PEOPLE` say, so their tests run while no build has them. */
 export async function serve(

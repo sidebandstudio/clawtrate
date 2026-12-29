@@ -370,7 +370,7 @@ describe("a bot that asks before changes, on Codex", () => {
   it("#5080: a line asked about whole can end after its turn", async () => {
     const asking = await Asking.start(FIRST_PLAN, windows, heldClock().clock);
     onTestFinished(() => asking.close());
-    asking.ask = () => Promise.resolve(true);
+    asking.ask = () => Promise.resolve({ yes: true });
     const line = "ls > a.txt";
     const input = { call: "call-1", turn: "turn", cwd: "/bots/ana", command: line };
     const response = await fetch(asking.url, {

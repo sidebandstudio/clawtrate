@@ -78,6 +78,7 @@ import {
   p8Text,
   LOCKS_FOLDER,
   prepare as preparing,
+  PUSH_SENDER_URL,
   releaseStateFolder,
   publish,
   takeReleaseLock,
@@ -955,13 +956,21 @@ describe("checking an app as it ships", () => {
   });
 });
 
-/** An app.asar whose main bundle holds each of `feeds` as its own string literal, as a build does. */
-async function compiledAsar(feeds: string[]): Promise<string> {
+/**
+ * An app.asar whose main bundle holds each of `feeds` as its own string literal, as a build does, and
+ * whose engine, a script beside it, holds `sender`.
+ */
+async function compiledAsar(feeds: string[], sender = PUSH_SENDER_URL): Promise<string> {
   const dir = tempDir("clawtrate-asar-");
   mkdirSync(join(dir, "app", "out", "main"), { recursive: true });
   writeFileSync(
     join(dir, "app", "out", "main", "index.js"),
     feeds.map((feed, index) => `const FEED_${index} = ${JSON.stringify(feed)};\n`).join(""),
+  );
+  mkdirSync(join(dir, "app", "out", "main", "chunks"));
+  writeFileSync(
+    join(dir, "app", "out", "main", "chunks", "engine.js"),
+    `const SENDER = ${JSON.stringify(sender)};\n`,
   );
   await createPackage(join(dir, "app"), join(dir, "app.asar"));
   return join(dir, "app.asar");
@@ -1169,6 +1178,7 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
       CLAWTRATE_ENGINE_VERSION: VERSION,
       CLAWTRATE_ENGINE_TEAM_ID: TEAM,
       CLAWTRATE_ENGINE_FEED: join(engine!.out, "engine-feed.json"),
+      CLAWTRATE_ENGINE_PUSH_URL: PUSH_SENDER_URL,
     });
   });
 
@@ -1210,6 +1220,27 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
       expect(text).toMatch(/Clawtrate\.app is not built with this release's engine package\.$/);
       expect(existsSync(join(place.staging, VERSION))).toBe(false);
     }
+  });
+
+  it("#6292: stages nothing from an app whose own engine isn't built with the sender", async () => {
+    for (const sender of ["", "https://push.example/notify"]) {
+      const asar = await compiledAsar([BETA_FEED_URL, enginePackageText("0.2.0")], sender);
+      const { runner } = tools(builds(place.appDir), {}, asar);
+      const text = await stopped(() => prepare(runner, NOW, place));
+      expect(text).toMatch(/Clawtrate\.app: its own engine is not built with https:\/\/\S+\.$/);
+      expect(existsSync(join(place.staging, VERSION))).toBe(false);
+    }
+  });
+
+  it("stages nothing from an app that has apps when CLAWTRATE_APPS=off asked for none", async () => {
+    vi.stubEnv("CLAWTRATE_APPS", "off");
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const { runner, seen } = tools(builds(place.appDir));
+    const text = await stopped(() => prepare(runner, NOW, place));
+    expect(text).toMatch(/its own engine was built with apps on, and CLAWTRATE_APPS asks for them/);
+    // The build was given the setting: only what it made is wrong.
+    expect(seen.env).toMatchObject({ CLAWTRATE_APPS: "off" });
+    expect(existsSync(join(place.staging, VERSION))).toBe(false);
   });
 
   it("#3814: stages nothing from a universal app whose x86_64 slice carries no sign-in settings", async () => {

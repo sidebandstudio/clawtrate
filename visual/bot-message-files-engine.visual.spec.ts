@@ -20,7 +20,12 @@ const FILES: AskedFile[] = [
 ];
 const SENT = FILES.map((file, index) => ({ ...file, id: `f${index + 1}` }));
 
-type Scene = "asks" | "sent" | "refused";
+/** Longer than the card's first words, so the card has it whole below them. */
+const LONG =
+  `${WORDS} Compare every region with the same months of last year, and tell me which ones moved ` +
+  "by more than a tenth.\n\nLeave the board notes as they are. I only want your view on them.";
+
+type Scene = "asks" | "goes" | "sent" | "refused";
 
 function folded(scene: Scene): Transcript {
   let sequence = 0;
@@ -95,6 +100,24 @@ function folded(scene: Scene): Transcript {
         status: "open",
         itemId: "i1",
         files: FILES.map(({ name, size }) => ({ name, size })),
+      }),
+    ],
+    goes: () => [
+      call("running", { askedBot: "Marlow", askedFiles: named.slice(0, 1) }),
+      event("request.changed", {
+        turnId: "u1",
+        requestId: "r1",
+        kind: "approval",
+        prompt: `Message Marlow with 1 file and part of the conversation so far: ${WORDS} Compare…`,
+        text: LONG,
+        options: [
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label: "Decline" },
+        ],
+        status: "open",
+        itemId: "i1",
+        files: FILES.slice(0, 1).map(({ name, size }) => ({ name, size })),
+        toBot: { chat: { messages: 12, part: true } },
       }),
     ],
     sent: () => [
@@ -176,6 +199,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-message-files-asks-dark-${size.name}.png`);
+    });
+
+    test("#6674: the card that asks lists all that goes: the whole message, its file and how much of the conversation", async ({
+      page,
+    }) => {
+      await show(page, "goes");
+      const card = page.getByTestId("approval-card");
+      await expect(card.getByRole("list", { name: "Files" }).getByRole("listitem")).toHaveText([
+        "Q3 revenue report.pdf2.3 MB",
+      ]);
+      await expect(
+        card.getByRole("list", { name: "From this chat" }).getByRole("listitem"),
+      ).toHaveText(["Part of the conversation so farnewest 12 messages"]);
+      await expect(card.getByText("I only want your view on them.")).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(card).toHaveScreenshot(`engine-message-goes-dark-${size.name}.png`);
     });
 
     test("#4325: the Messaged card lists the files under the message, each to open and save", async ({

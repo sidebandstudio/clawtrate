@@ -1134,13 +1134,12 @@ describe("#312: a copy killed on the way", () => {
   it(
     "after any change it makes on the disk, once or twice in a row, leaves the record and a whole copy, and a later copy and the dates leave nothing of its own but an empty file it never listed",
     async () => {
-      let tried = 0;
-      for (let step = 1; ; step += 1) {
+      /** Whether a copy in a home of its own could still be killed after its `step`th change. */
+      const killedAt = async (step: number): Promise<boolean> => {
         const { folder, kept, theirs } = keptHome();
-        if ((await killedCopy(folder, MADE + DAY, step)) === "done") break;
+        if ((await killedCopy(folder, MADE + DAY, step)) === "done") return false;
         // And the next start's copy, killed at the same step of its own.
         await killedCopy(folder, MADE + DAY + 1, step);
-        tried += 1;
         const at = `killed after step ${step}`;
         expect(recordSchema(folder), at).toBe(50);
         // The copy kept, or one a killed run made once it was whole.
@@ -1163,7 +1162,18 @@ describe("#312: a copy killed on the way", () => {
         expect(files(folder), at).toEqual(["record.sqlite", ...theirs, ...left].sort());
         expect(links(folder), at).toEqual([]);
         theirsKept(folder, theirs);
-      }
+        return true;
+      };
+      // Four at a time, as each step waits for two processes. Each takes the next step in order until
+      // one is past the last, so none before it is left out.
+      let last = 0;
+      let tried = 0;
+      const lanes = Array.from({ length: 4 }, async () => {
+        while (await killedAt((last += 1))) tried += 1;
+      });
+      // A step that fails waits for the others, whose processes still use their homes.
+      await Promise.allSettled(lanes);
+      await Promise.all(lanes);
       expect(tried).toBeGreaterThanOrEqual(8);
     },
     // A process of its own for each step starts slower on a loaded Windows runner.

@@ -193,7 +193,7 @@ describe("nobody asking", () => {
     engine.socket.terminate();
     await world.engine({}, own);
     await world.host.settled();
-    expect(since(before)).toEqual(cost([1, 1.05, 9, 0]));
+    expect(since(before)).toEqual(cost([1, 1.05, 10, 0]));
   });
 
   it("#4187: what Slack says of the bot's own message costs two requests and writes nothing", async () => {

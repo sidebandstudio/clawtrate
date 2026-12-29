@@ -1,0 +1,6 @@
+- region "Notifications":
+  - text: Notifications
+  - button "About Notifications"
+  - 'button "Notifications: Off for a while"': Off for a while
+  - switch "Notifications"
+  - alert: Couldn't keep this on this device.

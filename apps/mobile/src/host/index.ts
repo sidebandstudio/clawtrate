@@ -22,7 +22,7 @@ import {
   type NotificationResponse,
 } from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
-import type { ViewProps } from "react-native";
+import { Linking, Settings, type ViewProps } from "react-native";
 import { devEngineHint, type DevEngineHint, type SimulatorCheck } from "./dev-engine.ts";
 import { createEngineSessions, type EngineSessions } from "./engine-session.ts";
 import { createSocketFactory, type PinnedSockets, type WebSocketConstructor } from "./socket.ts";
@@ -30,7 +30,14 @@ import { prepareScanner, type ScannerStatus } from "./scanner.ts";
 import { createKeychainStore } from "./store.ts";
 import { READS_STORE } from "../reads-store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
-import { createPickers, type CameraCheck, type NativePaste, type Pickers } from "./pickers.ts";
+import {
+  createPickers,
+  openedFile,
+  type CameraCheck,
+  type NativePaste,
+  type PickedFile,
+  type Pickers,
+} from "./pickers.ts";
 import {
   apnsEnvironment,
   APPROVAL_ACTIONS,
@@ -83,6 +90,8 @@ export type IosHost = {
   push: PushHost | null;
   /** Notifications tapped, for the task each names (`host/push.ts`). */
   taps: Taps;
+  /** Files opened in Clawtrate from another app, such as a shared bot file. */
+  opened: Opened;
   /** Approvals answered from their notifications' actions (`host/push.ts`). */
   answers: NoticeAnswers;
 };
@@ -181,6 +190,31 @@ const iosTaps: Taps = {
   },
 };
 
+/** Each file opened in the app: the one that launched it, to the first listener only, then each. */
+export type Opened = (listener: (file: PickedFile) => void) => () => void;
+
+/** Where the scene keeps each file opened in the app (`config/with-opened-files.mjs`). */
+const OPENED_FILE = "clawtrate.openedFile";
+
+let launchFileTaken = false;
+const iosOpened: Opened = (listener) => {
+  // The app handles no links: of what iOS opens it with, only a copy of a file is its own (app.json).
+  const take = (url: unknown) => {
+    if (typeof url !== "string" || !url.startsWith("file:")) return;
+    // Taken, so the next launch doesn't open it again. A null never reaches iOS: the new
+    // architecture drops it on the way, so the key is emptied instead.
+    Settings.set({ [OPENED_FILE]: "" });
+    listener(openedFile(url));
+  };
+  // One that launched the app came before anything listened: only the scene kept it.
+  if (!launchFileTaken) {
+    launchFileTaken = true;
+    take(Settings.get(OPENED_FILE));
+  }
+  const subscription = Linking.addEventListener("url", ({ url }) => take(url));
+  return () => subscription.remove();
+};
+
 const iosAnswers: NoticeAnswers = {
   launched: () => {
     const answer = answerIn(getLastNotificationResponse());
@@ -212,6 +246,7 @@ declare const process: {
 
 export function createIosHost(): IosHost {
   const accessible = SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY;
+  const keychain = createKeychainStore(SecureStore, accessible);
   const secrets = createSecrets();
   const sharing = createSharing(iosShareSystem(requireNativeModule<NativeShare>("ClawtrateShare")));
   // What a run closed with the sheet open, or a delete that failed, left: gone before anything else.
@@ -221,7 +256,7 @@ export function createIosHost(): IosHost {
     randomUUID,
   );
   previews.sweep();
-  // Files chosen in an earlier launch and not sent: they don't outlast it (`attached.ts`).
+  // Copies an earlier launch left in the cache; those kept with a draft are elsewhere (`attached.ts`).
   const camera = requireNativeModule<CameraCheck>("ClawtrateCamera");
   const pickers = createPickers(camera, requireNativeModule<NativePaste>("ClawtratePaste"));
   pickers.sweep();
@@ -242,8 +277,10 @@ export function createIosHost(): IosHost {
               process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS === "1"
                 ? requireNativeModule<Briefs>("ClawtrateBriefs")
                 : null,
+            keychain,
           },
     taps: iosTaps,
+    opened: iosOpened,
     answers: iosAnswers,
     createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor, {
       native: fetch,
@@ -252,7 +289,7 @@ export function createIosHost(): IosHost {
     randomId: randomUUID,
     devEngine: devEngineHint(fetch),
     engineSessions: createEngineSessions(SecureStore, accessible, secrets.learn, READS_STORE),
-    keychain: createKeychainStore(SecureStore, accessible),
+    keychain,
     deviceModel: () => fetch.deviceModel(),
     simulator: fetch.isSimulator(),
     secrets,

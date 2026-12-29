@@ -44,7 +44,7 @@ import {
   TOOLS,
 } from "../src/index.ts";
 import { openDatabase } from "../src/schema.ts";
-import { createSituation } from "../src/situation.ts";
+import { createSituation, FIGURES_TEXT, NAMED_FILE_TEXT, TRASH_TEXT } from "../src/situation.ts";
 import { setMacAccess } from "../src/tools/mac-access.ts";
 import { setMacLevel } from "../src/tools/mac-level.ts";
 import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
@@ -822,6 +822,53 @@ it("#4187: the first use of an account in a request asks, once, and Allow for th
   expect(read(f)).toBe(2);
 });
 
+it("#5924: a calendar read whose times are wrong asks for no account and waits for none, and one put right asks", async () => {
+  const { f, linked } = await atWork();
+  const wrong = { from: "2026-12-22", to: "2026-12-23" };
+  const why = "Give from and to as ISO 8601 times";
+  const { turnId } = f.ask(linked, [
+    tool("read_calendar", { account: DESK, ...wrong }),
+    calendar("again"),
+  ]);
+  await f.card(turnId);
+  // The one with the wrong times is over before anyone is asked, and one beside the card too.
+  expect(f.calls(turnId)[0]).toMatchObject({
+    status: "failed",
+    detail: expect.stringContaining(why),
+  });
+  const other = await readsToo(f, wrong);
+  expect(other.result.isError).toBe(true);
+  expect(JSON.stringify(other)).toContain(why);
+  await f.press(turnId, "allow_request");
+  await f.over(turnId);
+  expect(f.calls(turnId).map((each) => each.status)).toEqual(["failed", "completed"]);
+  expect([f.requests(turnId).length, read(f)]).toEqual([1, 1]);
+});
+
+it.each(["decline", "allow_request", "a page"])(
+  "#5924: an account answered by %s once its address is another's is refused, in its own history",
+  async (option) => {
+    const { f, linked } = await atWork();
+    const home = await f.connect(HOME);
+    f.grant("calendar-read", "allow", home);
+    const { turnId } = f.ask(linked, [calendar()]);
+    await f.card(turnId);
+    const rename = f.db.prepare("UPDATE connections SET address = ? WHERE id = ?");
+    rename.run("nobody@example.com", f.desk);
+    rename.run(DESK, home);
+    // A web page read meanwhile closes the accounts, and the card with them.
+    if (option === "a page") f.answer(turnId, beside(f, turnId, WEB), "allow_once");
+    else await f.press(turnId, option);
+    await f.over(turnId);
+    expect(f.calls(turnId)[0]!.status).toBe("failed");
+    expect(read(f)).toBe(0);
+    const history = (connectionId: string) =>
+      f.record.readers()["connection.log"]!({ connectionId });
+    expect(history(f.desk)).toMatchObject({ value: { entries: [{ outcome: "blocked" }] } });
+    expect(history(home)).toMatchObject({ value: { entries: [] } });
+  },
+);
+
 it("#5135: a call that names no account asks for the one open to the bot, by its address", async () => {
   const { f, linked } = await atWork();
   const { turnId } = f.ask(linked, [tool("read_calendar"), say("Lunch.")]);
@@ -899,27 +946,31 @@ it("#4187: Don't allow refuses every use for the rest of the request, sending to
   expect([read(f), f.fake.sent]).toEqual([0, []]);
 });
 
+/** One more calendar read of the session's own, beside whatever its turn does. */
+const readsToo = (f: Engine, days: object = {}) => {
+  const { bearerToken, url } = f.opened[0]!.toolServer!;
+  return fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${bearerToken}`,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "read_calendar", arguments: { account: DESK, ...days } },
+    }),
+  }).then(async (response) => (await response.json()) as { result: { isError?: boolean } });
+};
+
 it("#4187: two uses at once ask once", async () => {
   const { f, linked } = await atWork();
   const { turnId } = f.ask(linked, asks("ls", "file_change", "notes.md"));
   await f.card(turnId);
   // Two calls of the session's own, side by side.
-  const { bearerToken, url } = f.opened[0]!.toolServer!;
-  const call = () =>
-    fetch(url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${bearerToken}`,
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: "read_calendar", arguments: { account: DESK } },
-      }),
-    }).then(async (response) => (await response.json()) as { result: { isError?: boolean } });
+  const call = () => readsToo(f);
   // A call that waits for the card listens to the record until its answer comes.
   const subscribe = f.record.subscribe.bind(f.record);
   const waiting = new Set<object>();
@@ -967,7 +1018,7 @@ it("#4187: no press in Slack or Discord sends an answer held to be read first", 
   await f.over(turnId);
   const { digest } = f.chat.waiting(APP)[0]!.reply!;
   for (const post of [true, false])
-    expect(f.chat.press(DM, linked.id, digest, post, "Ev-press")).toBe(false);
+    expect(f.chat.press(DM, linked.id, digest, post, "Ev-press")).toBe("waiting");
   expect(f.posts).toEqual([]);
   expect(f.chat.waiting(APP)).toHaveLength(1);
   // One that couldn't go is sent again by its own person alone.
@@ -1689,6 +1740,10 @@ it("#4187: the engine's own tools that show something from outside the chat clos
     "message_bot",
     "read_task",
     "list_tasks",
+    "list_apps",
+    "read_app",
+    "read_app_records",
+    "change_app_records",
     "start_brief",
     "publish_brief",
     "list_t3_threads",
@@ -2076,6 +2131,12 @@ it("#4187: it is told of no other bot, nor of the computer or the person's profi
   expect(told).not.toContain("message_bot");
   expect(told).toContain("their own private chat in Slack");
   expect(told).toContain("Today is");
+  // Its narrower limits come after what every bot is told of files and figures.
+  const limit = told.indexOf("those given to you in this chat, and nothing else.");
+  for (const words of [NAMED_FILE_TEXT, TRASH_TEXT, FIGURES_TEXT]) {
+    expect(told).toContain(words);
+    expect(limit).toBeGreaterThan(told.indexOf(words));
+  }
 });
 
 it("#4187: a session of another run in the chat can't be used by this one, nor this one's by another", async () => {

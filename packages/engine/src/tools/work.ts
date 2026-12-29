@@ -7,9 +7,9 @@ import { DECLINE } from "../turns/commands.ts";
 import { accountsClosedBy, SERVICE_NAMES, workIn } from "../turns/speaker.ts";
 import type { StateView } from "../types.ts";
 import { askQuestion } from "./ask-question.ts";
-import { NotAllowed, NOT_ANSWERED, STOPPED } from "./asking.ts";
+import { CHANGED, NotAllowed, NOT_ANSWERED, STOPPED } from "./asking.ts";
 import { openFor } from "./google-send.ts";
-import { refusedAccess, usedFor } from "./google.ts";
+import { namesNoDays, refusedAccess, usedFor } from "./google.ts";
 import { MEMORY_TOOLS_ELSEWHERE } from "./memory.ts";
 import { readTask } from "./read-task.ts";
 import { sendFile } from "./send-file.ts";
@@ -56,17 +56,21 @@ const NOT_ALLOWED =
   "The person didn't allow this account for this request. Nothing was done. Answer without it, and " +
   "don't ask for it again in this request.";
 
-/** Refuses a use of the person's accounts once their chat is closed to them, and tells the person. */
+/**
+ * Refuses a use of the person's accounts once their chat is closed to them, and tells the person.
+ * `shown`: the account its card names (`refusedAccess`).
+ */
 function heldToOpenChat(
   tool: Tool,
   input: Record<string, unknown>,
   { botId, commit, record }: ToolContext,
   turnId: string,
+  shown?: string,
 ): void {
   const how = record.view((state) => accountsClosedBy(state, turnId));
   if (how === undefined) return;
   commit("chat.closed", { turnId }, `chat:closed:${turnId}`);
-  refusedAccess(record, botId, tool.name, input);
+  refusedAccess(record, botId, tool.name, input, shown);
   throw new ToolRefusal(`${CLOSED[how]} ${TOLD}`);
 }
 
@@ -115,15 +119,18 @@ export async function allowedAccounts(
         state.connector(id) === workIn(state, turnId)?.person &&
         state.grantUse(id, botId, capability) === (sends ? "ask" : "allow"),
     );
+  /** In the history of the account the card names, whatever that one's address is by now. */
   const refuse = (error: ToolRefusal): never => {
-    refusedAccess(record, botId, tool.name, input);
+    refusedAccess(record, botId, tool.name, input, id);
     throw error;
   };
-  const stillOpen = () => heldToOpenChat(tool, input, context, turnId);
+  const stillOpen = () => heldToOpenChat(tool, input, context, turnId, id);
   const requestId = `${ACCOUNT_CARD}${id}`;
   const card = () => record.view((state) => state.request(turnId, requestId));
   if (!mayAsk) return;
   stillOpen();
+  // The tool says so itself, and nobody's yes would change it.
+  if (namesNoDays(tool.name, input)) return;
   if (sends && card()?.status !== "answered" && card()?.status !== "skipped") return;
   if (card() === undefined) {
     // The account as the record names it, never as the bot wrote it.
@@ -169,6 +176,8 @@ export async function allowedAccounts(
   const { optionId } = (card()?.answer ?? {}) as { optionId?: unknown };
   if (optionId !== ALLOW_REQUEST && optionId !== ANSWER_FIRST)
     return refuse(new NotAllowed(NOT_ALLOWED));
+  if (record.view((state) => state.connectionFor(address)?.id) !== id)
+    return refuse(new NotAllowed(CHANGED));
   // Anything can have changed while the card waited: a web page read meanwhile closes the accounts.
   held();
   stillOpen();

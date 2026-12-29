@@ -8,13 +8,15 @@ import type {
   Bot,
   BotRulesChange,
   ClawtrateBridge,
+  Task,
   WorkspaceEntry,
   WorkspacePage,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { rulePreview } from "./rule-preview.ts";
 import { AllowedList } from "./AllowedList.tsx";
 import { Select, StateDot } from "./parts.tsx";
 import {
@@ -24,7 +26,8 @@ import {
   ASK_FIRST_GROUP,
   askFirstAround,
   askFirstLead,
-  askHoldsLine,
+  hasAskRule,
+  askHolds,
   type AskOffer,
   askRows,
   cantAskNote,
@@ -39,8 +42,6 @@ import {
   ruleChoices,
   ruleRows,
   rulesLead,
-  statusWord,
-  stopsLine,
   toolChoices,
   takenIn,
   toolsLater,
@@ -114,6 +115,7 @@ const TONES = { ok: "ok", warn: "warn", bad: "danger" } as const;
 
 export function BotRules({
   bot,
+  task = null,
   name,
   agent,
   decides,
@@ -125,6 +127,7 @@ export function BotRules({
   onBack,
 }: {
   bot: Bot;
+  task?: Task | null;
   name: string;
   /** The bot's agent program (`claude`, `codex`), for its statuses' words. */
   agent: string | null;
@@ -153,6 +156,7 @@ export function BotRules({
   onBack: () => void;
 }) {
   const bridge = useBridge();
+  const state = useClawtrateState();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [choice, setChoice] = useState("");
@@ -234,6 +238,11 @@ export function BotRules({
       return run(() => ask.save({ add: line.patterns, remove: taken }, "Rule added"));
     write(withRule(bot.rules, ...line.patterns), "Rule added", taken);
   };
+  const selected = choices.some((each) => each.value === choice);
+  const preview =
+    admin && selected && kind === "deny"
+      ? rulePreview(state, bot, task, agent, line?.patterns ?? [choice])
+      : null;
   const files = picked ?? bot.rules?.writeOnly ?? [];
   const off = !admin || busy;
   return (
@@ -302,22 +311,18 @@ export function BotRules({
             data-testid="bot-ask-first-tools"
           >
             {asked.map((row) => {
-              const stops = stopsLine(row, agent, bot, ask.offer, name);
-              const holds = stops === null ? askHoldsLine(row, bot, name) : null;
+              const { word, tone, line } = askHolds(row, agent, bot, ask.offer, name);
               return (
                 <li key={row.key} className="b-row">
                   <span className="b-row-main">
                     <span>{row.title}</span>
                     {row.detail && <small>{row.detail}</small>}
-                    {stops && <small>{stops}</small>}
-                    {holds && (
-                      <>
-                        <span className="b-rule-status">
-                          <StateDot tone={TONES.warn} word={statusWord("bypassable", agent)} />
-                        </span>
-                        <small>{holds}</small>
-                      </>
+                    {word && (
+                      <span className="b-rule-status">
+                        <StateDot tone={tone && TONES[tone]} word={word} />
+                      </span>
                     )}
+                    {line && <small>{line}</small>}
                   </span>
                   <button
                     type="button"
@@ -341,7 +346,9 @@ export function BotRules({
       {bot.allowed !== undefined && (
         <>
           <h4 className="b-group">{ALLOWED_LABEL}</h4>
-          <p className="b-hint">{allowedLead(name, bot.permissions !== "full", decides)}</p>
+          <p className="b-hint">
+            {allowedLead(name, bot.permissions !== "full", decides, hasAskRule(bot))}
+          </p>
           <AllowedList
             bot={bot}
             label={ALLOWED_LABEL}
@@ -389,12 +396,20 @@ export function BotRules({
           type="button"
           className="button"
           data-size="sm"
-          disabled={off || !choices.some((each) => each.value === choice)}
+          disabled={off || !selected}
           onClick={add}
         >
           Add
         </button>
       </div>
+      {preview && (
+        <div className="b-note" role="status">
+          <div className="b-row-main">
+            <span>{preview.summary}</span>
+            {preview.detail && <small>{preview.detail}</small>}
+          </div>
+        </div>
+      )}
       {cantAsk && <p className="b-hint">{cantAsk}</p>}
       {ruled && bot.tools === undefined && <p className="b-hint">{toolsLater(name)}</p>}
       {filesShown && (

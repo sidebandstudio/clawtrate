@@ -1,0 +1,18 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - status:
+    - heading "Restarting your bots on this Mac…" [level=2]
+    - paragraph: This is taking longer than usual. With a long chat history it can take up to 25 minutes. Your chats are safe.
+  - button "Open without them"
+  - button "Routines"
+  - button "This Mac, restarting."
+  - button "Settings"
+- status

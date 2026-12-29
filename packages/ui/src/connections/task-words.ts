@@ -21,8 +21,8 @@ export type Job = "draft" | "calendar";
 export const JOBS: Record<Job, { name: string; line: string; needs: readonly GoogleAbility[] }> = {
   draft: {
     name: "Prepare email drafts",
-    line: "Read Gmail and save drafts. Sending stays as it is.",
-    needs: ["read", "draft"],
+    line: "Save drafts in Gmail. Sending stays as it is.",
+    needs: ["draft"],
   },
   calendar: {
     name: "Check availability",
@@ -30,6 +30,13 @@ export const JOBS: Record<Job, { name: string; line: string; needs: readonly Goo
     needs: ["calendar-read"],
   },
 };
+
+/**
+ * What the job needs. Drafts need no reading: `reads` is the owner's own choice to give that too, so
+ * the bot can answer a message.
+ */
+const needsOf = (job: Job, reads: boolean): readonly GoogleAbility[] =>
+  job === "draft" && reads ? ["read", ...JOBS.draft.needs] : JOBS[job].needs;
 
 export const TASK_WORDS = {
   start: "Get started",
@@ -41,6 +48,8 @@ export const TASK_WORDS = {
   otherAsk: "I want you to work with an app that isn't connected here. The app is ",
   pick: "Pick a starting point. You'll see each change before it takes effect.",
   account: "Account",
+  readsLine: "Optional, so it can answer a message.",
+  alreadyOn: "Already on",
   adds: "This only adds missing permissions. You can review and adjust them individually.",
   back: "Back",
   review: "Review access",
@@ -64,9 +73,14 @@ export const TASK_WORDS = {
  * here, and is held by the account's sign-in or can be added. An engine that offers nothing here,
  * as to an owner who isn't on its own computer, refuses every Allow.
  */
-export const fits = (account: GoogleAccount, job: Job, offer: GoogleOffer | undefined): boolean =>
+export const fits = (
+  account: GoogleAccount,
+  job: Job,
+  offer: GoogleOffer | undefined,
+  reads = false,
+): boolean =>
   accountState(account, offer) === null &&
-  JOBS[job].needs.every(
+  needsOf(job, reads).every(
     (ability) =>
       offer?.groups.includes(GROUP_OF[ability]) === true &&
       (account.offered.includes(ability) || groupToAdd(account, ability, offer) !== null),
@@ -108,10 +122,11 @@ export function missingFor(
   bot: Pick<Bot, "id" | "name">,
   job: Job,
   offer: GoogleOffer | undefined,
+  reads = false,
 ): Missing[] {
   const allowed = allowedFor(account, bot.id);
   const before = renewFor(account, bot.id);
-  return JOBS[job].needs.flatMap((ability): Missing[] => {
+  return needsOf(job, reads).flatMap((ability): Missing[] => {
     if (!account.offered.includes(ability)) {
       const add = groupToAdd(account, ability, offer);
       return [{ ability, line: ACCESS_WORDS.notHeld, renew: false, add }];

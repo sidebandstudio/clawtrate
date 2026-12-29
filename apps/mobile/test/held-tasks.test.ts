@@ -1182,12 +1182,11 @@ describe("at the largest text size, in dark, and with Reduce Motion", () => {
     });
   });
 
-  it("in dark, the rename sheet and the field take the dark palette and keyboard", async () => {
+  it("in dark, the rename sheet and the field take the dark palette", async () => {
     const made = await phone();
     const drawn = await draw(made, { dark: true });
     await choose((await hold(drawn, made.disk))!, "Rename");
     const field = one(drawn, "rename-field");
-    expect(field.props.keyboardAppearance).toBe("dark");
     expect(field.props.style).toMatchObject({
       backgroundColor: DARK["bg-raised"],
       color: DARK.text,
@@ -1395,11 +1394,12 @@ it("F-022: leaving an engine task keeps it unread until the person opens it agai
   await press(row(drawn, backups));
   expect(chat.sent("task.mark")).toEqual([{ taskId: disk, unread: true }]);
   expect(chat.task().unread).toBe(true);
+  const ifMarkedAt = chat.task().unreadMarker;
   await press(row(drawn, disk));
   await settle(() => chat.task().unread === false);
   expect(chat.sent("task.mark")).toEqual([
     { taskId: disk, unread: true },
-    { taskId: disk, unread: false },
+    { taskId: disk, unread: false, ifMarkedAt, readThrough: expect.any(Number) },
   ]);
 });
 

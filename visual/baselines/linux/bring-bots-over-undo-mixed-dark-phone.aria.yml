@@ -6,6 +6,7 @@
   - heading "Marlow" [level=1]
   - heading "Nothing here yet" [level=2]
   - paragraph: Ask Marlow anything. Bigger work can go in its own task.
+  - button "Fill in an example"
   - button "Attach files"
   - textbox "Message Marlow"
   - button "Send" [disabled]

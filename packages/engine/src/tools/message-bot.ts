@@ -7,6 +7,7 @@ import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { answersReply, cameBack, MAX_TASK_CHAIN } from "./record.ts";
 import { type OutgoingFile, readOutgoing, takeOutgoing } from "./outgoing.ts";
+import { chatGoing } from "../turns/chat-note.ts";
 import type { StoredEvent } from "../types.ts";
 import {
   defineTool,
@@ -74,11 +75,12 @@ export function engineCard(
 /**
  * The person's own message to the task for the turn that waits, or one that turn can't be given
  * and that waits for its end: the bot stops waiting for the other bot to read it. A message kept
- * for when the bot is done, by a person who could have sent it now, ends nothing.
+ * for when the bot is done, by a person who could have sent it now, ends nothing. Nor does what a
+ * program said late of one it was given before (`message.answered-late`).
  */
 function personWrote(context: ToolContext, event: StoredEvent): boolean {
   if (event.taskId !== context.taskId) return false;
-  if (event.kind === "message.steered") return true;
+  if (event.kind === "message.steered") return event.payload.late !== true;
   if (event.kind !== "message.sent" || event.payload.byClient !== true) return false;
   if (event.payload.status === "steered") return true;
   return context.record.view((state) => state.runningTurn(context.taskId)?.canSteer) === false;
@@ -163,10 +165,10 @@ const startOf = (
 export const messageBot = defineTool({
   name: "message_bot",
   description:
-    "Sends a message to another bot: it starts a new task of that bot, marked as coming from you, " +
-    "which that bot works on by itself. On another computer you can only message bots working " +
-    "on that same computer. Your message is all it is given of this task, so say " +
-    "what it needs. files sends that bot its own copies of files, from your folder or from what " +
+    "Sends a message from you as a new task for another bot to do on its own. On another " +
+    "computer you can only message bots on that computer. Include the details the bot needs " +
+    "each time. Only in an open team chat may it also get recent messages, sometimes just the " +
+    "new ones. files sends that bot its own copies of files, from your folder or from what " +
     `the person gave you in this chat: at most ${MAX_MESSAGE_FILES}, and when one can't go, ` +
     "neither do the others nor the message. " +
     "With wait, holds until that bot's first turn ends and returns its reply; " +
@@ -188,11 +190,19 @@ export const messageBot = defineTool({
       .optional()
       .describe(
         "Files to send with it: each a path inside your folder, such as out/report.pdf, or the " +
-          "path you were told of a file the person gave you in this chat.",
+          "path you were told of a file the person gave you in this chat. Naming a file in message " +
+          "doesn't send it.",
       ),
   },
   async outgoing({ files = [] }, context) {
     return files.length === 0 ? undefined : readOutgoing(context, files);
+  },
+  sends({ bot }, { record, taskId, turnId }) {
+    return record.view((state) => {
+      const [source, target] = [state.task(taskId), botNamed(state.bots(), bot)];
+      if (source === undefined || target === undefined || turnId === undefined) return undefined;
+      return chatGoing(state, { source, target, turnId });
+    });
   },
   refusal({ bot, message, wait = false }, context) {
     const files = context.approved;
@@ -227,7 +237,10 @@ export const messageBot = defineTool({
         // Reading them takes time: nothing goes out for a run that was stopped or ended meanwhile.
         if (context.signal.aborted || !goesOn(context)) return refuse(RUN_OVER);
       }
-      const payload = startOf(target.id, message, release === undefined, taken?.files);
+      const payload = {
+        ...startOf(target.id, message, release === undefined, taken?.files),
+        ...(context.approvedChat && { chatApproved: context.approvedChat }),
+      };
       asked = startCounted(context, payload, "message_bot");
       if (!asked.found) context.tellStarted?.(asked.taskId);
       const turnId = asked.firstTurnId;

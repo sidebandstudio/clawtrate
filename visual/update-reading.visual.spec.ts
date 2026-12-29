@@ -96,6 +96,7 @@ const holdUpdateReads = () => {
         chooseTrack: (track) => send("choose " + track),
         setBackgroundDownload: (on) => send("background " + on),
         setIdleInstall: (on) => send("idle " + on),
+        moveToApplications: async () => {},
       };
     },
   });

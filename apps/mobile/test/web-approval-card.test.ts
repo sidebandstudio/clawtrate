@@ -209,6 +209,14 @@ describe("#4918: a command on iPhone", () => {
     expect(card.text("approval-call")).toBe("water --key ••• [U+202E]all");
   });
 
+  it("#5080: a waiting command keeps its line breaks, and what hides is written out", async () => {
+    const command = "sort beds.csv\nuniq \u202Eall";
+    const card = await drawn(runs(command), command);
+    expect(card.text("approval-asked")).toBe("sort beds.csv\nuniq [U+202E]all");
+    await card.details();
+    expect(card.text("approval-call")).toBe("sort beds.csv\nuniq [U+202E]all");
+  });
+
   it("#4918: once answered the card is as it was, and a file change shows no command", async () => {
     const command = "sort beds.csv\nuniq \u202Eall";
     const answered = await drawn(runs(command), "Count the beds", true);

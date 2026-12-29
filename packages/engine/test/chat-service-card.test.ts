@@ -140,12 +140,47 @@ it("#4187: Don't post keeps the answer in Clawtrate alone", async () => {
   expect(service.texts()).toEqual([]);
 });
 
+it("#5846: a press on an answer that newer ones let go isn't told that somebody settled it", async () => {
+  const { card, engine, linkId, service } = await asked();
+  for (let n = 2; n <= 6; n += 1) {
+    service.deliver(linkId, { threadId: `100.${n}` });
+    await soon(() => expect(service.cards()).toHaveLength(n));
+  }
+  // At Slack only a press changes the card itself.
+  const gone = { as: "card-gone", card, posted: false };
+  await soon(() => expect(service.sends.map(({ what }) => what)).toContainEqual(gone));
+  for (const which of ["post", "dont"] as const)
+    expect(await service.got(press(service, linkId, card, which))).toBe("let-go");
+  // A no in Clawtrate did settle its answer.
+  const [next, ...rest] = await engine.waiting();
+  await engine.call("dismiss", { seq: next!.seq });
+  const pressed = press(service, linkId, next!.reply!.digest, "post");
+  expect(await service.got(pressed)).toBe("duplicate");
+  expect(rest).toHaveLength(4);
+  expect(service.texts()).toEqual([]);
+});
+
+it("#5846: an answer whose Post was pressed stays settled when Stop ended it before it went", async () => {
+  const { card, engine, linkId, service } = await asked();
+  service.sending = ({ what }) =>
+    what.as === "post" ? new Promise(() => {}) : { outcome: "posted" };
+  expect(await service.got(press(service, linkId, card, "post"))).toBe("running");
+  service.ready = { stopped: [{ linkId, threadId: "100.1" }] };
+  const before = service.signedIn.length;
+  service.cut();
+  await engine.call("retry");
+  await soon(() => expect(service.signedIn).toHaveLength(before + 1));
+  expect(await service.got(press(service, linkId, card, "post"))).toBe("duplicate");
+  expect(await engine.waiting()).toEqual([]);
+  expect(service.texts()).toEqual([]);
+});
+
 it("#4187: a press for other words, from someone else or for another place posts nothing", async () => {
   const { card, engine, linkId, service } = await asked();
   for (const over of [{ senderId: "U2" }, { placeId: "C2" }, { workspaceId: "W2" }])
     expect(await service.got(press(service, linkId, card, "post", over))).toBe("duplicate");
   for (const which of ["post", "dont"] as const)
-    expect(await service.got(press(service, linkId, "other-words", which))).toBe("duplicate");
+    expect(await service.got(press(service, linkId, "other-words", which))).toBe("let-go");
   await expect(engine.call("post", { seq: 1, digest: "other-words" })).rejects.toThrow(
     "has changed",
   );
@@ -179,6 +214,33 @@ it("#4187: a card nobody could be shown stays in Clawtrate, where it can still b
   ).resolves.toEqual({ outcome: "posted" });
   expect(service.texts()).toEqual(["The light is on."]);
 });
+
+it.each(["is back", "started again"])(
+  "#5721: a card that went as the line was cut goes again as the same one once its engine %s",
+  async (what) => {
+    const service = await chatService();
+    const engine = await chatEngine(service);
+    const linkId = await engine.link(CHANNEL.placeId);
+    const cards = () => service.sends.filter((send) => send.what.as === "card");
+    service.sending = (send) => (send.what.as === "card" ? "lost" : { outcome: "posted" });
+    service.deliver(linkId, { threadId: "100.1" });
+    await soon(() => expect(cards()).toHaveLength(1));
+    await soon(() => expect(engine.links()?.reachable).toBe(false));
+    service.sending = () => ({ outcome: "posted" });
+    if (what === "is back") engine.clock.advance(60_000);
+    else {
+      await engine.close();
+      await chatEngine(service, { home: engine.home });
+    }
+    await soon(() => expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "done" }));
+    // The service takes an id once, and none that is half a day old: it may have forgotten that.
+    const [first, again, ...rest] = cards();
+    expect(rest).toEqual([]);
+    expect(again!.sendId).toBe(first!.sendId);
+    expect(again!.at).toBeLessThanOrEqual(first!.at);
+    expect(service.cards()).toHaveLength(1);
+  },
+);
 
 it("#4187: the person's own conversation answers without asking, unless others read there too", async () => {
   const service = await chatService();

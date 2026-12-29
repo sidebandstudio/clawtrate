@@ -62,6 +62,7 @@
     - listitem:
       - button "Show all 8 bots": All 8 bots
   - status
+  - button "Bot teams"
   - button "Routines"
   - button "This Mac, running."
   - button "Settings"
@@ -114,5 +115,6 @@
   - button "Attach files"
   - textbox "Message Pip the Coordinator"
   - button "Stop everyone in Real estate": Stop all
+  - text: Runs on Claude Code
   - status
 - status

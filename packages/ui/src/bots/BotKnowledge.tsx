@@ -22,6 +22,7 @@ import {
   UploadIcon,
 } from "../icons.tsx";
 import { noteFilesChanged } from "../files-read.ts";
+import { noteMemoryChanged } from "../memory/memory-changes.ts";
 import { stillMotion } from "../rail-motion.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { holdWords } from "../unsent-here.ts";
@@ -47,6 +48,7 @@ import {
   listFailed,
   LOADING,
   MEMORY_KIND,
+  MEMORY_NOT_REMOVED,
   MEMORY_REMOVED,
   NO_TEXT,
   NOT_TEXT_FILE,
@@ -204,10 +206,17 @@ type Open =
   | { name: string; text: string }
   | { name: string; failed: "gone" | "other" }
   | { name: string; reading: true };
-/** A file's Remove card keeps the file as it was listed when the card opened. */
+/** A Remove card keeps the file or the memory as it was listed when the card opened. */
 type Confirm =
   | { kind: "file"; name: string; addedAt: number; missing: boolean }
-  | { kind: "memory"; id: string; from: ReferenceOrigin }
+  | {
+      kind: "memory";
+      row: string;
+      id: string;
+      revision: string | undefined;
+      entryId: string | undefined;
+      from: ReferenceOrigin;
+    }
   | { kind: "steps"; name: string };
 
 /** Whether the file listed now is the one a Remove card was opened for. */
@@ -215,6 +224,17 @@ const sameFile = (
   now: BotReferences["files"][number] | undefined,
   then: { addedAt: number; missing: boolean },
 ) => now !== undefined && now.addedAt === then.addedAt && (now.missing === true) === then.missing;
+
+/** Whether what a Remove card was opened for is listed as it was then. */
+const listedStill = (list: BotReferences, then: Exclude<Confirm, { kind: "steps" }>) =>
+  then.kind === "file"
+    ? sameFile(
+        list.files.find((each) => each.name === then.name),
+        then,
+      )
+    : list.memory.some((each) => each.id === then.id && each.revision === then.revision);
+const rowOf = (what: Exclude<Confirm, { kind: "steps" }>) =>
+  what.kind === "file" ? `file:${what.name}` : what.row;
 
 export function KnowledgePage({
   botId,
@@ -276,7 +296,7 @@ export function KnowledgePage({
   const [reads, setReads] = useState(0);
   const [options, setOptions] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
-  // The file whose Remove card closed because the file changed.
+  // The row whose Remove card closed because its file changed.
   const [notRemoved, setNotRemoved] = useState<string | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
   // Whether the open file was asked for from the chat: the page then has room to start at it.
@@ -325,32 +345,29 @@ export function KnowledgePage({
       page.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(key)}"]`) ??
       listHead.current
     )?.focus(options);
-  /** Why a Remove card closed by itself, from the file as it is listed now. */
-  const notRemovedWords = (shown: string) => {
+  /** Why the Remove card of `row` closed by itself, for a file from how it is listed now. */
+  const notRemovedWords = (row: string) => {
+    if (row.startsWith("memory:")) return MEMORY_NOT_REMOVED;
+    const shown = row.slice("file:".length);
     const now = read?.files.find((each) => each.name === shown);
     return now === undefined
       ? fileGoneTitle(shown, name)
       : notRemovedLine(shown, name, now.missing === true);
   };
-  // A Remove card for a file closes once the list shows that file changed or gone, and the page says
-  // why. Its own removal, while it is out, is no such change.
+  // A Remove card for a file or a memory closes once the list shows it changed or gone, and the page
+  // says why. Its own removal, while it is out, is no such change.
   useEffect(() => {
-    if (confirm?.kind !== "file" || read === null || busy) return;
-    if (
-      sameFile(
-        read.files.find((each) => each.name === confirm.name),
-        confirm,
-      )
-    )
-      return;
+    if (confirm === null || confirm.kind === "steps" || read === null || busy) return;
+    if (listedStill(read, confirm)) return;
+    const row = rowOf(confirm);
     // The keyboard was on the card, or on a row that went with it.
     const at = document.activeElement;
     if (at === null || at === document.body || card.current?.contains(at))
-      focusRow(`file:${confirm.name}`, { preventScroll: true });
+      focusRow(row, { preventScroll: true });
     setConfirm(null);
     setError(null);
-    setNotRemoved(confirm.name);
-    announce(notRemovedWords(confirm.name));
+    setNotRemoved(row);
+    announce(notRemovedWords(row));
   });
 
   const stamp = () => screenStamp(bridge, shownStamp(connection));
@@ -448,6 +465,7 @@ export function KnowledgePage({
       // Refused or not, the list is what the engine has now: the page open then reads it again.
       answered();
       noteFilesChanged();
+      noteMemoryChanged();
     }
   };
 
@@ -514,13 +532,7 @@ export function KnowledgePage({
       if (what.kind === "file") {
         // The file is read again first: one changed or put back since the card opened stays.
         const now = await list();
-        if (
-          !sameFile(
-            now.files.find((each) => each.name === what.name),
-            what,
-          )
-        )
-          return;
+        if (!listedStill(now, what)) return;
         await bridge.invoke({
           type: "removeBotReference",
           botId,
@@ -534,13 +546,23 @@ export function KnowledgePage({
           setOpen(null);
         }
       } else if (what.kind === "memory") {
-        await bridge.invoke({
-          type: "changeMemoryItem",
-          botId,
-          id: what.id,
-          text: null,
-          stamp: await stamp(),
-        });
+        const { id, revision, entryId } = what;
+        await (revision === undefined
+          ? bridge.invoke({
+              type: "changeMemoryItem",
+              botId,
+              id,
+              text: null,
+              stamp: await stamp(),
+            })
+          : bridge.invoke({
+              type: "removeMemoryItem",
+              botId,
+              id,
+              revision,
+              ...(entryId === undefined ? {} : { entryId }),
+              stamp: await stamp(),
+            }));
       } else {
         await bridge.invoke({
           type: "removeBotSkill",
@@ -555,17 +577,17 @@ export function KnowledgePage({
       setOptions(null);
       listHead.current?.focus();
     } catch (failure) {
-      if (what.kind === "file") {
+      if (what.kind !== "steps") {
         // Refused because it changed since: the list, read again, closes the card and says so.
         const now = await list().catch(() => null);
-        const file = now?.files.find((each) => each.name === what.name);
-        if (now !== null && !sameFile(file, what)) return;
+        if (now !== null && !listedStill(now, what)) return;
       }
       setError(message(failure));
     } finally {
       // Refused or not, the list is what the engine has now.
       setReads((n) => n + 1);
       noteFilesChanged();
+      noteMemoryChanged();
       setRemoving(false);
     }
   };
@@ -573,6 +595,9 @@ export function KnowledgePage({
   const files = read?.files ?? [];
   // About you only while the bot uses the profile.
   const memory = (read?.memory ?? []).filter((each) => usesProfile || each.scope !== "personal");
+  // Two that read the same share an id, not a revision (#6390).
+  const memoryRow = ({ id, revision }: (typeof memory)[number]) =>
+    `memory:${memory.filter((other) => other.id === id).length > 1 ? revision : id}`;
   const steps = read?.steps ?? [];
   // A file listed as missing is gone or changed: the bot doesn't have it.
   const present = new Set(files.filter((each) => !each.missing).map((each) => each.name));
@@ -906,9 +931,11 @@ export function KnowledgePage({
             </div>
           </div>
         )}
-        {notRemoved !== null && !files.some((each) => each.name === notRemoved) && (
-          <p className="b-hint">{notRemovedWords(notRemoved)}</p>
-        )}
+        {notRemoved !== null &&
+          !files.some((each) => `file:${each.name}` === notRemoved) &&
+          !memory.some((each) => memoryRow(each) === notRemoved) && (
+            <p className="b-hint">{notRemovedWords(notRemoved)}</p>
+          )}
         {empty && <p className="b-hint">{NOTHING_GIVEN}</p>}
         {read !== null &&
           changes
@@ -950,9 +977,9 @@ export function KnowledgePage({
                           {fileGoneTitle(each.name, name)}
                         </span>
                       )}
-                      {notRemoved === each.name && (
+                      {notRemoved === key && (
                         <span className="kn-line" data-tone="warn">
-                          {notRemovedWords(each.name)}
+                          {notRemovedWords(key)}
                         </span>
                       )}
                     </span>
@@ -1014,7 +1041,7 @@ export function KnowledgePage({
               );
             })}
             {memory.map((each) => {
-              const key = `memory:${each.id}`;
+              const key = memoryRow(each);
               const fromFile = each.from.kind === "file" ? each.from.name : null;
               // Said only of the bot's own memory: an About you item may name another bot's file.
               const gone =
@@ -1033,6 +1060,11 @@ export function KnowledgePage({
                         {rowLine(MEMORY_KIND, name, each.from, each.scope === "personal")}
                       </span>
                       {gone !== null && <span className="kn-line">{fileGoneLine(gone)}</span>}
+                      {notRemoved === key && (
+                        <span className="kn-line" data-tone="warn">
+                          {notRemovedWords(key)}
+                        </span>
+                      )}
                     </span>
                     {admin && !each.cantChange && optionsButton(key, each.text.slice(0, 40))}
                   </div>
@@ -1042,7 +1074,16 @@ export function KnowledgePage({
                         type="button"
                         className="button"
                         data-size="sm"
-                        onClick={() => askRemove({ kind: "memory", id: each.id, from: each.from })}
+                        onClick={() =>
+                          askRemove({
+                            kind: "memory",
+                            row: key,
+                            id: each.id,
+                            revision: each.revision,
+                            entryId: each.entryId,
+                            from: each.from,
+                          })
+                        }
                       >
                         <TrashIcon aria-hidden="true" />
                         {REMOVE}
@@ -1050,7 +1091,7 @@ export function KnowledgePage({
                     </div>
                   )}
                   {confirm?.kind === "memory" &&
-                    confirm.id === each.id &&
+                    confirm.row === key &&
                     confirmCard(
                       key,
                       confirm,

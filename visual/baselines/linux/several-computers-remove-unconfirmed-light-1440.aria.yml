@@ -29,6 +29,7 @@
   - heading "box" [level=3]
   - text: Over SSH Connected
   - button "Switch to box": Switch
+  - paragraph: No bots yet
   - button "Remove Clawtrate from box…"
   - alertdialog "Remove Clawtrate from box?":
     - heading "Remove Clawtrate from box?" [level=2]

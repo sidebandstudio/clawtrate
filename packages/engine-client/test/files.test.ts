@@ -422,6 +422,28 @@ describe("the engine host's attachment store", () => {
     ]);
   });
 
+  it("#6052: a page that still shows a file has it kept past its time, and hears of one that is gone", async () => {
+    let now = 0;
+    const clock = () => now;
+    const store = new AttachmentStore({ newId: randomUUID, now: clock, ...ENGINE_ATTACHMENTS });
+    const { session, key, me } = await task(undefined, store);
+    const notes = Buffer.from("Water the roses on Tuesday.\n");
+    const [id, off] = [
+      hold(store, "notes.txt", "text/plain", notes),
+      hold(store, "beds.txt", "text/plain", notes),
+    ];
+    store.release([off]);
+    for (const minutes of [10, 20, 30]) {
+      now = minutes * 60_000;
+      const asked = { type: "keepAttachments" as const, attachmentIds: [id, off] };
+      expect(await session.apply(asked)).toEqual([off]);
+    }
+    const { messageId } = await send(session, key, "The notes", [id]);
+    await sentItem(me, key);
+    const file = persons(me, key).find((each) => each.id === messageId)!.files[0]!;
+    expect(await served(me, key, file.id)).toEqual(notes);
+  });
+
   it("keeps the gateway's ceilings and words without the engine's options", () => {
     const store = new AttachmentStore({ newId: randomUUID });
     expect(refusal(() => add(store, "big.png", "image/png", 7 * MB))).toEqual([

@@ -16,8 +16,6 @@ export const MAX_NOTICE_LINE_CHARS = 120;
 export const MAX_NOTICE_BODY_CHARS = 144;
 /** Notifications the host keeps for their choice at once; the oldest is closed first. */
 export const MAX_NOTICES_SHOWN = 16;
-/** "Finished." notices waiting to see whether the task asks or fails at once. */
-export const MAX_NOTICES_HELD = 16;
 /** Bots switched off kept on this device. */
 export const MAX_NOTIFICATIONS_OFF = 64;
 /** The longest bot id a switch is kept for, in characters, as the bridge takes one. */
@@ -134,8 +132,8 @@ export type NoticeView = {
   calling?: string | null;
 };
 
-/** The system's answer for Clawtrate: not asked yet (or not known), showing them, or off. */
-export type SystemNotifications = "unknown" | "on" | "off";
+/** A failed Windows notification says nothing about the system's notification setting. */
+export type SystemNotifications = "unknown" | "on" | "off" | "failed";
 
 export type NotificationsSnapshot = {
   /** Notifications on this device as a whole: on by default; false silences every event here. */
@@ -305,7 +303,7 @@ function readNow(state: NoticeState, read: ReadStamp | null | undefined): boolea
  * The gateway whose task rows `state` shows, read on its connection as it is now; null when the
  * rows were kept from an earlier connection, or the app isn't connected to a gateway it knows.
  */
-function rowsReadOn(state: NoticeState): string | null {
+export function rowsReadOn(state: NoticeState): string | null {
   const { connection } = state;
   return connection.status === "connected" &&
     connection.gatewayId !== null &&
@@ -328,6 +326,31 @@ export function noticeStillOpens(target: NoticeTarget, state: NoticeState): bool
   );
 }
 
+/** A notice's very task in `state`'s rows; the caller asks that they are read (`rowsReadOn`). */
+const taskIn = (
+  notice: Pick<TaskNotice, "botId" | "taskKey" | "sessionId">,
+  state: NoticeState,
+): Task | undefined =>
+  state.tasksByBot[notice.botId]?.find(
+    (each) => each.key === notice.taskKey && each.sessionId === notice.sessionId,
+  );
+
+/** On the engine's record a task waits, runs or is queued while any request of it is open. */
+const mayAsk = (task: Task | undefined): task is Task =>
+  task !== undefined && ["waiting", "running", "queued"].includes(task.status);
+
+/**
+ * Whether a notice's very task is over in `state`, or gone, so nothing it asked is open: all that
+ * tells a request without an id, from an engine before it named them (`asking`), has ended. False
+ * while the rows aren't read on the connection open now of the gateway it came from.
+ */
+export function noticeTaskOver(
+  notice: Pick<TaskNotice, "gatewayId" | "botId" | "taskKey" | "sessionId">,
+  state: NoticeState,
+): boolean {
+  return rowsReadOn(state) === notice.gatewayId && !mayAsk(taskIn(notice, state));
+}
+
 /**
  * Whether the request a question's or an approval's notice is about is settled in `state`: its
  * task's rows read on the connection open now of the gateway it came from, and that very task
@@ -343,12 +366,10 @@ export function requestSettled(
   state: NoticeState,
 ): boolean {
   if (notice.requestId === undefined || rowsReadOn(state) !== notice.gatewayId) return false;
-  const task = state.tasksByBot[notice.botId]?.find(
-    (each) => each.key === notice.taskKey && each.sessionId === notice.sessionId,
-  );
+  const task = taskIn(notice, state);
   if (notice.requestId.startsWith(serviceWaitId("")))
     return !openServiceWaits(task ?? {}).some(({ seq }) => serviceWaitId(seq) === notice.requestId);
-  if (task === undefined || !["waiting", "running", "queued"].includes(task.status)) return true;
+  if (!mayAsk(task)) return true;
   return task.openRequests !== undefined && !task.openRequests.includes(notice.requestId);
 }
 
@@ -559,9 +580,10 @@ export function createNotifier(options: NotifierOptions) {
   let before: NoticeState | null = null;
   // The gateway the states are of: its address and, once known, its identity.
   let gateway: { url: string | null; id: string | null } | null = null;
-  // At most `MAX_NOTICES_HELD`, each until its wait ends or its task's status changes. One whose
-  // task's end is still being checked has no timer: it waits for the check (`settling`), on the
-  // connection its rows were read on (`read`).
+  // At most one for each task the state lists, until its wait ends, its task's status changes or
+  // the task goes: however many end together, each waits. One whose task's end is still being
+  // checked has no timer: it waits for the check (`settling`), on the connection its rows were
+  // read on (`read`).
   const held = new Map<
     string,
     { timer: unknown; notice: TaskNotice; read?: NoticeState["discovery"]["tasksRead"] }
@@ -656,11 +678,10 @@ export function createNotifier(options: NotifierOptions) {
         release(notice.taskKey);
         // A run whose end is still being checked may yet have failed: nothing until it is known.
         if (notice.event === "finished" && options.settling?.(notice.taskKey)) {
-          if (held.size < MAX_NOTICES_HELD)
-            held.set(notice.taskKey, { timer: null, notice, read: state.discovery.tasksRead });
+          held.set(notice.taskKey, { timer: null, notice, read: state.discovery.tasksRead });
           continue;
         }
-        if (notice.event !== "finished" || held.size >= MAX_NOTICES_HELD) {
+        if (notice.event !== "finished") {
           options.show(notice);
           continue;
         }

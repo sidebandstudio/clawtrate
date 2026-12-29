@@ -11,7 +11,7 @@ import {
 } from "../src/attachments.ts";
 
 let counter = 0;
-const store = (options: { maxTotalBytes?: number; now?: () => number } = {}) =>
+const store = (options: { maxTotalBytes?: number; now?: () => number; ttlMs?: number } = {}) =>
   new AttachmentStore({ newId: () => `a-${(counter += 1)}`, ...options });
 const b64 = (bytes: number) => "A".repeat(Math.ceil(bytes / 3) * 4);
 
@@ -71,5 +71,44 @@ describe("attachment store (F-074, F-285)", () => {
     const later = files.add({ fileName: "b.txt", mimeType: "text/plain" }, 3, () => "AAAA");
     now = 16 * 60_000;
     expect(() => files.get([later.id])).toThrow(/no longer available/);
+  });
+
+  it("#6052: with no time limit, files wait for days, still within the bounds, and one let go frees its room", () => {
+    let now = 0;
+    const files = store({ now: () => now, ttlMs: Infinity });
+    const text = { fileName: "a.txt", mimeType: "text/plain" };
+    const all = Array.from({ length: 64 }, () => files.add(text, 3, () => "AAAA"));
+    now = 3 * 24 * 60 * 60_000;
+    expect(files.missing(all.map(({ id }) => id))).toEqual([]);
+    expect(() => files.check(text, 3)).toThrow("Too many files are waiting to be sent.");
+    files.release([all[0]!.id]);
+    expect(files.add(text, 3, () => "AAAA").fileName).toBe("a.txt");
+    expect(() => files.check(text, 3)).toThrow("Too many files are waiting to be sent.");
+  });
+
+  it("#6052: a time limit counts from the last word of the page that shows the file", () => {
+    let now = 0;
+    const files = store({ now: () => now });
+    const text = { fileName: "a.txt", mimeType: "text/plain" };
+    const { id } = files.add(text, 3, () => "AAAA");
+    for (now = 14 * 60_000; now < 60 * 60_000; now += 14 * 60_000)
+      expect(files.renew([id, "never-here"])).toEqual(["never-here"]);
+    // The computer slept: the page's word comes first as it wakes.
+    now += 8 * 60 * 60_000;
+    expect(files.renew([id])).toEqual([]);
+    expect(files.get([id])).toHaveLength(1);
+    now += 15 * 60_000;
+    expect(files.missing([id])).toEqual([id]);
+    expect(files.renew([id])).toEqual([id]);
+  });
+
+  it("#6052: a page that is gone takes its own files along, and no other's", () => {
+    const files = store({ ttlMs: Infinity });
+    const text = { fileName: "a.txt", mimeType: "text/plain" };
+    const [mine, other, none] = [1, 2, undefined].map(
+      (page) => files.add(text, 3, () => "AAAA", "home", page).id,
+    );
+    files.releasePage(1);
+    expect(files.missing([mine!, other!, none!])).toEqual([mine]);
   });
 });

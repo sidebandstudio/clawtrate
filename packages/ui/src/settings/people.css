@@ -199,6 +199,10 @@
   margin-top: 10px;
 }
 
+.pp-sheet .pp-key + .b-actions.phone-sheet-foot {
+  margin-top: 14px;
+}
+
 .pp-foot {
   margin-top: 18px;
 }
