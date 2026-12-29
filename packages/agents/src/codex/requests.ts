@@ -543,7 +543,8 @@ export function describeAsk(
           kind: "question",
           prompt: question.question,
           options: [
-            ...(question.options ?? []).map(({ label }) => ({ id: label, label })),
+            // A label can itself be "decline", the id reserved for skipping the question.
+            ...(question.options ?? []).map(({ label }, at) => ({ id: String(at + 1), label })),
             { id: DECLINE, label: "Skip" },
           ],
           freeText: question.isOther || !question.options?.length,
@@ -553,15 +554,13 @@ export function describeAsk(
           answers: Object.fromEntries(
             p.questions.map((question, index) => {
               const answer = answers[index];
-              const labels = (question.options ?? []).map(({ label }) => label);
-              const given = !answer
-                ? []
-                : "text" in answer
-                  ? [answer.text]
-                  : answer.optionId !== DECLINE || labels.includes(DECLINE)
-                    ? [answer.optionId]
-                    : [];
-              return [question.id, { answers: given }];
+              const value =
+                !answer || ("optionId" in answer && answer.optionId === DECLINE)
+                  ? undefined
+                  : "text" in answer
+                    ? answer.text
+                    : question.options?.[Number(answer.optionId) - 1]?.label;
+              return [question.id, { answers: value === undefined ? [] : [value] }];
             }),
           ),
         }),

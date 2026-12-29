@@ -255,6 +255,24 @@ describe("the work item a Codex request waits on", () => {
     expect(events.map((event) => event.secret)).toEqual([true, undefined]);
   });
 
+  it("#7438: Skip leaves the answer empty even when Codex offers a choice called decline", () => {
+    const options = ["accept", "decline", "2"].map((label) => ({ label, description: "" }));
+    const question = { id: "q", header: "", question: "RSVP?", isOther: true, options };
+    const ask = describeAsk("item/tool/requestUserInput", { ...ids, questions: [question] })!;
+    const offered = ask.parts[0]!.options;
+    const answer = (optionId: string) => {
+      const asks = new OpenAsks();
+      asks.add(1, ask, { id: "u" } as never);
+      return asks.answer("1", { optionId }).reply?.result;
+    };
+    expect(offered.at(-1)).toEqual({ id: "decline", label: "Skip" });
+    expect(answer("decline")).toEqual({ answers: { q: { answers: [] } } });
+    for (const [index, { label }] of options.entries()) {
+      expect(answer(offered[index]!.id)).toEqual({ answers: { q: { answers: [label] } } });
+    }
+    expect(ask.reply([{ text: "decline" }])).toEqual({ answers: { q: { answers: ["decline"] } } });
+  });
+
   it("#6447: an answer Codex's question doesn't take leaves it waiting for another, and says so", () => {
     const options = [{ label: "Blue", description: "" }];
     const question = { header: "", question: "Which?", isOther: false, options, isSecret: true };
@@ -263,11 +281,12 @@ describe("the work item a Codex request waits on", () => {
     const asks = new OpenAsks();
     asks.add(1, ask, { id: "u" } as never);
     expect(() => asks.answer("1", { text: "Red" })).toThrow(NotTakenError);
-    expect(asks.answer("1", { optionId: "Blue" }).reply?.result).toEqual({
+    const blue = { optionId: ask.parts[0]!.options[0]!.id };
+    expect(asks.answer("1", blue).reply?.result).toEqual({
       answers: { q: { answers: ["Blue"] } },
     });
     // Once its reply went, nothing says Codex still waits.
-    const gone = () => asks.answer("1", { optionId: "Blue" });
+    const gone = () => asks.answer("1", blue);
     expect(gone).toThrow("no open request");
     expect(gone).not.toThrow(NotTakenError);
   });
