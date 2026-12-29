@@ -527,6 +527,7 @@ type Answered =
       kind?: AskEndKind | RefusalKind;
       connectionId?: string;
       botIds?: string[];
+      oldest?: string;
     };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
 export type DirectCall = (
@@ -3010,6 +3011,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ...(answered.kind !== undefined && { kind: answered.kind }),
             ...(answered.connectionId !== undefined && { connectionId: answered.connectionId }),
             ...(answered.botIds !== undefined && { botIds: answered.botIds }),
+            ...(answered.oldest !== undefined && { oldest: answered.oldest }),
           }
         : { t: "answer", id, ok: true, value: answered.value };
     try {
@@ -4263,14 +4265,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           removed: () => deviceId !== undefined && devices.name(deviceId) === undefined,
         };
         // Only rows the app reads should count toward either usage limit. Take the kinds
-        // from this connection even if the request names its own.
+        // from this connection even if the request names its own. A page of history is measured
+        // before it is read, by what this person is sent of it.
         const request =
           frame.t === "read" && frame.kind === "usage.buckets"
             ? {
                 ...frame,
                 payload: { ...frame.payload, kinds: listed ? connection.kinds : undefined },
               }
-            : frame;
+            : history
+              ? {
+                  ...frame,
+                  payload: { ...frame.payload, accountsClosed: accountsClosed(connection) },
+                }
+              : frame;
         const call = () => direct(scopes, request, connection, caller, role);
         const answer = save ? withSaveCheck(record, checkSave(save, saves), call) : call();
         if (answer instanceof Promise) return void answer.then(reply);

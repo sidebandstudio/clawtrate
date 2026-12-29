@@ -195,9 +195,18 @@ async function allHanded(client: EngineClient, key: string): Promise<HandedFile[
   return all;
 }
 
+/** A file a person gave with a message of the task: only a save asks for one, never a read here. */
+const givenFile = (client: EngineClient, taskId: string, id: string) =>
+  client
+    .record(taskId)
+    ?.messages.filter((message) => message.role === "person" && !message.fromBot)
+    .flatMap((message) => message.files)
+    .find((file) => file.id === id);
+
 /**
- * A file the task's conversation shows from a bot, for the host to save: its name as the conversation
- * shows it, its size as the engine gave it, and its bytes from the first, a `task.file` read at a time.
+ * A file the task's conversation shows, a bot's or one a person gave, for the host to save: its name
+ * as the conversation shows it, its size as the engine gave it, and its bytes from the first, a
+ * `task.file` read at a time.
  * The task must be one this client follows, or one an exchange read here gave the file of, and every
  * read is held to the engine `stamp` names: once another engine or none is connected, the next read
  * throws, as do a refused read, a piece that isn't where the last one ended and one that isn't
@@ -217,7 +226,8 @@ export function handedForSave(
     listed
       .get(client)
       ?.get(taskId)
-      ?.find((each) => each.id === fileId);
+      ?.find((each) => each.id === fileId) ??
+    givenFile(client, taskId, fileId);
   if (file === undefined) throw new Error(FILE_FAILED);
   if (shown?.gone) throw new Error(FILE_GONE);
   const from = shown?.taskId ?? taskId;

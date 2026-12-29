@@ -1445,6 +1445,71 @@ describe("reads", () => {
     expect(bad).not.toHaveProperty("oldest");
   });
 
+  it("#5980: a page too large to put together is refused by its sizes, and the connection stays", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    const does = (kind: string, payload: Record<string, unknown>) =>
+      expect(run(record, kind, payload).receipt.status).toBe("accepted");
+    for (const n of [1, 2, 3]) {
+      say(record, taskId, `Message ${n}`);
+      const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+      does("turn.begin", { turnId });
+      const step = { turnId, kind: "command", title: "ls", status: "completed" };
+      for (let i = 0; n === 2 && i < 5; i += 1)
+        does("turn.item", { ...step, itemId: `step-${i}`, detail: "y" });
+      does("turn.message", { turnId, messageId: `reply-${n}`, text: `Reply ${n}`, whole: true });
+      does("turn.end", { turnId, status: "finished" });
+    }
+    const ids = record.snapshot(taskId).messages.map((message) => message.id);
+    // Steps no answer can be made of, as hundreds of megabytes of them are: reading one fails.
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.prepare("UPDATE items SET detail_json = ?").run("y".repeat(1024 * 1024));
+    const peer = await owner((await serve(record)).port);
+    const from = { taskId, before: ids[4] };
+
+    const refused = await ask(peer, "task.history", { ...from, limit: 3 });
+    expect(refused).toMatchObject({ ok: false, reason: "too large", oldest: ids[1] });
+    // Then in smaller parts, as an app asks: on the same connection.
+    const bare = await ask(peer, "task.history", { ...from, limit: 3, steps: false });
+    expect(bare).toMatchObject({ ok: true, value: { items: [] } });
+    const above = await ask(peer, "task.history", { taskId, before: ids[2] });
+    expect(above).toMatchObject({
+      ok: true,
+      value: { messages: [{ id: ids[0] }, { id: ids[1] }] },
+    });
+
+    // Messages too large together are refused the same way, without their steps too.
+    const words = db.prepare("UPDATE messages SET text = ? WHERE id IN (?, ?)");
+    words.run("ü".repeat(1024 * 1024 + 1), ids[0]!, ids[1]!);
+    const long = await ask(peer, "task.history", { taskId, before: ids[2], steps: false });
+    expect(long).toMatchObject({ ok: false, reason: "too large", oldest: ids[0] });
+    const one = await ask(peer, "task.history", { taskId, before: ids[2], limit: 1 });
+    expect(one).toMatchObject({ ok: true, value: { messages: [{ id: ids[1] }] } });
+  });
+
+  it("#5980: a page that just fits is sent whole", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    for (const n of [1, 2]) say(record, taskId, `Message ${n}`);
+    const [first, second] = record.snapshot(taskId).messages.map((message) => message.id);
+    const peer = await owner((await serve(record)).port);
+    const read = () => ask(peer, "task.history", { taskId, before: second });
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const words = (length: number) =>
+      db.prepare("UPDATE messages SET text = ? WHERE id = ?").run("x".repeat(length), first!);
+    words(0);
+    const room = 4 * 1024 * 1024 - Buffer.byteLength(JSON.stringify(await read()));
+    // The frame's own id grows by a digit at most between the two reads.
+    words(room - 2);
+    expect(await read()).toMatchObject({ ok: true, value: { messages: [{ id: first }] } });
+    words(room + 2);
+    expect(await read()).toMatchObject({ ok: false, reason: "too large", oldest: first });
+  });
+
   it("#6643: a page read without its runs' steps has nothing of a command in them", async () => {
     const record = testRecord();
     const taskId = newTask(record);
