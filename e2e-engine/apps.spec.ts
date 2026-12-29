@@ -265,6 +265,8 @@ test("#7032: a tick on the old packing list keeps all ten ticks from the other d
     const first = page.getByTestId("app-card").frameLocator("iframe");
     const second = other.getByTestId("app-card").frameLocator("iframe");
     const note = first.getByRole("textbox");
+    const changed = page.getByText("Another device changed this page.");
+    const refresh = page.getByRole("button", { name: "Refresh", exact: true });
     await note.fill("Still typing");
     for (let i = 0; i < 10; i++) await second.getByRole("checkbox").nth(i).check();
     const saved = () =>
@@ -276,16 +278,30 @@ test("#7032: a tick on the old packing list keeps all ten ticks from the other d
     const items = async () => JSON.parse((await saved()).get("items")!);
     await expect.poll(items).toEqual([...Array(10).fill(true), false]);
     await expect(note).toHaveValue("Still typing");
+    await expect(changed).toBeVisible();
+    await expect(
+      page.getByText("What you typed and didn't save goes when you refresh."),
+    ).toBeVisible();
     await expect(first.locator("input:checked")).toHaveCount(0);
     await first.getByRole("checkbox").last().check();
     await expect.poll(items).toEqual(Array(11).fill(true));
     await expect(second.locator("input:checked")).toHaveCount(11);
     await expect(note).toHaveValue("Still typing");
     await first.getByText("Save note").click();
+    await refresh.click();
+    await expect(changed).toBeHidden();
     await expect(first.locator("input:checked")).toHaveCount(11);
     await expect(note).toHaveValue("Still typing");
 
     await expect(second.getByRole("textbox")).toHaveValue("Still typing");
+    await note.fill("Discard this");
+    await second.getByRole("checkbox").first().uncheck();
+    await expect(changed).toBeVisible();
+    await note.clear();
+    await note.blur();
+    await expect(changed).toBeHidden();
+    await expect(first.locator("input:checked")).toHaveCount(10);
+    await expect(note).toHaveValue("Still typing");
     await note.fill("Mine");
     await second.getByRole("textbox").fill("Theirs");
     await second.getByText("Save note").click();
@@ -296,6 +312,7 @@ test("#7032: a tick on the old packing list keeps all ten ticks from the other d
     });
     await first.getByText("Save note").click();
     await expect(page.getByText(/last change wasn’t saved/)).toBeVisible();
+    await expect(changed).toBeHidden();
     const warned = () =>
       page.evaluate(() =>
         Object.keys(localStorage).some(

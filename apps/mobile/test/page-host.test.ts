@@ -28,10 +28,12 @@ it("#3227: the page's document runs only the runtime's scripts, in a sandboxed f
   expect(host).not.toMatch(/allow-same-origin|allow-top-navigation|allow-popups|allow-forms/);
   expect(frame).toContain("default-src 'none'");
   // Only sizes, readiness, a start, a stop and Escape go back from a chat's page, and only from that
-  // frame, each named by the version the app opened it as; the three others are an app's page's alone.
+  // frame, each named by the version the app opened it as.
   const own = host.replace(JSON.stringify(frame), "").replace(JSON.stringify(worker), "");
   expect(own.match(/tell\(\{[^}]*\}\)/g)).toEqual([
     "tell({ opened: true, version: page.version })",
+    "tell({ editing: data.editing, version: page.version })",
+    "tell({ edited: data.edited, version: page.version })",
     "tell({ appWrite: data.appWrite, sent: Date.now(), version: page.version })",
     "tell({ error: true, version: page.version })",
     "tell({ escape: true })",
@@ -150,6 +152,8 @@ it("#4229: a version drawn in place of another keeps the page's colours", async 
 it("#6634: an app's page has its session's words and gives it its own, and a chat's page neither", async () => {
   const { page, say, open, told, frames } = await host();
   open("chat-1");
+  say({ editing: true });
+  say({ edited: true });
   say({ appWrite: { n: 1, ops: [] } });
   page.tell({ appConnected: true }, "chat-1");
   expect(frames.at(-1)!.heard).toHaveLength(1);
@@ -164,6 +168,8 @@ it("#6634: an app's page has its session's words and gives it its own, and a cha
   say({ height: 300 });
   // It has the whole of its place, whatever it says of its height.
   expect(frames.at(-1)!.style.height).toBe("800px");
+  say({ editing: true });
+  say({ edited: true });
   say({ appWrite: { n: 1, ops: [] }, sent: -1 });
   say({ kept: [], sent: -1 });
   page.tell({ appConnected: false }, "app-1");
@@ -173,6 +179,8 @@ it("#6634: an app's page has its session's words and gives it its own, and a cha
   expect(told.slice(1)).toEqual([
     { opened: true, version: "app-1" },
     { height: 300, controls: false, version: "app-1" },
+    { editing: true, version: "app-1" },
+    { edited: true, version: "app-1" },
     { appWrite: { n: 1, ops: [] }, sent: expect.any(Number), version: "app-1" },
     { kept: [], sent: expect.any(Number), version: "app-1" },
   ]);

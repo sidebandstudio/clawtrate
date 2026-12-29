@@ -765,6 +765,24 @@ it.each([null, { error: true }, { kept: [["name", "Changed"]] }])(
   },
 );
 
+it("#7032: the phone offers Refresh before replacing a field the person edited", async () => {
+  const { say, apps, button, drawn } = await recentApps("saved");
+  await say({ ready: true });
+  await say({ opened: true });
+  await say({ started: true });
+  await say({ edited: true });
+  send.mockImplementationOnce(async () => ({ values: [["name", "Pearl"]] }));
+  await act(async () =>
+    store.set({ ...store.get(), apps: apps.map((app) => ({ ...app, updatedAt: 2 })) }),
+  );
+  const text = JSON.stringify(drawn.toJSON());
+  expect(text).toContain("Another device changed this page.");
+  expect(text).toContain("What you typed and didn't save goes when you refresh.");
+  await act(async () => button("app-refresh").props.onPress({ nativeEvent: {} }));
+  expect(opens().at(-1)).toContain('"kept":[["name","Pearl"]]');
+  expect(JSON.stringify(drawn.toJSON())).not.toContain("Another device changed this page.");
+});
+
 it("#7032: a conflict while the phone is in the background waits for the app to come forward", async () => {
   const { open, say, drawn } = await recentApps("saved");
   await say({ ready: true });

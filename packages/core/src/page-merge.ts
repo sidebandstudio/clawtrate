@@ -32,6 +32,12 @@ export const APP_VALUES_BAD = "A page keeps at most 32 KB of text.";
 
 export const PAGE_CHANGED = "Your last change wasn’t saved because this page changed elsewhere.";
 
+export const PAGE_REFRESH = {
+  text: "Another device changed this page.",
+  more: "What you typed and didn't save goes when you refresh.",
+  button: "Refresh",
+};
+
 export const PAGE_UPDATE = "Update Clawtrate on this device to save changes to this page.";
 
 export type PageWrite = { was: PageValues; set: PageValues };

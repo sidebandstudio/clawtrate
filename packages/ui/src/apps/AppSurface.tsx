@@ -1,4 +1,10 @@
-import { PAGE_CHANGED, PAGE_UPDATE, type AppSession, type AppSummary } from "@clawtrate/core";
+import {
+  PAGE_CHANGED,
+  PAGE_REFRESH,
+  PAGE_UPDATE,
+  type AppSession,
+  type AppSummary,
+} from "@clawtrate/core";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { watchShown } from "../appearance/on-screen.ts";
@@ -217,6 +223,16 @@ function Running({
           <p ref={warning} role="status">
             {why}
           </p>
+        </div>
+      ) : state.canRefresh ? (
+        <div className="app-surface-bar">
+          <p role="status">
+            <b>{PAGE_REFRESH.text}</b>
+            <span>{PAGE_REFRESH.more}</span>
+          </p>
+          <button type="button" className="button" onClick={session.refreshPage}>
+            {PAGE_REFRESH.button}
+          </button>
         </div>
       ) : (
         !connected && (

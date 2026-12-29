@@ -5,6 +5,7 @@
 
 import {
   PAGE_CHANGED,
+  PAGE_REFRESH,
   PAGE_UPDATE,
   pageValueChanges,
   pageValuesOf,
@@ -185,7 +186,7 @@ function Page({
   const { redact } = useRuntime();
   const theme = useTheme();
   const { fontScale } = useWindowDimensions();
-  const { status, connected, unsaved, why, valuesVersion } = useSyncExternalStore(
+  const { status, connected, unsaved, why, valuesVersion, canRefresh } = useSyncExternalStore(
     session.subscribe,
     () => session.state,
   );
@@ -251,7 +252,7 @@ function Page({
   }, [ready, started, trouble, version]);
   const waiting = !connected && why === null;
   const notSaved = unsaved > 0 ? W.unsaved(unsaved, waiting) : null;
-  const said = trouble ?? notSaved ?? why;
+  const said = trouble ?? notSaved ?? why ?? (canRefresh ? PAGE_REFRESH.text : null);
   const showingConflict = useInFront(onScreen && show !== null && why === PAGE_CHANGED && !unsaved);
   useEffect(() => {
     if (showingConflict) session.conflictShown();
@@ -291,6 +292,7 @@ function Page({
         run(`tell(${JSON.stringify(told)}, ${JSON.stringify(version)})`),
       );
     } else if (typeof data.editing === "boolean") frame.current?.receive({ editing: data.editing });
+    else if (typeof data.edited === "boolean") frame.current?.receive({ edited: data.edited });
     else if (data.appWrite !== undefined) frame.current?.receive({ appWrite: data.appWrite });
     else if (kept) {
       if (pending.current) pending.current.kept = kept;
@@ -369,6 +371,15 @@ function Page({
       </Line>
     ) : why ? (
       <Line text={why} />
+    ) : canRefresh ? (
+      <Line text={PAGE_REFRESH.text} more={PAGE_REFRESH.more}>
+        <Button
+          small
+          label={PAGE_REFRESH.button}
+          testID="app-refresh"
+          onPress={session.refreshPage}
+        />
+      </Line>
     ) : connected ? null : (
       <Txt
         testID="app-not-connected"

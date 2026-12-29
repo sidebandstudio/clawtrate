@@ -1114,6 +1114,40 @@ describe("an app that was a page", () => {
     },
   );
 
+  it.each([false, true])(
+    "#7032: a restart keeps a pending page write after a refresh offer (pressed %s)",
+    async (pressed) => {
+      let kept: string | null = null;
+      const store = { read: () => kept, write: (next: string | null) => void (kept = next) };
+      const { session, engine, page: here, link } = await opened({}, { store, values: [] });
+      here.frame.receive({ edited: true });
+      engine.values = [["away", "1"]];
+      session.follow(known(1));
+      await settled();
+      expect(session.state.canRefresh).toBe(true);
+      engine.next.write = () => NEVER;
+      here.frame.receive({ kept: [["note", "here"]] });
+      if (pressed) session.refreshPage();
+      else expect(session.state.canRefresh).toBe(true);
+      expect(session.state.valuesVersion).toBe(0);
+      session.close();
+      const again = createAppSession({
+        appId: "app",
+        gatewayId: "g",
+        link,
+        store,
+        values: engine.values,
+      });
+      again.follow(known(1));
+      await settled();
+      expect(again.values()).toEqual([
+        ["away", "1"],
+        ["note", "here"],
+      ]);
+      expect(kept).toBeNull();
+    },
+  );
+
   it("#7032: restarting offline folds unsent page edits but preserves an unanswered write", async () => {
     let kept: string | null = null;
     const store = { read: () => kept, write: (next: string | null) => void (kept = next) };

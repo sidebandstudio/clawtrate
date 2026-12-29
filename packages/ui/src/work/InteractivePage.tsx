@@ -303,7 +303,10 @@ export function PageSurface({
         return;
       }
       if (typeof data.edited === "boolean") {
-        if (started) edited(data.edited);
+        if (started) {
+          edited(data.edited);
+          records?.receive({ edited: data.edited });
+        }
         return;
       }
       if (data.listening) {
