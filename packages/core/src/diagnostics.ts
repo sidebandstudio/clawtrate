@@ -58,6 +58,8 @@ export type HelpOutcome = "ok" | "note" | "problem" | "waiting" | "unknown";
 export type HelpCheck = {
   id: HelpCheckId;
   outcome: HelpOutcome;
+  /** This run failed without a specific reason in the engine's check. */
+  unexplained?: true;
   /** One of the check's fixed sentences. */
   line: string;
   /** Why, in fixed words. */

@@ -109,7 +109,7 @@ test.describe("1440", () => {
     const main = (name: string) => row(name).locator(".r-row-main");
     await expect(row("Morning digest")).toContainText("Marlow · Weekdays");
     await expect(main("Morning digest")).toHaveAccessibleName(
-      /, Weekdays, next run tomorrow 8:00 AM, last today, done$/,
+      /, Weekdays, next run tomorrow 8:00 AM, done today at 8:00 AM$/,
     );
     await expect(row("Nightly backup check")).toContainText("Last run failed");
     await expect(main("Nightly backup check")).toHaveAccessibleName(/last today, failed$/);

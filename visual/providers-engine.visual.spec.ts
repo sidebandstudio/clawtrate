@@ -19,6 +19,7 @@ import {
   picture,
   settingsPage,
   SIZES,
+  pictureOnly,
 } from "./fixture.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
@@ -276,6 +277,10 @@ const commands = (page: Page) =>
       (each) => each.type !== "readBotJob" && each.type !== "readBotChanges",
     ),
   );
+
+/** The moves alone of the commands kept: a screen that lists models reads them too. */
+const moves = async (page: Page) =>
+  (await commands(page)).filter((each) => each.type === "changeBotAccount");
 
 /**
  * Otto's chat, its last turn stopped by Claude Code's own usage limit, which resets at 7:20 PM
@@ -950,6 +955,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await expect(card.getByRole("status")).toHaveText("Waiting for Codex");
       await picture(page, `providers-named-signing-in-dark-${size.name}.png`);
+
+      // Cancelled with no answer: it may still run, so no other start is offered (#6858).
+      await page.evaluate(() => {
+        const held = window as unknown as Removals;
+        const answer = held.clawtrateFixture.invoke.bind(held.clawtrateFixture);
+        held.clawtrateFixture.invoke = (command) =>
+          command.type === "stopAgentSignIn"
+            ? answer(command).then(() => Promise.reject(new Error("refused")))
+            : answer(command);
+      });
+      await card.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(card.getByRole("status")).toHaveText("Sign-in may still be running.");
+      await expect(card.locator(".fr-line")).toHaveText(
+        "Couldn't confirm that it stopped, so check again or cancel it again.",
+      );
+      await expect(card.getByRole("button")).toHaveText(["Check again", "Cancel"]);
+      expect(await commands(page)).toEqual([
+        { type: "signInAgent", agent: "codex", profileId: "codex:side" },
+        { type: "stopAgentSignIn", agent: "codex", profileId: "codex:side" },
+      ]);
+      await pictureOnly(page).toHaveScreenshot(`providers-named-stop-dark-${size.name}.png`);
     });
 
     test("Settings › Subscriptions: a subscription whose program isn't on this Mac says so in amber", async ({
@@ -1652,6 +1678,102 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await commands(page)).toEqual([
         expect.objectContaining({ type: "changeBotAccount", account: "claude:studio" }),
       ]);
+    });
+
+    /** Otto on a model at high effort, with one other model in its agent's lists, or it listed too. */
+    const onModel = (page: Page, id: string, listed: boolean) =>
+      page.evaluate(
+        ([id, listed]) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          const row = (id: string) => ({
+            ...{ provider: "claude", id, name: id, available: true },
+            ...{ levels: ["low", "high"], defaultLevel: "low", supportsFast: false },
+          });
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            accounts: {
+              ...state.accounts,
+              models: [
+                ...state.accounts.models.filter((each) => each.id === "default"),
+                ...[row("opus"), ...(listed ? [row(id)] : [])],
+              ],
+              accounts: state.accounts.accounts.map((each) =>
+                each.id === "claude:work" ? { ...each, models: [row("opus")] } : each,
+              ),
+              bindings: state.accounts.bindings.map((each) =>
+                each.botId === "otto" ? { ...each, model: id, effort: "high" } : each,
+              ),
+            },
+          }));
+        },
+        [id, listed] as const,
+      );
+    const TYPED = "vendor/opus-typed-2026-12-01";
+    const kept = expect.objectContaining({
+      ...{ type: "changeBotAccount", botId: "otto", account: "claude:work" },
+      ...{ model: TYPED, effort: "high" },
+      reviewed: expect.objectContaining({ model: TYPED, effort: "high", unlisted: true }),
+    });
+
+    test("#6768: a used-up card asks before it moves a bot on a model no list has, and moves it once kept", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      await onModel(page, TYPED, false);
+      await keepCommands(page, true);
+      const move = page.getByTestId("used-up").getByTestId("move-to");
+      await move.click();
+      const sheet = page.getByTestId("runs-on");
+      await expect(sheet.getByRole("status")).toHaveText(
+        "Claude Code doesn't list this model. Keep it if you typed its id yourself, or choose another.",
+      );
+      await expect(sheet.getByTestId("runs-on-move")).toBeDisabled();
+      await picture(page, `used-up-typed-model-dark-${size.name}.png`);
+      await sheet.getByRole("button", { name: "Close" }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(move).toBeFocused();
+      expect(await moves(page)).toEqual([]);
+      await move.click();
+      await sheet.getByRole("button", { name: "Keep this model" }).click();
+      await expect(sheet.getByTestId("runs-on-move")).toBeFocused();
+      await sheet.getByTestId("runs-on-move").click();
+      await page.getByRole("button", { name: "Change", exact: true }).click();
+      expect(await moves(page)).toEqual([kept]);
+    });
+
+    test("#6768: Change account asks the same of a typed model, and offers no such thing for one that was listed", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=not-run-api-key&access=admin&${OTTO_DISK}`);
+      await providers(page);
+      await onModel(page, TYPED, false);
+      await keepCommands(page, true);
+      await page.getByTestId("turn-error").getByRole("button", { name: "Change account" }).click();
+      const settings = page.getByTestId("bot-settings");
+      const save = settings.getByRole("button", { name: "Save" });
+      await settings.getByRole("radio", { name: /Work/ }).click();
+      await expect(settings.getByRole("button", { name: "Keep this model" })).toBeVisible();
+      await expect(save).toBeDisabled();
+      await picture(page, `change-account-typed-model-dark-${size.name}.png`);
+      await settings.getByRole("button", { name: "Keep this model" }).click();
+      await expect(save).toBeFocused();
+      await settings.getByRole("button", { name: "Cancel" }).click();
+      expect(await moves(page)).toEqual([]);
+      await settings.getByRole("button", { name: "Change account" }).click();
+      await settings.getByRole("radio", { name: /Work/ }).click();
+      await settings.getByRole("button", { name: "Keep this model" }).click();
+      await save.click();
+      expect(await moves(page)).toEqual([kept]);
+      await settings.getByRole("button", { name: "Back to account" }).click();
+      await onModel(page, "opus-old", true);
+      await settings.getByRole("button", { name: "Change account" }).click();
+      await settings.getByRole("radio", { name: /Work/ }).click();
+      await expect(settings.getByRole("status")).toHaveText(
+        "Claude no longer lists this model. Choose another model.",
+      );
+      await expect(settings.getByRole("button", { name: "Keep this model" })).toHaveCount(0);
     });
 
     test("F-480: used up, the agent's other one signed out by its own look: no Move to", async ({
@@ -2497,7 +2619,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await remove.click();
       const ask = page.getByRole("alertdialog", { name: "Remove Claude Code · Work?" });
       await expect(ask).toHaveAccessibleDescription(
-        "Marlow moves to Claude Code. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
+        "Marlow moves to Claude Code. If a message is waiting for this subscription, the chat will ask before sending it with another one. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
       );
       await expect(ask.getByRole("button")).toHaveText(["Cancel", "Remove"]);
       await picture(page, `providers-remove-confirm-dark-${size.name}.png`);
@@ -2878,7 +3000,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         name: "Remove Codex · Side project?",
       });
       await expect(ask).toHaveAccessibleDescription(
-        "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
+        "If a message is waiting for this subscription, the chat will ask before sending it with another one. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
       );
       await picture(page, `providers-remove-confirm-none-dark-${size.name}.png`);
       expect(await commands(page)).toEqual([]);

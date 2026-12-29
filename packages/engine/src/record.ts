@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { RequestAnswer } from "@clawtrate/agents";
 import { DECIDERS } from "./commands.ts";
 import { enqueueEffect, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import { shellApps } from "./apps/apps.ts";
+import { readApp, type AppReadFor } from "./apps/reads.ts";
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
@@ -47,6 +50,7 @@ import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
 import { MESSAGE_SETTLED } from "./turns/settle.ts";
 import { keepWriters } from "./import/writers.ts";
+import { helperChanges } from "./checkins/helper.ts";
 import { teamCreateHash } from "./checkins/team-create.ts";
 import { withCheckIns } from "./checkins/state.ts";
 import { readSettings } from "./settings.ts";
@@ -146,7 +150,8 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
     row.refused_kind === "undo-blocked" ||
     row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
-    row.refused_kind === "week-limit"
+    row.refused_kind === "week-limit" ||
+    row.refused_kind === "app-record-changed"
       ? row.refused_kind
       : null,
   refusedDetail:
@@ -165,9 +170,16 @@ export type MarkTurn = (
   on?: boolean | number,
 ) => void;
 
+/** A private answer on its way to the turn its effect names. */
+export type PrivateAnswer = { effectId: string; payload: Payload; answer: RequestAnswer };
+
 export class EngineRecord {
+  /** The runner's: keeps a private answer for its running turn, before the worker wakes for it. */
+  holdPrivateAnswer: ((given: PrivateAnswer) => void) | undefined;
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
+  /** A stopped move keeps its arrival join for a retry, but must let the bot use apps again. */
+  readonly movingBots = new Set<string>();
   /** Only while a send call lives. No connection or device identity on the card or in its answer. */
   readonly pendingMail = new Map<
     string,
@@ -354,7 +366,7 @@ export class EngineRecord {
   }
 
   /** `at`, the time now, leaves out a usage limit whose reset has passed. */
-  shell(at = Date.now(), computer = false): Shell {
+  shell(at = Date.now(), computer = false, apps = false): Shell {
     return transaction(
       this.#db,
       () => ({
@@ -378,9 +390,11 @@ export class EngineRecord {
                 })),
               ),
             ),
+            computer,
           ),
         ),
         botTeams: shellBotTeams(this.#db),
+        ...(apps && { apps: shellApps(this.#db) }),
         ...shellImport(this.#db),
         connections: shellConnections(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
@@ -399,6 +413,12 @@ export class EngineRecord {
           transaction(this.#db, () => reader(this.#db, payload, this.#state(this.#db)), "DEFERRED"),
       ]),
     );
+  }
+
+  /** A read of apps (`apps/reads.ts`), which goes by who asks. */
+  readApp(kind: string, payload: Payload, who: AppReadFor): ReturnType<Reader> {
+    const db = this.#db;
+    return transaction(db, () => readApp(db, this.#state(db), kind, payload, who), "DEFERRED");
   }
 
   // These marks never enter the events or receipts that another device can follow.
@@ -1038,26 +1058,38 @@ export class EngineRecord {
 
   /** The rows of `db` to read, with what only a running engine knows. */
   #state(db: DatabaseSync): StateView {
-    return stateView(db, this.#botsRoot, this.pendingMail, this.modelsThere, this.pendingDrafts);
+    return stateView(
+      db,
+      this.#botsRoot,
+      this.pendingMail,
+      this.modelsThere,
+      this.pendingDrafts,
+      this.movingBots,
+    );
   }
 
   #commit(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {
-    const { result, queued } = transaction(this.#db, () => {
+    const { result, queued, privateAnswer } = transaction(this.#db, () => {
       const written = this.#write(command);
       alsoInside(written.result);
       return written;
     });
     if (command.kind === "bot.settle" && command.payload.work === "remove")
       this.#accessExpiry.schedule();
+    if (privateAnswer) this.holdPrivateAnswer?.(privateAnswer);
     if (result.committed) this.#announce(result.events);
     if (queued) for (const wake of [...this.#wakers]) wake();
     return result;
   }
 
-  #write(command: Command): { result: CommitResult; queued: boolean } {
+  #write(command: Command): {
+    result: CommitResult;
+    queued: boolean;
+    privateAnswer?: PrivateAnswer;
+  } {
     const db = this.#db;
     const fingerprint =
-      command.kind === "checkin.confirmTeam"
+      command.kind === "checkin.confirmTeam" || command.kind === "checkin.run.reviewed"
         ? teamCreateHash(command)
         : connectionHash(command.kind, command.payload);
     const reserved = db
@@ -1122,6 +1154,11 @@ export class EngineRecord {
          VALUES (?, ?, ?, ?, 'refused', ?)`,
       ).run(decision.seal, sealed.kind, command.at, log.headSequence(db), sealed.line);
     }
+    const helpers = helperChanges(db, state, decision.events, command, this.#newId);
+    if (helpers) {
+      decision.events.push(...helpers.events);
+      decision.effects.push(...helpers.effects);
+    }
     const unmarked = sentUnmarked(command, decision.events);
     const using = chatsStillUsing(state, decision.events, unmarked);
     const cards = cardsOverAccounts(state, decision.events);
@@ -1134,6 +1171,7 @@ export class EngineRecord {
     const events = [...decision.events, ...changed].map((event) =>
       this.#append(command, stamped(command.kind, command.from, event, team)),
     );
+    for (const event of helpers?.restored() ?? []) events.push(this.#append(command, event));
     // A line about words taken back goes as a waiting message does, so every app drops it.
     for (const { kind, taskId } of decision.events) {
       if (kind !== "turn.cancelled" || taskId == null || !state.team()) continue;
@@ -1162,9 +1200,13 @@ export class EngineRecord {
     // The access log's own entries follow the cards this settled, in the same commit.
     if (command.kind === "mail.restarted") access.settleSends(db);
     markClientUse(db, command, events);
+    let privateAnswer: PrivateAnswer | undefined;
     for (const effect of decision.effects) {
       if (effect.kind === "bot.remove") effect.payload.removedBy = command.deviceId ?? "owner";
-      enqueueEffect(db, this.#newId(), command.id, effect, command.at);
+      const effectId = this.#newId();
+      enqueueEffect(db, effectId, command.id, effect, command.at);
+      const { payload, privateAnswer: answer } = effect;
+      if (answer !== undefined) privateAnswer = { effectId, payload, answer };
     }
     settle.run(
       "accepted",
@@ -1179,6 +1221,7 @@ export class EngineRecord {
     return {
       result: { committed: true, receipt: this.#receipt(command.id), events },
       queued: decision.effects.length > 0,
+      ...(privateAnswer && { privateAnswer }),
     };
   }
 
@@ -1208,7 +1251,7 @@ export class EngineRecord {
         String(command.payload.removedBy ?? "owner"),
       );
     if (event.kind === "task.deleted") access.keepMayHaveGone(this.#db, String(event.taskId));
-    project(this.#db, stored);
+    project(this.#db, stored, event.beside ?? {});
     return stored;
   }
 

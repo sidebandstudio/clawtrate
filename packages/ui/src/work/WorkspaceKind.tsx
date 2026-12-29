@@ -24,7 +24,7 @@ type Content = Extract<ArtifactPhase, { status: "content" }>;
 /** The handed-over kinds a file opened from Files is drawn as. */
 const DRAWN = new Set<ArtifactBody>(["table", "json", "svg", "html"]);
 
-function textPhase(name: string, shown: Shown | null): Content | null {
+export function textPhase(name: string, shown: Shown | null): Content | null {
   if (shown?.kind !== "text" || shown.text === null) return null;
   const phase = contentPhase({ name, mimeType: shown.mimeType }, shown.mimeType, shown.data);
   return phase.status === "content" ? phase : null;

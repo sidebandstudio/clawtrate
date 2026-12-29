@@ -1,0 +1,57 @@
+- status
+- region "Computer use":
+  - button "Back to settings": Settings
+  - heading "Computer use" [level=3]
+  - region "Let bots use this Mac":
+    - heading "Let bots use this Mac" [level=4]
+    - paragraph: A bot asks before it uses this Mac, unless you allowed the task or turned the bot on here. You stay in control of each session.
+    - button "How it works"
+  - paragraph: The first time a bot needs Screen Recording or Accessibility, its task offers to open System Settings on this Mac. Only you can approve a macOS permission.
+  - group "Bots on this Mac":
+    - heading "Bots on this Mac" [level=4]
+    - text: main Ask every time
+    - radiogroup "What main may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "main"
+    - text: Juniper Ask every time
+    - radiogroup "What Juniper may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Juniper"
+    - text: Marlow Ask every time
+    - radiogroup "What Marlow may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Marlow"
+    - text: Otto Asks, except in 4 tasks
+    - radiogroup "What Otto may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Otto"
+    - text: Pip Ask every time
+    - radiogroup "What Pip may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Pip"
+    - text: Quartermaster of the Family Calendar and Errands Ask every time
+    - radiogroup "What Quartermaster of the Family Calendar and Errands may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Quartermaster of the Family Calendar and Errands"
+  - group "Tasks allowed without asking":
+    - heading "Tasks allowed without asking" [level=4]
+    - text: Rotate the logs on every machine in the rack before the disks fill up again Otto may use this Mac in this task, started Dec 19, 4:00 AM.
+    - button "Open task Rotate the logs on every machine in the rack before the disks fill up again, Otto, started Dec 19, 4:00 AM": Open task
+    - button "Remove access from Rotate the logs on every machine in the rack before the disks fill up again, Otto, started Dec 19, 4:00 AM": Remove
+    - text: Disk almost full on the media box Otto may use this Mac in this task.
+    - button "Remove access from Disk almost full on the media box, Otto": Remove
+    - text: Rotate the logs on every machine in the rack before the disks fill up again Otto may use this Mac in this settled task, started Dec 20, 4:00 AM.
+    - button "Remove access from Rotate the logs on every machine in the rack before the disks fill up again, Otto, started Dec 20, 4:00 AM": Remove
+    - text: Rotate the logs on every machine in the rack before the disks fill up again Otto may use this Mac in this settled task, started Dec 21, 4:00 AM.
+    - button "Remove access from Rotate the logs on every machine in the rack before the disks fill up again, Otto, started Dec 21, 4:00 AM": Remove
+  - group "During a session":
+    - heading "During a session" [level=4]
+    - text: Watch, take over or stop Open Computer beside a bot’s chat to watch. Use Take control to pause a bot immediately. Stop computer use, in the menu bar, ends its session.
+  - status
+- status

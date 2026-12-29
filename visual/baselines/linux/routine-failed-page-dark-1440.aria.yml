@@ -6,6 +6,6 @@
     - strong: Failed
   - paragraph: The model didn't answer within 120 seconds.
   - 'button "Run now: Nightly backup check"': Run now
-  - button "Open chat"
+  - button "Open failed run's chat"
   - button "Get help"
   - status

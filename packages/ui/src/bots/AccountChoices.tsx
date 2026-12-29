@@ -30,8 +30,9 @@ import {
   accountLine,
   accountName,
   accountParts,
-  engineState,
+  awaitsLook,
   GATEWAY_CHOICE,
+  newBotState,
   planGroups,
   providerName,
   stateWord,
@@ -144,7 +145,7 @@ export function AccountChoices({
   const groups = plans ? planGroups(list, engine.computer) : accountGroups(list, keptToo);
   // Why an account on the engine can't answer; null for one that can, and on a gateway.
   const unready = (account: GatewayAccount) =>
-    engine ? engineState(account, engine.computer) : null;
+    engine ? newBotState(account, engine.computer) : null;
   const values = [
     ...groups.flatMap((group) =>
       group.accounts.filter((a) => unready(a) === null).map((a) => a.id),
@@ -279,16 +280,18 @@ export function AccountChoices({
                       Set up
                     </button>
                   )}
-                  {engine && account.status === "unchecked" && (
-                    <LookAgain
-                      account={account}
-                      row={() =>
-                        ref.current?.querySelector<HTMLElement>(
-                          `[data-value="${CSS.escape(account.id)}"]`,
-                        ) ?? null
-                      }
-                    />
-                  )}
+                  {engine &&
+                    (account.status === "unchecked" || awaitsLook(account, engine.computer)) && (
+                      <LookAgain
+                        account={account}
+                        name={awaitsLook(account, engine.computer) ? title : undefined}
+                        row={() =>
+                          ref.current?.querySelector<HTMLElement>(
+                            `[data-value="${CSS.escape(account.id)}"]`,
+                          ) ?? null
+                        }
+                      />
+                    )}
                   {old.get(account.provider) === account.id && (
                     <AgentUpdate agent={account.provider} className="b-choice-update" />
                   )}
@@ -325,15 +328,19 @@ export function AccountChoices({
 }
 
 /**
- * On the engine, beside an account whose agent's program couldn't be checked: looks at the agents
- * again, as Refresh does; the row changes with the answer. It keeps focus while it looks, and
- * when the look finds the agent and it goes, the focus it had goes to the account's row.
+ * On the engine, beside an account whose agent's program couldn't be checked, or an added one no
+ * look of its own has finished on (`name`): looks again, as Refresh does; the row changes with the
+ * answer. It keeps focus while it looks, and when the look finds the agent and it goes, the focus it
+ * had goes to the account's row.
  */
 export function LookAgain({
   account,
+  name,
   row,
 }: {
   account: GatewayAccount;
+  /** What an added one is called: its own look is the one that is missing. */
+  name?: string | undefined;
   /** The account's row, where focus goes when this goes. */
   row: () => HTMLElement | null;
 }) {
@@ -357,14 +364,18 @@ export function LookAgain({
       ref={self}
       type="button"
       className="button"
-      aria-label={`Check again for ${uncheckedAgent(account)}`}
+      aria-label={`Check again for ${name ?? uncheckedAgent(account)}`}
       aria-disabled={looking || undefined}
       aria-busy={looking || undefined}
       onClick={() => {
         if (looking) return;
         setLooking(true);
         void bridge
-          .invoke({ type: "refreshAccounts", fresh: true })
+          .invoke({
+            type: "refreshAccounts",
+            fresh: true,
+            ...(name !== undefined && { named: true as const }),
+          })
           .catch(() => {})
           .finally(() => setLooking(false));
       }}

@@ -63,6 +63,21 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   // Its chat is a task of its lead's, opened and stopped as any task is.
   "botTeam.chat": "operate",
   "botTeam.stop": "operate",
+  // An app's records are anyone's who may use its bot; what the app is, and who uses it, a setting.
+  "app.write": "operate",
+  "app.undo": "operate",
+  "app.values.set": "operate",
+  "app.opened": "operate",
+  "app.pin": "operate",
+  "app.save": "manage",
+  "app.save-page": "manage",
+  "app.rename": "manage",
+  "app.remove": "manage",
+  "app.restore": "manage",
+  "app.purge": "manage",
+  "app.version.use": "manage",
+  "app.version.setAside": "manage",
+  "app.access.set": "manage",
   "import.start": "manage",
   "import.stop": "manage",
   "import.undo.task": "manage",
@@ -84,6 +99,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.restore": "manage",
   "checkin.line.undo": "manage",
   "checkin.run": "operate",
+  "checkin.run.reviewed": "operate",
   // A call is the task's messages, said instead of typed: what sends a message starts and ends one.
   "call.start": "operate",
   "call.settle": "operate",
@@ -157,6 +173,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.list": "read",
   "checkin.get": "read",
   "checkin.created": "manage",
+  "checkin.files": "manage",
   // What became of a bot.create or a bot.duplicate, by its command's exact id.
   "bot.created": "manage",
   "checkin.removed": "read",
@@ -166,6 +183,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.unread": "read",
   // Whether the team chat a held routine was made for can be used again, and what may be done.
   "checkin.teamRecovery": "read",
+  // The same of any routine whose next run would be held for its team.
+  "checkin.nextTeam": "read",
   // How many runs started since a time, by bot, routine and source: counts, never a share.
   "work.counts": "read",
   // What runs used by hour or day, by bot, subscription and model: as their programs reported it.
@@ -179,6 +198,13 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "botTeam.entries": "read",
   "botTeam.asked": "read",
   "bot.teams": "read",
+  "app.get": "read",
+  "app.source": "read",
+  "app.records": "read",
+  "app.changes": "read",
+  "app.activity": "read",
+  "app.export": "read",
+  "apps.removed": "read",
   // Why a bot may not answer, from the record and the last look at each program: Get help.
   "help.check": "read",
   // Whether T3 Code is on this computer, never where: what the row in Connections is there for.

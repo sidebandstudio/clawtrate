@@ -57,6 +57,7 @@ import { startsChats } from "../whose.ts";
 import homes from "../assets/team-homes.webp";
 import outreach from "../assets/team-outreach.webp";
 import release from "../assets/team-release.webp";
+import { TEAM_ROUTE_NAME } from "../settings-meta.ts";
 import { DESCRIBE_TEAM_WORDS, DescribeTeam } from "./DescribeTeam.tsx";
 import { LeadPermission } from "./LeadPermission.tsx";
 import {
@@ -302,6 +303,12 @@ export function BotTeamsSection({
   const { botTeams, bots, connection, tasksByBot } = state;
   const teams = botTeams ?? NO_TEAMS;
   const [chosen, setChosen] = useState(() => openedAtRef?.current ?? null);
+  // Undo lives in a notice from an earlier render. Count choices even if they end on the same team.
+  const choices = useRef(0);
+  const choose = (id: string | null) => {
+    choices.current++;
+    setChosen(id);
+  };
   useLayoutEffect(() => {
     if (openedAtRef) openedAtRef.current = null;
   }, [openedAtRef]);
@@ -354,7 +361,7 @@ export function BotTeamsSection({
       }
       savedId = kept.id;
     }
-    setChosen(savedId);
+    choose(savedId);
     setSheet(null);
     // This line sits above Open chat. Removing it on a timer moves the button under the pointer.
     notices.show({
@@ -385,11 +392,13 @@ export function BotTeamsSection({
         action: { label: "Undo", undo: true, onSelect: () => restore(gone) },
       });
     });
-  const restore = (gone: BotTeam) =>
+  const restore = (gone: BotTeam) => {
+    const before = choices.current;
     void once("put this team back", async () => {
       await bridge.invoke({ type: "restoreBotTeam", teamId: gone.id, stamp: await stamp() });
-      setChosen(gone.id);
+      if (choices.current === before) setChosen(gone.id);
     });
+  };
   const openChat = (words?: string) => {
     if (busy || fresh.opening) return;
     void notices.run("open the chat", () => open(starts, words));
@@ -484,7 +493,7 @@ export function BotTeamsSection({
           <div className="sp-teams-none" role="status">
             <h4>{botTeams ? "That team is unavailable." : "Waiting for the team…"}</h4>
             {teams.length > 0 && (
-              <button type="button" className="button" onClick={() => setChosen(null)}>
+              <button type="button" className="button" onClick={() => choose(null)}>
                 Show other teams
               </button>
             )}
@@ -511,8 +520,9 @@ export function BotTeamsSection({
                   onChoose={(id) => {
                     if (id !== team.id && notices.notice?.stays) notices.dismiss();
                     cancelOpen();
-                    setChosen(id);
+                    choose(id);
                   }}
+                  onKeep={() => choose(team.id)}
                   testId="choose-team"
                 />
                 {removeTeam}
@@ -781,7 +791,7 @@ function RouteChoice({
       aria-describedby={`${id}-more`}
       data-testid="team-route"
     >
-      <h3 id={`${id}-title`}>Messages</h3>
+      <h3 id={`${id}-title`}>{TEAM_ROUTE_NAME}</h3>
       <div className="sp-card">
         {choices.map(([each, line]) => (
           <label key={each}>
@@ -848,7 +858,7 @@ function changesOf(was: BotTeam, now: BotTeam, bots: readonly Bot[]): string[] {
     ids(now) !== ids(was) && `Bots: ${rows.map((row) => row.name).join(", ")}`,
     now.example !== was.example && `Example task: ${now.example ?? "none"}`,
     now.leadBotId !== was.leadBotId && `Lead bot: ${lead?.name ?? BOT_TEAM_WORDS.leadGone}`,
-    now.route !== was.route && `Messages: ${TEAM_PAGE_WORDS.routes[now.route]}`,
+    now.route !== was.route && `${TEAM_ROUTE_NAME}: ${TEAM_PAGE_WORDS.routes[now.route]}`,
     ...rows.map((row) => {
       const before = was.members.find(({ botId }) => botId === row.botId);
       return (before?.role ?? "") !== row.role && `${row.name}: ${row.role || "none"}`;

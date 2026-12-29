@@ -3,7 +3,7 @@
 // shared-folder rule, a read-only connection, a partial cleanup that sends nothing more,
 // and the Main Bot, which has no Delete. The fixture's gateway answers the
 // delete; bot-delete.ts in the fixture lists its states.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, hold, openFixture, release, settle, SIZES } from "./fixture.ts";
 
@@ -220,6 +220,37 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       });
     });
 
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  test.describe(`a bot with apps ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#7014: deleting a bot names its saved apps among what goes, with its folder kept or not", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PIP}&access=admin&delapps=1`, "dark");
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByTestId("delete-bot");
+      const goes = dialog.getByTestId("delete-goes").getByRole("listitem");
+      const apps = "Its 2 apps go too, with everything kept in them: Workouts, Shopping list.";
+      await expect(goes).toHaveText([
+        "Pip, with its settings and its place in your sidebar",
+        apps,
+        /Undo doesn't bring these back$/,
+      ]);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`delete-bot-engine-apps-dark-${size.name}.png`);
+      await dialog.getByRole("checkbox", { name: "Also remove this bot's folder" }).check();
+      await expect(goes).toHaveText([
+        "Pip, with its settings and its place in your sidebar",
+        "Its tasks",
+        "Its routines",
+        apps,
+        "Its folder, with its job, instructions, memory, skills and files",
+      ]);
+    });
+  });
+
 const sentRestores = (page: Page) =>
   page.evaluate(
     () =>
@@ -273,6 +304,56 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         await expect(page).toHaveScreenshot(`delete-bot-undo-failed-${theme}-${size.name}.png`);
       });
     });
+
+/** Whether the middle of `target` is on screen with nothing drawn over it. */
+const uncovered = (target: Locator) =>
+  target.evaluate((element) => {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  });
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  test.describe(`a team helper ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test("#6783: deleting a team's helper names the lead whose report pauses, Cancel sends nothing, and Undo says when it runs next", async ({
+      page,
+    }) => {
+      const notice = page.getByTestId("rail-notice");
+      const dialog = page.getByTestId("delete-bot");
+      await openFixture(page, `${PIP}&access=admin&delroutines=team`, "light");
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const routines = dialog.getByTestId("delete-routines");
+      await expect(routines.getByRole("listitem")).toHaveText([
+        "Marlow’s team routine Weekly totals, due tomorrow at 8:15 AM",
+        "Stock check, due tomorrow at 8:30 AM",
+      ]);
+      const check = routines.getByText("Team routines pause until you check the team.");
+      await check.scrollIntoViewIfNeeded();
+      expect(await uncovered(check)).toBe(true);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`delete-bot-team-routine-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(await sentDeletes(page)).toEqual([]);
+
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      await dialog.getByTestId("delete-type").fill("Pip");
+      await dialog.getByRole("button", { name: "Delete Pip" }).click();
+      await expect(notice).toContainText("Pip was deleted");
+      await expect(dialog).toHaveCount(0);
+      const undo = notice.getByRole("button", { name: "Undo" });
+      expect(await uncovered(undo)).toBe(true);
+      await undo.click();
+      const back = notice.getByText(
+        "Pip is back. Marlow’s team routine Weekly totals is due tomorrow at 8:15 AM.",
+      );
+      await expect(back).toBeVisible();
+      expect(await uncovered(back)).toBe(true);
+      expect(await sentRestores(page)).toBe(1);
+    });
+  });
 
 test.describe("dark", () => {
   test.use(contextFor(SIZES[0]!, "dark"));

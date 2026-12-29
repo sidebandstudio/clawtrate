@@ -80,6 +80,9 @@ export const WRITES: ReadonlySet<string> = new Set([
   "queued.take-back",
   "call.start",
   "file.put.begin",
+  "app.save-page",
+  "app.restore",
+  "app.purge",
 ]);
 /** What starts a chat, or a routine with words of its own: anyone's but a device's that is nobody's. */
 export const STARTS: ReadonlySet<string> = new Set([
@@ -128,7 +131,10 @@ export function notWritten(
     if (typeof payload.taskId !== "string") return undefined;
     return cantWrite(state, viewer, payload.taskId, computer);
   }
-  if (WRITES.has(kind)) {
+  if (kind === "app.purge" || kind === "app.restore") {
+    const app = state.removedApp(payload.appId);
+    if (app?.fileId && app.taskId) return cantWrite(state, viewer, app.taskId, computer);
+  } else if (WRITES.has(kind)) {
     const taskId = MESSAGE_KINDS.has(kind)
       ? state.message(String(payload.messageId))?.taskId
       : String(payload.taskId);
@@ -140,12 +146,17 @@ export function notWritten(
       : undefined;
   const given = kind === "checkin.line.undo" ? wordsPutBack(state, payload.messageId) : payload;
   // Its unread runs are its person's alone, and so is keeping it on all the same.
-  const runs = kind === "checkin.run" || kind === "checkin.confirmTeam" || kind === "checkin.keep";
+  const runs =
+    kind === "checkin.run" ||
+    kind === "checkin.run.reviewed" ||
+    kind === "checkin.confirmTeam" ||
+    kind === "checkin.keep";
   if (given === undefined || (!runs && kind !== "checkin.update" && given === payload))
     return other;
   const checkIn = state.checkIn(String(given.checkInId));
   if (checkIn === undefined) return other;
-  if (!runs && reworded(checkIn, given).length === 0) return other;
+  // What its runs are given to read is said by the routine, as its words are.
+  if (!runs && given.files === undefined && reworded(checkIn, given).length === 0) return other;
   const whose = routinePerson(state, checkIn);
   if (isTheirs(viewer, whose)) return undefined;
   return isNobodys(viewer)

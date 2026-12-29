@@ -16,6 +16,7 @@ import {
   isConnectionRefusal,
   LINK_ARCHIVED,
   LINK_GONE,
+  type AppRecord,
   type AskEndKind,
   type ClientFrame,
   type Payload,
@@ -46,6 +47,8 @@ export class EngineRefusal extends Error {
   readonly connectionId: string | undefined;
   readonly weekLimit: WeekLimitRefused | undefined;
   readonly oldest: string | undefined;
+  /** With `app-record-changed`: the record that moved on, as it is now. */
+  readonly record: { id: string; now: AppRecord | null } | undefined;
 
   constructor(
     reason: string,
@@ -55,6 +58,7 @@ export class EngineRefusal extends Error {
     connectionId?: string,
     weekLimit?: WeekLimitRefused,
     oldest?: string,
+    record?: { id: string; now: AppRecord | null },
   ) {
     super(reason);
     this.name = "EngineRefusal";
@@ -65,6 +69,7 @@ export class EngineRefusal extends Error {
     this.connectionId = kind === "already-connected" ? connectionId : undefined;
     this.weekLimit = weekLimit;
     this.oldest = oldest;
+    this.record = record;
   }
 }
 
@@ -74,7 +79,8 @@ const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "undo-blocked" ||
   kind === "undo-unfinished" ||
   kind === "undo-unknown" ||
-  kind === "group-unavailable"
+  kind === "group-unavailable" ||
+  kind === "app-record-changed"
     ? kind
     : undefined;
 
@@ -126,6 +132,7 @@ type Support = Pick<
   | "briefs"
   | "briefRoutines"
   | "routineGuards"
+  | "routineFiles"
   | "proposalReceipts"
   | "botTeamProposals"
   | "botEdits"
@@ -163,6 +170,8 @@ export function canRepeat(
   if (kind !== "checkin.create" && kind !== "checkin.update") return true;
   // A press on a proposal's card goes only where its receipt is written with it.
   if (payload.proposal !== undefined && now.proposalReceipts !== true) return false;
+  // An engine that doesn't keep a routine's files would save it without them.
+  if (payload.files !== undefined && now.routineFiles !== true) return false;
   const { purpose, reads, deliver, taskId } = payload;
   if (purpose !== "brief" && reads === undefined && deliver === undefined) return true;
   if (now.briefs !== true) return false;
@@ -397,6 +406,9 @@ export function createRequests(prefix: string, support: () => Support = () => ({
             connectionId,
             weekLimit ?? undefined,
             oldest,
+            frame.t === "result" && frame.recordId !== undefined && frame.record !== undefined
+              ? { id: frame.recordId, now: frame.record }
+              : undefined,
           ),
         );
       }

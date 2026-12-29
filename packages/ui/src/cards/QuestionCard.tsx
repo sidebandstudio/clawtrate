@@ -4,7 +4,12 @@
 // together, and the words, are in question-draft.ts, which the iPhone's card shares. An answer
 // or dismissal goes stamped with where the card was drawn (question-press.ts).
 
-import { questionKind, type QuestionCard as Question, type QuestionItem } from "@clawtrate/core";
+import {
+  questionKind,
+  type PersonShown,
+  type QuestionCard as Question,
+  type QuestionItem,
+} from "@clawtrate/core";
 import { severalSentences } from "@clawtrate/engine/question-words";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCardEnv } from "./context.tsx";
@@ -45,11 +50,12 @@ import {
   type Drafts,
 } from "./question-draft.ts";
 import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
+import { secretOver } from "./placement.ts";
 import { settlingRaw } from "./raw.ts";
 import { useBridge } from "../bridge.tsx";
 import { QuestionText } from "../Markdown.tsx";
 import { shownStamp } from "../stamp.ts";
-import { engineMachine } from "../format.ts";
+import { clockTime, engineMachine } from "../format.ts";
 import { draftScopeOf } from "../legacy-drafts.ts";
 
 /**
@@ -189,7 +195,9 @@ export function QuestionCardView({
             <h2 className="request-title">
               <QuestionText text={itemTitle(item)} plain={asksApproval(card)} />
             </h2>
-            {card.status === "answered" ? (
+            {card.status === "answered" && card.delivery !== undefined ? (
+              <PrivateAnswer card={card} />
+            ) : card.status === "answered" ? (
               answeredRows(item, card.answers?.[item.id]).map((row, index) => (
                 <div className="answer" key={index}>
                   {row.letter ? (
@@ -258,6 +266,34 @@ export function QuestionCardView({
   );
 }
 
+/** What became of an answer the engine keeps no words of, in place of them. */
+function PrivateAnswer({ card }: { card: Question }) {
+  const by = (card.raw as { answeredBy?: PersonShown } | null)?.answeredBy;
+  const who = !by || by.you ? null : (by.name ?? (by.owner ? "The owner" : "Someone else"));
+  const given = card.delivery === "given";
+  return (
+    <div className="answer">
+      <span />
+      <span>
+        {given
+          ? QUESTION_WORDS.answered(who)
+          : card.delivery === "sending"
+            ? QUESTION_WORDS.sending(who)
+            : QUESTION_WORDS.mayNotHaveArrived(who)}
+        {given && card.answeredAt !== undefined && (
+          <>
+            {" "}
+            <time dateTime={new Date(card.answeredAt).toISOString()}>
+              {clockTime(card.answeredAt)}
+            </time>
+          </>
+        )}
+      </span>
+      {given && <Glyph state="check" />}
+    </div>
+  );
+}
+
 function PendingQuestion({
   card,
   domId,
@@ -279,6 +315,8 @@ function PendingQuestion({
   const several = items.length > 1;
   const plain = asksApproval(card);
   const instant = answersAtOnce(items);
+  // Only the run that asked takes a private answer: once it is over, the card takes none.
+  const over = secretOver(card, env.runOf(card.runId));
   const draftKey = draftKeyOf(env, card.id);
   const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey) ?? {});
   const setDrafts = (next: Drafts) => {
@@ -289,6 +327,12 @@ function PendingQuestion({
     );
     setDraftsState(next);
   };
+  // Nothing takes what was typed for it then, so nothing holds it.
+  useEffect(() => {
+    if (!over) return;
+    keptDrafts.delete(draftKey);
+    setDraftsState({});
+  }, [over, draftKey]);
   const [focusIndex, setFocusIndex] = useState<Record<string, number>>({});
   const draftFor = (id: string) => draftOf(drafts, id);
   const readOnly = readsOnly(env.connected, env.connection.canAnswer);
@@ -299,7 +343,7 @@ function PendingQuestion({
   const [refused, setRefused] = useState<Refusal | null>(null);
   const busy = card.submitting || pressing;
 
-  const ready = readyToSend(items, drafts);
+  const ready = !over && readyToSend(items, drafts);
 
   const press = (command: QuestionPress) => {
     if (busy) return;
@@ -444,7 +488,15 @@ function PendingQuestion({
           </button>
         )}
       </header>
-      {items.map((item, number) => {
+      {over && !readOnly && (
+        <p className="request-ended">
+          {QUESTION_WORDS.asksAgain(name, card.delivery === "not-given")}
+        </p>
+      )}
+      {card.delivery === "not-given" && !over && !readOnly && (
+        <p className="request-ended">{QUESTION_WORDS.notGiven(name)}</p>
+      )}
+      {(over ? [] : items).map((item, number) => {
         const draft = draftFor(item.id);
         const focused = focusIndex[item.id] ?? draft.picked[0] ?? 0;
         const title = titleWords(card, item);
@@ -541,7 +593,7 @@ function PendingQuestion({
           <b>{QUESTION_WORDS.couldNotSend}</b> {failure}
         </p>
       )}
-      {!instant && !readOnly && (
+      {!instant && !readOnly && !over && (
         <div className="request-actions">
           <button
             type="button"

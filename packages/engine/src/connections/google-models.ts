@@ -50,7 +50,8 @@ export const markGoogleRead = (db: DatabaseSync, botId: string, read: readonly u
 
 /**
  * What was read of a Google account in the chat `id`, or came into it from a chat with that mark. A
- * routine has one too: what had been read in the chat its bot made it in, or gave it new words in.
+ * routine has one too: what had been read in the chat its bot made it in, or gave it new words in, or
+ * that a file it keeps is from.
  */
 export const googleReadIn = (db: DatabaseSync, id: string): GoogleRead[] =>
   readsAt(db, readInKey(id));
@@ -263,6 +264,21 @@ export function googleRunRefused(
   const bot = state.bot(botId)?.name ?? "This bot";
   const why = state.team() ? bot : `${bot} may have seen ${readWords(read)}, so it`;
   return `${why} can't run on ${named ?? nameOf(agent)}. Choose another ${change}.`;
+}
+
+/**
+ * `googleRunRefused` before there is a run: on what the bot is set to now, in the chat `taskId` where
+ * it has one of its own to run in.
+ */
+export function googleStartRefused(
+  state: StateView,
+  botId: string,
+  taskId: string | null = null,
+): string | undefined {
+  const row = state.bot(botId);
+  if (row === undefined) return undefined;
+  const model = (taskId === null ? undefined : state.task(taskId)?.model) ?? row.model;
+  return googleRunRefused(state, botId, row.agent, model ?? undefined, modelsFor(state, row));
 }
 
 /** What a turn began on, whatever its bot is set to since; undefined for a subscription now gone. */

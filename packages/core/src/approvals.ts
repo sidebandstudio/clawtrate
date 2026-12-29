@@ -66,6 +66,8 @@ export type PluginApprovalDetail = {
   detailCut?: true;
   /** On the engine, the files a yes would send, by name and size. */
   files?: MessageFile[];
+  /** A schedule approval: this chat or a new task each run. */
+  routineTarget?: "one-task" | "new-task";
   /**
    * On the engine, the card is for a message to another bot. `chat`: how much of the conversation it
    * is sent from goes with it, `part` when not all of it does; none of it without.
@@ -142,7 +144,7 @@ export type ApprovalAction = {
    * it may: an answer alone doesn't.
    */
   macControl?: "asked" | "given";
-  /** Why the bot couldn't start using its Mac. A yes looks once more and allows nothing. */
+  /** Why the bot couldn't start using its Mac. Its `allow-once` looks once more and allows nothing. */
   macBlocked?:
     | "locked"
     | "display"

@@ -14,6 +14,7 @@ import {
 } from "@clawtrate/core";
 import {
   ALLOW_RUN,
+  CHECK_AGAIN,
   type AgentRequest,
   type AskedFile,
   type RequestAction,
@@ -83,6 +84,8 @@ export function questionCard(request: AgentRequest): QuestionCard {
     ordinary: true,
     sent: null,
     settledBy: [],
+    ...(request.delivery !== undefined && { delivery: request.delivery }),
+    ...(request.answeredAt !== undefined && { answeredAt: request.answeredAt }),
     ...(request.you !== undefined && { you: request.you }),
     ...(request.canAnswer !== undefined && { canAnswer: request.canAnswer }),
   };
@@ -92,12 +95,13 @@ export function questionCard(request: AgentRequest): QuestionCard {
  * What each approval option the agents give means on the screen, by the option's id: Codex's
  * (`accept`, `acceptForSession`, `decline`) and its older ones (`approved`, `approved_for_session`,
  * `denied`), Claude Code's (`allow_once`, `always_allow`, `decline`). The engine's options carry an
- * id and a label only, so the id is what tells.
+ * id and a label only, so the id is what tells. Its own `CHECK_AGAIN` goes ahead and allows nothing.
  */
 const DECISIONS: Readonly<Record<string, ApprovalDecision>> = {
   accept: "allow-once",
   approved: "allow-once",
   allow_once: "allow-once",
+  [CHECK_AGAIN]: "allow-once",
   acceptForSession: "allow-always",
   approved_for_session: "allow-always",
   always_allow: "allow-always",
@@ -178,7 +182,7 @@ export const answeredByStanding = (request: AgentRequest): boolean =>
   (request.answer as { standing?: unknown } | null)?.standing === true;
 
 /** The decision the option chosen made, a "Decline and stop" being a Deny. */
-function chosen(request: AgentRequest): ApprovalDecision | null {
+export function chosen(request: AgentRequest): ApprovalDecision | null {
   const answer = request.answer as { optionId?: unknown; always?: unknown } | null;
   const optionId = answer?.optionId;
   if (typeof optionId !== "string") return null;
@@ -296,6 +300,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       detail: request.text ?? null,
       ...(request.textCut === true && { detailCut: true }),
       ...sentFilesOf(request.files),
+      ...(request.routineTarget && { routineTarget: request.routineTarget }),
       ...(request.toBot !== undefined && { toBot: request.toBot }),
       severity: null,
       pluginId: null,

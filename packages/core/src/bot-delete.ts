@@ -72,6 +72,11 @@ export type BotDeleteRead = BotDeleteReview & {
    * are its tasks and leave the app with it. Shown only: a delete isn't held to them.
    */
   leads?: { team: string; chats: number }[];
+  /**
+   * On an engine with apps, how many saved ones the bot made and the names of the first few, which
+   * go with it. Absent when it has none. Shown only, as `leads` is.
+   */
+  apps?: { count: number; names: string[] };
   /** The bot's own routines, on an engine. Shown only, as `leads` is. */
   routines?: BotRoutinesNow;
   /** Deleted with its folder kept, `restoreBot` can put the bot back. Absent when it can't. */
@@ -82,9 +87,13 @@ export type BotDeleteRead = BotDeleteReview & {
   ends?: BotEnds;
 };
 
-/** Those of a bot's routines that are on, the next to run first, and how many are paused. */
+/** The bot's own routines and those of a lead that depend on this bot. Next to run first.
+ * Only the bot's own paused routines count towards `paused`. */
 export type BotRoutinesNow = {
-  on: Pick<Routine, "id" | "name" | "schedule" | "nextRunAt">[];
+  on: (Pick<Routine, "id" | "name" | "schedule" | "nextRunAt"> & {
+    /** Present for a team routine of another bot that depends on this helper. */
+    lead?: string;
+  })[];
   paused: number;
 };
 

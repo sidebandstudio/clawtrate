@@ -308,9 +308,9 @@ describe.skipIf(!ENABLED)("real GitHub Copilot, scripted model, no account", () 
     const request = await heard.nextOf("request");
     expect(request.options).toEqual([
       { id: "allow_once", label: "Allow once" },
-      { id: "reject_once", label: "Deny" },
+      { id: "decline", label: "Don't allow" },
     ]);
-    await session.respond({ requestId: request.id, answer: { optionId: "reject_once" } });
+    await session.respond({ requestId: request.id, answer: { optionId: "decline" } });
     await heard.ended("t1");
     expect(existsSync(join(cwd, "made.txt"))).toBe(false);
     expect(existsSync(join(root, "hook-github-ran"))).toBe(false);
@@ -340,7 +340,7 @@ describe.skipIf(!ENABLED)("real GitHub Copilot, scripted model, no account", () 
       heard.ended("t2").then(() => undefined),
     ]);
     if (asked !== undefined)
-      await session.respond({ requestId: asked.id, answer: { optionId: "reject_once" } });
+      await session.respond({ requestId: asked.id, answer: { optionId: "decline" } });
     expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
     return { first, asked: asked !== undefined, made: existsSync(join(cwd, "made.txt")) };
   };
@@ -385,7 +385,7 @@ describe.skipIf(!ENABLED)("real GitHub Copilot, scripted model, no account", () 
       heard.ended("t2").then(() => undefined),
     ]);
     if (asked !== undefined)
-      await session.respond({ requestId: asked.id, answer: { optionId: "reject_once" } });
+      await session.respond({ requestId: asked.id, answer: { optionId: "decline" } });
     expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
     const made = existsSync(join(cwd, "made.txt"));
     await session.close();
@@ -483,7 +483,7 @@ describe.skipIf(!ENABLED)("real GitHub Copilot, scripted model, no account", () 
     expect(model.seen.at(-1)).toContain(words);
     await session.startTurn({ turnId: "t2", text: "Make a file", files: [] });
     const request = await heard.nextOf("request");
-    await session.respond({ requestId: request.id, answer: { optionId: "reject_once" } });
+    await session.respond({ requestId: request.id, answer: { optionId: "decline" } });
     await heard.ended("t2");
     expect(existsSync(join(cwd, "made.txt"))).toBe(false);
   }, 90_000);

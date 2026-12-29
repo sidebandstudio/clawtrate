@@ -1231,7 +1231,6 @@ describe("#3617: what each role may ask for", () => {
       prompt: "Which?",
       options: [],
       status: "open",
-      secret: true,
     };
     e.commit("turn.request", question);
     const answer = e.commit(
@@ -2367,6 +2366,8 @@ describe("#3617: what each role may ask for", () => {
       "checkin.restore",
       "checkin.line.undo",
       "checkin.created",
+      // It offers nothing of a chat that isn't theirs (`who-writes.test.ts`).
+      "checkin.files",
       "devices.list",
       "machines.list",
       "machine.models",
@@ -2392,6 +2393,15 @@ describe("#3617: what each role may ask for", () => {
       "botTeam.update",
       "botTeam.remove",
       "botTeam.restore",
+      "app.save",
+      "app.save-page",
+      "app.rename",
+      "app.remove",
+      "app.restore",
+      "app.purge",
+      "app.version.use",
+      "app.version.setAside",
+      "app.access.set",
       "library.share",
       "library.edit",
       "library.rename",
@@ -2413,6 +2423,11 @@ describe("#3617: what each role may ask for", () => {
       ...Object.keys(CALL_SCOPES).filter((kind) => kind.startsWith("serviceLinks.")),
     ];
     const members = [
+      "app.write",
+      "app.undo",
+      "app.values.set",
+      "app.opened",
+      "app.pin",
       "task.create",
       "message.send",
       "message.settle",
@@ -2465,6 +2480,13 @@ describe("#3617: what each role may ask for", () => {
       "device.owner.drop",
     ];
     const everyone = [
+      "app.get",
+      "app.source",
+      "app.records",
+      "app.changes",
+      "app.activity",
+      "app.export",
+      "apps.removed",
       "bot.files",
       "bot.file",
       "bot.memory",
@@ -2495,6 +2517,7 @@ describe("#3617: what each role may ask for", () => {
       "checkin.runs",
       "checkin.runs.old",
       "checkin.teamRecovery",
+      "checkin.nextTeam",
       "checkins.unread",
       "checkins.runs",
       "work.counts",
@@ -2601,6 +2624,15 @@ describe("#3617: what each role may ask for", () => {
         "change_app_setting",
         "check_app_update",
         "open_voice_settings",
+      ],
+      // Theirs who wrote every word of the turn, each of what they put in the app (`app-tools.test.ts`).
+      apps: [
+        "list_apps",
+        "read_app",
+        "read_app_records",
+        "change_app_records",
+        "make_app",
+        "revise_app",
       ],
       // Theirs who connected the account.
       connected: ["read_calendar", "read_gmail", "save_gmail_draft", "send_gmail"],
@@ -3774,6 +3806,28 @@ describe("#3617: who answered a card, and who can", () => {
       request(peer, "command", "owner.name.set", { name: given });
     return { e, taskId, turnId, ask, peers, says, told, answer, name };
   }
+
+  it("#6447: in a team chat the record says who gave a private answer and when, and nobody's app or the record has its words", async () => {
+    const [words, refused] = ["stand-in-birch-compass-518", "stand-in-otter-lantern-207"];
+    const { e, taskId, turnId, ask, peers, told, answer } = await cards();
+    const { me, kit } = peers;
+    addPerson(e.db, "kit", "manager");
+    const requestId = ask("question", { secret: true });
+    for (const peer of [me, kit]) peer.send({ t: "follow", stream: "task", taskId });
+    // The question is of the person whose chat it is.
+    expect(await answer(kit, requestId, { text: refused })).toMatchObject({ ok: false });
+    expect(await answer(me, requestId, { text: words })).toMatchObject({ ok: true });
+    expect(await told(kit, requestId)).toMatchObject({ answeredBy: { owner: true } });
+    expect(await told(me, requestId)).toMatchObject({ answeredBy: { owner: true, you: true } });
+    const kept = e.record.view((state) => state.request(turnId, requestId))!;
+    expect(kept).toMatchObject({ status: "answered", answer: null, delivery: "sending" });
+    expect(kept.answeredAt).toEqual(expect.any(Number));
+    for (const each of [words, refused]) {
+      for (const peer of Object.values(peers)) expect(peer.texts.join()).not.toContain(each);
+      for (const end of ["", "-wal"])
+        expect(readFileSync(e.path + end).includes(each), end).toBe(false);
+    }
+  });
 
   it("#3617: an answered card says who answered it, and to that person that it was them", async () => {
     const { e, turnId, ask, peers, told, answer, name } = await cards();

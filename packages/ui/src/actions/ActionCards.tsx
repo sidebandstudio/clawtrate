@@ -500,6 +500,8 @@ function changedAlone(step: Step): boolean {
     case "forget":
       return !!step.engineTitle;
     case "schedule_check_in":
+    case "change_app_records":
+    case "revise_app":
       return step.existed !== true;
     case "set_bot_picture":
     case "save_gmail_draft":
@@ -512,7 +514,7 @@ function changedAlone(step: Step): boolean {
 /**
  * A finished run's changes that stay changed after it and have no line of the engine's or card of
  * their own, while commands are not shown (#3888): each memory it saved or forgot ("Remembered
- * “…”", "Forgot “…”"), each routine it scheduled, its new picture and each draft it saved in Gmail
+ * “…”", "Forgot “…”"), each routine it scheduled, each change of an app's entries or design, its new picture and each draft it saved in Gmail
  * (#4471) is a Clawtrate line of its own, in the row's words, as a skill note's is, opening as a note
  * does to what the bot said it did and its Forget or Undo where it has one. With commands shown, the
  * run's line holds their rows instead, so each shows once. A remember or a schedule has its line

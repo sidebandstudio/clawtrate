@@ -368,9 +368,9 @@ for (const size of SIZES)
         const asked = `${FIRST_REQUEST_EXAMPLE} Start with the newest notes.`;
         await kept(page, asked);
         await expect(line(page)).toHaveText(
-          "Create and ask sends this to Wrenna once. Create doesn't.",
+          "Create and ask sends this to Wrenna once. Create only doesn't.",
         );
-        await expect(dialog.getByTestId("create-only")).toHaveText("Create");
+        await expect(dialog.getByTestId("create-only")).toHaveText("Create only");
         await picture(page, "new-bot-request-example", { whole: line(page) });
         await at(page, SIZES[0]);
         await dialog.getByRole("button", { name: "Create and ask" }).click();
@@ -461,7 +461,7 @@ for (const size of SIZES)
 
 for (const [press, asks] of [
   ["Create and ask", true],
-  ["Create", false],
+  ["Create only", false],
 ] as const) {
   test(`#3734: ${press} whose answer was lost after the engine made the bot finishes by itself once the bot is listed, under the same id`, async ({
     page,
@@ -521,7 +521,7 @@ test("#3734: Create with a first request written sends nothing, and the request 
     const dialog = await toRunsOn(page, "Wrenna");
     await request(page).fill(ASKED);
     await expect(line(page)).toHaveText(
-      "Create and ask sends this to Wrenna once. Create doesn't.",
+      "Create and ask sends this to Wrenna once. Create only doesn't.",
     );
     await dialog.getByTestId("create-only").click();
     await expect(dialog).toHaveCount(0);
@@ -593,9 +593,8 @@ const DEEP: AgentModel = {
 };
 
 /**
- * An engine whose Claude Code lists Steady and Deep, with two subscriptions of it, Home and Work,
- * and the app on it with Ostrel made last on Work: New bot starts on Work. Each Create of Wrenna
- * is answered as `answer` says; every other goes as it is.
+ * Claude Code lists Steady and Deep on Home and Work. Work is the default for new bots.
+ * Ostrel uses Work. Only Wrenna's Create gets the response chosen by `answer`.
  */
 async function onTwoPlans(page: Page, answer: (turn: number) => Answer) {
   const models = { claude: [STEADY, DEEP] };
@@ -607,6 +606,15 @@ async function onTwoPlans(page: Page, answer: (turn: number) => Answer) {
     await expect.poll(() => named()?.id).toBeDefined();
     added[name] = named()!.id;
   }
+  // A new folder is treated as never signed in until the agent checks it.
+  await engine.owner.call("agents.look", { subscription: added.Work });
+  await engine.owner.command("subscription.default.set", {
+    agent: "claude",
+    subscription: added.Work,
+  });
+  await expect
+    .poll(() => engine.owner.subscriptions()?.find((each) => each.id === added.Work))
+    .toMatchObject({ state: "ready", startsHere: true });
   const creates = await routeCreates(page, (turn, name) =>
     name === "Wrenna" ? answer(turn) : { as: "go" },
   );
@@ -642,7 +650,10 @@ async function lostOnHome(page: Page, home: string, work: string) {
   await dialog.getByRole("textbox", { name: "Name" }).fill("Wrenna");
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
   await dialog.getByRole("button", { name: "Next" }).click();
-  // Work, which Ostrel was made on, is where New bot starts; Home is chosen over it.
+  // Each added folder has to finish a look of its own.
+  for (const account of [work, home])
+    await expect(subscription(page, "Subscriptions", account)).toBeEnabled();
+  // Make a real change from the default so a retry on Work would be caught.
   await expect(subscription(page, "Subscriptions", work)).toHaveAttribute("aria-checked", "true");
   await subscription(page, "Subscriptions", home).click();
   await expect(subscription(page, "Subscriptions", home)).toHaveAttribute("aria-checked", "true");
@@ -1063,6 +1074,11 @@ test("#3931: a lost Create whose model alone is gone goes on its own subscriptio
     const dialog = await lostOnHome(page, home, work);
     models.claude = [STEADY];
     await engine.owner.call("agents.look", { fresh: true });
+    // Home keeps the list its own look found.
+    await engine.owner.call("agents.look", {
+      subscription: home.slice("claude:".length),
+      fresh: true,
+    });
     const note = dialog.getByTestId("create-unconfirmed");
     await expect(note).toHaveText(choiceGoneWords("Wrenna"));
     const own = subscription(page, "Subscriptions", home);
@@ -1113,7 +1129,7 @@ test("#3734: a lost Create stays with the engine it was sent to: first setup on 
     await page.getByRole("button", { name: "Get started" }).click();
     const firstRun = page.getByTestId("first-run");
     await expect(firstRun.locator('[data-agent="claude"]')).toHaveAttribute("data-state", "ready");
-    await firstRun.getByRole("button", { name: "Start" }).click();
+    await firstRun.getByRole("button", { name: "Set up your first bot" }).click();
     dialog = page.getByTestId("new-bot");
     await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
     // Nothing of the first engine's Create is held here: its first setup is its own to fill in.
@@ -1145,11 +1161,11 @@ test("#3734: a lost Create stays with the engine it was sent to: first setup on 
   }
 });
 
-/** First setup, from the first run's Start: named, given its job, on Claude Code's subscription. */
+/** First setup with a name, a job and Claude Code's subscription. */
 async function toFirstSetup(page: Page, name: string) {
   const firstRun = page.getByTestId("first-run");
   await expect(firstRun.locator('[data-agent="claude"]')).toHaveAttribute("data-state", "ready");
-  await firstRun.getByRole("button", { name: "Start" }).click();
+  await firstRun.getByRole("button", { name: "Set up your first bot" }).click();
   const dialog = page.getByTestId("new-bot");
   await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
   await dialog.getByRole("textbox", { name: "Name" }).fill(name);
@@ -1317,7 +1333,7 @@ for (const size of SIZES)
           "data-state",
           "ready",
         );
-        await firstRun.getByRole("button", { name: "Start" }).click();
+        await firstRun.getByRole("button", { name: "Set up your first bot" }).click();
         const dialog = page.getByTestId("new-bot");
         await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
         await at(page, size);
@@ -1338,11 +1354,11 @@ for (const size of SIZES)
         } else {
           await request(page).fill(asked);
           await expect(line(page)).toHaveText(
-            "Create and ask sends this to Wrenna once. Create bot doesn't.",
+            "Create and ask sends this to Wrenna once. Create only doesn't.",
           );
           await expect(line(page)).toBeInViewport({ ratio: 1 });
           await expect(dialog.getByTestId("create")).toHaveText("Create and ask");
-          await expect(dialog.getByTestId("create-only")).toHaveText("Create bot");
+          await expect(dialog.getByTestId("create-only")).toHaveText("Create only");
           await picture(page, "first-setup-request-filled", { whole: line(page) });
         }
         await at(page, SIZES[0]);
@@ -1361,6 +1377,31 @@ for (const size of SIZES)
       }
     });
   }
+
+for (const action of ["Create and ask", "Create only"]) {
+  test(`#6764: first setup's ${action} makes one bot and sends the question ${action === "Create only" ? "zero times" : "once"}`, async ({
+    page,
+  }) => {
+    const engine = await startAccountsEngine({ claude: true, codex: true });
+    try {
+      await engine.openAsOwner(page);
+      const dialog = await toFirstSetup(page, "Wrenna");
+      await request(page).fill(ASKED);
+      await dialog.getByRole("button", { name: action, exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      const botId = await madeOnClaude(engine, "Wrenna");
+      await inItsChat(page, "Wrenna");
+      const expected = action === "Create only" ? null : ASKED;
+      await expect(page.getByTestId("composer-input")).toHaveValue(expected ? "" : ASKED);
+      await chatHolds(page, engine, botId, expected, "Send a message to start");
+      expect(engine.owner.state.bots.map((bot) => bot.name)).toEqual(["Wrenna"]);
+      await engine.close();
+      recordHolds(engine, "Wrenna", botId, expected);
+    } finally {
+      await engine.remove();
+    }
+  });
+}
 
 /** The window's bridge, with the host's answer to the first setup message, or `times`, refused. */
 async function refuseFirstSetup(page: Page, times = 1) {

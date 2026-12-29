@@ -32,11 +32,11 @@ import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "./MacLevel.tsx";
 import { RunLimit } from "./RunLimit.tsx";
-import { allowedRemoved, askOffer, rulesOffered, rulesSeen } from "./rule-words.ts";
-import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
+import { allowedRemoved, askOffer, hasAskRule, rulesOffered, rulesSeen } from "./rule-words.ts";
+import { KeptEffort, NotListed, RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
-import { reviewedStart } from "./reviewed-start.ts";
+import { leftOut, movedEffort, reviewedStart } from "./reviewed-start.ts";
 import { duplicateReason } from "./copy-words.ts";
 import { decidesItself, decidesThere } from "./decides-itself.ts";
 import { DecidesItselfRow } from "./DecidesItself.tsx";
@@ -162,6 +162,8 @@ export function BotSettings({
   const [pick, setPick] = useState<string | null>(null);
   const [pickModel, setPickModel] = useState<string | null>(null);
   const [pickEffort, setPickEffort] = useState<string | null>(null);
+  // The model picked is one the person typed, or said they had.
+  const [pickTyped, setPickTyped] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [effortNote, setEffortNote] = useState<string | null>(null);
@@ -772,7 +774,8 @@ export function BotSettings({
               action,
               stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
             });
-            announce(allowedRemoved(name, bot.permissions !== "full", decidesThere(state, bot)));
+            const decides = decidesThere(state, bot);
+            announce(allowedRemoved(name, bot.permissions !== "full", decides, hasAskRule(bot)));
           }}
           onBack={() => go("main", "[data-bs='rules']")}
         />
@@ -863,6 +866,7 @@ export function BotSettings({
     ].join("\n");
     const runsOnRow = (
       <SubscriptionRow
+        botId={bot.id}
         account={account}
         bindings={accounts.bindings}
         siblings={accounts.accounts}
@@ -880,12 +884,14 @@ export function BotSettings({
             <BotAskFirst
               key={`ask-first-${bot.id}`}
               name={name}
+              agent={mainProvider}
               permissions={bot.permissions}
               admin={admin}
               // What is known of its program is of the one on this computer.
               cant={bot.worksOn == null ? cantAskLine(account, computer) : null}
               notYet={notYet}
               without={bot.asksWithout ?? null}
+              ruled={hasAskRule(bot)}
               changed={changes.by("asking")}
               save={async (permissions) => {
                 await bridge.invoke({
@@ -1103,14 +1109,20 @@ export function BotSettings({
     // Another provider's never keeps or infers one: the person chooses one of its models.
     const sameProvider = targetProvider !== null && targetProvider === binding.provider;
     const needModel = changed && targetProvider !== null && !sameProvider;
+    // Unless that one doesn't list it: then the person says it was typed, or chooses another.
+    const left = changed && target ? leftOut(accounts, target, binding) : undefined;
     const offered = withModelsOf(accounts, chosen);
-    const model = needModel
-      ? pickModel
-      : (binding.model ?? (targetProvider ? firstModel(offered, targetProvider) : null));
+    const model =
+      needModel || left
+        ? pickModel
+        : (binding.model ?? (targetProvider ? firstModel(offered, targetProvider) : null));
+    const row = rowFor(offered, targetProvider, model);
     const effort =
-      targetProvider && model
-        ? effortFor(rowFor(offered, targetProvider, model), pickEffort ?? binding.effort)
-        : null;
+      !target || model === null
+        ? null
+        : sameProvider && model === binding.model
+          ? movedEffort(accounts, target, { model, effort: pickEffort ?? binding.effort })
+          : effortFor(row, pickEffort ?? binding.effort);
     const running = tasks.some((task) =>
       transcripts[task.key]?.runs.some((run) => run.state === "running" || run.state === "waiting"),
     );
@@ -1128,7 +1140,10 @@ export function BotSettings({
       const reviewed =
         chosen === null
           ? undefined
-          : reviewedStart({ connection, accounts }, { ...to, account: chosen, permissions });
+          : reviewedStart(
+              { connection, accounts },
+              { ...to, account: chosen, permissions, typed: pickModel !== null && pickTyped },
+            );
       try {
         await bridge.invoke({
           type: "changeBotAccount",
@@ -1183,27 +1198,47 @@ export function BotSettings({
           keptToo
           engine={{ computer }}
         />
-        {needModel && targetProvider && (
+        {(needModel || left) && target && targetProvider && (
           <>
             <h4 className="b-group">Model</h4>
             <ModelPair
               accounts={offered}
               provider={targetProvider}
               announce={announce}
-              model={pickModel}
+              model={pickModel ?? (left ? binding.model : null)}
               list={changeModels}
               effort={effort}
               disabled={!admin}
               placeholder="Choose"
               onModel={(next, row) => {
                 setPickModel(next);
+                setPickTyped(row === undefined);
                 setPickEffort(effortFor(row, binding.effort));
               }}
               onEffort={setPickEffort}
             />
-            <p className="b-hint">
-              Choose one of {providerName(targetProvider)}'s models for {name}.
-            </p>
+            {left && pickModel === null && (
+              <NotListed
+                agent={agentName}
+                disabled={!admin}
+                onKeep={
+                  left === "ask"
+                    ? () => {
+                        // Its button goes with the press: Save, which it lets go, takes the focus.
+                        setPickModel(binding.model);
+                        setPickTyped(true);
+                        focusIn("[data-bs='save-account']");
+                      }
+                    : undefined
+                }
+              />
+            )}
+            {model !== null && row === undefined && effort && <KeptEffort effort={effort} />}
+            {needModel && (
+              <p className="b-hint">
+                Choose one of {providerName(targetProvider)}'s models for {name}.
+              </p>
+            )}
           </>
         )}
         {changed && running && (
@@ -1224,6 +1259,7 @@ export function BotSettings({
             className="button"
             data-variant="primary"
             data-size="sm"
+            data-bs="save-account"
             disabled={!ready || saving || !admin}
             onClick={() => void save()}
           >

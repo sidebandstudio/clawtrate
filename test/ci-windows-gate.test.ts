@@ -20,7 +20,7 @@ type Step = {
   env?: Record<string, string>;
   "timeout-minutes"?: number;
 };
-type Job = { if?: string; "runs-on"?: string; steps: Step[] };
+type Job = { if?: string; "runs-on"?: string; "timeout-minutes"?: number; steps: Step[] };
 const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
   jobs: Record<string, Job>;
 };
@@ -464,7 +464,7 @@ describe("the windows job's gate", () => {
     expect(step.run).toBe(
       [
         `$files = @(git ls-files -- ":(glob)**/*.windows.test.*")`,
-        `pnpm exec vitest run .windows.test. --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\\windows-files.json"`,
+        `pnpm exec vitest run .windows.test. --maxWorkers=1 --testTimeout=60000 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\\windows-files.json"`,
         `$ran = Get-Content -Raw "$env:RUNNER_TEMP\\windows-files.json" | ConvertFrom-Json`,
         `if ($files.Count -eq 0 -or $ran.testResults.Count -ne $files.Count -or -not $ran.success -or $ran.numPassedTests -ne $ran.numTotalTests) {`,
         `  throw "Expected every case of the $($files.Count) *.windows.test files to run and pass on Windows; $($ran.numPassedTests) of $($ran.numTotalTests) cases in $($ran.testResults.Count) files passed."`,
@@ -487,6 +487,13 @@ describe("the windows job's gate", () => {
         .filter((file) => !starts(file)),
       "A change to these doesn't start the windows job. Add them to WINDOWS_PATHS in .github/scripts/ci-plan.ts",
     ).toEqual([]);
+  });
+
+  it("#6313: a slow Windows machine has 15 minutes for the *.windows.test.ts files, and the job 35", () => {
+    const { steps, "timeout-minutes": limit } = workflow.jobs.windows!;
+    const step = steps.find((each) => each.run?.includes("vitest run .windows.test."));
+    expect(step?.["timeout-minutes"]).toBe(15);
+    expect(limit).toBe(35);
   });
 
   it("#2110: the windows job starts for each test file that a *.windows.test.ts file opens by its path", () => {

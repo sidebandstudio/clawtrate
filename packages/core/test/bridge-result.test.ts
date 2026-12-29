@@ -119,10 +119,12 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
           : C extends { type: "takeBackMessage" }
             ? {
                 text: string;
+                app?: string;
                 attachments: AttachmentInfo[];
                 links?: string[];
                 quotes?: ReplyQuote[];
                 at?: number;
+                sendId?: string | null;
               }
             : C extends { type: "createTask" }
               ? { key: string }
@@ -141,7 +143,7 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
                             }
                           ? RoutineWrite
                           : C extends { type: "readRoutine" }
-                            ? Routine | null
+                            ? (Routine & { runGuard?: string }) | null
                             : C extends { type: "runRoutineNow" }
                               ? RoutineRunNow
                               : C extends { type: "removeRoutine" }

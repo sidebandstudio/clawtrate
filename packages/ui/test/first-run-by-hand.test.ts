@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { FirstRun, foldedAgents } from "../src/setup/FirstRun.tsx";
-import { FIRST_RUN_WORDS as W } from "../src/setup/first-run-words.ts";
+import { FIRST_RUN_WORDS as W, toSetUp } from "../src/setup/first-run-words.ts";
 
 const row = (agent: EngineAgent["agent"], state: EngineAgent["state"]): EngineAgent => ({
   agent,
@@ -300,23 +300,129 @@ it("#5255: with no program installed, the welcome offers a free model only when 
 });
 
 it("#5255: after OpenCode moves up, the welcome no longer points to More agents", () => {
-  const installed = row("opencode", "unknown");
   for (const folded of [[], ["kiro"]] as const)
-    expect(W.leadNone([installed], folded)).toBe(
+    expect(W.leadNone(true, folded)).toBe(
       "Use your Claude or ChatGPT plan, or choose a free model.",
     );
 });
 
-it("#5255: with a program already there or a look still going, the welcome keeps its usual line", () => {
+it("#5255: with a program already there or a look still going, the welcome skips setup instructions", () => {
   const none = { claude: "not-found", codex: "not-found" } as const;
-  for (const html of [
-    page("not-found", true, { ...none, codex: "not-signed-in" }),
-    page("ready", true, none),
-    page("looking", true, none),
-    page("not-found", true, { ...none, claude: "unchecked" }),
-  ]) {
-    expect(html).toContain(W.lead);
+  for (const [html, lead] of [
+    [page("not-found", true, { ...none, codex: "not-signed-in" }), W.leadFree],
+    [page("ready", true, none), W.lead],
+    [page("looking", true, none), W.lead],
+    [page("not-found", true, { ...none, claude: "unchecked" }), W.leadFree],
+  ] as const) {
+    expect(html).toContain(lead);
     expect(html).not.toContain("Use your Claude or ChatGPT plan");
     expect(html).not.toContain("Set up the one you have.");
   }
+});
+
+describe("#6640: what each choice costs and needs, before one is chosen", () => {
+  const FREE = "Free models, no account needed.";
+  const NEEDS = {
+    claude: "Needs a paid Claude plan.",
+    codex: "Works with any ChatGPT plan, even the free one.",
+    kiro: "Needs a Kiro account, free or paid.",
+    copilot: "Needs a GitHub account with Copilot, free or paid.",
+  } as const;
+  const shown = (agents: EngineAgent[]) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(FirstRun, {
+          ...{ agents, accounts: [], computer: "this Mac", first: true },
+          ...{ onStart: () => {}, onClose: () => {} },
+        }),
+      }),
+    ).replaceAll("&#x27;", "'");
+  /** The agents listed, in order. */
+  const order = (html: string) =>
+    [...html.matchAll(/data-agent="(\w+)"/g)].map(([, agent]) => agent);
+  /** The line under an agent's name. */
+  const line = (html: string, agent: string) =>
+    /class="fr-line">([^<]*)</.exec(html.slice(html.indexOf(`data-agent="${agent}"`)))?.[1];
+  const signedOut = (agent: EngineAgent["agent"]): EngineAgent => ({
+    ...row(agent, "not-signed-in"),
+    signsInBy: "page",
+  });
+  const free = (more: Partial<EngineAgent> = {}): EngineAgent => ({
+    ...row("opencode", "unknown"),
+    freeModels: "offered",
+    ...more,
+  });
+
+  it("says it of an agent that isn't on the computer, also once another is ready", () => {
+    expect(toSetUp("opencode", "this Mac")).toBe(
+      "Free models, no account needed, or your own provider. Not on this Mac.",
+    );
+    for (const [agent, needs] of Object.entries(NEEDS))
+      expect(toSetUp(agent as keyof typeof NEEDS, "this Mac")).toBe(`${needs} Not on this Mac.`);
+  });
+
+  it("says it of an agent that is there and signed out", () => {
+    for (const [agent, needs] of Object.entries(NEEDS))
+      expect(line(shown([signedOut(agent as keyof typeof NEEDS)]), agent)).toBe(
+        `${needs} Not signed in.`,
+      );
+    const byHand = { ...row("kiro", "not-signed-in"), canSignIn: false };
+    expect(line(shown([byHand]), "kiro")).toBe(`${NEEDS.kiro} ${W.signInByHand}`);
+  });
+
+  it("lists free models that need no account first, where the engine found them and nothing else can run a bot", () => {
+    const html = shown([signedOut("claude"), signedOut("codex"), free()]);
+    expect(order(html)).toEqual(["opencode", "claude", "codex"]);
+    expect(line(html, "opencode")).toBe(FREE);
+    // Never chosen by itself: its Set up is a press, and Start waits.
+    expect(html).toContain(`>${W.setUp}<`);
+    expect(html).not.toContain(W.usesFreeModels);
+    expect(html).toMatch(new RegExp(`disabled[^>]*>${W.start}<`));
+  });
+
+  it("shows the free choice first even with a ready account and keeps Start available", () => {
+    const html = shown([row("claude", "ready"), signedOut("codex"), free()]);
+    expect(order(html)).toEqual(["opencode", "claude", "codex"]);
+    expect(line(html, "opencode")).toBe(FREE);
+    expect(html).toContain(">Ready<");
+    expect(html).not.toMatch(new RegExp(`disabled[^>]*>${W.start}<`));
+  });
+
+  it("names the two agents installed together when there is a third choice", () => {
+    const missing = [row("claude", "not-found"), row("codex", "not-found")];
+    for (const other of [free(), row("opencode", "not-found")]) {
+      const html = shown([...missing, other]);
+      expect(html).toContain(">Set up Claude Code and Codex<");
+      expect(html).not.toContain(">Set up both<");
+    }
+    expect(shown(missing)).toContain(">Set up both<");
+  });
+
+  it("does not offer a free install without an installer or a command", () => {
+    const html = page(
+      "not-found",
+      true,
+      { claude: "not-found", codex: "not-found" },
+      {
+        installCommand: null,
+      },
+    );
+    expect(html).not.toContain("choose a free model");
+  });
+
+  it("offers nothing free where OpenCode has none here, or can't run a bot", () => {
+    for (const each of [
+      row("opencode", "not-signed-in"),
+      row("opencode", "unchecked"),
+      free({ programNeeds: "runs" }),
+      free({ programUntried: 2 }),
+    ]) {
+      const html = shown([signedOut("claude"), signedOut("codex"), each]);
+      expect(order(html)).toEqual(["claude", "codex", "opencode"]);
+      expect(html).not.toContain("no account needed");
+      expect(html).not.toContain(W.leadFree);
+      expect(shown([row("claude", "ready"), each])).not.toContain(W.leadFree);
+    }
+  });
 });

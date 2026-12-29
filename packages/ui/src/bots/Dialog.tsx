@@ -14,7 +14,7 @@ import {
   type RefObject,
   type ReactNode,
 } from "react";
-import { focusChat } from "../chat-focus.ts";
+import { focusChat, keepTabInside } from "../chat-focus.ts";
 import { noteTop, onTopSince, OnTopSince, opened } from "./on-top.ts";
 
 /**
@@ -164,27 +164,7 @@ export function Dialog({
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape" && event.defaultPrevented) event.stopPropagation();
-        if (event.key !== "Tab" || !ref.current) return;
-        // Tab stays inside: from the last control to the first, and back.
-        const items = [
-          ...ref.current.querySelectorAll<HTMLElement>(
-            "button, a[href], input, select, textarea, summary, [tabindex]",
-          ),
-        ].filter(
-          (element) =>
-            element.tabIndex >= 0 &&
-            !(element as HTMLButtonElement).disabled &&
-            element.getClientRects().length > 0,
-        );
-        const first = items[0];
-        const last = items.at(-1);
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last?.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first?.focus();
-        }
+        keepTabInside(event);
       }}
     >
       <OnTopSince.Provider value={since}>{children}</OnTopSince.Provider>

@@ -10,6 +10,8 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fix
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 
+const BACK = process.platform === "darwin" ? "Meta+[" : "Alt+ArrowLeft";
+
 /** The fixture gateway's identity, as Copy link on one of its threads writes it. */
 let gateway = "";
 test.beforeAll(async ({ browser }) => {
@@ -232,6 +234,46 @@ test.describe("what the composer keeps of a task: its key", () => {
     await row(page, "Disk almost full on the media box").click();
     await expect(field(page)).toHaveValue("Back to this later.");
     await expect(page.getByTestId("thread-chip")).toHaveText("Weekly backup check");
+  });
+
+  test("#6488: Back from the task a draft links goes on typing where the person was", async ({
+    page,
+  }) => {
+    await openChat(page);
+    await page.locator(".show-all").click();
+    await row(page, "Weekly backup check").dragTo(box(page));
+    await field(page).fill("Compare the size of the disk.");
+    await field(page).evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(12, 12));
+    const open = page.getByRole("button", { name: "Open Weekly backup check" });
+    // Reached and pressed with the keyboard alone.
+    for (let step = 0; step < 5; step++) {
+      if (await open.evaluate((element) => element === document.activeElement)) break;
+      await page.keyboard.press("Shift+Tab");
+    }
+    await expect(open).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("h1.task-line")).toContainText("Weekly backup check");
+    await expect(field(page)).toHaveValue("");
+    await page.keyboard.press(BACK);
+    await expect(page.getByTestId("thread-chip")).toHaveText("Weekly backup check");
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.type("current ");
+    await expect(field(page)).toHaveValue("Compare the current size of the disk.");
+    expect(await sentTexts(page)).toEqual([]);
+  });
+
+  test("#6488: after Send is pressed with the keyboard, the next words go in the message box", async ({
+    page,
+  }) => {
+    await openChat(page);
+    await field(page).fill("What did it find?");
+    await page.getByTestId("send").focus();
+    await page.keyboard.press("Enter");
+    await expect(field(page)).toBeFocused();
+    await expect(field(page)).toHaveValue("");
+    await page.keyboard.type("And when?");
+    await expect(field(page)).toHaveValue("And when?");
+    expect(await sentTexts(page)).toEqual(["What did it find?"]);
   });
 
   test("a send reads the draft and the list again after its wait; a task added once it went stays", async ({

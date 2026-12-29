@@ -47,7 +47,8 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { aboutItsMac, macAsk, macScope } from "../needs-you/words.ts";
 import { nameOf, unmarkedAllowWords } from "../others-chat-words.ts";
 import { wasAllowedLine } from "../bots/rule-words.ts";
-import { useBridge, useClawtrateSelector } from "../bridge.tsx";
+import { RoutineSummary } from "../routines/RoutineSummary.tsx";
+import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS } from "../bots/MacLevel.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
@@ -316,6 +317,20 @@ function AlwaysAllowed({ name, action }: { name: string; action: AllowedAction }
   return <>{wasAllowedLine(name, action, computer)}</>;
 }
 
+function ScheduleApproval({ card }: { card: Approval }) {
+  const state = useClawtrateState();
+  const bot = state.bots.find(({ id }) => id === card.agentId);
+  if (!bot || !card.plugin?.routineTarget) return null;
+  return (
+    <RoutineSummary
+      state={state}
+      bot={bot}
+      newTask={card.plugin.routineTarget === "new-task"}
+      taskKey={card.sessionKey ?? undefined}
+    />
+  );
+}
+
 export function ApprovalCardView({ card, domId }: { card: Approval; domId: string }) {
   const env = useCardEnv();
   const run = env.runOf(card.runId);
@@ -497,6 +512,11 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
         {reinstallFor !== undefined && (
           <p className="request-summary mac-away">
             {reinstallFor} can already {scope}. Allow installs Clawtrate on it again.
+          </p>
+        )}
+        {card.action.computer === "accessibility" && env.bot?.macLevel === "view" && (
+          <p className="request-summary">
+            {MAC_LEVEL_WORDS.needsAccessibility(env.bot.name, machine)}
           </p>
         )}
         {remote && away ? (
@@ -1076,6 +1096,7 @@ function PendingApproval({
           </code>
         </p>
       )}
+      {card.plugin?.routineTarget && <ScheduleApproval card={card} />}
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} sender={null} />
       <ConversationSent toBot={card.plugin?.toBot} />
       {!view.asked?.command && reasons}

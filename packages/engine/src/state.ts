@@ -17,6 +17,7 @@ import { askedUpdateView } from "./asked-update.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView, saidWithoutOf } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
+import { APP_PROJECTORS, appView } from "./apps/apps.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { anewFrom } from "./import/anew.ts";
 import { broughtFrom, IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
@@ -370,6 +371,7 @@ const toMessage = (
   ...(row.reply_json == null
     ? {}
     : { replyTo: JSON.parse(String(row.reply_json)) as MessageReply }),
+  ...(row.app_id == null ? {} : { app: String(row.app_id) }),
   ...(row.answers_json == null
     ? {}
     : { answers: JSON.parse(String(row.answers_json)) as AnsweredRequest }),
@@ -634,10 +636,12 @@ export function stateView(
     string,
     { turnId: string; botId: string; connectionId: string }
   > = new Map(),
+  movingBots: ReadonlySet<string> = new Set(),
 ): StateView {
   const turns = turnView(db);
   return {
     modelsThere,
+    movingBots,
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },
@@ -807,7 +811,9 @@ export function stateView(
       const row = stmt(db, SQL_TITLE).get(taskId);
       if (row?.title_person != null) return row.title_person === person;
       const words = stmt(db, SQL_NOT_FROM).get(taskId, person) === undefined;
-      return row !== undefined && row.title_source !== "person" && words;
+      // A person typed these, for the chat or for its team, and nobody known did.
+      const typed = row?.title_source === "person" || row?.title_source === "team";
+      return row !== undefined && !typed && words;
     },
     heardService: () => stmt(db, SQL_HEARD_SERVICE).get() !== undefined,
     othersFiles: () => othersFiles(db),
@@ -979,6 +985,7 @@ export function stateView(
     ...makeView(db),
     ...botTeamView(db),
     ...botTeamChatView(db),
+    ...appView(db),
     ...importView(db),
     ...toolView(db),
     ...putView(db),
@@ -1003,9 +1010,14 @@ const text = (event: StoredEvent, key: string): string => {
 };
 
 function touchTask(db: DatabaseSync, event: StoredEvent): void {
+  // The line under an imported chat is no activity there: the chat keeps its own time.
+  const { line } = event.payload as { line?: { kind?: unknown } | null };
   const changed = db
-    .prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?")
-    .run(event.occurredAt, event.sequence, event.taskId);
+    .prepare(
+      `UPDATE tasks SET last_sequence = ?1,
+         updated_at = CASE WHEN ?2 AND imported = 1 THEN updated_at ELSE ?3 END WHERE id = ?4`,
+    )
+    .run(event.sequence, line?.kind === "fresh-start" ? 1 : 0, event.occurredAt, event.taskId);
   if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
 }
 
@@ -1143,8 +1155,8 @@ export const PROJECTORS: Record<string, Projector> = {
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
          reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json,
-         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via, work, change_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via, work, change_json, app_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -1177,6 +1189,7 @@ export const PROJECTORS: Record<string, Projector> = {
       typeof event.payload.via === "string" ? event.payload.via : null,
       typeof event.payload.work === "number" ? event.payload.work : null,
       change == null ? null : JSON.stringify(change),
+      typeof event.payload.app === "string" ? event.payload.app : null,
     );
     // Another task's words are someone else's there, its own bot's too: what it read isn't known here.
     // The engine's own word that a run there ended is nobody's.
@@ -1259,8 +1272,8 @@ export const PROJECTORS: Record<string, Projector> = {
   },
   ...TURN_PROJECTORS,
   /** The turn's input given to the agent's program, and the unlinks its note told. */
-  "turn.handed"(db, event) {
-    TURN_PROJECTORS["turn.handed"]?.(db, event);
+  "turn.handed"(db, event, beside) {
+    TURN_PROJECTORS["turn.handed"]?.(db, event, beside);
     for (const { messageId, taskId } of event.payload.told as {
       messageId: string;
       taskId: string;
@@ -1279,8 +1292,8 @@ export const PROJECTORS: Record<string, Projector> = {
   ...Object.fromEntries(
     PERSON_TURN_EVENTS.map((kind) => [
       kind,
-      (db: DatabaseSync, event: StoredEvent) => {
-        TURN_PROJECTORS[kind]?.(db, event);
+      (db: DatabaseSync, event: StoredEvent, beside: Payload) => {
+        TURN_PROJECTORS[kind]?.(db, event, beside);
         if (kind === "turn.cancelled" && event.payload.answerKept !== true) {
           const key = DETACHED_WRITE + text(event, "messageId");
           db.prepare("DELETE FROM meta WHERE key = ?").run(key);
@@ -1306,13 +1319,13 @@ export const PROJECTORS: Record<string, Projector> = {
   ...CHANGE_PROJECTORS,
   ...DELETED_PROJECTORS,
   ...BOT_PROJECTORS,
-  "task.deleted"(db, event) {
+  "task.deleted"(db, event, beside) {
     keepTeamOrigins(db, "?", String(event.taskId));
-    TASK_PROJECTORS["task.deleted"]!(db, event);
+    TASK_PROJECTORS["task.deleted"]!(db, event, beside);
   },
-  "bot.purged"(db, event) {
+  "bot.purged"(db, event, beside) {
     keepTeamOrigins(db, "SELECT id FROM tasks WHERE bot_id = ?", String(event.payload.botId));
-    BOT_PROJECTORS["bot.purged"]!(db, event);
+    BOT_PROJECTORS["bot.purged"]!(db, event, beside);
   },
   ...MAKE_PROJECTORS,
   ...LEARNED_PROJECTORS,
@@ -1325,6 +1338,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_COMMANDS_PROJECTORS,
   ...BOT_TEAM_PROJECTORS,
   ...BOT_TEAM_CHAT_PROJECTORS,
+  ...APP_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...MOVE_PROJECTORS,
   ...TOOL_PROJECTORS,
@@ -1332,8 +1346,8 @@ export const PROJECTORS: Record<string, Projector> = {
   ...Object.fromEntries(
     Object.entries(RETRY_PROJECTORS).map(([kind, project]) => [
       kind,
-      (db: DatabaseSync, event: StoredEvent) => {
-        project(db, event);
+      (db: DatabaseSync, event: StoredEvent, beside: Payload) => {
+        project(db, event, beside);
         refreshTask(db, event);
       },
     ]),

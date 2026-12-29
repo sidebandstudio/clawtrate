@@ -8,11 +8,14 @@ import type { StateView } from "../types.ts";
 import { ownWritten, writtenFrom } from "../tools/written.ts";
 import type { CheckIn } from "./state.ts";
 
-const CHANGED =
+export const CHANGED =
   "The team or its chat changed. Check the original team chat before running this routine again.";
 const LOST = "The original team chat is gone. Make a new routine in the team chat you want.";
 const EXPIRED =
   "The original team can no longer be restored. Make a new routine in the team chat you want.";
+
+/** Why a routine in a bot team's chat is given no files, however it is made or changed. */
+export const NO_TEAM_FILES = "A routine in a bot team's chat can't keep files.";
 
 /** For a new schedule, only the root of a team chat has a destination to hold. */
 export function teamChatRefusal(state: StateView, taskId: string): string | undefined {

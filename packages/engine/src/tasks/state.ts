@@ -1,7 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import { commandTitle, pastFolder } from "@clawtrate/core";
 import { shortAddress, webAddress } from "@clawtrate/core/web-address";
+import { leaveTaskApps } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
+import type { BotAgent } from "../bots/bot.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
 import { broughtMarks, keptWriter } from "../moved-writer.ts";
@@ -23,6 +25,7 @@ import {
   type RequestAction,
   SETTING_CARD,
   type ShellAsking,
+  type ShellBot,
   type ShellOpenRequest,
   type ShellRoutine,
   type ShellRoutineRun,
@@ -30,11 +33,12 @@ import {
 import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
 import { titlePerson } from "../turns/speaker.ts";
+import { STILL_ASKS } from "../turns/still-asks.ts";
 import { dropHeldIn, ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
-import { ANYONES, LAST_SAID, LAST_SHOWN } from "./shown.ts";
+import { LAST_SAID, LAST_SHOWN, TIMES_ITS_TASK } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
@@ -245,13 +249,15 @@ const AT_WORK = ["waiting", "running", "queued"];
 
 /**
  * Each waiting task's open request, the one it waits on: as `refreshTask` picks it, the first of
- * its running turn, else its first. And each task at work with every request of it still open.
+ * its running turn, else its first. And each task at work with every request of it still open. One
+ * that takes no answer any more is in neither (`STILL_ASKS`), unless its task still waits on it
+ * alone: an engine from before that rule marked it so, until the chat's next change.
  */
 function openRequests(db: DatabaseSync): {
   asks: Map<string, ShellAsking>;
   open: Map<string, ShellOpenRequest[]>;
 } {
-  const picked = new Map<string, { row: Row; running: boolean }>();
+  const picked = new Map<string, { row: Row; running: boolean; asks: boolean }>();
   const open = new Map<string, ShellOpenRequest[]>();
   // Each change refreshes the shell. Start with the tasks at work so looking for open requests
   // never scans the full history of answered requests in row order.
@@ -259,7 +265,7 @@ function openRequests(db: DatabaseSync): {
     .prepare(
       `SELECT requests.id, requests.turn_id, requests.task_id, requests.kind, requests.prompt,
          requests.action_json, requests.created_at, turns.status AS turn_status,
-         tasks.status AS task_status
+         tasks.status AS task_status, ${STILL_ASKS} AS asks
        FROM tasks
          CROSS JOIN requests ON requests.task_id = tasks.id AND requests.status = 'open'
          JOIN turns ON turns.id = requests.turn_id
@@ -269,13 +275,15 @@ function openRequests(db: DatabaseSync): {
     .all(...AT_WORK);
   for (const row of rows) {
     const taskId = String(row.task_id);
+    const asks = row.asks === 1;
     const list = open.get(taskId) ?? [];
-    list.push({ requestId: String(row.id), turnId: String(row.turn_id) });
+    if (asks) list.push({ requestId: String(row.id), turnId: String(row.turn_id) });
     open.set(taskId, list);
     if (row.task_status !== "waiting") continue;
     const running = row.turn_status === "running";
     const held = picked.get(taskId);
-    if (held === undefined || (running && !held.running)) picked.set(taskId, { row, running });
+    if (held === undefined || (running && !held.running) || (asks && !held.asks))
+      picked.set(taskId, { row, running, asks });
   }
   const asks = new Map<string, ShellAsking>();
   for (const [taskId, { row, running }] of picked) asks.set(taskId, askingOf(row, running));
@@ -354,7 +362,7 @@ export function askingFrom(
     .prepare(
       `SELECT requests.*, turns.status = 'running' AS running
        FROM requests JOIN turns ON turns.id = requests.turn_id
-       WHERE requests.task_id = ? AND requests.status = 'open'
+       WHERE requests.task_id = ? AND requests.status = 'open' AND ${STILL_ASKS}
        ORDER BY running DESC, requests.rowid`,
     )
     .all(taskId);
@@ -410,7 +418,7 @@ function routineTasks(db: DatabaseSync): Map<string, ShellRoutine> {
  */
 const ACTIVITY_AT = `COALESCE(
   (SELECT recent.created_at FROM (SELECT created_at, check_in_id, turn_id, ordinal FROM messages
-      WHERE task_id = tasks.id AND ${ANYONES}
+      WHERE task_id = tasks.id AND ${TIMES_ITS_TASK}
       ORDER BY ordinal DESC LIMIT ${ACTIVITY_SCAN_ROWS}) AS recent
     WHERE recent.check_in_id IS NULL AND NOT EXISTS (SELECT 1 FROM turns
       JOIN messages AS asked ON asked.id = turns.message_id
@@ -496,6 +504,8 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
          (SELECT turns.works_on FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'queued' AND turns.works_on IS NOT NULL
            ORDER BY turns.rowid LIMIT 1) AS waits_for,
+         (SELECT turns.subscription_id FROM turns WHERE turns.task_id = tasks.id
+           AND turns.status = 'running' AND turns.works_on IS NULL LIMIT 1) AS runs_on,
          ${ACTIVITY_AT} AS activity_at,
          (tasks.can_use_mac > 0 AND EXISTS (SELECT 1 FROM bots
            WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
@@ -529,6 +539,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
       ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
+      ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
       ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
       ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),
@@ -536,6 +547,16 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
       ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),
     }));
+}
+
+/** The subscription a running turn began on, with what it was once it is removed. */
+function runsOn(db: DatabaseSync, id: string): NonNullable<ShellTask["runsOn"]> {
+  const gone = stmt(
+    db,
+    "SELECT agent, name FROM subscription_removals WHERE subscription_id = ?",
+  ).get(id);
+  if (gone === undefined) return { id };
+  return { id, removed: { agent: gone.agent as BotAgent, name: String(gone.name) } };
 }
 
 /** A task's open requests while it is at work, left out when there are too many to list. */
@@ -547,11 +568,16 @@ function openRequestsOf(
   return { openRequests: list };
 }
 
-/** Each bot with how many archived tasks it has, omitted when none. */
+/**
+ * Each bot with how many archived tasks it has, and those whose own yes to this engine's Mac still
+ * stands where it has one (`computer`), the last archived first and one page of them at most. Each is
+ * omitted when none.
+ */
 export function withArchivedTasks<T extends { id: string }>(
   db: DatabaseSync,
   bots: T[],
-): (T & { archivedTasks?: number })[] {
+  computer = false,
+): (T & Pick<ShellBot, "archivedTasks" | "settledMac">)[] {
   const counts = new Map(
     db
       .prepare(
@@ -560,9 +586,31 @@ export function withArchivedTasks<T extends { id: string }>(
       .all()
       .map((row) => [String(row.bot_id), Number(row.archived)]),
   );
+  const allowed = Map.groupBy(
+    computer
+      ? db
+          .prepare(
+            `SELECT tasks.id, tasks.bot_id, tasks.title, tasks.created_at FROM tasks
+               JOIN bots ON bots.id = tasks.bot_id AND bots.works_on IS NULL
+             WHERE tasks.archived_at IS NOT NULL AND tasks.can_use_mac > 0
+             ORDER BY tasks.archived_at DESC, tasks.rowid DESC`,
+          )
+          .all()
+      : [],
+    (row) => String(row.bot_id),
+  );
   return bots.map((bot) => {
     const archived = counts.get(bot.id) ?? 0;
-    return archived > 0 ? { ...bot, archivedTasks: archived } : bot;
+    if (archived === 0) return bot;
+    const settledMac = allowed
+      .get(bot.id)
+      ?.slice(0, DEFAULT_PAGE)
+      .map((row) => ({
+        id: String(row.id),
+        title: String(row.title),
+        createdAt: Number(row.created_at),
+      }));
+    return { ...bot, archivedTasks: archived, ...(settledMac && { settledMac }) };
   });
 }
 
@@ -660,6 +708,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     db.prepare("DELETE FROM events WHERE task_id = ? AND sequence < ?").run(taskId, event.sequence);
     const deleted = db.prepare("DELETE FROM tasks WHERE id = ?").run(taskId);
     if (deleted.changes !== 1) throw new Error(`${event.kind} names no task`);
+    leaveTaskApps(db, taskId);
     forgetGoogleReadIn(db, taskId);
   },
 };
@@ -816,7 +865,12 @@ export const TASK_READERS: Record<string, Reader> = {
       const found = parts.get(String(row.id))!;
       const markdown = String(found.text);
       const most = Math.min(unread, EXCERPT_MESSAGE_CHARS);
-      const words = markdown.length <= most ? drawnWords(markdown) : null;
+      // A person's own, or a routine's, is drawn as a person's message is.
+      const typed =
+        row.role === "person" &&
+        row.brief !== 1 &&
+        (row.from_bot == null || row.check_in_id != null);
+      const words = markdown.length <= most ? drawnWords(markdown, typed) : null;
       if (words === null) return { excerpt: excerpt(String(row.hit), folded) };
       unread -= markdown.length;
       const plain = oneLine(`${words} ${String(found.file_names)}`);
@@ -866,8 +920,9 @@ export const TASK_READERS: Record<string, Reader> = {
     const last = waiting[0] ?? null;
     const summary = { count: waiting.length, last };
     if (last === null || last !== messageId) return { value: summary };
-    const { id, text, files, links, quotes, createdAt } = state.message(last)!;
-    return { value: { ...summary, message: { id, text, files, links, quotes, createdAt } } };
+    const { id, text, files, links, quotes, app, createdAt, commandId } = state.message(last)!;
+    const said = { id, text, files, links, quotes, createdAt, commandId };
+    return { value: { ...summary, message: { ...said, ...(app && { app }) } } };
   },
 
   "task.history"(db, payload) {

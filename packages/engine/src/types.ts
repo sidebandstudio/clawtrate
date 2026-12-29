@@ -1,6 +1,7 @@
-import type { UsageCount } from "@clawtrate/agents";
+import type { RequestAnswer, UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
 import type { KeptModel } from "./agents/models.ts";
+import type { AppView } from "./apps/apps.ts";
 import type { ChangesView } from "./bots/changes.ts";
 import type { DeletedView } from "./bots/deleted.ts";
 import type { MakeView } from "./bots/make.ts";
@@ -93,9 +94,13 @@ export interface NewEvent {
   kind: string;
   taskId?: string;
   payload: Payload;
+  /** What only its projector is given: private words, or a size, the log must not keep. */
+  beside?: Payload;
 }
 
 export interface NewEffect {
+  /** An answer for the running turn alone, handed to it once this is written: never in `payload`. */
+  privateAnswer?: RequestAnswer;
   kind: string;
   taskId?: string;
   payload: Payload;
@@ -196,6 +201,7 @@ export interface StateView
     MakeView,
     BotTeamView,
     BotTeamChatView,
+    AppView,
     CheckInView,
     ChangesView,
     DeletedView,
@@ -209,6 +215,7 @@ export interface StateView
     AskedUpdateView {
   readonly engineId: string;
   modelsThere: ModelsThere;
+  movingBots: ReadonlySet<string>;
   task(id: string): Task | undefined;
   /**
    * The tasks above `taskId` in its chain of starts, each with its bot, nearest first, as its own
@@ -249,7 +256,7 @@ export interface StateView
   sentByClient(id: string): boolean;
   /** Whether the task is its bot's main one or began with a person's words: no routine's, no other bot's. */
   begunByPerson(taskId: string): boolean;
-  /** What the bot works without while it asks first, as a chat of its said last (`turn.asks-without`). */
+  /** What the bot works without while it asks first, as its program said last (`turn.asks-without`). */
   saidWithout(botId: string): string | undefined;
   /**
    * The first message (`turns/first-message.ts`) of the newest message the person sent into the
@@ -543,6 +550,8 @@ export interface StateView
    * not fit.
    */
   itemInput(turnId: string, itemId: string): unknown;
+  /** Those of the commands of these turns, each by its turn's id, a NUL and its own. */
+  commandInputs(turnIds: readonly string[]): ReadonlyMap<string, unknown>;
   /**
    * The turn's calls that name a task they started, and its calls of `message_bot`, as the engine
    * proved them, that name none and were never done: in the order made, one that failed last.
@@ -594,7 +603,10 @@ export interface StateView
   answeredBy(turnId: string, id: string): string | null;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
-  /** Every chat's open requests, one of a running turn before others, then oldest first. */
+  /**
+   * Every chat's open requests that still take an answer (`STILL_ASKS`), one of a running turn
+   * before others, then oldest first.
+   */
   everyOpenRequest(): AgentRequest[];
   /**
    * The questions still open that other runs of the turn's routine asked and no longer wait on: each
@@ -635,6 +647,11 @@ export interface StateView
     messageId?: string;
     requestId?: string;
   }[];
+  /**
+   * The private answers the last process took and never wrote the end of, read at a start, before the
+   * worker runs. `maybe`: their handoff had begun, so the program may have them.
+   */
+  privateAtStop(): { taskId: string; turnId: string; requestId: string; maybe: boolean }[];
   /** The turn's first attempt that began: its time limit counts from then, on what it began on. */
   firstAttempt(turnId: string): TurnAttempt | undefined;
   /**
@@ -684,12 +701,12 @@ export interface StateView
   macYes(botId: string): MacYes;
   /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;
-  /** The first file the task's bot handed over in it with these bytes, by their hash. */
-  handedFile(taskId: string, hash: string): string | undefined;
+  /** The file last handed over in the task from this path with these bytes, by their hash. */
+  handedFile(taskId: string, path: string, hash: string): string | undefined;
   /** The files the task's bot handed over in the turn, in order, each with the hash of its bytes. */
   filesHandedIn(taskId: string, turnId: string): (HandedFile & { hash: string })[];
-  /** The delivery most recently handed or linked at this path in the task. */
-  handedAtPath(taskId: string, pathHash: string): string | undefined;
+  /** The delivery of the file at this path most recently handed or linked in the task. */
+  handedAtPath(taskId: string, path: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
   storedFile(id: string): StoredFile | undefined;
   /** The SHA-256 of that file's bytes, by which the engine keeps them. */
@@ -763,6 +780,7 @@ export type KeptChatNote = ChatNote &
 /** A file a task's bot handed over; `updates`: the earlier delivery it takes the place of. */
 export interface HandedFile {
   id: string;
+  app?: string;
   name: string;
   type: string;
   updates?: string;
@@ -793,7 +811,7 @@ export type Decision =
 export type Decider = (state: StateView, command: Command, newId: () => string) => Decision;
 
 /** Changes the state rows for one event, inside the command's transaction. */
-export type Projector = (db: DatabaseSync, event: StoredEvent) => void;
+export type Projector = (db: DatabaseSync, event: StoredEvent, beside: Payload) => void;
 
 export interface CommitResult {
   /** False for an earlier decision or a conflict with an account or grant command id. */

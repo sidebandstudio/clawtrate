@@ -9,6 +9,7 @@ import type {
   TeamChat,
   TeamStopped,
 } from "./bot-teams.ts";
+import type { AppSummary } from "./apps.ts";
 import type { ReplyQuote } from "./quotes.ts";
 import type { HelpState } from "./diagnostics.ts";
 import type { NewBotLine } from "./bot-requests.ts";
@@ -130,6 +131,11 @@ export type ConnectionState = {
   sendsAtReset?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
+  /**
+   * The engine keeps the files a routine's runs are given (its welcome's `routineFiles`). False on an
+   * engine from before, which would ignore them: none is offered or sent there.
+   */
+  routineFiles?: boolean;
   /** A bot here can find out why another can't answer (its welcome's `checksBots`). */
   checksBots?: boolean;
   /**
@@ -200,6 +206,9 @@ export type ConnectionState = {
    * commands (`shell`) and going online (`web`). Absent from an engine that can't.
    */
   askFirst?: { tools: string[]; on: Record<string, string[]> };
+  /** The engine keeps apps (its welcome's `apps`). False on an engine from before. */
+  apps?: boolean;
+  engineStartId?: string;
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
   /**
@@ -489,6 +498,16 @@ export type AllowedAction = (
 /** The other bots a bot takes no new task from, as the engine keeps it: `all`, or their ids. */
 export type BotClosedTo = "all" | readonly string[];
 
+/**
+ * A subscription that turns of a bot's tasks began on (`GatewayAccount.subscription`), and those
+ * tasks (`Task.key`): they finish there though the bot has moved since. A bot can have several, each
+ * once. `removed`: that one is gone, and was this agent's, by this name.
+ */
+export type JobsOn = { id: string; removed?: { agent: string; name: string }; tasks: string[] };
+
+/** A settled task that keeps its own yes to the engine's Mac: what tells it from another. */
+export type SettledMacTask = { key: string; title: string; createdAt: number };
+
 export type Bot = {
   /** Where its folder should be on the engine's machine, as shown, only while it is missing. */
   missingFolder?: string;
@@ -607,8 +626,15 @@ export type Bot = {
   weekLimit?: WeekLimit | null;
   /** On the engine, when its last counted run ended: `readBotWeek` has more to say from then on. */
   usedAt?: number;
+  /** On the engine, where its running tasks run; absent while none runs on the engine's computer. */
+  jobsOn?: JobsOn[];
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
+  /**
+   * On the engine, its archived tasks whose own yes to the Mac still stands, the last archived
+   * first; absent when none, and to a device that may not change that.
+   */
+  settledMac?: SettledMacTask[];
   /**
    * On the engine, the machine it works on, by `WorkMachine.id`; absent for one that works on the
    * engine's own computer.
@@ -902,6 +928,10 @@ export type Task = {
   sawMac?: true;
   /** Beside `usesMac`, while the run waits for macOS to give this permission. */
   macNeeds?: "accessibility" | "recording";
+  /** Beside `usesMac`, while someone has control of that Mac. */
+  macPaused?: true;
+  /** Beside `macPaused`, while the bot waits for that Mac. Without it, it is at other work. */
+  macWaits?: true;
   /**
    * On the engine, its own yes to the engine's Mac stands (“Allow for this task”): its bot goes
    * ahead there without asking. Present only on a connection that may change Mac access.
@@ -1073,6 +1103,8 @@ export type ChatFile = {
   updates?: string;
   /** For a page's revision, the page's first version, when the engine names it. */
   page?: string;
+  /** The app this page was made as: it is drawn as that app, whatever version that is at now. */
+  app?: string;
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
@@ -1215,6 +1247,7 @@ export type TranscriptItem = {
    */
   replyTo?: ReplyReference;
   quotes?: ReplyQuote[];
+  app?: string;
   /**
    * The key the gateway stored this user row under (`__openclaw.idempotencyKey`): what ties it to a
    * message this client sent (`namesOutgoing`).
@@ -1281,6 +1314,8 @@ export type TranscriptItem = {
    * then.
    */
   steerWaiting?: true;
+  /** The engine recorded this steer before the turn's first call (`callsBefore` was zero). */
+  beforeFirstCall?: true;
   /**
    * On the engine, the run a person's message was sent into: a steer, or their answer to a question
    * of a run still going (`Message.turnId`). An answer given after that run has its own here. Absent
@@ -1639,6 +1674,11 @@ export type EngineAgent = {
    */
   lastSignInId?: string | null;
   /**
+   * The mark of the sign-in `signingIn` shows; null while none runs. Absent from an engine that
+   * can't stop a sign-in by its mark alone.
+   */
+  signingInId?: string | null;
+  /**
    * When the engine's last look at it ended, by the engine's clock; null before the first, absent
    * from an engine that gives none. A failed turn's card trusts only a look after the turn ended.
    */
@@ -1770,6 +1810,8 @@ export type ImportBotPreview = {
   /** The bot here that holds it, for one brought over before; absent from an older engine. */
   botId?: string;
   new?: { files: number; skills: number; chats: number; schedules: number };
+  /** Its last import ended before it finished this bot; absent from an older engine. */
+  unfinished?: true;
 };
 
 /** A home's bots, every page of its preview. */
@@ -1779,7 +1821,9 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
  * many of its routines are paused because they came over (`pausedReason: "imported"`), left out
  * when it wasn't read (a run still running, or one that brought no routine over), and for a bot
- * already here, `added`: how many chats the run made for it, which its Undo removes.
+ * already here, `added`: how many chats the run made for it, which its Undo removes. `unfinished`:
+ * the run ended before it finished the bot, which may be missing something, or, with no `botId`,
+ * before it began it. An older engine may leave out a bot a restart made it lose count of.
  */
 export type ImportResult = {
   id: string;
@@ -1795,6 +1839,7 @@ export type ImportResult = {
     added?: number;
     /** Why no bot was made for it, in the engine's words. */
     refused?: string;
+    unfinished?: true;
   }[];
 };
 
@@ -2629,6 +2674,8 @@ export type ClawtrateState = {
   serviceLinks?: ServiceLinksState;
   /** On an engine that keeps them, the bot teams, in the order they were made. */
   botTeams?: BotTeam[];
+  /** On an engine that keeps them, the apps this person may see (`apps.ts`), in the order they were made. */
+  apps?: AppSummary[];
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**

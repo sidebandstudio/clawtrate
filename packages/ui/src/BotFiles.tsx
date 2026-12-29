@@ -27,6 +27,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { AppCard } from "./apps/AppCard.tsx";
 import { useBridge } from "./bridge.tsx";
 import { HandedCode, HandedPage, isCodeFile, isPageFile } from "./HandedPreview.tsx";
 import { ChevronIcon, DownloadIcon, FileIcon } from "./icons.tsx";
@@ -204,6 +205,12 @@ function BotFile({
 
   const note = fileNote(file, phase, hostReads);
   const [running, setRunning] = useState(false);
+  if (file.app)
+    return (
+      <div className="inline-delivery" id={rowId} ref={row} tabIndex={-1}>
+        <AppCard file={file} />
+      </div>
+    );
   if (interactivePage(file) || running)
     return (
       <div className="inline-delivery" id={rowId} ref={row} tabIndex={-1}>
