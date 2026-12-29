@@ -28,7 +28,7 @@
         - time: 5:38 PM
       - list:
         - listitem: Pip Stopped after 30s
-        - listitem: Otto Stopped while it waited for you. Its request is closed
+        - listitem: Otto Stopped while waiting
         - listitem:
           - button "Marlow Had answered at 5:38 PM"
       - paragraph: Completed actions are not undone.

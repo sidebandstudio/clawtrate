@@ -716,7 +716,7 @@ for (const [size, theme] of [
       await then(page, "stopped");
       await expect(page.getByTestId("team-stopped").getByRole("listitem")).toHaveText([
         "PipStopped after 30s",
-        "OttoStopped while it waited for you. Its request is closed",
+        "OttoStopped while waiting",
         "MarlowHad answered at 5:38 PM",
       ]);
       await expect(page.getByTestId("approval-card")).toHaveCount(0);
@@ -1222,7 +1222,7 @@ test.describe("a team's open chat", () => {
     const play = () => new TeamPlay(PLAY_BOTS).you("Is it worth a tour?").wait(30);
     await openTeamChat(page, play().stop("waiting").scene());
     await expect(page.getByTestId("team-stopped").getByRole("listitem")).toHaveText([
-      "PipStopped while it waited for you",
+      "PipStopped while waiting",
     ]);
   });
 

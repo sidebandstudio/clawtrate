@@ -1207,6 +1207,26 @@ describe("#4322: botTeam.asked", () => {
     expect(late.map(({ text }) => text)).toEqual(["Any flats?", "Two."]);
   });
 
+  it("#7113: a file alone finishes a direct request without an answer back or a turn for the lead", () => {
+    const e = homes();
+    const chat = e.chat();
+    const june = e.hands(chat, "june", "Send the table.");
+    e.begin("june", june.taskId);
+    e.commit("file.send", {
+      taskId: june.taskId,
+      name: "flats.csv",
+      type: "text/csv",
+      size: 12,
+      hash: "a".repeat(64),
+      caption: "The flats near the park.",
+    });
+    e.ends(june);
+    expect(e.messages(chat)[0]?.handedTo).toMatchObject({ taskId: june.taskId, end: "no-reply" });
+    expect(states(e, chat)).toEqual([["june", "no-reply"]]);
+    expect(entriesOf(e, { taskId: chat }).entries).toEqual([]);
+    expect(e.turns(chat)).toEqual([]);
+  });
+
   it("#4322: a Stop leaves one line that says what it found of each bot of that round", () => {
     const e = homes();
     const chat = e.chat();

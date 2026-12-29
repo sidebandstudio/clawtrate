@@ -468,12 +468,21 @@ function EndedRow({ item, ask }: { item: TeamItem; ask: TeamAsk }) {
   // Its card while that is how it stands: tried again or answered since, the engine's words of then.
   const failed = stand?.state === "failed" && stand.run !== null ? stand.run : null;
   const told = item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join(" ");
+  // A direct request can finish with a file that stayed in the helper's own chat.
+  const direct = ask.messageId !== null && stand?.state === "no-reply";
   const words =
     stand?.state === "stopped"
       ? W.halted(bot.name)
-      : told || (stand?.state === "no-reply" ? W.noAnswer(bot.name) : W.notAnswered(bot.name));
+      : direct
+        ? W.finished(bot.name)
+        : told || (stand?.state === "no-reply" ? W.noAnswer(bot.name) : W.notAnswered(bot.name));
+  const meta = (
+    <Meta bot={bot} at={item.timestamp}>
+      {direct && <OpenTheirs ask={ask} bot={bot} />}
+    </Meta>
+  );
   return (
-    <Said bot={bot} item={item} meta={<Meta bot={bot} at={item.timestamp} />}>
+    <Said bot={bot} item={item} meta={meta}>
       {failed ? (
         <RunEnding
           // Nothing is sent again from here: its answer would not come back to this chat.
@@ -516,13 +525,7 @@ function StoppedRow({
       return at == null ? "Had answered" : `Had answered at ${clockTime(at)}`;
     }
     if (was === "queued") return "Stopped before it began";
-    if (was === "waiting") {
-      // What is read of the team holds nothing the lead itself asked.
-      if (taskKey === env.taskKey) return "Stopped while it waited for you";
-      const asked = entries.findLast((each) => each.kind !== "answer" && each.taskKey === taskKey);
-      const what = asked?.kind === "question" ? "question" : "request";
-      return `Stopped while it waited for you. Its ${what} is closed`;
-    }
+    if (was === "waiting") return "Stopped while waiting";
     const after = run && runDuration(run);
     const count = taskKey === env.taskKey ? 0 : (stand?.actions ?? 0);
     return `Stopped${after ? ` after ${after}` : ""}${count ? ` · ${actionsWord(count)}` : ""}`;
