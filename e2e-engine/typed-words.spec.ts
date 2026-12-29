@@ -371,8 +371,15 @@ test("#7284: Stop leaves an open answer in place and neither Stop nor an answer 
         expect(await kept(page)).not.toContain(words);
       } else {
         await expect(card(page)).toContainText("This run was stopped.");
-        await expect(ownAnswer(page)).toBeFocused();
+        // The open question moves from the live run into the transcript. Enter
+        // must not answer it or send a message while the field is replaced.
+        await expect(page.getByTestId("transcript")).toBeFocused();
+        await page.keyboard.press("Enter");
         await expect(ownAnswer(page)).toHaveValue(words);
+        await ownAnswer(page).focus();
+        await page.keyboard.press("End");
+        await page.keyboard.type(" uphill");
+        await expect(ownAnswer(page)).toHaveValue(words + " uphill");
       }
       await expect(page.getByTestId("composer-input")).toHaveValue("");
       await expect(page.getByRole("region", { name: "Your unsent answer" })).toHaveCount(0);
