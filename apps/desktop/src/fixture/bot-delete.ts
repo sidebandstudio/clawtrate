@@ -10,6 +10,7 @@
 //   delnoname=1        Pip has no name, so the gateway's list names it by its id
 //   delname=<name>     the gateway names Pip this instead
 //   delroutines=team  Pip has a routine of its own, and one of Marlow's team stops without Pip
+//   delwaiting=team   Marlow waits for Pip's answer in the team Homes, until Pip is deleted
 //   delapps=1          Pip made two saved apps, which go with it
 //   delread=loading|failed   the dialog's read never answers, or fails
 //   delresult=partial|purge|refused|unconfirmed|replaced|failed   how the delete goes:
@@ -56,6 +57,7 @@ export type BotDeleteParams = {
   noName?: boolean;
   name?: string | null;
   teamRoutines?: boolean;
+  waiting?: boolean;
   apps?: boolean;
   read: string | null;
   result: string | null;
@@ -68,6 +70,7 @@ export function botDeleteParams(params: URLSearchParams): BotDeleteParams {
     noName: params.get("delnoname") === "1",
     name: params.get("delname"),
     teamRoutines: params.get("delroutines") === "team",
+    waiting: params.get("delwaiting") === "team",
     apps: params.get("delapps") === "1",
     read: params.get("delread"),
     result: params.get("delresult"),
@@ -155,6 +158,10 @@ export function botDeleteCommands(params: BotDeleteParams) {
       sharedWith,
       sharedOmitted: 0,
       ...(self && params.teamRoutines && { routines: teamRoutines() }),
+      ...(self &&
+        params.waiting && {
+          waiting: asked ? [{ bot: "Marlow", by: "bot" as const, team: "Homes" }] : [],
+        }),
       ...(self && params.apps && { apps: { count: 2, names: ["Workouts", "Shopping list"] } }),
       // On the engine with bot teams (`teams=`): each one it leads, with three chats.
       ...(state.botTeams && {
@@ -169,6 +176,8 @@ export function botDeleteCommands(params: BotDeleteParams) {
   /** The bots deleted, each with its place in the list, for Undo. */
   const gone = new Map<string, { bot: Bot; at: number }>();
   let lostOnce = false;
+  /** Whether Marlow's request to Pip is still open: a delete ends it, and Undo doesn't ask again. */
+  let asked = true;
 
   return (
     command: BridgeCommand,
@@ -190,6 +199,7 @@ export function botDeleteCommands(params: BotDeleteParams) {
       const state = get();
       const at = state.bots.findIndex((bot) => bot.id === botId);
       if (at !== -1) gone.set(botId, { bot: state.bots[at]!, at });
+      asked = false;
       set({ ...state, bots: state.bots.filter((bot) => bot.id !== botId) });
     };
     if (command.type === "restoreBot")

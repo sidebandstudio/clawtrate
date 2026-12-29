@@ -26,8 +26,11 @@ import { THREAD_STATE_WORDS } from "./thread-links.ts";
  */
 export type ThreadLinks = {
   gatewayId: string | null;
-  tasks: readonly Pick<Task, "key" | "botId" | "title" | "updatedAt">[];
-  /** `from`: the message box whose own draft the link is in, which Back returns to. */
+  tasks: readonly Pick<Task, "key" | "botId" | "title" | "updatedAt" | "startedByBot">[];
+  /**
+   * `from`: the message box whose own draft the link is in, to look at the task from there. The way
+   * back then names the draft's chat (#6479), and Back returns to the place in its words (#6488).
+   */
   open: (botId: string, key: string, from?: HTMLTextAreaElement | null) => void;
   bot: (botId: string) => Bot | null;
   /** Connected to the engine, whose person's message says which threads it links. */

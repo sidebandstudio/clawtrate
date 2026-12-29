@@ -48,6 +48,7 @@ import { broughtFrom, markLines, othersIn, shellImport, type Product } from "./i
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
+import { HIDDEN_QUESTION } from "./turns/still-asks.ts";
 import { MESSAGE_SETTLED } from "./turns/settle.ts";
 import { keepWriters } from "./import/writers.ts";
 import { helperChanges } from "./checkins/helper.ts";
@@ -644,11 +645,10 @@ export class EngineRecord {
   }
 
   /**
-   * Whether a turn is running or queued that an engine's restart would stop. Not one that only asks
-   * a question, which a restart keeps open, nor one queued for a linked computer, which goes there
-   * after it, nor one that asks where to go (`turn.held`), which a restart leaves asking. One with
-   * an approval or an email card open counts: a restart closes those. `but`: a
-   * turn left out, for whether another one is.
+   * Whether a turn is running or queued that the engine's restart would stop. A hidden question,
+   * an approval or an email card holds the restart. Ordinary questions stay open, a turn queued
+   * for a linked computer goes there afterwards and one asking where to go (`turn.held`) keeps
+   * asking. `but` leaves out one turn to see whether another holds the restart.
    */
   turnsRunning(but = ""): boolean {
     return (
@@ -661,7 +661,7 @@ export class EngineRecord {
                EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
                  AND kind = 'question')
                AND NOT EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
-                 AND kind <> 'question'))
+                 AND (kind <> 'question' OR ${HIDDEN_QUESTION})))
            LIMIT 1`,
         )
         .get(but) !== undefined
