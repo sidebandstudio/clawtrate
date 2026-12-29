@@ -17,7 +17,7 @@ import {
   saveMessageFiles,
   type DrawnConversation,
 } from "../src/message-files.ts";
-import { goneVersion } from "../src/work/page-edits.ts";
+import { failVersion, goneVersion, startVersion } from "../src/work/page-edits.ts";
 import { chatDocuments } from "../src/work/sent-in-chat.ts";
 
 const file = (id: string, more: Partial<ChatFile> = {}): ChatFile => ({
@@ -179,6 +179,24 @@ describe("saving a message's files", () => {
   const saved = (name: string) => ({ status: "saved" as const, name });
   const failed = { status: "failed" as const, message: "There isn't enough room on the disk." };
   afterEach(() => vi.unstubAllGlobals());
+
+  it("#7133: Save file and saving several keep the last page that worked when a revision fails", async () => {
+    const page = (id: string, updates?: string) =>
+      file(id, { mimeType: "application/vnd.clawtrate.page", ...(updates && { updates }) });
+    const first = page("first");
+    const items = [
+      said("m-first", "Here.", { files: [first] }),
+      said("m-middle", "Changed.", { files: [page("middle", "first")] }),
+      said("m-last", "Again.", { files: [page("last", "middle")] }),
+    ];
+    startVersion("first");
+    // Both revisions came while the chat was closed. The middle one never started.
+    failVersion("last");
+    const { bridge, given } = mac({ status: "done", files: [saved("first"), saved("notes")] });
+    await saveMessageFiles(bridge, "task-1", filesNow([first], items), SHOWN);
+    await saveMessageFiles(bridge, "task-1", filesNow([first, file("notes")], items), SHOWN);
+    expect(given).toMatchObject([{ fileId: "first" }, { fileIds: ["first", "notes"] }]);
+  });
 
   it("#4313: the menu's words, for one file and for several", () => {
     expect(saveFilesWord(1)).toBe("Save file");
