@@ -397,6 +397,11 @@ describe("the changed record, checked before it opens to apps", () => {
     db.close();
     return rowsAt(record);
   }
+  /**
+   * The rows of a record put back, but for how many events were given out: that count alone goes on
+   * from the changed record, whose start check gives each bot here a main task.
+   */
+  const rowsBack = (record: string) => ({ ...rowsAt(record), sqlite_sequence: [] });
   const bot = (id: string) => `
     INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
       VALUES ('${id}', '${id}', 'null', 'codex', 'full', 0, 'ready');`;
@@ -440,13 +445,10 @@ describe("the changed record, checked before it opens to apps", () => {
 
   it("#7265: a table that can't be read as this version reads it puts the record back", async () => {
     const { home, record } = oldHome();
-    // One the list of chats never looks at.
-    const before = changed(
-      record,
-      "ALTER TABLE unknown_account_log RENAME TO unknown_account_log_lost;",
-    );
+    // One neither opening the record nor the list of chats looks at.
+    const before = changed(record, "ALTER TABLE skill_changes RENAME TO skill_changes_lost;");
     const { failure, steps } = await started(home);
-    expect(failure).toBe("The changed record can't be read: unknown_account_log.");
+    expect(failure).toBe("The changed record can't be read: skill_changes.");
     expect(steps).toEqual(["copying", "updating", "checking", null]);
     expect(rowsAt(record)).toEqual(before);
     expect(readAttempt(home)).toMatchObject({ failures: 1, reason: failure });
@@ -471,7 +473,7 @@ describe("the changed record, checked before it opens to apps", () => {
     expect((await started(none.home)).failure).toBe(
       "The changed record can't be read: no chat opens.",
     );
-    expect(rowsAt(none.record)).toEqual(before);
+    expect(rowsBack(none.record)).toEqual(before);
     expect(JSON.stringify(readAttempt(none.home))).not.toContain("a word of theirs");
 
     const one = oldHome();
@@ -501,7 +503,7 @@ describe("the changed record, checked before it opens to apps", () => {
       bot("ada") + chat("ada", "said") + said("said", 1, true) + bot("bo") + chat("bo", "empty"),
     );
     expect((await started(home)).failure).toBe("The changed record can't be read: no chat opens.");
-    expect(rowsAt(record)).toEqual(before);
+    expect(rowsBack(record)).toEqual(before);
 
     const empty = oldHome();
     changed(empty.record, bot("bo") + chat("bo", "empty"));
@@ -516,7 +518,7 @@ describe("the changed record, checked before it opens to apps", () => {
     expect((await started(none.home)).failure).toBe(
       "The changed record can't be read: no chat opens.",
     );
-    expect(rowsAt(none.record)).toEqual(before);
+    expect(rowsBack(none.record)).toEqual(before);
     expect(markAt(none.record)).toBe(BEFORE);
 
     const one = oldHome();
