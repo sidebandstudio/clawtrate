@@ -1290,22 +1290,26 @@ describe("an app that was a page", () => {
       const ticks = [false, false];
       const items = new Set<number>();
       const done = new Set<number>();
+      const notes = new Set([0, 1]);
       const list = (ids: Set<number>) => JSON.stringify([...ids].map((id) => ({ id })));
       const values = (): PageValues => [
         ["text", text],
         ["ticks", JSON.stringify(ticks)],
         ["items", list(items)],
         ["done", list(done)],
+        ["notes", list(notes)],
       ];
       const edits = [values()];
       const count = 1 + pick(5);
       const sent = 1 + pick(count);
       for (let i = 0; i < count; i++) {
-        const key = pick(3);
+        const key = pick(4);
         const index = pick(2);
         if (key === 0) text = index === 1 && text ? text.slice(0, -1) : text + "x";
         else if (key === 1) ticks[index] = !ticks[index];
-        else if (done.delete(index)) items.add(index);
+        else if (key === 3) {
+          if (!notes.delete(index)) notes.add(index);
+        } else if (done.delete(index)) items.add(index);
         else if (!items.delete(index)) items.add(index);
         else if (pick(2)) done.add(index);
         edits.push(values());

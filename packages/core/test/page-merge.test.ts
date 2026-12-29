@@ -78,9 +78,9 @@ it("#7032: JSON merges only edits with an unambiguous common base", () => {
 it.each(["one key", "separate keys"])(
   "#7032: moving a card on a board with %s never duplicates or restores it",
   (layout) => {
-    function board(a: number[], b: number[], c: number[]): PageValues {
+    function board(a: number[], b: number[], c: number[], notes: number[] = []): PageValues {
       const cards = (ids: number[]) => ids.map((id) => ({ id }));
-      const columns = { a: cards(a), b: cards(b), c: cards(c) };
+      const columns = { a: cards(a), b: cards(b), c: cards(c), notes: cards(notes) };
       return layout === "one key"
         ? [["board", JSON.stringify(columns)]]
         : Object.entries(columns).map(([key, list]) => [key, JSON.stringify(list)]);
@@ -92,6 +92,11 @@ it.each(["one key", "separate keys"])(
     expect.soft(mergePageValues(left, base, right)).toEqual(conflict);
     expect.soft(mergePageValues(right, base, left)).toEqual(conflict);
     expect.soft(mergePageValues(empty, base, left)).toEqual(conflict);
+    const withNote = board([1], [], [], [1]);
+    const moved = board([], [1], [], [1]);
+    expect.soft(mergePageValues(moved, withNote, right)).toEqual(conflict);
+    expect.soft(mergePageValues(right, withNote, moved)).toEqual(conflict);
+    expect(mergePageValues(moved, withNote, left)).toEqual(left);
     expect(mergePageValues(left, base, left)).toEqual(left);
     expect(mergePageValues(base, base, left)).toEqual(left);
     expect(mergePageValues(base, base, empty)).toEqual(empty);
@@ -101,6 +106,20 @@ it.each(["one key", "separate keys"])(
     );
   },
 );
+
+it.each(["id", "position"])("#7032: a move follows a nested column by %s", (by) => {
+  function board(at: string, reverse = false): PageValues {
+    const columns = ["a", "b"].map((name) => ({
+      [by === "id" ? "id" : "name"]: name,
+      cards: name === at ? [{ id: 1 }] : [],
+    }));
+    return [["board", JSON.stringify(reverse ? columns.reverse() : columns)]];
+  }
+  const removed = board("");
+  expect(mergePageValues(removed, board("a"), board("b", by === "id"))).toEqual(conflict);
+  if (by === "id")
+    expect(mergePageValues(removed, board("a"), board("a", true))).toEqual(board("", true));
+});
 
 it("#7032: a tick stays on its item in a list without ids, in either order", () => {
   const a = { name: "A", done: false };

@@ -3,6 +3,7 @@
 import { join } from "node:path";
 import {
   createAppSession,
+  PAGE_CHANGED,
   reviewOf,
   type AppCollection,
   type AppLink,
@@ -802,6 +803,35 @@ describe("apps, against an engine", () => {
       }
     },
   );
+
+  it("#7032: deleting a note offline cannot hide a competing move of a card with the same id", async () => {
+    const board = (column: string, note = true): PageValues => [
+      ...["a", "b", "c"].map((key): [string, string] => [
+        key,
+        key === column ? '[{"id":1}]' : "[]",
+      ]),
+      ["notes", note ? '[{"id":1}]' : "[]"],
+    ];
+    const values = board("a");
+    const { address, me, appId } = await savedPage(values);
+    const other = await peer(address);
+    await until(other.client, () => app(other, appId));
+    const first = open(me, appId, values);
+    const second = open(other, appId, values);
+    await vi.waitFor(() => expect(second.session.state.status).toBe("ready"));
+    other.sockets.at(-1)!.socket.close();
+    await vi.waitFor(() => expect(second.session.state.connected).toBe(false));
+    first.frame.receive({ kept: board("b") });
+    await vi.waitFor(() => expect(first.session.state.pending).toBe(0));
+    second.frame.receive({ kept: board("c") });
+    second.frame.receive({ kept: board("c", false) });
+    expect(second.session.state.pending).toBe(1);
+    other.clock.advance(RETRY_FIRST_MS);
+    await vi.waitFor(() => expect(second.session.state.review?.canRetry).toBe(true));
+    expect(second.session.state.why).toBe(PAGE_CHANGED);
+    expect(second.session.values()).toEqual(board("c", false));
+    expect((await me.apply({ type: "readApp", ...on(me, appId) })).values).toEqual(board("b"));
+  });
 
   it.each(["one key", "many keys"])(
     "#7032: both orders of the packing list survive with %s, including offline",

@@ -71,23 +71,21 @@ export function mergePageValues(
         return { refused: PAGE_CHANGED };
       try {
         const merged = merge(parse(base, parsed), parse(mine, parsed), parse(theirs, parsed));
-        const text = JSON.stringify(merged);
-        parsed.set(text, merged);
-        result.set(key, text);
+        result.set(key, JSON.stringify(merged));
       } catch {
         return { refused: PAGE_CHANGED };
       }
     }
   }
-  // A move between lists can span keys. A missing source mustn't turn it into an extra copy.
+  // A missing source and a new destination mean the same item was moved or deleted elsewhere.
   if (concurrent && set.some(([, text]) => mayHaveItems(text))) {
-    const added = itemChanges(keys, new Map(current), result, parsed);
-    let intended;
-    for (const [id, count] of added) {
-      if (count <= 0) continue;
-      intended ??= itemChanges(keys, before, after, parsed);
-      if (count > (intended.get(id) ?? 0)) return { refused: PAGE_CHANGED };
-    }
+    const old = listItems(keys, before, parsed);
+    const next = listItems(keys, after, parsed);
+    const saved = listItems(keys, new Map(current), parsed);
+    const arriving = new Set<unknown>();
+    for (const [path, id] of next) if (!old.has(path) && !saved.has(path)) arriving.add(id);
+    for (const [path, id] of old)
+      if (arriving.has(id) && !next.has(path) && !saved.has(path)) return { refused: PAGE_CHANGED };
   }
   return pageValuesOf([...result]) ?? { refused: APP_VALUES_BAD };
 }
@@ -95,41 +93,36 @@ export function mergePageValues(
 const mayHaveItems = (text: string) =>
   text.includes("[") && (text.includes('"id"') || text.includes("\\u"));
 
-function itemChanges(
-  keys: Set<string>,
-  before: Map<string, string>,
-  after: Map<string, string>,
-  parsed: Map<string, unknown>,
-) {
-  const counts = new Map<unknown, number>();
-  for (const [side, change] of [
-    [before, -1],
-    [after, 1],
-  ] as const) {
-    const pending: unknown[] = [];
-    for (const key of keys) {
-      const text = side.get(key);
-      if (!text || before.get(key) === after.get(key) || !mayHaveItems(text)) continue;
-      try {
-        pending.push(parsed.get(text) ?? JSON.parse(text));
-      } catch {
-        // Plain text can also contain brackets and "id".
-      }
-    }
-    while (pending.length) {
-      const value = pending.pop();
-      if (Array.isArray(value)) {
-        for (const item of value) {
-          if (object(item) && (typeof item.id === "string" || Number.isSafeInteger(item.id)))
-            counts.set(item.id, (counts.get(item.id) ?? 0) + change);
-          if (item && typeof item === "object") pending.push(item);
-        }
-      } else if (object(value)) {
-        for (const key in value) if (typeof value[key] === "object") pending.push(value[key]);
-      }
+function listItems(keys: Set<string>, values: Map<string, string>, parsed: Map<string, unknown>) {
+  const items = new Map<string, unknown>();
+  const pending: [string, unknown][] = [];
+  for (const key of keys) {
+    const text = values.get(key);
+    if (!text || !mayHaveItems(text)) continue;
+    try {
+      pending.push([JSON.stringify(key), parsed.get(text) ?? JSON.parse(text)]);
+    } catch {
+      // Plain text can also contain brackets and "id".
     }
   }
-  return counts;
+  while (pending.length) {
+    const [path, value] = pending.pop()!;
+    if (Array.isArray(value)) {
+      for (const [index, item] of value.entries()) {
+        const id = object(item) ? item.id : undefined;
+        if (typeof id === "string" || Number.isSafeInteger(id)) {
+          const here = path + "#" + JSON.stringify(id);
+          items.set(here, id);
+          pending.push([here, item]);
+        } else pending.push([path + "[" + index + "]", item]);
+      }
+    } else if (object(value)) {
+      for (const key in value)
+        if (typeof value[key] === "object")
+          pending.push([path + "." + JSON.stringify(key), value[key]]);
+    }
+  }
+  return items;
 }
 
 // Treat JSON as plain text if writing it back would change even an untouched value.
