@@ -16,6 +16,7 @@ import {
   act,
   bridgeFor,
   create,
+  drawnText,
   setUpRailWorld,
   storage,
   textOf,
@@ -78,7 +79,7 @@ async function search(me: Peer, shape = (state: ClawtrateState) => state) {
     /** The saved answers listed, without the button at the end of each. */
     answers: () => labels().filter((name) => name.includes(", saved ")),
     selected: () => label(options().find((row) => row.props["aria-selected"])),
-    shown: () => textOf(tree.root),
+    shown: () => drawnText(tree.root),
     button: () => tree.root.findAllByProps({ "aria-label": "Saved answers" })[0],
     has: (name: string) =>
       waitUntil(() => labels().some((each) => each.startsWith(name)), `an option "${name}"`),
@@ -188,7 +189,7 @@ it("#6512: More saves a finished answer, and Search on another device opens its 
       openThread() {},
       announce: (text: string) => void said.push(text),
     };
-    const message = messageOf(transcript, transcript.items.at(-1)!.id);
+    const message = messageOf(transcript, messageId);
     const children = createElement(MessageUnit, { message, children: "Greenhouse" });
     return createElement(BridgeProvider, {
       bridge,
@@ -221,13 +222,15 @@ it("#6512: More saves a finished answer, and Search on another device opens its 
   expect(await more()).toBeNull();
   state = me.client.state;
   const refused = vi.spyOn(bridge, "invoke").mockRejectedValueOnce(new Error("Timed out"));
-  await act(async () => (await more())!.onSelect());
+  const save = await more();
+  await act(() => save!.onSelect());
   refused.mockRestore();
-  expect(textOf(tree!.root)).toContain("Couldn't save this answer.");
-  await act(async () => (await more())!.onSelect());
+  expect(drawnText(tree!.root)).toContain("Couldn't save this answer.");
+  const retry = await more();
+  await act(() => retry!.onSelect());
   await waitUntil(() => said.length > 0, "the answer is saved");
-  expect(textOf(tree!.root)).toContain(said[0]!);
-  expect(textOf(tree!.root)).not.toContain("Couldn't save this answer.");
+  expect(drawnText(tree!.root)).toContain(said[0]!);
+  expect(drawnText(tree!.root)).not.toContain("Couldn't save this answer.");
   await act(() => tree!.unmount());
   await me.apply({ type: "sendMessage", key, text: "Second", mode: "auto", attachmentIds: [] });
   await answered(2);
@@ -257,11 +260,13 @@ it("#6512: a saved answer in a settled chat says so, and its chat is restored be
   const at = await search(viewer);
   await at.saved();
   await at.has("Bed 1, settled, Ada, saved");
-  expect(at.shown()).toContain("Restore");
+  expect(at.shown()).toContain("Reopen");
   await at.press("Bed 1, settled");
   await waitUntil(() => at.opened.length > 0, "the chat opens");
   expect(at.opened).toMatchObject([{ kind: "message", botId, ...beds[0] }]);
-  expect(viewer.client.state.tasksByBot[botId]?.map((task) => task.key)).toEqual([beds[0]!.key]);
+  expect(
+    viewer.client.state.tasksByBot[botId]?.filter((task) => !task.isMain).map((task) => task.key),
+  ).toEqual([beds[0]!.key]);
 });
 
 it("#6512: Remove takes only the mark away and Put back returns it, each in the row's own place", async () => {
@@ -282,7 +287,8 @@ it("#6512: Remove takes only the mark away and Put back returns it, each in the 
   await at.press("Remove, Bed 2");
   await at.has("Put back, Bed 2");
   expect(await saves()).toEqual([one]);
-  expect(viewer.client.state.tasksByBot[botId]).toHaveLength(2);
+  const kept = viewer.client.state.tasksByBot[botId]?.filter((task) => !task.isMain);
+  expect(kept?.map((task) => task.key).sort()).toEqual(beds.map((bed) => bed.key).sort());
   expect(at.opened).toEqual([]);
   expect(agent.started).toHaveLength(2);
   // Listed again, only what is saved is there.
