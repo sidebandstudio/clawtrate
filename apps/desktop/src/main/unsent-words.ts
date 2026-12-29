@@ -95,6 +95,7 @@ export type UnsentWords = ReturnType<typeof unsentWords>;
  */
 export function unsentWords(dir: string, told: (state: DraftCopyState) => void) {
   const path = join(dir, NAME);
+  const next = `${path}.next`;
   /** What the page's storage has now, and its id: the file is written as this. */
   let id: string | null = null;
   const drafts = new Map<string, string>();
@@ -108,9 +109,9 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
   let isHeld = false;
   let again: ReturnType<typeof setTimeout> | undefined;
 
-  const say = (next: DraftCopyState) => {
-    if (next.id === state.id && next.full === state.full) return;
-    told((state = next));
+  const say = (now: DraftCopyState) => {
+    if (now.id === state.id && now.full === state.full) return;
+    told((state = now));
   };
   const read = () => {
     let text: string;
@@ -137,19 +138,36 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
     }
     putsBy = false;
   };
+  /** The file as it is to be now. */
+  const fileText = () => {
+    const body = JSON.stringify({ id, drafts: [...drafts] });
+    if (body.length > 2 * MAX_CHARS) throw new Error("More than a page keeps");
+    return `${JSON.stringify({ sha256: digestOf(body) })}\n${body}`;
+  };
+  /**
+   * Whether the file is exactly that, by its bytes as they are read now: one that was read or written
+   * before may have changed. What a write cut short left beside it goes, as with a write.
+   */
+  const isWritten = () => {
+    try {
+      if (putsBy || !readFileSync(path).equals(Buffer.from(fileText()))) return false;
+      rmSync(next, { force: true });
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const write = () => {
     clearTimeout(again);
     if (!dirty) return;
-    const next = `${path}.next`;
     try {
-      const body = JSON.stringify({ id, drafts: [...drafts] });
-      if (body.length > 2 * MAX_CHARS) throw new Error("More than a page keeps");
+      const text = fileText();
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       if (putsBy) putBy();
       rmSync(next, { force: true });
       const file = openSync(next, "wx", 0o600);
       try {
-        writeFileSync(file, `${JSON.stringify({ sha256: digestOf(body) })}\n${body}`);
+        writeFileSync(file, text);
         fsyncSync(file);
       } finally {
         closeSync(file);
@@ -214,7 +232,11 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
       for (const name of [...drafts.keys()]) if (!names.has(name)) set({ name, value: null });
       for (const [name, value] of all.drafts) set({ name, value });
       id = all.id ?? randomUUID();
-      dirty = true;
+      dirty = !isWritten();
+      if (!dirty) {
+        isStale = false;
+        state = { id, full: false };
+      }
       later.now();
       told(state);
     },
