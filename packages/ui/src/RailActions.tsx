@@ -112,6 +112,11 @@ export function RailDialog({
       cancel();
       return;
     }
+    // A held Return must not confirm a changed name when the warning appears.
+    if (event.key === "Enter" && event.repeat) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === "Enter" && (event.target as HTMLElement).tagName === "INPUT") {
       event.preventDefault();
       void confirm();
@@ -224,12 +229,14 @@ export function RenameField({
   onDone,
 }: {
   task: Task;
-  onCommit: (label: string) => Promise<void>;
+  onCommit: (label: string, seen: string) => Promise<void>;
   /** `renamed` is false when the old name was kept. */
   onDone: (renamed: boolean) => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
-  const [value, setValue] = useState(task.title);
+  const [opened] = useState(task.title);
+  const [value, setValue] = useState(opened);
+  const [seen, setSeen] = useState(opened);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const settled = useRef(false);
@@ -242,15 +249,23 @@ export function RenameField({
   const commit = async () => {
     if (busy || settled.current) return;
     const label = value.trim();
-    if (!label || label === task.title) {
+    if (!label || label === opened.trim() || label === task.title) {
       settled.current = true;
       onDone(false);
+      return;
+    }
+    if (seen !== task.title) {
+      setSeen(task.title);
+      setError(
+        `The name changed to “${task.title}”. Press Return to use your name or Escape to cancel.`,
+      );
+      ref.current?.focus();
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      await onCommit(label);
+      await onCommit(label, seen);
       settled.current = true;
       onDone(true);
     } catch (failure) {
@@ -282,7 +297,7 @@ export function RenameField({
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") {
             event.preventDefault();
-            void commit();
+            if (!event.repeat) void commit();
           } else if (event.key === "Escape") {
             event.preventDefault();
             settled.current = true;

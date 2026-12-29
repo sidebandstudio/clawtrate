@@ -1915,7 +1915,7 @@ export type BridgeCommand =
       patch: TaskModelPatch;
       connectedAt?: number | null;
     }
-  | { type: "renameTask"; key: string; label: string; stamp: GatewayStamp }
+  | { type: "renameTask"; key: string; label: string; seen?: string; stamp: GatewayStamp }
   /** "Regenerate name" (`task-names.ts`): what it did, as `TaskNameOutcome`. `stamp` as for archiving. */
   | { type: "regenerateTaskName"; key: string; sessionId: string; stamp: GatewayStamp }
   | { type: "pinTask"; key: string; pinned: boolean; stamp: GatewayStamp }
@@ -6698,11 +6698,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: command.type, task, stamp, patch, connectedAt };
     }
     case "renameTask":
+      if (
+        command.seen !== undefined &&
+        (typeof command.seen !== "string" || command.seen.length > MAX_TASK_LABEL_CHARS)
+      )
+        throw new Error("invalid previous label");
       if (typeof command.label !== "string" || command.label.length > MAX_TASK_LABEL_CHARS)
         throw new Error("invalid label");
       return {
         type: "renameTask",
         key: sessionKey(command.key),
+        ...(command.seen !== undefined && { seen: command.seen }),
         label: command.label,
         stamp: gatewayStampOf(command.stamp),
       };
