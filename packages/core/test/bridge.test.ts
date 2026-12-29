@@ -536,6 +536,10 @@ describe("parseBridgeCommand for a bot's weekly limit", () => {
       );
     for (const limit of [undefined, 5, { tokens: 2000, pause: 1, once: false }, { tokens: 2000 }])
       expect(() => parseBridgeCommand(ask(limit))).toThrow("invalid weekly limit");
+    const back = { ...ask({ tokens: 2000, pause: true, once: true }), until: 1_798_000_000_000 };
+    expect(parseBridgeCommand(back)).toEqual(back);
+    for (const until of [1.5, "soon", null])
+      expect(() => parseBridgeCommand({ ...back, until })).toThrow("invalid weekly limit");
     const read = { type: "readBotWeek", botId: "otto", stamp };
     expect(parseBridgeCommand(read)).toEqual(read);
   });

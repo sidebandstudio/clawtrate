@@ -12,8 +12,10 @@ import {
   type ClawtrateState,
 } from "@clawtrate/core";
 import { createElement, type ReactElement } from "react";
+import { Alert } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { listDay } from "../../../packages/ui/src/format.ts";
 import type { AppActions } from "../src/app-actions.ts";
 import { APP_SYMBOLS, appLine, APPS_WORDS as W, keptApps } from "../src/presentation/apps.ts";
 import { AppCard } from "../src/components/AppCard.tsx";
@@ -22,6 +24,7 @@ import { createOpenApps } from "../src/open-apps.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { said, transcript } from "./fixtures/run-model.ts";
 import { deferred, memoryStorage, until } from "./fixtures/waits.ts";
+import { AppHistory } from "../src/screens/AppHistory.tsx";
 import { AppAccess } from "../src/screens/AppAccess.tsx";
 import { AppPages } from "../src/components/AppPages.tsx";
 import { AppPage } from "../src/screens/AppPage.tsx";
@@ -36,7 +39,7 @@ vi.mock("react-native", async () => ({
   ScrollView: "ScrollView",
   Pressable: "Pressable",
   Modal: "Modal",
-  Alert: { alert: (title: string) => void alerts.push(title) },
+  Alert: { alert: vi.fn() },
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
@@ -68,7 +71,6 @@ vi.mock("../src/runtime.ts", () => {
   return { useRuntime: () => runtime, useClawtrateState: () => latest };
 });
 
-const alerts = vi.hoisted(() => [] as string[]);
 const NOW = Date.UTC(2026, 10, 29, 12);
 const bot = (id: string, name: string) => ({ id, name }) as Bot;
 const otto = bot("otto", "Otto");
@@ -125,7 +127,7 @@ const actions = {
 afterEach(async () => {
   await act(async () => view?.unmount());
   vi.clearAllMocks();
-  alerts.length = 0;
+  send.mockReset();
 });
 
 async function draw(state: ClawtrateState, screen: ReactElement) {
@@ -157,10 +159,18 @@ describe("the list of apps", () => {
         actions,
         onBack: () => {},
         onOpen: () => {},
+        onDeleted: () => {},
         onNew: () => {},
         ...more,
       }),
     );
+
+  it("#7033: Recently deleted opens even when no apps remain", async () => {
+    const onDeleted = vi.fn();
+    await list(withApps([]), { onDeleted });
+    act(() => byId("apps-recently-deleted")[0]!.props.onPress({ nativeEvent: {} }));
+    expect(onDeleted).toHaveBeenCalledOnce();
+  });
 
   it("#6634: lists what was saved, the pinned first, each said with its bot and when it changed", async () => {
     const onOpen = vi.fn();
@@ -241,6 +251,7 @@ describe("an app's page", () => {
         backLabel: W.back,
         onEdit: () => {},
         onAccess: () => {},
+        onHistory: () => {},
       }),
     });
   const page = (state: ClawtrateState) => draw(state, screen(state));
@@ -248,6 +259,20 @@ describe("an app's page", () => {
     view.root
       .findAll(ofType("ChatMenuButton"))
       .flatMap((button) => button.props.menu.rows.map((row: { title: string }) => row.title));
+
+  it("#7033: using an earlier design leaves the proposal preview even when the proposal still waits", async () => {
+    const sets = app("Sets", { version: 2, proposed: 3 });
+    await page(withApps([sets]));
+    await act(async () => byId("app-design-preview")[0]!.props.onPress({ nativeEvent: {} }));
+    expect(byId("app-trial")).toHaveLength(1);
+    const state = withApps([{ ...sets, version: 1 }]);
+    await act(async () =>
+      view.update(createElement(ThemeContext.Provider, { value: themeFor("dark") }, screen(state))),
+    );
+    expect(byId("app-trial")).toHaveLength(0);
+    expect(view.root.find(ofType("AppFrame")).props.version).toBe(1);
+    expect(byId("app-design-preview")).toHaveLength(1);
+  });
 
   it("#6634: a disconnected preview still explains the copy and lets you leave it", async () => {
     const apps = [app("Sets", { proposed: 2 })];
@@ -266,16 +291,213 @@ describe("an app's page", () => {
 
   it("#6634: its menu and Edit follow what the phone may do", async () => {
     await page(withApps([app("Workouts")]));
-    expect(menu()).toEqual([W.pin, W.rename, W.who, W.delete]);
+    expect(menu()).toEqual([W.pin, "Designs", "What changed", W.rename, W.who, W.delete]);
     expect(byId("app-edit")).toHaveLength(1);
     await act(async () => view.unmount());
     await page(withApps([app("Workouts", { pinnedAt: 1 })], { canManage: false }));
-    expect(menu()).toEqual([W.unpin]);
+    expect(menu()).toEqual([W.unpin, "Designs", "What changed"]);
     await act(async () => view.unmount());
     await page(withApps([app("Workouts")], { status: "disconnected" }));
-    expect(menu()).toEqual([]);
+    expect(menu()).toEqual(["Designs", "What changed"]);
     expect(byId("app-edit")).toEqual([]);
     expect(view.root.findAll(ofType("AppFrame"))).toHaveLength(1);
+  });
+});
+
+describe("app history", () => {
+  const stamp = { gatewayId: "garden", target: 2 };
+  const sets = app("Sets", { version: 2 });
+  const by = { kind: "person", you: true };
+  const change = {
+    change: 4,
+    op: "remove",
+    title: "Squat",
+    at: NOW,
+    by,
+    fields: [],
+    undoable: true,
+  };
+  const versions = [
+    { n: 3, state: "proposed", note: "Proposal" },
+    { n: 2, state: "used", note: "Weekly", madeBy: by, madeAt: NOW, current: true },
+    { n: 1, state: "used", note: "", madeBy: by, madeAt: NOW, current: false },
+  ];
+  const removed = { ...sets, removedAt: NOW, purgedAt: NOW + 86_400_000, recordCount: 1 };
+  const reader = withApps([sets], { onlyReads: true, canOperate: true });
+  const onClose = vi.fn();
+  const history = async (
+    page: "What changed" | "Designs" | "Recently deleted",
+    state = withApps([sets]),
+  ) => {
+    await draw(
+      state,
+      createElement(AppHistory, {
+        state,
+        page,
+        appId: page === "Recently deleted" ? null : sets.id,
+        onClose,
+      }),
+    );
+  };
+  const press = (id: string) => act(async () => byId(id)[0]!.props.onPress({ nativeEvent: {} }));
+  const text = () =>
+    view.root
+      .findAll(ofType("Text"))
+      .map((node) => node.children.join(""))
+      .join(" ");
+
+  it("#7033: changes group by day across pages, keep their cursor on failure and say why Undo was refused", async () => {
+    const restored = { ...change, change: 5, op: "add", restored: true, undoable: false };
+    send.mockResolvedValueOnce({ changes: [restored], next: 5 });
+    await history("What changed");
+    expect(byId("app-history")[0]!.props.edges).not.toContain("bottom");
+    expect(text()).toContain("Restored Squat");
+    expect(text()).toContain("You · ");
+    expect(byId("app-undo-5")).toHaveLength(0);
+    send.mockRejectedValueOnce(new Error("Unavailable"));
+    await press("app-earlier");
+    expect(text()).toContain("Restored Squat");
+    expect(byId("app-earlier")[0]!.props.label).toBe(W.tryAgain);
+    send.mockResolvedValueOnce({
+      changes: [change, { ...change, change: 3, at: NOW - 86_400_000 }],
+      next: null,
+    });
+    await press("app-earlier");
+    expect(send).toHaveBeenLastCalledWith({
+      type: "readAppActivity",
+      appId: sets.id,
+      before: 5,
+      stamp,
+    });
+    expect(view.root.findAll(ofType("Section")).map((s) => s.props.title)).toEqual([
+      listDay(NOW),
+      listDay(NOW - 86_400_000),
+    ]);
+    expect(byId("app-earlier")).toHaveLength(0);
+    send
+      .mockRejectedValueOnce(new Error("This entry has changed since then."))
+      .mockResolvedValueOnce({ changes: [restored], next: null });
+    await press("app-undo-4");
+    expect(send).toHaveBeenCalledWith({ type: "undoAppChange", appId: sets.id, change: 4, stamp });
+    expect(vi.mocked(Alert.alert).mock.lastCall?.[0]).toBe("This entry has changed since then.");
+    expect(byId("app-undo-4")).toHaveLength(1);
+    expect(byId("app-undo-3")).toHaveLength(1);
+    send.mockRejectedValueOnce(new Error("Already undone")).mockResolvedValueOnce({
+      changes: [{ ...change, undoable: false }],
+      next: 4,
+    });
+    await press("app-undo-4");
+    expect(byId("app-undo-4")).toHaveLength(0);
+    expect(byId("app-earlier")).toHaveLength(1);
+  });
+
+  it("#7033: a refusal after closing history stays off the next screen", async () => {
+    const pending = deferred<void>();
+    send
+      .mockResolvedValueOnce({ changes: [change], next: null })
+      .mockReturnValueOnce(pending.promise);
+    await history("What changed");
+    await press("app-undo-4");
+    await act(async () => view.unmount());
+    await act(async () => pending.reject(new Error("Already undone")));
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  it("#7033: Undo reloads the engine's changes even for an operator who cannot manage apps", async () => {
+    send
+      .mockResolvedValueOnce({ changes: [change], next: null })
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ changes: [], next: null });
+    await history("What changed", withApps([sets], { canManage: false }));
+    expect(byId("app-undo-4")[0]!.parent!.type).toBe("HStack");
+    await press("app-undo-4");
+    expect(send).toHaveBeenLastCalledWith({ type: "readAppActivity", appId: sets.id, stamp });
+    expect(text()).toContain("No recent changes");
+  });
+
+  it("#7033: previews only a used design on a copy and switches to it only on request", async () => {
+    send.mockResolvedValueOnce({ ...sets, versions });
+    await history("Designs");
+    expect(text()).toContain("Weekly");
+    expect(text()).toContain("Current");
+    expect(text()).not.toContain("Proposal");
+    expect(byId("app-preview-2")).toHaveLength(0);
+    expect(byId("app-preview-1")[0]!.parent!.type).toBe("HStack");
+    await press("app-preview-1");
+    await press("app-history-done");
+    expect(view.root.findAll(ofType("AppFrame"))).toHaveLength(0);
+    await press("app-preview-1");
+    expect(view.root.find(ofType("AppFrame")).props).toMatchObject({
+      trial: true,
+      version: 1,
+      appId: sets.id,
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    await press("app-use-design");
+    expect(send).toHaveBeenLastCalledWith({ type: "useAppVersion", appId: sets.id, n: 1, stamp });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("#7033: Restore reloads the list and deleting for good confirms the exact removal", async () => {
+    const books = { ...removed, id: "Books", name: "Books" };
+    const shared = { ...removed, id: "Meals", name: "Meals", readOnly: true };
+    send
+      .mockResolvedValueOnce([removed, books, shared])
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce([books]);
+    await history("Recently deleted");
+    expect(text()).toContain("Goes for good on " + listDay(removed.purgedAt));
+    expect(text()).toContain("Meals");
+    expect(byId("app-restore-Meals")).toHaveLength(0);
+    expect(byId("app-purge-Meals")).toHaveLength(0);
+    const buttonsRow = byId("app-restore-Sets")[0]!.parent!;
+    expect(buttonsRow.type).toBe("HStack");
+    expect(buttonsRow.findAll(ofType("Button")).map((b) => b.props.label)).toEqual([
+      "Restore",
+      "Delete for good",
+    ]);
+    await press("app-restore-Sets");
+    expect(send).toHaveBeenCalledWith({ type: "restoreApp", appId: sets.id, stamp });
+    expect(byId("app-restore-Sets")).toHaveLength(0);
+    await press("app-purge-Books");
+    expect(send).toHaveBeenCalledTimes(3);
+    const [title, body, buttons] = vi.mocked(Alert.alert).mock.lastCall!;
+    expect(title).toContain("Books");
+    expect(body).toContain("1 entry");
+    send.mockResolvedValueOnce(undefined).mockResolvedValueOnce([]);
+    await act(async () => buttons!.find((b) => b.style === "destructive")!.onPress!());
+    expect(send).toHaveBeenCalledWith({ type: "purgeApp", appId: books.id, removedAt: NOW, stamp });
+    expect(text()).toContain("No recently deleted apps");
+  });
+
+  it("#7033: a reader has no Undo, Restore, permanent delete or Use, even in preview", async () => {
+    send
+      .mockResolvedValueOnce({ changes: [change], next: null })
+      .mockResolvedValueOnce([removed])
+      .mockResolvedValueOnce({ ...sets, versions });
+    await history("What changed", reader);
+    expect(byId("app-undo-4")).toHaveLength(0);
+    await act(async () => view.unmount());
+    await history("Recently deleted", reader);
+    expect(byId("app-restore-Sets")).toHaveLength(0);
+    expect(byId("app-purge-Sets")).toHaveLength(0);
+    await act(async () => view.unmount());
+    await history("Designs", reader);
+    await press("app-preview-1");
+    expect(byId("app-use-design")).toHaveLength(0);
+  });
+
+  it("#7033: offline history does not read, and a failed load offers another try", async () => {
+    await history("Designs", withApps([sets], { status: "reconnecting" }));
+    expect(text()).toContain(W.notConnected);
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => view.unmount());
+    send
+      .mockRejectedValueOnce(new Error("Unavailable"))
+      .mockResolvedValueOnce({ ...sets, versions: [] });
+    await history("Designs");
+    await press("app-history-retry");
+    expect(text()).toContain("No other designs yet");
   });
 });
 
@@ -338,7 +560,7 @@ describe("who can use an app", () => {
     send.mockRejectedValueOnce(new Error("no"));
     await act(async () => picker().props.onSelectionChange("none"));
     expect(picker().props.selection).toBe("read");
-    expect(alerts).toHaveLength(1);
+    expect(Alert.alert).toHaveBeenCalledOnce();
   });
 });
 
