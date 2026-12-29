@@ -48,6 +48,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { composing } from "./held-keys.ts";
 import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
 import { waitingMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
@@ -2279,7 +2280,7 @@ export const Rail = memo(function Rail({
       if (inList && !awayFrom(bot)) focusAfter.current = "selected";
     };
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (inert) return;
+      if (inert || composing(event)) return;
       const command = event.metaKey || event.ctrlKey;
       const typing = (event.target as HTMLElement | null)?.closest?.("input, textarea") != null;
       if (command && event.shiftKey && event.key.toLowerCase() === "f") {
@@ -2331,6 +2332,7 @@ export const Rail = memo(function Rail({
   }, [inert, openSearch, onOpen, selection, ordered, interactive, routinesOpen, appsOpen]);
 
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (composing(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();

@@ -39,6 +39,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { composing } from "../held-keys.ts";
 import { useBridge } from "../bridge.tsx";
 import { runsComputer } from "../access.ts";
 import { DISCARD_WORDS } from "../kept-sheets.ts";
@@ -1686,7 +1687,7 @@ export function NewBot({
       }
       onChange={(event) => setDraft((was) => ({ ...was, job: event.target.value }))}
       onKeyDown={(event) => {
-        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+        if (event.key === "Enter" && !event.shiftKey && !composing(event)) {
           event.preventDefault();
           // A held key makes no bot (#5578).
           if (event.repeat) return;
@@ -2035,6 +2036,7 @@ export function NewBot({
             setNameRefused(null);
           }}
           onKeyDown={(event) => {
+            if (composing(event)) return;
             if (event.key === "Enter") {
               event.preventDefault();
               // On to the job while it's empty; else on, but not while a picture is being read.
