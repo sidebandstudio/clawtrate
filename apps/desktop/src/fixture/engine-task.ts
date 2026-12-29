@@ -126,7 +126,7 @@ export interface Exchange {
   /** The turn's id. */
   turn: string;
   /** What the turn did before it replied, each a finished work item. */
-  work?: Pick<WorkItem, "id" | "kind" | "title" | "changes">[];
+  work?: Pick<WorkItem, "id" | "kind" | "title" | "changes" | "engineTool" | "engineTitle">[];
   /** The bot's words ("" for none), and when its turn ended. */
   reply: string;
   repliedAt: number;
