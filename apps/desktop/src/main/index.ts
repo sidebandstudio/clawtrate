@@ -18,6 +18,7 @@ import {
   NOT_OPEN_IN_VIEW,
   OPEN_LINK,
   PendingSaves,
+  type WorkFilePlace,
 } from "@clawtrate/core";
 import {
   app,
@@ -1971,6 +1972,47 @@ async function startInterface(): Promise<void> {
       handedSaves.delete(key);
     }
   });
+  // Saving a file of a bot's folder, as it is on the engine now: named by where it is, as the reader
+  // that opened it names it, and read from the engine, which decides whether it may be. Only of a
+  // task the page has open, or of the folder itself.
+  ipcMain.handle(
+    "clawtrate:saveWorkFile",
+    async (event, raw: unknown): Promise<HandedSaveResult> => {
+      const asked = raw as {
+        file?: { kind?: unknown; key?: unknown; botId?: unknown; path?: unknown } | null;
+        name?: unknown;
+        stamp?: { gatewayId?: unknown; target?: unknown } | null;
+      } | null;
+      if (engine === null) throw new NotAvailable();
+      const { kind, key, botId, path } = asked?.file ?? {};
+      if (typeof path !== "string") throw new Error("invalid file");
+      let place: WorkFilePlace;
+      if (kind === "task" && typeof key === "string") place = { kind, key, path };
+      else if (kind === "workspace" && typeof botId === "string") place = { kind, botId, path };
+      else throw new Error("invalid file");
+      if (place.kind === "task" && !sessions.get(event.sender.id)?.openTasks().has(place.key))
+        throw new Error(NOT_OPEN_IN_VIEW);
+      const stamp = {
+        gatewayId: typeof asked?.stamp?.gatewayId === "string" ? asked.stamp.gatewayId : null,
+        target: Number(asked?.stamp?.target),
+      };
+      const saving = JSON.stringify(place);
+      if (handedSaves.has(saving)) return { status: "busy", message: ALREADY_SAVING };
+      handedSaves.add(saving);
+      try {
+        let file: Awaited<ReturnType<typeof engine.workFile>>;
+        try {
+          file = await engine.workFile(stamp, place);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return { status: "failed", message, target: "absent" };
+        }
+        return await saveHanded(event.sender, safeFileName(asked?.name), file);
+      } finally {
+        handedSaves.delete(saving);
+      }
+    },
+  );
   // Saving several of them at once: ids alone, as above, of a task the page has open. Their names
   // come from the engine, the folder from the person, and only each file's end goes back.
   ipcMain.handle(

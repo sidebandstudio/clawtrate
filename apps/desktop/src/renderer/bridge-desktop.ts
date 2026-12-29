@@ -242,6 +242,7 @@ export async function createDesktopBridge(
     save: (file) => api.save(file),
     saveAppExport: (file) => api.saveAppExport(file),
     saveHanded: (file) => api.saveHanded(file),
+    saveWorkFile: (file) => api.saveWorkFile(file),
     saveHandedFiles: (files) => api.saveHandedFiles(files),
     openPicture: (file) => api.openPicture(file),
     pasteSetupLink: () => api.pasteSetupLink(),

@@ -94,6 +94,7 @@ import { RUN_SETTING_TOOLS } from "./run-settings.ts";
 import { ACCESS_TOOLS } from "./access-settings.ts";
 import { ASKED_BOT_TOOLS } from "./asked-bots.ts";
 import { removeSubscription, SETTING_CHANGE_TOOLS } from "./change-setting.ts";
+import { APPS_OFF } from "../apps/on.ts";
 import { APP_TOOLS } from "./apps.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
@@ -152,7 +153,7 @@ export const TOOLS: readonly Tool[] = [
   messageTask,
   scheduleCheckIn,
   ...ROUTINE_TOOLS,
-  ...APP_TOOLS,
+  ...(APPS_OFF === undefined ? APP_TOOLS : []),
   makeBot,
   listBotTeams,
   proposeBotTeam,
@@ -372,6 +373,8 @@ export interface ToolEndpoint extends ToolGrants {
   readonly personAtMac?: MacTask;
   /** The task whose bot has the engine's Mac, where its screen can be watched. */
   readonly macSession?: MacSession;
+  /** Why the turn can't have the engine's Mac now: another run has it. */
+  macInUse?(turnId: string): string | undefined;
   /** Set by the engine server once it listens; until then no session gets a token. */
   listening(url: string | undefined): void;
   /** Answers one request to `/mcp` that passed the server's own checks. */
@@ -1310,6 +1313,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       options.computerHost && {
         computer: computer.callers(commit, record),
         personAtMac: computer.person,
+        macInUse: computer.inUse,
         ...(options.computerHost.preview && { macSession: computer.session }),
       }),
     readers: () => ({ "task.file": taskFileReader(record, files) }),

@@ -1,6 +1,7 @@
 // The connection, tasks and chat: each command as the engine's own.
 import {
   type BridgeCommand,
+  randomId,
   type ReplyQuote,
   takenBackSend,
   unansweredSend,
@@ -419,16 +420,23 @@ export const TASK_COMMANDS = {
   },
 
   async answerQuestion(command, { client, mine }) {
-    const request = requestOf(client, mine(command.key), command.questionId, "question");
+    const key = mine(command.key);
+    const request = requestOf(client, key, command.questionId, "question");
+    if (request.secret) {
+      // Only the run that asked takes it, whichever engine this is.
+      const turn = client.record(key)?.turns.find((each) => each.id === request.turnId);
+      if (request.status !== "open" || turn?.status !== "running" || turn.stopRequested)
+        throw new Error(NOT_OPEN_QUESTION);
+    }
     const keys = Object.keys(command.answers);
     const given = command.answers[ANSWER];
     if (keys.length !== 1 || given?.length !== 1) throw new Error(ONE_ANSWER);
     const answer = answerOf(request, given[0]);
-    await client.command("request.answer", {
-      turnId: request.turnId,
-      requestId: request.id,
-      answer,
-    });
+    const payload = { turnId: request.turnId, requestId: request.id, answer };
+    // A private one goes once. After a drop its question says whether it is needed again.
+    if (request.secret)
+      await client.commandOnce("request.answer", payload, `private-answer:${randomId()}`);
+    else await client.command("request.answer", payload);
   },
   async dismissQuestion(command, { client, mine }) {
     const request = requestOf(client, mine(command.key), command.questionId, "question");
@@ -437,6 +445,7 @@ export const TASK_COMMANDS = {
   async answerLateQuestion(command, { client, mine }) {
     const id = cardId({ turnId: command.runId, id: command.toolCallId });
     const request = requestOf(client, mine(command.key), id, "question");
+    if (request.secret && command.choice !== "skip") throw new Error(NOT_OPEN_QUESTION);
     const ids = { turnId: request.turnId, requestId: request.id };
     const { made } =
       command.choice === "skip"

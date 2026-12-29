@@ -15,6 +15,7 @@ type RunScene =
   | "no-brief"
   | "confirm"
   | "unread"
+  | "helper"
   | "held"
   | "waiting"
   | "file"
@@ -53,6 +54,16 @@ async function onEngine(page: Page, scene?: RunScene) {
           confirmation: { chat: "Garden plans", lead: "Pip", proof: "reviewed" },
         };
       const answer = await invoke(command as never);
+      if (command.type === "readRunConversation" && scene === "helper") {
+        return {
+          status: "kept",
+          message: "Check the orders with Pip.",
+          messageCut: false,
+          waiting: false,
+          items: [],
+          omitted: 0,
+        };
+      }
       if (command.type === "readRunConversation" && (scene === "waiting" || scene === "file")) {
         const waiting = scene === "waiting";
         const item = { role: "assistant", timestamp: null, model: null };
@@ -132,6 +143,12 @@ async function onEngine(page: Page, scene?: RunScene) {
               ? { turn: "running", waiting: true }
               : { turn: "done" }
             : {}),
+          ...(scene === "helper" &&
+            index === 0 && {
+              turn: "running",
+              waiting: true,
+              waitingSessionKey: "agent:pip:birthday",
+            }),
           completion: null,
           error: run.status === "error" || run.status === "skipped" ? reasons[run.status] : null,
           summary: null,
@@ -193,6 +210,12 @@ async function onEngine(page: Page, scene?: RunScene) {
                   }
                 : {}),
               ...(!paused && scene === "held" ? { lastStatus: "skipped" as const } : {}),
+              ...(!paused &&
+                scene === "helper" && {
+                  lastTurn: "running" as const,
+                  waitingSessionKey: "agent:pip:birthday",
+                  waitingOnHelper: true as const,
+                }),
               ...(!paused && (scene === "waiting" || scene === "held")
                 ? { lastTurn: "running" as const, waitingSessionKey: "notes" }
                 : {}),
@@ -424,6 +447,34 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .click();
       await expect(view(page).getByTestId("run-row").first()).toBeVisible();
       await picture(page, `routines-engine-page-dark-${size.name}.png`);
+    });
+
+    test("#6493: a helper's approval opens its own chat from the schedule, runs and run detail", async ({
+      page,
+    }) => {
+      const open = view(page).getByRole("button", { name: "Open Pip's chat" });
+      for (const from of ["schedule", "runs", "detail"]) {
+        await routines(page, phone, "helper");
+        if (from !== "schedule") {
+          await view(page)
+            .getByRole("button", { name: /^Morning digest,/ })
+            .click();
+          await page
+            .getByTestId("routine-editor")
+            .getByRole("button", { name: "Runs and details" })
+            .click();
+        }
+        if (from === "detail") {
+          await view(page).getByTestId("run-row").first().click();
+          await expect(view(page).getByText("Check the orders with Pip.")).toBeVisible();
+        }
+        await expect(open).toBeEnabled();
+        if (from === "schedule") await picture(page, `routines-helper-dark-${size.name}.png`);
+        await open.click();
+        await expect(
+          page.getByRole("button", { name: "Pip, Birthday dinner. Show details." }),
+        ).toBeVisible();
+      }
     });
 
     test("F-190: the routine list shows a run waiting for you", async ({ page }) => {

@@ -1132,6 +1132,13 @@ export type QuestionCard = {
   sent: SentRequest | null;
   /** The records the gateway sent that settled it, by source: `question.resolved`, the reply. */
   settledBy: SettlingRecord[];
+  /**
+   * On the engine, what became of the answer to a secret question, whose words nothing keeps: the
+   * bot has it (`given`), nobody can tell (`unsure`), or it never got it (`not-given`).
+   */
+  delivery?: "sending" | "given" | "unsure" | "not-given";
+  /** When it was answered, where the engine recorded that. */
+  answeredAt?: number;
   /** On the engine with a team, who can answer it, as an approval says it (`ApprovalCard`). */
   you?: ApprovalCard["you"];
   canAnswer?: ApprovalCard["canAnswer"];

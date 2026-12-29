@@ -151,10 +151,7 @@ const text = (node: Instance | string): string =>
 const one = (testId: string) => tree!.root.findAllByProps({ "data-testid": testId })[0]!;
 
 it.each([
-  [
-    "bot-ask-first",
-    "Otto asks you before it changes anything or runs a command that changes something.",
-  ],
+  ["bot-ask-first", "Otto can change or delete files and run commands without checking with you."],
   ["bot-fast-mode", null],
 ])("#3914: %s refused on Ada says nothing on Otto's page", async (row, ottoLine) => {
   await act(async () => {
@@ -171,6 +168,53 @@ it.each([
   expect(line).not.toContain(REFUSED);
   if (ottoLine) expect(line).toBe(ottoLine);
   expect(one(`${row}-switch`).props.disabled).toBe(false);
+});
+
+it("#6492: the line under Ask before changes says what the switch means now, turned either way, refused and opened again", async () => {
+  let write = Promise.withResolvers<void>();
+  const save = vi.fn(() => write.promise);
+  const show = (permissions: "ask" | "full") =>
+    createElement(BotAskFirst, { name: "Ada", permissions, admin: true, changed: null, save });
+  const open = async (permissions: "ask" | "full") => {
+    if (tree) await act(() => tree!.unmount());
+    await act(() => {
+      tree = create(show(permissions));
+    });
+  };
+  const press = async () => {
+    write = Promise.withResolvers<void>();
+    await act(() => (one("bot-ask-first-switch").props.onClick as () => void)());
+  };
+  const shown = () => [
+    one("bot-ask-first-switch").props["aria-checked"],
+    text(one("bot-ask-first-line")),
+  ];
+  const on = [
+    true,
+    "Ada asks you before it changes anything or runs a command that changes something.",
+  ];
+  const off = [false, "Ada can change or delete files and run commands without checking with you."];
+  for (const [from, to, before, after] of [
+    ["ask", "full", on, off],
+    ["full", "ask", off, on],
+  ] as const) {
+    await open(from);
+    expect(shown()).toEqual(before);
+    await press();
+    expect(shown()).toEqual(after);
+    // Refused: the switch is back where the record has it, with why.
+    await act(() => write.reject(new Error(REFUSED)));
+    expect(shown()).toEqual([before[0], REFUSED]);
+    await press();
+    await act(() => {
+      tree!.update(show(to));
+      write.resolve();
+    });
+    expect(shown()).toEqual(after);
+    await open(to);
+    expect(shown()).toEqual(after);
+  }
+  expect(save.mock.calls).toEqual([["full"], ["full"], ["ask"], ["ask"]]);
 });
 
 it("#4319: today's runs are read again when a task of the bot changes and on each connection", async () => {

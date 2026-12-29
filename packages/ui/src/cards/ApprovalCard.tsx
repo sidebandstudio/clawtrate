@@ -514,6 +514,11 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
             {reinstallFor} can already {scope}. Allow installs Clawtrate on it again.
           </p>
         )}
+        {card.action.computer === "accessibility" && env.bot?.macLevel === "view" && (
+          <p className="request-summary">
+            {MAC_LEVEL_WORDS.needsAccessibility(env.bot.name, machine)}
+          </p>
+        )}
         {remote && away ? (
           <p className="request-summary mac-away">{macAwayLine(remote)}</p>
         ) : (
