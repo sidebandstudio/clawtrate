@@ -192,6 +192,7 @@ import { AppsView } from "./apps/AppsView.tsx";
 import { useAppRequest } from "./apps/app-request.ts";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
+import { sendKeptEntries } from "./apps/open-apps.ts";
 import { BriefShellContext, type BriefShell } from "./brief/BriefReply.tsx";
 import { botListStamp, sameShown, shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
@@ -947,6 +948,9 @@ export function Shell({
       endRequests(allRead, read.bots);
     }
   }, [allRead, gatewayId, read.bots]);
+  useEffect(() => {
+    if (connectedNow && allRead && allRead === gatewayId) void sendKeptEntries(bridge);
+  }, [connectedNow, allRead, gatewayId, read.apps, bridge]);
   const { botTeams: teamsRead, routines: routinesRead } = read;
   useEffect(
     () => forgetRemovedSheets(read),

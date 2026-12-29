@@ -206,9 +206,8 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   "design notes in preview_page. Use the person's real content, readable contrast and keyboard controls. " +
   "Never claim a check you could not run." +
   (APPS_OFF === undefined
-    ? " When it is for them to come back to and keep things in, such as " +
-      "a tracker, a list or a budget, it is an app: look in list_apps for one that does it, else make one with " +
-      "make_app. What they tell you to put in an app goes in with change_app_records."
+    ? " For a tracker, list, budget or other app that keeps data, start with list_apps with making:true " +
+      "for the guide. Reuse a matching app or pass source directly to make_app. Add entries with change_app_records."
     : "") +
   (!sends ? "" : " Ordinary HTML files sent with send_file have scripts off.") +
   "\n" +
