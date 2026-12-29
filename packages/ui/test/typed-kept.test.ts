@@ -54,6 +54,51 @@ it("#4124: what was typed for a new bot is there after a restart, once, until th
   expect((await start(forms)).takeForm("e1")).toBeNull();
 });
 
+it("#7892: creating a bot in either window keeps the other window’s edits after a restart", async () => {
+  for (const firstCreates of [true, false]) {
+    storage.clear();
+    const first = await start(forms);
+    const initial = { id: "a", name: "Moss", job: "Waters the beds", request: "Water the roses" };
+    first.saveForm("e1", initial);
+    const second = await start(forms);
+    expect(second.takeForm("e1")).toMatchObject(initial);
+    const other = { ...initial, name: "Fern", request: "Water the ferns" };
+    second.saveForm("e1", other);
+    const changed = { ...initial, job: "Keeps the roses healthy" };
+    if (!firstCreates) first.saveForm("e1", changed);
+    const creating = firstCreates ? first : second;
+    const sent = firstCreates ? initial : other;
+    const left = firstCreates ? other : changed;
+    const create = { id: "c1", provider: "codex", request: sent.request };
+    creating.pressForm("e1", sent, create);
+    const restarted = await start(forms);
+    const [pressed] = restarted.pressedForms("e1");
+    expect(pressed).toMatchObject({ name: sent.name, create });
+    const kept = restarted.takeForm("e1");
+    expect(kept).toMatchObject({ name: left.name, job: left.job, request: left.request });
+    expect(kept?.id).not.toBe(pressed!.id);
+    creating.endForm("e1", sent.id);
+    const again = await start(forms);
+    expect(again.pressedForms("e1")).toEqual([]);
+    expect(again.takeForm("e1")).toEqual(kept);
+    expect(again.takeForm("e1")).toBeNull();
+  }
+});
+
+it("#7892: a later edit in another window leaves an unanswered Create and its request under their original ids", async () => {
+  const first = await start(forms);
+  const draft = { id: "a", name: "Moss", request: "Water the roses" };
+  first.saveForm("e1", draft);
+  const second = await start(forms);
+  expect(second.takeForm("e1")).toMatchObject(draft);
+  const create = { id: "c1", provider: "codex", request: draft.request };
+  first.pressForm("e1", draft, create);
+  second.saveForm("e1", { ...draft, name: "Fern", request: "Water the ferns" });
+  const again = await start(forms);
+  expect(again.pressedForms("e1")).toEqual([expect.objectContaining({ ...draft, create })]);
+  expect(again.takeForm("e1")).toMatchObject({ name: "Fern", request: "Water the ferns" });
+});
+
 it("#6461: first setup keeps a model on its own engine without saving consent or losing a later choice", async () => {
   const draft = { id: "a", name: "Juniper", firstOpenCodeModel: "opencode/demo-free" };
   (await start(forms)).saveForm("e1", { ...draft, freeModelChoice: "chosen" });

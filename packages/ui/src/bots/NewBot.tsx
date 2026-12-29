@@ -81,7 +81,15 @@ import {
   type StarterUse,
   withStarter,
 } from "./starters.tsx";
-import { endForm, isBlank, pressForm, saveForm, takeForm, type BotForm } from "./bot-forms.ts";
+import {
+  endForm,
+  formToWrite,
+  isBlank,
+  pressForm,
+  saveForm,
+  takeForm,
+  type BotForm,
+} from "./bot-forms.ts";
 import { JOB_EXAMPLE, jobGiven, JOB_PROMPT, type SetupAsk } from "./setup-ask.ts";
 import {
   choiceGoneWords,
@@ -1423,7 +1431,7 @@ export function NewBot({
             choices,
             first,
             connectionKey(connection),
-            draft.id,
+            formToWrite(openedOn, draft.id),
           );
     if (tried) setLoaded(tried.id);
     // The form as it is now, with what its press chose, until it is known what became of this
@@ -1492,7 +1500,7 @@ export function NewBot({
       // Kept for its bot before New bot lets go of them: never in neither.
       const madeBot = { on: openedOn, botId, made: made.createdAt };
       if (tried) {
-        formMade(tried.on, draft.id, madeBot, madeSetup.current, madeUnsent.current);
+        formMade(tried.on, tried.form, madeBot, madeSetup.current, madeUnsent.current);
         // The Create is answered: the next press is a new one, whatever the dialog shows by then.
         attemptDone(tried, first, true);
       } else endForm(openedOn, draft.id);
