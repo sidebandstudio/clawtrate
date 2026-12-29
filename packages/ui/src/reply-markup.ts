@@ -9,6 +9,9 @@ export type ReplyPage = {
 
 const PAGE = /^(html?|svg)$/i;
 
+/** What holds blocks; raw HTML anywhere else stands among a line's words. */
+const HOLDS_BLOCKS = new Set(["root", "blockquote", "listItem", "footnoteDefinition"]);
+
 // A small set of inline text decorations, with no attributes. Build the elements
 // from paired tokens in a single paragraph. Raw markup is never sent to the DOM.
 const INLINE = /^<(\/?)(mark|kbd|sup|sub|strong|em|b|i|u|s|del)>$/i;
@@ -50,7 +53,7 @@ export function replyMarkup() {
     }
     const visit = (parent: Root | RootContent) => {
       if (!("children" in parent)) return;
-      const block = ["root", "blockquote", "listItem", "footnoteDefinition"].includes(parent.type);
+      const block = HOLDS_BLOCKS.has(parent.type);
       for (let i = 0; i < parent.children.length; i++) {
         const node = parent.children[i]!;
         if (node.type === "html") {
@@ -81,6 +84,31 @@ export function replyMarkup() {
         case "emphasis":
         case "delete":
           parent.children = decorations(parent.children);
+      }
+    };
+    visit(tree);
+  };
+}
+
+/**
+ * A person's own message keeps the tags they typed as words (#5887): one in a line is text in it,
+ * and a block of them stands line by line, in plain text rather than as a block of code.
+ */
+export function typedMarkup() {
+  return (tree: Root) => {
+    const visit = (parent: Root | RootContent) => {
+      if (!("children" in parent)) return;
+      const block = HOLDS_BLOCKS.has(parent.type);
+      for (let i = 0; i < parent.children.length; i++) {
+        const node = parent.children[i]!;
+        if (node.type !== "html") visit(node);
+        else if (!block) parent.children[i] = { type: "text", value: node.value };
+        else
+          parent.children[i] = {
+            type: "code",
+            value: node.value,
+            data: { hName: "span", hChildren: [{ type: "text", value: node.value }] },
+          };
       }
     };
     visit(tree);

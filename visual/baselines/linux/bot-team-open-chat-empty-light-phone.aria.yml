@@ -6,9 +6,10 @@
   - heading "Real estate" [level=1]
   - heading "Real estate" [level=2]
   - paragraph: Decide whether a listing is worth a tour and explain the price.
-  - text: Pip answers, or the bot you name with @. Everyone on the team reads this chat.
+  - text: Pip answers, or the bot you name with @. Any bot on the team may see messages here.
   - button "Attach files"
   - textbox "Message Pip"
   - button "Send to Pip" [disabled]
+  - text: Runs on Claude Code
   - status
 - status

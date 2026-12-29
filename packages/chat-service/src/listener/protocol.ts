@@ -124,6 +124,8 @@ export const HEARD_A_MINUTE = 1_200;
 /** One of Discord's ids: a number of its own, never anything a person wrote. */
 export const snowflake = (value: unknown): value is string =>
   typeof value === "string" && /^\d{1,20}$/.test(value);
+/** When it was made, which each of those ids says. */
+export const madeAt = (id: string): number => Number(BigInt(id) >> 22n) + 1_420_070_400_000;
 const text = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.length <= max;
 

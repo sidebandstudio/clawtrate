@@ -220,9 +220,12 @@ async function pairedFirstRun(page: Page, engine: AccountsEngine) {
     claude: first.locator('[data-agent="claude"]'),
     codex: first.locator('[data-agent="codex"]'),
   };
-  for (const row of Object.values(rows)) {
+  for (const [row, line] of [
+    [rows.claude, "Needs a paid Claude plan. Not signed in."],
+    [rows.codex, "Works with any ChatGPT plan, even the free one. Not signed in."],
+  ] as const) {
     await expect(row).toHaveAttribute("data-state", "not-signed-in");
-    await expect(row.getByText("Not signed in", { exact: true })).toBeVisible();
+    await expect(row.getByText(line, { exact: true })).toBeVisible();
   }
   return { ...paired, first, rows };
 }
@@ -396,10 +399,10 @@ test("F-676: the first New bot with Sol and Keeper ticked makes three bots, each
   const engine = await startAccountsEngine({ claude: true, codex: true });
   try {
     await engine.openAsOwner(page);
-    // The first run, both agents ready: Start goes on to the first New bot.
+    // The first run, both agents ready: its button goes on to the first New bot.
     const firstRun = page.getByTestId("first-run");
     await expect(firstRun.locator('[data-agent="claude"]')).toHaveAttribute("data-state", "ready");
-    await firstRun.getByRole("button", { name: "Start" }).click();
+    await firstRun.getByRole("button", { name: "Set up your first bot" }).click();
     const dialog = page.getByTestId("new-bot");
     await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
     await dialog

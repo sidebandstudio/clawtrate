@@ -24,6 +24,9 @@ export function size(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+/** A file's size in the message box: `size`, and the exact bytes of one under 1 KB: "0 B", "820 B". */
+export const attachedSize = (bytes: number): string => (bytes < 1024 ? `${bytes} B` : size(bytes));
+
 /** A limit as a person reads it: "6 MB", "18.6 MB". */
 function limit(bytes: number): string {
   const mb = bytes / MIB;

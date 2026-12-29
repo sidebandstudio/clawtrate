@@ -414,6 +414,8 @@ function fitsEvent(event: Members): boolean {
       );
     case "turn_started":
       return isText(turnId);
+    case "turn_settings":
+      return isText(turnId) && isName(event.model) && maybe(event.effort, isName);
     case "message":
       return (
         isText(turnId) && isText(id) && isText(event.text) && typeof event.streaming === "boolean"
@@ -559,7 +561,7 @@ const ACTION_KINDS = new Set(["command", "file_change", "tool", "access"]);
  */
 function actionOf(value: unknown): RequestAction | undefined {
   if (!isObject(value) || !ACTION_KINDS.has(value.kind as string)) return undefined;
-  const { command, paths, tool, reason, exact } = value;
+  const { command, paths, tool, reason, botReason, folder, place, exact } = value;
   const fits =
     maybe(command, (text) => isText(text) && text.length <= APPROVAL_CHARS) &&
     maybe(
@@ -568,6 +570,17 @@ function actionOf(value: unknown): RequestAction | undefined {
     ) &&
     maybe(tool, isName) &&
     maybe(reason, isText) &&
+    maybe(botReason, (flag) => flag === true) &&
+    maybe(folder, (path) => isText(path) && path.length <= APPROVAL_CHARS) &&
+    maybe(
+      place,
+      (at) =>
+        isObject(at) &&
+        isLine(at.name) &&
+        isLine(at.folder) &&
+        maybe(at.search, (flag) => flag === true) &&
+        maybe(at.asGiven, (flag) => flag === true),
+    ) &&
     maybe(exact, (flag) => flag === true);
   if (!fits) return undefined;
   return {
@@ -576,6 +589,13 @@ function actionOf(value: unknown): RequestAction | undefined {
     ...(paths !== undefined && { paths: [...(paths as string[])] }),
     ...(tool !== undefined && { tool: tool as string }),
     ...(reason !== undefined && { reason: shortened(reason as string) }),
+    ...(reason !== undefined && botReason === true && { botReason }),
+    ...(folder !== undefined && { folder: folder as string }),
+    ...(place !== undefined && {
+      place: only(place, ["name", "folder", "search", "asGiven"]) as unknown as NonNullable<
+        RequestAction["place"]
+      >,
+    }),
     // Reading what a tool server offers is never exact: its tool's name says nothing of the server.
     ...(exact === true && !(isText(tool) && isAboutOffers(tool)) && { exact: true }),
   };
@@ -588,6 +608,7 @@ const FIELDS: Record<string, readonly string[]> = {
   message: ["id", "text", "streaming", "responseId"],
   work_item: ["id", "kind", "status", "within", "input", "startedTaskId", "engineReceipt"],
   request: ["id", "kind", "status", "itemId", "within", "text"],
+  turn_settings: ["model", "effort"],
   turn_ended: ["outcome"],
   failure: ["kind", "message", "resetsAt", "choice", "step", "toolTwice"],
   tools: ["tools", "unheld", "unheldTools"],
@@ -679,6 +700,9 @@ function heardEvent(event: Members, rules: BotRules | undefined): AgentEvent | u
     } as unknown as AgentEvent;
   }
   const heard = namedFields(event, rules);
+  // Older machines also stop streaming when a turn cuts a message short.
+  if (event.type === "message" && !event.streaming && event.whole !== true)
+    return { ...heard, unfinished: true } as unknown as AgentEvent;
   if (event.type !== "request") return heard as unknown as AgentEvent;
   const action = event.action === undefined ? undefined : actionOf(event.action);
   const prompt = event.prompt as string;
@@ -840,6 +864,8 @@ export interface MachineHubOptions {
   back?(machineId: string): void;
   /** The machine's newest link closed. */
   lost?(machineId: string): void;
+  /** A linked machine said its agents' sign-ins, the first time or again. */
+  saidSignIns?(machineId: string): void;
   /** Whether two computers have connected on this join: nothing new starts there then. */
   twoConnected?(machineId: string): boolean;
   /** Keeps that they have. */
@@ -1325,7 +1351,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         ended,
         answered,
       ).then(
-        () => {},
+        (value) => value,
         (error: unknown) => {
           if (unanswered(error)) {
             closeThere();
@@ -1436,7 +1462,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           undefined,
           remote.calls.signal,
         ).then(() => {}),
-      respond: (answer) => ask("respond", answer),
+      respond: async (answer) => {
+        // A machine from before it says which answers its program has says nothing.
+        const { given } = ((await ask("respond", answer)) ?? {}) as { given?: unknown };
+        return Array.isArray(given) ? given.filter(isText) : undefined;
+      },
       async close() {
         if (state.status === "closed") return;
         // Its turn and tool calls end here at once, whatever the machine answers.
@@ -1552,12 +1582,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                 link.lookedAt = Date.now();
                 for (const settle of link.looks) settle(true);
               }
+              const saidSignIns = () => {
+                if (isObject(body.signIns)) options.saidSignIns?.(machineId);
+              };
               // What waits for it is started once a link is ready: another list only says it again.
-              if (link.ready) return;
+              if (link.ready) return saidSignIns();
               link.ready = true;
               askOlder(machineId);
               if (!twoConnected(machineId)) options.back?.(machineId);
-              return;
+              return saidSignIns();
             }
             case "answer": {
               const waiting = isText(body.id) ? link.calls.get(body.id) : undefined;

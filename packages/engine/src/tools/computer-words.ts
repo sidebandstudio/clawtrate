@@ -1,3 +1,4 @@
+import type { MacBlock } from "../wire/frames.ts";
 import { data } from "../situation.ts";
 
 /**
@@ -52,3 +53,25 @@ export function computerWords(host?: string) {
 }
 
 export type ComputerWords = ReturnType<typeof computerWords>;
+
+/** The card on a Mac that couldn't be used yet (`macBlocked`), for an app that doesn't draw it itself. */
+export function macBlockedPrompt(block: MacBlock, host?: string): string {
+  const it = data(host ?? "") || "the bot's computer";
+  const found: Record<MacBlock, string> = {
+    locked: `${it} is locked. Unlock it`,
+    display: `${it} has no available display. Wake or connect it`,
+    absent: `Clawtrate isn't installed on ${it}. Put it in Applications there and open it once`,
+    old: `Clawtrate on ${it} is too old for this. Update it there`,
+    copies:
+      `There is more than one copy of Clawtrate on ${it}. ` +
+      "Keep only the one in Applications there",
+    outside: `Clawtrate isn't in the Applications folder on ${it}. Move it there and open it`,
+    unopened: `Clawtrate didn't open on ${it}. Open it there once`,
+    unknown: `Clawtrate couldn't check ${it}. The check gave no reason`,
+  };
+  const said =
+    `${found[block]}, ${block === "unknown" ? "so" : "then"} check again. ` +
+    `Checking ${block === "unopened" ? "opens Clawtrate once more" : "only looks"} and allows ` +
+    "nothing. If the bot still needs your OK, it asks separately.";
+  return host === undefined ? said.replace(/^the/u, "The") : said;
+}

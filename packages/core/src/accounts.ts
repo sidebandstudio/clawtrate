@@ -96,10 +96,11 @@ export type GatewayAccount = {
   /** On the engine, on one whose folder has moved or changed until the person confirms it. */
   homeChanged?: true;
   /**
-   * On the engine, on one whose program has only its own free models, which nobody chose yet
-   * (`EngineAgent.freeModels`): a new bot waits for that. Bots already on it run as they did.
+   * On the engine, on one whose program has only its own free models (`EngineAgent.freeModels`).
+   * `offered`: nobody chose them yet, and a new bot waits for that. Bots already on it run as they
+   * did.
    */
-  freeModels?: "offered";
+  freeModels?: "offered" | "chosen";
   /** On the engine, what its program is too old for (`EngineAgent.programNeeds`). */
   programNeeds?: "runs" | "asks";
   /** On the engine, its bots can't ask before changes on its computer yet (`EngineAgent.asksNotYet`). */
@@ -130,6 +131,16 @@ export type GatewayAccount = {
   ownSigningIn?: true;
   ownLastSignIn?: NonNullable<EngineAgent["lastSignIn"]>;
   ownLastSignInId?: string;
+  /**
+   * The mark of the sign-in `ownSigningIn` shows; null while none runs. Absent from an engine that
+   * can't stop a sign-in by its mark alone.
+   */
+  ownSigningInId?: string | null;
+  /**
+   * On the engine, when the look that found `ownSignIn` ended, by the engine's clock; absent before
+   * one has, and from an engine that doesn't say.
+   */
+  ownLookedAt?: number;
   /** On the engine, the engine's own id of the subscription, as a run names the one it ran on. */
   subscription?: string;
   /**
@@ -261,6 +272,8 @@ export type CatalogModel = {
   supportsFast?: boolean;
   /** On the engine, its agent's default: the name of the model the agent marks as its default. */
   today?: string;
+  /** For OpenCode's own pick, the exact model a new bot would start on at this reading. */
+  startingModelId?: string;
   /** On the engine, a line to read before choosing it, shown under its name. */
   note?: string;
   /** On the engine, a bot on it can't use a Google account: not for one held to that (`Bot.google`). */

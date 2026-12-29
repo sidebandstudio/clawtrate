@@ -55,6 +55,7 @@ import {
   type EngineSocket,
   type PairedDevice,
   type StartRecovery,
+  workFileForSave,
 } from "@clawtrate/engine-client";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { compareVersions } from "@clawtrate/engine/version";
@@ -1652,6 +1653,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       showsDrafts: true,
       readsProgress: true,
       showsServiceWaits: true,
+      showsWorkspaces: true,
     });
     dials.set(client, dial);
     return client;
@@ -2142,6 +2144,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         showsDrafts: true,
         readsProgress: true,
         showsServiceWaits: true,
+        showsWorkspaces: true,
       });
       const outcome = await joined(pairing, url, engineId, signal, watching, openMs, sendBy);
       if (outcome === "in" && paired !== null) {
@@ -3323,6 +3326,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       return used
         ? handedForSave(used.client!, stamp, taskId, fileId)
         : computers.handedFile(stamp, taskId, fileId);
+    },
+    workFile: (stamp, file) => {
+      const used = inUse();
+      return used ? workFileForSave(used.client!, stamp, file) : computers.workFile(stamp, file);
     },
     reattach: (engine) => computers.reattach(engine),
     detach: () => computers.detach(),

@@ -11,7 +11,7 @@
 import "./row-gestures.ts";
 import { REGENERATE_FAILED } from "@clawtrate/core";
 import type { Task } from "@clawtrate/core";
-import { NotAvailable, OutcomeUnknownError } from "@clawtrate/engine-client";
+import { NotAvailable, OutcomeUnknownError, RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
 import { quotesAt } from "../../../packages/ui/src/quotes.ts";
 import { isActive } from "../../../packages/ui/src/task-menu.ts";
@@ -910,6 +910,57 @@ describe("#6319: Stop and settle puts your waiting messages back in the box", ()
     ]);
     expect(box().text).toBe("Typed since");
     expect(chat.sent("task.archive")).toEqual([]);
+  });
+
+  /** The connection is back after an answer was lost. */
+  async function reconnected({ me, held }: EngineChat) {
+    await act(() => held.release());
+    await act(async () => me.clock.advance(2 * RETRY_FIRST_MS));
+    await settle(() => me.client.state.connection.status === "connected");
+  }
+
+  it("#6319: Stop and settle again after a take-back that never arrived takes the message out under the same id, once", async () => {
+    const { chat, runtime, renderer, box, draft } = await waiting("First of all");
+    await stopAndSettle(renderer, chat.key);
+    // The connection dies but still looks open: the take-back itself reaches nothing.
+    const { socket } = chat.me.sockets.at(-1)!;
+    const send = socket.send.bind(socket);
+    let tried = false;
+    socket.send = ((data: string) =>
+      data.includes('"queued.take-back"') ? void (tried = true) : send(data)) as typeof socket.send;
+    await answer("Stop and settle");
+    await settle(() => tried);
+    socket.terminate();
+    await settle(() => runtime.drafts.lostEdits(draft).length === 1);
+    const { id } = runtime.drafts.lostEdits(draft)[0]!;
+    await reconnected(chat);
+    await stopAndSettle(renderer, chat.key);
+    await answer("Stop and settle");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    expect(box().text).toBe("First of all\nTyped since");
+    expect(runtime.drafts.lostEdits(draft)).toEqual([]);
+    expect(runtime.drafts.editEnded(id, true)).toBeNull();
+  });
+
+  it("#6319: a message taken out after one whose answer was lost waits with it, so the chat has them back in the order sent", async () => {
+    const { chat, runtime, renderer, box, draft } = await waiting("First of all", "And this");
+    await stopAndSettle(renderer, chat.key);
+    chat.held.hold((frame) => frame.t === "result");
+    await answer("Stop and settle");
+    await settle(() => chat.held.waiting().length === 1);
+    chat.held.drop();
+    chat.me.sockets.at(-1)!.socket.terminate();
+    await settle(() => runtime.drafts.lostEdits(draft).length === 1);
+    await reconnected(chat);
+    await stopAndSettle(renderer, chat.key);
+    await answer("Stop and settle");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    expect(box().text).toBe("Typed since");
+    const lost = runtime.drafts.lostEdits(draft);
+    expect(lost.map(({ text }) => text)).toEqual(["And this", "First of all"]);
+    // As the composer has them back, one after the other.
+    await act(async () => lost.forEach(({ id }) => runtime.drafts.editEnded(id, true)));
+    expect(box().text).toBe("First of all\nAnd this\nTyped since");
   });
 
   it("#6319: with no room to keep a copy, nothing is taken out or settled, and the line says why", async () => {

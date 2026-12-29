@@ -4,6 +4,7 @@
 // paired connection, Claude Code's sign-in by code is a stand-in that prints a made-up address and
 // takes what is written to it; Codex's device way answers a made-up page and code.
 import { chmodSync, realpathSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import {
   CLAUDE_SIGN_IN,
@@ -18,6 +19,8 @@ import {
 } from "@clawtrate/agents";
 import {
   noDesktopUpdates,
+  parseBridgeCommand,
+  type AgentSignInStart,
   type ClawtrateBridge,
   type ClawtrateState,
   type EngineAgent,
@@ -30,9 +33,20 @@ import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { BridgeProvider } from "../../ui/src/bridge.tsx";
 import { RunEnding } from "../../ui/src/LiveTurn.tsx";
-import { FirstRun } from "../../ui/src/setup/FirstRun.tsx";
-import { createEngineClient, createEngineSession, type EngineSocket } from "../src/index.ts";
-import { connected, engine, manualClock, peer, until } from "./engine.ts";
+import { FirstRun, SubscriptionSignIn } from "../../ui/src/setup/FirstRun.tsx";
+import {
+  createEngineClient,
+  createEngineSession,
+  NOT_CONNECTED,
+  OutcomeUnknownError,
+  type EngineSocket,
+} from "../src/index.ts";
+import { connected, engine, manualClock, peer, SECRET, until } from "./engine.ts";
+
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: unknown) => children,
+}));
 
 const SCRIPT = new TextEncoder().encode("#!/bin/sh\nexit 0\n");
 const ARGS = { claude: CLAUDE_SIGN_IN, codex: CODEX_SIGN_IN } as const;
@@ -192,6 +206,91 @@ async function pairedApp(address: string, owner: Awaited<ReturnType<typeof peer>
   return { client, session: createEngineSession(client), frames };
 }
 
+type Drawn = {
+  props: Record<string, unknown>;
+  children: unknown[];
+  findAll(test: (node: Drawn & { type: unknown }) => boolean): Drawn[];
+};
+type Peer = Pick<Awaited<ReturnType<typeof peer>>, "client" | "apply">;
+/** One window over its own client, drawing what `draws` gives as the client has it. */
+async function windowOver({ client, apply }: Peer, draws: () => ReturnType<typeof createElement>) {
+  const { create, act } = createRequire(import.meta.url)(
+    "../../../apps/mobile/node_modules/react-test-renderer",
+  ) as {
+    create(element: unknown): { root: Drawn; update(element: unknown): void; unmount(): void };
+    act(work: () => Promise<void> | void): Promise<void>;
+  };
+  vi.stubGlobal("document", { activeElement: null, getElementById: () => ({}) });
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const bridge = {
+    ...{ invoke: apply, getState: () => client.state, subscribe: () => () => {} },
+  } as unknown as ClawtrateBridge;
+  const view = () => createElement(BridgeProvider, { bridge, children: draws() });
+  let tree!: ReturnType<typeof create>;
+  await act(() => void (tree = create(view())));
+  onTestFinished(() => act(() => tree.unmount()));
+  const words = (node: Drawn): string =>
+    node.children.map((each) => (typeof each === "string" ? each : words(each as Drawn))).join("");
+  const button = (label: string) =>
+    tree.root.findAll((node) => node.type === "button" && words(node) === label)[0];
+  return {
+    ...{ act, button },
+    draw: () => act(() => tree.update(view())),
+    press: (label: string) => act(async () => (button(label)!.props.onClick as () => void)()),
+    says: () =>
+      tree.root
+        .findAll((node) => node.type === "span" && node.props.role === "status")
+        .map(words)
+        .join("; "),
+  };
+}
+
+/**
+ * One window's sign-in of Codex on this computer: of the subscription `id` as Settings › Providers
+ * has it (`providers`) or as a failed run opens it (`failed run`), or Codex's own in setup (`setup`).
+ */
+function signInOver(window: Peer, id: string, at: "providers" | "failed run" | "setup") {
+  const { client } = window;
+  return windowOver(window, () => {
+    const { accounts } = client.state.accounts;
+    const agent = row(client.state, "codex")!;
+    const shared = { computer: "this Mac", away: false, hello: client.state.connection.hello };
+    const page = { agents: [agent], ...shared, onStart: () => {}, onClose: () => {} };
+    if (at === "setup")
+      return createElement(FirstRun, { ...page, accounts: [], opened: "codex" as const });
+    const account = accounts.find((each) => each.id === id)!;
+    if (at === "providers")
+      return createElement(SubscriptionSignIn, { row: agent, account, ...shared });
+    const yes = () => true;
+    return createElement(FirstRun, {
+      ...{ ...page, accounts },
+      repair: {
+        ...{ account, status: "not-signed-in" as const, checkAgain: () => {}, note: () => {} },
+        ...{ current: yes, canStop: yes },
+      },
+    });
+  });
+}
+
+/** The first run over the client, on its page or, once skipped, on home. */
+async function skippable(window: Peer) {
+  const { client } = window;
+  let skipped = false;
+  const shown = await windowOver(window, () =>
+    createElement(FirstRun, {
+      agents: client.state.engineAgents ?? [],
+      ...{ accounts: [], computer: "this Mac", hello: client.state.connection.hello },
+      ...(skipped && { home: { slot: {} as HTMLElement, onWaiting: () => {} } }),
+      ...{ onStart: () => {}, onClose: () => {} },
+    }),
+  );
+  return {
+    ...shown,
+    skip: () => ((skipped = true), shown.draw()),
+    resume: () => ((skipped = false), shown.draw()),
+  };
+}
+
 const row = (state: ClawtrateState, agent: Agent): EngineAgent | undefined =>
   state.engineAgents?.find((each) => each.agent === agent);
 
@@ -221,7 +320,8 @@ describe("the first-run page on the engine", () => {
     expect(looking).toBe(true);
     const waiting = page(run.client.state);
     expect(waiting.match(/Looking on this Mac…/g)).toHaveLength(2);
-    expect(waiting).not.toContain("Set up");
+    // No row offers Set up yet. The page's own button names the first bot.
+    expect(waiting.match(/Set up(?! your first bot<)/g)).toBeNull();
     run.opened();
     await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
     await until(run.client, (state) => row(state, "claude")?.state === "not-found");
@@ -321,6 +421,46 @@ describe("the first-run page on the engine", () => {
     expect(run.signIns("codex").map((each) => each.ends)).toEqual([0]);
   });
 
+  it("#6650: skipped, resumed and cancelled from home, one sign-in program runs at a time, and a retry starts one more", async () => {
+    const run = await setUp();
+    run.place("claude");
+    run.opened();
+    await until(run.client, (state) => row(state, "claude")?.state === "not-signed-in");
+    const ends = () => run.signIns("claude").map((each) => each.ends);
+    const window = await skippable(run);
+    await window.press("Sign in");
+    await until(run.client, (state) => row(state, "claude")?.signingIn === true);
+    await window.skip();
+    expect(window.says()).toBe("Waiting for Claude Code");
+    await window.resume();
+    expect(window.says()).toBe("Waiting for Claude Code");
+    expect(window.button("Sign in")).toBeUndefined();
+    expect(ends()).toEqual([0]);
+
+    await window.skip();
+    await window.press("Cancel");
+    await until(run.client, (state) => row(state, "claude")?.lastSignIn === "not-finished");
+    await window.draw();
+    expect(ends()).toEqual([1]);
+    expect(window.says()).toBe("You cancelled Claude Code's sign-in.");
+
+    await window.resume();
+    await window.press("Sign in");
+    await until(run.client, (state) => row(state, "claude")?.signingIn === true);
+    await window.skip();
+    expect(window.says()).toBe("Waiting for Claude Code");
+    expect(ends()).toEqual([1, 0]);
+    // Finished in the browser meanwhile: home waits for nothing.
+    run.signed.claude = true;
+    run.signIns("claude")[1]!.exit(0);
+    await until(run.client, (state) => row(state, "claude")?.state === "ready");
+    await window.draw();
+    expect(window.says()).toBe("");
+    expect(window.button("Cancel")).toBeUndefined();
+    expect(row(run.client.state, "claude")?.lastSignIn).toBe("finished");
+    expect(ends()).toHaveLength(2);
+  });
+
   it("#4119: signs a named subscription in by its account, and Stop ends that one alone", async () => {
     const run = await setUp();
     run.place("codex");
@@ -352,6 +492,128 @@ describe("the first-run page on the engine", () => {
       run.apply({ type: "signInAgent", agent: "codex", profileId: "codex:gone" }),
     ).rejects.toThrow("That account isn't listed any more.");
   });
+
+  /** Codex signed out with two named subscriptions, Work and Home, and the account each is in the app. */
+  async function namedSetUp() {
+    const run = await setUp();
+    run.place("codex");
+    run.opened();
+    await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
+    const ids: string[] = [];
+    for (const name of ["Work", "Home"]) {
+      const { made } = await run.client.command("subscription.add", { agent: "codex", name });
+      ids.push(`codex:${made[0]}`);
+    }
+    const [work, home] = ids as [string, string];
+    const listed = (state: ClawtrateState) =>
+      row(state, "codex")?.state === "not-signed-in" &&
+      ids.every((id) => state.accounts.accounts.some((each) => each.id === id));
+    await until(run.client, listed);
+    return { run, work, home, listed, ends: () => run.signIns("codex").map((each) => each.ends) };
+  }
+  /** Whether the sign-in of `id` runs; without one, Codex's own. */
+  const runs = (state: ClawtrateState, id?: string): boolean =>
+    id === undefined
+      ? row(state, "codex")?.signingIn === true
+      : state.accounts.accounts.find((each) => each.id === id)?.ownSigningIn === true;
+  const WAITS = "Waiting for Codex";
+
+  for (const at of ["providers", "failed run", "setup"] as const)
+    it(`#6713: a Cancel in one window never ends the sign-in another window started after it (${at})`, async () => {
+      const { run, work, listed, ends } = await namedSetUp();
+      const id = at === "setup" ? undefined : work;
+      const again = at === "setup" ? "Sign in" : "Try again";
+      const second = await peer(run.address);
+      await until(second.client, listed);
+      const old = await signInOver(run, work, at);
+      const next = await signInOver(second, work, at);
+      await old.press("Sign in");
+      await until(run.client, (state) => runs(state, id));
+      await old.draw();
+      expect(old.says()).toBe(WAITS);
+      const stale = old.button("Cancel")!;
+
+      // The second window shows the same sign-in, ends it and starts its own.
+      await until(second.client, (state) => runs(state, id));
+      await next.draw();
+      await next.press("Cancel");
+      await until(second.client, (state) => !runs(state, id));
+      await next.draw();
+      await next.press(again);
+      await until(second.client, (state) => runs(state, id));
+      await next.draw();
+      expect(ends()).toEqual([1, 0]);
+
+      // The first one's button, as it was drawn before any of that reached it.
+      await old.act(() => (stale.props.onClick as () => void)());
+      await run.client.call("agents.look", {});
+      expect(ends()).toEqual([1, 0]);
+      // That window shows what runs now, and its Cancel, drawn for it, ends it.
+      await until(run.client, (state) => runs(state, id));
+      await old.draw();
+      expect(old.says()).toBe(WAITS);
+      await next.draw();
+      expect(next.says()).toBe(WAITS);
+      await old.press("Cancel");
+      await until(second.client, (state) => !runs(state, id));
+      expect(ends()).toEqual([1, 1]);
+      await next.draw();
+      expect(next.says()).toBe("");
+      expect(next.button(again)).toBeDefined();
+    });
+
+  it("#6713: a Cancel drawn for one named subscription leaves another's sign-in alone", async () => {
+    const { run, work, home, ends } = await namedSetUp();
+    const old = await signInOver(run, work, "providers");
+    await old.press("Sign in");
+    await until(run.client, (state) => runs(state, work));
+    await old.draw();
+    const stale = old.button("Cancel")!;
+    await run.apply({ type: "stopAgentSignIn", agent: "codex", profileId: work });
+    const other = await signInOver(run, home, "providers");
+    await other.press("Sign in");
+    await until(run.client, (state) => runs(state, home));
+    await old.act(() => (stale.props.onClick as () => void)());
+    await run.client.call("agents.look", {});
+    expect(ends()).toEqual([1, 0]);
+    await old.draw();
+    expect(old.says()).toBe("");
+    await other.draw();
+    expect(other.says()).toBe(WAITS);
+    await other.press("Cancel");
+    await until(run.client, (state) => !runs(state, home));
+    expect(ends()).toEqual([1, 1]);
+  });
+
+  for (const at of ["providers", "setup"] as const)
+    it(`#6713: on an engine that names no sign-in, Sign in and Cancel go as before (${at})`, async () => {
+      const { run, work, listed, ends } = await namedSetUp();
+      const id = at === "setup" ? undefined : work;
+      const sent: Record<string, unknown>[] = [];
+      const older = await peer(run.address, {
+        rewrite: (frame) => {
+          if (String(frame.kind).startsWith("agent.sign-in")) sent.push({ ...frame });
+        },
+        reshape: (frame) => {
+          for (const list of [frame.subscriptions, frame.agents])
+            for (const each of (list ?? []) as Record<string, unknown>[]) delete each.signingInId;
+        },
+      });
+      await until(older.client, listed);
+      const window = await signInOver(older, work, at);
+      await window.press("Sign in");
+      await until(older.client, (state) => runs(state, id));
+      await window.draw();
+      expect(window.says()).toBe(WAITS);
+      await window.press("Cancel");
+      await until(older.client, (state) => !runs(state, id));
+      const target = id === undefined ? { agent: "codex" } : { subscription: id.slice(6) };
+      expect(sent.map(({ kind, payload }) => [kind, payload])).toEqual([
+        ["agent.sign-in", target],
+        ["agent.sign-in.stop", target],
+      ]);
+      expect(ends()).toEqual([1]);
+    });
 
   it("on a paired connection, Claude Code's code goes once to its sign-in, and nothing keeps it", async () => {
     const run = await setUp();
@@ -394,6 +656,213 @@ describe("the first-run page on the engine", () => {
     expect(JSON.stringify(app.client.state)).not.toContain(SHORT_CODE);
     await app.session.apply({ type: "stopAgentSignIn", agent: "codex", away: true });
     await until(app.client, (state) => row(state, "codex")?.signingIn === false);
+  });
+
+  it("#5929: leaving a sign-in offline stops it on reconnect and the next press waits for that stop", async () => {
+    const run = await setUp();
+    run.place("codex");
+    run.opened();
+    await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
+    const { code } = (await run.client.call("device.code.create", {})) as { code: string };
+    const app = await peer(run.address, { pair: { code, name: "Laptop" } });
+    await connected(app.client);
+    const target = { agent: "codex", away: true } as const;
+    const start = () => app.apply({ type: "signInAgent", ...target });
+    const sent = (kind: string) =>
+      app.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === kind);
+    expect(await start()).toMatchObject({ result: "started" });
+    await until(app.client, (state) => row(state, "codex")?.signingIn);
+    app.sockets[0]!.socket.terminate();
+    await until(app.client, (state) => state.connection.status === "reconnecting");
+    await expect(app.apply({ type: "stopAgentSignIn", ...target })).rejects.toThrow(NOT_CONNECTED);
+    expect(sent("agent.sign-in.away.stop")).toHaveLength(0);
+
+    app.hold.when = (frame) =>
+      frame.t === "answer" && frame.id === sent("agent.sign-in.away.stop")[0]?.id;
+    app.client.retry();
+    await until(app.client, (state) => row(state, "codex")?.signingIn === false);
+    await expect.poll(() => app.hold.frames.length).toBe(1);
+    expect(sent("agent.sign-in.away")).toHaveLength(1);
+    const { attempt } = sent("agent.sign-in.away")[0]!.payload as { attempt: string };
+    expect(attempt).toEqual(expect.any(String));
+    expect(sent("agent.sign-in.away.stop")[0]!.payload).toEqual({ attempt });
+    const gone = createEngineSession(app.client);
+    const waiting = gone.apply({ type: "signInAgent", ...target });
+    await app.client.read("machines.list", {});
+    gone.dispose();
+    await expect(waiting).rejects.toThrow();
+    const pressed = start();
+    await app.client.read("machines.list", {});
+    expect(sent("agent.sign-in.away")).toHaveLength(1);
+    app.hold.frames[0]!.deliver();
+    expect(await pressed).toMatchObject({ result: "started" });
+    expect(sent("agent.sign-in.away")).toHaveLength(2);
+    expect(sent("agent.sign-in.away.stop")).toHaveLength(1);
+  });
+
+  it("#5929: dialing the same engine again finishes a stop only with the same device", async () => {
+    const run = await setUp();
+    run.place("codex");
+    run.opened();
+    await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
+    const { code } = (await run.client.call("device.code.create", {})) as { code: string };
+    const app = await peer(run.address, { pair: { code, name: "Laptop" } });
+    await connected(app.client);
+    const target = { agent: "codex", away: true } as const;
+    let expected = 0;
+    for (const when of ["before", "during", "after", "another device"]) {
+      expect(await app.apply({ type: "signInAgent", ...target })).toMatchObject({
+        result: "started",
+      });
+      const stop = () => app.apply({ type: "stopAgentSignIn", ...target });
+      if (when === "before" || when === "another device") {
+        app.client.pause();
+        await expect(stop()).rejects.toThrow(NOT_CONNECTED);
+      }
+      await app.client.connect({
+        url: run.address,
+        ...(when === "another device" && { token: SECRET }),
+      });
+      if (when === "during") await expect(stop()).rejects.toThrow(NOT_CONNECTED);
+      await connected(app.client);
+      if (when === "after") await stop();
+      await app.client.read("machines.list", {});
+      const stops = app.sockets
+        .flatMap(({ sent }) => sent)
+        .filter((frame) => frame.kind === "agent.sign-in.away.stop");
+      if (when !== "another device") expected++;
+      expect(stops).toHaveLength(expected);
+    }
+  });
+
+  const olderEngine = async () => {
+    const run = await setUp();
+    run.place("codex");
+    run.opened();
+    await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
+    const app = await peer(run.address, {
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.signInAttempts;
+      },
+    });
+    await connected(app.client);
+    const target = { agent: "codex", away: true } as const;
+    const stops = () =>
+      app.sockets
+        .flatMap(({ sent }) => sent)
+        .filter((frame) => frame.kind === "agent.sign-in.away.stop");
+    return {
+      run,
+      app,
+      target,
+      stops,
+      start: () => app.apply({ type: "signInAgent", ...target }),
+      stop: () => app.apply({ type: "stopAgentSignIn", ...target }),
+    };
+  };
+
+  it("#5929: on an older engine Cancel while a sign-in starts stops it once, and the next press waits for that stop", async () => {
+    const { app, stops, start, stop } = await olderEngine();
+    const calls = () =>
+      app.sockets.flatMap(({ sent }) => sent).filter(({ kind }) => kind === "agent.sign-in.away");
+    app.hold.when = (frame) =>
+      frame.t === "answer" &&
+      ((frame.value as AgentSignInStart)?.result === "started" || frame.id === stops()[0]?.id);
+    const first = start();
+    await expect.poll(() => app.hold.frames.length).toBe(1);
+    const stopped = stop();
+    await expect.poll(() => app.hold.frames.length).toBe(2);
+    expect(stops().map((frame) => frame.payload)).toEqual([{ agent: "codex" }]);
+    // The start's answer comes before the stop's: the next press still waits for the stop.
+    app.hold.frames[0]!.deliver();
+    expect(await first).toMatchObject({ result: "started" });
+    app.hold.when = null;
+    const retry = start();
+    await app.client.read("machines.list", {});
+    expect(calls()).toHaveLength(1);
+    app.hold.frames[1]!.deliver();
+    await stopped;
+    expect(await retry).toMatchObject({ result: "started" });
+    expect(calls()).toHaveLength(2);
+    expect(stops()).toHaveLength(1);
+  });
+
+  it("#5929: on an older engine Cancel stops the open sign-in at once, never one a late answer replaced", async () => {
+    const { run, app, target, stops, start, stop } = await olderEngine();
+    app.hold.when = (frame) =>
+      frame.t === "answer" && (frame.value as AgentSignInStart)?.result === "started";
+    const first = start();
+    await expect.poll(() => app.hold.frames.length).toBe(1);
+    await stop();
+    expect(stops()).toHaveLength(1);
+    // The dismissed code may already have been replaced when its answer arrives.
+    expect(await run.apply({ type: "signInAgent", ...target })).toMatchObject({
+      result: "started",
+    });
+    app.hold.frames[0]!.deliver();
+    expect(await first).toMatchObject({ result: "started" });
+    app.hold.when = null;
+    expect(await start()).toMatchObject({ result: "failed", reason: "signing-in" });
+    expect(stops()).toHaveLength(1);
+    await run.client.call("agent.sign-in.stop", { agent: "codex" });
+    expect(await start()).toMatchObject({ result: "started" });
+    await stop();
+    expect(stops().map((frame) => frame.payload)).toEqual([{ agent: "codex" }, { agent: "codex" }]);
+    expect(await start()).toMatchObject({ result: "started" });
+    const other = createEngineSession(app.client);
+    const refused = other.apply({ type: "signInAgent", ...target });
+    await other.apply({ type: "stopAgentSignIn", ...target });
+    expect(await refused).toMatchObject({ result: "failed", reason: "signing-in" });
+    expect(stops()).toHaveLength(2);
+  });
+
+  it("#5929: on an older engine a Cancel after a reconnect never stops a replacement sign-in", async () => {
+    const { run, app, target, stops, start, stop } = await olderEngine();
+    expect(await start()).toMatchObject({ result: "started" });
+    app.client.pause();
+    await run.client.call("agent.sign-in.stop", { agent: "codex" });
+    expect(await run.apply({ type: "signInAgent", ...target })).toMatchObject({
+      result: "started",
+    });
+    app.client.retry();
+    await connected(app.client);
+    await stop();
+    expect(stops()).toHaveLength(0);
+  });
+
+  it("#5929: losing a start's answer stops only that attempt and an old screen cannot stop the next", async () => {
+    const run = await setUp();
+    run.place("codex");
+    run.opened();
+    await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
+    const target = { agent: "codex", away: true } as const;
+    const start = (ref: string) =>
+      run.apply(parseBridgeCommand({ type: "signInAgent", ...target, ref }));
+    run.hold.when = (frame) =>
+      frame.t === "answer" && (frame.value as AgentSignInStart)?.result === "started";
+    const lost = start("first");
+    await expect.poll(() => run.hold.frames.length).toBe(1);
+    await run.client.connect({ url: run.address });
+    await expect(lost).rejects.toBeInstanceOf(OutcomeUnknownError);
+    run.hold.when = null;
+    await until(run.client, (state) => row(state, "codex")?.lastSignIn === "not-finished");
+    expect(await start("second")).toMatchObject({ result: "started" });
+    await run.apply(parseBridgeCommand({ type: "stopAgentSignIn", ...target, ref: "first" }));
+    const other = createEngineSession(run.client);
+    await other.apply({ type: "stopAgentSignIn", ...target, ref: "second" });
+    const sent = run.sockets
+      .flatMap(({ sent }) => sent)
+      .filter((frame) => String(frame.kind).startsWith("agent.sign-in"));
+    expect(sent.map((frame) => frame.kind)).toEqual([
+      "agent.sign-in.away",
+      "agent.sign-in.away.stop",
+      "agent.sign-in.away",
+    ]);
+    const { attempt } = sent[0]!.payload as { attempt: string };
+    expect(attempt).toEqual(expect.any(String));
+    expect(sent[1]!.payload).toEqual({ attempt });
+    expect(sent[2]!.payload).toMatchObject({ agent: "codex", attempt: expect.any(String) });
+    expect(sent[2]!.payload).not.toEqual(sent[0]!.payload);
   });
 
   it("a turn that ends because the agent is signed out shows the card with Sign in", async () => {

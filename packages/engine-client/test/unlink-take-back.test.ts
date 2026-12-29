@@ -132,7 +132,10 @@ describe("taking a queued message back on the engine", () => {
     const edit = { type: "takeBackMessage", key, messageId, settling } as const;
     await expect(session.apply({ ...edit, key: bed })).rejects.toThrow("not waiting");
     const looked = await session.apply({ ...edit, look: true });
-    expect(looked).toMatchObject({ text: "Then this", links: [bed] });
+    expect(looked).toMatchObject({ text: "Then this", links: [bed], at: queued.createdAt });
+    // #6804: the id it was sent under, with the chat closed too.
+    expect(queued.commandId).toMatch(/^message-send:/);
+    expect(looked).toMatchObject({ sendId: queued.commandId });
     expect(sent(me, "queued.take-back")).toHaveLength(0);
     expect(await session.apply(edit)).toMatchObject({
       text: "Then this",
@@ -144,6 +147,32 @@ describe("taking a queued message back on the engine", () => {
     expect(sent(me, "queued.take-back")).toHaveLength(1);
     expect(await read()).toEqual({ count: 0, last: null });
     expect(session.openTasks().has(key)).toBe(false);
+    release();
+  });
+
+  it("#6804: an engine that doesn't say what sent a waiting message is read by the open chat, else nothing is said", async () => {
+    const { me, session, store, key, release } = await setUp(true);
+    await send(session, key, "First");
+    const file = store.add({ fileName: "seeds.txt", mimeType: "text/plain" }, 5, () =>
+      Buffer.from("seeds").toString("base64"),
+    ).id;
+    const { messageId } = await send(session, key, "Then this", [], [file]);
+    const queued = await until(me.client, () => message(me, key, messageId));
+    const read = me.client.read.bind(me.client);
+    me.client.read = async (kind, payload) => {
+      const answer = await read(kind, payload);
+      if (kind === "task.waiting")
+        delete (answer as { message?: { commandId?: unknown } }).message?.commandId;
+      return answer;
+    };
+    const settling = stamp(me.client);
+    const look = () =>
+      session.apply({ type: "takeBackMessage", key, messageId, settling, look: true });
+    expect((await look()).sendId).toBe(queued.commandId);
+    const record = me.client.record.bind(me.client);
+    me.client.record = () => undefined;
+    expect(await look()).not.toHaveProperty("sendId");
+    me.client.record = record;
     release();
   });
 
@@ -174,6 +203,7 @@ describe("taking a queued message back on the engine", () => {
       text: "Then this",
       attachments: [{ id: fileId, fileName: "seeds.txt", mimeType: "text/plain", sizeBytes: 5 }],
       links: [bed],
+      sendId: queued.commandId,
     });
     await until(me.client, () => message(me, key, messageId) === undefined);
     expect(me.client.state.transcripts[key]?.outbox.map((each) => each.id)).not.toContain(

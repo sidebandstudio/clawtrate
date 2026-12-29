@@ -204,7 +204,17 @@ function group(job: Job, event: string, number?: number, matrix: Record<string, 
 }
 
 describe("#5693: pull requests give way on the Macs", () => {
-  const LINES = ["mac-of-three-1", "mac-of-three-2", "mac-of-three-3"];
+  const LINES = [1, 2, 3, 4, 5, 6].map((line) => `mac-of-six-${line}`);
+  /** A pull request's own jobs on a Mac, which one push can start together. */
+  const WAITING = [
+    ["ci.yml", "macos-package-pr"],
+    ["ci.yml", "macos-pr"],
+    ["engine-proofs.yml", "proofs"],
+    ["first-run.yml", "first-run"],
+    ["mark-proof.yml", "mark"],
+  ] as const;
+  /** Every last digit, and the step from 9 to the next 0. */
+  const NUMBERS = Array.from({ length: 11 }, (_, i) => 5690 + i);
   /** On a pull request it runs only when its own files change, and a release waits for it. */
   const OWN_FILES_ONLY = "engine-real-update.yml";
 
@@ -226,17 +236,26 @@ describe("#5693: pull requests give way on the Macs", () => {
   );
 
   it("a pull request's Mac jobs stand in different lines, and each line gets its share", () => {
-    const taken = Object.fromEntries(LINES.map((line) => [line, 0]));
-    for (let number = 5690; number < 5700; number++) {
-      const lines = [
-        group(workflow.jobs["macos-pr"]!, "pull_request", number),
-        group(workflow.jobs["macos-package-pr"]!, "pull_request", number),
-        group(read("first-run.yml").jobs["first-run"]!, "pull_request", number),
-      ];
-      expect([...lines].sort(), String(number)).toEqual(LINES);
-      for (const line of lines.slice(0, 2)) taken[line]! += 1;
+    const line = ([file, id]: (typeof WAITING)[number], number: number) =>
+      group(read(file).jobs[id]!, "pull_request", number, { os: "macos-15" });
+    for (const number of NUMBERS) {
+      const own = WAITING.map((job) => line(job, number));
+      expect(new Set(own).size, `${number}: ${own.join(", ")}`).toBe(WAITING.length);
     }
-    expect(Math.max(...Object.values(taken))).toBeLessThanOrEqual(7);
+    for (const job of WAITING) {
+      const taken = NUMBERS.map((number) => line(job, number));
+      expect([...new Set(taken)].sort(), job.join(" ")).toEqual(LINES);
+      for (let i = 1; i < taken.length; i++)
+        expect(taken[i], `${job.join(" ")}: ${NUMBERS[i]} after its neighbour`).not.toBe(
+          taken[i - 1],
+        );
+      // Ten digits on six lines: no line takes more than two of them.
+      for (const each of LINES)
+        expect(
+          taken.slice(0, 10).filter((one) => one === each).length,
+          `${job.join(" ")} in ${each}`,
+        ).toBeLessThanOrEqual(2);
+    }
   });
 
   it("every job on a Mac stands in a line for pull requests only, or never runs on one", () => {
@@ -275,19 +294,13 @@ describe("#5693: pull requests give way on the Macs", () => {
         }
         // Main, a release and a run by hand each keep to themselves, and so does each of a run's jobs.
         for (const event of ["push", "schedule", "workflow_dispatch", "merge_group"]) {
-          if (job.if) continue;
+          if (job.if?.includes("github.event_name == 'pull_request'")) continue;
           const own = systems.map((os) => group(job, event, undefined, { os }));
           expect(new Set(own).size, label).toBe(systems.length);
           for (const line of own) expect(line, label).toContain(`run ${event}`);
         }
       }
     }
-    expect(waiting.sort()).toEqual([
-      "ci.yml macos-package-pr",
-      "ci.yml macos-pr",
-      "engine-proofs.yml proofs",
-      "first-run.yml first-run",
-      "mark-proof.yml mark",
-    ]);
+    expect(waiting.sort()).toEqual(WAITING.map((job) => job.join(" ")));
   });
 });

@@ -618,6 +618,9 @@ export function useTaskActions({
     const place = { gatewayId: at.gatewayId, taskKey: key };
     await takeBackWaiting({ invoke: send }, key, at, waiting, async (command) => {
       const { editId } = await takeOut({ send, drafts }, draft, command);
+      // One taken before it, its answer lost, comes first: the chat asks for both once it is open,
+      // and has them back in order.
+      if (drafts.lostEdits(draft).length > 0) return drafts.editLost(editId);
       putEditBack({ drafts, attached }, draft, place, editId);
     });
   };

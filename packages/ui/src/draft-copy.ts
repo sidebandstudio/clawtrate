@@ -1,0 +1,119 @@
+// The page's side of the second copy the desktop app keeps of unsent messages (#6853;
+// apps/desktop/src/main/unsent-words.ts). The page's storage is always right, unless it is another
+// storage than the one the copy is of: Chromium emptied it, or brought an old one back after a
+// session without it. Both have the same id for that, and nothing else of them is compared.
+import {
+  copiedDraftOf,
+  isCopiedDraft,
+  type DraftChange,
+  type DraftCopy,
+  type DraftCopyHost,
+} from "@clawtrate/core";
+import { useSyncExternalStore } from "react";
+import { isPageDraft } from "./bots/page-drafts.ts";
+import { sayWhy } from "./draft-why.ts";
+
+/** Over words from the copy: something may have been changed or sent after it was written. */
+export const OLDER_COPY = {
+  title: "This may be an older copy.",
+  reason: "Clawtrate brought it back after a problem on this device. Check it before you send it.",
+};
+
+const ID = "clawtrate.draft-copy-id";
+const draftsHere = (): [string, string][] =>
+  Array.from({ length: localStorage.length }, (_, at) => localStorage.key(at) ?? "")
+    .filter(isCopiedDraft)
+    .map((name) => [name, localStorage.getItem(name) ?? ""]);
+
+/** Whether the draft `key` is a chat's own, whose message box can say something of it. */
+const isChat = (key: string) => /^engine:[^|]+\|[^|]+$/.test(key) && !isPageDraft(key);
+
+const keepId = (id: string) => {
+  try {
+    localStorage.setItem(ID, id);
+  } catch {
+    // No room: with no id its drafts stand.
+  }
+};
+
+/** Puts the copy's drafts in place of the storage's own, with its id. False, and none, if they don't fit. */
+function take({ id, drafts }: DraftCopy): boolean {
+  const empty = () => {
+    for (const [name] of draftsHere()) localStorage.removeItem(name);
+    localStorage.removeItem(ID);
+  };
+  empty();
+  try {
+    for (const [name, value] of drafts) localStorage.setItem(name, value);
+    localStorage.setItem(ID, id);
+    return true;
+  } catch {
+    empty();
+    return false;
+  }
+}
+
+export function draftCopy(host: DraftCopyHost) {
+  let follows = false;
+  let step: { changes: DraftChange[]; atOnce: boolean } | null = null;
+  const tell = () => {
+    const { changes, atOnce } = step!;
+    step = null;
+    host.draftsChanged(changes, atOnce);
+  };
+  return {
+    /** Before the page reads a draft. Whatever goes wrong here, the app starts as it would without. */
+    async start(): Promise<void> {
+      let older: string[] = [];
+      try {
+        const copy = await host.draftCopy();
+        const id = localStorage.getItem(ID);
+        // Drafts with no id were typed since: a storage that was emptied has none.
+        const isOther = copy !== null && id !== copy.id;
+        const taken = isOther && (id !== null || draftsHere().length === 0) && take(copy);
+        if (taken) older = copy.drafts.map(([name]) => copiedDraftOf(name)!);
+        host.onDraftCopyState((state) => {
+          sayFull(state.full);
+          // Only once the copy has it: one that can't be written is never of another storage.
+          if (state.id !== null) keepId(state.id);
+        });
+        host.draftsAre({
+          // The emptied storage may come back, with the id it had: this one gets another.
+          id: taken && id === null ? null : localStorage.getItem(ID),
+          drafts: draftsHere(),
+          aside: isOther && !taken,
+        });
+      } catch {
+        // No storage or no room in it, or a host that doesn't answer.
+      }
+      follows = true;
+      for (const key of new Set(older)) if (isChat(key)) sayWhy(key, OLDER_COPY);
+    },
+    /** The storage's entry `name` was `was` and is `value` now. */
+    changed(name: string, was: string | null, value: string | null, atOnce: boolean): void {
+      if (!follows || was === value) return;
+      if (step === null) {
+        step = { changes: [], atOnce: false };
+        // Once what the page does now is through: a draft that moves is taken away first.
+        void Promise.resolve().then(tell);
+      }
+      step.changes.push({ name, value });
+      step.atOnce ||= atOnce;
+    },
+  };
+}
+
+let isFull = false;
+const readers = new Set<() => void>();
+/** Whether this computer's disk has no room for what is typed. */
+export function sayFull(full: boolean): void {
+  if (full === isFull) return;
+  isFull = full;
+  for (const read of [...readers]) read();
+}
+const listen = (read: () => void) => {
+  readers.add(read);
+  return () => void readers.delete(read);
+};
+const read = () => isFull;
+export const useDraftsFull = (): boolean => useSyncExternalStore(listen, read, read);

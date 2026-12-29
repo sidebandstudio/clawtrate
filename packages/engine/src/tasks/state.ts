@@ -1,6 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
-import { shortAddress, webAddress } from "@clawtrate/core/web-address";
+import { commandTitle, pastFolder } from "@clawtrate/core";
+import { cutMiddle, shortAddress, webAddress } from "@clawtrate/core/web-address";
+import { leaveTaskApps } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
+import type { BotAgent } from "../bots/bot.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
 import { broughtMarks, keptWriter } from "../moved-writer.ts";
@@ -22,6 +25,7 @@ import {
   type RequestAction,
   SETTING_CARD,
   type ShellAsking,
+  type ShellBot,
   type ShellOpenRequest,
   type ShellRoutine,
   type ShellRoutineRun,
@@ -29,11 +33,12 @@ import {
 import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
 import { titlePerson } from "../turns/speaker.ts";
-import { ITEMS, toItem } from "../turns/state.ts";
+import { HIDDEN_QUESTION, STILL_ASKS } from "../turns/still-asks.ts";
+import { dropHeldIn, ITEMS, toItem, toldOf } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
-import { ANYONES, LAST_SAID, LAST_SHOWN } from "./shown.ts";
+import { LAST_SAID, LAST_SHOWN, TIMES_ITS_TASK } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
@@ -195,7 +200,8 @@ const asksInLines = (
 
 /**
  * A request's words, cut. The address in a request to open a web page keeps its site and its end:
- * its middle is cut, unless its site alone leaves no room for that.
+ * its middle is cut, unless its site alone leaves no room for that. A command starts at what it
+ * does, not at the folder it goes to first.
  */
 function askedPrompt(prompt: string, action: RequestAction | undefined): string {
   const name = `${WEB_PAGE_TOOL}: `;
@@ -207,7 +213,12 @@ function askedPrompt(prompt: string, action: RequestAction | undefined): string 
     const line = oneLine(name + shortAddress(address, ASKING_PROMPT_MAX_CHARS - name.length));
     if (line.length <= ASKING_PROMPT_MAX_CHARS) return line;
   }
-  return cutLine(prompt, ASKING_PROMPT_MAX_CHARS);
+  const command = action?.command;
+  const asks =
+    command && prompt.endsWith(command)
+      ? prompt.slice(0, -command.length) + pastFolder(command)
+      : prompt;
+  return cutLine(asks, ASKING_PROMPT_MAX_CHARS);
 }
 
 /** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
@@ -221,6 +232,7 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
     ...(action.computer === undefined ? {} : { computer: action.computer }),
     ...(action.macLevel === undefined ? {} : { macLevel: action.macLevel }),
     ...(action.macControl === undefined ? {} : { macControl: action.macControl }),
+    ...(action.macBlocked === undefined ? {} : { macBlocked: action.macBlocked }),
     ...(action.command === undefined
       ? {}
       : { command: cutLine(action.command, ASKING_CALL_MAX_CHARS) }),
@@ -228,6 +240,15 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
       ? {}
       : { paths: paths.map((path) => cutLine(path, ASKING_CALL_MAX_CHARS)) }),
     ...(action.tool === undefined ? {} : { tool: cutLine(action.tool, ASKING_CALL_MAX_CHARS) }),
+    ...(action.place === undefined
+      ? {}
+      : {
+          place: {
+            ...(action.place.search && { search: true as const }),
+            name: cutMiddle(action.place.name, ASKING_CALL_MAX_CHARS),
+            folder: cutMiddle(action.place.folder, ASKING_CALL_MAX_CHARS),
+          },
+        }),
     ...(action.exact === undefined ? {} : { exact: action.exact }),
   };
 }
@@ -237,21 +258,25 @@ const AT_WORK = ["waiting", "running", "queued"];
 
 /**
  * Each waiting task's open request, the one it waits on: as `refreshTask` picks it, the first of
- * its running turn, else its first. And each task at work with every request of it still open.
+ * its running turn, else its first. And each task at work with every request of it still open. One
+ * that takes no answer any more is in neither (`STILL_ASKS`), unless its task still waits on it
+ * alone: an engine from before that rule marked it so, until the chat's next change.
  */
 function openRequests(db: DatabaseSync): {
   asks: Map<string, ShellAsking>;
   open: Map<string, ShellOpenRequest[]>;
+  hidden: Set<string>;
 } {
-  const picked = new Map<string, { row: Row; running: boolean }>();
+  const picked = new Map<string, { row: Row; running: boolean; asks: boolean }>();
   const open = new Map<string, ShellOpenRequest[]>();
+  const hidden = new Set<string>();
   // Each change refreshes the shell. Start with the tasks at work so looking for open requests
   // never scans the full history of answered requests in row order.
   const rows = db
     .prepare(
       `SELECT requests.id, requests.turn_id, requests.task_id, requests.kind, requests.prompt,
          requests.action_json, requests.created_at, turns.status AS turn_status,
-         tasks.status AS task_status
+         tasks.status AS task_status, ${STILL_ASKS} AS asks, ${HIDDEN_QUESTION} AS hidden
        FROM tasks
          CROSS JOIN requests ON requests.task_id = tasks.id AND requests.status = 'open'
          JOIN turns ON turns.id = requests.turn_id
@@ -261,17 +286,21 @@ function openRequests(db: DatabaseSync): {
     .all(...AT_WORK);
   for (const row of rows) {
     const taskId = String(row.task_id);
+    const asks = row.asks === 1;
     const list = open.get(taskId) ?? [];
-    list.push({ requestId: String(row.id), turnId: String(row.turn_id) });
+    if (asks) list.push({ requestId: String(row.id), turnId: String(row.turn_id) });
     open.set(taskId, list);
     if (row.task_status !== "waiting") continue;
     const running = row.turn_status === "running";
+    // The first question can be ordinary even when a later one ends with the run.
+    if (running && row.hidden === 1) hidden.add(taskId);
     const held = picked.get(taskId);
-    if (held === undefined || (running && !held.running)) picked.set(taskId, { row, running });
+    if (held === undefined || (running && !held.running) || (asks && !held.asks))
+      picked.set(taskId, { row, running, asks });
   }
   const asks = new Map<string, ShellAsking>();
   for (const [taskId, { row, running }] of picked) asks.set(taskId, askingOf(row, running));
-  return { asks, open };
+  return { asks, open, hidden };
 }
 
 /** How the last run of a task with these open requests ended (`ShellTask.lastRun`). */
@@ -311,6 +340,10 @@ function askingOf(row: Row, running: boolean): ShellAsking {
   const action = askedAction(kept);
   const approval = row.kind === "approval";
   const prompt = String(row.prompt);
+  const title =
+    approval && action?.kind === "command" && kept?.command
+      ? commandTitle(kept.command, kept)?.asks
+      : undefined;
   return {
     requestId: String(row.id),
     turnId: String(row.turn_id),
@@ -319,7 +352,7 @@ function askingOf(row: Row, running: boolean): ShellAsking {
     prompt: asksInLines(String(row.id), kept, prompt)
       ? ownersQuestion(prompt)
       : approval
-        ? askedPrompt(prompt, action)
+        ? askedPrompt(prompt, action && kept)
         : cutLine(questionStart(prompt), ASKING_PROMPT_MAX_CHARS),
     ...(!approval && { inWords: true }),
     createdAt: Number(row.created_at),
@@ -328,6 +361,7 @@ function askingOf(row: Row, running: boolean): ShellAsking {
     ...(kept?.byOwner === true && { byOwner: true }),
     ...(running && { live: true }),
     ...(kept?.stopAsking !== undefined && { stopAsking: true }),
+    ...(title !== undefined && { title }),
   };
 }
 
@@ -341,7 +375,7 @@ export function askingFrom(
     .prepare(
       `SELECT requests.*, turns.status = 'running' AS running
        FROM requests JOIN turns ON turns.id = requests.turn_id
-       WHERE requests.task_id = ? AND requests.status = 'open'
+       WHERE requests.task_id = ? AND requests.status = 'open' AND ${STILL_ASKS}
        ORDER BY running DESC, requests.rowid`,
     )
     .all(taskId);
@@ -397,7 +431,7 @@ function routineTasks(db: DatabaseSync): Map<string, ShellRoutine> {
  */
 const ACTIVITY_AT = `COALESCE(
   (SELECT recent.created_at FROM (SELECT created_at, check_in_id, turn_id, ordinal FROM messages
-      WHERE task_id = tasks.id AND ${ANYONES}
+      WHERE task_id = tasks.id AND ${TIMES_ITS_TASK}
       ORDER BY ordinal DESC LIMIT ${ACTIVITY_SCAN_ROWS}) AS recent
     WHERE recent.check_in_id IS NULL AND NOT EXISTS (SELECT 1 FROM turns
       JOIN messages AS asked ON asked.id = turns.message_id
@@ -405,6 +439,16 @@ const ACTIVITY_AT = `COALESCE(
     ORDER BY recent.ordinal DESC LIMIT 1),
   CASE WHEN (SELECT check_in_id FROM messages WHERE task_id = tasks.id
     ORDER BY ordinal LIMIT 1) IS NULL THEN tasks.created_at END)`;
+
+/**
+ * Whether a turn finished, was handed a routine's brief and stored none, as SQL on the turns row.
+ */
+export const noBriefSql = `(turns.status = 'finished' AND EXISTS (
+    SELECT 1 FROM brief_handoffs WHERE turn_id = turns.id AND check_in_id IS NOT NULL
+  ) AND NOT EXISTS (
+    SELECT 1 FROM messages
+    WHERE task_id = turns.task_id AND turn_id = turns.id AND brief_json IS NOT NULL
+  ))`;
 
 /**
  * How each routine's last run went, by the chat it ended in, for the chats someone hasn't read: a
@@ -451,12 +495,13 @@ function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
  * `computer` says that the engine has a Mac to use, which a yes given in a task is for.
  */
 export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
-  const { asks, open } = openRequests(db);
+  const { asks, open, hidden } = openRequests(db);
   const routines = routineTasks(db);
   const runs = routineRuns(db);
   return stmt(
     db,
-    `SELECT tasks.*, last.created_at AS last_message_at, ${shown("said")} AS last_said,
+    `SELECT tasks.*, last.created_at AS last_message_at, last.status AS last_status,
+         ${shown("said")} AS last_said,
          CASE WHEN said.role = 'system' THEN said.check_in_id END AS missed_id,
          CASE WHEN json_extract(said.missed_run_json, '$.kind') = 'routine-missed'
            THEN said.missed_run_json END AS missed_run_json,
@@ -472,6 +517,8 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
          (SELECT turns.works_on FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'queued' AND turns.works_on IS NOT NULL
            ORDER BY turns.rowid LIMIT 1) AS waits_for,
+         (SELECT turns.subscription_id FROM turns WHERE turns.task_id = tasks.id
+           AND turns.status = 'running' AND turns.works_on IS NULL LIMIT 1) AS runs_on,
          ${ACTIVITY_AT} AS activity_at,
          (tasks.can_use_mac > 0 AND EXISTS (SELECT 1 FROM bots
            WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
@@ -486,6 +533,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
     .map((row) => ({
       ...toTask(row),
       lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
+      ...(row.last_status === "streaming" && { replyInProgress: true as const }),
       ...(row.missed_id != null &&
         row.missed_run_json != null && {
           missedRun: {
@@ -501,9 +549,11 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       changedFiles: Number(row.changed_files),
       filesRev: Number(row.files_rev),
       ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
+      ...(hidden.has(String(row.id)) && { liveHiddenQuestion: true as const }),
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
       ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
+      ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
       ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
       ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),
@@ -511,6 +561,16 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
       ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),
     }));
+}
+
+/** The subscription a running turn began on, with what it was once it is removed. */
+function runsOn(db: DatabaseSync, id: string): NonNullable<ShellTask["runsOn"]> {
+  const gone = stmt(
+    db,
+    "SELECT agent, name FROM subscription_removals WHERE subscription_id = ?",
+  ).get(id);
+  if (gone === undefined) return { id };
+  return { id, removed: { agent: gone.agent as BotAgent, name: String(gone.name) } };
 }
 
 /** A task's open requests while it is at work, left out when there are too many to list. */
@@ -522,11 +582,16 @@ function openRequestsOf(
   return { openRequests: list };
 }
 
-/** Each bot with how many archived tasks it has, omitted when none. */
+/**
+ * Each bot with how many archived tasks it has, and those whose own yes to this engine's Mac still
+ * stands where it has one (`computer`), the last archived first and one page of them at most. Each is
+ * omitted when none.
+ */
 export function withArchivedTasks<T extends { id: string }>(
   db: DatabaseSync,
   bots: T[],
-): (T & { archivedTasks?: number })[] {
+  computer = false,
+): (T & Pick<ShellBot, "archivedTasks" | "settledMac">)[] {
   const counts = new Map(
     db
       .prepare(
@@ -535,9 +600,31 @@ export function withArchivedTasks<T extends { id: string }>(
       .all()
       .map((row) => [String(row.bot_id), Number(row.archived)]),
   );
+  const allowed = Map.groupBy(
+    computer
+      ? db
+          .prepare(
+            `SELECT tasks.id, tasks.bot_id, tasks.title, tasks.created_at FROM tasks
+               JOIN bots ON bots.id = tasks.bot_id AND bots.works_on IS NULL
+             WHERE tasks.archived_at IS NOT NULL AND tasks.can_use_mac > 0
+             ORDER BY tasks.archived_at DESC, tasks.rowid DESC`,
+          )
+          .all()
+      : [],
+    (row) => String(row.bot_id),
+  );
   return bots.map((bot) => {
     const archived = counts.get(bot.id) ?? 0;
-    return archived > 0 ? { ...bot, archivedTasks: archived } : bot;
+    if (archived === 0) return bot;
+    const settledMac = allowed
+      .get(bot.id)
+      ?.slice(0, DEFAULT_PAGE)
+      .map((row) => ({
+        id: String(row.id),
+        title: String(row.title),
+        createdAt: Number(row.created_at),
+      }));
+    return { ...bot, archivedTasks: archived, ...(settledMac && { settledMac }) };
   });
 }
 
@@ -603,6 +690,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
   "task.deleted"(db, event) {
     const taskId = String(event.taskId);
     keepDeletedRuns(db, taskId, event.occurredAt);
+    dropHeldIn(db, taskId);
     for (const table of ["turn_homes", "turn_usage"]) {
       db.prepare(
         `DELETE FROM ${table} WHERE turn_id IN (SELECT id FROM turns WHERE task_id = ?)`,
@@ -634,6 +722,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     db.prepare("DELETE FROM events WHERE task_id = ? AND sequence < ?").run(taskId, event.sequence);
     const deleted = db.prepare("DELETE FROM tasks WHERE id = ?").run(taskId);
     if (deleted.changes !== 1) throw new Error(`${event.kind} names no task`);
+    leaveTaskApps(db, taskId);
     forgetGoogleReadIn(db, taskId);
   },
 };
@@ -790,7 +879,12 @@ export const TASK_READERS: Record<string, Reader> = {
       const found = parts.get(String(row.id))!;
       const markdown = String(found.text);
       const most = Math.min(unread, EXCERPT_MESSAGE_CHARS);
-      const words = markdown.length <= most ? drawnWords(markdown) : null;
+      // A person's own, or a routine's, is drawn as a person's message is.
+      const typed =
+        row.role === "person" &&
+        row.brief !== 1 &&
+        (row.from_bot == null || row.check_in_id != null);
+      const words = markdown.length <= most ? drawnWords(markdown, typed) : null;
       if (words === null) return { excerpt: excerpt(String(row.hit), folded) };
       unread -= markdown.length;
       const plain = oneLine(`${words} ${String(found.file_names)}`);
@@ -833,15 +927,18 @@ export const TASK_READERS: Record<string, Reader> = {
     return { value: { hits, next, stoppedEarly, quick: true } };
   },
 
-  // The count for the question, and at most one message to put ahead of the draft.
+  // The count for the question, and at most one message to put ahead of the draft. The question before
+  // a delete asks too: `unsavedApps`, absent for none, go with the task.
   "task.waiting"(_db, { taskId, messageId }, state) {
     if (typeof taskId !== "string") return { refused: "Bad read." };
     const waiting = waitingToSettle(state, taskId);
     const last = waiting[0] ?? null;
-    const summary = { count: waiting.length, last };
+    const unsavedApps = state.unsavedApps(taskId);
+    const summary = { count: waiting.length, last, ...(unsavedApps > 0 && { unsavedApps }) };
     if (last === null || last !== messageId) return { value: summary };
-    const { id, text, files, links, quotes } = state.message(last)!;
-    return { value: { ...summary, message: { id, text, files, links, quotes } } };
+    const { id, text, files, links, quotes, app, createdAt, commandId } = state.message(last)!;
+    const said = { id, text, files, links, quotes, createdAt, commandId };
+    return { value: { ...summary, message: { ...said, ...(app && { app }) } } };
   },
 
   "task.history"(db, payload) {
@@ -866,8 +963,9 @@ export const TASK_READERS: Record<string, Reader> = {
 
   /**
    * One work item of a task's turn, as a snapshot carries it, whatever page its turn is on: its
-   * detail as it was kept, cut when past `ITEM_DETAIL_MAX_BYTES`; and its call's input when one
-   * was kept, or `inputCut` when the program gave one too long to keep.
+   * detail as it was kept, or what the bot was told where its row says something else to the person
+   * (`toldOf`), cut when past `ITEM_DETAIL_MAX_BYTES`; and its call's input when one was kept, or
+   * `inputCut` when the program gave one too long to keep.
    */
   "task.item"(db, payload) {
     const taskId = optionalText(payload, "taskId");
@@ -885,7 +983,8 @@ export const TASK_READERS: Record<string, Reader> = {
       .prepare(`${ITEMS} WHERE turn_id = ? AND id = ? AND task_id = ?`)
       .get(turnId, itemId, taskId);
     if (row === undefined) return { refused: "That step is not in the turn." };
-    const answer = itemForWire(toItem(row));
+    const told = toldOf(row);
+    const answer = itemForWire({ ...toItem(row), ...(told !== undefined && { detail: told }) });
     if (row.input_json == null) return { value: answer };
     const input = JSON.parse(String(row.input_json)) as unknown;
     if (input === null) return { value: { ...answer, inputCut: true } };

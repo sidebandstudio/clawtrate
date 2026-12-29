@@ -166,6 +166,29 @@ describe("a Kiro session", () => {
     expect(Object.keys(declared).sort()).toEqual(["fs", "terminal"]);
   });
 
+  it("#6491: each prompt reports the confirmed model after opening on auto, a refusal reports nothing", async () => {
+    const { session, heard, acp } = await open();
+    expect(heard.of("session")[0]).toMatchObject({ model: "auto" });
+    for (const turnId of ["one", "two"]) {
+      await session.startTurn({ turnId, text: "hi", files: [] });
+      const prompt = await acp.next("session/prompt");
+      acp.say("Hi.");
+      prompt.answer({ stopReason: "end_turn" });
+      await heard.ended(turnId);
+    }
+    await session.startTurn({
+      turnId: "three",
+      text: "hi",
+      files: [],
+      choice: { model: "missing", fast: false },
+    });
+    expect(await heard.ended("three")).toMatchObject({ failure: { kind: "model_refused" } });
+    expect(heard.of("turn_settings")).toEqual([
+      { type: "turn_settings", turnId: "one", model: "claude-sonnet" },
+      { type: "turn_settings", turnId: "two", model: "claude-sonnet" },
+    ]);
+  });
+
   it("reads its model setting, and sets the model chosen before the prompt", async () => {
     const { session, heard, acp } = await open();
     expect(session.settings.model).toEqual({
@@ -242,8 +265,8 @@ describe("a Kiro session", () => {
         kind: "approval",
         prompt: "npm run test",
         options: [
-          { id: "accept", label: "Allow" },
-          { id: "reject", label: "Deny" },
+          { id: "allow_once", label: "Allow once" },
+          { id: "decline", label: "Don't allow" },
         ],
         status: "open",
         itemId: "t1:tool:c1",
@@ -252,7 +275,7 @@ describe("a Kiro session", () => {
     await expect(
       session.respond({ requestId: "acp:7", answer: { optionId: "always-accept" } }),
     ).rejects.toThrow("does not take that answer");
-    await session.respond({ requestId: "acp:7", answer: { optionId: "accept" } });
+    await session.respond({ requestId: "acp:7", answer: { optionId: "allow_once" } });
     expect((await answered).result).toEqual({
       outcome: { outcome: "selected", optionId: "accept" },
     });
@@ -456,10 +479,10 @@ describe("Kiro's stand-in program, run for real", () => {
       await session.startTurn({ turnId: "t2", text: "run the shell", files: [] });
       const request = await heard.nextOf("request");
       expect(request.options).toEqual([
-        { id: "accept", label: "Allow" },
-        { id: "reject", label: "Deny" },
+        { id: "allow_once", label: "Allow once" },
+        { id: "decline", label: "Don't allow" },
       ]);
-      await session.respond({ requestId: request.id, answer: { optionId: "accept" } });
+      await session.respond({ requestId: request.id, answer: { optionId: "allow_once" } });
       expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
       expect(heard.of("message").at(-1)).toMatchObject({ text: "I ran it." });
     } finally {

@@ -50,7 +50,7 @@
       - button "Go to Otto's answer": Otto
       - button "Go to Marlow's answer": Marlow
     - status
-  - status: Only Otto answers. Everyone on the team can read it.
+  - status: Only Otto answers. Any bot on the team may see messages here.
   - list "Goes to":
     - listitem:
       - text: Otto
@@ -58,5 +58,6 @@
   - button "Attach files"
   - textbox "Message Otto": How many bathrooms does it have?
   - button "Send to Otto"
-  - status: Only Otto answers. Everyone on the team can read it.
+  - text: Runs on Claude Code
+  - status: Only Otto answers. Any bot on the team may see messages here.
 - status

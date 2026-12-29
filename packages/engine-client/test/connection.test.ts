@@ -328,6 +328,17 @@ describe("the connection to the engine", () => {
     }
   });
 
+  it("#2074: refuses an address that isn't ws: or wss: before it changes anything", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await connected(me.client);
+    for (const url of ["http://studio.invalid/ws", "studio.invalid:4410", ""])
+      await expect(me.client.connect({ url }), url).rejects.toThrow();
+    expect(me.sockets).toHaveLength(1);
+    expect(me.client.state.connection).toMatchObject({ status: "connected", gatewayUrl: address });
+    expect(me.client.sendsNow()).toBe(true);
+  });
+
   it("names the connection by the engine's computer, and by nothing on another address until its welcome", async () => {
     const named = await engine([], {
       computer: { host: " Ada's Mac ", os: "macOS 26.1", arch: "arm64" },

@@ -3,7 +3,7 @@
 // rest. From the 32nd use the id is past 2^53, where a number can't hold every one. These ids are
 // made up that way, on any system.
 import type * as fs from "node:fs";
-import { linkSync, mkdirSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { OwnSettings } from "../src/settings-files.ts";
@@ -27,7 +27,8 @@ vi.mock("node:fs", async (original) => {
 const ntfsId = (use: bigint, record: bigint): bigint => (use << 48n) | record;
 
 it("#5997: a bot's own file is not taken for its settings when Windows gives the two close ids", () => {
-  const bot = join(tempDir("file-numbers-"), "bot");
+  // On a Mac the temp folder is behind a link, and the code reads files by their real path.
+  const bot = join(realpathSync(tempDir("file-numbers-")), "bot");
   mkdirSync(join(bot, ".claude"), { recursive: true });
   const settings = join(bot, ".claude", "settings.json");
   const [notes, second] = [join(bot, "notes.txt"), join(bot, "second.json")];

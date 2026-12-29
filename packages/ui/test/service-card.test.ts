@@ -210,6 +210,25 @@ describe("a reply others would see", () => {
     },
   );
 
+  it.each([
+    ["#rota", "Harbour Press", "Post this in #rota in Harbour Press on Slack?"],
+    ["#rota", "Bakery", "Post this in #rota in Bakery on Slack?"],
+    [null, "Bakery", "Post this in a channel in Bakery on Slack?"],
+  ])(
+    "#6454: the card for %s names its workspace, %s, beside the channel",
+    async (place, workspace, title) => {
+      const root = await draw(shown(card({ place, workspace })));
+      expect(root.findAll((node) => node.type === "h2").map(textOf)).toEqual([title]);
+    },
+  );
+
+  it("#6454: a late message says which workspace it was asked in", () => {
+    const now = at(23, 15, 0);
+    expect(lateLine(late({ workspace: "Bakery" }), now)).toMatch(
+      /^Asked in #rota in Bakery on Slack at /,
+    );
+  });
+
   it("#4187: a long reply says it shows only the start, and Post comes once all of it is open", async () => {
     const text = Array.from({ length: 30 }, (_, i) => `Line ${i + 1}`).join("\n");
     const root = await draw(shown(card({}, { text })));
@@ -725,6 +744,25 @@ describe("that something waits is seen without opening the chat", () => {
       ["Approval", "Answer this now?", "It got here late from Slack, so Fern hasn't started."],
     ]);
     expect(words(wait("posting"))).toEqual([]);
+  });
+
+  it("#6454: two channels of one name are told apart in what needs you, with the words of their cards", () => {
+    const bots = [{ id: "k", name: "Fern" }] as never;
+    const [harbour, bakery] = ["Harbour Press", "Bakery"].map((workspace, index) => ({
+      ...wait("post"),
+      seq: index + 1,
+      workspace,
+    }));
+    const rows = needsYouRows(bots, { k: [task("k1", harbour!), task("k2", bakery!)] });
+    expect(rows.map((row) => [row.taskKey, needsYouWords(row).decision])).toEqual([
+      ["k1", "Post this in #rota in Harbour Press on Slack?"],
+      ["k2", "Post this in #rota in Bakery on Slack?"],
+    ]);
+    // A long name is never cut while it waits, or the two could look the same.
+    expect(rows.map((row) => needsYouWords(row).whole)).toEqual([true, true]);
+    expect(needsYouWords(rows[0]!, true).whole).toBeUndefined();
+    const [plain] = needsYouRows(bots, { k: [task("k", wait("post"))] });
+    expect(needsYouWords(plain!).whole).toBeUndefined();
   });
 
   it("#4187: its row settles once it no longer waits, also while its task runs or waits on something else", () => {

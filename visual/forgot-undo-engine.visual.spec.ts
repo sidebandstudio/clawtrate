@@ -88,7 +88,7 @@ const held: TaskRecord = {
  * Otto's disk task as the engine folds the record; Undo answered as `answer` says, with Show
  * commands as `commands` says.
  */
-async function onForgot(page: Page, answer: "put back" | "gone", commands = "") {
+async function onForgot(page: Page, answer: "put back" | "gone" | "changed", commands = "") {
   await openFixture(page, `${OPEN}${commands}`, "dark");
   await onEngine(page);
   const folded = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
@@ -101,6 +101,7 @@ async function onForgot(page: Page, answer: "put back" | "gone", commands = "") 
         if ((command as { type: string }).type !== "undoForgottenMemory") return invoke(command);
         fixture.sent.push(command as never);
         if (answer === "gone") throw new Error("That memory is no longer in the archive.");
+        if (answer === "changed") throw new Error("This file changed since it was read.");
       };
       clawtrateFixture.setState((state: ClawtrateState) => ({
         ...state,
@@ -153,7 +154,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ),
       );
       expect(sent).toMatchObject([
-        { type: "undoForgottenMemory", botId: "otto", turnId: "turn-1", text: ITEM },
+        {
+          type: "undoForgottenMemory",
+          botId: "otto",
+          turnId: "turn-1",
+          itemId: forgot.id,
+          text: ITEM,
+        },
       ]);
     });
 
@@ -162,6 +169,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const row = await openRow(page);
       await row.getByRole("button", { name: `Undo: forgot ${ITEM}` }).click();
       await expect(row.getByRole("status")).toHaveText("That memory is no longer in the archive.");
+    });
+
+    test("#6429: when the note's place is lost the Forgot row says the file changed", async ({
+      page,
+    }) => {
+      await onForgot(page, "changed");
+      const row = await openRow(page);
+      await row.getByRole("button", { name: `Undo: forgot ${ITEM}` }).click();
+      await expect(row.getByRole("status")).toHaveText("This file changed since it was read.");
     });
 
     test("#3888: with Show commands on, the Forgot row shows once, in the run's line, with its Undo", async ({

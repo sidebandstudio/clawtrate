@@ -17,6 +17,7 @@ import { askedUpdateView } from "./asked-update.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView, saidWithoutOf } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
+import { APP_PROJECTORS, appView } from "./apps/apps.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { anewFrom } from "./import/anew.ts";
 import { broughtFrom, IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
@@ -26,6 +27,7 @@ import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
+import { scheduledTeamOf } from "./checkins/team-target.ts";
 import { passGoogleRead, passNamedReads } from "./connections/google-models.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
 import { broughtIn, HEARD_SERVICE, othersFiles, type Outside } from "./chat/tables.ts";
@@ -44,11 +46,19 @@ import {
   markRead,
   unreadOf,
 } from "./tasks/marks.ts";
-import { askingFrom, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
+import { askingFrom, noBriefSql, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
+import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
+  heldRun,
+  heldTo,
+  beganOn,
+  sendsFor,
+  sentFor,
+  startsOn,
+  steerSentFor,
   isChatNote,
   latestAttempt,
   queueTurn,
@@ -304,6 +314,18 @@ function keptLine(
   return line.kind === "run-limit-lowered" ? { line: null, limitLowered: line } : { line };
 }
 
+/** What a routine left on its line, as `missed_run_json` keeps it: told apart by `kind`. */
+type RoutineFacts =
+  | NonNullable<Message["missedRun"]>
+  | (NonNullable<Message["routineMade"]> & { kind: typeof ROUTINE_MADE });
+const ROUTINE_MADE = "routine-made";
+
+function routineFacts(kept: RoutineFacts): Pick<Message, "missedRun" | "routineMade"> {
+  if (kept.kind !== ROUTINE_MADE) return { missedRun: kept };
+  const { kind: _, ...routineMade } = kept;
+  return { routineMade };
+}
+
 const toMessage = (
   row: Row,
   states: ReadonlyMap<string, LinkState>,
@@ -333,7 +355,7 @@ const toMessage = (
   ...keptLine(row),
   ...(row.missed_run_json == null
     ? {}
-    : { missedRun: JSON.parse(String(row.missed_run_json)) as NonNullable<Message["missedRun"]> }),
+    : routineFacts(JSON.parse(String(row.missed_run_json)) as RoutineFacts)),
   ...(row.runs_used == null ? {} : { runsUsed: Number(row.runs_used) }),
   ...(row.change_json == null
     ? {}
@@ -349,6 +371,7 @@ const toMessage = (
   ...(row.reply_json == null
     ? {}
     : { replyTo: JSON.parse(String(row.reply_json)) as MessageReply }),
+  ...(row.app_id == null ? {} : { app: String(row.app_id) }),
   ...(row.answers_json == null
     ? {}
     : { answers: JSON.parse(String(row.answers_json)) as AnsweredRequest }),
@@ -358,6 +381,7 @@ const toMessage = (
   ...(row.call_id == null ? {} : { call: { id: String(row.call_id) } }),
   ...(row.heard_up_to == null ? {} : { heardUpTo: Number(row.heard_up_to) }),
   ...(row.progress === 1 ? { progress: true as const } : {}),
+  ...(row.role === "bot" && row.source != null && { importedReply: true as const }),
   ...(row.brief_json == null ? {} : { brief: JSON.parse(String(row.brief_json)) as Brief }),
   ...(row.via == null ? {} : { via: row.via as ChatService }),
 });
@@ -600,23 +624,38 @@ const SQL_UNTOLD_LINES = `SELECT id FROM messages AS line
 /**
  * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
  * email's card, by its request's id, which name the account the card itself doesn't. `modelsThere`:
- * what the programs on other computers list, as those said last.
+ * what the programs on other computers list, as those said last. `pendingDrafts`: as `pendingMail`,
+ * of a draft's card.
  */
 export function stateView(
   db: DatabaseSync,
   botsRoot?: string,
   pendingMail: ReadonlyMap<string, { turnId: string; connectionId: string }> = new Map(),
   modelsThere: ModelsThere = () => undefined,
+  pendingDrafts: ReadonlyMap<
+    string,
+    { turnId: string; botId: string; connectionId: string }
+  > = new Map(),
+  movingBots: ReadonlySet<string> = new Set(),
 ): StateView {
   const turns = turnView(db);
   return {
     modelsThere,
+    movingBots,
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },
     task(id) {
       const row = stmt(db, SQL_TASK_BY_ID).get(id);
       return row === undefined ? undefined : toTask(row);
+    },
+    noBriefTurns(ids) {
+      const rows = stmt(
+        db,
+        `SELECT id FROM turns WHERE id IN (SELECT value FROM json_each(?))
+           AND ${noBriefSql}`,
+      ).all(JSON.stringify(ids));
+      return new Set(rows.map((row) => String(row.id)));
     },
     chain(taskId) {
       return chainOf(stmt(db, SQL_TASK_CHAIN).get(taskId)?.chain_json);
@@ -772,7 +811,9 @@ export function stateView(
       const row = stmt(db, SQL_TITLE).get(taskId);
       if (row?.title_person != null) return row.title_person === person;
       const words = stmt(db, SQL_NOT_FROM).get(taskId, person) === undefined;
-      return row !== undefined && row.title_source !== "person" && words;
+      // A person typed these, for the chat or for its team, and nobody known did.
+      const typed = row?.title_source === "person" || row?.title_source === "team";
+      return row !== undefined && !typed && words;
     },
     heardService: () => stmt(db, SQL_HEARD_SERVICE).get() !== undefined,
     othersFiles: () => othersFiles(db),
@@ -805,6 +846,12 @@ export function stateView(
     },
     askingFrom: (taskId, takes) => askingFrom(db, taskId, takes),
     unreadOf: (person) => unreadOf(db, person),
+    newsAfter: (taskId, sequence) =>
+      stmt(
+        db,
+        `SELECT 1 FROM events WHERE task_id = ? AND sequence > ?
+           AND kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed') LIMIT 1`,
+      ).get(taskId, sequence) !== undefined,
     atRest: (taskIds, now) => atRest(db, taskIds, now),
     reactionsOn: (messageIds) =>
       new Map(
@@ -878,6 +925,21 @@ export function stateView(
         .all(taskId)
         .map((row) => String(row.id)),
     ...turns,
+    detachedWrite(messageId) {
+      const kept = readMeta(db, DETACHED_WRITE + messageId);
+      if (kept === undefined) return undefined;
+      return JSON.parse(kept) as { id: string | null; taskId: string };
+    },
+    detachedTeam(taskId, messageId) {
+      const kept = readMeta(db, DETACHED_TEAM + taskId);
+      if (kept === undefined) return undefined;
+      const { message, id, chat } = JSON.parse(kept) as {
+        message: string;
+        id: string | null;
+        chat: string;
+      };
+      return message === messageId ? { id, taskId: chat } : undefined;
+    },
     waitingMail: (connectionId) =>
       [...pendingMail].flatMap(([id, mail]) => {
         if (mail.connectionId !== connectionId) return [];
@@ -885,6 +947,13 @@ export function stateView(
         return request?.status === "open" && request.action?.mail?.state === "waiting"
           ? [request]
           : [];
+      }),
+    draftsWithoutAccess: () =>
+      [...pendingDrafts].flatMap(([id, { turnId, botId, connectionId }]) => {
+        const request = turns.request(turnId, id);
+        if (request?.status !== "open") return [];
+        const use = connectionView(db).grantUse(connectionId, botId, "draft", true);
+        return use === "allow" ? [] : [request];
       }),
     unansweredMail: () =>
       db
@@ -903,12 +972,20 @@ export function stateView(
         .all()
         .map((row) => String(row.task_id)),
     ...retryView(db),
+    heldTo: (turnId) => heldTo(db, turnId),
+    sentFor: (turnId) => sentFor(db, turnId),
+    sendsFor: (taskId, botId) => sendsFor(db, taskId, botId),
+    steerSentFor: (messageId) => steerSentFor(db, messageId),
+    beganOn: (turnId) => beganOn(db, turnId),
+    startsOn: (turnId, begins) => startsOn(db, turnId, begins),
+    heldRun: (taskId, commandId) => heldRun(db, taskId, commandId),
     ...runLimitView(db),
     ...weekLimitView(db),
     ...botView(db, botsRoot),
     ...makeView(db),
     ...botTeamView(db),
     ...botTeamChatView(db),
+    ...appView(db),
     ...importView(db),
     ...toolView(db),
     ...putView(db),
@@ -933,9 +1010,14 @@ const text = (event: StoredEvent, key: string): string => {
 };
 
 function touchTask(db: DatabaseSync, event: StoredEvent): void {
+  // The line under an imported chat is no activity there: the chat keeps its own time.
+  const { line } = event.payload as { line?: { kind?: unknown } | null };
   const changed = db
-    .prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?")
-    .run(event.occurredAt, event.sequence, event.taskId);
+    .prepare(
+      `UPDATE tasks SET last_sequence = ?1,
+         updated_at = CASE WHEN ?2 AND imported = 1 THEN updated_at ELSE ?3 END WHERE id = ?4`,
+    )
+    .run(event.sequence, line?.kind === "fresh-start" ? 1 : 0, event.occurredAt, event.taskId);
   if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
 }
 
@@ -978,6 +1060,51 @@ function handOff(db: DatabaseSync, event: StoredEvent, to: KeptHandedTo): void {
   ).run(to.taskId, event.taskId, text(event, "messageId"), to.botId, String(first.id));
 }
 
+const DETACHED_WRITE = "detached-write:";
+const DETACHED_TEAM = "detached-team:";
+
+/**
+ * A helper keeps its first message and any retry of it when the task that asked goes
+ * away. Before losing the handoff and its source turn, keep just the ids that bind
+ * that message to a team routine. Later messages in the same task are independent.
+ */
+function keepTeamOrigins(db: DatabaseSync, tasks: string, id: string): void {
+  const helpers = db.prepare(
+    `SELECT h.task_id, h.turn_id, t.message_id FROM handoffs h
+     JOIN turns t ON t.id = h.turn_id AND t.task_id = h.task_id
+     WHERE h.source_task_id IN (${tasks}) AND h.source_turn_id IS NOT NULL`,
+  );
+  let state: StateView | undefined;
+  for (const row of helpers.all(id)) {
+    state ??= stateView(db);
+    const source = scheduledTeamOf(state, String(row.turn_id));
+    if (!source) continue;
+    const kept = { message: row.message_id, id: source.id, chat: source.taskId };
+    writeMeta(db, DETACHED_TEAM + row.task_id, JSON.stringify(kept));
+  }
+  // A task can receive several follow-ups, even from different turns of the same
+  // sender. Only a message_task receipt identifies which turn sent each one.
+  const writes = db.prepare(
+    `SELECT id FROM messages WHERE from_task IN (${tasks}) AND task_id NOT IN (${tasks})
+       AND role = 'person' AND from_bot IS NOT NULL AND check_in_id IS NULL`,
+  );
+  for (const row of writes.all(id, id)) {
+    state ??= stateView(db);
+    const message = state.message(String(row.id));
+    const sender = message && writtenFrom(state, message);
+    if (!sender) continue;
+    const source = scheduledTeamOf(state, sender.id);
+    if (source) writeMeta(db, DETACHED_WRITE + row.id, JSON.stringify(source));
+  }
+  db.prepare(
+    `DELETE FROM meta WHERE key IN (
+       SELECT ? || id FROM messages WHERE task_id IN (${tasks}) AND from_task IS NOT NULL)`,
+  ).run(DETACHED_WRITE, id);
+  db.prepare(
+    `DELETE FROM meta WHERE key IN (SELECT ? || id FROM tasks WHERE id IN (${tasks}))`,
+  ).run(DETACHED_TEAM, id);
+}
+
 /** Built-in projectors, one an event kind. */
 export const PROJECTORS: Record<string, Projector> = {
   "task.created"(db, event) {
@@ -1003,7 +1130,9 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
-    const { missedRun, runsUsed, change } = event.payload;
+    const { missedRun, routineMade, runsUsed, change } = event.payload;
+    const routine =
+      routineMade == null ? missedRun : { kind: ROUTINE_MADE, ...(routineMade as Payload) };
     const weekLine = event.payload.weekLine as Message["weekLine"];
     const { chatGiven, chatNote } = event.payload;
     const line =
@@ -1026,8 +1155,8 @@ export const PROJECTORS: Record<string, Projector> = {
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
          reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json,
-         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via, work, change_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via, work, change_json, app_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -1052,7 +1181,7 @@ export const PROJECTORS: Record<string, Projector> = {
       answersOf(event.payload.answers),
       event.payload.quotes == null ? null : JSON.stringify(event.payload.quotes),
       callOf(event.payload.call),
-      missedRun == null ? null : JSON.stringify(missedRun),
+      routine == null ? null : JSON.stringify(routine),
       ...speakerColumns(db, event.payload.speaker),
       typeof runsUsed === "number" ? runsUsed : null,
       typeof event.payload.firstMessageId === "string" ? event.payload.firstMessageId : null,
@@ -1060,6 +1189,7 @@ export const PROJECTORS: Record<string, Projector> = {
       typeof event.payload.via === "string" ? event.payload.via : null,
       typeof event.payload.work === "number" ? event.payload.work : null,
       change == null ? null : JSON.stringify(change),
+      typeof event.payload.app === "string" ? event.payload.app : null,
     );
     // Another task's words are someone else's there, its own bot's too: what it read isn't known here.
     // The engine's own word that a run there ended is nobody's.
@@ -1142,8 +1272,8 @@ export const PROJECTORS: Record<string, Projector> = {
   },
   ...TURN_PROJECTORS,
   /** The turn's input given to the agent's program, and the unlinks its note told. */
-  "turn.handed"(db, event) {
-    TURN_PROJECTORS["turn.handed"]?.(db, event);
+  "turn.handed"(db, event, beside) {
+    TURN_PROJECTORS["turn.handed"]?.(db, event, beside);
     for (const { messageId, taskId } of event.payload.told as {
       messageId: string;
       taskId: string;
@@ -1162,8 +1292,12 @@ export const PROJECTORS: Record<string, Projector> = {
   ...Object.fromEntries(
     PERSON_TURN_EVENTS.map((kind) => [
       kind,
-      (db: DatabaseSync, event: StoredEvent) => {
-        TURN_PROJECTORS[kind]?.(db, event);
+      (db: DatabaseSync, event: StoredEvent, beside: Payload) => {
+        TURN_PROJECTORS[kind]?.(db, event, beside);
+        if (kind === "turn.cancelled" && event.payload.answerKept !== true) {
+          const key = DETACHED_WRITE + text(event, "messageId");
+          db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+        }
         // An answer given by what the person allowed for good: nobody was there.
         const nobody = (event.payload.answer as Payload | undefined)?.standing === true;
         if (
@@ -1185,6 +1319,14 @@ export const PROJECTORS: Record<string, Projector> = {
   ...CHANGE_PROJECTORS,
   ...DELETED_PROJECTORS,
   ...BOT_PROJECTORS,
+  "task.deleted"(db, event, beside) {
+    keepTeamOrigins(db, "?", String(event.taskId));
+    TASK_PROJECTORS["task.deleted"]!(db, event, beside);
+  },
+  "bot.purged"(db, event, beside) {
+    keepTeamOrigins(db, "SELECT id FROM tasks WHERE bot_id = ?", String(event.payload.botId));
+    BOT_PROJECTORS["bot.purged"]!(db, event, beside);
+  },
   ...MAKE_PROJECTORS,
   ...LEARNED_PROJECTORS,
   ...PROPOSE_PROJECTORS,
@@ -1196,6 +1338,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_COMMANDS_PROJECTORS,
   ...BOT_TEAM_PROJECTORS,
   ...BOT_TEAM_CHAT_PROJECTORS,
+  ...APP_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...MOVE_PROJECTORS,
   ...TOOL_PROJECTORS,
@@ -1203,8 +1346,8 @@ export const PROJECTORS: Record<string, Projector> = {
   ...Object.fromEntries(
     Object.entries(RETRY_PROJECTORS).map(([kind, project]) => [
       kind,
-      (db: DatabaseSync, event: StoredEvent) => {
-        project(db, event);
+      (db: DatabaseSync, event: StoredEvent, beside: Payload) => {
+        project(db, event, beside);
         refreshTask(db, event);
       },
     ]),

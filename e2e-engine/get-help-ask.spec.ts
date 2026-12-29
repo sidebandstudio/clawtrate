@@ -64,6 +64,13 @@ for (const [name, viewport] of [
       const panel = page.getByTestId("get-help-panel");
       await panel.getByTestId("help-check").click();
       await expect(panel.getByTestId("help-program")).toContainText("Codex is signed out on");
+      // #6495: the engine recorded no reason, and the panel says what Ask sends.
+      await expect(panel.getByTestId("help-attempt")).toContainText(
+        "Get help couldn't determine why this run failed.",
+      );
+      await expect(panel.getByTestId("help-ask-opens")).toHaveText(
+        "Asking opens a new chat with Pip, without attaching the error.",
+      );
       const ask = panel.getByTestId("help-ask");
       await expect(ask).toHaveText("Ask Pip to fix this");
       await picture("panel");

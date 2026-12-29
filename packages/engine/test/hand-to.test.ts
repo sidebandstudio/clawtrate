@@ -277,6 +277,7 @@ describe("a person's message handed to another bot (#4324)", () => {
       { quotes: [{ messageId: "m", text: "q" }] },
       { replyTo: "m" },
       { call: { id: "c" } },
+      { app: "app-1" },
     ])
       expect(send(extra)).toBe(CARRIES_ONLY);
     e.raw("UPDATE bots SET status = 'creating' WHERE id = 'bo'");

@@ -1,6 +1,10 @@
 - region "Otto wants to use this Mac":
   - heading "Otto wants to use this Mac" [level=2]
-  - button "About installing Clawtrate" [expanded]
-  - note: Allowing access also installs Clawtrate on this Mac. It runs without opening a window.
+  - button "About this access" [expanded]
+  - note: Clawtrate runs without opening a window. Allow for this run ends when Otto is done. Allow for this task and Always allow last until you turn them off in Settings › Computer use.
+  - paragraph: See this Mac’s screen, click and type
+  - paragraph: Allow installs Clawtrate on this Mac.
+  - button "Allow for this run"
   - button "Allow for this task"
   - button "Always allow"
+  - button "Don't allow"

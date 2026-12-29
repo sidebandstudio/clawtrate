@@ -1,0 +1,17 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot"
+  - button "More for Workouts"
+  - iframe
+  - status
+  - dialog "Designs":
+    - heading "Designs" [level=2]
+    - button "Back"
+    - strong: Show a chart for each exercise
+    - text: Pip · Nov 16, 3:40 PM Current
+    - strong: Log sets by exercise
+    - text: Pip · Nov 9, 3:40 PM
+    - button "Preview"
+- status

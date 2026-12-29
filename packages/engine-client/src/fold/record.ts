@@ -300,8 +300,9 @@ export function excerptWithoutOwn(text: string, own: string | null): string {
   if (!own) return shown;
   const lead = /^\s*…?/u.exec(shown)![0].length;
   const rest = shown.slice(lead);
-  const trail = /…?\s*$/u.exec(rest)![0].length;
-  let body = rest.slice(0, rest.length - trail);
+  // Matching trailing whitespace from every tab in a long saved answer can take seconds.
+  let body = rest.trimEnd().replace(/…$/u, "");
+  const trail = rest.slice(body.length);
   const longest = (fits: (length: number) => boolean) => {
     for (let length = own.length - 1; length >= OWN_PIECE_CHARS; length -= 1)
       if (fits(length)) return length;
@@ -311,7 +312,7 @@ export function excerptWithoutOwn(text: string, own: string | null): string {
   if (start > 0) body = HELD_MARK + body.slice(start);
   const end = longest((length) => body.endsWith(own.slice(0, length)));
   if (end > 0) body = body.slice(0, -end) + HELD_MARK;
-  return shown.slice(0, lead) + body + rest.slice(rest.length - trail);
+  return shown.slice(0, lead) + body + trail;
 }
 
 /** `value` with `hide` over its strings; the same value when nothing was hidden. */
@@ -376,7 +377,7 @@ function cacheFor<K extends object, V>(
 /**
  * A work item with `hide` over what its action shows: its title, its input, its output, the title of
  * the record the engine's own call acted on, what a call used of a connected service, and what it
- * asked another bot.
+ * asked another bot. Also what a command does, whose words come from its title and its input.
  */
 export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const cache = cacheFor(itemCache, hide);
@@ -390,6 +391,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const askedBot = item.askedBot === undefined ? undefined : hide(item.askedBot);
   const askedFiles = hiddenIn(item.askedFiles, hide);
   const service = hiddenIn(item.service, hide);
+  const does = hiddenIn(item.does, hide);
   const t3Call = hiddenIn(item.t3Call, hide);
   const refusedFiles = hiddenIn(item.refusedFiles, hide);
   const result =
@@ -401,6 +403,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
     askedBot === item.askedBot &&
     askedFiles === item.askedFiles &&
     service === item.service &&
+    does === item.does &&
     t3Call === item.t3Call &&
     refusedFiles === item.refusedFiles
       ? item
@@ -414,6 +417,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
           ...(askedBot === undefined ? {} : { askedBot }),
           ...(askedFiles === undefined ? {} : { askedFiles }),
           ...(service === undefined ? {} : { service }),
+          ...(does === undefined ? {} : { does }),
           ...(t3Call === undefined ? {} : { t3Call }),
           ...(refusedFiles === undefined ? {} : { refusedFiles }),
         };
@@ -454,8 +458,12 @@ function shownMessage(message: Message, hide: HideFn): ShownMessage {
     typeof message.brief === "object" && message.brief !== null
       ? shownBrief(message.brief, hide)
       : message.brief;
+  const routineMade = hiddenIn(message.routineMade, hide);
   const result =
-    text === message.text && quotes === message.quotes && brief === message.brief
+    text === message.text &&
+    quotes === message.quotes &&
+    brief === message.brief &&
+    routineMade === message.routineMade
       ? message
       : {
           ...message,
@@ -465,6 +473,7 @@ function shownMessage(message: Message, hide: HideFn): ShownMessage {
             text !== message.text && { unchangedUpTo: storedRunPrefix(message.text, text) }),
           ...(quotes !== undefined && { quotes }),
           ...(brief !== undefined && { brief }),
+          ...(routineMade !== undefined && { routineMade }),
         };
   cache.set(message, result);
   return result;

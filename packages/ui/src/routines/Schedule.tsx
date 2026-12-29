@@ -12,10 +12,28 @@ import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import { RoutineSwitch, RunAtLimit, TimeZoneLine, type RoutineActions } from "./Actions.tsx";
 import { runNoteWords } from "./refusals.ts";
 import { AT_A_TIME, draftOf } from "./draft.ts";
-import { ENGINE_RUN, lastCutOff, lastFailed, scheduleWords, viewerZone, when } from "./schedule.ts";
+import {
+  ENGINE_RUN,
+  lastCutOff,
+  lastFailed,
+  scheduleWords,
+  viewerZone,
+  when,
+  zoneCity,
+} from "./schedule.ts";
 import { TemplateArt } from "./TemplateArt.tsx";
+import { WaitingChat } from "./WaitingChat.tsx";
 import { ROUTINE_TEMPLATES, type RoutineTemplate } from "./templates.ts";
-import { folderWaitWords, ordered, waitingSince, zoneOf } from "./words.ts";
+import {
+  folderWaitWords,
+  missedWords,
+  ordered,
+  ownWhen,
+  TEAM_HOLD,
+  teamHold,
+  waitingSince,
+  zoneOf,
+} from "./words.ts";
 
 const DAY = 86_400_000;
 
@@ -57,12 +75,8 @@ function clockParts(ms: number, tz: string): [string, string] {
   return [time, half];
 }
 
-/**
- * The time a row shows: its next run, in the viewer's zone; with none, the time of day its
- * schedule names, in the routine's zone; nothing for one that repeats every few minutes or hours.
- */
-function rowTime(routine: Routine, now: number): [string, string] | null {
-  if (routine.nextRunAt !== null) return clockParts(routine.nextRunAt, viewerZone());
+/** Only a fixed time of day can be shown when the engine gives no next run. */
+function scheduledTime(routine: Routine, now: number): [string, string] | null {
   const draft = draftOf(routine, now);
   if (draft.locked || draft.cron || !(AT_A_TIME.has(draft.when) || draft.when === "once"))
     return null;
@@ -70,11 +84,34 @@ function rowTime(routine: Routine, now: number): [string, string] | null {
   return clockParts(Date.UTC(2000, 0, 1, hour ?? 0, minute ?? 0), "UTC");
 }
 
+/** Keep the routine's own clock when paused. Only convert an actual next run to local time. */
+function rowClock(routine: Routine, now: number) {
+  const viewer = viewerZone();
+  const tz = routine.schedule.kind === "cron" ? (routine.schedule.tz ?? viewer) : viewer;
+  const zone = tz === viewer ? null : `${zoneCity(tz)} time`;
+  const at = routine.enabled ? routine.nextRunAt : null;
+  if (at === null) return { time: scheduledTime(routine, now), zone, next: null, local: null };
+
+  const time = clockParts(at, tz);
+  const next = when(at, now, tz);
+  const here = zone && when(at, now, viewer);
+  // The day heading is local. Keep both days in the button's accessible name.
+  const local = here && here !== next ? clockParts(at, viewer).join(" ") : null;
+  return {
+    time,
+    zone,
+    next: next + (zone ? ` ${zone}` : "") + (local ? `, ${here} your time` : ""),
+    local,
+  };
+}
+
 /** How often it runs, in a few words; one with no plain form is a custom schedule. */
-function cadence(routine: Routine): string {
+function cadence(routine: Routine, clock?: ReturnType<typeof rowClock>): string {
   const words = scheduleWords(routine.schedule);
-  // The row's time says when; its zone is on the routine's page.
-  return words.written ? "Custom schedule" : words.text.replace(/ at \d{1,2}:\d{2}\s[AP]M$/u, "");
+  if (words.written) return "Custom schedule";
+  // With no next run, the button's name still includes the scheduled time shown on the row.
+  if (clock?.time && clock.next === null) return words.text + (clock.zone ? ` ${clock.zone}` : "");
+  return words.text.replace(/ at \d{1,2}:\d{2}\s[AP]M$/u, "");
 }
 
 /** Its heading: the day of its next run, or Paused, or No next run. */
@@ -82,6 +119,26 @@ function groupOf(routine: Routine, now: number): string {
   if (!routine.enabled) return "Paused";
   if (routine.nextRunAt === null) return "No next run";
   return dayHeading(routine.nextRunAt, now);
+}
+
+/**
+ * A daily or weekly report finished today, at the time its turn ended. Without that time, one that
+ * started today: it can't have finished on another day.
+ */
+function doneToday(routine: Routine, now: number): string | null {
+  if (
+    !routine.enabled ||
+    routine.waitingSessionKey ||
+    routine.lastRunAt === null ||
+    routine.lastStatus !== "ok" ||
+    routine.lastTurn !== "done" ||
+    routine.schedule.kind !== "cron" ||
+    scheduleWords(routine.schedule).written
+  )
+    return null;
+  const day = ownWhen(routine.lastEndedAt ?? routine.lastRunAt, now, routine);
+  if (!day.startsWith("today ")) return null;
+  return routine.lastEndedAt == null ? "Done today" : `Done ${day}`;
 }
 
 /** Its last run, for a screen reader: "Last today, done", "No runs yet". */
@@ -101,6 +158,9 @@ function lastWords(routine: Routine, now: number, wait?: string): string {
           : ENGINE_RUN[routine.lastTurn ?? "started"].toLowerCase();
   return `Last ${day}, ${outcome}`;
 }
+
+/** A line's words inside a label: "Didn't run today at 8:15 AM." goes on as "didn't run today at 8:15 AM". */
+const spoken = (words: string) => (words[0]!.toLowerCase() + words.slice(1)).replace(/\.$/u, "");
 
 /** On the engine a run in progress is its last run's turn; on a gateway, the routine's own. */
 const runningNow = (routine: Routine) =>
@@ -141,15 +201,18 @@ function RowLine({
     routine.lastSkip === "plan-out" && (routine.enabled || skippedOnce(routine))
       ? routine.lastError?.replace(/\.$/u, "")
       : undefined;
+  const done = doneToday(routine, now);
   return (
-    <span className="r-row-line">
+    <span className={done ? "r-row-line r-done" : "r-row-line"}>
       {who} · {cadence(routine)}
+      {done && ` · ${done}`}
       {/* One that didn't run at its bot's weekly or daily run limit says so under its row. */}
       {skippedOnce(routine) && !routine.notRun && !planOut && "\u00a0· Skipped"}
       {planOut && ` · Skipped: ${planOut}`}
       {routine.enabled && routine.lastSkip === "week-limit" && ` · ${WEEK_LIMIT_WORDS.skipped}`}
       {runningNow(routine) && ` · ${wait ?? "Running now"}`}
       {routine.enabled && lastCutOff(routine) && " · Last run disconnected"}
+      {routine.enabled && routine.lastTurn === "no-brief" && " · Last run posted no brief"}
       {routine.enabled && lastFailed(routine) && (
         <>
           {" · "}
@@ -161,7 +224,7 @@ function RowLine({
 }
 
 /**
- * The row's name for a screen reader: everything its two lines and its mark say. `since`: when it
+ * The row's name for a screen reader: the time, zone, cadence and status. `since`: when it
  * was due, for one that waits for its bot's folder (`waitingSince`). `wait`: the computer its run
  * waits for (`awayWait`).
  */
@@ -171,28 +234,34 @@ export function rowLabel(
   now: number,
   since: string | null = null,
   wait?: string,
+  clock = rowClock(routine, now),
 ): string {
   const waiting = routine.waitingSessionKey ? ", waiting for you" : "";
+  const missed = missedWords(routine, now);
   const made = routine.madeBy === "bot" ? `, made by ${bot}` : "";
   if (routine.runningAt !== null) return `${routine.name}, ${bot}, running`;
-  const how = cadence(routine);
+  const how = cadence(routine, clock);
   if (!routine.enabled) {
-    const skipped = routine.notRun
-      ? `, didn't run at its bot's ${routine.notRun === "run-limit" ? "daily run" : "weekly"} limit`
-      : skippedOnce(routine)
-        ? ", skipped"
-        : "";
+    const skipped = missed
+      ? `, ${spoken(missed)}`
+      : routine.notRun
+        ? `, didn't run at its bot's ${routine.notRun === "run-limit" ? "daily run" : "weekly"} limit`
+        : skippedOnce(routine)
+          ? ", skipped"
+          : "";
     // A one-time one is off once it is sent, and its run may still wait or go on.
     const runs = runningNow(routine) ? `, ${(wait ?? "Running now").toLowerCase()}` : "";
     return `${routine.name}, ${bot}${waiting}, paused, ${how}${runs}${skipped}${made}`;
   }
+  const said = missed ?? doneToday(routine, now);
+  const last = said ? spoken(said) : lastWords(routine, now, wait).toLowerCase();
   const next =
     since !== null
       ? `, was due ${since}`
-      : routine.nextRunAt === null
+      : clock.next === null
         ? ", no next run"
-        : `, next run ${when(routine.nextRunAt, now, viewerZone())}`;
-  return `${routine.name}, ${bot}${waiting}, ${how}${next}, ${lastWords(routine, now, wait).toLowerCase()}${made}`;
+        : `, next run ${clock.next}`;
+  return `${routine.name}, ${bot}${waiting}, ${how}${next}, ${last}${made}`;
 }
 
 function Mark({ routine, wait }: { routine: Routine; wait: string | undefined }) {
@@ -212,14 +281,17 @@ function Mark({ routine, wait }: { routine: Routine; wait: string | undefined })
 
 /**
  * Under the row of a one-time routine whose time came at its bot's weekly or daily run limit: that
- * it didn't run, with Run now; and under any row, a Run now the weekly limit refused.
+ * it didn't run, with Run now; and under any row, a Run now that failed, that
+ * found it already running or that the engine didn't confirm.
  */
 function RowRun({
   routine,
+  bot,
   admin,
   actions,
 }: {
   routine: Routine;
+  bot: string;
   admin: boolean;
   actions: RoutineActions;
 }) {
@@ -230,7 +302,12 @@ function RowRun({
         <RunAtLimit routine={routine} actions={actions} />
       </div>
     );
-  if (!routine.notRun) return null;
+  if (!routine.notRun)
+    return note && note.status !== "starting" ? (
+      <p className="r-row-note" role="status" data-testid="routine-run-note">
+        {runNoteWords(note, false)}
+      </p>
+    ) : null;
   return (
     <div className="r-row-note r-run-status" role="status" data-testid="routine-not-run">
       <span>
@@ -245,7 +322,7 @@ function RowRun({
           type="button"
           className="button"
           data-size="sm"
-          aria-label={`Run ${routine.name} now`}
+          aria-label={`Run ${routine.name} now for ${bot}`}
           disabled={note?.status === "starting"}
           onClick={() => void actions.runNow(routine)}
         >
@@ -265,6 +342,7 @@ export function ScheduleList({
   admin,
   actions,
   onOpen,
+  onDetails,
   onOpenTask,
   onOpenBot,
   unreadLine,
@@ -281,6 +359,8 @@ export function ScheduleList({
   admin: boolean;
   actions: RoutineActions;
   onOpen: (id: string) => void;
+  /** The routine's page, with its runs. */
+  onDetails: (id: string) => void;
   onOpenTask: (botId: string, key: string) => void;
   /** The bot's main chat. */
   onOpenBot: (botId: string) => void;
@@ -309,9 +389,12 @@ export function ScheduleList({
           <ul className="r-rows">
             {rows.map((routine) => {
               const owner = ownerOf(routine.botId);
-              const time = rowTime(routine, now);
+              const clock = rowClock(routine, now);
+              const { time, zone, local } = clock;
               const since = waitingSince(routine, owner, now);
+              const hold = teamHold(routine);
               const wait = awayWait(machines, routine);
+              const missed = missedWords(routine, now);
               return (
                 <li key={routine.id} data-testid="routine-row">
                   <div
@@ -322,7 +405,7 @@ export function ScheduleList({
                     <button
                       type="button"
                       className="r-row-main"
-                      aria-label={rowLabel(routine, owner.name, now, since, wait)}
+                      aria-label={rowLabel(routine, owner.name, now, since, wait, clock)}
                       title={routine.name}
                       onClick={() => onOpen(routine.id)}
                       onContextMenu={(event: MouseEvent) => {
@@ -359,16 +442,22 @@ export function ScheduleList({
                           {routine.name}
                         </span>
                         <RowLine routine={routine} bot={owner.name} now={now} wait={wait} />
+                        {time && zone && (
+                          <span className="r-row-line r-row-zone">
+                            {zone}
+                            {local && ` · ${local} your time`}
+                          </span>
+                        )}
                       </span>
                       {!admin && <ChevronIcon className="icon r-chevron r-row-chevron" />}
                     </button>
                     {admin && (
                       <div className="r-row-actions">
-                        <RoutineSwitch routine={routine} actions={actions} />
+                        <RoutineSwitch routine={routine} bot={owner.name} actions={actions} />
                         <button
                           type="button"
                           className="icon-button r-more"
-                          aria-label={`More for ${routine.name}`}
+                          aria-label={`More for ${routine.name}, ${owner.name}`}
                           aria-haspopup="menu"
                           onClick={(event) => {
                             const rect = event.currentTarget.getBoundingClientRect();
@@ -387,14 +476,42 @@ export function ScheduleList({
                   {routine.waitingSessionKey && (
                     <div className="r-row-note r-run-status" role="status">
                       <strong>Waiting for you</strong>
+                      <WaitingChat
+                        botId={routine.waitingOnHelper ? null : routine.botId}
+                        taskKey={routine.waitingSessionKey}
+                        onOpenTask={onOpenTask}
+                      />
+                    </div>
+                  )}
+                  {missed && (
+                    <div className="r-row-note r-run-status r-missed" data-testid="routine-missed">
+                      <span>{missed}</span>
                       <button
                         type="button"
                         className="button"
                         data-size="sm"
-                        data-variant="primary"
-                        onClick={() => onOpenTask(routine.botId, routine.waitingSessionKey!)}
+                        aria-label={`Runs and details for ${routine.name}, ${owner.name}`}
+                        onClick={() => onDetails(routine.id)}
                       >
-                        Open chat
+                        Runs and details
+                      </button>
+                    </div>
+                  )}
+                  {hold !== null && (
+                    <div
+                      className="r-row-note r-run-status r-held"
+                      role="status"
+                      data-testid="routine-held"
+                    >
+                      <span>{TEAM_HOLD[hold].why}</span>
+                      <button
+                        type="button"
+                        className="button"
+                        data-size="sm"
+                        aria-label={`Runs and details for ${routine.name}, ${owner.name}`}
+                        onClick={() => onDetails(routine.id)}
+                      >
+                        Runs and details
                       </button>
                     </div>
                   )}
@@ -415,7 +532,7 @@ export function ScheduleList({
                       </button>
                     </div>
                   )}
-                  <RowRun routine={routine} admin={admin} actions={actions} />
+                  <RowRun routine={routine} bot={owner.name} admin={admin} actions={actions} />
                   {unreadLine?.(routine)}
                   {actions.notes[routine.id] && (
                     <p className="r-row-note" role="alert" data-testid="row-note">

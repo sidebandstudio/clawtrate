@@ -3,7 +3,8 @@
 // it, and they are for this page alone (`isSecretDraft`), until the box is empty. A message begun
 // before the question came is none of it: it is set aside, kept as it stood, until nothing asks for
 // a secret any more or the box is cleared.
-import { both, isSecretDraft, keptDraft, onDropped, readDraft, writeDraft } from "./kept-drafts.ts";
+import { both, isSecretDraft, keptDraft, onDropped, readDraft, writeEntry } from "./kept-drafts.ts";
+import { draftAnswers, wroteAnswers } from "./draft-answers.ts";
 import type { SendMode } from "./live.ts";
 
 /** Over words typed as a secret answer that can't go to their question: it closed, or stands open. */
@@ -45,6 +46,11 @@ export interface Written {
   at?: { from: number; to: number } | undefined;
   /** The words of the message that has just gone out of them. */
   sent?: string;
+  /**
+   * The question that all of them but a secret answer are for, null for a message. Left out, they are
+   * for what the draft was for before.
+   */
+  meant?: string | null;
 }
 
 /** Where `now` is new against `was`: as `at` says (`sure`), where that fits, else between what both share. */
@@ -65,7 +71,7 @@ function changed(was: string, now: string, at: Written["at"]) {
 
 /** Writes the words of `key`. A secret answer stays one until they are empty. */
 export function writeWords(key: string, words: string, how: Written): void {
-  const { answers, message, mixed, sent } = how;
+  const { answers, message, mixed, sent, meant = draftAnswers(key) } = how;
   const held = secretAt(key);
   const was = readDraft(key);
   const to = held?.to ?? answers;
@@ -74,7 +80,9 @@ export function writeWords(key: string, words: string, how: Written): void {
   else if (to !== null && !held && words !== was && was.trim()) setAside(key, was);
   if (words === "" || to === null || (!held && words === was)) {
     secrets.delete(key);
-    return writeDraft(key, words, false, earlierWords(key));
+    writeEntry(key, words, false, earlierWords(key), meant);
+    if (words !== "") wroteAnswers(key, meant);
+    return;
   }
   const { from, to: until, sure } = changed(was, words, how.at);
   const stood = held?.stood ?? Array.from({ length: was.length }, () => true);
@@ -96,7 +104,8 @@ export function writeWords(key: string, words: string, how: Written): void {
             ...stood.slice(rest),
           ],
   });
-  writeDraft(key, words, true, earlierWords(key));
+  writeEntry(key, words, true, earlierWords(key), meant);
+  wroteAnswers(key, meant);
 }
 
 /** The question the words of `key` are the secret answer to; null for any other words. */
@@ -140,12 +149,11 @@ export function withoutSent(key: string, words: string): string {
   return rest.replace(/^\s+/, "");
 }
 
+/** Whether the browser keeps this page's own words for `key`: not another window's, nor older ones. */
+export const keepsOwn = (key: string): boolean =>
+  keptDraft(key) === both(earlierWords(key), isSecretDraft(key) ? "" : readDraft(key));
 /** What the browser keeps for `key` that isn't this page's own: another window's words. */
-export function othersWords(key: string): string {
-  const kept = keptDraft(key);
-  const own = isSecretDraft(key) ? "" : readDraft(key);
-  return kept === both(earlierWords(key), own) ? "" : kept;
-}
+export const othersWords = (key: string): string => (keepsOwn(key) ? "" : keptDraft(key));
 /** Whether the secret answer in the box of `key` stands beside something else. */
 export const isMixed = (key: string): boolean => secretAt(key)?.stood.includes(true) === true;
 /** `words` are never put in with the secret answer of `key`: they are set aside for its box. */

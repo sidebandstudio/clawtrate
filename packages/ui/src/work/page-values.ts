@@ -15,39 +15,20 @@
 // so a duplicated tab, which copies the storage, copies none, and what doesn't fit leaves nothing
 // older to come back. Quitting the app or a new window starts every page over.
 
-/** The most a page keeps, keys and values together, in UTF-8 bytes. */
-export const MAX_PAGE_VALUE_BYTES = 32 * 1024;
-/** The most keys a page keeps, as its worker allows. */
-export const MAX_PAGE_VALUE_KEYS = 1000;
+import {
+  MAX_PAGE_VALUE_BYTES,
+  MAX_PAGE_VALUE_KEYS,
+  pageValuesOf,
+  type PageValues,
+} from "@clawtrate/core";
+
+export { MAX_PAGE_VALUE_BYTES, MAX_PAGE_VALUE_KEYS, pageValuesOf, type PageValues };
+
 /** The most results whose values are kept; the one used longest ago goes first. */
 export const MAX_PAGE_RESULTS = 64;
 
-export type PageValues = [string, string][];
-
 /** One result's name in the store: its conversation and its file. */
 export const pageResult = (taskKey: string, artifactId: string) => taskKey + "\n" + artifactId;
-
-/**
- * The check of a page's values (#3918): at most `MAX_PAGE_VALUE_KEYS` keys and
- * `MAX_PAGE_VALUE_BYTES` of UTF-8, keys and values together, each entry exactly a key and a value
- * of text. Anything else is null and changes nothing. It is written the same in the page's worker
- * and display (packages/engine/pages/), and packages/ui/test/page-values.test.ts holds the three
- * to one table of cases.
- */
-export function pageValuesOf(pairs: unknown): PageValues | null {
-  if (!Array.isArray(pairs) || pairs.length > MAX_PAGE_VALUE_KEYS) return null;
-  const encoder = new TextEncoder();
-  let bytes = 0;
-  const values: PageValues = [];
-  for (const pair of pairs as unknown[]) {
-    if (!Array.isArray(pair) || pair.length !== 2) return null;
-    if (typeof pair[0] !== "string" || typeof pair[1] !== "string") return null;
-    bytes += encoder.encode(pair[0]).length + encoder.encode(pair[1]).length;
-    if (bytes > MAX_PAGE_VALUE_BYTES) return null;
-    values.push([pair[0], pair[1]]);
-  }
-  return values;
-}
 
 /** In the order each was last used: given to its page as it started, or written by it. */
 const results = new Map<string, PageValues>();

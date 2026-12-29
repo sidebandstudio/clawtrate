@@ -6,7 +6,7 @@ pnpm package:win      # on Windows: an NSIS installer for x64
 pnpm check:packaged   # builds and launches a disposable macOS app, or launches the packaged Windows app
 ```
 
-The output goes to `apps/desktop/dist`, which git ignores. Each command packages only on its own operating system. The icons come from `assets/brand/logo.png` through `pnpm brand:icons`; packaging refuses icons older than the logo. The owner publishes releases separately. Enabled macOS notarization submits the build to Apple. A packaged app does not offer the development gateway.
+The output goes to `apps/desktop/dist`, which git ignores. Each command packages only on its own operating system. The icons come from `assets/brand/logo.png` through `pnpm brand:icons`; packaging refuses icons older than the logo. The owner publishes releases separately. Enabled macOS notarization submits the build to Apple.
 
 Mac builds ship with [Google sign-in](../engine-v2.md#google-sign-in) off by default. To enable it, supply `CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID`, `CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET` and `CLAWTRATE_RELEASE_GOOGLE_GROUPS` to the Mac app and standalone Mac engine packaging commands. The first is a public desktop client id. The second is the value Google gives with it and calls a client secret. It is in every copy of the app, as [Google describes](https://developers.google.com/identity/protocols/oauth2#installed), and [protects nothing by itself](../engine-v2.md#google-sign-in). The third is a comma-separated list of permitted groups, `calendar` or `mail` or both. Packaging embeds these settings in the native module before signing. The engine ignores runtime environment variables. No id leaves sign-in off. Packaging refuses an id without its client secret, the other way round, or both without a recognized group, and names the variable to set. It never prints a value. The compiler reads the settings from its standard input, and what it writes on the way stays in a private folder beside the module, which is removed however the build ends, unless it is killed outright ([If a run is killed](releases.md#if-a-run-is-killed)). Each packaging command takes the settings out of its own environment before it starts any tool, and compiles them itself. Two steps run as programs of their own and are handed them in their environment, and each takes them out first too: a release's app build (`packaging/candidate-build.ts`) and the Mac app's packaging (`packaging/build.ts mac`), which a release's app build and `pnpm check:packaged` start directly with Node.js. No other tool packaging starts gets them, and they are never in a tool's arguments. The `pnpm` and the shell you start a packaging command from have what you gave them. `CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID`, `CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_SECRET` and `CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS` add the same three for people who test Google before it is offered. An engine uses them only when [its home asks for it](../engine-v2.md#google-sign-in). `pnpm release:beta` given those groups alone reads the early id and client secret from the vault and hands them only to the two steps that compile the module ([An early Google client](releases.md#an-early-google-client)). The other packaging commands never read the vault for them.
 
@@ -18,7 +18,7 @@ On macOS, `pnpm check:packaged` builds its own ad hoc signed app for the current
 
 ## On Windows
 
-Building the installer needs Node.js 26, pnpm 11 and git on x64 Windows; it needs neither the OpenClaw CLI nor administrator rights. Clone with LF line endings, because Prettier checks for them and Git for Windows converts to CRLF by default:
+Building the installer needs Node.js 26, pnpm 11 and git on x64 Windows, and no administrator rights. Clone with LF line endings, because `oxfmt` checks for them and Git for Windows converts to CRLF by default:
 
 ```bash
 git clone -c core.autocrlf=false <repository URL>
@@ -95,6 +95,20 @@ The build fixes the update sources in the Electron main process. Check fetches t
 
 After packaging, `node packaging/feed.ts <https address of the folder>` in `apps/desktop` writes `dist/update-feed.json`, naming each artifact of this version in `dist` with its size and SHA-512. The generator sets the feed track from the package version, `X.Y.Z` for stable or `X.Y.Z-beta.YYYYMMDD.N` for beta, with a calendar year from 1000 to 9999 and a numeric run number N. Run it with the build's `SOURCE_DATE_EPOCH`. It uploads nothing. Before offering either track, follow the [owner procedure](releases.md#owner-procedure) and its in-place installation gate. The feed itself must be served directly over HTTPS, since the app follows no redirect for it. Each file must be on the feed's origin, including its port, with no redirect, or at this repository's GitHub release downloads, from which the app follows one redirect to GitHub's asset host and no other. `pnpm release:beta` makes a Mac beta's feed with this generator ([Beta for macOS](releases.md#beta-for-macos)). [docs/decisions.md](../decisions.md#updates-and-release-signing) has the format and what is checked before an install.
 
+The installed updater trial must establish cache-only trust using the actual signing leaf. Signed Windows builds keep Restart unavailable pending the installed sharing and in-place upgrade trial.
+
+## A package without apps
+
+Set `CLAWTRATE_APPS=off` for a whole packaging run to leave [apps](../engine-v2.md#a-build-without-apps) out of it. `pnpm package:mac`, `pnpm package:win`, `pnpm engine:package` and `pnpm release:beta` all take it. Leave it unset, or set it to `on`, for a package with them. Any other value stops the build. So does an app or an engine package that was built the other way.
+
+The [Windows beta](releases.md#the-windows-beta-build) needs nothing set: it reads the choice from the engine package of the beta it is built from.
+
+To see it in a finished package:
+
+- `pnpm package:mac` and `pnpm package:win` print `Apps are off in …` for each app they made.
+- `lib/node lib/engine.mjs --version --json` in an unpacked engine package has `"apps":"off"`.
+- `CLAWTRATE_APPS=off pnpm check:packaged` checks an app's own engine and its window. On a Mac it builds an app of its own for that and refuses any other. On Windows it checks the one `pnpm package:win` made.
+
 ## Private Mac computer use trials
 
 Ordinary builds reject `CLAWTRATE_MAC_COMPUTER_PROOF` and `CLAWTRATE_MAC_PROOF_ORIGIN` even when empty. Leave both unset. They cannot enable computer use at runtime.
@@ -121,5 +135,3 @@ pnpm brand:icons
 ```
 
 To change the logo, replace that one file and run both commands. A unit test fails if the generated icons are older than the logo. The interface's accent color is taken from the mark and defined in `packages/ui/src/styles/tokens.css`.
-
-The installed updater trial must establish cache-only trust using the actual signing leaf. Signed Windows builds keep Restart unavailable pending the installed sharing and in-place upgrade trial.

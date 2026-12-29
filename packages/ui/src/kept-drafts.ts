@@ -11,19 +11,125 @@ type Kept = {
 /** The browser's storage. The iPhone app reads a page's notes through here and has none: it throws. */
 export const storage = () => (globalThis as { localStorage?: Kept }).localStorage!;
 export function readDraft(key: string): string {
-  if (drafts.has(key)) return drafts.get(key)!;
+  return drafts.has(key) ? drafts.get(key)! : keptDraft(key);
+}
+
+// A message box's draft is one value, written at once: what its words are for, then the words (#6864).
+// Written apart, an app that ended between the two left one window's words with the question another
+// window's were for. It has a name of its own, so no words an older build kept can pass for it, and an
+// older build shows none of it.
+/** How a message box's draft is named in the browser's storage, before its key. */
+export const ENTRY = "clawtrate.draft-entry.";
+/** The name of every other draft, and of a message box's from an older build: its words alone. */
+const WORDS_ALONE = "clawtrate.draft.";
+/** The words of a draft, and the question they answer, by id; null for a message. */
+export type DraftEntry = { words: string; answers: string | null };
+/** A draft as it is kept. Its first line says what it answers, so its words can say nothing of that. */
+export const entryValue = (words: string, answers: string | null): string =>
+  `${JSON.stringify(answers)}\n${words}`;
+export function entryOf(value: string): DraftEntry {
+  const end = value.indexOf("\n");
   try {
-    return storage().getItem(`clawtrate.draft.${key}`) ?? "";
+    const answers: unknown = JSON.parse(value.slice(0, end));
+    if (end > 0 && (answers === null || typeof answers === "string"))
+      return { words: value.slice(end + 1), answers };
   } catch {
-    return "";
+    // Not as it was written: a message.
   }
+  return { words: value, answers: null };
+}
+/**
+ * What the browser keeps for `key`, another window's too. Words an older build kept are a message.
+ * They stand beside an entry where an older build ran since, or the app ended in `takeIn`. Nothing
+ * says then what the entry was for, so all of it is a message, with nothing of either left out.
+ */
+export function keptEntry(key: string): DraftEntry {
+  try {
+    const value = storage().getItem(ENTRY + key);
+    const alone = storage().getItem(WORDS_ALONE + key);
+    if (value === null) return { words: alone ?? "", answers: null };
+    const entry = entryOf(value);
+    if (alone === null) return entry;
+    const holds = `\n${entry.words}\n`.includes(`\n${alone}\n`);
+    return { words: holds ? entry.words : both(entry.words, alone), answers: null };
+  } catch {
+    return { words: "", answers: null };
+  }
+}
+/**
+ * Of each message box, what this window had the browser keep, words and what they are for. Another
+ * window's are told from it by either: the same words can be a message there.
+ */
+const ours = new Map<string, string>();
+/** What `words`, drawn in the box of `key`, are for: only where they are the very words kept there. */
+export function drawnFor(key: string, words: string): string | null {
+  const kept = keptEntry(key);
+  if (kept.words !== words) {
+    ours.delete(key);
+    return null;
+  }
+  ours.set(key, entryValue(words, kept.answers));
+  return kept.answers;
+}
+/** What this window's words at `key` are for has changed. Does nothing where others are kept there. */
+export function keepAnswers(key: string, answers: string | null): void {
+  const kept = keptEntry(key);
+  if (kept.words === "" || kept.answers === answers) return;
+  if (entryValue(kept.words, kept.answers) !== ours.get(key)) return;
+  try {
+    putEntry(key, kept.words, answers);
+  } catch {
+    // Storage may be full or unavailable: what is kept there stays.
+  }
+}
+/**
+ * Words an older build kept go into the entry before it is changed or removed. So wherever the app
+ * ends, the draft is whole as it was or as it is now, and nothing of a message that went is left.
+ */
+function takeIn(key: string): void {
+  if (storage().getItem(WORDS_ALONE + key) === null) return;
+  storage().setItem(ENTRY + key, entryValue(keptEntry(key).words, null));
+  storage().removeItem(WORDS_ALONE + key);
+}
+/**
+ * With no room for what they answer too, the words are a message. Throws where they are refused.
+ * `secret`: they were set aside for one.
+ */
+function putEntry(key: string, words: string, answers: string | null, secret = false): void {
+  try {
+    takeIn(key);
+  } catch (error) {
+    // No room beside an older build's words: these take their place, as that build would write them,
+    // and are a message. One write, so no end of the app loses either. With an entry there too, the
+    // two would be read as one, so all of it stays.
+    if (secret || storage().getItem(ENTRY + key) !== null) throw error;
+    return storage().setItem(WORDS_ALONE + key, words);
+  }
+  ours.delete(key);
+  try {
+    storage().setItem(ENTRY + key, entryValue(words, answers));
+    ours.set(key, entryValue(words, answers));
+  } catch (error) {
+    // What was kept there stays, all of it. Kept as a message, these are one until they change: the
+    // same words may be another window's message by the time there is room.
+    if (answers === null) throw error;
+    storage().setItem(ENTRY + key, entryValue(words, null));
+  }
+}
+function removeEntry(key: string): void {
+  try {
+    if (storage().getItem(ENTRY + key) !== null) takeIn(key);
+  } catch {
+    // No room to put them in one: both go, first the one that can be an answer.
+  }
+  for (const name of [ENTRY, WORDS_ALONE]) storage().removeItem(name + key);
 }
 /** The keys that start with `start` of the drafts kept here and in the browser. */
 export function draftKeys(start: string): string[] {
   const keys = new Set(drafts.keys());
   try {
     for (let at = 0; at < storage().length; at += 1) {
-      const [, key] = /^clawtrate\.draft\.(.*)$/s.exec(storage().key(at) ?? "") ?? [];
+      const [, key] = /^clawtrate\.draft(?:-entry)?\.(.*)$/s.exec(storage().key(at) ?? "") ?? [];
       if (key !== undefined) keys.add(key);
     }
   } catch {
@@ -40,13 +146,38 @@ export const both = (first: string, then: string): string =>
  * set aside from this draft, which the browser keeps meanwhile, ahead of what else it keeps.
  */
 export function writeDraft(key: string, text: string, secret = false, earlier = ""): void {
+  write(key, text, secret, earlier, (kept) => {
+    if (kept) storage().setItem(WORDS_ALONE + key, kept);
+    else storage().removeItem(WORDS_ALONE + key);
+  });
+}
+/** The same of a message box's draft. What the browser keeps of it answers the question `answers`. */
+export function writeEntry(
+  key: string,
+  text: string,
+  secret: boolean,
+  earlier: string,
+  answers: string | null,
+): void {
+  ours.delete(key);
+  const beside = secret || isSecretDraft(key);
+  write(key, text, secret, earlier, (kept) => {
+    if (kept) putEntry(key, kept, answers, beside);
+    else removeEntry(key);
+  });
+}
+function write(
+  key: string,
+  text: string,
+  secret: boolean,
+  earlier: string,
+  keep: (kept: string) => void,
+): void {
   drafts.set(key, text);
   const memoryOnly = secret || (unkept.get(key) ?? Infinity) < Infinity;
   let since = memoryOnly && text ? Date.now() : 0;
   try {
-    const kept = memoryOnly ? earlier : both(earlier, text);
-    if (kept) storage().setItem(`clawtrate.draft.${key}`, kept);
-    else storage().removeItem(`clawtrate.draft.${key}`);
+    keep(memoryOnly ? earlier : both(earlier, text));
   } catch {
     // Storage may be full or unavailable; the draft still lives for this page.
     if (!since && (text || earlier)) since = Infinity;
@@ -70,14 +201,49 @@ export function onUnkept(listener: () => void): () => void {
 /** What the browser keeps of a message's draft, each part under its own name. */
 const PARTS = [
   "",
+  "-entry",
   "-hand-to",
+  "-app",
   "-chips",
   "-tasks",
   "-files",
+  "-file-order",
   "-engine-files",
   "-held-files",
 ] as const;
 const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${part}.${key}`;
+
+// An empty id keeps this draft untagged even beside an app. Only null inherits the app.
+const draftApps = new Map<string, string | null>();
+/** Whether `value` at the entry `name` says that the person took the app out of a draft. */
+export const takesAppOut = (name: string, value: string): boolean =>
+  value === "" && name.startsWith(partAt("-app", ""));
+export function readDraftApp(key: string): string | null {
+  if (draftApps.has(key)) return draftApps.get(key)!;
+  try {
+    return storage().getItem(partAt("-app", key));
+  } catch {
+    return null;
+  }
+}
+export function writeDraftApp(key: string, app: string | null): void {
+  try {
+    if (app !== null) storage().setItem(partAt("-app", key), app);
+    else storage().removeItem(partAt("-app", key));
+    draftApps.delete(key);
+  } catch {
+    draftApps.set(key, app);
+  }
+}
+
+/** One tag covers the whole draft. Words for different apps go back together without one. */
+export function returnDraftApp(key: string, app: string | undefined): void {
+  const current = readDraftApp(key);
+  if (current === null && app === undefined) return;
+  const next = readDraft(key).trim() && current !== app ? "" : (app ?? "");
+  if (current !== next) writeDraftApp(key, next);
+}
+
 const arrivedMark = (key: string) => `clawtrate.draft-arrived.${key}`;
 /** The marks the browser's storage didn't take: they hold in this window. */
 const arrivedHere = new Set<string>();
@@ -113,21 +279,23 @@ export function draftAnew(key: string): void {
 }
 
 /** The words the browser keeps for `key`, another window's too, "" for none. */
-export function keptDraft(key: string): string {
-  try {
-    return storage().getItem(partAt("", key)) ?? "";
-  } catch {
-    return "";
-  }
-}
+export const keptDraft = (key: string): string => keptEntry(key).words;
 /** Whether the browser keeps anything of the draft of `key`: words, or a chip, a chat or a file. */
 export const holdsKept = (key: string): boolean =>
   PARTS.some((part) => storage().getItem(partAt(part, key)) !== null);
 /** Whether the words at `key` are for this page alone (`secret`). */
 export const isSecretDraft = (key: string): boolean => (unkept.get(key) ?? Infinity) < Infinity;
+/** Whether this window wrote the words of `key`: it reads any other from the browser each time. */
+export const typedHere = (key: string): boolean => drafts.has(key);
+/** The words of `key` that the browser refused are kept there after all, as another window wrote them. */
+export function keptAfterAll(key: string): void {
+  if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
+}
 /** This window holds no words of its own for `key` any more; what the browser keeps stays. */
 export function letGoTyped(key: string): void {
   drafts.delete(key);
+  ours.delete(key);
+  draftApps.delete(key);
   if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
 }
 
@@ -177,7 +345,8 @@ export function onDropped(listener: Dropped): void {
 }
 /** Drops the drafts whose key `which` picks, a message's files and the like with its words. */
 export function dropDrafts(which: (key: string) => boolean): void {
-  for (const key of [...drafts.keys()]) if (which(key)) drafts.delete(key);
+  for (const held of [drafts, ours, draftApps])
+    for (const key of [...held.keys()]) if (which(key)) held.delete(key);
   for (const key of [...unkept.keys()]) if (which(key)) unkept.delete(key);
   for (const tell of unkeptReaders) tell();
   const dropped = new Map<string, string>();
@@ -232,4 +401,16 @@ export function forgetWords(engineId: string | null, taskKey?: string): void {
       key.startsWith(`${WORDS}${engine}${task}|`) ||
       (key.startsWith(thread) && key.includes(inThread)),
   );
+}
+
+/** The entries waiting for that app, or for any app of an engine that was removed, go for good. */
+export function forgetAppWrites(engineId: string, appId?: string): void {
+  const start = `clawtrate.app-writes.${engineId}.${appId === undefined ? "" : `${appId}:`}`;
+  try {
+    const local = storage();
+    const keys = Array.from({ length: local.length }, (_, i) => local.key(i));
+    for (const key of keys) if (key?.startsWith(start)) local.removeItem(key);
+  } catch {
+    // Storage may be unavailable.
+  }
 }

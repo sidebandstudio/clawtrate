@@ -20,7 +20,8 @@
 // dialog that asked.
 
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
-import { type ClawtrateState, type GatewayStamp } from "./types.ts";
+import type { Routine } from "./routines.ts";
+import type { ClawtrateState, GatewayStamp } from "./types.ts";
 /** Other bots named as using the same workspace folder; past it, counted. */
 export const MAX_SHARED_NAMES = 8;
 /** A name shown in the dialog; a longer one is cut for display, and confirmed by the bot's id. */
@@ -71,12 +72,29 @@ export type BotDeleteRead = BotDeleteReview & {
    * are its tasks and leave the app with it. Shown only: a delete isn't held to them.
    */
   leads?: { team: string; chats: number }[];
+  /**
+   * On an engine with apps, how many saved ones the bot made and the names of the first few, which
+   * go with it. Absent when it has none. Shown only, as `leads` is.
+   */
+  apps?: { count: number; names: string[] };
+  /** The bot's own routines, on an engine. Shown only, as `leads` is. */
+  routines?: BotRoutinesNow;
   /** Deleted with its folder kept, `restoreBot` can put the bot back. Absent when it can't. */
   restorable?: true;
   /** Its move here from another computer hasn't ended, so the other copy may be gone. */
   arriving?: true;
   /** With `restorable`: what Undo doesn't bring back, beside the bot's work. Absent: not known. */
   ends?: BotEnds;
+};
+
+/** The bot's own routines and those of a lead that depend on this bot. Next to run first.
+ * Only the bot's own paused routines count towards `paused`. */
+export type BotRoutinesNow = {
+  on: (Pick<Routine, "id" | "name" | "schedule" | "nextRunAt"> & {
+    /** Present for a team routine of another bot that depends on this helper. */
+    lead?: string;
+  })[];
+  paused: number;
 };
 
 /** What a delete ends for good; null when this device isn't told whether the bot has it. */

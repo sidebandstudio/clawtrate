@@ -258,6 +258,45 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
     );
   });
 
+  it("#2074: a failed check gives the run its status, and still closes the engine and removes the device", async () => {
+    io.spawn.mockImplementationOnce(() => {
+      const child = Object.assign(new EventEmitter(), { pid: 0 });
+      setImmediate(() => child.emit("exit", 1));
+      return child;
+    });
+    expect(await main([])).toBe(1);
+    expect(io.spawn).toHaveBeenCalledOnce();
+    expect(io.closeEngine).toHaveBeenCalledOnce();
+    expect(simctlRuns().some(({ args }) => args[0] === "delete" && args[1] === io.device)).toBe(
+      true,
+    );
+  });
+
+  it("#2074: a run stopped during its checks stops only their group, and still closes the engine and removes the device", async () => {
+    const child = Object.assign(new EventEmitter(), { pid: 4242 });
+    io.spawn.mockImplementationOnce(() => {
+      setImmediate(() => {
+        for (const stop of process.listeners("SIGINT"))
+          if (!before.SIGINT.includes(stop)) stop("SIGINT");
+      });
+      return child;
+    });
+    const kill = vi.spyOn(process, "kill").mockImplementation((_pid, signal) => {
+      setImmediate(() => child.emit("exit", null, signal));
+      return true;
+    });
+    try {
+      expect(await main([])).toBe(130);
+      expect(kill.mock.calls).toEqual([[-4242, "SIGTERM"]]);
+    } finally {
+      kill.mockRestore();
+    }
+    expect(io.closeEngine).toHaveBeenCalledOnce();
+    expect(simctlRuns().some(({ args }) => args[0] === "delete" && args[1] === io.device)).toBe(
+      true,
+    );
+  });
+
   it("set the device's locale and compare both sides before the app is installed", async () => {
     expect(await main()).toBe(0);
     expect(setupRuns()).toEqual([

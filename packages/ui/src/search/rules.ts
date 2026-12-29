@@ -67,6 +67,8 @@ export const SEARCH_WORDS = {
   placeholder: "Search bots, tasks, messages, files, links, routines and settings",
   /** On the engine, which can't search routines yet (`asksRoutines`). */
   placeholderOnEngine: "Search bots, tasks, messages, files, links and settings",
+  /** On an engine that keeps apps. */
+  placeholderWithApps: "Search bots, apps, tasks, messages, files, links and settings",
   botsStale: "Couldn't load the gateway's bots. Showing the bots loaded before.",
   /** On the engine, the machine whose bots couldn't be loaded. */
   botsStaleOn: (on: string) => `Couldn't load the bots on ${on}. Showing the ones loaded before.`,
@@ -651,6 +653,7 @@ function notInPlace(
 export const GROUP_WORD = {
   commands: ["command", "commands"],
   bots: ["bot", "bots"],
+  apps: ["app", "apps"],
   tasks: ["task", "tasks"],
   messages: ["message", "messages"],
   older: ["older message", "older messages"],

@@ -568,6 +568,14 @@ describe("parseBridgeCommand for routines", () => {
       to: 2,
     });
     expect(() => parseBridgeCommand({ type: "readCalendarRuns", from: -1, to: 2 })).toThrow();
+    // #6385: one bot's, by an id checked as History's is.
+    const calendar = { type: "readCalendarRuns", from: 1, to: 2 };
+    expect(parseBridgeCommand({ ...calendar, botId: "pip" })).toEqual({
+      ...calendar,
+      botId: "pip",
+    });
+    for (const botId of [null, "", 7])
+      expect(() => parseBridgeCommand({ ...calendar, botId })).toThrow();
     expect(parseBridgeCommand({ type: "readRoutineHistory", botId: null, offset: 0 })).toEqual({
       type: "readRoutineHistory",
       botId: null,
@@ -603,6 +611,35 @@ describe("parseBridgeCommand for routines", () => {
       expect(() => parseBridgeCommand({ ...command, stamp: undefined })).toThrow();
   });
 
+  it("#6496: a held team routine is checked by its id alone", () => {
+    const read = { type: "readRoutineTeam", id: "daily" };
+    expect(parseBridgeCommand({ ...read, sharedSessionKey: "garden", name: "Daily" })).toEqual(
+      read,
+    );
+    for (const id of ["", undefined, 4])
+      expect(() => parseBridgeCommand({ ...read, id })).toThrow();
+  });
+
+  it("#6762: the check of a routine's next run says so, and nothing else does", () => {
+    const read = { type: "readRoutineTeam", id: "daily" };
+    expect(parseBridgeCommand({ ...read, next: true })).toEqual({ ...read, next: true });
+    for (const next of [false, "yes", 1])
+      expect(parseBridgeCommand({ ...read, next })).toEqual(read);
+  });
+
+  it("#6496: a team confirmation needs the reviewed proof and cannot name a replacement", () => {
+    const stamp = { gatewayId: "gw-1", target: 1 };
+    const confirmation = {
+      type: "confirmRoutineTeam",
+      id: "daily",
+      proof: "review",
+      listedOn: 2,
+      stamp,
+    };
+    expect(parseBridgeCommand({ ...confirmation, teamId: "replacement" })).toEqual(confirmation);
+    expect(() => parseBridgeCommand({ ...confirmation, proof: null })).toThrow();
+  });
+
   it("#5463: the routines nobody opens are read together, and one is kept on by its id, on the list it was shown from", () => {
     expect(parseBridgeCommand({ type: "readUnreadRoutines", id: "daily" })).toEqual({
       type: "readUnreadRoutines",
@@ -612,6 +649,26 @@ describe("parseBridgeCommand for routines", () => {
     expect(parseBridgeCommand({ ...keep, enabled: false })).toEqual(keep);
     for (const wrong of [{ id: "" }, { listedOn: undefined }, { stamp: undefined }])
       expect(() => parseBridgeCommand({ ...keep, ...wrong })).toThrow();
+  });
+
+  it("#6427: an edit keeps the version it is held to, and never makes one up", () => {
+    const fields = {
+      name: "Morning check",
+      text: "Look at the garden beds.",
+      schedule: { kind: "every", everyMs: 3_600_000, expr: null, tz: null, at: null, name: null },
+      target: "isolated",
+      delivery: "none",
+    };
+    const stamp = { gatewayId: "gw-1", target: 1 };
+    const update = { type: "updateRoutine", id: "daily", original: fields, edit: fields, stamp };
+    const held = { ...fields, updatedAt: null, change: "change-1" };
+    expect(parseBridgeCommand({ ...update, expected: held })).toMatchObject({ expected: held });
+    const before = parseBridgeCommand({ ...update, expected: { ...fields, updatedAt: null } });
+    expect(before).toMatchObject({ expected: { updatedAt: null } });
+    expect((before as { expected: object }).expected).not.toHaveProperty("change");
+    expect(() => parseBridgeCommand({ ...update, expected: { ...held, change: "" } })).toThrow(
+      "invalid routine change",
+    );
   });
 });
 

@@ -4,6 +4,7 @@
 import {
   initialState,
   type Bot,
+  type BotTeam,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -141,11 +142,11 @@ function view(state: ClawtrateState, nav: Partial<RoutinesNav> = {}): string {
 }
 const draw = (chosen: string | null = null) => view(stateOf(LISTED), { bot: chosen });
 
-const editor = (editing?: Routine) => {
+const editor = (editing?: Routine, given?: ClawtrateState) => {
   // A dialog notes what had focus as it opens.
   vi.stubGlobal("document", { activeElement: null });
   onTestFinished(() => void vi.unstubAllGlobals());
-  const state = stateOf(editing === undefined ? LISTED : [editing]);
+  const state = given ?? stateOf(editing === undefined ? LISTED : [editing]);
   return render(
     state,
     createElement(Editor, {
@@ -169,8 +170,8 @@ describe("the Routines page on the engine", () => {
     const engine = draw();
     expect(engine).toContain("New routine");
     expect(rows(engine)).toEqual([
-      "Morning check runs on schedule: true",
-      "Brought over runs on schedule: false",
+      "Morning check, Otto, runs on schedule: true",
+      "Brought over, Otto, runs on schedule: false",
     ]);
     expect(engine.match(/data-testid="routine-row"/g)).toHaveLength(2);
   });
@@ -196,6 +197,96 @@ describe("the Routines page on the engine", () => {
     const ran = { ...LISTED[0]!, lastRunAt: Date.now() - 60_000, lastStatus: "ok" as const };
     const label = view(stateOf([ran])).match(/aria-label="(Morning check[^"]*)"/)?.[1];
     expect(label).toMatch(/started$/);
+  });
+
+  it("#6705: History and run details identify a manual attempt beside the scheduled report at the same time", () => {
+    const scheduled = run({ turn: "done", summary: "Watered." });
+    const skipped = run({
+      runId: "extra",
+      runAt: scheduled.runAt,
+      manual: true,
+      status: "skipped",
+      error: "Its last run has not finished.",
+    });
+    const failed = run({ runId: "retry", manual: true, status: "error", error: "No water." });
+    const recovered = run({ runId: "again", manual: true, turn: "done", summary: "Recovered." });
+    const rows = [scheduled, skipped, failed, recovered];
+    answer(rows.map((each) => ({ ...each, name: "Morning check", botId: "otto" })));
+    const state = stateOf(LISTED);
+    const routinePage = view(state, { routine: "r1" });
+    expect(routinePage.match(/ · Started by hand<\/span>/g)).toHaveLength(3);
+    const history = view(state, { mode: "history" });
+    expect(history.match(/>Otto · Started by hand · <span/g)).toHaveLength(3);
+    const labels = history.match(/aria-label="Morning check, Otto,[^"]+"/g);
+    expect(labels).toHaveLength(4);
+    expect(labels![0]).not.toContain("Started by hand");
+    expect(labels![1]).toContain("Started by hand, Skipped: Its last run has not finished.");
+    expect(labels![2]).toContain("Started by hand, Failed: No water.");
+    expect(labels![3]).toContain("Started by hand, Recovered.");
+    for (const each of rows) {
+      const detail = view(state, { routine: "r1", run: each });
+      expect(detail.includes(" · Started by hand</p>")).toBe(each.manual);
+    }
+  });
+
+  it("#6494: a brief routine's run that posted no brief says so in the list, its runs and History", () => {
+    const ran = {
+      ...LISTED[0]!,
+      lastRunAt: Date.now() - 60_000,
+      lastStatus: "ok" as const,
+      lastTurn: "no-brief" as const,
+    };
+    const list = view(stateOf([ran]));
+    expect(list).toContain("Otto · Every hour · Last run posted no brief");
+    expect(list).toMatch(/aria-label="Morning check[^"]*, no brief posted"/);
+    expect(list).not.toMatch(/failed/);
+    // A run that sent words and no brief keeps them beside it.
+    const worded = { turn: "no-brief", summary: "Your brief is ready." } as const;
+    const runs = [run({ turn: "no-brief" }), run({ ...worded, runId: "run-2", runAt: 1 })];
+    answer(runs.map((each) => ({ ...each, name: "Morning check", botId: "otto" })));
+    expect(view(stateOf([ran]), { routine: "r1" }).match(/>No brief posted</g)).toHaveLength(2);
+    const history = view(stateOf([ran]), { mode: "history" });
+    expect(history).toContain(">No brief posted<");
+    expect(history).toContain(">No brief posted · Your brief is ready.<");
+    expect(history).not.toContain("Done");
+  });
+
+  it("#6493: History shows Stopped before the lead's earlier reply on screen and in its label", () => {
+    const summary = "I will check the garden before posting.";
+    const stopped = {
+      ...run({ turn: "stopped", sessionKey: "garden", summary }),
+      name: "Morning check",
+      botId: "otto",
+    };
+    answer([stopped]);
+    const state = stateOf(LISTED);
+    expect(view(state, { routine: "r1" })).toContain(">Stopped<");
+    const history = view(state, { mode: "history" });
+    expect(history).toContain(`>Stopped · ${summary}<`);
+    expect(history).toContain(`, Stopped · ${summary}"`);
+    expect(history).not.toContain("Waiting for you");
+  });
+
+  it("#6493: History keeps a silent stop separate from a completed run and a helper wait", () => {
+    const runs = [
+      run({ turn: "stopped" }),
+      run({ turn: "done", runId: "done", summary: "Watered the garden." }),
+      run({
+        turn: "running",
+        runId: "live",
+        sessionKey: "garden",
+        waiting: true,
+        waitingSessionKey: "tools",
+      }),
+    ];
+    answer(runs.map((each) => ({ ...each, name: "Morning check", botId: "otto" })));
+    const history = view(stateOf(LISTED), { mode: "history" });
+    expect(history).toContain(">Stopped<");
+    expect(history).toMatch(/aria-label="Morning check, Otto, [^"]+, Stopped"/);
+    expect(history).toContain(">Watered the garden.<");
+    expect(history).toContain('data-tone="warn">Waiting for you<');
+    expect(history).toMatch(/aria-label="Morning check, Otto, [^"]+, Watered the garden\."/);
+    expect(history).toMatch(/aria-label="Morning check, Otto, [^"]+, Waiting for you"/);
   });
 
   it("#2532: a run whose computer disconnected says so, and isn't said to have failed", () => {
@@ -238,6 +329,49 @@ describe("the Routines page on the engine", () => {
     const here = view({ ...stateOf([waits]), workMachines: [{ ...machine, connected: true }] });
     expect(here).toContain("Running now");
     expect(here).not.toContain("Waiting for Spare laptop");
+  });
+
+  it("#6493: Schedule, Runs and the lead's conversation name the helper who needs a decision", () => {
+    const pending = run({
+      sessionKey: "garden",
+      turn: "running",
+      waiting: true,
+      waitingSessionKey: "tools",
+    });
+    const routine = {
+      ...LISTED[0]!,
+      lastRunAt: pending.runAt,
+      lastStatus: "ok" as const,
+      lastTurn: "running" as const,
+      waitingSessionKey: "tools",
+      waitingOnHelper: true as const,
+    };
+    const state = stateOf([routine]);
+    state.bots = [bot, { ...bot, id: "fern", name: "Fern" }];
+    state.tasksByBot = {
+      otto: [{ botId: "otto", key: "garden", status: "running" } as Task],
+      fern: [{ botId: "fern", key: "tools", status: "waiting" } as Task],
+    };
+    const conversation = {
+      status: "kept",
+      message: "Check the garden",
+      items: [],
+      omitted: 0,
+      waiting: false,
+    };
+    for (const nav of [{}, { routine: "r1" }, { routine: "r1", run: pending }]) {
+      answer([pending], "run" in nav ? conversation : undefined);
+      const page = view(state, nav);
+      expect(page).toContain("Waiting for you");
+      expect(page).toContain("Open Fern&#x27;s chat");
+      expect(page).not.toContain("Open Otto&#x27;s chat");
+      if ("run" in nav) expect(page).toContain("Check the garden");
+    }
+    state.tasksByBot = { otto: state.tasksByBot.otto! };
+    answer([pending]);
+    const missing = view(state);
+    expect(missing).toMatch(/<button[^>]*disabled=""[^>]*>Chat unavailable<\/button>/);
+    expect(missing).not.toContain("Open chat");
   });
 
   it("F-190: the routine list points to the chat waiting for you", () => {
@@ -296,6 +430,34 @@ describe("the Routines page on the engine", () => {
     const gone = page(one("task-9"));
     expect(gone).toContain("Runs in one task.");
     expect(gone).not.toContain("task-9");
+  });
+
+  it("#6709: a new task is explained while runs load, without linking a skipped or missing chat", () => {
+    const on = LISTED[0]!;
+    const tasks = [{ key: "old", botId: "otto", title: "Garden" } as Task];
+    const page = (each: Routine) => view(stateOf([each], { tasks }), { routine: each.id });
+    const next = "The next answer will be in a new task under Otto.";
+    expect(page(on)).toContain(next);
+    const skipped = run({ status: "skipped", sessionKey: "old", error: "Busy." });
+    answer([skipped]);
+    expect(page(on)).not.toContain("Open latest chat");
+    // Never substitute an older chat for a latest one that is gone.
+    answer([
+      run({ runId: "gone", turnId: "turn-2", sessionKey: "gone" }),
+      run({ runId: "old", turnId: "turn-1", sessionKey: "old" }),
+    ]);
+    expect(page(on)).toContain(next);
+    expect(page(on)).not.toContain("Open latest chat");
+    const theirs = { ...on, cantReword: true as const };
+    expect(page({ ...theirs, whose: { name: "Sam" } })).toContain(
+      "The next answer will be in a new task for Sam.",
+    );
+    expect(page(theirs)).toContain("The next answer will be in a new task.");
+    // Not on an engine, which is said by its absence.
+    const here = stateOf([on], { tasks });
+    const { engine: _, ...connection } = here.connection;
+    expect(view({ ...here, connection }, { routine: on.id })).not.toContain("The next answer");
+    expect(page({ ...on, enabled: false, pausedReason: "team" })).not.toContain("The next answer");
   });
 
   /** Noon on Wed, Dec 16, 2026 here, a one-time routine due at 9:00 that day, and its bot's folder. */
@@ -523,6 +685,25 @@ describe("the Routines page on the engine", () => {
     for (const html of [page, sent, gone]) expect(html).not.toMatch(/gateway/i);
   });
 
+  it("#6427: the editor says a routine changed elsewhere though its fields came back, on an engine that keeps guards", () => {
+    vi.stubGlobal("document", { activeElement: null });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const opened = { ...LISTED[0]!, change: "change-1" };
+    // Renamed and named back elsewhere: the same fields, a later change.
+    const now = { ...opened, change: "change-3" };
+    const drawn = (routineGuards: boolean) => {
+      const state = stateOf([now], { connection: { routineGuards } });
+      const target = { mode: "edit", routine: opened } as const;
+      return render(
+        state,
+        createElement(Editor, { state, target, onClose: () => {}, onSaved: () => {} }),
+      );
+    };
+    expect(drawn(true)).toContain('data-testid="editor-changed"');
+    // An engine that doesn't hold a write to its change compares the fields, as before.
+    expect(drawn(false)).not.toContain('data-testid="editor-changed"');
+  });
+
   it("says what the editor can't change of a schedule it can't edit", () => {
     // Every 90 seconds: no count of minutes or hours the editor offers.
     const odd = { ...LISTED[0]!, schedule: { ...LISTED[0]!.schedule, everyMs: 90_000 } };
@@ -534,4 +715,43 @@ describe("the Routines page on the engine", () => {
         "instruction here. To run it at other times, make a new routine and delete this one.",
     );
   });
+});
+
+it("#6762: before saving, the editor distinguishes a fresh task, a reused task and a missing chat", () => {
+  const current = routine("garden", "Count the plants", true);
+  const state = stateOf([current]);
+  state.bots = [{ ...bot, permissions: "ask" }];
+  const created = editor(undefined, state);
+  expect(created).toContain("The next answer will be in a new task under Otto.");
+  const footer = created.match(/<footer[^>]*>(.*?)<\/footer>/)?.[1] ?? "";
+  expect(footer).toMatch(/routine-summary.*Otto asks before changes.*Bot settings.*Create routine/);
+  expect(editor(current, state)).toContain("Otto asks before changes");
+  current.target = "other";
+  expect(editor(current, state)).toContain("the same task under Otto");
+  current.sharedSessionKey = "not-listed";
+  expect(editor(current, state)).toContain("The destination chat isn&#x27;t available");
+});
+
+it("#6762: the original chat and its bots are named, with no promise before the engine has checked its team", () => {
+  const current = routine("garden", "Weekly count", true);
+  current.target = "other";
+  current.sharedSessionKey = "original";
+  const task = {
+    key: "original",
+    title: "Review",
+    botId: bot.id,
+    teamChat: { teamId: "garden", route: "lead", botIds: [bot.id, "june"], atWork: false },
+  } as Task;
+  const state = stateOf([current], { tasks: [task] });
+  state.bots = [bot, { ...bot, id: "june", name: "June" }, { ...bot, id: "pip", name: "Pip" }];
+  state.botTeams = [
+    {
+      id: "garden",
+      name: "Review of the garden beds, supplies and planting plan",
+      members: [{ botId: bot.id }, { botId: "pip" }],
+    } as BotTeam,
+  ];
+  const html = editor(current, state);
+  expect(html).toContain("It uses “Review”, with Otto and June.");
+  expect(html).not.toContain("The next answer will be");
 });

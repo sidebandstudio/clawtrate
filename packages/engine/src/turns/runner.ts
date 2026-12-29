@@ -4,7 +4,8 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { folderHolds } from "./retry.ts";
-import { mayGoAgain, PROGRAM_ENDED_WAIT_MS, startsLater } from "./recovery.ts";
+import { atStart, mayGoAgain, PROGRAM_ENDED_WAIT_MS, startsLater } from "./recovery.ts";
+import { runsFast } from "./runs-fast.ts";
 import { isAbsolute, join, sep } from "node:path";
 import {
   asksHeld,
@@ -28,6 +29,7 @@ import {
   serverForm,
   SignInNeededError,
   asksNotYet,
+  NotTakenError,
   TOOL_SERVER_NAME,
   unenforced,
   untriedLine,
@@ -72,6 +74,7 @@ import type {
   FailureKind,
   Message,
   Payload,
+  SentFor,
   StateView,
   Task,
   TaskLink,
@@ -97,6 +100,7 @@ import {
 import { refusedAccess } from "../tools/google.ts";
 import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
+import { scheduledTeamOf, teamRunRefusal } from "../checkins/team-target.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
 import { googleRunRefused } from "../connections/google-models.ts";
@@ -130,10 +134,23 @@ import {
 import type { LimitReads } from "../subscriptions/limit-reads.ts";
 import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
-import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
+import {
+  canAskEveryTime,
+  canAskEveryTimeNow,
+  canAskFirst,
+  type AgentWork,
+} from "../agents/setup.ts";
 import { notYetLine, notYetThere } from "../bots/ask-words.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
-import { personCanSendAgain, stoppedUnsaidLine, whyNotRunnable } from "./commands.ts";
+import {
+  NOT_AS_IT_RAN,
+  personCanSendAgain,
+  runsWithoutModel,
+  saysNo,
+  stoppedUnsaidLine,
+  movedSince,
+  whyNotRunnable,
+} from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
 import { prepareReports } from "../bots/hold-windows.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
@@ -150,6 +167,7 @@ import type { TaskFiles } from "./files.ts";
 import type { UsageReading } from "./usage.ts";
 import { chatNoteText, taskHistory } from "./chat-note.ts";
 import { briefHandoff, lateRepliesHandoff } from "./handoff.ts";
+import { requestFilesText } from "./request-files.ts";
 import { TaskAnswer } from "./task-result.ts";
 import type { ChatReadOf } from "@clawtrate/core/chat-service";
 import type { LimitedInput, LimitedTurn } from "../chat/limited.ts";
@@ -311,12 +329,15 @@ export const SETTINGS_CHANGED_LINE = settingsChangedLine(true);
  * What a turn runs on as the record has it now, for a task: its bot's agent, subscription (its
  * agent's default when the one it names is not of its agent, as `resolveBot` takes it), model,
  * effort, speed, permissions and model choice, and the task's own model. Compared before and
- * after a bot is resolved, to tell whether any of them changed meanwhile.
+ * after a bot is resolved, to tell whether any of them changed meanwhile. What a message that waited
+ * was sent for, by its turn, stands in place of those the bot and task have now.
  */
-function settingsOf(state: StateView, taskId: string, botId: string) {
-  const row = state.bot(botId);
+function settingsOf(state: StateView, taskId: string, botId: string, turnId: string) {
+  const bot = state.bot(botId);
   const task = state.task(taskId);
-  if (row === undefined || task === undefined) return undefined;
+  if (bot === undefined || task === undefined) return undefined;
+  const sent = state.sentFor(turnId);
+  const row = sent === undefined ? bot : { ...bot, ...sent, modelSubscription: sent.subscription };
   const named = state.subscription(row.subscription);
   const subscription = named?.agent === row.agent ? row.subscription : row.agent;
   const { agent, model, effort, fast, permissions, modelSubscription, rules, askFirst } = row;
@@ -328,13 +349,23 @@ function settingsOf(state: StateView, taskId: string, botId: string) {
     fast,
     permissions,
     modelSubscription,
-    taskModel: task.model,
+    taskModel: (sent ?? task).model,
     rules,
     askFirst,
   };
 }
 
 type RunSettings = ReturnType<typeof settingsOf>;
+
+/**
+ * How long until another computer is asked again whether it is signed in, while a message asks where
+ * to go because it wasn't: twice as long after each look, up to the most.
+ */
+const HELD_LOOK_FIRST_MS = 60_000;
+const HELD_LOOK_MOST_MS = 15 * 60_000;
+
+/** What moves a bot: back to what a turn that asks was sent for, it can run there after all. */
+const LETS_GO: ReadonlySet<string> = new Set(["bot.subscribed", "bot.set", "bot.relocated"]);
 
 /** An ordinary run already set to ask can keep asking if that alone was switched off. */
 function settingsMatch(before: RunSettings, now: RunSettings, keepAsking = false): boolean {
@@ -440,12 +471,21 @@ export interface TurnRunnerOptions {
   hasOnlyFree?: (agent: unknown) => boolean;
   agents: ReadonlyMap<string, AgentAdapter>;
   /**
+   * The sign-ins of the subscriptions here (`AgentWork`): a message that waited goes to one its bot
+   * has left only once a look found that very one signed in. Without it, none is held to that.
+   */
+  signIns?: Pick<AgentWork, "isSignedIn" | "lookAt">;
+  /**
    * Undefined when the bot is gone; for a turn, given its task. With `current`, the engine's own
    * (`createBotResolver`): a setup it resolved is held to the record's settings for the bot now
    * before a turn begins.
    */
-  resolveBot: ((botId: string, taskId?: string) => Promise<BotSetup | undefined>) & {
-    current?(botId: string): BotSettingsNow | undefined;
+  resolveBot: ((
+    botId: string,
+    taskId?: string,
+    sent?: SentFor,
+  ) => Promise<BotSetup | undefined>) & {
+    current?(botId: string, sent?: SentFor): BotSettingsNow | undefined;
     missing?(botId: string): string | undefined;
     /** As a turn resolves it, with nothing recorded; without it the resolver itself. */
     preview?(botId: string, taskId: string): BotSetup | undefined;
@@ -499,7 +539,8 @@ export interface TurnRunnerOptions {
     | "sendsFiles"
     | "models"
     | "canAskEveryTimeNow"
-  >;
+  > &
+    Partial<Pick<MachineHub, "signIns" | "look">>;
   /** A machine's name now, which the line of a turn it was cut off from says. */
   machineName?(machineId: string): string | undefined;
   /**
@@ -552,6 +593,8 @@ export interface EngineCall {
   readonly refused?: true;
   /** With `refused`, when it was for the message's files: why. */
   readonly refusedFiles?: FilesRefused;
+  /** What a refused call's row says in place of what the bot was told (`ToolRefusal.forPerson`). */
+  readonly forPerson?: string;
   /** The task the call has started, told while it still waits (`message_bot`). */
   readonly startedTaskId?: string;
 }
@@ -646,6 +689,14 @@ export interface TurnRunner {
    */
   leaveEnded(on: boolean): void;
   /**
+   * Writes now what the runs going on have shown and not written yet, and ends none of them. The
+   * engine's own close asks for it in the same step in which its record stops taking commands: by
+   * `close`, which comes after, nothing can be written.
+   */
+  save(): void;
+  /** Sign-ins have changed: a turn that asks where to go runs once it can on what it was sent for. */
+  lookAtHeld(): void;
+  /**
    * Closes the bot's open sessions, whose programs run in its folder; resolves once they have
    * closed. Windows refuses to move a folder a program is running in.
    */
@@ -718,7 +769,8 @@ function choiceFor(
   const asked = task.fast ?? bot.fast ?? false;
   const entry = entryFor(models, model);
   const listed = there === undefined || models !== null;
-  const fast = asked && (listed ? entry?.fast === true : there.hasSpeedOption);
+  const fast =
+    asked && runsFast({ listed, fast: entry?.fast, speedOption: there?.hasSpeedOption }) === true;
   return {
     choice: {
       ...(model === undefined ? {} : { model }),
@@ -1126,8 +1178,8 @@ interface Held {
   readonly session: AgentSession;
   /** Why its program ended by itself, once it has. */
   over?: TurnFailure;
-  /** The model the program said this session runs on, once it said one. */
-  ranModel?: string;
+  /** What the program reported for this session, until a turn overrides it. */
+  report?: { agentSessionId: string; model?: string; effort?: string };
   /**
    * Opened for one turn that only answers (`BotSetup.onlyAnswers`): the empty folder made for it,
    * which goes with it. Nothing it says of itself is the bot's or the task's.
@@ -1260,8 +1312,8 @@ interface Running {
   /** Makes each report's command id. */
   count: number;
   session?: Held;
-  /** The agent said it started: from then on it can be stopped or steered. */
-  started: boolean;
+  /** Confirmed for this prompt only, after any settings changed. */
+  settings?: Extract<AgentEvent, { type: "turn_settings" }>;
   /** The agent has answered: its subscription is in use. */
   answered: boolean;
   /** What the session knows once the agent has taken this turn and its note. */
@@ -1298,6 +1350,10 @@ interface Running {
   asks?: { of?: ChatReadOf | undefined; said?: true };
   /** The agent's requests it is waiting on, each with the work item it names. */
   readonly asking: Map<string, AskedCall>;
+  /** The private answers it was given, by the effect that hands each over: here alone, until then. */
+  readonly privateAnswers: Map<string, RequestAnswer>;
+  /** The private answers its program takes once it has those to what it asked with them. */
+  readonly together: Set<string>;
   /** The agent's work items under way, each with the one it was made in (`WorkItemEvent.within`). */
   readonly going: Map<string, string | undefined>;
   /** It said something since it last asked: at work, not waiting. */
@@ -1341,6 +1397,8 @@ interface Running {
   readonly whole: Set<string>;
   /** What of its words is the answer, and what progress on the way. */
   readonly answer: TaskAnswer;
+  /** A stream the adapter closed only because its turn ended. */
+  unfinished?: true;
   /** A message held unwritten while its words so far repeat the turn's last (`onMessage`). */
   echo?: string;
   /** The held message is whole: only the start of the turn's last words, as a cut one closes. */
@@ -1384,7 +1442,6 @@ function newRunning(id: string, taskId: string): Running {
     prefix: id,
     sending: false,
     count: 0,
-    started: false,
     answered: false,
     ...newMarks(),
     stopRequested: false,
@@ -1393,6 +1450,8 @@ function newRunning(id: string, taskId: string): Running {
     steers: new Set(),
     ended: false,
     asking: new Map(),
+    privateAnswers: new Map(),
+    together: new Set(),
     going: new Map(),
     stirred: false,
     waits: new Map(),
@@ -1558,6 +1617,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const existed = known?.existed ?? call.existed;
     const refused = known?.refused ?? call.refused;
     const refusedFiles = known?.refusedFiles ?? call.refusedFiles;
+    const forPerson = known?.forPerson ?? call.forPerson;
     const startedTaskId = known?.startedTaskId ?? call.startedTaskId;
     if (
       known !== undefined &&
@@ -1565,6 +1625,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       known.existed === existed &&
       known.refused === refused &&
       known.refusedFiles === refusedFiles &&
+      known.forPerson === forPerson &&
       known.startedTaskId === startedTaskId
     )
       return;
@@ -1574,6 +1635,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(existed === true ? { existed } : {}),
       ...(refused === true ? { refused } : {}),
       ...(refusedFiles === undefined ? {} : { refusedFiles }),
+      ...(forPerson === undefined ? {} : { forPerson }),
       ...(startedTaskId === undefined ? {} : { startedTaskId }),
     };
     turn.engine.set(call.itemId, kept);
@@ -1806,6 +1868,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const dropEcho = (turn: Running): void => {
     if (turn.echo !== undefined && turn.answer.said !== undefined) dropUnwritten(turn, turn.echo);
   };
+
+  // A stream across the choice or the end cannot prove a whole reply after the choice.
+  const hasUnfinishedMessage = (turn: Running) =>
+    turn.unfinished ||
+    turn.echo !== undefined ||
+    [...turn.written.keys()].some((id) => id.startsWith(`${turn.prefix}/`) && !turn.whole.has(id));
+
   /** Whole words held as the start of the turn's last are written once it goes on or finishes. */
   const releaseEcho = (turn: Running): void => {
     const held = turn.echo === undefined ? undefined : turn.unwritten.get(turn.echo);
@@ -1850,6 +1919,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /** The ends of the runs left as they are (`leaveEnded`), while that is on. */
   let endsLater: Map<Running, () => void> | undefined;
 
+  /** Nobody can tell of the answers `turn` holds together. A write that fails is the next start's. */
+  const unsureOf = (turn: Running): void => {
+    const requestIds = [...turn.together];
+    turn.together.clear();
+    if (requestIds.length === 0) return;
+    const said = { turnId: turn.id, requestIds, delivery: "unsure" };
+    commitAs(turn.taskId, `${turn.id}:${requestIds.join()}:unsure`, "request.delivered", said);
+  };
+
   const finish = (
     turn: Running,
     status: "finished" | "stopped" | "failed",
@@ -1879,6 +1957,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // However it ends: what was shown live, its last piece included, stays. A repeat held back
     // was not shown. Whole words of a run that finished were not cut short: they are its own.
     if (status === "finished") releaseEcho(turn);
+    const reply = turn.answer.questionReply;
+    const linked = reply && !hasUnfinishedMessage(turn);
     dropEcho(turn);
     writeUnwritten(turn);
     // A time without its zone would be read in this computer's: it is taken as none.
@@ -1924,17 +2004,31 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     }
     markProgress(turn, turn.answer.end(), false);
+    // ACP applies its settings after opening. Its startup model is never a prompt report,
+    // including on an older machine that sends no turn settings.
+    const { session } = turn;
+    const { model: ranModel, effort: ranEffort } = turn.settings ?? session?.report ?? {};
     // Its open items and requests are settled in the same commit.
     report(turn, "turn.end", {
+      ...(linked && reply),
       status,
       ...failed,
       ...(turn.delegated && { delegated: true }),
       ...(turn.replyBack && { answerIds: turn.answer.ids }),
       ...(turn.usage.size > 0 && { usage: [...turn.usage.values()] }),
-      ...(turn.session?.ranModel !== undefined && { ranModel: turn.session.ranModel }),
+      ...(ranModel !== undefined && { ranModel }),
+      ...(ranEffort !== undefined && { ranEffort }),
     });
+    // Its program never had these, unless it is on a machine that didn't say. As the engine closes,
+    // the next start says so.
+    if ((session?.unconfirmed ?? 0) > 0) unsureOf(turn);
+    else if (!closing)
+      for (const requestId of turn.together)
+        commitAs(turn.taskId, `${turn.id}:${requestId}:forward`, "request.forward", {
+          turnId: turn.id,
+          requestId,
+        });
     // A skill the agent wrote in one program's place gets its link in the other's.
-    const { session } = turn;
     const here = session !== undefined && session.machine === undefined;
     if (here && session.ownFolder === undefined) void linkFor(turn, session.botId);
     sayLearned(turn);
@@ -1965,6 +2059,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     turn.markStarted(); // What waits for a start that will not come goes on.
     turn.markEnded();
+  };
+
+  /**
+   * Whether `turn` is of a routine's run that may not go on in its team chat as that is now
+   * (`teamRunRefusal`): ended then, failed with that reason, or as stopped once a Stop was asked.
+   * One the routine's hold ended in the record is over here too, whatever its team is by now.
+   */
+  const endedForTeam = (turn: Running): boolean => {
+    const { stale, status } = record.view((state) => ({
+      stale: teamRunRefusal(state, turn.id),
+      status: state.turn(turn.id)?.status,
+    }));
+    const over = status !== undefined && status !== "running";
+    if (stale === undefined && !over) return false;
+    if (over || calledOff(turn, turn.taskId)) finish(turn, "stopped");
+    else finish(turn, "failed", { kind: "other" }, stale);
+    return true;
   };
 
   /** A restart's attempt ended before its input went, as the restart ends a turn (`turn.restart.end`). */
@@ -1999,7 +2110,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(after !== undefined && { after }),
     })?.events.some((event) => event.kind === "turn.requeued");
     if (requeued !== true) {
-      if (turn.stopRequested) return finish(turn, "stopped");
+      // The link can go before the worker delivers the Stop.
+      if (turn.stopRequested || record.view((state) => state.turn(turn.id)?.stopRequested))
+        return finish(turn, "stopped");
       return finish(turn, "failed", { kind: "other" }, line);
     }
     turn.ended = true;
@@ -2043,9 +2156,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.answer.heard();
     // As before its session opened: a Stop, a steer or its machine's going finds it so.
     delete turn.session;
+    delete turn.settings;
     delete turn.told;
     delete turn.tellsText;
-    turn.started = false;
     turn.sending = false;
     const { markStarted, markEnded } = turn;
     Object.assign(turn, newMarks());
@@ -2268,7 +2381,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const carry = async (turn: Running, held: Held, message: Message) => {
     if (files === undefined || message.files.length === 0) return [];
     // Files between bots on two computers go nowhere yet (`tools/message-bot.ts`).
-    if (message.fromBot !== null) throw new LineError(NO_FILES_THERE);
+    if (message.fromBot !== null && message.checkInId === null) throw new LineError(NO_FILES_THERE);
     const moved = (turn.carrying = new AbortController());
     try {
       const ids = message.files.map((file) => file.id);
@@ -2321,6 +2434,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.rest?.(waits);
   };
 
+  /** Only the helpers of this run that are idle with no answer on its way to them. */
+  const blockedTurns = (source: Running): string[] =>
+    record.view((state) => {
+      const blocked: string[] = [];
+      for (const handoff of state.handoffsOf(source.id)) {
+        const turn = active.get(handoff.taskId);
+        if (!turn || turn.id !== handoff.turnId || turn.ended || turn.waitingSince === undefined)
+          continue;
+        const requests = [...turn.asking.keys(), ...turn.waits.keys()];
+        if (requests.every((id) => state.request(turn.id, id)?.status === "open"))
+          blocked.push(turn.id);
+      }
+      return blocked;
+    });
+
   /**
    * Stops each running turn whose age by the clock is past the engine's limit as it is now: the
    * whole run from when it began, time the computer slept included, but for the time it waited on
@@ -2332,7 +2460,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (turn.ended || turn.limitReached || turn.startedAt === undefined) continue;
       if ((turn.waitingSince ?? clock.now()) - turn.startedAt - turn.waited < limit) continue;
       turn.limitReached = true;
-      commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", { turnId: turn.id });
+      commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", {
+        turnId: turn.id,
+        blocked: blockedTurns(turn),
+      });
     }
   };
   /**
@@ -2380,11 +2511,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     void closeSession(turn.taskId, held);
   };
   /** Counts input given to a machine until the machine says how it went. */
-  const unconfirmedUntil = async (held: Held, given: Promise<void>): Promise<void> => {
+  const unconfirmedUntil = async <T>(held: Held, given: Promise<T>): Promise<T> => {
     if (held.machine === undefined) return given;
     held.unconfirmed += 1;
     try {
-      await given;
+      return await given;
     } finally {
       held.unconfirmed -= 1;
     }
@@ -2413,6 +2544,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Each attempt's replies are its own: one a restart put back never takes an earlier one's.
     const messageId = `${turn.prefix}/${event.id}`;
     if (turn.whole.has(messageId)) return;
+    if (event.unfinished) turn.unfinished = true;
     // Words that so far repeat the turn's last words, with nothing between, wait until they are
     // whole: the same words again are left out, and the words said first stand for them (#4745).
     // Words that turn out to be new are shown and written from then on, all of them so far.
@@ -2513,6 +2645,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   const onSession = (taskId: string, held: Held, event: SessionEvent): void => {
+    // A replacement can keep the same conversation id. Forget both fields even if
+    // the new program says nothing, including for a session that only answers.
+    if (
+      event.retired ||
+      event.conversationGone ||
+      (event.agentSessionId !== undefined && event.agentSessionId !== held.report?.agentSessionId)
+    ) {
+      delete held.report;
+      const turn = active.get(taskId);
+      if (turn?.session === held) delete turn.settings;
+    }
     if (event.status === "closed") {
       if (sessions.get(taskId) === held) {
         held.over = event.failure ?? { kind: "process_ended" };
@@ -2551,15 +2694,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       held.carriedTo = undefined;
     }
     const id = event.agentSessionId;
-    if (held.ownFolder !== undefined) {
-      // Of what such a session says of itself, only the model is kept, with what its run used.
-      if (event.model !== undefined) held.ranModel = event.model;
-      return;
-    }
     if (id === undefined) return;
     // A session of a folder no longer confirmed: what it says of itself is not kept, and so never
     // as the new folder's. Checked here, and kept with the folder in the same write, nothing between.
-    if (held.home !== confirmedOn(held.subscription, held.home !== null)) return;
+    if (
+      held.ownFolder === undefined &&
+      held.home !== confirmedOn(held.subscription, held.home !== null)
+    )
+      return;
+    const { model, effort, tier } = event;
+    // Agents that require a model confirm it separately for each prompt. Their opening
+    // settings still describe the session, even when the prompt runs on something else.
+    const report = (held.report ??= { agentSessionId: id });
+    if (!isKnown(held.agent) || runsWithoutModel(held.agent)) {
+      if (model !== undefined) report.model = model;
+      if (effort !== undefined) report.effort = effort;
+    }
+    if (held.ownFolder !== undefined) return;
     // The same session again tells only of a model: Claude Code says the one that answered with
     // its first reply. One report a session carries a model, whichever process says it first, so
     // the record keeps one through resumes and restarts.
@@ -2573,9 +2724,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (isNew && held.carries && !held.tookHistory) {
       commitAs(taskId, owedHistoryId(taskId, id), "turn.history.owed", { taskId });
     }
-    const { model, effort, tier } = event;
-    // What a run on its agent's default model ran on, for its use; said once a session.
-    if (model !== undefined) held.ranModel = model;
     const key =
       model === undefined
         ? `session:${taskId}:${held.subscription}:${id}`
@@ -2678,7 +2826,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     if (notice.kind === "asks_without") {
-      // Said before each message goes; its chat says it once (`turn.asks-without`).
+      // Said before each message goes; kept once, with its chat's one line (`turn.asks-without`).
       const running = active.get(taskId);
       const parts = notice.parts.join(",");
       if (!running || record.view((state) => state.saidWithout(held.botId)) === parts) return;
@@ -2767,6 +2915,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const turn = active.get(taskId);
     // Work that outlives its turn is not the next turn's.
     if (turn === undefined || turn.session !== held || event.turnId !== turn.id) return;
+    if (event.type === "turn_settings") {
+      turn.settings = event;
+      return;
+    }
     if (event.type === "loading") return loading?.set(taskId, event.loading);
     // Kept as the turn ends, in that commit, whatever ends it.
     if (event.type === "usage") {
@@ -2795,10 +2947,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     switch (event.type) {
       case "turn_started":
-        turn.started = true;
         if (turn.told !== undefined) held.told = turn.told;
         turn.markStarted();
-        // A stop sent before the agent had the turn is given once it has it.
+        // A Stop sent as it started is given again: a program may take one only once it has the turn.
         if (turn.stopRequested) interrupt(turn);
         return;
       case "message": {
@@ -2864,12 +3015,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           const call = held.redeem?.(turn.id, event.engineReceipt, itemId);
           if (call !== undefined) markEngine(turn, { ...call, itemId }, false);
         }
+        // A refused call's row says its words for the person; what the bot was told is kept beside.
+        const forPerson = turn.engine.get(itemId)?.forPerson;
         const shown: Payload = {
           itemId,
           kind,
           status,
           title,
-          detail: detail ?? null,
+          detail: forPerson ?? detail ?? null,
+          ...(forPerson !== undefined && { told: detail }),
           ...changed,
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
           ...engineFields(turn.engine.get(itemId)),
@@ -2915,7 +3069,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         if (status === "open") {
           turn.asking.set(requestId, event);
           turn.stirred = false;
-        } else turn.asking.delete(requestId);
+        } else {
+          turn.asking.delete(requestId);
+          if (status === "answered" && kind === "question" && !hasUnfinishedMessage(turn))
+            turn.answer.took(requestId);
+        }
         noteWait(turn);
         report(turn, "turn.request", {
           requestId,
@@ -2992,11 +3150,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     bot: BotSetup,
     adapter: AgentAdapter | undefined,
     machine: string | undefined,
+    resumed: boolean,
   ) => {
     // An agent that asks as its own settings say is given no mode, and its start text names none.
     const ownPermissions = adapter?.capabilities().ownPermissions === true;
     const { permissions: _permissions, ...unmoded } = bot;
-    return situation?.start(task, messages, ownPermissions ? unmoded : bot, machine);
+    return situation?.start(task, messages, ownPermissions ? unmoded : bot, machine, resumed);
   };
 
   // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
@@ -3148,7 +3307,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const onlyAnswers = bot.onlyAnswers !== undefined;
     const ownPermissions = adapter.capabilities().ownPermissions === true;
     const elsewhere = worksElsewhere(machine);
-    const start = onlyAnswers ? undefined : startOf(task, messages, bot, adapter, machine);
+    const start = onlyAnswers
+      ? undefined
+      : startOf(task, messages, bot, adapter, machine, resume !== null);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session. Its calls of the engine's
     // tools are told to this session's turns alone.
@@ -3398,6 +3559,91 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     return onceStarted(held, off);
   };
 
+  /**
+   * Whether the message of `turn` can't run on what it was `sent` for: that subscription is gone or
+   * isn't known to be signed in, or its program can't be held to ask, which its bot does now and
+   * didn't then. "unchecked": nothing has looked at that sign-in yet, as after a restart. Only while
+   * its bot runs on something else: on the same one its run says what is wrong.
+   */
+  const cantRunAsSent = (
+    turn: { id: string; taskId: string },
+    sent: SentFor,
+  ): boolean | "unchecked" => {
+    const { moved, gone, asks } = record.view((state) => ({
+      moved: movedSince(state, turn),
+      gone: state.subscription(sent.subscription) === undefined,
+      asks: state.bot(state.task(turn.taskId)?.botId ?? "")?.permissions === "ask",
+    }));
+    if (!moved) return false;
+    if (gone || (asks && !sent.asks && !canAskFirst(agents, sent.agent))) return true;
+    if (sent.worksOn === null) {
+      const signedIn = options.signIns?.isSignedIn(sent.subscription) ?? true;
+      return signedIn === "unchecked" ? signedIn : !signedIn;
+    }
+    // A machine says only its agents' own sign-ins.
+    if (sent.subscription !== sent.agent) return true;
+    const found = machines?.signIns?.(sent.worksOn)?.[sent.agent] ?? "unchecked";
+    return found === "unchecked" ? found : found !== "ready";
+  };
+  /** The same once a sign-in nothing has looked at was, or couldn't be: then it can't. */
+  const stuck = async (turn: Running, sent: SentFor): Promise<boolean> => {
+    if (cantRunAsSent(turn, sent) === "unchecked") {
+      if (sent.worksOn === null) await options.signIns?.lookAt(sent.subscription);
+      else await machines?.look?.(sent.worksOn, true);
+      if (closing) throw new EngineClosingError();
+    }
+    return cantRunAsSent(turn, sent) !== false;
+  };
+
+  const heldTurns = () =>
+    record.view((state) => state.unfinishedTurns()).filter((turn) => turn.meantFor !== undefined);
+
+  /** The connected computers whose own sign-in a message that asks where to go waits for. */
+  const signedOutThere = (): string[] => {
+    const there = heldTurns().flatMap(({ id }) => {
+      const sent = record.view((state) => state.sentFor(id));
+      if (sent?.worksOn == null || sent.subscription !== sent.agent) return [];
+      const ready = machines?.signIns?.(sent.worksOn)?.[sent.agent] === "ready";
+      return !ready && machines?.linked(sent.worksOn) ? [sent.worksOn] : [];
+    });
+    return [...new Set(there)];
+  };
+  /**
+   * A computer says its sign-ins as it connects and when it is asked, never by itself: it is asked
+   * again while a message waits for one, and left alone once none does.
+   */
+  let heldLookIn = HELD_LOOK_FIRST_MS;
+  let cancelHeldLook: (() => void) | undefined;
+  const watchHeld = (): void => {
+    if (cancelHeldLook !== undefined || closing) return;
+    if (signedOutThere().length === 0) {
+      heldLookIn = HELD_LOOK_FIRST_MS;
+      return;
+    }
+    cancelHeldLook = clock.after(heldLookIn, () => {
+      cancelHeldLook = undefined;
+      heldLookIn = Math.min(heldLookIn * 2, HELD_LOOK_MOST_MS);
+      void Promise.all(signedOutThere().map((id) => machines?.look?.(id))).then(lookAtHeld);
+    });
+  };
+  const stopHeldLook = (): void => {
+    cancelHeldLook?.();
+    cancelHeldLook = undefined;
+  };
+
+  /** Starts what asks where to go and can run on what it was sent for again. */
+  const lookAtHeld = (): void => {
+    if (closing) return;
+    for (const turn of heldTurns()) {
+      const sent = record.view((state) => state.sentFor(turn.id));
+      if (sent === undefined || cantRunAsSent(turn, sent) !== false) continue;
+      commitAs(turn.taskId, `${turn.id}:unhold:${randomUUID()}`, "turn.unhold", {
+        turnId: turn.id,
+      });
+    }
+    watchHeld();
+  };
+
   const run = async (turn: Running): Promise<void> => {
     const { queuedTask, messages, waiting, attempt } = record.view((state) => ({
       queuedTask: state.task(turn.taskId),
@@ -3429,6 +3675,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
       if (!machines.linked(machine)) return;
     }
+    // Never on what its bot moved to since it was sent: when it can't run on what it was sent for,
+    // it asks, and stays with its files. What was sent after it doesn't wait for the answer.
+    // One sent again as a run that ended signed out asks nothing: it goes there or not at all, below.
+    const { sent, heldTo } = record.view((state) => ({
+      sent: state.sentFor(turn.id),
+      heldTo: state.heldTo(turn.id),
+    }));
+    if (sent !== undefined && heldTo === undefined && (await stuck(turn, sent))) {
+      // Its machine went meanwhile: it waits for that one, and is looked at again then.
+      if (machine !== undefined && !machines?.linked(machine)) return;
+      mustCommit(turn.taskId, `${turn.id}:hold:${randomUUID()}`, "turn.hold", { turnId: turn.id });
+      // Soon again for this one, however long the last one has waited.
+      stopHeldLook();
+      heldLookIn = HELD_LOOK_FIRST_MS;
+      watchHeld();
+      return;
+    }
     turn.generation =
       attempt?.phase === "queued" ? attempt.generation : (attempt?.generation ?? 0) + 1;
     if (turn.generation > 1) turn.prefix = `${turn.id}~${turn.generation}`;
@@ -3440,8 +3703,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     let bot: BotSetup | undefined;
     for (let tries = 1; ; tries++) {
       const botId = task.botId;
-      const before = record.view((state) => settingsOf(state, task.id, botId));
-      bot = await resolveBot(botId, task.id);
+      const before = record.view((state) => settingsOf(state, task.id, botId, turn.id));
+      bot = await resolveBot(botId, task.id, sent);
       if (bot === undefined) {
         const missing = record.view((state) => missingFolderLine(state.bot(botId)));
         const line = missing ?? resolveBot.missing?.(botId) ?? "This bot no longer exists.";
@@ -3457,22 +3720,44 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
       const fresh = record.view((state) => ({
         task: state.task(task.id),
-        same: settingsMatch(before, settingsOf(state, task.id, botId)),
+        // Answered where to go, or asking it, since this start read what it was sent for: another
+        // start is queued for that, or waits for the answer.
+        asSent:
+          state.turn(turn.id)?.meantFor === undefined &&
+          isDeepStrictEqual(state.sentFor(turn.id), sent),
+        same: settingsMatch(before, settingsOf(state, task.id, botId, turn.id)),
+        // Send now may have queued a replacement start behind another turn while we waited.
+        first:
+          machine === undefined ||
+          state.activeTurns(task.id).find((each) => each.worksOn === machine && !each.meantFor)
+            ?.id === turn.id,
       }));
       // The engine's own resolver's setup, held to the record's settings now as well: one that
       // answered settings the record doesn't hold is never run on.
-      const now = resolveBot.current?.(botId);
+      const now = resolveBot.current?.(botId, sent);
       if (resolveBot.current !== undefined) fresh.same &&= sameSettings(resolved, now);
-      if (fresh.task === undefined) return;
+      if (fresh.task === undefined || !fresh.first || !fresh.asSent) return;
       task = fresh.task;
+      if (sent !== undefined) {
+        const { model, effort, fast } = sent;
+        task = { ...task, model, effort, fast };
+      }
       if (fresh.same) break;
       if (tries >= RESOLVE_TRIES) {
         return finish(turn, "failed", { kind: "other" }, settingsChangedLine(canSendAgain(turn)));
       }
     }
+    // Sent again as a run that ended signed out: on that run's subscription and computer, or not at
+    // all. Another computer's default goes by the same name as the one here.
+    const now = record.view((state) => state.bot(task.botId));
+    const runs = (sent === undefined ? bot.subscription : now?.subscription) ?? bot.agent;
+    const asHeld = heldTo === runs && (now?.worksOn ?? undefined) === machine;
+    if (!resuming && heldTo !== undefined && !asHeld) {
+      return finish(turn, "failed", { kind: "other" }, NOT_AS_IT_RAN);
+    }
     // An agent this engine doesn't offer, or one that needs a chosen model and has none for this
     // subscription: never started, and never on another agent's program.
-    const unrunnable = record.view((state) => whyNotRunnable(state, task));
+    const unrunnable = record.view((state) => whyNotRunnable(state, task, sent));
     if (unrunnable === CHOICE_NEEDED_LINE) {
       return finish(turn, "failed", { kind: "choice_needed" }, CHOICE_NEEDED_LINE);
     }
@@ -3591,7 +3876,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       folder: createHash("sha256").update(bot.folder).digest("hex").slice(0, 32),
     };
     // Hold the turn to these settings again after waiting for skills or resuming on a restart.
-    const resumedOn = record.view((state) => settingsOf(state, task.id, task.botId));
+    const resumedOn = record.view((state) => settingsOf(state, task.id, task.botId, turn.id));
     const looked = onlyAnswers ? undefined : changes?.outside(task.botId);
     const begun = resuming
       ? mustCommit(turn.taskId, `${turn.prefix}:${++turn.count}`, "turn.resume", on)
@@ -3668,8 +3953,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     let { bot } = begun;
     const asks = briefIds.asksChanges === true;
     const { whenEnded } = turn;
+    const stopping = () =>
+      turn.stopRequested ||
+      (machine !== undefined && record.view((state) => state.turn(turn.id)?.stopRequested));
     try {
-      const settings = () => record.view((state) => settingsOf(state, task.id, task.botId));
+      const settings = () =>
+        record.view((state) => settingsOf(state, task.id, task.botId, turn.id));
       const before = settings();
       const updated = machine === undefined ? options.updated : undefined;
       const updates = updated === undefined ? 0 : await updated(bot.agent, turn.opening.signal);
@@ -3698,6 +3987,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Check after linking and again once open. A restart keeps its original limits and
       // settings. An ordinary turn can wait again for the new settings.
       const canStart = () => {
+        if (endedForTeam(turn)) return false;
         if (resuming && !record.view((state) => stillGoes(state, turn, clock.now()))) {
           checkLimits();
           finish(turn, "stopped");
@@ -3726,6 +4016,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       );
       if (opened === undefined) return finish(turn, "stopped");
       const held = (turn.session = opened);
+      // A turn can override the session without reopening it. Its old report no longer applies.
+      if (choice.model !== held.choice.model) delete held.report;
+      if (held.report && choice.effort !== undefined && choice.effort !== held.report.effort)
+        delete held.report.effort;
       const work = record.view((state) => state.workOf(message.id));
       if (calledOff(turn, task.id) || work?.holds === false) return finish(turn, "stopped");
       // Its program ended as it opened, before this turn held it: it was given nothing.
@@ -3746,7 +4040,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Before the checks below, which hold for what is so once the files are there.
       const carried = held.machine === undefined ? undefined : await carry(turn, held, message);
       if (turn.ended) return;
-      if (turn.stopRequested) return finish(turn, "stopped");
+      if (stopping()) return finish(turn, "stopped");
       if (!canStart()) {
         if (resuming) setImmediate(() => void closeSession(turn.taskId, held));
         else void closeSession(turn.taskId, held);
@@ -3876,6 +4170,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         machine: held.machine,
         withChat: chatText !== undefined,
       });
+      // A new request, not an answer that came back nor news of a T3 Code thread.
+      const asksAnew =
+        brief !== undefined && message.fromTask === undefined && message.t3Code === undefined;
       const cameBack = late.filter((each) => each !== chatNote);
       const lateHandoff =
         cameBack.length === 0
@@ -3917,6 +4214,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         assignment,
         chatText,
         brief?.handoff,
+        asksAnew ? requestFilesText(message) : undefined,
         lateHandoff,
         briefRoutine && briefRunText(briefRoutine),
         note?.context,
@@ -3930,24 +4228,35 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         spoken,
         inText?.text,
       ].filter((part) => part);
-      await held.session.startTurn({
-        turnId: turn.id,
-        text: ownCheckIn
-          ? checkInText(checkIn?.name, body)
-          : brief !== undefined
-            ? brief.text
-            : sentFrom !== undefined
-              ? fromOwnTaskText(sentFrom.title, sentFrom.taskId, body)
-              : message.fromBot
-                ? fromBotText(from?.name, body)
-                : body,
-        files: attached,
-        ...(links.length > 0 && { links }),
-        ...(context.length === 0 ? {} : { context: context.join("\n\n") }),
-        ...(history !== undefined && !owing && { history }),
-        ...(command && { command }),
-        choice,
-      });
+      // Its program can wait on its settings before the input goes. A change of its team chat until
+      // then ends the turn, and its session, closed, gives the program nothing.
+      const unwatch =
+        record.view((state) => scheduledTeamOf(state, turn.id)) &&
+        record.subscribe(() => {
+          if (!turn.ended && endedForTeam(turn)) void closeSession(turn.taskId, held);
+        });
+      try {
+        await held.session.startTurn({
+          turnId: turn.id,
+          text: ownCheckIn
+            ? checkInText(checkIn?.name, body)
+            : brief !== undefined
+              ? brief.text
+              : sentFrom !== undefined
+                ? fromOwnTaskText(sentFrom.title, sentFrom.taskId, body)
+                : message.fromBot
+                  ? fromBotText(from?.name, body)
+                  : body,
+          files: attached,
+          ...(links.length > 0 && { links }),
+          ...(context.length === 0 ? {} : { context: context.join("\n\n") }),
+          ...(history !== undefined && !owing && { history }),
+          ...(command && { command }),
+          choice,
+        });
+      } finally {
+        unwatch?.();
+      }
       held.choice = choice;
       // Handed over once the program has the turn: one its agent ended unanswered as it started
       // (a model refused before the prompt was sent) leaves it for the next.
@@ -3963,7 +4272,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (error instanceof MachineGoneError && !turn.sending) return waitsAgain(turn);
       // Its session was still opening when a Stop or the engine closing ended that.
       const cut = turn.session === undefined && turn.opening.signal.aborted;
-      if (cut && turn.stopRequested) return finish(turn, "stopped");
+      if ((cut || (machine !== undefined && !turn.sending)) && stopping())
+        return finish(turn, "stopped");
       // Not for a refusal of the engine's own, which a later start gets too.
       const failure = failureOf(error);
       const notStarted =
@@ -4029,6 +4339,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const turn = active.get(String(payload.taskId));
     return turn !== undefined && turn.id === payload.turnId && !turn.ended ? turn : undefined;
   };
+  record.holdPrivateAnswer = ({ effectId, payload, answer }) =>
+    void runningFor(payload)?.privateAnswers.set(effectId, answer);
   /**
    * The worker took the task's place back for an answer or a steer (`wakes`) that its running turn
    * never got: that turn may still wait on a person, and so gives the place up again.
@@ -4043,6 +4355,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * write that fails runs the effect again, and the program may have the words.
    */
   const steersOver = new Map<string, { said: Payload; later: UnansweredError["later"] }>();
+  /**
+   * What came of each private answer once it was handed over, by its effect, until that is written: a
+   * write that fails runs the effect again, and the answer is gone.
+   */
+  const answersOver = new Map<string, { requestIds: string[]; delivery: "given" | "unsure" }>();
   /** Each message being given to a run, by its steer: called once what came of it is written. */
   const beingGiven = new Map<string, () => void>();
 
@@ -4058,7 +4375,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Its program has ended already: nothing is there to answer.
       if (endsLater?.has(turn)) return void finish(turn, "stopped");
       awaitStop(turn);
-      if (turn.started) interrupt(turn);
+      // Also while its program still starts: it ends the start, and takes nothing more.
+      if (turn.sending) interrupt(turn);
       return undefined;
     },
 
@@ -4070,8 +4388,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       let { said, later } = steersOver.get(effect.effectId) ?? { said: {}, later: undefined };
       const turn = runningFor(effect.payload);
       if (turn !== undefined && !steersOver.has(effect.effectId)) {
-        await turn.whenStarted;
+        // A fresh session replaces the start promise before releasing the old one's waiters.
+        let start: Promise<void>;
+        do {
+          start = turn.whenStarted;
+          await start;
+        } while (effect.diesWithAgent && start !== turn.whenStarted);
         const held = turn.session;
+        // Leave the steer pending for the remote turn's end to restore in order.
+        if (
+          held?.machine !== undefined &&
+          (turn.stopRequested ||
+            turn.delegated ||
+            record.view((state) => state.turn(turn.id)?.stopRequested))
+        ) {
+          await turn.whenEnded;
+          return undefined;
+        }
         const stirred = turn.stirred;
         try {
           if (
@@ -4151,35 +4484,92 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     },
 
     async "request.respond"(effect) {
-      const { turnId, requestId, answer } = effect.payload as {
+      const { effectId } = effect;
+      const taskId = String(effect.payload.taskId);
+      const {
+        turnId,
+        requestId,
+        answer: stored,
+      } = effect.payload as {
         turnId: string;
         requestId: string;
-        answer: RequestAnswer;
+        answer: RequestAnswer | null;
       };
+      // Only what a private answer came to is written, and never its words.
+      const isPrivate = stored === null;
+      const cameTo = (requestIds: string[], delivery: "given" | "unsure"): undefined => {
+        answersOver.set(effectId, { requestIds, delivery });
+        const said = { turnId, requestIds, delivery };
+        mustCommit(taskId, `${effectId}:delivered`, "request.delivered", said);
+        answersOver.delete(effectId);
+      };
+      const over = answersOver.get(effectId);
+      if (over !== undefined) return cameTo(over.requestIds, over.delivery);
+      // Handed to nobody: the next start opens its question again.
+      if (isPrivate && closing) throw new EngineClosingError();
       const turn = runningFor(effect.payload);
+      let answer = stored ?? turn?.privateAnswers.get(effectId);
+      turn?.privateAnswers.delete(effectId);
+      // Its team chat changed since the answer was taken: the run ends before it can act on it.
+      const decline =
+        saysNo(answer) &&
+        record.view((state) => {
+          const request = state.request(turnId, requestId);
+          return request?.kind === "approval" || request?.status === "skipped";
+        });
+      if (turn !== undefined && !decline && endedForTeam(turn)) {
+        answer = undefined;
+        if (turn.session !== undefined) void closeSession(turn.taskId, turn.session);
+      }
       // Words the bot says after it are no repeat of its words before.
-      turn?.answer.heard();
+      turn?.answer.heard(record.view((state) => state.request(turnId, requestId)));
       // A tool call that asked takes the answer itself.
-      if (tools?.answer(turnId, requestId, answer) === true) return undefined;
-      const held = turn?.asking.has(requestId) ? turn.session : undefined;
-      if (held !== undefined) {
+      if (answer && tools?.answer(turnId, requestId, answer) === true) {
+        if (turn && !hasUnfinishedMessage(turn)) turn.answer.took(requestId);
+        return isPrivate ? cameTo([requestId], "given") : undefined;
+      }
+      const asked = turn?.asking.get(requestId);
+      const held = asked && turn?.session;
+      if (turn !== undefined && asked !== undefined && held !== undefined && answer) {
         // Answered now, so the place the worker gave it back is never given away meanwhile.
-        turn!.asking.delete(requestId);
-        noteWait(turn!);
+        turn.asking.delete(requestId);
+        noteWait(turn);
+        let given: readonly string[] | undefined;
         try {
-          await unconfirmedUntil(held, held.session.respond({ requestId, answer }));
-          return undefined;
-        } catch {
-          if (held.machine !== undefined) return void unconfirmedThere(turn!, held);
-          // The agent stopped waiting.
+          given = (await unconfirmedUntil(held, held.session.respond({ requestId, answer }))) || [
+            requestId,
+          ];
+        } catch (error) {
+          if (isPrivate && error instanceof NotTakenError) {
+            // Its program has none of it, and waits for one still unless its run ended meanwhile.
+            if (!turn.ended) turn.asking.set(requestId, asked);
+          } else {
+            // What went with it may have got there too, and so may a private answer.
+            unsureOf(turn);
+            if (held.machine !== undefined) unconfirmedThere(turn, held);
+            if (isPrivate) return cameTo([requestId], "unsure");
+            if (held.machine !== undefined) return undefined;
+            // The agent stopped waiting.
+          }
+        }
+        if (given !== undefined) {
+          if (isPrivate) turn.together.add(requestId);
+          // Its run ended as it went: nobody will say of what it was asked with.
+          if (turn.ended && turn.together.size > 0 && given.length === 0)
+            return cameTo([...turn.together], "unsure");
+          const took = given.filter((id) => turn.together.delete(id));
+          return took.length > 0 ? cameTo(took, "given") : undefined;
         }
       }
       // An answer goes to the task as a new message; a skip needs none.
-      const taskId = String(effect.payload.taskId);
       waitsStill(taskId);
-      mustCommit(taskId, `${turnId}:${requestId}:forward`, "request.forward", {
+      // A question can lose more than one private answer: each says so once.
+      const id = isPrivate ? effectId : `${turnId}:${requestId}`;
+      const stillAsks = isPrivate && turn?.ended === false && turn.asking.has(requestId);
+      mustCommit(taskId, `${id}:forward`, "request.forward", {
         turnId,
         requestId,
+        ...(stillAsks && { stillAsks }),
       });
       return undefined;
     },
@@ -4227,6 +4617,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       checkLimits();
       return;
     }
+    // Its bot may be back on what it was sent for: read once this is written.
+    if (LETS_GO.has(event.kind))
+      queueMicrotask(() => {
+        if (record.isOpen) lookAtHeld();
+      });
     if (event.kind === "bot.relocated") {
       for (const turn of active.values()) {
         if (turn.session?.botId === event.payload.botId) turn.carrying?.abort();
@@ -4253,12 +4648,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (held !== undefined) void closeSession(taskId, held);
   });
 
-  record.commit({
-    id: `${REPORT_ID_PREFIX}recover:${randomUUID()}`,
-    kind: "turns.recover",
-    payload: {},
-    at: clock.now(),
-  });
+  for (const { id, kind } of atStart()) record.commit({ id, kind, payload: {}, at: clock.now() });
 
   return {
     handlers,
@@ -4272,6 +4662,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     },
     closeBot,
     reopen,
+    lookAtHeld,
     skillMoved(botId, name) {
       const turns = [...active.values()].filter((turn) => turn.skillsBefore?.botId === botId);
       if (turns.length === 0) return;
@@ -4292,8 +4683,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const bot = await (resolveBot.preview ?? resolveBot)(task.botId, task.id);
       const adapter = bot && agents.get(bot.agent);
       const machine = record.view((state) => state.bot(task.botId)?.worksOn) ?? undefined;
-      const start = bot && startOf(task, messages, bot, adapter, machine);
-      if (bot === undefined || adapter === undefined || start === undefined) return undefined;
+      if (bot === undefined || adapter === undefined || !situation) return undefined;
       // As `sessionFor` decides, opening nothing: a session kept goes on from what it was told; a
       // resumed one was told nothing, so its note tells everything; a new one, since its start.
       const kept = sessions.get(task.id);
@@ -4303,10 +4693,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         kept !== undefined && keeps(kept, bot, adapter, choice, machine, skillsNow)
           ? kept
           : carriedOn(task, bot, adapter, confirmedHome(bot), machine);
+      const resumed = "resume" in goesOn ? goesOn.resume !== null : goesOn.resumed;
+      const start = startOf(task, messages, bot, adapter, machine, resumed);
+      if (start === undefined) return undefined;
       const told =
         "resume" in goesOn ? (goesOn.resume === null ? start.told : undefined) : goesOn.told;
       const changed = changedText(goesOn.given, goesOn.text, profile);
-      const note = situation!.note(task, told, machine, title, changed);
+      const note = situation.note(task, told, machine, title, changed);
       return { bot, parts: start.parts, note: note.context };
     },
     leaveEnded(on) {
@@ -4314,13 +4707,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       endsLater = on ? (ends ?? new Map()) : undefined;
       if (!on) for (const end of ends?.values() ?? []) end();
     },
+    save() {
+      for (const turn of active.values()) {
+        dropEcho(turn);
+        writeUnwritten(turn);
+      }
+    },
     async close() {
       closing = true;
       // Those left as they are end as any run going on does now: the record has them as running.
       this.leaveEnded(false);
       for (const over of beingGiven.values()) over();
       unsubscribe();
+      record.holdPrivateAnswer = undefined;
       stopLimitCheck();
+      stopHeldLook();
       stopLinks.abort();
       // A run still going as the engine closes keeps what it showed, as one that ends now does.
       for (const turn of active.values()) {

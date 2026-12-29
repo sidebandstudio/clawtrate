@@ -190,12 +190,14 @@ describe("#4719: a message asked to wait behind one still on its way from this c
         text: words,
         mode: "queue",
         attachmentIds: [],
+        app: "garden",
         linkKeys: [other.key],
       }),
     );
     const { id: pathId } = await row(words);
     expect(await me.apply({ type: "takeBackMessage", key, messageId: pathId })).toEqual({
       text: "Then the path",
+      app: "garden",
       attachments: [],
       links: [other.key],
     });

@@ -20,7 +20,10 @@ export async function takeOut(
   command: Extract<BridgeCommand, { type: "takeBackMessage" }>,
   pressed: Pressed | null = null,
 ) {
-  const editId = randomId();
+  // Taken out before with its answer lost, and waiting still: again under the same id, which the
+  // engine answers once and for all, so there is one copy of it.
+  const again = drafts.lostEdits(key).find(({ message }) => message === command.messageId);
+  const editId = again?.id ?? randomId();
   const look = await send({ ...command, look: true });
   const at = Date.now();
   const kept = await drafts.keepEdit(key, {
@@ -34,12 +37,13 @@ export async function takeOut(
       engine: true as const,
     })),
     quotes: look.quotes ?? [],
+    ...(look.app && { app: look.app }),
   });
   if (!kept) throw new Error(NOT_KEPT);
   try {
     return { editId, back: await send({ ...command, editId }) };
   } catch (error) {
-    if (unsureSend(error)) drafts.editLost(editId);
+    if (again || unsureSend(error)) drafts.editLost(editId);
     else drafts.editEnded(editId);
     throw error;
   }

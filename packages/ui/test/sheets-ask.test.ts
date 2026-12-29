@@ -1,0 +1,733 @@
+// The sheets for a routine, a bot team and a suggested bot (#5912): a way out the person takes asks
+// before changed words go, and an unchanged sheet closes at once. What something else closes is there
+// again when the same sheet opens next. Every name is made up.
+import {
+  initialAccountsState,
+  initialRoutinesState,
+  initialState,
+  type Bot,
+  type BotTeam,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type EngineLine,
+  type GatewayAccount,
+  type Routine,
+  type Task,
+} from "@clawtrate/core";
+import { createElement, useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openedDraft, openSuggested } from "../src/bots/first-request-window.ts";
+import { recall, remember } from "../src/bots/memory.ts";
+import { ModelPair } from "../src/bots/ModelPair.tsx";
+import { NewBot } from "../src/bots/NewBot.tsx";
+import { TeamProposal } from "../src/bots/TeamProposal.tsx";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { CardEnvContext } from "../src/cards/context.tsx";
+import { forgetRemovedSheets, forgetSheets } from "../src/kept-sheets.ts";
+import { newDraft } from "../src/routines/draft.ts";
+import { Editor, type EditorTarget } from "../src/routines/Editor.tsx";
+import { BotTeamsSection } from "../src/settings/BotTeams.tsx";
+import { followUnsent } from "../src/unsent-here.ts";
+import {
+  act,
+  create,
+  setUpRailWorld,
+  textOf,
+  type Instance,
+  type Renderer,
+} from "./rail-harness.ts";
+
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: unknown) => children,
+}));
+setUpRailWorld();
+
+const drawn: Renderer[] = [];
+const leaveAll = () => act(async () => drawn.splice(0).forEach((tree) => tree.unmount()));
+beforeEach(() => void vi.stubGlobal("innerHeight", 900));
+afterEach(async () => {
+  await leaveAll();
+  for (const engine of ["e1", "e2"]) forgetSheets(engine);
+  while (openedDraft() !== null) remember("new-bot", null);
+  vi.unstubAllGlobals();
+});
+
+const bot = (id: string, name: string) => ({ id, name, theme: null, permissions: "ask" }) as Bot;
+const PIP = bot("pip", "Pip");
+const JUNE = bot("june", "June");
+const TEAM: BotTeam = {
+  ...{ id: "homes", name: "Homes", goal: null, example: null, leadBotId: "pip", revision: 1 },
+  ...{ route: "lead", chatKey: null },
+  members: [
+    { botId: "pip", role: "Decides" },
+    { botId: "june", role: "" },
+  ],
+};
+const TRIPS: BotTeam = { ...TEAM, id: "trips", name: "Trips" };
+const ROUTINE: Routine = {
+  ...{ id: "r1", botId: "pip", name: "Morning beds", enabled: true, payload: "agentTurn" },
+  ...{ text: "Water the beds.", textCut: false, canRecreate: true, target: "isolated" },
+  schedule: {
+    ...{ kind: "cron", expr: "0 8 * * *", tz: "UTC", everyMs: null, at: null, name: null },
+  },
+  ...{ delivery: "none", deliveryChannel: null, nextRunAt: null, lastRunAt: null },
+  ...{ lastStatus: null },
+} as Routine;
+const EVENING: Routine = { ...ROUTINE, id: "r2", name: "Evening beds" };
+
+const stateOf = (
+  connection: Partial<ClawtrateState["connection"]> = {},
+  more: Partial<ClawtrateState> = {},
+): ClawtrateState => {
+  const read = { gatewayId: connection.gatewayId ?? "e1", target: 1, connectedAt: 1 };
+  return {
+    ...initialState,
+    bots: [PIP, JUNE],
+    botTeams: [TEAM, TRIPS],
+    discovery: { ...initialState.discovery, botsRead: read },
+    accounts: {
+      ...{ ...initialAccountsState, status: "ready", modelsStatus: "ready", readOn: read },
+    },
+    routines: { ...initialRoutinesState, status: "loaded", routines: [ROUTINE, EVENING] },
+    ...more,
+    connection: {
+      ...{ ...initialState.connection, ...read, status: "connected", engine: true },
+      ...{ computer: "studio", botTeams: true, botTeamProposals: true, botTeamOpen: true },
+      ...{ scopes: ["read", "operate", "manage"], canOperate: true, canManage: true },
+      ...connection,
+    },
+  };
+};
+const AWAY = { status: "reconnecting" as const, canManage: false, canOperate: false };
+
+/** `element` on a bridge whose state a check can change, and what stands on it. */
+async function show(
+  element: (state: ClawtrateState) => unknown,
+  start = stateOf(),
+  answer: (command: BridgeCommand) => Promise<unknown> = () => new Promise(() => {}),
+) {
+  let state = start;
+  const sent: BridgeCommand[] = [];
+  const watchers = new Set<() => void>();
+  const bridge = {
+    info: { kind: "desktop", version: "1.0.0" },
+    getState: () => state,
+    subscribe: (watcher: () => void) => (watchers.add(watcher), () => watchers.delete(watcher)),
+    send: () => new Promise(() => {}),
+    invoke: (command: BridgeCommand) => (sent.push(command), answer(command)),
+    attach: () => Promise.resolve({ id: "a1" }),
+  } as unknown as ClawtrateBridge;
+  const page = () => createElement(BridgeProvider, { bridge, children: element(state) as never });
+  let tree!: Renderer;
+  await act(async () => void (tree = create(page())));
+  drawn.push(tree);
+  const all = (test: (node: Instance) => boolean) =>
+    tree.root.findAll((node) => typeof node.type === "string" && test(node));
+  const byId = (id: string) => all((node) => node.props["data-testid"] === id);
+  const field = (at: string) =>
+    all(
+      ({ type, props }) =>
+        (type === "input" || type === "textarea") && (props.id === at || props.placeholder === at),
+    )[0];
+  const call = (node: Instance | undefined, handler: string, event: object = {}) =>
+    act(async () => {
+      expect(node, handler).toBeDefined();
+      (node!.props[handler] as (event: object) => void)({
+        ...{ detail: 1, preventDefault() {}, stopPropagation() {}, ...event },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  const button = (name: string) =>
+    all(
+      (node) =>
+        node.type === "button" && (node.props["aria-label"] === name || textOf(node) === name),
+    ).at(-1);
+  return {
+    ...{ sent, byId, button },
+    drawn: (component: unknown) => tree.root.findAll(({ type }) => type === component)[0]!,
+    press: (name: string) => call(button(name), "onClick"),
+    /** Escape in the dialog on top. */
+    escape: () => {
+      const top = all((node) => node.type === "dialog").at(-1);
+      return call(top, "onCancel", { target: top, currentTarget: top });
+    },
+    value: (at: string) => field(at)?.props.value,
+    type: (at: string, value: string) => call(field(at), "onChange", { target: { value } }),
+    submit: () => call(all((node) => node.type === "form")[0], "onSubmit"),
+    asks: () =>
+      all(({ type }) => type === "h2").some((each) => textOf(each) === "Discard changes?"),
+    text: () =>
+      all(({ type }) => type === "p")
+        .map(textOf)
+        .join("\n"),
+    now: (next: ClawtrateState) =>
+      act(async () => {
+        state = next;
+        tree.update(page());
+        for (const watcher of watchers) watcher();
+      }),
+  };
+}
+type Shown = Awaited<ReturnType<typeof show>>;
+
+const editor = (
+  target: EditorTarget,
+  state = stateOf(),
+  answer?: (command: BridgeCommand) => Promise<unknown>,
+) => {
+  const gone = { closed: 0, details: 0, saved: 0 };
+  // As Routines and a chat do: whatever way it goes, the sheet isn't drawn again.
+  const Sheet = ({ state: now }: { state: ClawtrateState }) => {
+    const [open, setOpen] = useState(true);
+    const go = (how: keyof typeof gone) => () => {
+      gone[how]++;
+      setOpen(false);
+    };
+    return open
+      ? createElement(Editor, {
+          ...{ state: now, target },
+          ...{ onClose: go("closed"), onSaved: go("saved"), onDetails: go("details") },
+        })
+      : null;
+  };
+  const page = show((now) => createElement(Sheet, { state: now }), state, answer);
+  return page.then((shown) => ({ ...shown, gone }));
+};
+const EDIT: EditorTarget = { mode: "edit", routine: ROUTINE };
+const NEW: EditorTarget = { mode: "new", botId: "pip" };
+
+type Way = [name: string, take: (page: Shown) => Promise<void>];
+const ESCAPE: Way = ["Escape", (page) => page.escape()];
+const CLOSE: Way = ["the ×", (page) => page.press("Close")];
+const CANCEL: Way = ["Cancel", (page) => page.press("Cancel")];
+
+describe("a routine's sheet", () => {
+  const states = [
+    ["connected", stateOf()],
+    ["its computer away", stateOf(AWAY)],
+    ["no permission to manage", stateOf({ canManage: false })],
+  ] as const;
+  for (const [when, state] of states)
+    for (const [target, words] of [
+      [EDIT, "an open routine"],
+      [NEW, "a new routine"],
+    ] as const)
+      for (const [way, take] of [
+        ESCAPE,
+        CLOSE,
+        ...(when === "connected" ? [CANCEL] : []),
+        ...(target === EDIT
+          ? [["Runs and details", (page) => page.press("Runs and details")] as Way]
+          : []),
+      ]) {
+        const left = way === "Runs and details" ? "details" : "closed";
+        it(`#5912: ${way} on ${words} asks before changed words go, ${when}`, async () => {
+          const page = await editor(target, state);
+          await page.type("e-text", "Water only bed three.");
+          await take(page);
+          expect(page.asks()).toBe(true);
+          expect(page.text()).toContain("Your changes to this routine haven't been saved.");
+          await page.press("Keep editing");
+          expect(page.asks()).toBe(false);
+          expect(page.value("e-text")).toBe("Water only bed three.");
+          expect(page.gone).toEqual({ closed: 0, details: 0, saved: 0 });
+          await take(page);
+          await page.press("Discard");
+          expect(page.gone).toEqual({ closed: 0, details: 0, saved: 0, [left]: 1 });
+          await leaveAll();
+          // Discarded: nothing of it comes back.
+          expect((await editor(target)).value("e-text")).toBe(target === EDIT ? ROUTINE.text : "");
+        });
+
+        it(`#5912: ${way} closes ${words} with nothing changed at once, ${when}`, async () => {
+          const page = await editor(target, state);
+          await take(page);
+          expect(page.asks()).toBe(false);
+          expect(page.gone).toEqual({ closed: 0, details: 0, saved: 0, [left]: 1 });
+        });
+      }
+
+  it("#5912: words over a routine deleted elsewhere are asked about while they can be saved as a new one", async () => {
+    const removed = (routine: Routine) =>
+      stateOf(
+        {},
+        {
+          routines: {
+            ...{ ...initialRoutinesState, status: "loaded", routines: [EVENING] },
+            removed: { id: routine.id, ranOnce: false, runAt: null },
+          },
+        },
+      );
+    const page = await editor(EDIT);
+    await page.type("e-text", "Water only bed three.");
+    await page.now(removed(ROUTINE));
+    expect(page.byId("editor-deleted")).toHaveLength(1);
+    await page.escape();
+    expect(page.asks()).toBe(true);
+    await page.press("Keep editing");
+    expect(page.value("e-text")).toBe("Water only bed three.");
+    await leaveAll();
+
+    const shared = { ...ROUTINE, canRecreate: false };
+    const other = await editor({ mode: "edit", routine: shared });
+    await other.type("e-text", "Water only bed three.");
+    await other.now(removed(shared));
+    await other.escape();
+    expect(other.asks()).toBe(false);
+    expect(other.gone.closed).toBe(1);
+  });
+
+  it("#5912: what something else closes is there when that routine opens again, and in no other sheet", async () => {
+    await (await editor(EDIT)).type("e-text", "Water only bed three.");
+    await leaveAll();
+    expect((await editor({ mode: "edit", routine: EVENING })).value("e-text")).toBe(EVENING.text);
+    await leaveAll();
+    expect((await editor(NEW)).value("e-text")).toBe("");
+    await leaveAll();
+    expect((await editor(EDIT, stateOf({ gatewayId: "e2" }))).value("e-text")).toBe(ROUTINE.text);
+    await leaveAll();
+    const back = await editor(EDIT);
+    expect(back.value("e-text")).toBe("Water only bed three.");
+    // Not saved still, so it asks as it did.
+    await back.escape();
+    expect(back.asks()).toBe(true);
+  });
+
+  it("#5912: another engine coming into use keeps what was typed for the one before", async () => {
+    const page = await editor(NEW);
+    await page.type("e-text", "Water only bed three.");
+    await page.now(stateOf({ gatewayId: "e2", connectedAt: 2 }, { bots: [bot("otto", "Otto")] }));
+    expect(page.gone.closed).toBeGreaterThan(0);
+    await leaveAll();
+    expect((await editor(NEW)).value("e-text")).toBe("Water only bed three.");
+  });
+
+  it("#5912: kept changes to a routine changed since say so, and a save is held to the version that was seen", async () => {
+    await (await editor(EDIT)).type("e-text", "Water only bed three.");
+    await leaveAll();
+    const now = { ...ROUTINE, name: "Early beds", updatedAt: 9 };
+    const page = await editor(
+      { mode: "edit", routine: now },
+      stateOf({}, { routines: { ...initialRoutinesState, status: "loaded", routines: [now] } }),
+    );
+    expect(page.byId("editor-changed")).toHaveLength(1);
+    expect(page.value("e-text")).toBe("Water only bed three.");
+    expect(page.button("Save changes")).toBeUndefined();
+  });
+
+  it("#5912: a save leaves nothing kept, also when its answer comes after something else closed the sheet", async () => {
+    let answer: (result: unknown) => void = () => {};
+    const page = await editor(EDIT, stateOf(), ({ type }) =>
+      type === "updateRoutine"
+        ? new Promise((resolve) => (answer = resolve))
+        : new Promise(() => {}),
+    );
+    await page.type("e-text", "Water only bed three.");
+    await page.press("Save changes");
+    await leaveAll();
+    await act(async () => answer({ status: "saved", routine: ROUTINE }));
+    expect((await editor(EDIT)).value("e-text")).toBe(ROUTINE.text);
+  });
+
+  const PLAN = { id: "f1", name: "Beds.txt", type: "text/plain", size: 4 };
+  /** The sheet on an engine that keeps a routine's files; `give` lets the one on its way arrive. */
+  const withFiles = async () => {
+    const main = { botId: "pip", key: "main", title: "Pip", isMain: true } as Task;
+    let give: (file: object) => void = () => {};
+    const page = await editor(
+      EDIT,
+      stateOf({ routineFiles: true }, { tasksByBot: { pip: [main] } }),
+      ({ type }) =>
+        type === "addRoutineFile"
+          ? new Promise((resolve) => (give = resolve))
+          : new Promise(() => {}),
+    );
+    const choose = () =>
+      act(async () => {
+        const [input] = page.byId("routine-file");
+        const file = new File(["beds"], PLAN.name, { type: PLAN.type });
+        (input!.props.onChange as (event: object) => void)({
+          target: { files: [file], value: "" },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    const arrive = () => act(async () => give(PLAN));
+    return { ...page, choose, arrive };
+  };
+
+  it("#5912: a file chosen for a routine counts as a change, is there when the sheet opens again, and none once it is taken out", async () => {
+    const page = await withFiles();
+    await page.choose();
+    await page.arrive();
+    await page.escape();
+    expect(page.asks()).toBe(true);
+    await page.press("Keep editing");
+    expect(page.button("Remove Beds.txt")).toBeDefined();
+    await leaveAll();
+    const back = await withFiles();
+    expect(back.button("Remove Beds.txt")).toBeDefined();
+    await back.press("Remove Beds.txt");
+    await back.escape();
+    expect(back.asks()).toBe(false);
+    expect(back.gone.closed).toBe(1);
+  });
+
+  it("#5912: a file still on its way is asked about, and one that arrives meanwhile is there after Keep editing, to save", async () => {
+    const page = await withFiles();
+    await page.choose();
+    expect(page.button("Save changes")!.props.disabled).toBe(true);
+    await page.escape();
+    expect(page.asks()).toBe(true);
+    await page.arrive();
+    expect(page.asks()).toBe(true);
+    await page.press("Keep editing");
+    expect(page.button("Remove Beds.txt")).toBeDefined();
+    expect(page.button("Save changes")!.props.disabled).toBe(false);
+  });
+
+  for (const [what, change] of [
+    ["a new routine", true],
+    ["one filled in and left as it was", false],
+  ] as const)
+    it(`#5912: a create still out as something else closes the sheet comes back in doubt, and isn't made twice: ${what}`, async () => {
+      const filled = { ...newDraft("pip", [], Date.now(), true), name: "Beds", text: "Water." };
+      const from: EditorTarget = change ? NEW : { mode: "new", botId: "pip", from: filled };
+      const made = { ...ROUTINE, id: "r9" };
+      const page = await editor(from);
+      if (change) await page.type("e-name", "Beds");
+      if (change) await page.type("e-text", "Water.");
+      await page.press("Create routine");
+      const creates = (shown: Shown) => shown.sent.filter(({ type }) => type === "createRoutine");
+      expect(creates(page)).toHaveLength(1);
+      await leaveAll();
+      const back = await editor(from, stateOf(), ({ type }) =>
+        type === "checkRoutineCreate"
+          ? Promise.resolve({ status: "matches", routine: made })
+          : new Promise(() => {}),
+      );
+      expect(back.value("e-text")).toBe("Water.");
+      expect(back.byId("editor-unknown")).toHaveLength(1);
+      expect(back.text()).toContain("Not confirmed. No answer before this closed.");
+      expect(back.button("Create routine")).toBeUndefined();
+      await back.press("Check now");
+      expect(back.gone.saved).toBe(1);
+      expect(creates(back)).toEqual([]);
+      await leaveAll();
+      expect((await editor(from)).byId("editor-unknown")).toHaveLength(0);
+    });
+});
+
+const NAME = "e.g. Real estate";
+const settings = (state = stateOf(), answer?: (command: BridgeCommand) => Promise<unknown>) =>
+  show(
+    () => createElement(BotTeamsSection, { announce: () => {}, onOpenTask: null }),
+    state,
+    answer,
+  );
+const LINE = {
+  ...{ kind: "bot-team-proposed", botId: "pip", proposalId: "p1", teamId: null, revision: null },
+  ...{ receipt: null },
+  team: {
+    ...{ name: "Garden", goal: null, example: null, leadBotId: "pip" },
+    members: [
+      { botId: "pip", name: "Pip", role: "Decides" },
+      { botId: "june", name: "June", role: "Digs" },
+    ],
+  },
+} as unknown as Extract<EngineLine, { kind: "bot-team-proposed" }>;
+const chat = (line = LINE) =>
+  show((state) =>
+    createElement(CardEnvContext.Provider, {
+      value: {
+        ...{ connection: state.connection, connected: true, bots: state.bots },
+        ...{ transcript: { items: [{ engineLine: line }] }, invoke: () => new Promise(() => {}) },
+      } as never,
+      children: createElement(TeamProposal, { line, bot: "Pip", messageId: "m1" }),
+    }),
+  );
+
+describe("a bot team's sheet", () => {
+  const sheets = [
+    ["New team", settings, "New team", ""],
+    ["Edit team", settings, "Edit team", "Homes"],
+    ["Review team", chat, "Review", "Garden"],
+  ] as const;
+  for (const [name, page, opener, was] of sheets)
+    for (const [way, take] of [ESCAPE, CLOSE, ...(name === "Review team" ? [] : [CANCEL])]) {
+      it(`#5912: ${way} on ${name} asks before changed words go`, async () => {
+        const shown = await page();
+        await shown.press(opener);
+        await shown.type(NAME, "Orchard");
+        await take(shown);
+        expect(shown.asks()).toBe(true);
+        expect(shown.text()).toContain("Your changes to this bot team haven't been saved.");
+        await shown.press("Keep editing");
+        expect(shown.asks()).toBe(false);
+        expect(shown.value(NAME)).toBe("Orchard");
+        await take(shown);
+        await shown.press("Discard");
+        expect(shown.byId("bot-team-sheet")).toHaveLength(0);
+        await shown.press(opener);
+        expect(shown.value(NAME)).toBe(was);
+      });
+
+      it(`#5912: ${way} closes ${name} with nothing changed at once`, async () => {
+        const shown = await page();
+        await shown.press(opener);
+        await take(shown);
+        expect(shown.asks()).toBe(false);
+        expect(shown.byId("bot-team-sheet")).toHaveLength(0);
+      });
+    }
+
+  for (const [name, page, opener, was] of sheets)
+    it(`#5912: ${name} closed by something else opens again as it was left`, async () => {
+      const shown = await page();
+      await shown.press(opener);
+      await shown.type(NAME, "Orchard");
+      await leaveAll();
+      const back = await page();
+      await back.press(opener);
+      expect(back.value(NAME)).toBe("Orchard");
+      await back.type(NAME, was);
+      await back.escape();
+      expect(back.asks()).toBe(false);
+    });
+
+  it("#5912: what was left of one team is in no other team's sheet, nor on another engine", async () => {
+    const shown = await settings();
+    await shown.press("Edit team");
+    await shown.type(NAME, "Orchard");
+    await leaveAll();
+    const other = await settings(stateOf({}, { botTeams: [TRIPS, TEAM] }));
+    await other.press("Edit team");
+    expect(other.value(NAME)).toBe("Trips");
+    await other.escape();
+    await other.press("New team");
+    expect(other.value(NAME)).toBe("");
+    await leaveAll();
+    const engine = await settings(stateOf({ gatewayId: "e2" }));
+    await engine.press("Edit team");
+    expect(engine.value(NAME)).toBe("Homes");
+    await leaveAll();
+    const card = await chat({ ...LINE, proposalId: "p2" });
+    await card.press("Review");
+    expect(card.value(NAME)).toBe("Garden");
+  });
+
+  it("#5912: kept changes to a team changed since are saved over the version that was seen, which the engine can refuse", async () => {
+    const shown = await settings();
+    await shown.press("Edit team");
+    await shown.type(NAME, "Orchard");
+    await leaveAll();
+    const now = { ...TEAM, goal: "Sell two homes", revision: 2 };
+    const back = await settings(stateOf({}, { botTeams: [now, TRIPS] }), ({ type }) =>
+      type === "updateBotTeam" ? Promise.reject(new Error("It changed.")) : new Promise(() => {}),
+    );
+    await back.press("Edit team");
+    await back.submit();
+    await back.submit();
+    expect(back.sent.filter(({ type }) => type === "updateBotTeam")).toMatchObject([
+      { revision: 1, team: { name: "Orchard" } },
+    ]);
+    expect(back.text()).toContain("It changed.");
+    expect(back.text()).toContain("Shared goal: Sell two homes");
+  });
+});
+
+const suggestion = (name: string, proposalId: string) => ({
+  ...{ name, job: "Plans the week.", on: "e1", proposal: { messageId: "m1", proposalId } },
+});
+const MAPLE = suggestion("Maple", "p1");
+const suggested = async (from: typeof MAPLE | null = MAPLE, start = stateOf()) => {
+  if (from) openSuggested(from);
+  const onClose = vi.fn();
+  const page = await show(
+    (state) =>
+      createElement(NewBot, {
+        ...{ state, first: false, canSetUp: true, onClose, onCreated: () => {} },
+      } as never),
+    start,
+  );
+  return { ...page, onClose };
+};
+/** Two subscriptions that can answer, on an agent that lists two models with efforts. */
+const plans = () => {
+  const plan = (id: string, title: string): GatewayAccount => ({
+    ...{ id, title, provider: "codex", label: title, type: null, status: "ok", expiresAt: null },
+    ...{ kind: "subscription", made: null, keptBy: null, logoutSupported: false },
+    ...{ subscription: id.split(":")[1]!, ownSignIn: "ready" },
+  });
+  const model = (id: string) => ({
+    ...{ provider: "codex", id, name: id, available: true, levels: ["low", "high"] },
+    defaultLevel: "high",
+  });
+  const start = stateOf();
+  const accounts = [plan("codex:codex", "Codex"), plan("codex:w1", "Work")];
+  const models = [model("default"), model("gpt-a")];
+  return { ...start, accounts: { ...start.accounts, labels: true, accounts, models } };
+};
+
+describe("a suggested bot's sheet", () => {
+  for (const [way, take] of [ESCAPE, CLOSE]) {
+    it(`#5912: ${way} on a suggested bot asks before changed words go`, async () => {
+      const page = await suggested();
+      await page.type("b-job", "Plans only Mondays.");
+      await take(page);
+      expect(page.asks()).toBe(true);
+      expect(page.text()).toContain("Your changes to this new bot haven't been saved.");
+      await page.press("Keep editing");
+      expect(page.asks()).toBe(false);
+      expect(page.value("b-job")).toBe("Plans only Mondays.");
+      expect(page.onClose).not.toHaveBeenCalled();
+      await take(page);
+      await page.press("Discard");
+      expect(page.onClose).toHaveBeenCalledTimes(1);
+      expect(recall("new-bot")).toBeNull();
+      await leaveAll();
+      expect((await suggested()).value("b-job")).toBe(MAPLE.job);
+    });
+
+    it(`#5912: ${way} closes a suggested bot with nothing changed at once`, async () => {
+      const page = await suggested();
+      await take(page);
+      expect(page.asks()).toBe(false);
+      expect(page.onClose).toHaveBeenCalledTimes(1);
+    });
+  }
+
+  const row = (page: Shown, id: string) =>
+    page
+      .drawn(NewBot)
+      .findAll(({ type, props }) => type === "button" && props["data-value"] === id);
+  type Pair = {
+    onModel(model: string, row: object | undefined): void;
+    onEffort(effort: string): void;
+  };
+  const pair = (page: Shown) => page.drawn(ModelPair).props as unknown as Pair;
+  for (const [what, pick] of [
+    ["subscription", (page) => (row(page, "codex:w1")[0]!.props.onClick as () => void)()],
+    ["model", (page) => pair(page).onModel("gpt-a", { id: "gpt-a", levels: ["low", "high"] })],
+    ["typed model id", (page) => pair(page).onModel("gpt-made-up", undefined)],
+    ["changed effort", (page) => pair(page).onEffort("low")],
+  ] as [string, (page: Shown) => void][])
+    it(`#5912: a chosen ${what} on a suggested bot asks before it goes, and is there after something else closed it`, async () => {
+      const page = await suggested(MAPLE, plans());
+      await page.press("Next");
+      await act(async () => pick(page));
+      const chosen = (recall("new-bot") as { draft: object }).draft;
+      await leaveAll();
+      const back = await suggested(MAPLE, plans());
+      expect((recall("new-bot") as { draft: object }).draft).toMatchObject(chosen);
+      await back.escape();
+      expect(back.asks()).toBe(true);
+      await back.press("Discard");
+      expect(back.onClose).toHaveBeenCalledTimes(1);
+      expect(recall("new-bot")).toBeNull();
+    });
+
+  it("#5912: the subscription a suggested bot starts on by itself is no change: it closes at once", async () => {
+    const page = await suggested(MAPLE, plans());
+    await page.press("Next");
+    expect(row(page, "codex:codex")[0]!.props["aria-checked"]).toBe(true);
+    expect(recall("new-bot")).toMatchObject({ draft: { account: "codex:codex", preset: true } });
+    await page.escape();
+    expect(page.asks()).toBe(false);
+    expect(page.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("#5912: a changed suggestion waits for its own card while another card, or New bot, is opened", async () => {
+    await (await suggested()).type("b-job", "Plans only Mondays.");
+    await leaveAll();
+    const other = await suggested(suggestion("Fern", "p2"));
+    expect(other.value("b-job")).toBe(MAPLE.job);
+    await other.escape();
+    expect(other.onClose).toHaveBeenCalledTimes(1);
+    await leaveAll();
+    const own = await suggested(null);
+    expect(own.value("b-job")).toBe("");
+    await leaveAll();
+    const back = await suggested();
+    expect(back.value("b-job")).toBe("Plans only Mondays.");
+    await back.escape();
+    await back.press("Discard");
+  });
+
+  it("#5912: New bot's own form closes without a question, as it is kept", async () => {
+    const page = await suggested(null);
+    await page.type("b-job", "Waters the beds.");
+    await page.escape();
+    expect(page.asks()).toBe(false);
+    expect(page.onClose).toHaveBeenCalledTimes(1);
+    remember("new-bot", null);
+  });
+});
+
+describe("what a sheet left", () => {
+  it("#5912: an update waits for it, the sheet open or closed, until it is discarded", async () => {
+    const told: (boolean | number)[] = [];
+    const stop = followUnsent((unsent) => told.push(unsent), undefined);
+    for (const [page, opener, at] of [
+      [() => editor(EDIT), null, "e-text"],
+      [settings, "Edit team", NAME],
+      [suggested, null, "b-job"],
+    ] as const) {
+      const shown = await page();
+      if (opener) await shown.press(opener);
+      expect(told.at(-1)).toBe(false);
+      await shown.type(at, "Bed three");
+      expect(told.at(-1)).toEqual(expect.any(Number));
+      await leaveAll();
+      expect(told.at(-1)).toEqual(expect.any(Number));
+      const back = await page();
+      if (opener) await back.press(opener);
+      await back.escape();
+      await back.press("Discard");
+      await leaveAll();
+      expect(told.at(-1)).toBe(false);
+    }
+    stop();
+  });
+
+  it("#5912: it goes with its routine, team, bot or computer, and stays while a computer is only away", async () => {
+    const leave = async () => {
+      await (await editor(EDIT)).type("e-text", "Bed three");
+      await leaveAll();
+      const shown = await settings();
+      await shown.press("Edit team");
+      await shown.type(NAME, "Orchard");
+      await leaveAll();
+    };
+    const left = async () => {
+      const routine = (await editor(EDIT)).value("e-text") === "Bed three";
+      await leaveAll();
+      const shown = await settings();
+      await shown.press("Edit team");
+      const team = shown.value(NAME) === "Orchard";
+      await leaveAll();
+      return { routine, team };
+    };
+    await leave();
+    forgetRemovedSheets(stateOf());
+    forgetRemovedSheets(stateOf(AWAY, { bots: [], botTeams: [] }));
+    forgetRemovedSheets(stateOf({ gatewayId: "e2" }, { bots: [], botTeams: [] }));
+    expect(await left()).toEqual({ routine: true, team: true });
+    forgetRemovedSheets(stateOf({}, { botTeams: [TRIPS] }));
+    expect(await left()).toEqual({ routine: true, team: false });
+    const removed = { id: "r1", ranOnce: false, runAt: null };
+    // Undo brought it back.
+    const back = { ...initialRoutinesState, routines: [ROUTINE], removed };
+    forgetRemovedSheets(stateOf({}, { routines: back }));
+    expect(await left()).toEqual({ routine: true, team: false });
+    forgetRemovedSheets(stateOf({}, { routines: { ...initialRoutinesState, removed } }));
+    expect(await left()).toEqual({ routine: false, team: false });
+    await leave();
+    forgetRemovedSheets(stateOf({}, { bots: [JUNE] }));
+    expect(await left()).toEqual({ routine: false, team: true });
+    await leave();
+    forgetSheets("e1");
+    expect(await left()).toEqual({ routine: false, team: false });
+  });
+});

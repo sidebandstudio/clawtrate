@@ -1,0 +1,9 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Set up your first bot" [level=1]
+  - group "Claude Code":
+    - status: You cancelled Claude Code's sign-in.
+  - button "Get started"
+  - status
+- status

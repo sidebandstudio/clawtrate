@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { CheckIn } from "../checkins/state.ts";
 import { BOT_MIN_EVERY_MS, nextRun, parseSchedule } from "../checkins/schedule.ts";
 import type { Payload, StateView } from "../types.ts";
+import { MAX_MESSAGE_FILES } from "../wire/frames.ts";
 import { MAX_BOT_CHECKINS, ownCheckInName } from "./record.ts";
 import {
   askedIn,
@@ -49,7 +50,11 @@ interface Given {
   readonly time_zone?: string | undefined;
   readonly name?: string | undefined;
   readonly new_task_each_time?: boolean | undefined;
+  readonly files?: readonly string[] | undefined;
 }
+
+/** The destination shown on the approval and sent to the record. */
+export const routineTarget = (each: unknown) => (each === true ? "new-task" : "one-task");
 
 /** The check-in a call schedules, as `checkin.schedule` takes it, or why its input can't be one. */
 function checkInOf(
@@ -81,20 +86,25 @@ function checkInOf(
       taskId,
       text: input.text,
       schedule,
-      target: input.new_task_each_time === true ? "new-task" : "one-task",
+      target: routineTarget(input.new_task_each_time),
       ...(input.name === undefined ? {} : { name: input.name }),
+      ...(input.files === undefined ? {} : { files: input.files }),
     },
   };
 }
 
 const TOOL = "check-in";
 
-/** What makes two asks for a check-in the same: its message, schedule, place to run and name. */
-function sameAsk({ text, schedule, target, name }: Payload): unknown {
+/**
+ * What makes two asks for a check-in the same: its message, schedule, place to run, name, and the
+ * files it is given by id, in their order. None said and an empty list are the same ask.
+ */
+function sameAsk({ text, schedule, target, name, files }: Payload): unknown {
   const body = String(text).trim();
   // As the record keeps it, with no time an `every` counts from: that is the time it was made.
   const kept = parseSchedule({ anchor: 0, ...(schedule as Payload) });
-  return [body, kept, target, ownCheckInName(name, body).trim()];
+  const given = Array.isArray(files) && files.length > 0 ? [files] : [];
+  return [body, kept, target, ownCheckInName(name, body).trim(), ...given];
 }
 
 /**
@@ -129,7 +139,9 @@ export const scheduleCheckIn = defineTool({
     "Schedules a check-in for yourself: a message you are sent at set times, each run starting a " +
     "turn. Give exactly one of at (once), every_minutes (every so often, the first run that long " +
     "from now) or cron (with time_zone). Its runs come to this task unless new_task_each_time is " +
-    "true. This task shows a line saying what was scheduled. Returns the check-in's id and its " +
+    "true. Each run is given its own copy of every file of this chat that text names in full, such as " +
+    "report.xlsx, unless its runs come to a bot team's chat. This task shows a line saying what was " +
+    "scheduled. Returns the check-in's id and its " +
     `first run. You can hold at most ${MAX_BOT_CHECKINS} check-ins you scheduled, and none runs ` +
     `more often than every ${BOT_MIN_EVERY_MS / 60_000} minutes; one you schedule in a ` +
     "routine's run, or in work that run led to, first runs at least " +
@@ -162,6 +174,11 @@ export const scheduleCheckIn = defineTool({
       .optional()
       .describe("A short name of one line; made from the text when left out."),
     new_task_each_time: z.boolean().optional().describe("Whether each run starts a new task."),
+    files: z
+      .array(z.string())
+      .max(MAX_MESSAGE_FILES)
+      .optional()
+      .describe("Only after this tool said that two files have one name: the id the person chose."),
   },
   refusal(input, context) {
     const asked = checkInOf(input, context);

@@ -2,13 +2,26 @@ import type { DatabaseSync } from "node:sqlite";
 import { headSequence, prunedThrough } from "../log.ts";
 import { AT_REST, MAX_TASKS_AT_ONCE, quietSince } from "../tasks/at-rest.ts";
 import { cutAtWord } from "../tasks/commands.ts";
-import { afterValues, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
-import type { Payload, Reader } from "../types.ts";
-import { MAX_MESSAGE_COMMAND_ID_CHARS } from "../wire/frames.ts";
+import { afterValues, noBriefSql, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
+import { chatPerson, isTheirs, routinePerson, type Writer } from "../devices/writes.ts";
+import type { Payload, Reader, StateView } from "../types.ts";
 import {
+  MAX_MESSAGE_COMMAND_ID_CHARS,
+  type ChatFile,
+  type FilesForRoutine,
+  FILES_TO_CHOOSE_MAX,
+  MAX_MESSAGE_FILES,
+  NAMED_FILES_MAX,
+  SAME_NAME_MAX,
+  routineRunReason,
+} from "../wire/frames.ts";
+import { CHECKIN_TEXT_MAX_BYTES } from "./commands.ts";
+import { chatFiles, heldFiles, namedFiles, type KnownFile } from "./files.ts";
+import {
+  BY_HAND,
   REMOVED_KEEP_MS,
-  toCheckIn,
   toRun,
+  wholeCheckIn,
   type CheckIn,
   type CheckInRun,
   type HistoryRun,
@@ -17,6 +30,8 @@ import {
   type RunTurn,
   type ShownCheckIn,
 } from "./state.ts";
+import { HELPER_ROUTINES } from "./helper.ts";
+import { teamHold } from "./team-target.ts";
 
 const text = (payload: Payload, key: string): string | undefined => {
   const value = payload[key];
@@ -34,6 +49,7 @@ const listed = (checkIn: CheckIn): ShownCheckIn => {
   const from = checkIn.madeBy === "import" ? IMPORTED_FROM.exec(checkIn.sourceId ?? "") : null;
   return {
     ...checkIn,
+    lastError: routineRunReason(checkIn.lastError),
     ...(checkIn.enabled ? {} : { nextRunAt: null }),
     ...(from === null ? {} : { importedFrom: from[1] as "openclaw" | "hermes" }),
   };
@@ -42,9 +58,10 @@ const listed = (checkIn: CheckIn): ShownCheckIn => {
 const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
 
 /** A check-in's row as a list gives it, its text cut to a preview. */
-const inList = (row: Record<string, unknown>): ListedCheckIn => {
-  const { text: whole, ...rest } = listed(toCheckIn(row));
-  return { ...rest, preview: cutAtWord(oneLine(whole), PREVIEW_MAX_CHARS) };
+const inList = (db: DatabaseSync, row: Record<string, unknown>): ListedCheckIn => {
+  const { text: whole, files, ...rest } = listed(wholeCheckIn(db)(row));
+  const lost = files?.some((file) => file.lost) ? { lostFile: true as const } : {};
+  return { ...rest, ...lost, preview: cutAtWord(oneLine(whole), PREVIEW_MAX_CHARS) };
 };
 
 /** A turn's status as a run tells it: a queued turn is still under way. */
@@ -71,6 +88,7 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
          status = 'running' AND stop_requested = 0 AND EXISTS (
            SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
          ) AS waiting,
+         ${noBriefSql} AS no_brief,
          (SELECT substr(text, 1, ${REPLY_READ_CHARS}) FROM messages
            WHERE task_id = turns.task_id AND turn_id = turns.id AND role = 'bot'
            ORDER BY ordinal DESC LIMIT 1) AS reply
@@ -89,14 +107,23 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
         ...(row.waiting === 1 ? { waiting: true } : {}),
         ...(row.waits_for === null ? {} : { waitsFor: String(row.waits_for) }),
         ...(row.failure_kind === null ? {} : { failureKind: String(row.failure_kind) }),
-        ...(row.failure_message === null ? {} : { failureMessage: String(row.failure_message) }),
+        ...(row.failure_message === null
+          ? {}
+          : { failureMessage: routineRunReason(String(row.failure_message))! }),
         startedAt: number(row.started_at),
         endedAt: number(row.ended_at),
+        ...(row.no_brief === 1 ? { noBrief: true } : {}),
         ...(replyOf(row.reply) === "" ? {} : { reply: replyOf(row.reply) }),
       },
     ]),
   );
 }
+
+/** A run's row, read with `BY_HAND AS by_hand`. */
+const runIn = (row: Record<string, unknown>): Omit<ListedRun, "turn"> => ({
+  ...toRun(row),
+  ...(row.by_hand === 1 && { manual: true as const }),
+});
 
 /** Each run of `page` with its turn as its row says now, or null when it started none still kept. */
 function withTurns<T extends CheckInRun>(
@@ -109,11 +136,80 @@ function withTurns<T extends CheckInRun>(
   );
   return page.map((run) => ({
     ...run,
+    reason: routineRunReason(run.reason),
     turn: run.turnId === null ? null : (turns.get(run.turnId) ?? null),
   }));
 }
 
+/** Whether the file is one of the bot's that is `writer`'s own. */
+function isOwnFile(state: StateView, fileId: string, botId: string, writer: Writer): boolean {
+  const from = state.storedFile(fileId)?.taskId;
+  const routine = state.keptFile(fileId)?.checkInId ?? "";
+  const made = state.checkIn(routine) ?? state.removedCheckIn(routine);
+  const of = from === undefined ? made : state.task(from);
+  if (of?.botId !== botId) return false;
+  const person = from === undefined ? routinePerson(state, of) : chatPerson(state, from);
+  return !state.team() || isTheirs(writer, person);
+}
+
+/**
+ * `held` of a `checkin.files` read by `writer`: of the files `shown` it and those of `files` that are
+ * the writer's own, in whoever's chat it asks.
+ */
+export function heldOfRead(
+  state: StateView,
+  payload: Payload,
+  writer: Writer,
+  shown: readonly ChatFile[] = [],
+): FilesForRoutine["held"] {
+  const botId = state.task(text(payload, "taskId") ?? "")?.botId;
+  if (botId === undefined) return undefined;
+  const asked = Array.isArray(payload.files) ? payload.files.slice(0, MAX_MESSAGE_FILES) : [];
+  const given = asked.map(String).filter((id) => isOwnFile(state, id, botId, writer));
+  const routine = state.checkIn(text(payload, "checkInId") ?? "");
+  const runsIn = routine?.target === "one-task" ? routine.taskId : null;
+  return heldFiles(state, botId, [...new Set([...shown.map(({ id }) => id), ...given])], runsIn);
+}
+
+const inChat = ({ hash: _, ...file }: KnownFile): ChatFile => file;
+
 export const CHECKIN_READERS: Record<string, Reader> = {
+  /**
+   * The files of the chat `taskId` that a routine saying `text` would be given, and those it could
+   * be: the person confirms them, and `checkin.create` names them by id. None of a chat from Slack
+   * or Discord. `held` also looks at `files`, those chosen so far, for the routine `checkInId` or a
+   * new one.
+   */
+  "checkin.files"(db, payload, state) {
+    const taskId = text(payload, "taskId");
+    const words = payload.text ?? "";
+    if (taskId === undefined || typeof words !== "string") return { refused: "Bad read." };
+    if (Buffer.byteLength(words) > CHECKIN_TEXT_MAX_BYTES) return { refused: "Bad read." };
+    if (db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskId) === undefined)
+      return { refused: "That task does not exist." };
+    const service = db.prepare("SELECT 1 FROM messages WHERE task_id = ? AND via IS NOT NULL");
+    const files = service.get(taskId) === undefined ? chatFiles(db, taskId) : [];
+    const { uses, choose } = namedFiles(words, files);
+    const value: FilesForRoutine = { uses: uses.slice(0, NAMED_FILES_MAX).map(inChat), choose: [] };
+    let room = FILES_TO_CHOOSE_MAX;
+    for (const { name, files: same } of choose.slice(0, NAMED_FILES_MAX - value.uses.length)) {
+      const shown = same.slice(0, Math.min(SAME_NAME_MAX, room)).map(inChat);
+      // One alone would look like the only file of its name.
+      if (shown.length < 2) break;
+      room -= shown.length;
+      const more = same.length - shown.length;
+      value.choose.push({ name, files: shown, ...(more > 0 && { more }) });
+    }
+    const more = uses.length + choose.length - value.uses.length - value.choose.length;
+    if (more > 0) value.more = more;
+    // The chat is the asker's own (`server.ts` answers for any other).
+    const person = chatPerson(state, taskId);
+    const shown = [...value.uses, ...value.choose.flatMap((each) => each.files)];
+    const held = heldOfRead(state, payload, { owner: person === null, person }, shown);
+    if (held !== undefined) value.held = held;
+    return { value };
+  },
+
   /** The routine made by this create alone. Missing or refused commands prove nothing. */
   "checkin.created"(db, payload) {
     const commandId = text(payload, "commandId");
@@ -133,21 +229,26 @@ export const CHECKIN_READERS: Record<string, Reader> = {
    * A page of the check-ins, or of one bot's, oldest first, each with its text cut to a preview;
    * `next` is the cursor of the page after, or null.
    */
-  "checkins.list"(db, payload) {
+  "checkins.list"(db, payload, state) {
     const botId = payload.botId === undefined ? null : text(payload, "botId");
     const pages = paging(payload);
     if (botId === undefined || pages === undefined) return { refused: "Bad read." };
+    const deleting = botId !== null && payload.forDelete === true;
     const rows = db
       .prepare(
-        `SELECT * FROM check_ins WHERE removed_at IS NULL AND (? IS NULL OR bot_id = ?)
+        `SELECT * FROM check_ins WHERE removed_at IS NULL AND (:bot IS NULL OR bot_id = :bot${deleting ? ` OR (${HELPER_ROUTINES})` : ""})
            AND (? IS NULL OR created_at > ? OR (created_at = ? AND id > ?))
          ORDER BY created_at, id LIMIT ?`,
       )
-      .all(botId, botId, ...afterValues(pages.after), pages.limit + 1);
-    const checkIns = rows.slice(0, pages.limit).map(inList);
-    const last = checkIns.at(-1);
+      .all({ bot: botId }, ...afterValues(pages.after), pages.limit + 1);
+    // Page over candidates even when every team on this page was already blocked.
+    const page = rows.slice(0, pages.limit);
+    const checkIns = page
+      .filter((row) => !deleting || row.bot_id === botId || !teamHold(state, wholeCheckIn(db)(row)))
+      .map((row) => inList(db, row));
+    const last = page.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
-    return { value: { checkIns, next: more ? { at: last.createdAt, id: last.id } : null } };
+    return { value: { checkIns, next: more ? { at: last.created_at, id: last.id } : null } };
   },
 
   /**
@@ -181,7 +282,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
          ORDER BY came.sequence`,
       )
       .all(since as number, botId, after.at, after.at, after.id);
-    const joined = rows.map((row) => ({ at: Number(row.came_at), checkIn: inList(row) }));
+    const joined = rows.map((row) => ({ at: Number(row.came_at), checkIn: inList(db, row) }));
     return { value: { head, joined } };
   },
 
@@ -193,7 +294,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
         ? undefined
         : db.prepare("SELECT * FROM check_ins WHERE id = ? AND removed_at IS NULL").get(checkInId);
     if (row === undefined) return { refused: "That routine does not exist." };
-    return { value: listed(toCheckIn(row)) };
+    return { value: listed(wholeCheckIn(db)(row)) };
   },
 
   /**
@@ -224,13 +325,13 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     if (removed) return { value: { runs: [], next: null } };
     const rows = db
       .prepare(
-        `SELECT * FROM check_in_runs WHERE check_in_id = ?
+        `SELECT *, ${BY_HAND} AS by_hand FROM check_in_runs WHERE check_in_id = ?
            AND (? = 0 OR status = 'sent')
            AND (? IS NULL OR fired_at < ? OR (fired_at = ? AND id < ?))
          ORDER BY fired_at DESC, id DESC LIMIT ?`,
       )
       .all(checkInId, payload.sentOnly === true ? 1 : 0, ...afterValues(after), pages.limit + 1);
-    const runs: ListedRun[] = withTurns(db, rows.slice(0, pages.limit).map(toRun));
+    const runs: ListedRun[] = withTurns(db, rows.slice(0, pages.limit).map(runIn));
     const last = runs.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
     return { value: { runs, next: more ? { at: last.firedAt, id: last.id } : null } };
@@ -267,7 +368,8 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     if (botId === undefined || pages === undefined) return { refused: "Bad read." };
     const rows = db
       .prepare(
-        `SELECT check_in_runs.*, check_ins.bot_id, check_ins.name FROM check_in_runs
+        `SELECT check_in_runs.*, check_ins.bot_id, check_ins.name, ${BY_HAND} AS by_hand
+         FROM check_in_runs
            JOIN check_ins ON check_ins.id = check_in_runs.check_in_id
          WHERE check_ins.paused_reason IS NOT 'bot-removed' AND check_ins.removed_at IS NULL
            AND (? IS NULL OR check_ins.bot_id = ?)
@@ -277,7 +379,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
       )
       .all(botId, botId, ...afterValues(pages.after), pages.limit + 1);
     const page = rows.slice(0, pages.limit).map((row) => ({
-      ...toRun(row),
+      ...runIn(row),
       botId: String(row.bot_id),
       name: String(row.name),
     }));

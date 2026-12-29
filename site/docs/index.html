@@ -247,6 +247,7 @@
                 <li><a href="#agent-tools">Agent tools</a></li>
                 <li><a href="#t3-code">Hand work to T3 Code</a></li>
                 <li><a href="#daily-work">Tasks, files and routines</a></li>
+                <li><a href="#bot-teams">Bot teams</a></li>
                 <li><a href="#other-machines">Use another machine</a></li>
                 <li><a href="#mark-as-yours">Mark this Mac as yours</a></li>
                 <li><a href="#iphone-beta">Connect an iPhone</a></li>
@@ -1262,12 +1263,21 @@
               to return to your own words. You can leave the job blank for your first bot.
             </p>
             <p>
-              Choose a subscription. You can also type a <b>First request</b> for the bot to start
-              on, or choose <b>Fill in an example</b> and edit it. <b>Create and ask</b> makes the
-              bot and sends that request once. <b>Create bot</b> makes the bot and opens its chat
-              with anything you typed waiting in the message box, unsent. The bot gets only the job
-              you selected. Choosing a job doesn’t connect your email or calendar, and doesn’t
-              schedule a routine.
+              Choose a subscription. Under <b>Ask before changes</b>, a new bot starts on
+              <b>Let it work without asking</b>, so it can change or delete files and run commands
+              on its computer without checking with you. Choose <b>Ask me first</b> if you want it
+              to ask before changes. Bots you already had keep their setting, and you can change a
+              bot later with <b>Ask before changes</b> in <b>Bot settings</b>.
+            </p>
+            <p>
+              You can also type a <b>First request</b> for the bot to start on, or choose
+              <b>Fill in an example</b> and edit it. <b>Create and ask</b> makes the bot and sends
+              that request once. <b>Create bot</b> makes the bot and opens its chat with anything
+              you typed waiting in the message box, unsent. Under <b>Add starter bots too</b>, you
+              can check <b>Scout</b>, <b>Sol</b>, <b>Patch</b> or <b>Keeper</b> to create them on
+              the same subscription and <b>Ask before changes</b> setting; only your first bot gets
+              the <b>First request</b>. The bot gets only the job you selected. Choosing a job
+              doesn’t connect your email or calendar, and doesn’t schedule a routine.
             </p>
             <p>
               Try a <a href="../#jobs">sample prompt</a>. For <b>Meeting prep</b>, paste a meeting
@@ -1275,10 +1285,11 @@
             </p>
             <p>
               Press <kbd>⌘</kbd> <kbd>N</kbd> for another bot. This time a job is required. You can
-              keep the suggested name or type your own. Choose <b>Next</b>, pick a subscription and
-              choose <b>Create</b>, or type a <b>First request</b> and choose
-              <b>Create and ask</b> to send it to the new bot once. To have the bots work together,
-              ask the first bot to message the second with a specific task.
+              keep the suggested name or type your own. Choose <b>Next</b>, pick a subscription,
+              leave <b>Let it work without asking</b> or choose <b>Ask me first</b>, and choose
+              <b>Create</b>. Or type a <b>First request</b> and choose <b>Create and ask</b> to send
+              it to the new bot once. To have bots work together, ask one to message another with a
+              specific task or put them in a <a href="#bot-teams">bot team</a>.
             </p>
           </section>
           <section class="sec" id="import-bot-file" aria-labelledby="import-bot-file-title">
@@ -1433,6 +1444,48 @@
               refer to another task, drag it into the message or pick it with <b>@</b>.
             </p>
             <p>
+              In the Work pane, open <b>Library</b> → <b>Workspace</b> to read Word documents
+              (<code>.docx</code>, <code>.docm</code>), presentations (<code>.pptx</code>,
+              <code>.pptm</code>) and spreadsheets (<code>.xlsx</code>, <code>.xlsm</code>) beside
+              the chat. Macros never run here. When a file has parts the reader can’t show, a line
+              above the preview says so:
+            </p>
+            <ul>
+              <li>
+                <b>Word documents.</b> Tracked changes are shown as accepted. A comment shows as a
+                number in the text. Click the number to read it below the paragraph. The preview
+                leaves out text boxes, drawn shapes, charts, diagrams, equations, embedded objects,
+                pictures kept outside the file and pictures it can’t draw.
+              </li>
+              <li>
+                <b>Presentations.</b> The preview leaves out animations and transitions, charts,
+                diagrams, video and sound, embedded objects and the fonts it carries.
+              </li>
+              <li>
+                <b>Spreadsheets.</b> Formulas show their saved results, or
+                <b>No saved result</b> when the file has none. The preview leaves out charts,
+                pictures, formatting, hidden sheets, links to other workbooks and data connections.
+              </li>
+            </ul>
+            <p>
+              If a file is too long for the preview or can’t be shown, choose <b>Save</b> to open
+              the whole file in another app.
+            </p>
+            <p>
+              To compare two CSV or TSV reports sent in a task, open one in the Work pane, choose
+              <b>Compare with…</b> and pick the other file. Both tables must have the same column
+              names. Under <b>Match rows by</b>, choose a column with unique values in both files.
+              Clawtrate lists added, removed and edited rows. Choose <b>Swap</b> to switch their
+              order, or <b>Close comparison</b> to return to the file.
+            </p>
+            <p>
+              When a chat has two or more draft cards, the last one has a <b>Compare</b> button.
+              With two drafts, <b>Compare</b> opens <b>Compare drafts</b>; with more than two, pick
+              two under <b>Choose two drafts</b>. You see the line-by-line changes and can copy
+              either draft’s text with its copy button, such as <b>Copy draft 1</b> or
+              <b>Copy draft 2</b>, then choose <b>Close</b>.
+            </p>
+            <p>
               Everything a bot says while it works stays in the chat, in the order it said it, with
               your messages in between. Nothing it said goes away when the run ends.
             </p>
@@ -1512,8 +1565,9 @@
             </div>
             <p>
               For a recurring task, open <b>Routines</b>, choose <b>New routine</b>, pick a bot and
-              set the instruction and schedule. The computer running it needs to be available. Open
-              a past run to read its result.
+              set the instruction and schedule. The computer running it needs to be available. In
+              <b>Calendar</b>, past runs appear at their planned time with how they went; choose one
+              to open it and read its result.
             </p>
             <p>
               If a routine asks you a question and its next run is due before you answer, that run
@@ -1522,12 +1576,62 @@
               until you answer.
             </p>
             <p>
+              Scheduled work for a bot team stays in its original chat and pauses if the team or its
+              chat changes. Open it in <b>Routines</b>, or choose <b>See why</b> in the team’s chat.
+              If the team changed, the routine can’t run until the team is as it was. If its
+              original chat is settled, choose <b>Reopen original chat</b> first. Reopening the chat
+              doesn’t resume the routine. When a paused team routine can run again, use:
+            </p>
+            <ul>
+              <li>
+                <b>Resume schedule</b> (which starts at the next planned time and skips runs missed
+                while paused)
+              </li>
+              <li><b>Run once now</b> (which leaves it paused)</li>
+            </ul>
+            <p>
+              An older team routine may also pause after an update if Clawtrate couldn’t confirm its
+              team. Only then does its page offer <b>Keep using this team</b>. The page names the
+              chat it posts in and the lead bot. Choose <b>Keep using this team</b> to confirm the
+              team as it stands. If the routine was on before the update, that resumes its schedule.
+              If you had paused it yourself before the update, it confirms the team and leaves the
+              routine paused.
+            </p>
+            <p>
               To delete a bot, choose <b>Delete bot…</b> under <b>Manage</b> on the bot’s page. The
               dialog says what goes, what stays and whether you can undo it. If you can, leave
-              <b>Also remove this bot's folder</b> off. Type the bot’s name to confirm. The Mac app
+              <b>Also remove this bot's folder</b> off. <b>Routines that will stop</b> lists active
+              routines with their next planned times. Type the bot’s name to confirm. The Mac app
               then shows <b>Undo</b> for a few seconds. <b>Undo</b> brings back the bot, its tasks
-              and its routines. It doesn’t restore the bot’s access to your accounts or restart work
+              and its routines. Active ones resume on schedule and skip missed runs. The app names
+              the next routine and due time. Paused ones stay paused; one-time routines whose time
+              passed stay off. <b>Undo</b>
+              doesn’t restore the bot’s access to your accounts, a Slack or Discord link or work
               that was running or waiting.
+            </p>
+          </section>
+          <section class="sec" id="bot-teams" aria-labelledby="bot-teams-title">
+            <h3 id="bot-teams-title">
+              Bot teams<a class="mark" href="#bot-teams" aria-label="Link to Bot teams">#</a>
+            </h3>
+            <p>
+              Open <b>Bot teams</b> in the sidebar, above <b>Routines</b>. If you have more than one
+              team, pick one from the menu at the top, then choose <b>Open chat</b> to talk to it.
+            </p>
+            <p>
+              To make a team yourself, choose <b>New team</b>, pick two or more bots and choose
+              <b>Set roles</b>. Pick a lead, write what each bot does and choose <b>Create team</b>.
+              Or choose <b>Describe a team</b>, pick a bot, write what they should do together and
+              choose <b>Open chat</b> or <b>Open a new chat</b>. Nothing is sent until you send it,
+              and you review the suggested setup before saving.
+            </p>
+            <p>
+              In a team’s chat, messages go to the lead bot, or to any teammate you name with
+              <b>@</b>. Each bot keeps its own permissions; joining shares no logins, accounts,
+              memory or other chats. In some team chats, though, any bot on the team may see the
+              messages there, including details from your accounts. To check, click the team’s name
+              at the top of the chat to open <b>Who can see this?</b> From there, choose
+              <b>Bot teams</b> to open its settings and <b>Edit team</b> or <b>Remove team</b>.
             </p>
           </section>
           <section class="sec" id="other-machines" aria-labelledby="other-machines-title">
@@ -1984,6 +2088,7 @@
             </p>
             <p>
               You don’t have to turn anything on first. The bot asks before it starts.
+              <b>Allow for this run</b> lasts until the bot is done, and it asks again next time.
               <b>Allow for this task</b> covers this task, also later. <b>Always allow</b> covers
               all of this bot’s tasks.
             </p>
@@ -2073,6 +2178,11 @@
               <b>Can use this Mac</b> on the bot’s page, or turn the bot off in <b>Settings</b> →
               <b>Computer use</b>. Or tell it in chat, for example “Stop using my Mac.” It stops
               computer use in all its chats and asks before it uses the Mac again.
+            </p>
+            <p>
+              <b>Settings</b> → <b>Computer use</b> also lists each task you allowed under
+              <b>Tasks allowed without asking</b>. Choose <b>Remove</b> beside one to make the bot
+              ask again in that task. Its other tasks stay as they are.
             </p>
             <p>
               While a bot uses This Mac, <b>Settings</b> → <b>Computer use</b> shows which one and
@@ -3073,6 +3183,13 @@
                 <b>Find in conversation</b>, or <b>Find in this file</b> in an open file.
               </li>
             </ul>
+            <p>
+              Find in a chat also searches older messages that aren’t loaded yet and shows
+              <b>Searching earlier messages…</b> while it does. Closing Find doesn’t take you back
+              to the line you were reading before. If you open another chat and come back while
+              Clawtrate is still open, the chat opens at the line where you left it, unless a lot of
+              new messages came in meanwhile.
+            </p>
           </section>
           <section
             class="sec"

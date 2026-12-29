@@ -93,18 +93,21 @@ export function wordsOf(
     const call = db
       .prepare("SELECT input_json FROM items WHERE turn_id = ? AND started_task_id = ?")
       .get(String(row.source_turn_id), at);
+    const input = (keptInput(call?.input_json) ?? {}) as Payload;
     const { asked = "", askedFiles } = askedOfCall({
       status: "completed",
       engineTool: "message_bot",
       handoff: "asked",
-      input: () => keptInput(call?.input_json),
+      input: () => input,
       sent: () => [],
     });
+    // The preview can end one unit early to keep a surrogate pair together.
+    const cut = typeof input.message === "string" && input.message.length >= MAX_ASKED_CHARS;
     return {
       text: asked,
       files: [],
       ...(askedFiles && { fileNames: askedFiles.map(({ name }) => name) }),
-      ...(asked.length < MAX_ASKED_CHARS ? {} : { cut: true }),
+      ...(cut && { cut }),
     };
   }
   const messages = reply
@@ -123,7 +126,8 @@ export function wordsOf(
         db.prepare("SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal LIMIT 1").all(at),
       );
   return {
-    text: replyWords(messages),
+    // A request is shown as it was sent, with its indentation.
+    text: reply ? replyWords(messages) : (messages[0]?.text ?? ""),
     files: messages.flatMap(({ file, files }) => (file === null ? files : [file, ...files])),
   };
 }
