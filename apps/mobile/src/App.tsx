@@ -803,7 +803,7 @@ function Screens({
       (id) => state.bots.find((each) => each.id === id) ?? [],
     ) ?? [];
   const appBot =
-    keepsApps && canOperate(state.connection)
+    keepsApps && !connection.onlyReads && canOperate(connection)
       ? newTaskBots(state, pinnedBots(), drafts.lastBot(state.connection.gatewayId)).preset
       : undefined;
   const newApp =

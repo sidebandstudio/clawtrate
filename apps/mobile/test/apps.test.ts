@@ -308,7 +308,7 @@ describe("app history", () => {
     { n: 1, state: "used", note: "", madeBy: by, madeAt: NOW, current: false },
   ];
   const removed = { ...sets, removedAt: NOW, purgedAt: NOW + 86_400_000, recordCount: 1 };
-  const reader = withApps([sets], { canManage: false, canOperate: false });
+  const reader = withApps([sets], { onlyReads: true, canOperate: true });
   const onClose = vi.fn();
   const history = async (
     page: "What changed" | "Designs" | "Recently deleted",

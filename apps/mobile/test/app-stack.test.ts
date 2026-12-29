@@ -2085,6 +2085,18 @@ it("#6634: Edit tags the original chat or a new task with the app", async () => 
   });
 });
 
+it("#7033: a device that only reads can browse Apps but cannot start one", async () => {
+  const renderer = await engineHome([]);
+  const state = client.store.get();
+  client.store.set({
+    ...state,
+    connection: { ...state.connection, onlyReads: true, canManage: false },
+  });
+  await act(async () => renderer.update(createElement(App, {})));
+  await act(async () => shown(renderer.root, "Home").props.apps.onAll());
+  expect(shown(renderer.root, "Apps").props.onNew).toBeUndefined();
+});
+
 it("#6634: New app asks a bot in a new task", async () => {
   const { root } = await engineHome([]);
   await act(async () => shown(root, "Home").props.apps.onAll());

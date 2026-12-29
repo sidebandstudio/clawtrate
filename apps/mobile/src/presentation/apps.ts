@@ -144,10 +144,10 @@ export function keptApps({ apps = [] }: Pick<ClawtrateState, "apps">): AppSummar
 
 /** What this phone may do with its apps now: `use` pins and writes, `manage` the rest. */
 export function appRights({ connection }: Pick<ClawtrateState, "connection">) {
-  const connected = connection.status === "connected";
+  const writable = connection.status === "connected" && !connection.onlyReads;
   return {
-    use: connected && canOperate(connection),
-    manage: connected && connection.canManage,
+    use: writable && canOperate(connection),
+    manage: writable && connection.canManage,
   };
 }
 
