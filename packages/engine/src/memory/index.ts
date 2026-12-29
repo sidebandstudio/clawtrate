@@ -201,19 +201,19 @@ const entryIdsOf = (place: MemoryPlace, key: string): ((text: string) => string 
 /**
  * What names one item in one version of its file (#6382): the file, the bot it belongs to, the
  * file's hash, where the item stands in it and its lasting id, as the same words saved in its place
- * can leave the same file (#6687). The same however the profile was reached.
+ * can leave the same file (#6687). The same however the profile was reached. `made` is when the bot
+ * was made (`madeAt`), which its caller reads once for all the items it names.
  */
 function revisionOf(
-  place: MemoryPlace,
   botId: string,
+  made: number | null,
   file: MemoryFile,
   hash: string | null,
   { start, end }: MemoryItem,
   entryId: string | undefined,
 ): string {
-  const made =
-    file.scope === "personal" ? null : place.record.view((state) => state.bot(botId)?.createdAt);
-  const version = [keyOf(botId, file), made ?? null, file.scope, hash, start, end, entryId];
+  const of = file.scope === "personal" ? null : made;
+  const version = [keyOf(botId, file), of, file.scope, hash, start, end, entryId];
   return createHash("sha256").update(JSON.stringify(version)).digest("base64url").slice(0, 22);
 }
 
@@ -1784,6 +1784,7 @@ export function listMemory(
   files = filesOf(place, botId),
 ): { items: MemoryEntry[]; unread: MemoryUnread[] } {
   const turning = place.record.turnRunningFor(botId);
+  const made = madeAt(place, botId);
   const unread: MemoryUnread[] = [];
   const items = files.flatMap((file) => {
     const key = keyOf(botId, file);
@@ -1810,7 +1811,7 @@ export function listMemory(
       const known = kept.get(item.text);
       return {
         id: itemId(key, item.text, known?.entryId),
-        revision: revisionOf(place, botId, file, hash, item, known?.entryId),
+        revision: revisionOf(botId, made, file, hash, item, known?.entryId),
         scope: file.scope,
         ...(file.taskId === undefined ? {} : { taskId: file.taskId }),
         ...(shut && { cantChange: true as const }),
@@ -2007,11 +2008,12 @@ function theListed(
   listed: Listed,
 ): MemoryItem | undefined {
   const entryIdOf = entryIdsOf(place, keyOf(botId, file));
+  const made = madeAt(place, botId);
   return found.find((each) => {
     const entryId = entryIdOf(each.text);
     return (
       (listed.entryId === undefined || listed.entryId === entryId) &&
-      revisionOf(place, botId, file, hash, each, entryId) === listed.revision
+      revisionOf(botId, made, file, hash, each, entryId) === listed.revision
     );
   });
 }
