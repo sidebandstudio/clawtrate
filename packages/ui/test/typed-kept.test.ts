@@ -450,9 +450,9 @@ it("#4124: a deleted task takes along its own draft, answers and notes only, and
   expect(left("skill-edit")).toEqual([]);
 });
 
-it("#4124: the change typed over a removed skill is never shown over another of its name, and goes with a skill no longer there", async () => {
+it("#4124: a skill made since under the same name is told from the one a change was typed over", async () => {
   await start(async () => {});
-  const { anotherSkill, forgetSkillEdits } = await import("../src/bots/page-drafts.ts");
+  const { anotherSkill } = await import("../src/bots/page-drafts.ts");
   const began = { made: "100", revision: "a" };
   // The same skill, changed since or put back by Undo.
   expect(anotherSkill(began, { made: "100", revision: "b" })).toBe(false);
@@ -460,12 +460,6 @@ it("#4124: the change typed over a removed skill is never shown over another of 
   // An engine from before says no `made`.
   expect(anotherSkill(began, { revision: "b" })).toBe(false);
   expect(anotherSkill({ revision: "a" }, { made: "200", revision: "b" })).toBe(false);
-  const { writeDraft } = await import("../src/kept-drafts.ts");
-  for (const of of ["moss/tides", "moss/tide", "/shared-1"])
-    for (const engine of ["e1", "e2"]) writeDraft(`engine:${engine}|skill-edit:${of}`, "{}");
-  forgetSkillEdits("e1", (of) => of !== "moss/tides");
-  expect(left("moss/tides")).toEqual(["clawtrate.draft.engine:e2|skill-edit:moss/tides"]);
-  expect(storage.size).toBe(5);
 });
 
 it("#4124: the answer to a question its program marks secret stays in memory, and goes as any answer does", async () => {

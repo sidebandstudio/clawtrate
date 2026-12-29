@@ -47,6 +47,7 @@ import {
   walk,
   writeFile,
 } from "../bots/files.ts";
+import { broughtAt } from "../import/record.ts";
 import type { EngineRecord } from "../record.ts";
 import { botGetsProfile, turnGetsProfile } from "../turns/speaker.ts";
 import {
@@ -201,19 +202,19 @@ const entryIdsOf = (place: MemoryPlace, key: string): ((text: string) => string 
 /**
  * What names one item in one version of its file (#6382): the file, the bot it belongs to, the
  * file's hash, where the item stands in it and its lasting id, as the same words saved in its place
- * can leave the same file (#6687). The same however the profile was reached.
+ * can leave the same file (#6687). The same however the profile was reached. `made` is when the bot
+ * was made (`madeAt`), which its caller reads once for all the items it names.
  */
 function revisionOf(
-  place: MemoryPlace,
   botId: string,
+  made: number | null,
   file: MemoryFile,
   hash: string | null,
   { start, end }: MemoryItem,
   entryId: string | undefined,
 ): string {
-  const made =
-    file.scope === "personal" ? null : place.record.view((state) => state.bot(botId)?.createdAt);
-  const version = [keyOf(botId, file), made ?? null, file.scope, hash, start, end, entryId];
+  const of = file.scope === "personal" ? null : made;
+  const version = [keyOf(botId, file), of, file.scope, hash, start, end, entryId];
   return createHash("sha256").update(JSON.stringify(version)).digest("base64url").slice(0, 22);
 }
 
@@ -374,6 +375,17 @@ function look(
   return found;
 }
 
+/** Takes in one of the bot's own memory files, if `path` is one, as an import just wrote it. */
+export function takeIn(place: MemoryPlace, botId: string, path: string): void {
+  const file = memoryFileAt(path);
+  if (file?.scope !== "bot") return;
+  try {
+    look(place, botId, file);
+  } catch {
+    // It is written all the same, and looked at again next time.
+  }
+}
+
 /** Refuses a change of the notes of a chat that isn't theirs who asks (`cantNote`). */
 function heldNotes(place: MemoryPlace, { taskId }: MemoryFile): void {
   const why = taskId === undefined ? undefined : place.cantNote?.(taskId);
@@ -454,7 +466,9 @@ export function remember(
   at: number,
   entryId?: string,
 ): { text: string; existed: boolean } {
-  const line = itemText(text);
+  // Knowledge supplies the origin of the person's own words. Keep them as in Memory.
+  const reference = source.by === "person" && source.from !== undefined;
+  const line = reference ? typedBody(text) : itemText(text);
   const file = fileFor(scope, taskId);
   let saved = { text: line, existed: false };
   change(
@@ -463,11 +477,13 @@ export function remember(
     file,
     (content) => {
       const items = memoryItems(content);
-      const next = addMemoryItem(content, line);
+      const next = reference ? appendTypedNote(content, line) : addMemoryItem(content, line);
       const after = memoryItems(next);
       // Compared as it would be saved: `**Likes tea.**` is saved as `Likes tea.`.
       const added = after.length === items.length + 1 ? after.at(-1)!.text : undefined;
-      const there = items.find((item) => oneLine(item.text) === oneLine(added ?? line));
+      const there = items.find((item) =>
+        reference ? item.text === added : oneLine(item.text) === oneLine(added ?? line),
+      );
       if (there !== undefined) {
         saved = { text: there.text, existed: true };
         return undefined;
@@ -1784,6 +1800,11 @@ export function listMemory(
   files = filesOf(place, botId),
 ): { items: MemoryEntry[]; unread: MemoryUnread[] } {
   const turning = place.record.turnRunningFor(botId);
+  const made = madeAt(place, botId);
+  const [imported, imports] = place.record.view((state) => [
+    state.importedFiles(botId),
+    state.broughtFiles(botId),
+  ]);
   const unread: MemoryUnread[] = [];
   const items = files.flatMap((file) => {
     const key = keyOf(botId, file);
@@ -1806,11 +1827,15 @@ export function listMemory(
     if (turning) place.record.memoryRows().identify(key);
     const kept = place.record.memoryRows().kept(key);
     const shut = file.taskId !== undefined && place.cantNote?.(file.taskId) !== undefined;
+    // An import writes only a file that is empty or as it was copied before, so what nobody here
+    // saved and was there as one ran came with it.
+    const brought = file.scope === "bot" && imported[file.path] !== undefined ? imports : [];
     return memoryItems(text).map((item): MemoryEntry => {
       const known = kept.get(item.text);
+      const from = known?.source.by === "earlier" ? broughtAt(brought, known.updatedAt) : undefined;
       return {
         id: itemId(key, item.text, known?.entryId),
-        revision: revisionOf(place, botId, file, hash, item, known?.entryId),
+        revision: revisionOf(botId, made, file, hash, item, known?.entryId),
         scope: file.scope,
         ...(file.taskId === undefined ? {} : { taskId: file.taskId }),
         ...(shut && { cantChange: true as const }),
@@ -1821,6 +1846,7 @@ export function listMemory(
         text: item.text,
         source: known?.source ?? { by: "earlier" },
         updatedAt: Math.floor(known?.updatedAt ?? time),
+        ...(from !== undefined && { broughtFrom: from.product }),
         ...(known?.entryId !== undefined && { entryId: known.entryId }),
       };
     });
@@ -2007,11 +2033,12 @@ function theListed(
   listed: Listed,
 ): MemoryItem | undefined {
   const entryIdOf = entryIdsOf(place, keyOf(botId, file));
+  const made = madeAt(place, botId);
   return found.find((each) => {
     const entryId = entryIdOf(each.text);
     return (
       (listed.entryId === undefined || listed.entryId === entryId) &&
-      revisionOf(place, botId, file, hash, each, entryId) === listed.revision
+      revisionOf(botId, made, file, hash, each, entryId) === listed.revision
     );
   });
 }
@@ -2067,6 +2094,25 @@ export function itemSource(
   throw changedSinceListed(place, botId, id);
 }
 
+function typedBody(text: string): string {
+  const body = withoutBlankEnds(asTyped(text));
+  if (body === "") throw new BotError("invalid", "a memory needs some text");
+  if (body.length > MEMORY_ITEM_MAX_CHARS) {
+    throw new BotError("invalid", `a memory is at most ${MEMORY_ITEM_MAX_CHARS} characters`);
+  }
+  return body;
+}
+
+function appendTypedNote(content: string, body: string): string {
+  const added = addTypedItem(content, body);
+  if ("refused" in added) {
+    throw added.refused === "hidden"
+      ? new BotError("invalid", "the end of that file would hide a new item")
+      : new BotError("invalid", asMessage(NOT_ONE[added.refused]));
+  }
+  return added.next;
+}
+
 /**
  * Adds the person's `text` to the scope's file as one item with every line break, space, link and
  * code mark they typed (#6451), and says whether it wrote: the very same note is not added twice.
@@ -2081,24 +2127,15 @@ export function writeItem(
   at: number,
 ): boolean {
   const file = fileToAddTo(place, botId, scope, taskId);
-  const body = withoutBlankEnds(asTyped(text));
-  if (body === "") throw new BotError("invalid", "a memory needs some text");
-  if (body.length > MEMORY_ITEM_MAX_CHARS) {
-    throw new BotError("invalid", `a memory is at most ${MEMORY_ITEM_MAX_CHARS} characters`);
-  }
+  const body = typedBody(text);
   let wrote = false;
   change(
     place,
     botId,
     file,
     (content) => {
-      const added = addTypedItem(content, body);
-      if ("refused" in added) {
-        throw added.refused === "hidden"
-          ? new BotError("invalid", "the end of that file would hide a new item")
-          : new BotError("invalid", asMessage(NOT_ONE[added.refused]));
-      }
-      const shown = memoryItems(added.next).at(-1)?.text;
+      const next = appendTypedNote(content, body);
+      const shown = memoryItems(next).at(-1)?.text;
       const alike = memoryItems(content).filter((item) => item.text === shown);
       const same = (item: MemoryItem) => sourceText(content, item) === body.trim();
       if (alike.some(same)) return undefined;
@@ -2113,7 +2150,7 @@ export function writeItem(
         throw new BotError("invalid", asMessage(NOT_TEXT));
       }
       wrote = true;
-      return added.next;
+      return next;
     },
     PERSON,
     at,

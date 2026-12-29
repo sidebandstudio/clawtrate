@@ -1192,6 +1192,15 @@
   padding: 0 16px;
 }
 
+.card .request-actions .button[data-read] {
+  height: auto;
+  min-height: 36px;
+  max-width: 100%;
+  padding-block: var(--space-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .card .request-foot {
   margin: 10px 0 0;
   font-size: var(--text-sm);
@@ -1599,7 +1608,7 @@
   color: var(--text-muted);
 }
 
-.card .own-answer .icon-button {
+.card .own-answer .icon-button:where(:not([data-variant="quiet"])) {
   background: var(--bg-inverse);
   box-shadow: none;
   color: var(--text-inverse);
@@ -1698,6 +1707,18 @@
     grid-column: 1 / -1;
     grid-row: 2;
     margin-top: 2px;
+  }
+
+  /* When a queued run was due and what it waits for: a line of its own, whole. */
+  .messaged[data-due] > summary > .state {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-top: 2px;
+    white-space: normal;
+  }
+
+  .messaged[data-due] .messaged-first {
+    grid-row: 3;
   }
 
   .messaged[open] .messaged-first {

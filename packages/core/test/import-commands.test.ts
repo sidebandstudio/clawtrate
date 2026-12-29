@@ -27,6 +27,18 @@ describe("a bringing over's start, stop and undo from a window", () => {
     expect(parseBridgeCommand(command)).not.toHaveProperty("stamp");
   });
 
+  it("#7363: the window names only chosen bots as already here", () => {
+    const start = {
+      type: "importStart",
+      home: "openclaw-0123456789abcdef",
+      agent: "codex",
+      bots: ["openclaw:home:pebble", "openclaw:home:scout"],
+      existing: ["openclaw:home:pebble"],
+    };
+    expect(parseBridgeCommand(start)).toEqual(start);
+    expect(() => parseBridgeCommand({ ...start, existing: ["openclaw:home:other"] })).toThrow();
+  });
+
   it("#6462: takes any agent the engine knows, for all the bots or by bot, and no other name", () => {
     const start = {
       type: "importStart",

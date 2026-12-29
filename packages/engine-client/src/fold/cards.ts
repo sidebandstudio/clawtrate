@@ -73,7 +73,7 @@ export function questionCard(request: AgentRequest): QuestionCard {
         optionsOmitted: 0,
         multiSelect: false,
         // An approval drawn as a question is answered by its options alone.
-        allowsOther: request.kind === "question",
+        allowsOther: request.kind === "question" && request.optionsOnly !== true,
         ...(request.secret === true && { secret: true }),
       },
     ],
@@ -177,6 +177,10 @@ export function optionFor(
       ? request.options.find((option) => option.id === ALLOW_RUN)?.id
       : undefined;
   const engines = decision === "allow-always" && !request.action?.computer;
+  // Shared cards, including the phone, never offer a generic Always on Read.
+  // The desktop can separately echo a scope that was displayed in full.
+  if (engines && request.action?.kind === "tool" && request.action.tool === "Read")
+    return undefined;
   if (engines) {
     const allowed = allowedOf(request.action);
     if (!allowed || request.ruleAsked || ruledOut(rules, allowed)) return undefined;
