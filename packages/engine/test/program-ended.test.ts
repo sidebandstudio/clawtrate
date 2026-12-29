@@ -5,12 +5,16 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter, AgentEvent, TurnFailure } from "@clawtrate/agents";
 import {
+  AcpAdapter,
+  CodexAdapter,
   FolderSettingsError,
+  OPENCODE,
   ProgramNotFoundError,
   ScriptedAgent,
   SignInNeededError,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { ScriptedAcp } from "../../agents/test/acp/scripted.ts";
 import {
   createTurnRunner,
   EngineClosingError,
@@ -36,6 +40,7 @@ function agent() {
     ...{ program: "works" as Program, given: [] as string[], opened: 0 },
     end: (_reason?: string) => {},
     opening: () => {},
+    openingWith: undefined as AgentAdapter | undefined,
     /** Why it can't be started. */
     why: new Error("It could not be started."),
     /** What the end of one that `shuts` says. */
@@ -48,9 +53,10 @@ function agent() {
   const adapter: AgentAdapter = {
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
-    async openSession() {
+    async openSession(input) {
       at.opened += 1;
       at.opening();
+      if (at.openingWith) return at.openingWith.openSession(input);
       if (at.program === "gone") throw at.why;
       const listeners = new Set<(event: AgentEvent) => void>();
       const emit = (event: AgentEvent) => listeners.forEach((listener) => listener(event));
@@ -196,6 +202,94 @@ const statusesOf = (record: EngineRecord, taskId: string) =>
 const settled = async () => {
   for (let i = 0; i < 20; i += 1) await new Promise((done) => setImmediate(done));
 };
+
+// Both protocols begin with initialize. End the program before it answers, so the
+// scripted agent gets the adapter's own opening failure without ever running a program.
+function endsDuringStart(kind: string) {
+  const start = () => {
+    const program = new ScriptedAcp();
+    program.on("initialize", () => program.exit({ status: "error", error: { code: 1 } }));
+    return program.process;
+  };
+  const options = { start, version: "1.0.0" };
+  return kind === "codex"
+    ? new CodexAdapter(options)
+    : new AcpAdapter({ ...options, agent: OPENCODE });
+}
+
+it.each(["codex", "opencode"])(
+  "#6213: when %s ends before it is ready, each waiting message gets its own minute and a routine keeps its place through a restart",
+  async (kind) => {
+    const e = await sent("dies", kind);
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
+    e.at.openingWith = endsDuringStart(kind);
+    // A routine brought over with this chat queues a third message behind the other two.
+    const made = e.record().commit({
+      id: "effect:import:morning",
+      kind: "checkin.create",
+      payload: {
+        botId: "bot-1",
+        taskId: e.taskId,
+        source: "morning",
+        target: "one-task",
+        name: "Morning",
+        text: "Fourth",
+        schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+      },
+      at: e.clock.now(),
+    });
+    const run = e.record().commit({
+      id: "run",
+      kind: "checkin.run",
+      payload: { checkInId: made.receipt.made[0] },
+      at: e.clock.now(),
+    });
+    expect(run.receipt.error).toBeNull();
+    const third = e.record().snapshot(e.taskId).turns[2]!.id;
+    const sentFor = () => e.record().view((state) => state.sentFor(third));
+    const original = sentFor();
+    expect(original).toBeDefined();
+    const tick = async () => {
+      await settled();
+      const opened = e.at.opened;
+      e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+      await vi.waitFor(() => expect(e.at.opened).toBeGreaterThan(opened));
+      await settled();
+    };
+    const stillWaiting = async (statuses: string[]) => {
+      const tries = PROGRAM_STARTS_WITHIN_MS / PROGRAM_ENDED_WAIT_MS;
+      for (let i = 1; i < tries; i++) {
+        await tick();
+        await vi.waitFor(() => expect(e.statuses()).toEqual(statuses));
+      }
+    };
+    await stillWaiting(["process-ended", "queued", "queued", "queued"]);
+    await tick();
+    const after = ["process-ended", "process-ended", "queued", "queued"];
+    await vi.waitFor(() => expect(e.statuses()).toEqual(after));
+    const name = kind === "codex" ? "Codex" : "OpenCode";
+    const line = `${name} stopped unexpectedly. Try again.`;
+    expect(e.record().snapshot(e.taskId).turns[1]).toMatchObject({
+      handed: false,
+      failureMessage: line,
+      failureDetail: line,
+    });
+    expect(e.at.given).toEqual(["First"]);
+    const before = e.at.opened;
+    await e.restart();
+    await vi.waitFor(() => expect(e.at.opened).toBeGreaterThan(before));
+    await vi.waitFor(() => expect(e.statuses()).toEqual(after));
+    await stillWaiting(after);
+    expect(sentFor()).toEqual(original);
+    e.at.openingWith = undefined;
+    e.at.program = "works";
+    await tick();
+    await vi.waitFor(() =>
+      expect(e.statuses()).toEqual(["process-ended", "process-ended", "finished", "finished"]),
+    );
+    expect(e.at.given).toEqual(["First", "Third", "Fourth"]);
+  },
+);
 
 describe("#6093: a message waiting behind a run whose agent program ended", () => {
   it("#6093: waits a little, and then each goes once, in order", async () => {

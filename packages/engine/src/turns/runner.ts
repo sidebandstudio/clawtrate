@@ -10,6 +10,7 @@ import { isAbsolute, join, sep } from "node:path";
 import {
   asksHeld,
   cleanText,
+  ProgramEndedError,
   ProgramNotFoundError,
   notHeldLine,
   notAsked,
@@ -4521,6 +4522,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         endsLater !== undefined || record.view((state) => startsLater(state, turn, now));
       if (!cut && notStarted && waits)
         return waitsAgain(turn, failureText(failure.message) ?? "", now + PROGRAM_ENDED_WAIT_MS);
+      // A program that exited before openSession resolved had no session to report its end.
+      // Record the same end as a closed session so the next message gets its own wait.
+      if (!cut && notStarted && error instanceof ProgramEndedError) {
+        const name = agentNames[bot.agent] ?? bot.agent;
+        const line = `${name} stopped unexpectedly.${canSendAgain(turn) ? " Try again." : ""}`;
+        return finish(turn, "failed", { kind: "process_ended" }, line, true);
+      }
       if (!cut && !(error instanceof EngineClosingError)) return failed(turn, error, bot.agent);
       // The engine closing is not a Stop: a turn whose input never went is left as it is, its
       // start put back, and the next start runs it (`turns/recovery.ts`).

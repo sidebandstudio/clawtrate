@@ -3,7 +3,7 @@
 
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
-import type { AgentTransport, ProgramExit } from "../transport.ts";
+import { ProgramEndedError, type AgentTransport, type ProgramExit } from "../transport.ts";
 import { ACP_ERRORS } from "./protocol.ts";
 
 export type RpcId = string | number;
@@ -77,7 +77,7 @@ export class AcpRpc {
     this.#unsubscribe = [
       transport.onFrame((frame) => this.#receive(frame, handlers)),
       transport.onExit((exit) => {
-        this.#end(new Error(`the ${program} process ended`));
+        this.#end(new ProgramEndedError(`the ${program} process ended`));
         try {
           handlers.exit(exit);
         } catch {
