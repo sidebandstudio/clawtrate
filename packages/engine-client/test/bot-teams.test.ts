@@ -268,6 +268,24 @@ describe("a person's bot teams in the app", () => {
     });
   });
 
+  it("#6682: a helper renamed before it is deleted is recorded by its last name in its team, until Undo", async () => {
+    const { me, june, members } = await setUp();
+    await me.apply({
+      ...{ type: "createBotTeam", team: settings({ members }), stamp: stamp(me.client) },
+    });
+    const recorded = () => teams(me)?.[0]?.members.find((each) => each.botId === june);
+    await me.client.command("bot.rename", { botId: june, name: "Reed", was: "June" });
+    await until(me.client, (state) => state.bots.some((each) => each.name === "Reed"));
+    expect(recorded()?.removed).toBeUndefined();
+    await me.client.command("bot.remove", { botId: june });
+    await until(me.client, () => recorded()?.removed !== undefined);
+    expect(recorded()?.removed).toBe("Reed");
+    expect(me.client.state.bots.some((each) => each.id === june)).toBe(false);
+    await me.client.command("bot.restore", { botId: june });
+    await until(me.client, () => recorded()?.removed === undefined);
+    expect(me.client.state.bots.find((each) => each.id === june)?.name).toBe("Reed");
+  });
+
   it("#4322: deleting a lead says what its teams lose, and they lose just that, its folder removed or not", async () => {
     for (const deleteFiles of [false, true]) {
       const { me, pip, june, members } = await setUp();

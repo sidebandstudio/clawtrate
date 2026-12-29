@@ -6,7 +6,13 @@ import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement, type FunctionComponent } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BridgeCommand, ClawtrateBridge, EngineAgent, ReviewedStart } from "@clawtrate/core";
+import type {
+  BridgeCommand,
+  ClawtrateBridge,
+  EngineAgent,
+  ImportBotPreview,
+  ReviewedStart,
+} from "@clawtrate/core";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { BringBotsOver } from "../src/import/BringBotsOver.tsx";
 import { setBringOverHandler } from "../src/import/door.ts";
@@ -139,7 +145,7 @@ function host(first: Now) {
   const listeners = new Set<(state: unknown) => void>();
   const invoke = vi.fn<(command: BridgeCommand) => Promise<unknown>>(async () => undefined);
   const bridge = {
-    getState: () => now,
+    getState: () => ({ ...now, accounts: { bindings: [], ...now.accounts } }),
     subscribe: (listener: (state: unknown) => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -224,8 +230,10 @@ async function sheet(first: Now, here: string[] = [], ran?: Pick<BringRun, "resu
         ({ value, note }) => [value, note],
       ),
     choose: async (agent: string) => {
-      for (const at of [0, 1])
-        await act(() => (picks()[at]!.props.onChoose as (value: string) => void)(agent));
+      for (const bot of bots) {
+        const pick = picks().find((node) => node.props.label === `Runs on, ${bot.name}`)!;
+        await act(() => (pick.props.onChoose as (value: string) => void)(agent));
+      }
     },
     enable: () => button(/^Enable free models$/),
     click: (words: RegExp) =>
@@ -277,6 +285,25 @@ it("#6462: a bot refused midway says why on its own row, and Try again chooses f
   ]);
 });
 const WAITS = ["Bring 2 bots over", false];
+
+it("#6481: a held provider becomes a plain name while it is the only choice", async () => {
+  const at = await sheet(paid({ engineAgents: BESIDE_CLAUDE }));
+  await at.choose("opencode");
+  await at.become(paid());
+  expect(at.ends()).toEqual(["OpenCode", "OpenCode"]);
+  expect(at.press()).toEqual(READY);
+  await at.become(paid({ engineAgents: BESIDE_CLAUDE }));
+  expect(at.ends()).toEqual(["pick:opencode", "pick:opencode"]);
+});
+
+it("#6481: a sole free model keeps its picker and notice after a choice", async () => {
+  const at = await sheet(free(ON));
+  expect(at.press()).toEqual(WAITS);
+  await at.choose("opencode");
+  expect(at.ends()).toEqual(["pick:opencode", "pick:opencode"]);
+  expect(at.line("bring-free-models")).toContain("Demo Free");
+  expect(at.press()).toEqual(READY);
+});
 
 describe("a signed-in OpenCode whose own default is a free model", () => {
   it("#6462: the free default is named and told of, and waits for a choice on each bot though free models are on", async () => {
@@ -571,4 +598,243 @@ describe("Try again after a bringing over stopped partway", () => {
     await at.again();
     expect([at.starts(), at.opened.mock.calls.length]).toEqual([1, 1]);
   });
+});
+
+// Drive the real run through the sheet. Each press stops before the last bot and the
+// next preview can change independently of the choices sent to the engine.
+async function interrupted(first: Now, product: "openclaw" | "hermes" = "openclaw") {
+  const at = host(first);
+  const home = `${product}-0123456789abcdef`;
+  const bot = (name: string) => ({
+    source: `${product}:0123456789abcdef:${name}`,
+    name,
+    model: "openai/gpt",
+    skills: 0,
+    schedules: 0,
+    chats: 1,
+    left: {},
+    before: false,
+  });
+  const pebble = bot("Pebble");
+  const scout = bot("Scout");
+  const fern = bot("Fern");
+  let bots: ImportBotPreview[] = [pebble, scout, fern];
+  const starts: Extract<BridgeCommand, { type: "importStart" }>[] = [];
+  at.invoke.mockImplementation(async (command) => {
+    if (command.type === "importStart") {
+      starts.push(command);
+      return { importId: String(starts.length) };
+    }
+    if (command.type === "importResult")
+      return {
+        id: command.importId,
+        status: "stopped",
+        bots: starts.at(-1)!.bots.map((source) => ({
+          source,
+          botId: source === pebble.source ? "pebble" : null,
+          ...(starts.length === 2 && source === pebble.source ? {} : { unfinished: true }),
+          came: {},
+          left: {},
+        })),
+      };
+    throw new Error(command.type);
+  });
+  let opening = 0;
+  const Hold = () =>
+    createElement(BringBotsOver, {
+      key: opening,
+      found: { status: "ready", homes: [{ id: home, product, name: product, bots }] },
+      over: useBringOver(at.bridge, undefined),
+      agents: at.now().engineAgents,
+      running: undefined,
+      bots: [],
+      where: "studio",
+      initial: { at: "choose", home },
+      onAgain: () => {},
+      onOpen: () => {},
+      onClose: () => {},
+    });
+  const draw = () =>
+    createElement(BridgeProvider, { bridge: at.bridge, children: createElement(Hold) });
+  await act(() => {
+    tree = create(draw());
+  });
+  const all = (type: string) => tree!.root.findAll((node) => node.type === type);
+  const button = (name: RegExp) => all("button").find((node) => name.test(text(node)))!;
+  const click = (name: RegExp) =>
+    act(async () => {
+      const target = button(name);
+      expect(target.props.disabled).not.toBe(true);
+      (target.props.onClick as () => void)();
+    });
+  return {
+    pebble,
+    scout,
+    fern,
+    starts,
+    review: () => {
+      bots = [
+        fern,
+        { ...scout, name: "Willow" },
+        bot("New"),
+        {
+          ...pebble,
+          before: true,
+          botId: "pebble",
+          ...(starts.length === 1 ? { unfinished: true } : {}),
+          new: { chats: 1, skills: 0, schedules: 0, files: 0 },
+        },
+      ];
+      return click(/^Check again$/);
+    },
+    reopen: () =>
+      act(() => {
+        opening++;
+        tree!.update(draw());
+      }),
+    set: at.set,
+    become: (next: Now) =>
+      act(() => {
+        at.set(next);
+        tree!.update(draw());
+      }),
+    ticks: () => all("input").map((node) => node.props.checked),
+    picks: () => all("pick").map((node) => node.props.value),
+    words: () =>
+      all("span")
+        .filter((node) => node.props.className === "bring-word")
+        .map(text),
+    waiting: () => button(/^Bring /).props.disabled,
+    submit: () => click(/^Bring /),
+    toggle: (name: string) =>
+      act(() => {
+        const tick = all("input").find((node) => node.props["aria-label"] === name)!;
+        (tick.props.onChange as () => void)();
+      }),
+    choose: (name: string, agent: string) =>
+      act(() => {
+        const pick = all("pick").find((node) => node.props.label === `Runs on, ${name}`)!;
+        (pick.props.onChoose as (value: string) => void)(agent);
+      }),
+  };
+}
+
+describe.each(["openclaw", "hermes"] as const)("Check again from %s", (product) => {
+  const both = paid({ engineAgents: [row("codex", "ready"), row("claude", "ready")] });
+
+  it("#6481: Check again names the sole matching provider until another is available", async () => {
+    const at = await interrupted(paid({ engineAgents: [row("claude", "ready")] }), product);
+    await at.submit();
+    await at.review();
+    const check = () => {
+      expect(at.ticks()).toEqual([true, true, false, true]);
+      expect(at.picks()).toEqual([]);
+      expect(at.words()).toEqual(["Claude Code", "Claude Code", "Claude Code"]);
+      expect(at.waiting()).toBe(false);
+      expect(at.starts).toHaveLength(1);
+    };
+    check();
+    await at.become(both);
+    expect(at.picks()).toEqual(["claude", "claude", "claude"]);
+    await at.submit();
+    expect(at.starts[1]?.agent).toBe("claude");
+    expect(at.starts[1]?.bots).toEqual([at.fern.source, at.scout.source, at.pebble.source]);
+  });
+
+  it("#6481: two stops keep only unfinished selections by source until a fresh opening", async () => {
+    const at = await interrupted(both, product);
+    await at.toggle("Fern");
+    await at.choose("Scout", "claude");
+    await at.submit();
+    expect(at.starts).toHaveLength(1);
+    await at.review();
+    expect(at.ticks()).toEqual([false, true, false, true]);
+    expect(at.picks()).toEqual(["claude", "codex"]);
+    expect(at.starts).toHaveLength(1);
+    await at.submit();
+    expect(at.starts[1]).toMatchObject({
+      bots: [at.scout.source, at.pebble.source],
+      agent: { [at.scout.source]: "claude", [at.pebble.source]: "codex" },
+    });
+    await at.review();
+    expect(at.ticks()).toEqual([false, true, false, false]);
+    expect(at.picks()).toEqual(["claude"]);
+    expect(at.starts).toHaveLength(2);
+    await at.reopen();
+    const [fern, ...others] = at.ticks();
+    expect(others).toEqual([true, true, true]);
+    // Every bot that is ticked starts on the default again.
+    expect(at.picks()).toEqual(at.ticks().flatMap((ticked) => (ticked ? ["codex"] : [])));
+    // Fern was left out, and a fresh opening offers it again. #6689 changes this line alone.
+    expect(fern).toBe(true);
+  });
+
+  it("#6481: the next press sends the chosen agent even when the source suggests another", async () => {
+    const at = await interrupted(both, product);
+    await at.choose("Scout", "claude");
+    await at.submit();
+    await at.review();
+    await at.submit();
+    expect(at.starts[1]?.agent).toMatchObject({ [at.scout.source]: "claude" });
+  });
+
+  it("#6481: a missing agent waits for a new choice even with one alternative", async () => {
+    const at = await interrupted(both, product);
+    await at.choose("Scout", "claude");
+    await at.submit();
+    await at.become(paid({ engineAgents: [row("codex", "ready")] }));
+    await at.review();
+    expect(at.waiting()).toBe(true);
+    await at.become(both);
+    expect(at.waiting()).toBe(true);
+    await at.choose("Willow", "codex");
+    expect(at.waiting()).toBe(false);
+    await at.submit();
+    expect(at.starts[1]?.agent).toBe("codex");
+  });
+});
+
+it("#6481: a reviewed free model survives a stop but new terms require a fresh choice", async () => {
+  const at = await interrupted(free({ ...ON, engineAgents: BESIDE_CLAUDE }));
+  await at.choose("Scout", "opencode");
+  await at.submit();
+  await at.review();
+  expect(at.picks()).toEqual(["claude", "opencode", "claude"]);
+  expect(at.waiting()).toBe(false);
+  await at.become(
+    free({
+      ...ON,
+      engineAgents: BESIDE_CLAUDE,
+      accounts: { models: models("free", { note: "New terms" }) },
+    }),
+  );
+  expect(at.waiting()).toBe(true);
+  await at.choose("Willow", "opencode");
+  await at.submit();
+  expect(at.starts[1]?.agent).toMatchObject({
+    [at.scout.source]: { agent: "opencode", model: "opencode/demo-free", note: "New terms" },
+  });
+  await at.become(paid({ engineAgents: BESIDE_CLAUDE }));
+  await at.review();
+  expect(at.waiting()).toBe(true);
+});
+
+it("#6481: a new paid starting model after a stop needs another choice", async () => {
+  const at = await interrupted(paid());
+  await at.submit();
+  const next = paid();
+  next.accounts.models[0] = { ...next.accounts.models[0]!, startingModelId: "studio/other" };
+  await at.become(next);
+  await at.review();
+  expect(at.waiting()).toBe(true);
+  expect(at.picks()).toEqual(["", "", ""]);
+});
+
+it("#6481: a recovery press cannot carry choices to another engine before the next draw", async () => {
+  const at = await interrupted(paid());
+  await at.submit();
+  await at.review();
+  at.set(paid({ connection: { ...OWNER, gatewayId: "engine-2" } }));
+  await at.submit();
+  expect(at.starts).toHaveLength(1);
 });

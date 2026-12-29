@@ -173,6 +173,8 @@ export const MISSING_WORDS: Record<Missing, string> = {
 /** A line of the chart, or a bot's: `missing` says why each value that is null isn't known. */
 export type ChartLine = Omit<UsageLine, "total"> & {
   missing: (Missing | null)[];
+  /** Whether each bucket had at least one reported/valued run (distinguishes reported 0 from idle). */
+  valued?: boolean[];
   total: number | null;
   /** Why the total isn't known; null when it is. */
   none: Missing | null;
@@ -255,6 +257,7 @@ export function usageReport(
       ...line,
       values: line.values.map((value, i) => (missing[i] ? null : value)),
       missing,
+      valued: line.values.map((_, i) => (tally[i]?.valued ?? 0) > 0),
       total: none ? null : line.total,
       none,
     };
@@ -311,21 +314,41 @@ export function drawnLines(
     })),
     ...(rest.length === 0
       ? []
-      : [
-          {
-            key: OTHERS,
-            name: `${rest.length} others`,
-            values: rest[0]!.values.map((_, i) =>
-              rest.every((line) => line.values[i] === null)
-                ? null
-                : rest.reduce((sum, line) => sum + (line.values[i] ?? 0), 0),
-            ),
-            missing: rest[0]!.missing.map((_, i) =>
-              rest.every((line) => line.values[i] === null) ? rest[0]!.missing[i]! : null,
-            ),
-            tone: 0,
-          },
-        ]),
+      : (() => {
+          const grouped = rest[0]!.values.map((_, i) => {
+            const missingReasons = rest
+              .map((line) => line.missing[i])
+              .filter((reason): reason is Missing => reason !== null);
+            const hasKnown = rest.some(
+              (line) =>
+                line.values[i] !== null &&
+                (line.valued !== undefined ? line.valued[i] : line.values[i]! > 0),
+            );
+            if (missingReasons.length > 0 && !hasKnown) {
+              const reason: Missing = missingReasons.includes("uncounted")
+                ? "uncounted"
+                : missingReasons.includes("omitted")
+                  ? "omitted"
+                  : missingReasons.includes("unpriced")
+                    ? "unpriced"
+                    : "unreported";
+              return { value: null, missing: reason };
+            }
+            return {
+              value: rest.reduce((sum, line) => sum + (line.values[i] ?? 0), 0),
+              missing: null,
+            };
+          });
+          return [
+            {
+              key: OTHERS,
+              name: `${rest.length} others`,
+              values: grouped.map((entry) => entry.value),
+              missing: grouped.map((entry) => entry.missing),
+              tone: 0,
+            },
+          ];
+        })()),
   ];
 }
 

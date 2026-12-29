@@ -9,6 +9,8 @@ import { AppTile } from "./AppTile.tsx";
 /** Opens an app in Apps. Given by the window that has a place for it. */
 export const OpenAppContext = createContext<((appId: string) => void) | null>(null);
 
+export const BesideAppContext = createContext<string | null>(null);
+
 /** What a save says of itself, and the save: one at a time. */
 export function useSaving(): [string | null, boolean, (work: () => Promise<unknown>) => void] {
   const [saving, setSaving] = useState(false);
@@ -29,19 +31,27 @@ export function useSaving(): [string | null, boolean, (work: () => Promise<unkno
   ];
 }
 
-/** An app a bot made, live in the chat it was made in. */
+/**
+ * An app a bot made, live in the chat it was made in. On an engine whose version has no apps, one
+ * made before keeps its name and says so.
+ */
 export function AppCard({ file }: { file: ChatFile }) {
-  const { app, known } = useClawtrateSelector(
-    ({ apps }) => ({ app: apps?.find(({ id }) => id === file.app), known: apps !== undefined }),
+  const { app, known, off } = useClawtrateSelector(
+    ({ apps, connection }) => ({
+      app: apps?.find(({ id }) => id === file.app),
+      known: apps !== undefined,
+      off: connection.status === "connected" && connection.apps !== true,
+    }),
     shallowEqual,
   );
-  if (app) return <LiveCard app={app} />;
-  if (!known) return null;
+  // Back on an engine without apps, the list from before stays until the next one comes.
+  if (app && !off) return <LiveCard app={app} />;
+  if (!known && !off) return null;
   return (
     <div className="app-card" data-testid="app-card">
       <div className="app-card-head">
         <span className="app-card-name">{file.name.replace(/\.html?$/i, "")}</span>
-        <span className="app-card-note">Removed</span>
+        <span className="app-card-note">{off ? "Not available in this version" : "Removed"}</span>
       </div>
     </div>
   );
@@ -50,6 +60,7 @@ export function AppCard({ file }: { file: ChatFile }) {
 function LiveCard({ app }: { app: AppSummary }) {
   const bridge = useBridge();
   const openApp = useContext(OpenAppContext);
+  const beside = useContext(BesideAppContext) === app.id;
   const { mayKeep, ...stamp } = useClawtrateSelector(
     ({ connection }) => ({
       mayKeep: connection.status === "connected" && connection.canManage,
@@ -64,14 +75,22 @@ function LiveCard({ app }: { app: AppSummary }) {
   const [height, setHeight] = useState(720);
   const [note, saving, save] = useSaving();
   return (
-    <div className="app-card" data-testid="app-card" ref={watch} role="group" aria-label={app.name}>
+    <div
+      className="app-card"
+      data-testid="app-card"
+      data-beside={beside || undefined}
+      role="group"
+      aria-label={app.name}
+    >
       <div className="app-card-head">
         <AppTile icon={app.icon} tint={app.tint} />
         <span className="app-card-name">{app.name}</span>
-        <span className="app-card-note" role="status">
-          {note ?? (app.saved && !openApp ? "In Apps" : null)}
-        </span>
-        {!app.saved && mayKeep && (
+        {!beside && (
+          <span className="app-card-note" role="status">
+            {note ?? (app.saved && !openApp ? "In Apps" : null)}
+          </span>
+        )}
+        {!beside && !app.saved && mayKeep && (
           <button
             type="button"
             className="button"
@@ -87,13 +106,14 @@ function LiveCard({ app }: { app: AppSummary }) {
             Save to Apps
           </button>
         )}
-        {app.saved && openApp && (
+        {!beside && app.saved && openApp && (
           <button type="button" className="button" data-size="sm" onClick={() => openApp(app.id)}>
             Open in Apps
           </button>
         )}
       </div>
-      <div className="app-card-page">
+      {/* Keep a mounted frame and its unfinished edits when the chat moves beside the app. */}
+      <div className="app-card-page" ref={watch} hidden={beside}>
         {live ? (
           <AppSurface app={app} height={height} onHeight={setHeight} />
         ) : (

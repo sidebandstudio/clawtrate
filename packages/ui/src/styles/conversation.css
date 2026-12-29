@@ -2792,10 +2792,40 @@ button.reaction {
   overflow-wrap: anywhere;
 }
 
-/* Run now, at the end of a missed run's line. */
+/* Open chat, after a run started from a missed run's line. */
 .engine-line-run {
   margin-left: 6px;
   vertical-align: middle;
+}
+
+/* What a missed run's routine says now, whole, over its Run now. */
+.run-review {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-block: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow-wrap: anywhere;
+}
+
+.run-review > p {
+  max-width: 100%;
+  margin: 0;
+}
+
+.run-review-name {
+  font-weight: 600;
+}
+
+.run-review-text {
+  white-space: pre-wrap;
+}
+
+.run-review-said {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 
 /* How that went, under the line. */

@@ -33,6 +33,7 @@ import {
   START_TASK_TOOL,
   type ActionCall,
   type Bot,
+  type ConnectionState,
   type ReadingContext,
   activeRun,
   canGoQuiet,
@@ -51,11 +52,12 @@ import {
   type OutgoingMessage,
   type QuestionCard,
   type Run,
+  type Task,
   type Transcript,
 } from "@clawtrate/core";
 import type { FolderWords, HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
-import { machineName, sentence } from "./format.ts";
+import { availableScreen, machineName, sentence } from "./format.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
@@ -610,6 +612,17 @@ function liveNote(run: Run, transcript: Transcript): string | null {
 }
 
 /**
+ * The computer a bot waits for while someone has control of it, as the computer view names it.
+ * Undefined while it goes on with work that doesn't need that computer.
+ */
+export const pausedOn = (
+  task: Pick<Task, "macWaits">,
+  bot: Bot,
+  connection: ConnectionState,
+): string | undefined =>
+  task.macWaits ? (availableScreen(connection, bot) ?? machineName(connection)) : undefined;
+
+/**
  * The status line of a run that is running, waiting or stopping: one phrase
  * and the avatar's state, by the table in section 5. While the connection is
  * lost it stops and says what was last seen; back on the connection, until the
@@ -639,6 +652,8 @@ export function statusLineFor(
     nothingNewFor?: number | null;
     /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
     personAtMac?: boolean | undefined;
+    /** The computer the bot waits for while someone has control of it (`pausedOn`). */
+    pausedOn?: string | undefined;
     /** The run waits while OpenCode loads the person's own tools (`Task.loadsTools`). */
     loadsTools?: boolean | undefined;
     /** The calls that have just ended and still say they run (`phraseCallOf`). */
@@ -699,11 +714,11 @@ export function statusLineFor(
       startedAt: null,
       callId: null,
     };
-  } else if (options.personAtMac) {
+  } else if (options.pausedOn || options.personAtMac) {
     view = {
       state: "thinking",
       badge: null,
-      phrase: "Waiting while you use the Mac",
+      phrase: options.pausedOn ? `Paused on ${options.pausedOn}` : "Waiting while you use the Mac",
       tone: "muted",
       startedAt: null,
       callId: null,
@@ -773,7 +788,7 @@ export function statusLineFor(
   // Reconnecting and catching up keep their own lines, above; a run waiting on someone, also on the
   // person at its Mac, or stopping is never called quiet.
   const minutes = options.nothingNewFor ?? null;
-  if (minutes !== null && !options.personAtMac && canGoQuiet(run, transcript))
+  if (minutes !== null && !options.pausedOn && !options.personAtMac && canGoQuiet(run, transcript))
     view.nothingNew = nothingNewWords(minutes);
   return view;
 }
@@ -969,7 +984,8 @@ export function secretAsked(
   if (!transcript || !card || !asked?.secret || !asked.allowsOther || more) return null;
   const run = currentRun(transcript);
   if (card.id === options.queueFor && (!run?.steerable || options.queueSends)) return null;
-  if (!run) return options.engine && lastInChat(card, transcript) ? card.id : null;
+  // Only the run that asked takes a secret.
+  if (!run) return null;
   const waits = options.engine
     ? run.pendingCards.some(({ kind }) => kind === "question")
     : questionPending(transcript, run);
@@ -1032,7 +1048,8 @@ export function composerFor(
   const message = options.wordsOnly === false || command;
   if (!run && transcript && options.engine && first && !message) {
     // Its run has ended, which the person can't see: words typed under the card still answer it.
-    const takesWords = first.questions.length === 1 && first.questions[0]!.allowsOther;
+    const [asked, more] = first.questions;
+    const takesWords = !more && asked?.allowsOther && !asked.secret;
     if (takesWords && lastInChat(first, transcript)) {
       const instead = options.queueFor === first.id;
       return {
@@ -1976,13 +1993,23 @@ export function withoutSaidErrors(transcript: Transcript): Transcript {
  * The transcript as the conversation draws it on the engine: a bot's question is a card only while
  * it is open. Answered, the person's answer stands in its place as their own message, under the
  * question (`TranscriptItem.answers`); skipped or closed, it leaves nothing. An approval drawn as a
- * question card keeps its card. The same transcript elsewhere, and on a gateway.
+ * question card keeps its card. The same transcript elsewhere, and on a gateway. With `keepsPrivate`,
+ * a private answer, which no message has, keeps its card, which says what became of it.
  */
-export function withOpenQuestions(transcript: Transcript, engine: boolean): Transcript {
+export function withOpenQuestions(
+  transcript: Transcript,
+  engine: boolean,
+  keepsPrivate = false,
+): Transcript {
   if (!engine) return transcript;
   const questions = transcript.questions.filter(
     (card) =>
-      card.status === "pending" || (card.raw as { kind?: unknown } | null)?.kind !== "question",
+      card.status === "pending" ||
+      (card.raw as { kind?: unknown } | null)?.kind !== "question" ||
+      (keepsPrivate &&
+        card.status === "answered" &&
+        card.delivery !== undefined &&
+        card.delivery !== "not-given"),
   );
   return questions.length === transcript.questions.length
     ? transcript

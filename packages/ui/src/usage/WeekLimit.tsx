@@ -331,7 +331,7 @@ function WeekLimitDialog({
                 {read.says.before}
                 {read.says.tokens && (
                   <>
-                    <strong>{read.says.tokens}</strong>.
+                    <strong>{read.says.tokens}</strong> {W.across}.
                   </>
                 )}
               </p>
