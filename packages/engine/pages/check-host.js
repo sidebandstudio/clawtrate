@@ -34,8 +34,11 @@ async function _check({ frame, worker, page, probe, views, records, collections,
             appReply: { n, error: "That entry changed since. Look at it again." },
           });
       }
-      if (op !== "update" || !seen) continue;
+      if (op !== "update") continue;
       const record = view.kept.get(id);
+      if (record && collection !== undefined && collection !== record.collection)
+        return tell(view, { appReply: { n, error: "That entry belongs to another list." } });
+      if (!seen) continue;
       if (!record) return tell(view, { appReply: { n, error: "That entry was removed." } });
       const { values } = shown(record);
       if (Object.keys(set).some((key) => values[key] !== seen[key] && values[key] !== set[key]))
