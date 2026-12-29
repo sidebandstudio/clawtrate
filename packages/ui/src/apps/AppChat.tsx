@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from "react";
 import { useClawtrateSelector } from "../bridge.tsx";
+import { modalOver } from "../bots/on-top.ts";
 import { CloseIcon } from "../icons.tsx";
 import { OpenAppContext } from "./AppCard.tsx";
 import { AppTile } from "./AppTile.tsx";
@@ -41,7 +42,7 @@ export function AppChatEdge({
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat)
         return;
-      if (event.key === "Escape" && !shellRef.current?.inert) close();
+      if (event.key === "Escape" && !shellRef.current?.inert && !modalOver()) close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

@@ -41,6 +41,7 @@ import { Avatar } from "../Avatar.tsx";
 import { isMembers, letsPhonesIn } from "../access.ts";
 import { notYetOf } from "../background-engine.ts";
 import { useBridge } from "../bridge.tsx";
+import { modalOver } from "../bots/on-top.ts";
 import { useSpokenReplies } from "../call-offered.ts";
 import { findHistory, searchEarlier } from "../find-history.ts";
 import { gatewayLabel, rowTime } from "../format.ts";
@@ -2263,7 +2264,8 @@ export function SearchPalette({
         event.altKey ||
         !event.shiftKey ||
         !(mac ? event.metaKey : event.ctrlKey) ||
-        event.key.toLowerCase() !== "y"
+        event.key.toLowerCase() !== "y" ||
+        modalOver() !== dialogRef.current
       )
         return;
       event.preventDefault();

@@ -116,6 +116,8 @@ export type ConnectionState = {
    */
   canOperate: boolean;
   replyQuotes?: boolean;
+  /** A quote's place may count the tags its reply shows (its welcome's `quoteTags`). */
+  quoteTags?: boolean;
   /** An away sign-in can be stopped by the attempt its starter named. */
   signInAttempts?: boolean;
   /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
@@ -270,6 +272,8 @@ export type ConnectionState = {
    */
   canManage: boolean;
   deviceId: string | null;
+  /** Engine device id that keeps local drafts and app data separate by pairing, even offline. */
+  pairingId?: string;
   pairing: PairingRequest | null;
   error: ConnectionError | null;
   /** Epoch ms of the next reconnect attempt, when one is scheduled. */

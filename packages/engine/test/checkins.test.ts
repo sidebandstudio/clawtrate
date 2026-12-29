@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { CHECKIN_READERS } from "../src/checkins/reads.ts";
+import { stateView } from "../src/state.ts";
 import {
   BOT_MIN_EVERY_MS,
   createCheckInScheduler,
@@ -137,6 +139,43 @@ const sent = (record: EngineRecord, checkInId: string) =>
   messagesOf(record, checkInId).filter((message) => message.role === "person");
 
 describe("check-ins", () => {
+  it("#7206: listing routines checks for missing files in one indexed query without reading each file list", () => {
+    const path = recordPath();
+    const e = engine(path);
+    const every = { kind: "every", ms: HOUR, anchor: T0 };
+    const plain = create(e, every);
+    const kept = create(e, every);
+    const lost = create(e, every);
+    const db = new DatabaseSync(path);
+    const prepare = vi.spyOn(db, "prepare");
+    try {
+      const add = db.prepare(
+        `INSERT INTO check_in_files (id, check_in_id, ordinal, name, type, size, hash, lost_at)
+         VALUES (?, ?, ?, 'note.txt', 'text/plain', 1, 'hash', ?)`,
+      );
+      add.run("a", kept, 0, null);
+      add.run("b", lost, 0, null);
+      add.run("c", lost, 1, T0);
+      const state = stateView(db);
+      prepare.mockClear();
+      const result = CHECKIN_READERS["checkins.list"]!(db, {}, state);
+      if ("refused" in result) throw new Error(result.refused);
+      const { checkIns } = result.value as { checkIns: ListedCheckIn[] };
+      expect(checkIns.map((row) => row.id).sort()).toEqual([plain, kept, lost].sort());
+      expect(checkIns.filter((row) => row.lostFile).map((row) => row.id)).toEqual([lost]);
+      for (const row of checkIns) expect(row).not.toHaveProperty("files");
+      const queries = prepare.mock.calls.filter(([sql]) => sql.includes("check_in_files"));
+      expect(queries).toHaveLength(1);
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${queries[0]![0]}`).all();
+      expect(plan.map((step) => step.detail).join("\n")).toContain(
+        "SEARCH check_in_files USING INDEX check_in_files_by_check_in",
+      );
+    } finally {
+      prepare.mockRestore();
+      db.close();
+    }
+  });
+
   it("an every whose anchor is past fires at the next multiple and moves on by its interval", async () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 - 3.5 * HOUR });
@@ -1365,6 +1404,53 @@ describe("check-ins across daylight-saving changes", () => {
     }
   });
 
+  it("#7398: after sleeping through Saturday, Sunday still runs at the time the clock moved it to", async () => {
+    for (const [zone, expression, wake, shifted, following] of [
+      [
+        "America/New_York",
+        "30 2 * * *",
+        "2027-03-14T07:05",
+        "2027-03-14T07:30",
+        "2027-03-15T06:30",
+      ],
+      // Lord Howe advances by half an hour. Its 02:15 moves to 02:45.
+      [
+        "Australia/Lord_Howe",
+        "15 2 * * *",
+        "2027-10-02T15:35",
+        "2027-10-02T15:45",
+        "2027-10-03T15:15",
+      ],
+    ] as const) {
+      const e = engine();
+      e.clock.set(utc(wake) - 36 * HOUR);
+      const id = create(e, cron(expression, zone));
+      e.clock.set(utc(wake));
+      expect(e.scheduler.tick()).toBe(0);
+      expect(checkIn(e.record, id)?.nextRunAt).toBe(utc(shifted));
+      e.clock.set(utc(shifted));
+      expect(e.scheduler.tick()).toBe(1);
+      await e.worker.drain();
+      expect(e.scheduler.tick()).toBe(0);
+      expect(timeline(e, id).at(-1)).toEqual([shifted, "sent"]);
+      expect(checkIn(e.record, id)?.nextRunAt).toBe(utc(following));
+    }
+  });
+
+  it("#7398: Sunday's shifted run catches up only through the last instant of its grace", () => {
+    for (const late of [4 * MINUTE, GRACE, GRACE + 1]) {
+      const e = engine();
+      e.clock.set(utc("2027-03-12T17:00"));
+      const id = create(e, cron("30 2 * * *", "America/New_York"));
+      e.clock.set(utc("2027-03-14T07:30") + late);
+      expect(e.scheduler.tick()).toBe(late <= GRACE ? 1 : 0);
+      expect(timeline(e, id)).toEqual([
+        late <= GRACE ? ["2027-03-14T07:30", "sent"] : ["2027-03-13T07:30", "skipped-missed"],
+      ]);
+      expect(checkIn(e.record, id)?.nextRunAt).toBe(utc("2027-03-15T06:30"));
+    }
+  });
+
   it("a quarter-hourly run across the hour New York skips fires at each time the clock shows", async () => {
     const e = engine();
     e.clock.set(utc("2026-03-08T06:20"));
@@ -1651,6 +1737,22 @@ describe("check-ins a bot made, and cron's fields", () => {
         }
       },
     );
+
+    it("#7427: Run now leaves a new time free, but a planned run counts even after Once turns off", () => {
+      const { e, id, pressed, end, due, begin } = report("bot");
+      const change = (at: number) =>
+        e.command("checkin.update", { checkInId: id, schedule: { kind: "once", at } }).receipt;
+      pressed();
+      end(finished);
+      expect(change(DUE).error).toBeNull();
+      due();
+      begin();
+      end(finished);
+      expect(checkIn(e.record, id)?.enabled).toBe(false);
+      expect(change(DUE + MINUTE).error).toContain("at least 10 minutes");
+      expect(change(DUE + 10 * MINUTE).error).toBeNull();
+      expect(checkIn(e.record, id)?.nextRunAt).toBeNull();
+    });
 
     it("#6701: a bot's planned runs keep their ten minutes apart, whatever was run by hand between", () => {
       const schedule = { ...DAILY, expression: "15,20 8 * * *" };
