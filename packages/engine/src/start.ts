@@ -183,6 +183,8 @@ export interface StartEngineOptions {
   markAdministrator?: () => Promise<boolean | undefined>;
   /** The program the administrator runs for that, by its absolute path (`servedProgram`). */
   markProgram?: string;
+  /** Where this computer's own SSH keeps its public keys; a test's own. */
+  sshFolder?: string;
   /** This engine's version; `ENGINE_VERSION`, but for tests. */
   version?: string;
   /**
@@ -1233,6 +1235,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.markTerminal && { markTerminal: options.markTerminal }),
       ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),
       ...(options.markProgram !== undefined && { markProgram: options.markProgram }),
+      ...(options.sshFolder !== undefined && { sshFolder: options.sshFolder }),
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
       const fixed = kept ?? (fixedPort === undefined ? undefined : port);

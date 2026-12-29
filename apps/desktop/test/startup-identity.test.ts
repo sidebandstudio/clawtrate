@@ -16,6 +16,7 @@ import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { APP_ID } from "../src/main/identity.ts";
+import { LEFT_ALONE_MS } from "../src/main/left-alone.ts";
 import type { windowFrame } from "../src/main/window-frame.ts";
 import type * as Sandbox from "../src/setup/sandbox.ts";
 import { enginePackageText } from "./fixtures/engine-stand-in.ts";
@@ -43,6 +44,7 @@ type FakeWindow = {
   closed: boolean;
   close(): void;
   destroy(): void;
+  hide(): void;
   show(): void;
   listeners: Map<string, Listener>;
 };
@@ -2200,6 +2202,43 @@ function close(window: FakeWindow): void {
   window.closed = true;
   window.listeners.get("closed")!();
 }
+
+it.each(["lock-screen", "suspend", "before-quit"])(
+  "#4146: %s ends the asking for another computer's password",
+  async (event) => {
+    const made = vi.spyOn(await import("../src/host/owner-mark.ts"), "ownMarkHost");
+    await startWith("darwin", []);
+    // The window's host, made once the app is ready.
+    const stop = vi.spyOn(made.mock.results.at(-1)!.value, "stop");
+    made.mockRestore();
+    expect(stop).not.toHaveBeenCalled();
+    if (event === "before-quit") quit();
+    else emit(event);
+    expect(stop).toHaveBeenCalled();
+  },
+);
+
+it("#4146: so do a window left hidden for two minutes, and one that is closed and only put away", async () => {
+  const made = vi.spyOn(await import("../src/host/owner-mark.ts"), "ownMarkHost");
+  const window = await startWith("darwin", []);
+  const stop = vi.spyOn(made.mock.results.at(-1)!.value, "stop");
+  made.mockRestore();
+  await window.listeners.get("ready-to-show")!();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    window.hide();
+    vi.advanceTimersByTime(LEFT_ALONE_MS - 1);
+    expect(stop).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(stop).toHaveBeenCalledOnce();
+    window.show();
+    window.close();
+    expect(window.closed).toBe(false);
+    expect(stop).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 describe("a Mac session in the menu bar", () => {
   // Attach the staged host to the very item the main process owns. No driver or desktop.

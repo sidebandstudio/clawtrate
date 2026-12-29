@@ -159,6 +159,7 @@ import {
   loginItemKeeper,
   opensWindow,
 } from "./login-item.ts";
+import { whenLeftAlone } from "./left-alone.ts";
 import {
   backgroundBots,
   caughtUp,
@@ -193,10 +194,11 @@ import { answerPersonCodeCommand, isPersonCodeCommand } from "./person-code-comm
 import { answerOwnMarkCommand, isOwnMarkCommand } from "./own-mark-commands.ts";
 import { terminalFiles } from "./open-terminal.ts";
 import { pairedDevicesHost } from "../host/paired-devices.ts";
+import { administratorSteps } from "../host/administrator-steps.ts";
 import { ownMarkHost } from "../host/owner-mark.ts";
 import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
 import { ENGINE_PACKAGE } from "./engine-package.ts";
-import { machineTransport } from "./machines/transport.ts";
+import { machineTalks, machineTransport } from "./machines/transport.ts";
 import {
   ALREADY_SAVING,
   markDownloaded,
@@ -699,6 +701,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     win.on("hide", menuItem.windowChanged);
     win.on("minimize", menuItem.windowChanged);
     win.on("restore", menuItem.windowChanged);
+    whenLeftAlone(win, () => ownMark.stop());
     followColorAlone(win);
   } else if (process.platform === "win32") {
     // Keep the application menu and its accelerators. Only Menu, F10 or Alt should open it.
@@ -2115,8 +2118,9 @@ async function startInterface(): Promise<void> {
     (path) => shell.openPath(path),
   );
   app.on("will-quit", () => pictures.clear());
-  // The line that marks this Mac as the person's own on another computer, opened in Terminal: a file
-  // of this process's making, as above, and none in the setup sandbox.
+  // This Mac marked as the person's own on another computer, with that computer's password over SSH.
+  // Where that can't be, its line is opened in Terminal: a file of this process's making, as above.
+  // Neither in the setup sandbox.
   const terminal = terminalFiles({
     root: join(app.getPath("userData"), "open-terminal"),
     openPath: (path) => shell.openPath(path),
@@ -2127,7 +2131,19 @@ async function startInterface(): Promise<void> {
     windows: process.platform === "win32",
     ...(process.platform === "darwin" &&
       SETUP.kind !== "sandbox" && { openTerminal: terminal.open }),
+    // Not from Windows, whose `ssh` hasn't been tried with it.
+    ...(SETUP.kind !== "sandbox" &&
+      process.platform !== "win32" && {
+        steps: administratorSteps({
+          ssh: machineTalks({ env: process.env, home: userInfo().homedir }),
+          transport: machineTransport({ env: process.env, home: userInfo().homedir }),
+        }),
+      }),
   });
+  // A password being typed for it goes with the person: nothing of it waits on a Mac asleep, nor in a
+  // window that was closed (`putAwayWindow`) or left hidden (`whenLeftAlone`).
+  powerMonitor.on("lock-screen", () => ownMark.stop());
+  powerMonitor.on("suspend", () => ownMark.stop());
   // Paste in Connect to another computer: only a setup link leaves the clipboard, only for the
   // app's own page; the page itself can't read the clipboard.
   ipcMain.handle("clawtrate:pasteSetupLink", async (event) => {
@@ -2634,6 +2650,7 @@ app.on("before-quit", (event) => {
     menuItem.quit();
   }
   dictation?.hide();
+  ownMark.stop();
   callChecks.abort();
   calling?.stop(null);
   if (stopped) return;
@@ -2686,13 +2703,15 @@ function bringForward(): void {
 
 /**
  * The window closed on a Mac goes out of sight as it is. The person has gone: a call ends and a
- * voice sample stops, as a closed window's would; Dictate ends by itself, its words in the box.
+ * voice sample stops, as a closed window's would; Dictate ends by itself, its words in the box. A
+ * password for another computer is asked for no more, and what was typed of it goes.
  */
 function putAwayWindow(win: BrowserWindow): void {
   putAway = true;
   saveWindow.abort();
   saveWindow = new AbortController();
   calling?.stop(null);
+  ownMark.stop();
   windowAway?.(true);
   // Hidden in full screen, the window would leave its empty space behind.
   if (!win.isFullScreen()) win.hide();

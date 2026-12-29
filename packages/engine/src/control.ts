@@ -3,6 +3,7 @@
 // asked for or sent. One request, one answer, each one line of JSON, then the socket closes.
 import { chmodSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
+import { isMarkWord } from "./devices/mark-proof.ts";
 import {
   askControlWithin,
   checkControlPath,
@@ -53,6 +54,7 @@ export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>
   status: CONTROL_DEADLINE_MS * 2,
   "administrator-challenge": CONTROL_DEADLINE_MS * 2,
   "administrator-mark": CONTROL_DEADLINE_MS * 2,
+  "mark-proof": CONTROL_DEADLINE_MS * 2,
   "sharing-off": CONTROL_DEADLINE_MS * 2,
   "lan-on": CONTROL_DEADLINE_MS * 2,
   "lan-off": CONTROL_DEADLINE_MS * 2,
@@ -121,6 +123,13 @@ export async function answerControl(
   const status = kind === "status" && (keys.length === 0 || waiting);
   if ("status" in engine) return status ? engine.status() : { ok: false, reason: "starting" };
   const owner = engine.owner;
+  // The engine's proof to an app that asks over SSH (`devices/mark-proof.ts`): this one text alone.
+  if (kind === "mark-proof" && keys.sort().join() === "device,word") {
+    const { word, device } = rest;
+    const proof =
+      isMarkWord(word) && typeof device === "string" ? owner.proveMark(word, device) : undefined;
+    return proof === undefined ? { ok: false, reason: "no-proof" } : { ok: true, proof };
+  }
   if (kind === "administrator-challenge" && keys.length === 0 && terminals !== undefined) {
     return { ok: true, challenge: terminals.challenge() };
   }
@@ -212,6 +221,7 @@ export async function answerControl(
   if (status) {
     const sharing = owner.sharing();
     const { port, engineId } = engine;
+    const key = owner.key();
     // What the shell shows of the tunnel, without whether a look or a change is under way.
     const shown = owner.tunnel();
     const tunnel =
@@ -220,6 +230,7 @@ export async function answerControl(
       ok: true,
       port,
       engineId,
+      ...(key !== undefined && { key }),
       version: engine.version ?? ENGINE_VERSION,
       sharing: sharing.on,
       devices: sharing.devices,

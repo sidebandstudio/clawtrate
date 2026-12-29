@@ -49,6 +49,7 @@ import {
 } from "./devices/mark.ts";
 import { cancelInvite, deviceFor, inviteFrom, mayInvite, peopleList } from "./devices/invites.ts";
 import { PEOPLE, PEOPLE_OFF, PEOPLE_REQUESTS } from "./devices/people-on.ts";
+import { hostKeysIn, proveMark, SSH_FOLDER, type MarkProof } from "./devices/mark-proof.ts";
 import { isTheirMark, marksFor, reactionsFor } from "./devices/own-marks.ts";
 import type { KeptReaction } from "./tasks/marks.ts";
 import { sharedCheck, toldWay } from "./devices/sudo-check.ts";
@@ -518,6 +519,8 @@ export interface EngineServerOptions {
   /** Whether the bots' account is an administrator here; undefined where that can't be told. */
   markAdministrator?: () => Promise<boolean | undefined>;
   markProgram?: string;
+  /** Where this computer's own SSH keeps its public keys (`devices/mark-proof.ts`); a test's own. */
+  sshFolder?: string;
   /** Get help's: whether the engine's computer is almost out of space (`help.ts`). */
   lowOnSpace?: () => boolean | undefined;
   /**
@@ -601,6 +604,13 @@ export interface ServerOwner {
   codeInstead(byApp: boolean): Promise<string | undefined>;
   /** Why the engine has no key for a device to check; undefined while it has one. */
   noKey(): string | undefined;
+  /** The pin of the engine's key; undefined while it has none. */
+  key(): string | undefined;
+  /**
+   * Signs `word` for the device `deviceId`, with this computer's own SSH keys; undefined where that
+   * device can't be marked now, and with no key or no SSH keys to name.
+   */
+  proveMark(word: string, deviceId: string): MarkProof | undefined;
   /** Talks with `pair --mine` on the administrator's own socket until it ends (`devices/mark.ts`). */
   markFromTerminal(talk: MarkTalk): void;
 }
@@ -5005,6 +5015,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return command ?? (administrator === true ? "administrator" : "nobody");
       },
       noKey: () => noKeyOf(options.key)?.refused,
+      key: () => {
+        const shown = options.key?.now();
+        return shown !== undefined && "pin" in shown ? shown.pin : undefined;
+      },
+      proveMark: (word, deviceId) => {
+        const own = options.key?.now();
+        const hostKeys = hostKeysIn(options.sshFolder ?? SSH_FOLDER);
+        if (own === undefined || !("key" in own) || hostKeys.length === 0) return undefined;
+        if (devices.markable(deviceId) === undefined) return undefined;
+        return proveMark(own.key, { engineId: record.engineId, deviceId, word, hostKeys });
+      },
       markFromTerminal: (talk) =>
         void markFromTerminal(talk, marks, devices).catch((error: unknown) => {
           lastError = error;

@@ -36,6 +36,8 @@ export interface Behaviour {
   holder?: boolean;
   /** Writes each text to its standard error that many milliseconds after it starts. */
   drip?: [number, string][];
+  /** Asks this on its standard error, then prints each line it is told, and exits at the end of input. */
+  asks?: string;
 }
 
 const SCRIPT = String.raw`
@@ -53,6 +55,10 @@ process.on("SIGTERM", () => {
   process.exit(said.termCode ?? 143);
 });
 let input = "";
+if (said.asks) {
+  process.stderr.write(said.asks);
+  process.stdin.on("data", (chunk) => process.stdout.write(chunk));
+}
 if (program === "taskkill") {
   appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({ program, args, input }) + "\n");
   if (said.code) process.exit(said.code);
@@ -69,7 +75,12 @@ if (program === "taskkill") {
   if (takes) {
     const file = takes.slice("UserKnownHostsFile=".length).replace(/^"(.*)"$/, "$1");
     const mode = statSync(dirname(file)).mode & 0o777;
-    appendFileSync(join(dir, "taken.jsonl"), JSON.stringify({ file, mode, free: !existsSync(file) }) + "\n");
+    const given = existsSync(file);
+    appendFileSync(join(dir, "taken.jsonl"), JSON.stringify({ file, mode, free: !given }) + "\n");
+    if (given) {
+      const known = { file, mode: statSync(file).mode & 0o777, folder: mode, text: readFileSync(file, "utf8") };
+      appendFileSync(join(dir, "known.jsonl"), JSON.stringify(known) + "\n");
+    }
     if (said.holder) {
       const { pid } = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], { stdio: ["ignore", "ignore", "inherit"] });
       writeFileSync(join(dir, "holder"), String(pid));
@@ -168,6 +179,8 @@ export interface Fakes {
   ended(): string[];
   /** For each call that takes a new key, its file, that folder's mode, and whether it was free. */
   taken(): { file: string; mode: number; free: boolean }[];
+  /** For each call given the keys it goes by: their file, its mode and its folder's, and what it held. */
+  known(): { file: string; mode: number; folder: number; text: string }[];
   /** For each `ssh -L`, its folder's mode and whether the socket's path was free when it started. */
   forwards(): { mode: number; free: boolean }[];
 }
@@ -207,6 +220,7 @@ export function fakes(
     hold: () => rmSync(join(dir, "release"), { force: true }),
     ended: () => lines(join(dir, "ended")),
     taken: () => lines(join(dir, "taken.jsonl")).map((line) => JSON.parse(line)),
+    known: () => lines(join(dir, "known.jsonl")).map((line) => JSON.parse(line)),
     forwards: () => lines(join(dir, "forward.jsonl")).map((line) => JSON.parse(line)),
   };
 }

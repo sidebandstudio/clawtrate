@@ -67,6 +67,8 @@ export type ControlRequest =
    * and talks there alone about which device the administrator says is theirs (`devices/mark.ts`).
    */
   | { request: "administrator-mark"; challenge: string }
+  /** The engine's signature for an app that asks over SSH (`devices/mark-proof.ts`). */
+  | { request: "mark-proof"; word: string; device: string }
   /** With `waiting`, from an update as it waits for turns before its restart (`update.ts`). */
   | { request: "status"; waiting?: true }
   | { request: "sharing-off" }

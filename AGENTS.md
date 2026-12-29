@@ -37,6 +37,8 @@ Clawtrate may keep credentials only in the cases below. Every other sign-in, key
   - _Always._ The person's profile, screen, Vault, other bots and settings stay closed always. Nothing else can widen those limits. Unlinking stops new work and cancels outstanding approvals.
 - **Vault** may keep a site's session. It may keep a password only when the person chooses to save it. Both stay in a separate signed helper's keychain on the machine where the bot lives. A grant names one bot, one site, one account and one use. The bot never sees the login. The helper must not ship until a person has reviewed the [threat model](docs/engine-v2.md#vault-threat-model).
 
+Clawtrate may ask for another computer's password in its own window, only when the person opens that window themselves and only to show that they are that computer's owner. It uses the password once, for that step, and never keeps it, logs it or shows it to a bot or an engine.
+
 A device can still join with a pairing code, good once for five minutes. A person with a Clawtrate account may also approve their own new device on a trusted device that the engine already knows is theirs. Check that both devices show the same request. Approval is good once for five minutes and binds that person, engine and new device key. It cannot add a person or raise their permissions. Losing every trusted device requires recovery on the engine’s own machine. A password reset never gives engine access.
 
 A team is several people sharing one engine as Owner, Manager or Member. A team invite is a pairing code for one person and one role. Clawtrate sends no invitation email.

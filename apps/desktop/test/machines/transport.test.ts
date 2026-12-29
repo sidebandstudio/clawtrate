@@ -22,6 +22,7 @@ import {
   SOCKET_PATH_LIMIT,
   SSH_CHECK_OPTIONS,
   SSH_FORWARD_OPTIONS,
+  SSH_KEYS_ONLY_OPTIONS,
   SSH_NEW_KEY_OPTIONS,
   SSH_QUIET_OPTIONS,
   SSH_RUN_OPTIONS,
@@ -33,6 +34,7 @@ import {
   SETTINGS_CUT_MARK,
   SETTINGS_DEPTH_LIMIT,
   SETTINGS_FILE_LIMIT_BYTES,
+  machineTalks,
   machineTransport,
 } from "../../src/main/machines/transport.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -327,6 +329,67 @@ describe("known", () => {
     chmodSync(folder, 0o000);
     onTestFinished(() => chmodSync(folder, 0o700));
     expect(await known("box.example", join(folder, "keys"))).toMatchObject({ code: 255 });
+  });
+});
+
+/** A known-hosts line of a made-up computer. */
+const LINE = "box.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample";
+
+describe("the keys one call goes by", () => {
+  /** What `ssh` was given: its options for them, and the file as it was while it ran. */
+  const ran = async (keys?: readonly string[]) => {
+    const folder = tempDir("t-");
+    vi.stubEnv("TMPDIR", folder);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const { fake, transport } = setUp({ ssh: { stdout: "out" } });
+    const answer = await transport.run("box", "true", { ...call, ...(keys && { keys }) });
+    const left = readdirSync(folder).filter((name) => !name.startsWith("ctm-"));
+    return { answer, left, args: fake.calls()[0]!.args, known: fake.known() };
+  };
+
+  it("#4146: only the keys it is given count, first of all, in a file that is gone afterwards", async () => {
+    const { answer, left, args, known } = await ran([LINE, `${LINE}2`]);
+    expect(answer.stdout).toBe("out");
+    const file = args[SSH_KEYS_ONLY_OPTIONS.length + 1]!.replace("UserKnownHostsFile=", "");
+    expect(args).toEqual([
+      ...SSH_KEYS_ONLY_OPTIONS,
+      ...["-o", `UserKnownHostsFile=${file}`],
+      ...SSH_SAFE_OPTIONS,
+      ...SSH_QUIET_OPTIONS,
+      ...SSH_RUN_OPTIONS,
+      ...["--", "box", "true"],
+    ]);
+    // `ssh` takes the first value it is given: no other file, and a key it doesn't know is refused.
+    expect(SSH_KEYS_ONLY_OPTIONS.join(" ")).toBe(
+      "-o GlobalKnownHostsFile=/dev/null -o CheckHostIP=no",
+    );
+    expect(SSH_SAFE_OPTIONS).toContain("StrictHostKeyChecking=yes");
+    expect(known).toEqual([{ file, mode: 0o600, folder: 0o700, text: `${LINE}\n${LINE}2\n` }]);
+    expect(left).toEqual([]);
+  });
+
+  it("#4146: without them the person's own known hosts count, as ever, and with none no computer does", async () => {
+    const { args } = await ran();
+    expect(args.join(" ")).not.toContain("KnownHostsFile");
+    const { known } = await ran([]);
+    expect(known).toMatchObject([{ text: "" }]);
+  });
+
+  it("#4146: where no file of its own can be made, nothing is dialled", async () => {
+    const { fake, transport } = setUp();
+    const spaced = join(tempDir("t-"), "a folder");
+    mkdirSync(spaced);
+    vi.stubEnv("TMPDIR", spaced);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    expect(await transport.run("box", "true", { ...call, keys: [LINE] })).toMatchObject({
+      code: null,
+    });
+    const talks = machineTalks({ env: fake.env(), home: fake.home });
+    const hears = () => ({});
+    expect(await talks.talk("box", "true", { ...call, keys: [LINE], hears })).toMatchObject({
+      code: null,
+    });
+    expect(fake.calls()).toEqual([]);
   });
 });
 
@@ -858,3 +921,75 @@ function connects(path: string): Promise<boolean> {
     socket.once("error", () => resolve(false));
   });
 }
+
+describe("#4146: a command that is answered as it goes", () => {
+  it("#4146: what it is told goes to its standard input alone, the bytes cleared once written", async () => {
+    const fake = fakes();
+    const talks = machineTalks({ env: fake.env({ ssh: { asks: "Password? " } }), home: fake.home });
+    const secret = Buffer.from("open sesame\n");
+    const heard: { stdout: string; stderr: string }[] = [];
+    const ended = await talks.talk("studio", "the line there", {
+      ...call,
+      keys: [LINE],
+      hears(said) {
+        heard.push(said);
+        if (said.stdout === "") return { send: secret };
+        return said.stdout.endsWith("then\n") ? { end: true } : { send: "then\n" };
+      },
+    });
+    expect(ended).toMatchObject({ code: 0, stderr: "Password? ", stdout: "open sesame\nthen\n" });
+    expect(heard.map(({ stdout }) => stdout)).toEqual(["", "open sesame\n", "open sesame\nthen\n"]);
+    expect([...secret]).toEqual(Array(secret.length).fill(0));
+    const [{ args, input }, ...more] = fake.calls() as [ReturnType<typeof fake.calls>[number]];
+    expect(more).toEqual([]);
+    expect(input).toBe("open sesame\nthen\n");
+    // As every command there runs: `ssh` asks for nothing itself, and a changed key ends it.
+    expect(args).toEqual([
+      ...SSH_KEYS_ONLY_OPTIONS,
+      ...["-o", expect.stringMatching(/^UserKnownHostsFile=\/.+\/ctk-\w+\/keys$/)],
+      ...SSH_SAFE_OPTIONS,
+      ...SSH_QUIET_OPTIONS,
+      ...SSH_RUN_OPTIONS,
+      ...["--", "studio", "the line there"],
+    ]);
+  });
+
+  it("#4146: it is asked again once nothing more came for as long as it said", async () => {
+    const fake = fakes();
+    const talks = machineTalks({ env: fake.env({ ssh: { asks: "Password? " } }), home: fake.home });
+    const heard: object[] = [];
+    await talks.talk("studio", "the line there", {
+      ...call,
+      keys: [LINE],
+      hears(said) {
+        heard.push(said);
+        if (said.quiet) return { end: true };
+        // The answer comes long before this, so nothing is asked again for the first.
+        return said.stdout === "" ? { send: "one\n", quietMs: 60_000 } : { quietMs: 1 };
+      },
+    });
+    const all = { stdout: "one\n", stderr: "Password? " };
+    expect(heard).toEqual([{ ...all, stdout: "" }, all, { ...all, quiet: true }]);
+  });
+
+  it("#4146: it ends when it is called off, and never starts for a name that is no name", async () => {
+    const fake = fakes();
+    const talks = machineTalks({ env: fake.env({ ssh: { asks: "Password? " } }), home: fake.home });
+    const off = new AbortController();
+    const hears = () => {
+      off.abort(new Error("called off"));
+      return {};
+    };
+    await expect(
+      talks.talk("studio", "the line there", { ...call, keys: [LINE], signal: off.signal, hears }),
+    ).rejects.toThrow("called off");
+    expect(fake.ended()).toEqual(["ssh"]);
+    const none = await talks.talk("-oProxyCommand=x", "the line there", {
+      ...call,
+      keys: [LINE],
+      hears,
+    });
+    expect(none.code).not.toBe(0);
+    expect(fake.ended()).toEqual(["ssh"]);
+  });
+});

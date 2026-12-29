@@ -27,6 +27,7 @@
     "./schedule-words": "./src/checkins/schedule-words.ts",
     "./version": "./src/version.ts",
     "./mark-words": "./src/devices/mark-words.ts",
+    "./mark-proof": "./src/devices/mark-proof.ts",
     "./paired-words": "./src/devices/paired-words.ts",
     "./question-words": "./src/question-words.ts",
     "./reply-tags": "./src/reply-tags.ts",

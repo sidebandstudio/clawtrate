@@ -86,14 +86,14 @@ export const isMarkCode = (value: unknown): value is string =>
 
 /**
  * Whether this device is marked as the owner's own on the engine in use, as that engine said, and
- * if not, whether it can be: with a code typed in the administrator's Terminal there (`terminal`),
- * or on the owner's app there (`app`). `unconfirmable`: that computer can't tell who its owner is.
- * `not-administrator`: its bots' account isn't an administrator, which the Terminal there asks for.
- * `none`: not offered, or not known.
+ * if not, whether it can be: with that computer's password, asked for here (`password`), with a code
+ * typed in the administrator's Terminal there (`terminal`), or on the owner's app there (`app`).
+ * `unconfirmable`: that computer can't tell who its owner is. `not-administrator`: its bots' account
+ * isn't an administrator, whose password each way but the app there takes. `none`: not offered, or not known.
  */
 export type OwnMark =
   | { kind: "mine" }
-  | { kind: "offered"; by: "terminal" | "app" }
+  | { kind: "offered"; by: "password" | "terminal" | "app" }
   | { kind: "unconfirmable" | "not-administrator" }
   /** `unread`: the engine couldn't be asked, so nothing is known of it. */
   | { kind: "none"; unread?: true };
@@ -118,6 +118,55 @@ export type OwnMarkCode =
       opens: boolean;
     }
   | { kind: "failed" };
+
+/**
+ * What came of one try to mark this device with an administrator's password. `asks-more`: that
+ * computer wants more than a password. `cant-tell`: what it wants can't be told, and nothing was sent.
+ * `locked`: too many were wrong just now. `key-changed`: another
+ * computer, engine or account answered, and nothing was sent. `other-program`: Clawtrate there isn't
+ * where the app installs it, and nothing was sent. `unproven`: nothing showed that it is the computer
+ * this app knows, and nothing was sent. `lost`: the engine's connection went before that computer
+ * was told to mark this device. `unknown`: it was told to, and didn't answer. `stopped`: the person called it off.
+ */
+export type OwnMarkTry = {
+  kind:
+    | "marked"
+    | "wrong"
+    | "not-administrator"
+    | "asks-more"
+    | "cant-tell"
+    | "unconfirmable"
+    | "locked"
+    | "key-changed"
+    | "other-program"
+    | "unproven"
+    | "lost"
+    | "unknown"
+    | "stopped"
+    | "failed";
+};
+
+/**
+ * Whether the password may be asked for: only once the computer was found to be the one this app
+ * knows, by its host key and by what its engine signed for this one look. `account`: whose password it is, as that
+ * computer says who signed in. `sends`: a bot may send email now, which the mark turns off. `id`:
+ * until its `ownMarkEnd`, when the field is to go: `lost` once the connection went, else this
+ * computer sleeps, is locked or quits the app, or its window was closed or hidden for a while.
+ */
+export type OwnMarkAsk =
+  | { kind: "asks"; id: string; account: string; sends?: true }
+  | {
+      kind:
+        | "unconfirmable"
+        | "not-administrator"
+        | "key-changed"
+        | "other-program"
+        | "unproven"
+        | "failed";
+    };
+
+/** No account has a longer password than this. */
+export const MAX_MARK_PASSWORD_CHARS = 1024;
 
 /**
  * How a request ended: as the engine says it, or `lost` with the connection it was made on, when

@@ -20,7 +20,7 @@ import {
   type MarkSocket,
 } from "./administrator.ts";
 import { hostName } from "./devices/devices.ts";
-import { MARK_HEAR_MS, type TerminalWay } from "./devices/mark.ts";
+import { fieldsIn, MARK_HEAR_MS, type TerminalWay } from "./devices/mark.ts";
 import { MARK_WORDS } from "./devices/mark-words.ts";
 import { isDeviceName, type ShellLan } from "./wire/frames.ts";
 import { LAN_NO_ADDRESS, lanPortTaken, type LanSetUp } from "./lan/lan.ts";
@@ -212,6 +212,8 @@ export interface RunServeOptions {
   markTerminal?: () => Promise<TerminalWay>;
   /** Whether the bots' account is an administrator, as far as that is known (`administratorsGroup`). */
   markAdministrator?: () => Promise<boolean | undefined>;
+  /** Where this computer's own SSH keeps its public keys; a test's own. */
+  sshFolder?: string;
 }
 
 export interface Serving {
@@ -328,6 +330,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     sharingOffCommand: sharingOffCommand(options.programRoot, home, options.personHome),
     ...(command !== undefined && { administratorCommand: command }),
     ...(options.markTerminal && { markTerminal: options.markTerminal }),
+    ...(options.sshFolder !== undefined && { sshFolder: options.sshFolder }),
     ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),
     ...(program !== undefined && { markProgram: program }),
     // Its own unit's variable: the one thing that says no app holds this engine up.
@@ -416,6 +419,8 @@ const parseControlArgs = (argv: readonly string[], forPair: boolean, json = fals
         mine: { type: "boolean" },
       }),
       ...(json && { json: { type: "boolean" } }),
+      // `status` alone: the engine's proof for the app that asks over SSH (`devices/mark-proof.ts`).
+      ...(json && !forPair && { word: { type: "string" }, device: { type: "string" } }),
     },
     strict: true,
     allowPositionals: false,
@@ -428,6 +433,8 @@ const parseControlArgs = (argv: readonly string[], forPair: boolean, json = fals
     "new-key"?: boolean;
     mine?: boolean;
     json?: boolean;
+    word?: string;
+    device?: string;
   };
 
 /** Why the tunnel can't be turned on or off, as a sentence. */
@@ -619,7 +626,7 @@ async function askAsAdministrator(
 /** What the engine says to `pair --mine`, every field checked; undefined for anything else. */
 type MarkSaid =
   | { wrong: number }
-  | { device: { name: string; joinedAt: number; sends: boolean } }
+  | { device: { id?: string; name: string; joinedAt: number; sends: boolean } }
   | { end: "gone" | "failed" | "unconfirmable" }
   | { marked: true };
 
@@ -640,22 +647,35 @@ function markSaid(line: string | undefined): MarkSaid | undefined {
   if (end === "gone" || end === "failed" || end === "unconfirmable") return { end };
   if (marked === true) return { marked };
   if (typeof device !== "object" || device === null) return undefined;
-  const { name, joinedAt, sends, ...more } = device as Record<string, unknown>;
+  const { id, name, joinedAt, sends, ...more } = device as Record<string, unknown>;
   const right =
     Object.keys(more).length === 0 &&
+    (id === undefined || typeof id === "string") &&
     // Printed in the Terminal: one line of what can be seen, as a device's name always is.
     isDeviceName(name) &&
     typeof sends === "boolean" &&
     Number.isInteger(joinedAt) &&
     (joinedAt as number) > 0 &&
     (joinedAt as number) <= 8.64e15;
-  return right ? { device: { name, joinedAt: joinedAt as number, sends } } : undefined;
+  return right
+    ? {
+        device: {
+          ...(id !== undefined && { id: id as string }),
+          name,
+          joinedAt: joinedAt as number,
+          sends,
+        },
+      }
+    : undefined;
 }
 
 /**
  * `pair --mine`, as root: the code a device shows goes to the engine on a socket only root could
  * open (`administrator.ts`), the engine names that device and when it joined, and only a yes typed
- * here marks it. The code goes nowhere else.
+ * here marks it. The code goes nowhere else. Clawtrate itself may answer in the person's place: its
+ * first line is the code with the device's id, `{"code":…,"device":…}`. Then what the engine says is
+ * printed as it is said, a line of JSON each, and the yes is `{"yes":true}`. The code marks that one
+ * device or none.
  */
 async function markAsAdministrator(
   where: ControlPlace,
@@ -680,6 +700,7 @@ async function markAsAdministrator(
   const nothing = () => new Refusal(MARK_WORDS.nothingChanged, "failed");
   let code = await question(MARK_WORDS.typeCode);
   if (code === undefined) throw nothing();
+  const byApp = fieldsIn(code, "code", "device");
   // The person can't remove a socket root left in /tmp, so none stays when `pair` is ended.
   let socket: MarkSocket | undefined;
   const ended = (signal: NodeJS.Signals) => {
@@ -701,6 +722,21 @@ async function markAsAdministrator(
     const talk = Object.keys(more).length === 0 ? await socket.one(MARK_ANSWER_MS) : undefined;
     if (talk === undefined) throw unconfirmed();
     let said: MarkSaid | undefined;
+    if (byApp !== undefined) {
+      const print = (heard: MarkSaid) => stdout.write(`${JSON.stringify(heard)}\n`);
+      talk.say({ code: byApp.code, device: byApp.device });
+      said = markSaid(await talk.hear(MARK_HEAR_MS));
+      if (said === undefined) throw unconfirmed();
+      print(said);
+      if (!("device" in said)) throw nothing();
+      const yes = fieldsIn(await question(""), "yes")?.yes === true;
+      talk.say({ yes });
+      if (!yes) throw nothing();
+      const done = markSaid(await talk.hear(MARK_HEAR_MS));
+      if (done === undefined) throw new Refusal(MARK_WORDS.unheard(said.device.name), "failed");
+      print(done);
+      return;
+    }
     for (;;) {
       talk.say({ code });
       said = markSaid(await talk.hear(MARK_HEAR_MS));
@@ -1108,8 +1144,16 @@ export async function runStatus(
     return 1;
   }
   if (json) {
-    const { port, engineId, version, sharing, devices, tunnel, lan } = status;
-    const shown = { running: true, home, port, engineId, version, sharing, devices, tunnel, lan };
+    const { port, engineId, key, version, sharing, devices, tunnel, lan } = status;
+    const { word, device } = values;
+    const proven =
+      word === undefined || device === undefined
+        ? undefined
+        : await askControl(home, { request: "mark-proof", word, device }, options.platform).catch(
+            () => undefined,
+          );
+    const engine = { port, engineId, key, version, ...(proven?.ok && { proof: proven.proof }) };
+    const shown = { running: true, home, ...engine, sharing, devices, tunnel, lan };
     options.stdout.write(`${JSON.stringify({ ...shown, lastUpdate })}\n`);
     return 0;
   }

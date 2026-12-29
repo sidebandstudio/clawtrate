@@ -5,7 +5,18 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { glob, lstat, mkdir, mkdtemp, open, readFile, realpath, rm, stat } from "node:fs/promises";
+import {
+  glob,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 
@@ -17,6 +28,7 @@ import {
   PEERS_LIMIT_BYTES,
   SSH_CHECK_OPTIONS,
   SSH_FORWARD_OPTIONS,
+  SSH_KEYS_ONLY_OPTIONS,
   SSH_KEYS_OPTIONS,
   SSH_NEW_KEY_OPTIONS,
   SSH_QUIET_OPTIONS,
@@ -31,6 +43,7 @@ import {
   type SettingsFile,
   type ShownText,
   type StopSignal,
+  type Talks,
   type Transport,
 } from "@clawtrate/machines";
 import { streamForward } from "./stream-forward.ts";
@@ -78,6 +91,29 @@ const PROGRAM_DATA = "__PROGRAMDATA__";
 /** How long an ended process has after TERM before it is killed. */
 const END_GRACE_MS = 2000;
 
+/**
+ * One command on a computer that is answered as it goes (`Talks`), run as `run` runs one: the same
+ * options, so `ssh` itself asks for nothing and a changed key ends it, and only the keys it is given count.
+ */
+export function machineTalks({
+  env,
+  home,
+  platform = process.platform,
+}: Pick<MachineTransportOptions, "env" | "home" | "platform">): Talks {
+  const here: Here = { env, home, windows: platform === "win32" };
+  return {
+    async talk(name, command, call) {
+      throwIfAborted(call.signal);
+      if (badName(name)) return notStarted();
+      const options = [...SSH_SAFE_OPTIONS, ...SSH_QUIET_OPTIONS, ...SSH_RUN_OPTIONS];
+      return withKeys(call.keys, here, async (first) => {
+        const args = [...first, ...options, "--", name, command];
+        return answerOf(await callProgram("ssh", args, here, call, call.hears));
+      });
+    },
+  };
+}
+
 export function machineTransport(options: MachineTransportOptions): Transport {
   const { env, home, platform = process.platform } = options;
   const here: Here = { env, home, windows: platform === "win32" };
@@ -104,18 +140,21 @@ export function machineTransport(options: MachineTransportOptions): Transport {
     async (name, command, call) => {
       throwIfAborted(call.signal);
       if (badName(name)) return notStarted();
-      const args = [
-        ...first(call),
-        ...SSH_SAFE_OPTIONS,
-        ...SSH_QUIET_OPTIONS,
-        ...SSH_RUN_OPTIONS,
-        "--",
-        name,
-        command,
-      ];
-      return answerOf(
-        await callProgram("ssh", args, here, call, call.input, ANSWER_LIMIT_BYTES, checkWaitMs),
-      );
+      return withKeys(call.keys, here, async (keys) => {
+        const args = [
+          ...keys,
+          ...first(call),
+          ...SSH_SAFE_OPTIONS,
+          ...SSH_QUIET_OPTIONS,
+          ...SSH_RUN_OPTIONS,
+          "--",
+          name,
+          command,
+        ];
+        return answerOf(
+          await callProgram("ssh", args, here, call, call.input, ANSWER_LIMIT_BYTES, checkWaitMs),
+        );
+      });
     };
 
   return {
@@ -225,6 +264,8 @@ interface Outcome extends Answer {
   readonly aborted: boolean;
 }
 
+type Talk = Parameters<Talks["talk"]>[2];
+
 interface Started {
   /** Resolves once, with the process's end or with its failure to start. */
   readonly ended: Promise<Outcome>;
@@ -330,13 +371,14 @@ export function endProgram(child: ChildProcess, here: Here): void {
 
 /**
  * Starts `file` with `args` as they are, no shell; keeps `limit` bytes of each stream. `onCheck`
- * hears each new link Tailscale SSH's check banner gives on its `stderr`.
+ * hears each new link Tailscale SSH's check banner gives on its `stderr`. `input`: all of its
+ * standard input, or what answers its outputs as they come (`Talks`).
  */
 function start(
   file: string,
   args: readonly string[],
   here: Here,
-  input: string | undefined,
+  input: string | undefined | Talk["hears"],
   limit: number,
   onCheck?: (link: string) => void,
 ): Started {
@@ -396,16 +438,32 @@ function start(
     return () => Buffer.concat(chunks).toString("utf8");
   };
   let asked: string | null = null;
-  const stdout = kept(child.stdout);
-  const stderr = kept(
+  let waits: NodeJS.Timeout | undefined;
+  const answers: ((quiet?: true) => void) | undefined =
+    typeof input === "function"
+      ? (quiet?: true) => {
+          clearTimeout(waits);
+          if (closed || child.stdin?.writableEnded) return;
+          const heard = { stdout: stdout(), stderr: stderr(), ...(quiet && { quiet }) };
+          const { send, end: ends, quietMs } = input(heard);
+          if (quietMs !== undefined) waits = setTimeout(() => answers?.(true), quietMs).unref();
+          if (send) child.stdin?.write(send, () => typeof send === "string" || send.fill(0));
+          if (!ends) return;
+          child.stdin?.end();
+          setTimeout(() => void end(), END_GRACE_MS).unref();
+        }
+      : undefined;
+  const stdout: () => string = kept(child.stdout, answers);
+  const stderr: () => string = kept(
     child.stderr,
-    onCheck &&
-      (() => {
-        const link = tailscaleCheck(stderr());
-        if (link === null || link === asked) return;
-        asked = link;
-        onCheck(link);
-      }),
+    answers ??
+      (onCheck &&
+        (() => {
+          const link = tailscaleCheck(stderr());
+          if (link === null || link === asked) return;
+          asked = link;
+          onCheck(link);
+        })),
   );
   const ended = new Promise<Outcome>((resolve) => {
     child.once("error", () => {
@@ -428,7 +486,7 @@ function start(
     });
   });
   child.stdin?.on("error", () => {});
-  child.stdin?.end(input ?? "");
+  if (typeof input !== "function") child.stdin?.end(input ?? "");
   return { ended, done: () => closed, end, drain: () => void (draining = true) };
 }
 
@@ -438,7 +496,7 @@ async function callProgram(
   args: readonly string[],
   here: Here,
   call: CallOptions,
-  input?: string,
+  input?: string | Talk["hears"],
   limit = ANSWER_LIMIT_BYTES,
   checkWaitMs = CHECK_WAIT_MS,
 ): Promise<Outcome> {
@@ -473,9 +531,47 @@ async function callProgram(
 }
 
 // ---------------------------------------------------------------------------------------------
-// A new computer's key.
+// A new computer's key, and the keys one call alone goes by.
 
 const KEY_FOLDER_PREFIX = "ctk-";
+
+/** A new folder that only this account may look into, for `ssh`'s own file of keys; null for none. */
+async function keyFolder(here: Here): Promise<string | null> {
+  const parent = here.windows ? await windowsTemp(here.home) : tmpdir();
+  // `ssh` splits the option at a space and fills in a `%`.
+  const plain = here.windows ? /^[^"%$]+$/ : /^[A-Za-z0-9/._+-]+$/;
+  if (parent === null || !plain.test(parent)) return null;
+  if (!here.windows && !(await isPrivateFolder(parent))) return null;
+  return mkdtemp(join(parent, KEY_FOLDER_PREFIX)).catch(() => null);
+}
+
+const keysIn = (file: string, here: Here) => [
+  "-o",
+  // A Windows account's name may hold a space, and `ssh` reads a `\` as an escape.
+  `UserKnownHostsFile=${here.windows ? `"${file.replaceAll("\\", "/")}"` : file}`,
+];
+
+/**
+ * Runs `call` with the options by which `ssh` takes a key in one of the lines `keys` and no other; with
+ * none of these when `keys` isn't given. The file with them is gone once the call ended.
+ */
+async function withKeys(
+  keys: readonly string[] | undefined,
+  here: Here,
+  call: (options: readonly string[]) => Promise<Answer>,
+): Promise<Answer> {
+  if (keys === undefined) return call([]);
+  const dir = await keyFolder(here);
+  if (dir === null) return notStarted();
+  try {
+    const file = join(dir, "keys");
+    await writeFile(file, keys.map((line) => `${line}\n`).join(""), { flag: "wx", mode: 0o600 });
+    return await call([...SSH_KEYS_ONLY_OPTIONS, ...keysIn(file, here)]);
+  } finally {
+    await removeFolder(dir);
+  }
+}
+
 /** The most read of what `ssh` wrote of one key: past it, it isn't one. */
 const KEY_LIMIT_BYTES = 32 * 1024;
 
@@ -488,20 +584,13 @@ async function readShownKey(
 ): Promise<ShownText | null> {
   const { signal } = call;
   const deadline = Date.now() + call.timeoutMs;
-  const parent = here.windows ? await windowsTemp(here.home) : tmpdir();
-  // `ssh` splits the option at a space and fills in a `%`.
-  const plain = here.windows ? /^[^"%$]+$/ : /^[A-Za-z0-9/._+-]+$/;
-  if (parent === null || !plain.test(parent)) return null;
-  if (!here.windows && !(await isPrivateFolder(parent))) return null;
-  const dir = await mkdtemp(join(parent, KEY_FOLDER_PREFIX)).catch(() => null);
+  const dir = await keyFolder(here);
   if (dir === null) return null;
   try {
     const file = join(dir, "key");
     const args = [
       ...SSH_NEW_KEY_OPTIONS,
-      "-o",
-      // A Windows account's name may hold a space, and `ssh` reads a `\` as an escape.
-      `UserKnownHostsFile=${here.windows ? `"${file.replaceAll("\\", "/")}"` : file}`,
+      ...keysIn(file, here),
       ...SSH_SAFE_OPTIONS,
       ...SSH_QUIET_OPTIONS,
       ...SSH_RUN_OPTIONS,

@@ -627,7 +627,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     /**
      * homelab's page, or this Mac's own (`here`), this device's mark there read as `mark`, and its
-     * codes as `ownMarkCode`, with `more`. `ownMarkOpened` is what Terminal was asked to open.
+     * codes as `ownMarkCode`, with `more`. `ownMarkOpened` is what Terminal was asked to open. A
+     * password is answered by `ownMarkTried`; `ownMarkPasswords` are those given.
      */
     async function openMark(
       page: Page,
@@ -649,11 +650,20 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             ownMark: unknown;
             ownMarkEnd: (end: string) => void;
             ownMarkOpened: unknown;
+            ownMarkPasswords: string[];
+            ownMarkTried: (answer: unknown) => void;
           };
           marks.ownMark = mark;
+          marks.ownMarkPasswords = [];
           const fixture = marks.clawtrateFixture;
           const invoke = fixture.invoke.bind(fixture);
           fixture.invoke = (command) => {
+            if (command.type === "ownMarkPassword") {
+              marks.ownMarkPasswords.push((command as unknown as { password: string }).password);
+              return new Promise((resolve) => (marks.ownMarkTried = resolve));
+            }
+            if (command.type === "ownMarkAsk")
+              return Promise.resolve({ kind: "asks", id: "ask-1", account: "maria" });
             if (command.type === "ownMark") return Promise.resolve(marks.ownMark);
             if (command.type === "ownMarkCode")
               return Promise.resolve({
@@ -713,6 +723,65 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row).toContainText("Yours");
       await expect(row.getByRole("button", { name: "Not mine" })).toBeVisible();
       await picture(page, name("mine"));
+    });
+
+    test("#4146: over SSH the sheet asks for that computer's password, says when it was wrong, and marks this Mac", async ({
+      page,
+    }) => {
+      const { row } = await openMark(page, { kind: "offered", by: "password" });
+      await row.getByRole("button", { name: "Mark this Mac as yours" }).click();
+      const sheet = page.getByTestId("own-mark-sheet");
+      const field = sheet.getByRole("textbox", { name: "Password" });
+      const mark = sheet.locator("button[type=submit]");
+      const answers = (kind: string) =>
+        page.evaluate(
+          (kind) =>
+            (window as unknown as { ownMarkTried: (answer: unknown) => void }).ownMarkTried({
+              kind,
+            }),
+          kind,
+        );
+      await expect(sheet).toContainText(
+        "Enter the password you use to log in to homelab as maria.",
+      );
+      await expect(sheet).toContainText("Clawtrate uses it once and doesn't save it.");
+      await expect(field).toBeFocused();
+      await expect(mark).toHaveAttribute("aria-disabled", "true");
+      await picture(page, name("password"));
+
+      await page.keyboard.type("not this one");
+      await page.keyboard.press("Enter");
+      await expect(mark).toHaveText("Marking…");
+      await expect(mark).toBeFocused();
+      await expect(field).toHaveValue("");
+      await picture(page, name("password-marking"));
+      // A second press while it runs sends nothing.
+      await page.keyboard.press("Enter");
+
+      await answers("wrong");
+      await expect(sheet.getByRole("alert")).toHaveText("That password didn't work. Try again.");
+      await expect(sheet).toContainText("log in to homelab as maria.");
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("");
+      await page.keyboard.press("ControlOrMeta+z");
+      await expect(field).toHaveValue("");
+      await picture(page, name("password-wrong"));
+
+      await page.keyboard.type("made up");
+      await mark.click();
+      await page.evaluate(() => {
+        (window as unknown as { ownMark: unknown }).ownMark = { kind: "mine" };
+      });
+      await answers("marked");
+      await expect(sheet).toContainText("homelab now knows this Mac is yours.");
+      await picture(page, name("password-done"));
+      expect(
+        await page.evaluate(
+          () => (window as unknown as { ownMarkPasswords: string[] }).ownMarkPasswords,
+        ),
+      ).toEqual(["not this one", "made up"]);
+      await sheet.getByRole("button", { name: "Done" }).click();
+      await expect(row).toContainText("Yours");
     });
 
     test("#4146: where Clawtrate there takes the code too, the sheet says so under what Terminal takes", async ({

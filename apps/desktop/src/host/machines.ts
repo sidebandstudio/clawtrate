@@ -3592,7 +3592,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const used = inUse();
       if (used === null) return computers.devicesOn();
       if (used.revoked) return null;
-      const ssh = { homeId: used.id, name: used.name };
+      // Only the key kept for it (`learnKey`): what a connection says of itself proves nothing.
+      const { key } = used.kept!;
+      const ssh = { homeId: used.id, name: used.name, ...(key !== undefined && { key }) };
       return { client: used.client!, self: used.kept!.device.id, ssh };
     },
     async close() {
