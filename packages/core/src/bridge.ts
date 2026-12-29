@@ -739,6 +739,7 @@ export type BridgeCommand =
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
   | {
       type: "sendAgain";
+      withoutApp?: string;
       key: string;
       messageId: string;
       pastWeekLimit?: true;
@@ -749,6 +750,7 @@ export type BridgeCommand =
   | { type: "sendAtReset"; key: string; runId: string; cancel?: true }
   | {
       type: "retryNotRun" | "dismissNotRun";
+      withoutApp?: string;
       key: string;
       runId: string;
       stamp?: GatewayStamp;
@@ -1082,7 +1084,8 @@ export type BridgeCommand =
     }
   // Changing routines (automation.md sections 9 and 10). The engine refuses each below admin.
   // `stamp` is where a draft was opened: a write waits for it to match.
-  | { type: "createRoutine"; input: NewRoutine; key: string; stamp: GatewayStamp }
+  // With reuseKey the editor gives each create its own command id and retries only that payload.
+  | { type: "createRoutine"; input: NewRoutine; key: string; reuseKey?: true; stamp: GatewayStamp }
   /**
    * On an engine that keeps briefs (`ConnectionState.briefs`): make a brief routine, the engine's
    * `checkin.create` with its `purpose`, `reads` and `deliver`, and its `taskId` only on an engine
@@ -1115,7 +1118,13 @@ export type BridgeCommand =
    * After a create whose answer never came: the routine its draft made, found
    * by the draft's key, against `input`. Refused when any other gateway answers.
    */
-  | { type: "checkRoutineCreate"; key: string; input: RoutineFields; stamp: GatewayStamp }
+  | {
+      type: "checkRoutineCreate";
+      key: string;
+      reuseKey?: true;
+      input: RoutineFields;
+      stamp: GatewayStamp;
+    }
   /**
    * The files of the chat `key` that a routine's instruction names, before it is saved; reads only.
    * `files`: the ids chosen for it so far, to be told if its bot can't run with one; `routineId`: the
@@ -1618,8 +1627,17 @@ export type BridgeCommand =
   | { type: "setBotRunLimit"; botId: string; runsADay: number | null; stamp: GatewayStamp }
   /** On the engine: the bot's runs today, counted now. */
   | { type: "readBotRuns"; botId: string; stamp: GatewayStamp }
-  /** On the engine: how many tokens the bot may use in a week; null for no limit. */
-  | { type: "setBotWeekLimit"; botId: string; limit: WeekLimitAsked | null; stamp: GatewayStamp }
+  /**
+   * On the engine: how many tokens the bot may use in a week; null for no limit. `until`, to put back
+   * a limit for one week only: the end it had. The engine refuses it once that has passed.
+   */
+  | {
+      type: "setBotWeekLimit";
+      botId: string;
+      limit: WeekLimitAsked | null;
+      until?: number;
+      stamp: GatewayStamp;
+    }
   /** On the engine: the bot's tokens this week, counted now. */
   | { type: "readBotWeek"; botId: string; stamp: GatewayStamp }
   /**
@@ -3914,6 +3932,12 @@ function weekLimitOf(value: unknown): WeekLimitAsked {
   return { tokens, pause, once };
 }
 
+function weekLimitEnd(value: unknown): { until?: number } {
+  if (value === undefined) return {};
+  if (!Number.isSafeInteger(value)) throw new Error("invalid weekly limit");
+  return { until: value as number };
+}
+
 /** A bot's `closedTo` as a command gives it; the engine checks the ids are other bots'. */
 function closedTo(value: unknown): BotClosedTo | null {
   if (value === null || value === "all") return value;
@@ -4218,6 +4242,7 @@ function replyQuotes(value: unknown): ReplyQuote[] {
       text: shortText(quote.text, MAX_QUOTE_CHARS, "quote"),
       comment: shortText(quote.comment, MAX_QUOTE_CHARS, "comment"),
       ...(quote.cut === true && { cut: true }),
+      ...(quote.tags === true && { tags: true as const }),
     };
   });
 }
@@ -4366,8 +4391,7 @@ function routineSchedule(value: unknown): RoutineSchedule {
     !(Number.isSafeInteger(everyMs) && (everyMs as number) > 0)
   )
     throw new Error("invalid schedule");
-  // The gateway's own schedule facts: a copy carries them so it runs when the
-  // original did; the form itself never writes them.
+  // A copy carries its original timing. A new interval keeps the first press as its anchor.
   const pacing = (value: unknown): number | undefined => {
     if (value === null || value === undefined) return undefined;
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
@@ -4701,6 +4725,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "createRoutine",
         input: { ...routineFields(input), botId: botId(input.botId) },
         key: shortText(command.key, MAX_DRAFT_KEY_CHARS, "draft key"),
+        ...(command.reuseKey === true && { reuseKey: true as const }),
         stamp: gatewayStampOf(command.stamp),
       };
     }
@@ -4758,6 +4783,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "checkRoutineCreate",
         key: shortText(command.key, MAX_DRAFT_KEY_CHARS, "draft key"),
+        ...(command.reuseKey === true && { reuseKey: true as const }),
         input: routineFields(record(command.input, "routine")),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -5242,6 +5268,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotWeekLimit",
         botId: botId(command.botId),
         limit: command.limit === null ? null : weekLimitOf(command.limit),
+        ...weekLimitEnd(command.until),
         stamp: gatewayStampOf(command.stamp),
       };
     case "readBotWeek":
@@ -6190,6 +6217,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "dismissNotRun":
       return {
         type: command.type,
+        ...(command.withoutApp !== undefined && { withoutApp: id(command.withoutApp, "app id") }),
         key: sessionKey(command.key),
         runId: id(command.runId, "run id"),
         ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
@@ -6214,6 +6242,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.type === "takeBackMessage" &&
           command.settling !== undefined && { settling: gatewayStampOf(command.settling) }),
         ...(command.type === "sendAgain" && {
+          ...(command.withoutApp !== undefined && { withoutApp: id(command.withoutApp, "app id") }),
           ...pastWeekLimitOf(command.pastWeekLimit),
           ...asRunOf(command.asRun),
         }),

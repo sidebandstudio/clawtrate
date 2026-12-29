@@ -26,6 +26,7 @@ export * from "./openclaw-update.ts";
 export * from "./runs.ts";
 export * from "./not-run.ts";
 export * from "./no-reply.ts";
+export { personRowFrom, rowAt } from "./row-places.ts";
 export { failedByRow, OVERSIZED_PLACEHOLDER } from "./quiet-end.ts";
 export * from "./approvals.ts";
 export { placeAsk, type PlaceAsk } from "./place-ask.ts";

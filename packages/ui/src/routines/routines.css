@@ -625,23 +625,32 @@
     width: min(1040px, calc(100vw - 48px));
   }
 
-  .r-fields,
-  .r-timing {
-    gap: var(--space-4) var(--space-8);
-  }
-
+  /* Keep the schedule in one place when a bot change replaces the model row.
+     The optional Model and Files rows collapse with their spacing when absent. */
   .r-fields {
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr auto;
+    gap: 0 var(--space-8);
+  }
+
+  .r-fields > .r-field {
+    grid-row: 3;
     grid-template-rows: auto 1fr;
+    margin-top: var(--space-4);
+  }
+
+  .r-fields > .r-model {
+    grid-row: 2;
+  }
+
+  .r-fields > .r-files {
+    grid-row: 4;
   }
 
   .r-timing {
-    grid-area: 1 / 2 / 3;
+    grid-area: 1 / 2 / -1;
+    gap: var(--space-4) var(--space-8);
     position: relative;
-  }
-
-  .r-fields:has(> .r-files) > .r-timing {
-    grid-row-end: 4;
   }
 
   .r-timing::before {
@@ -652,10 +661,6 @@
     background: var(--border);
   }
 
-  .r-fields > .r-field {
-    grid-template-rows: auto 1fr;
-  }
-
   .r-fields textarea.input {
     max-height: none;
   }
@@ -664,10 +669,6 @@
     border-top: 1px solid var(--border);
     padding-top: var(--space-4);
   }
-}
-
-.r-timing {
-  container-type: inline-size;
 }
 
 .r-timing .r-more {
@@ -809,6 +810,10 @@
   background: var(--bg-bubble);
   font-size: var(--text-sm);
   line-height: 1.5;
+}
+
+.r-model .r-locked {
+  margin: 0;
 }
 
 .r-locked code {
@@ -2099,16 +2104,14 @@
   }
 }
 
-@container (max-width: 440px) {
-  /* Every few hours or minutes: Repeats takes the row, so its choice reads whole, and the number
-     and its unit sit side by side under it. */
-  .r-pair:has(.r-unit) {
-    grid-template-columns: 1fr;
-  }
+/* Let the interval fields wrap by their own width. A size container on the
+   schedule can leave its controls with no layout when the bot changes. */
+.r-pair:has(.r-unit) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 214px), 1fr));
+}
 
-  .r-inline:has(.r-unit) {
-    flex-wrap: nowrap;
-  }
+.r-inline:has(.r-unit) {
+  flex-wrap: nowrap;
 }
 
 @media (max-width: 576px) {
