@@ -809,6 +809,10 @@ export function useTaskActions({
       reviewedApps,
       task.cantWrite === true,
     );
+    if (state.connection.apps && (!waiting || waiting.older))
+      question.body.push(
+        "Apps made here that you haven't saved may go too. Saved apps stay in Apps.",
+      );
     if (retry) {
       if (refusedNewMessages(retry.failure))
         question.body.unshift(refusalWords(retry.failure, redact));

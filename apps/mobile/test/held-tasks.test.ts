@@ -744,20 +744,29 @@ describe("the line after a settle, floating over the bot's list (#4820)", () => 
 });
 
 describe("Delete (F-278)", () => {
-  it.each(["older engine", "failed read"])(
-    "#7853: Delete neither claims nor sends a missing app count (%s)",
+  it.each(["failed read", "older read", "no apps"])(
+    "#7853: Delete warns only when apps are possible and their count is unknown (%s)",
     async (why) => {
       const made = await phone();
+      if (why === "no apps")
+        made.chat.me.client.store.update((state) => ({
+          ...state,
+          connection: { ...state.connection, apps: false, appsStay: false },
+        }));
       const drawn = await draw(made, {
         answer: (command, result) => {
           if (command.type !== "waitingToSettle") return result;
-          if (why === "failed read") throw new Error("Read failed.");
-          return { count: 0, last: null };
+          if (why === "older read") return { count: 0, last: null, older: true };
+          throw new Error("Read failed.");
         },
       });
       await choose((await hold(drawn, made.disk))!, "Delete…");
-      expect(drawn.commands.some((c) => c.type === "waitingToSettle")).toBe(true);
-      expect(native.alerts[0]!.message).not.toContain("app");
+      const message = native.alerts[0]!.message;
+      if (why === "no apps") expect(message).not.toContain("app");
+      else
+        expect(message).toContain(
+          "Apps made here that you haven't saved may go too. Saved apps stay in Apps.",
+        );
       await answer("Delete");
       await settle(() => made.chat.sent("task.delete").length === 1);
       expect(made.chat.sent("task.delete")[0]).not.toHaveProperty("reviewedApps");
@@ -944,7 +953,9 @@ describe("what a removal leaves, and what it says (#1282)", () => {
     await settle(() => made.chat.sent("task.archive").length === 1);
     const seen = made.chat.me.client.seen();
     await choose((await hold(drawn, made.backups))!, "Delete…");
-    expect(native.alerts).toHaveLength(1);
+    expect(native.alerts[0]!.message).toContain(
+      "Apps made here that you haven't saved may go too. Saved apps stay in Apps.",
+    );
     await act(() => made.chat.held.release());
     await settle(() => native.announced.some((said) => said.includes(ACTIVE_RUN_MESSAGE)));
     expect(native.alerts).toHaveLength(1);
