@@ -310,6 +310,31 @@ describe("F-046: on iPhone, a bot's profile", () => {
     }
   });
 
+  it("#7845: changing agents warns which chats go back to the bot's model before Move", async () => {
+    const bot = { ...stateWith().bots[0]!, ownModels: { chats: 1 } };
+    const state = stateWith({ bots: [bot] });
+    await draw(createElement(MoveSheet, { bot, to: "m-mini", state, onClose: vi.fn() }));
+    expect(found("move-bot-models")).toEqual([]);
+    await act(async () => byId("move-bot-choice-claude").props.onPress({ nativeEvent: {} }));
+    expect(found("move-bot-models").map(textOf)).toEqual([
+      "1 chat has its own model. It goes back to Pip's.",
+    ]);
+    expect(moves()).toEqual([]);
+    await act(async () => byId("move-bot-choice-codex").props.onPress({ nativeEvent: {} }));
+    expect(found("move-bot-models")).toEqual([]);
+  });
+
+  it("#7845: Runs on counts chats with their own effort too", async () => {
+    const bot = { ...stateWith().bots[0]!, ownModels: { chats: 2, effort: true as const } };
+    const state = stateWith({ bots: [bot], workMachines: [] });
+    await draw(createElement(MoveSheet, { bot, to: null, state, onClose: vi.fn() }));
+    await act(async () => byId("move-bot-choice-claude").props.onPress({ nativeEvent: {} }));
+    expect(found("move-bot-models").map(textOf)).toEqual([
+      "2 chats have their own model or effort. They go back to Pip's.",
+    ]);
+    expect(changes()).toEqual([]);
+  });
+
   it("#5920: on iPhone, Runs on says another subscription counts from the next message on, in existing chats too, and under the list what a new program reads", async () => {
     const state = stateWith({ workMachines: [] });
     await draw(
@@ -320,6 +345,7 @@ describe("F-046: on iPhone, a bot's profile", () => {
     expect(textOf(byId("move-bot-lead"))).toBe(lead);
     expect(found("move-bot-reads")).toEqual([]);
     await act(async () => byId("move-bot-choice-claude").props.onPress({ nativeEvent: {} }));
+    expect(found("move-bot-models")).toEqual([]);
     // Under the list, so the list stays put under the finger.
     expect(textOf(byId("move-bot-lead"))).toBe(lead);
     expect(textOf(byId("move-bot-reads"))).toBe(

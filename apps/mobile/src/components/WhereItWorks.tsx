@@ -318,6 +318,10 @@ export function MoveSheet({
     sheet.same && choice && provider && choice.agent !== provider
       ? readsEarlier(agentWord(choice.agent))
       : null;
+  const chats =
+    canMove && choice && choice.agent !== provider && shown.ownModels
+      ? RUNS_ON_WORDS.chatsGoBack(shown.name, shown.ownModels)
+      : null;
   return (
     <Modal
       supportedOrientations={SHEET_TURNS}
@@ -371,12 +375,18 @@ export function MoveSheet({
               }
               footer={
                 reads !== null ||
+                chats !== null ||
                 sheet.states.length > 0 ||
                 (error !== null && sheet.away === null) ? (
                   <VStack alignment="leading" spacing={6}>
                     {reads !== null ? (
                       <Words color="text-muted" sub testID="move-bot-reads">
                         {redact(reads)}
+                      </Words>
+                    ) : null}
+                    {chats !== null ? (
+                      <Words color="text-muted" sub testID="move-bot-models">
+                        {redact(chats)}
                       </Words>
                     ) : null}
                     {sheet.states.map((line) => (
