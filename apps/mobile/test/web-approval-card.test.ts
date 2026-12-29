@@ -80,6 +80,7 @@ async function drawn(
     ...more,
   };
   const sent: (string | undefined)[] = [];
+  const installs: (true | undefined)[] = [];
   const connection = {
     ...initialState.connection,
     status: "connected" as const,
@@ -98,8 +99,9 @@ async function drawn(
         }),
       },
     },
-    send: async (command: { decision: ApprovalDecision }) => {
+    send: async (command: { decision: ApprovalDecision; installClawtrate?: true }) => {
       sent.push(optionFor(request, command.decision));
+      installs.push(command.installClawtrate);
     },
     redact,
     redactExcerpt: (text: string) => redact(text).replace(/made-up-\w*$/u, "[hidden]"),
@@ -142,6 +144,7 @@ async function drawn(
     press: (id: string) => act(async () => named(id)[0]!.props.onPress({ nativeEvent: {} })),
     /** The engine's own option for each answer pressed. */
     sent,
+    installs,
     details: () =>
       act(async () => named("approval-details")[0]!.props.onPress({ nativeEvent: {} })),
   };
@@ -196,9 +199,69 @@ describe("#7173: how long a bot may use the Mac", () => {
     ] as const) {
       const card = await answered(id);
       expect(card.label("approval-folded")).toBe(
-        `Allowed. Wren was allowed in Clawtrate to use your computer ${long}.`,
+        `Allowed. Wren was allowed in Clawtrate to use the computer it runs on ${long}.`,
       );
     }
+  });
+
+  it("#7173: a yes the engine is still checking doesn't read as given", async () => {
+    const card = await drawn({ ...mac, macAccess: "checking" }, prompt, true);
+    expect(card.label("approval-folded")).toBe(
+      "Answered. Wren wants to use the computer it runs on",
+    );
+  });
+
+  it("#7173: a yes that installs Clawtrate says so first and goes with it, a no without", async () => {
+    const options = [run, once, always, no];
+    const card = await drawn({ ...mac, installClawtrate: true }, prompt, false, undefined, {
+      options,
+    });
+    expect(card.text("approval-reason")).toBe(
+      "Allow installs Clawtrate on the computer it runs on.",
+    );
+    for (const button of BUTTONS) await card.press(button);
+    expect(card.installs).toEqual([true, true, true, undefined]);
+  });
+
+  it("#7173: installing again says who has the Mac already, and offers Allow and Stop", async () => {
+    const card = await drawn(
+      { ...mac, installClawtrate: true, reinstallFor: "Wren" },
+      prompt,
+      false,
+      undefined,
+      {
+        options: [
+          { ...once, label: "Allow" },
+          { ...no, label: "Stop" },
+        ],
+      },
+    );
+    expect(card.text("approval-reason")).toMatch(/^Wren can already see .* installs Clawtrate/);
+    expect(card.label("approval-approve")).toBe("Allow");
+    expect(card.label("approval-deny")).toBe("Stop");
+    await card.press("approval-approve");
+    expect(card.installs).toEqual([true]);
+  });
+
+  it("#7173: a blocked Mac offers another look, not a permission", async () => {
+    const locked: RequestAction = { kind: "access", macBlocked: "locked" };
+    const card = await drawn(locked, "This Mac is locked");
+    expect(card.text("approval-title")).toBe("The computer it runs on is locked");
+    expect(card.label("approval-approve")).toBe("Check again");
+    expect(card.label("approval-deny")).toBe("Not now");
+    const then = await drawn(locked, "This Mac is locked", true);
+    expect(then.label("approval-folded")).toBe(
+      "Checked again. The computer it runs on was locked when Wren asked to use it.",
+    );
+  });
+
+  it("#7173: a macOS permission is opened in Settings on that computer, not allowed here", async () => {
+    const card = await drawn(
+      { kind: "access", computer: "recording" },
+      "Allow Screen Recording for Clawtrate",
+    );
+    expect(card.text("approval-title")).toBe("Allow Screen Recording for Clawtrate");
+    expect(card.label("approval-approve")).toBe("Open Settings on the computer it runs on");
   });
 });
 
