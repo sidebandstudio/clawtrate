@@ -1873,9 +1873,15 @@ export function Composer({
     },
     [setText],
   );
+  // Changing the app tag changes how the words are saved, even while the same microphone listens.
+  const putHere = useRef(putWords);
+  useLayoutEffect(() => {
+    putHere.current = putWords;
+  }, [putWords]);
   const dictation = useMemo(
-    () => (speech ? createDictation(speech, setDictating, putWords) : null),
-    [speech, putWords],
+    () =>
+      speech ? createDictation(speech, setDictating, (words) => putHere.current(words)) : null,
+    [speech],
   );
   // Another task or bot opened, or the conversation left: the words heard so far go into this
   // task's draft, written as the composer goes, and the microphone is let go. A stand-in's

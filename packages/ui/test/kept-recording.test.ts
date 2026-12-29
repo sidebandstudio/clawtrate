@@ -16,6 +16,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import type { CallScope } from "../src/Call.tsx";
 import { Composer } from "../src/Composer.tsx";
 import { DICTATION_WORDS } from "../src/dictation.ts";
+import { readDraftApp } from "../src/kept-drafts.ts";
 import { followUnsent } from "../src/unsent-here.ts";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
@@ -92,11 +93,12 @@ function world({
     speech: source,
   } as unknown as ClawtrateBridge;
   let tree: Renderer;
-  const draw = (task: string) =>
+  const draw = (task: string, appId?: string) =>
     createElement(BridgeProvider, {
       bridge,
       children: createElement(Composer, {
         key: task,
+        appId,
         bot: { id: "ada", name: "Ada" },
         // Drafts outlive a composer too: each world has its own.
         gateway: `engine:${number}`,
@@ -143,7 +145,10 @@ function world({
       act(() => {
         tree = create(draw(task));
       }),
-    go: (task: string) => act(() => tree.update(draw(task))),
+    go: (task: string, appId?: string) => act(() => tree.update(draw(task, appId))),
+    removeApp: () =>
+      act(() => tree.root.findByProps({ "aria-label": "Remove app" }).props.onClick()),
+    app: () => readDraftApp(`engine:${number}|beds`),
     /** The recording outlives a composer: the next world begins without one. */
     async close() {
       if (found("dictate-discard")) await press("dictate-discard");
@@ -176,6 +181,35 @@ const FOR = (name: string) =>
   `Dictation stopped. This recording is for ${name}. To transcribe it, choose ${name} in Settings › Voice. Discard`;
 
 describe("a recording that waits", () => {
+  it("#7376: taking the app off while speaking keeps Dictate going and leaves it off the message", async () => {
+    const at = world({ finish: WORDS });
+    await at.open();
+    await at.go("beds", "garden");
+    await at.press("dictate");
+    await at.run(2_000);
+    await at.removeApp();
+    expect(at.source.microphoneOn).toBe(true);
+    await at.press("dictation-done");
+    expect(at.text()).toBe("Water bed 3.");
+    expect(at.app()).toBe("");
+    expect(at.source.listens).toBe(1);
+    await at.close();
+  });
+
+  it("#7376: adding the app while the Mac listens keeps the same dictation and tags its words", async () => {
+    const at = world({ finish: WORDS });
+    await at.open();
+    await at.choose("device");
+    await at.press("dictate");
+    await at.go("beds", "garden");
+    expect(at.source.microphoneOn).toBe(true);
+    await at.press("dictation-done");
+    expect(at.text()).toBe("Water bed 3.");
+    expect(at.app()).toBe("garden");
+    expect(at.source.listens).toBe(1);
+    await at.close();
+  });
+
   it("#4658: the line under a failure says how long it waits, once, and one that kept none doesn't", async () => {
     const at = world();
     await at.open();
