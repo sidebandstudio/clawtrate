@@ -98,6 +98,8 @@ const recorded = vi.hoisted(() => ({
   sheet: vi.fn<(window: object, options: MessageBoxOptions) => Promise<{ response: number }>>(),
   tasks: {} as Record<string, Task[]>,
   store: null as Store<ClawtrateState> | null,
+  /** Each number set on the Dock icon. */
+  badges: [] as number[],
   /** What the app asks of its own engine by itself. */
   engineCall: vi.fn<(kind: string, payload: object) => Promise<unknown>>(),
   /** Set by a test: the window's session with the engine. */
@@ -317,7 +319,7 @@ vi.mock("electron", () => {
       recorded.quits += 1;
     },
     exit: (code: number) => calls.push(`exit ${code}`),
-    setBadgeCount() {},
+    setBadgeCount: (count: number) => recorded.badges.push(count),
     commandLine: {
       hasSwitch: (name: string) => recorded.chromiumSwitches.includes(name),
       getSwitchValue: () => "",
@@ -356,6 +358,7 @@ vi.mock("electron", () => {
       on(channel: string, handler: Listener) {
         if (
           [
+            "clawtrate:badge",
             "clawtrate:chat-on-screen",
             "clawtrate:computer-keys",
             "clawtrate:storage-written",
@@ -547,6 +550,7 @@ beforeEach(() => {
   recorded.sheet.mockReset();
   recorded.tasks = {};
   recorded.store = null;
+  recorded.badges.length = 0;
   recorded.session = null;
   recorded.posted.clear();
   dataDir = mkdtempSync(join(tmpdir(), "clawtrate-startup-"));
@@ -3312,6 +3316,48 @@ describe("#4760: the window the person closes on a Mac is put away", () => {
     expect(readFileSync(join(dataDir, "closed-for-update"), "utf8")).toMatch(/^closed \d+ dock$/);
     window.close();
     expect(window.closed).toBe(true);
+  });
+
+  it("#7266: after an update the Dock counts a new request before any window opens", async () => {
+    writeFileSync(join(dataDir, "closed-for-update"), `closed ${Date.now()} dock`);
+    await startUp("darwin", true);
+    expect(recorded.windows).toHaveLength(0);
+    const stamp = { gatewayId: "engine-1", target: 1, connectedAt: 1 };
+    recorded.store!.update((state) => ({
+      ...state,
+      connection: { ...state.connection, ...stamp, status: "connected", canOperate: true },
+      discovery: { ...state.discovery, tasksRead: stamp },
+      tasksByBot: { a: [{ key: "one", botId: "a", status: "waiting" } as Task] },
+    }));
+    await vi.waitFor(() => expect(recorded.badges).toEqual([1]));
+    expect(recorded.windows).toHaveLength(0);
+  });
+
+  it("#7266: once a page has gone with its window, the app keeps the Dock's number, and a new window takes it over", async () => {
+    const window = await shown();
+    const badge = recorded.handlers.get("clawtrate:badge")!;
+    badge({ sender: window.webContents }, 0);
+    const stamp = { gatewayId: "engine-1", target: 1, connectedAt: 1 };
+    const waiting = (...keys: string[]) =>
+      recorded.store!.update((state) => ({
+        ...state,
+        connection: { ...state.connection, ...stamp, status: "connected", canOperate: true },
+        discovery: { ...state.discovery, tasksRead: stamp },
+        tasksByBot: { a: keys.map((key) => ({ key, status: "waiting" }) as Task) },
+      }));
+    waiting("one");
+    await vi.waitFor(() => expect(recorded.store!.get().tasksByBot.a).toHaveLength(1));
+    expect(recorded.badges).toEqual([0]);
+    window.webContents.crashed = true;
+    window.close();
+    expect(window.closed).toBe(true);
+    expect(recorded.badges).toEqual([0, 1]);
+    badge({ sender: window.webContents }, 0);
+    waiting("one", "two");
+    await vi.waitFor(() => expect(recorded.badges).toEqual([0, 1, 2]));
+    emit("activate", {}, false);
+    badge({ sender: recorded.windows[1]!.webContents }, 2);
+    expect(recorded.badges).toEqual([0, 1, 2, 2]);
   });
 
   it("#5137: a restart to update with the window open brings the window back", async () => {

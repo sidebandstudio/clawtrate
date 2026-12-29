@@ -1,9 +1,9 @@
 import { createRequire } from "node:module";
-import { initialState, type Bot, type Task } from "@clawtrate/core";
+import { badgeCount, initialState, type Bot, type Task } from "@clawtrate/core";
 import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import { useSelection } from "../src/selection.ts";
-import { badgeCount, isUnread, markSeen } from "../src/unread.ts";
+import { isUnread, markSeen } from "../src/unread.ts";
 
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
