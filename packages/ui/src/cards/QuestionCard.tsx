@@ -52,6 +52,7 @@ import {
 import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
 import { secretOver } from "./placement.ts";
 import { settlingRaw } from "./raw.ts";
+import { useAnswerMask } from "../answer-mask.tsx";
 import { useBridge } from "../bridge.tsx";
 import { QuestionText } from "../Markdown.tsx";
 import { shownStamp } from "../stamp.ts";
@@ -256,6 +257,7 @@ export function QuestionCardView({
 
   return (
     <PendingQuestion
+      key={draftKeyOf(env, card.id)}
       card={card}
       domId={domId}
       name={name}
@@ -342,11 +344,13 @@ function PendingQuestion({
   // Why the last press wasn't taken, when core refused it without recording it on the card.
   const [refused, setRefused] = useState<Refusal | null>(null);
   const busy = card.submitting || pressing;
+  const { mask, hide } = useAnswerMask(draftKey, busy || readOnly || over);
 
   const ready = !over && readyToSend(items, drafts);
 
   const press = (command: QuestionPress) => {
     if (busy) return;
+    hide();
     setPressing(true);
     setRefused(null);
     const over = card.error;
@@ -498,6 +502,7 @@ function PendingQuestion({
       )}
       {(over ? [] : items).map((item, number) => {
         const draft = draftFor(item.id);
+        const answer = mask(item.secret ? item.id : null, several ? number : undefined);
         const focused = focusIndex[item.id] ?? draft.picked[0] ?? 0;
         const title = titleWords(card, item);
         return (
@@ -546,6 +551,7 @@ function PendingQuestion({
             {item.allowsOther && !readOnly && (
               <div className="own-answer" data-keeps-words="" onMouseDown={focusField}>
                 <textarea
+                  {...answer.field}
                   rows={1}
                   aria-label={ownAnswerName(several, number)}
                   placeholder={QUESTION_WORDS.ownAnswer}
@@ -570,6 +576,7 @@ function PendingQuestion({
                     }
                   }}
                 />
+                {answer.control}
                 {instant && (
                   <button
                     type="button"
