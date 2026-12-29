@@ -1348,6 +1348,37 @@ describe("a bot whose subscription is used up", () => {
     expect(carryOnWith(byId(state, "codex:side"), state.accounts.accounts, NOW)).toBeUndefined();
   });
 
+  it("#7386: never to a plan last read as full, until that limit's reset", () => {
+    const reads = (...windows: { id: string; usedPercent: number; resetsAt?: string }[]) => {
+      const start = { ...initialState, connection, bots: BOTS };
+      const subscriptions = SHELL.subscriptions.map((each) =>
+        each.id === "claude"
+          ? { ...each, limits: { windows, seenAt: 1 } }
+          : each.id === "work"
+            ? { ...each, out: { until: UNTIL } }
+            : each,
+      );
+      const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
+      const state = foldAccounts(start, { ...SHELL, subscriptions } as typeof SHELL, read, NOW);
+      const { accounts } = state.accounts;
+      return (now = NOW) => carryOnWith(byId(state, "claude:work"), accounts, now)?.id;
+    };
+    const day = 24 * 60 * MIN;
+    const weekly = { id: "seven_day", usedPercent: 100, resetsAt: at(3 * day) };
+    const to = reads({ id: "five_hour", usedPercent: 100, resetsAt: at(60 * MIN) }, weekly);
+    expect(to()).toBeUndefined();
+    // Two full: the later of them counts.
+    expect(to(NOW + 60 * MIN)).toBeUndefined();
+    expect(to(NOW + 3 * day)).toBe("claude:claude");
+    // Nearly full, one model's full limit, and one with no reset given say nothing against it.
+    for (const window of [
+      { ...weekly, usedPercent: 99 },
+      { ...weekly, id: "seven_day_opus" },
+      { id: "seven_day", usedPercent: 100 },
+    ])
+      expect(reads(window)()).toBe("claude:claude");
+  });
+
   const retry = { send: () => {}, busy: false, error: null };
   const card = (
     state: ClawtrateState,

@@ -3443,6 +3443,9 @@ export interface LimitWindow {
   reading?: { value: number; unit: "percent"; denominator?: number };
 }
 
+/** The windows of a whole plan, by the ids its program gives them; any other is a part's own. */
+export const WHOLE_PLAN: readonly string[] = ["five_hour", "seven_day", "primary", "secondary"];
+
 /** The latest limits a program reported for a subscription, and when they were seen. */
 export interface SubscriptionLimits {
   windows: LimitWindow[];

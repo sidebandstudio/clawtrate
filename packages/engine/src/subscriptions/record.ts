@@ -42,6 +42,7 @@ import {
   SUBSCRIPTION_NAME_MAX_CHARS,
   type LimitWindow,
   type ShellSubscription,
+  WHOLE_PLAN,
 } from "../wire/frames.ts";
 import { ownPart, programNameOf } from "../wire/subscription-name.ts";
 import { settingKey, settingWritten } from "../setting-written.ts";
@@ -610,9 +611,6 @@ function storedLimits(json: string, at: number): StoredLimits {
     ...(finite(saved.askedAt) ? { askedAt: saved.askedAt } : {}),
   };
 }
-
-/** The windows of a whole plan, by the ids its program gives them; any other is a part's own. */
-const WHOLE_PLAN = ["five_hour", "seven_day", "primary", "secondary"];
 
 /**
  * When a subscription resets, while all of it is used up at `at`: a turn stopped on its limit, its
