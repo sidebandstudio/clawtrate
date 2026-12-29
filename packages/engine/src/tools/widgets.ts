@@ -18,10 +18,13 @@ function allowed({ record, turnId, devices }: ToolContext) {
     );
   });
   if (!own) refuse("Use widgets in a chat with only the owner's words.");
-  if (devices && !devices.list().some((each) => each.widgets))
-    refuse(
-      "No iPhone that shows widgets is paired. The person needs the newest Clawtrate app on their iPhone, opened once with this computer.",
-    );
+  const phones = devices?.list().flatMap((each) => each.widgets ?? []);
+  if (!phones || phones.includes("shown")) return;
+  refuse(
+    phones.length > 0
+      ? "Before you can make a widget, the person has to open Settings › Computers on their iPhone, choose this computer and tap Mark as yours."
+      : "Before you can make a widget, the person has to open the newest Clawtrate app on an iPhone paired with this computer.",
+  );
 }
 
 export const widgetGuide = defineTool({
