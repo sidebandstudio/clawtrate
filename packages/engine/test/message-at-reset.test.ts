@@ -71,6 +71,9 @@ function engine() {
       const task = record.shell(2000).tasks.find(({ id }) => id === taskId);
       return task && [task.status, task.waitsForReset];
     },
+    /** What the list says of a try the engine gave up there. */
+    notTried: ({ taskId }: Stopped) =>
+      record.shell(2000).tasks.find(({ id }) => id === taskId)?.notTriedAgain,
     restart: () => {
       record.close();
       record = testRecord(path, { newId: randomUUID });
@@ -393,6 +396,70 @@ describe("#5612: the list says that a chat's message waits for the reset", () =>
     expect(e.row(chat)).toEqual(WAITS);
     await change(e, chat);
     expect(e.row(chat)).toEqual(row);
+  });
+});
+
+describe("#7387: the list says that the engine gave up a chat's promised try", () => {
+  type Engine = ReturnType<typeof engine>;
+  type Chat = ReturnType<Engine["stopped"]>;
+  const move = (e: Engine) =>
+    e.ok("bot.update", { botId: "ada", subscription: "claude", agent: "claude" });
+
+  it.each<[string, (e: Engine, chat: Chat) => unknown]>([
+    ["the engine wasn't running in time", (e, chat) => e.fire(chat, 2 * 86_400_000)],
+    [
+      "its bot couldn't run",
+      (e, chat) => {
+        e.db.prepare("UPDATE bots SET status = 'failed' WHERE id = 'ada'").run();
+        return e.fire(chat);
+      },
+    ],
+    ["#7448: its bot moved to another plan", move],
+  ])("#7387: once %s, also after a restart, until something is sent there", async (_, change) => {
+    const e = engine();
+    const [chat, other] = [e.stopped(), e.stopped()];
+    e.press(chat);
+    expect(e.notTried(chat)).toBeUndefined();
+    await change(e, chat);
+    const said = { turnId: chat.turnId, at: RESET };
+    expect(e.notTried(chat)).toEqual(said);
+    // A chat where nobody asked for a try has none to miss.
+    expect(e.notTried(other)).toBeUndefined();
+    e.restart();
+    expect(e.notTried(chat)).toEqual(said);
+    e.db.prepare("UPDATE bots SET status = 'ready' WHERE id = 'ada'").run();
+    e.ok("message.send", { taskId: chat.taskId, text: "Read the note" }, RESET + 1);
+    expect(e.notTried(chat)).toBeUndefined();
+  });
+
+  it.each<[string, (e: Engine, chat: Chat) => unknown]>([
+    ["cancelled it", (e, { turnId }) => e.ok("turn.retry.cancel", { turnId })],
+    ["stopped it", (e, { turnId }) => e.ok("turn.stop", { turnId })],
+    ["wrote there", (e, { taskId }) => e.ok("message.send", { taskId, text: "Never mind" })],
+  ])("#7387: never once the person %s", async (_, change) => {
+    const e = engine();
+    const chat = e.stopped();
+    e.press(chat);
+    change(e, chat);
+    expect(e.notTried(chat)).toBeUndefined();
+    await e.fire(chat);
+    expect(e.notTried(chat)).toBeUndefined();
+  });
+
+  it("#7387: no more once the person asks for another try, and not when it went", async () => {
+    const e = engine();
+    const [chat, went] = [e.stopped(), e.stopped()];
+    e.press(chat);
+    e.press(went);
+    await e.fire(went);
+    expect(e.notTried(went)).toBeUndefined();
+    const bot = e.db.prepare("UPDATE bots SET status = ? WHERE id = 'ada'");
+    bot.run("failed");
+    await e.fire(chat);
+    expect(e.notTried(chat)).toEqual({ turnId: chat.turnId, at: RESET });
+    bot.run("ready");
+    expect(e.press(chat).error).toBeNull();
+    expect(e.notTried(chat)).toBeUndefined();
   });
 });
 

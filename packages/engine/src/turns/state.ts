@@ -187,6 +187,10 @@ function recoveryOfRow(row: Row): { recovery?: TurnRecovery } {
 export const whyOf = (state: unknown, why: unknown): RetryWhy | null =>
   why == null ? (state === "cancelled" ? "missed" : null) : (String(why) as RetryWhy);
 
+/** A row of `retries` the engine gave up, not a person: none kept is `missed` (`whyOf`). */
+export const GIVEN_UP = `(retries.state = 'cancelled'
+  AND (retries.why IS NULL OR retries.why IN ('moved', 'not-runnable', 'folder')))`;
+
 /** A row's retry, without the parts it does not have. */
 function retryOfRow(row: Row): { retry?: TurnRetry } {
   if (row.retry_json == null) return {};

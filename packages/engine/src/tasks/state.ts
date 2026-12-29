@@ -34,7 +34,7 @@ import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
 import { titlePerson } from "../turns/speaker.ts";
 import { HIDDEN_QUESTION, STILL_ASKS } from "../turns/still-asks.ts";
-import { dropHeldIn, ITEMS, toItem, toldOf } from "../turns/state.ts";
+import { dropHeldIn, GIVEN_UP, ITEMS, toItem, toldOf } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
@@ -514,6 +514,11 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
            WHERE retries.task_id = tasks.id AND retries.state = 'scheduled'
              AND retries.turn_id = (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
                ORDER BY turns.rowid DESC LIMIT 1))) AS waits_for_reset,
+         CASE WHEN tasks.status = 'failed' THEN (
+           SELECT json_object('turnId', retries.turn_id, 'at', retries.at) FROM retries
+           WHERE retries.task_id = tasks.id AND ${GIVEN_UP}
+             AND retries.turn_id = (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
+               ORDER BY turns.rowid DESC LIMIT 1)) END AS not_tried_json,
          (SELECT turns.works_on FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'queued' AND turns.works_on IS NOT NULL
            ORDER BY turns.rowid LIMIT 1) AS waits_for,
@@ -552,6 +557,9 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(hidden.has(String(row.id)) && { liveHiddenQuestion: true as const }),
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
       ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
+      ...(row.not_tried_json != null && {
+        notTriedAgain: JSON.parse(String(row.not_tried_json)) as { turnId: string; at: number },
+      }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
       ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
       ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),

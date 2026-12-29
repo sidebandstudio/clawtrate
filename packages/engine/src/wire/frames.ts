@@ -3922,6 +3922,13 @@ export interface ShellTask extends Task {
    */
   waitsForReset?: true;
   /**
+   * While that message was to go again at the reset, `at`, and the engine gave that up: it wasn't
+   * running then, or its bot couldn't run or had moved. `turnId`: the failed run, whose `retry` says
+   * why. Gone once anything is sent there; never there when a person ended the wait themselves. An
+   * app from before it ignores it.
+   */
+  notTriedAgain?: { turnId: string; at: number };
+  /**
    * With `openRequests` in it: how its last run ended, which its `status` can't say while an earlier
    * run's request keeps it waiting. Absent for a stopped run. `asks`: a request of its own is open.
    * An app from before it ignores it.
