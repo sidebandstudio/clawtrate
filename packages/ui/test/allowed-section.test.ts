@@ -223,6 +223,25 @@ describe("#4315: Settings › Allowed without asking", () => {
     ]);
   });
 
+  it("#7290: a rule replaces only the blocked permission’s date and leaves Remove available", () => {
+    const rules = { deny: ["shell"], status: { deny: { shell: "enforced" } } };
+    const pip = bot("pip", "Pip", { allowed: [COMMAND, SEARCH], allowedAt: [AT, AT], rules });
+    const { text, removes } = draw([pip]);
+    expect(text).toContain(
+      `git status Blocked by a rule Remove Search the web Every search. ${listDay(AT)} Remove`,
+    );
+    expect(removes).toEqual([
+      ["Pip: Run a command: git status", true],
+      ["Pip: Search the web: Every search.", true],
+    ]);
+    expect(draw([{ ...pip, rules: { deny: [], status: { deny: {} } } }]).text).toContain(
+      `git status ${listDay(AT)} Remove`,
+    );
+    const older = bot("pip", "Pip", { allowed: [COMMAND], rules });
+    expect(draw([older], ["read"]).text).toContain("git status Blocked by a rule Remove");
+    expect(draw([older], ["read"]).removes).toEqual([["Pip: Run a command: git status", false]]);
+  });
+
   it("#7292: a bot working elsewhere still names the home computer on its only saved answer", () => {
     const away = draw([bot("pip", "Pip", { allowed: [COMMAND], worksOn: "other" })]);
     expect(away.text).toContain("Run a command git status Only on studio Remove");

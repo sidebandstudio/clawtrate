@@ -524,8 +524,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Every search.",
       ]);
       await expect(allowed.locator(".b-allowed-at")).toHaveText([
-        "Nov 8",
-        "Oct 12, 2025",
+        "Blocked by a rule",
+        "Blocked by a rule",
         "Earlier",
       ]);
       await picture(page, `bot-rules-allowed-dark-${size.name}.png`);

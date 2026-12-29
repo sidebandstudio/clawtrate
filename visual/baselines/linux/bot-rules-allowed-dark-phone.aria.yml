@@ -104,10 +104,10 @@
     - paragraph: Answered with Always allow. Remove one and Otto asks again.
     - list "Allowed without asking":
       - listitem:
-        - text: Run a command git status Nov 8
+        - text: Run a command git status Blocked by a rule
         - 'button "Remove Run a command: git status"': Remove
       - listitem:
-        - text: Change plan.md notes/plan.md Oct 12, 2025
+        - text: Change plan.md notes/plan.md Blocked by a rule
         - 'button "Remove Change plan.md: notes/plan.md"': Remove
       - listitem:
         - text: Search the web Every search. Earlier

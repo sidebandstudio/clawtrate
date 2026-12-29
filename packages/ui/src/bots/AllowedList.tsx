@@ -1,6 +1,7 @@
 // What a bot does without asking, as a list of rows with when each was allowed and Remove: on its
 // Rules page, and for every bot in Settings › Allowed without asking.
 
+import { ruledOut } from "@clawtrate/agents/rules";
 import type { AllowedAction, Bot } from "@clawtrate/core";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { listDay, machineName } from "../format.ts";
@@ -29,7 +30,7 @@ export function AllowedList({
   mac,
   from,
 }: {
-  bot: Pick<Bot, "allowed" | "allowedAt" | "worksOn">;
+  bot: Pick<Bot, "allowed" | "allowedAt" | "rules" | "worksOn">;
   label: string;
   className: string;
   testId: string;
@@ -63,6 +64,7 @@ export function AllowedList({
       {allowed.map((action, index) => {
         const row = allowedRow(action);
         const at = bot.allowedAt?.[index];
+        const blocked = ruledOut(bot.rules, action);
         const { on } = action;
         const only = !showComputer
           ? undefined
@@ -76,8 +78,10 @@ export function AllowedList({
               <small className="b-allowed-call">{row.detail}</small>
               {only !== undefined && <small>{only}</small>}
             </span>
-            {bot.allowedAt && (
-              <span className="b-allowed-at">{at == null ? EARLIER : listDay(at)}</span>
+            {(blocked || bot.allowedAt) && (
+              <span className="b-allowed-at">
+                {blocked ? "Blocked by a rule" : at == null ? EARLIER : listDay(at)}
+              </span>
             )}
             <Remove
               label={`${remove} ${row.title}: ${row.detail}${only === undefined ? "" : ` (${only})`}`}
