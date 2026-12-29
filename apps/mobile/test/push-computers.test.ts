@@ -119,6 +119,9 @@ it("#7632: a computer offline at the choice waits for its own successful set", a
   await vi.waitFor(() => expect(one.taken.at(-1)?.offUntil).toMatchObject({ device: end }));
   expect(two.taken).toHaveLength(1);
   expect(two.push.waiting.get()).toBe(true);
+  // Also after the app was closed; a computer that took the end already doesn't wait.
+  expect(computer("two").push.waiting.get()).toBe(true);
+  expect(computer("one").push.waiting.get()).toBe(false);
   status("connected");
   two.refuse(1);
   two.push.connected();
@@ -127,6 +130,7 @@ it("#7632: a computer offline at the choice waits for its own successful set", a
   two.push.connected();
   await vi.waitFor(() => expect(two.push.waiting.get()).toBe(false));
   expect(two.taken.at(-1)?.offUntil).toMatchObject({ device: end });
+  expect(computer("two").push.waiting.get()).toBe(false);
 });
 
 describe("#5925: notifications on an iPhone paired with two computers", () => {

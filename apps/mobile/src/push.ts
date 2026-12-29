@@ -39,6 +39,7 @@ import type { ReadsStore } from "./reads.ts";
 const SHOW_WORDS = "clawtrate.push.words";
 const CHOICES = "clawtrate.push.choices";
 const DEVICE = "clawtrate.push.device";
+const WAITING = "clawtrate.push.waiting";
 const ADDRESS = "clawtrate.push.address";
 
 /** How long a set the engine answered no to waits before it goes again: twice as long each time. */
@@ -185,7 +186,9 @@ export function createPush(
       throw error;
     }));
   const permission = createStore<Permission | null>(null);
-  const waiting = createStore(false);
+  const waitingKey = `${WAITING}.${engineId ?? ""}`;
+  const waiting = createStore(typeof device.get() === "number" && kept.get(waitingKey) === "on");
+  waiting.subscribe(() => kept.set(waitingKey, waiting.get() ? "on" : ""));
   const choices = createStore(keptChoices(kept.get(choicesKey)));
   // The zone quiet hours last went in, or null when none went.
   let zoneSent: string | null = null;
