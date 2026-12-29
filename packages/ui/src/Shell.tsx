@@ -1051,9 +1051,6 @@ export function Shell({
     (agentsPage === null
       ? firstRunOn && deleting === null && (deletedChat === null || firstAgain)
       : !!agentsPage);
-  useEffect(() => {
-    if (firstAgainLine !== null) setChatNote(firstAgainLine);
-  }, [firstAgainLine]);
   // The keyboard was in what this took the place of. The first run's own page lies over it.
   const firstAgainSeen = firstAgain && !agentsPageOpen;
   useEffect(() => {
@@ -2164,6 +2161,13 @@ export function Shell({
   if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const chatShown = !paneCovered && !settingsShown && (!onePane || view === "detail");
+  // Said only while the chat is on screen: in Settings or on another page it waits for the way back.
+  const firstAgainNote = chatShown ? firstAgainLine : null;
+  useEffect(() => {
+    if (firstAgainNote === null) return;
+    setChatNote(firstAgainNote);
+    return () => setChatNote((said) => (said === firstAgainNote ? "" : said));
+  }, [firstAgainNote]);
   /** Where the reader is now, for a way back; null on a screen that is no chat. */
   const readerNow = useCallback(() => {
     const scroller = mainRef.current?.querySelector<HTMLElement>(".transcript");

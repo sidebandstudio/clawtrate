@@ -3,7 +3,7 @@
 // mode, with and without agents the first run's own page can list.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
 
 type Host = {
   clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
@@ -75,6 +75,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByRole("button", { name: "Get started" })).toBeVisible();
       await expect(deleted(page)).toHaveCount(0);
       await expect(page.getByTestId("composer-input")).toHaveCount(0);
+    });
+
+    test("#7507: under Settings nothing is said of the bot that went, and the line is said once the chat is back on screen", async ({
+      page,
+    }) => {
+      const said = page.getByTestId("chat-link-announcer");
+      const settings = page.getByRole("navigation", { name: "Settings" });
+      await onlyPip(page, false);
+      await page.keyboard.press("ControlOrMeta+,");
+      await expect(settings).toBeVisible();
+      await goes(page);
+      await expect(page.locator(".conversation")).toContainText(LINE);
+      await settle(page);
+      await expect(said).toHaveText("");
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+      await expect(firstBot(page)).toBeVisible();
+      await expect(said).toHaveText(LINE);
+      await page.keyboard.press("ControlOrMeta+,");
+      await expect(settings).toBeVisible();
+      await expect(said).toHaveText("");
     });
 
     test("#7507: unsent words stay until Discard, which brings the first bot's page back with the keyboard on it", async ({
