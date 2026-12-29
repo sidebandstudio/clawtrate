@@ -766,6 +766,7 @@ function answeredStopAsking(
     : { ...decided, effects: [...decided.effects, respond(state, request, answer)] };
 }
 
+const TAKES_ITS_CHOICES = "This question takes only the answers it offers. Pick one of them.";
 const NOT_FOR_GOOD = "That approval can't be allowed for good.";
 
 /**
@@ -2065,6 +2066,8 @@ const PERSON: Record<string, Decider> = {
     }
     const answer = answerOf(command.payload, request);
     if (answer === undefined) return { refused: "That is not an answer to the question." };
+    // Its program would never take them, and would wait on. Whatever app they come from.
+    if (request.optionsOnly && "text" in answer) return { refused: TAKES_ITS_CHOICES };
     const given = command.payload.answer as { optionId?: unknown; always?: unknown };
     // With a Member's words in the turn, or in real work, never one its program would go on using.
     if (
@@ -2848,6 +2851,7 @@ const RUNNER: Record<string, Decider> = {
       ...(ownerOnly === true && typeof address === "string" && { address }),
       ...(command.payload.ruleAsked === true && { ruleAsked: true }),
       ...(kind === "question" && command.payload.secret === true && { secret: true }),
+      ...(kind === "question" && command.payload.optionsOnly === true && { optionsOnly: true }),
       ...(status === "dismissed" && command.payload.unanswered === true && { unanswered: true }),
       ...(byOwner === true && { byOwner }),
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),

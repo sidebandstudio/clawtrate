@@ -15,6 +15,7 @@ import type {
   PermissionUpdate,
 } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
+import { nothingAbove } from "../../../../test/own-folders.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { AgentEvent, RequestEvent } from "../../src/index.ts";
 import {
@@ -1012,6 +1013,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: a session kept to the bot's folder loads a skill or command only from there, and none a link leads out to", async () => {
+    nothingAbove();
     const at = folder();
     const elsewhere = tempDir("claude-skills-");
     const { asks } = keptToFolder(at);
@@ -1043,6 +1045,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: a command of the bot's isn't its own while a folder above has a skill of that name, and a skill of the bot's is", async () => {
+    nothingAbove();
     const root = tempDir("claude-above-");
     const at = join(root, "bots", "ada");
     const write = (path: string) => {
@@ -1078,6 +1081,7 @@ describe("the hook before each tool is used, when asking", () => {
   ];
 
   it("#4187: in a session kept to the bot's folder one of the program's own helpers starts with no card, for a helper too", async () => {
+    nothingAbove();
     const at = folder();
     const { asks } = keptToFolder(at);
     const every = askingEveryTime(at).asks;
@@ -1124,6 +1128,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: a helper asks before it starts while the bot's folder or one above has a folder of agents or is a git repository, or that can't be told", async () => {
+    nothingAbove();
     const places: [string, (root: string, at: string) => void][] = [
       ["its own", (_, at) => mkdirSync(join(at, ".claude", "agents"), { recursive: true })],
       ["one above", (root) => mkdirSync(join(root, ".claude", "agents"), { recursive: true })],
@@ -1244,6 +1249,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: each tool on that list asks or is left to the program as before, and the engine's own are never refused by it", async () => {
+    nothingAbove();
     const at = folder();
     const { asks, stand } = keptToFolder(at);
     mkdirSync(join(at, ".claude", "skills", "menus"), { recursive: true });

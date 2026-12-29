@@ -4,6 +4,7 @@
 // thing. Routines also keep a copy over a quit. An update waits while a sheet may still have
 // something only this window holds, such as files chosen for a routine.
 import { MAX_BOTS, type ClawtrateState } from "@clawtrate/core";
+import { useEffect, useRef } from "react";
 import { draftKeys, letGoTyped, readDraft, removeStoredDraft } from "./kept-drafts.ts";
 import { endRoutineDraft, routinePrefix } from "./routines/kept.ts";
 import { holdWords } from "./unsent-here.ts";
@@ -42,6 +43,21 @@ export function finishRoutineSheet(on: string, key: string, draft: object, writt
     letGoTyped(at);
   }
   if (written) removeStoredDraft(at, written);
+}
+
+/**
+ * Keeps a drawn sheet as it is, `held`, until what this gives is called: it was sent or cancelled.
+ * After that it can still be drawn before it goes. With no engine's id there is no key.
+ */
+export function useKeptSheet(key: string | null, held: unknown): () => void {
+  const isOver = useRef(false);
+  useEffect(() => {
+    if (key !== null && !isOver.current) keepSheet(key, held);
+  });
+  return () => {
+    isOver.current = true;
+    if (key !== null) keepSheet(key, null);
+  };
 }
 
 type Key = [engineId: string, botId: string | null, kind: string, id: string];

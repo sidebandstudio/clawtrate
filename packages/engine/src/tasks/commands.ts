@@ -10,6 +10,7 @@ import { REPORT_ID_PREFIX } from "../worker.ts";
 import { MAX_TASKS_AT_ONCE } from "./at-rest.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
 import { marksOf } from "./marks.ts";
+import { unseenMessages } from "./new-messages.ts";
 import type {
   Command,
   Decider,
@@ -338,6 +339,8 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
+    const unseen = unseenMessages(state, command, { taskId: task.id });
+    if (unseen !== undefined) return unseen;
     const { events, effects } = stopTurns(state, task.id);
     // Its bot, for what the engine keeps of the task outside the record: its notes.
     const deleted: NewEvent = {
