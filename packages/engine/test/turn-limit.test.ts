@@ -218,6 +218,23 @@ describe("the turn limit", () => {
     expect(turns(person.record, person.taskId)[0]).toMatchObject({ stopReason: null });
   });
 
+  it("#7370: the chat's row says that the limit stopped its last run, not a person, and no more once it runs again", async () => {
+    const e = engine([WORKS, WORKS]);
+    const row = () => e.record.shell().tasks.find((task) => task.id === e.taskId)!;
+    e.command("settings.set", { turnLimitMinutes: 3 });
+    e.command("message.send", { taskId: e.taskId, text: "Hello" });
+    await atWork(e);
+    e.clock.advance(3 * MINUTE + TURN_LIMIT_CHECK_MS);
+    await vi.waitFor(() => expect(row().status).toBe("stopped"));
+    expect(row().endedAs).toBe("time-limit");
+    e.command("message.send", { taskId: e.taskId, text: "Go on" });
+    await vi.waitFor(() => expect(row().status).toBe("running"));
+    expect(row()).not.toHaveProperty("endedAs");
+    e.command("turn.stop", { turnId: turns(e.record, e.taskId)[1]?.id });
+    await vi.waitFor(() => expect(row().status).toBe("stopped"));
+    expect(row()).not.toHaveProperty("endedAs");
+  });
+
   it("#5623: Stop, and its time limit, end a turn whose Codex is still being looked for", async () => {
     for (const reason of [null, "limit"]) {
       const { agent, read } = codexNowhere();
