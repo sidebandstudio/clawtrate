@@ -60,6 +60,8 @@ export function useAppsNav(state: ClawtrateState) {
     (!keeps || (held.on !== null && held.on !== gatewayId))
   )
     setHeld(null);
+  else if (held?.nav.chat && state.apps?.some((app) => app.id === held.nav.app && !app.botId))
+    setHeld({ ...held, nav: { ...held.nav, chat: false } });
   const set = useCallback(
     (nav: AppsNav | null) => setHeld(nav && { on: gatewayId, nav }),
     [gatewayId],
