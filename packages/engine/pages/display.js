@@ -283,7 +283,13 @@
         // It never inherits the answer to a write for the old value.
         if (!matches.length && field.id) {
           const changed = document.getElementById(field.id);
-          if (originalFields.has(changed) && changed.type === field.type) matches.push(changed);
+          // A reused id must not take a different row's exact match.
+          if (
+            originalFields.has(changed) &&
+            changed.type === field.type &&
+            !removed.has(fieldKey(changed))
+          )
+            matches.push(changed);
         }
         // When the rows look alike, keep every possible match marked as edited.
         for (const match of matches) {

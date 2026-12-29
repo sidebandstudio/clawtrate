@@ -459,12 +459,13 @@ function pageFields(...fields: object[]) {
       "function input(target) { edits.set(target,(edits.get(target) ?? 0)+1); editField({isTrusted:true,type:'input',target}); }",
       "for (const field of nodes.values()) observeField(field);",
       // Run the display's reconciliation around a draw that replaces the field.
+      "let serial = nodes.size;",
       "function redraw(...fields) {",
       "const sheet = {}, styles = '', root = {}, identity = new WeakMap(), next = new Map();",
       "const document = {getElementById: id => fields.find(field => field.id === id)};",
       "function visit() {",
       "  for (const old of nodes.values()) old.isConnected = false;",
-      "  fields.forEach((field, i) => { next.set(i+4,field); identity.set(field,i+4); observeField(field); });",
+      "  for (const field of fields) { next.set(++serial, field); identity.set(field, serial); observeField(field); }",
       "}",
       part(display, "    if (sheet.textContent !== styles)", "    looked = false;"),
       "}",
@@ -732,5 +733,57 @@ it("#7011: an older reply cannot clear a later click on the same switch", () => 
   reply({ appReply: { n: 1, ids: ["row"] } });
   expect(flags.at(-1)).toBe(true);
   reply({ appReply: { n: 3, ids: ["row"] } });
+  expect(flags.at(-1)).toBe(false);
+});
+
+it("#7011: a removed row cannot claim a moved note that now has its id", () => {
+  const old = textField("a", "Draft");
+  const note = textField("b");
+  const { input, redraw, flags } = pageFields(old, note);
+  old.value = "Other";
+  input(old);
+  note.value = "Draft";
+  input(note);
+  const moved = textField("a", "Draft");
+  redraw(moved);
+  expect(flags.at(-1)).toBe(true);
+  moved.value = "";
+  input(moved);
+  expect(flags.at(-1)).toBe(false);
+});
+
+it("#7011: fifty rows can redraw twice and save in reverse order without a gap in the hold", () => {
+  const rows = Array.from({ length: 50 }, (_, i) => textField(String(i)));
+  const { input, save, reply, redraw, flags, writes } = pageFields(...rows);
+  rows.forEach((row, i) => {
+    row.value = "Note " + i;
+    input(row);
+    save({ type: "input", id: i + 1, edit: 1 });
+  });
+  expect(writes).toHaveLength(rows.length);
+  redraw(...rows.map((row, i) => textField("moved" + i, row.value)).reverse());
+  redraw(...rows.map((row, i) => textField("new" + i, row.value)));
+  for (let n = rows.length; n > 0; --n) {
+    expect(flags.at(-1)).toBe(true);
+    reply({ appReply: { n, ids: ["row"] } });
+  }
+  expect(flags.filter((flag) => !flag)).toHaveLength(1);
+  expect(flags.at(-1)).toBe(false);
+});
+
+it("#7011: redrawing after every key keeps later text through the first key's save", () => {
+  let note = textField("a", "First");
+  const { input, save, reply, redraw, flags } = pageFields(note);
+  for (const value of ["D", "Dr", "Dra", "Draf", "Draft"]) {
+    note.value = value;
+    input(note);
+    if (value === "D") save({ type: "input", id: 1, edit: 1 });
+    note = textField(value, value);
+    redraw(note);
+    if (value === "Dr") reply({ appReply: { n: 1, ids: ["row"] } });
+  }
+  expect(flags).not.toContain(false);
+  note.value = "First";
+  input(note);
   expect(flags.at(-1)).toBe(false);
 });
