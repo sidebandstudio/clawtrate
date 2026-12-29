@@ -2879,7 +2879,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         kind,
         payload: given,
         at: clock.now(),
-        ...(deviceId && { deviceId }),
+        ...(deviceId && { deviceId, iPhone: devices.phone(deviceId) }),
         ...(from && { from }),
       };
       const { committed, receipt, events } = commitKept(sent);
@@ -2887,6 +2887,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const { resultSequence: sequence, made, acceptedAt: at } = receipt;
         took = { t: "result", id, ok: true, committed, sequence, made, at };
         approved?.();
+      }
+      // An app from before the warning takes the bot off the list first, and asks for its folder
+      // after. Refused then for the bot's apps, the bot goes back on the list: it says where to
+      // delete the bot, and no list has a removed one.
+      if (committed && receipt.status === "refused" && kind === "bot.purge") {
+        const botId = String(payload.botId);
+        const isKept = record.view(
+          (state) => state.bot(botId)?.status === "removed" && state.botAppCount(botId) > 0,
+        );
+        if (isKept)
+          record.commit({
+            id: `${REPORT_ID_PREFIX}bot-kept:${randomUUID()}`,
+            ...{ kind: "bot.restore", payload: { botId }, at: clock.now() },
+          });
       }
       // It changed nothing in the shell, and its answer waits in the app on one with its `sequence`.
       if (receipt.status === "accepted" && !events.some(inShell)) queueShell();

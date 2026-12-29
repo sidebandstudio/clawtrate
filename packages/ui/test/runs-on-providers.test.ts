@@ -281,6 +281,18 @@ describe("a subscription's words", () => {
     expect(limitLine(byId(state, "codex:codex"), limits, NOW)).toBeNull();
   });
 
+  it("#7417: an untimed limit hides a stale percentage and an expired one no longer does", () => {
+    const state = folded();
+    const limits = state.usage!.limits.providers;
+    const account = byId(state, "claude:claude");
+    expect(limitLine({ ...account, out: { until: null } }, limits, NOW)?.text).toBe(
+      "Used up for now",
+    );
+    expect(limitLine({ ...account, out: { until: NOW } }, limits, NOW)).toEqual(
+      limitLine(account, limits, NOW),
+    );
+  });
+
   it("leaves out a limit whose reset has passed: the next one sets the figure, or none does", () => {
     const state = folded();
     const limits = state.usage!.limits.providers;

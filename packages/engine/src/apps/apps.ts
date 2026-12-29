@@ -160,6 +160,8 @@ export interface AppView {
   expiringPages(before: number): PageApp[];
   /** A move would leave even a recently removed app behind. */
   hasApps(botId: string): boolean;
+  /** Only unsaved apps go with the bot, including those in Recently deleted. */
+  botAppCount(botId: string): number;
   /** How many apps made in the task nobody saved: they go with it (`leaveTaskApps`), removed ones too. */
   unsavedApps(taskId: string): number;
   pageKept(fileId: string): boolean;
@@ -248,6 +250,9 @@ export const toChange = (row: Row): KeptAppChange => ({
   after: orNull(row.after_json, json<ChangeRecord>),
 });
 
+export const botAppCount = (db: DatabaseSync, botId: string): number =>
+  Number(stmt(db, "SELECT COUNT(*) AS n FROM apps WHERE bot_id = ? AND saved = 0").get(botId)?.n);
+
 export const appView = (db: DatabaseSync): AppView => {
   const one = (sql: string, ...values: (string | number)[]) => stmt(db, sql).get(...values);
   return {
@@ -289,6 +294,7 @@ export const appView = (db: DatabaseSync): AppView => {
         .all(before)
         .map(pageApp),
     hasApps: (botId) => one("SELECT 1 FROM apps WHERE bot_id = ? LIMIT 1", botId) !== undefined,
+    botAppCount: (botId) => botAppCount(db, botId),
     unsavedApps: (taskId) =>
       Number(one("SELECT COUNT(*) AS n FROM apps WHERE task_id = ? AND saved = 0", taskId)?.n),
     pageKept: (fileId) => one(`SELECT 1 ${IN_USE} AND apps.file_id = ?`, fileId) !== undefined,

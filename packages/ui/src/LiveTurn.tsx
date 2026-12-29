@@ -1133,12 +1133,12 @@ function RunEndingCard({
   // On the engine an immediate retry always names where it runs. One at a reset has its own check.
   const resend =
     connection?.engine && ((!asRan && !retryOn) || available?.kind === "text") ? null : available;
-  const tryAgain = (pastWeek = false, omitApp?: string) => {
+  const tryAgain = (pastWeek = false, omitApp?: string, destination = retryOn) => {
     if (!resend || behind) return;
     beforeRetry();
     const past = {
       ...(pastWeek && { pastWeekLimit: true as const }),
-      ...(asRan ? { asRun: run.id } : retryOn && { retryOn }),
+      ...(asRan ? { asRun: run.id } : destination && { retryOn: destination }),
       ...(omitApp && { withoutApp: omitApp }),
     };
     const go = (): Promise<unknown> =>
@@ -1385,12 +1385,39 @@ function RunEndingCard({
   // used up and until when, then a move to another of the agent's, then Try again.
   const used = binding ? usedUpOf(run, accounts.accounts, now) : null;
   if (connection && binding && used) {
+    // Only the person's unanswered message goes with a choice in this sheet. After any
+    // action or partial reply, leave the decision to Try again on the moved card.
+    const replied = transcript.items.some(
+      (item) => item.role === "assistant" && item.runId === run.id,
+    );
+    const worked =
+      replied ||
+      run.steps.length > 0 ||
+      run.omittedSteps > 0 ||
+      run.text !== "" ||
+      run.handoffs?.length ||
+      run.closedCards.length;
+    const retryAfterMove =
+      retryOn?.worksOn === null &&
+      canOperate(connection) &&
+      connection.onlyReads !== true &&
+      !behind &&
+      !retrying &&
+      !refusing &&
+      resend?.kind === "again" &&
+      !bot.arriving &&
+      binding.account === used.account.id
+        ? worked
+          ? "manual"
+          : (subscription: string) => tryAgain(false, undefined, { ...retryOn, subscription })
+        : undefined;
     return (
       <UsedUp
         runId={run.id}
         chat={transcript.items.length > 0 ? taskKey : undefined}
         botName={bot.name}
         used={used}
+        retryAfterMove={retryAfterMove}
         binding={binding}
         model={parseModelRef(chatsModel)?.model ?? binding.model}
         accounts={accounts}

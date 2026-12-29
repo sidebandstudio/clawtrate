@@ -1,6 +1,8 @@
 // On the engine, where a reply would be when the bot's subscription's usage limit stopped it: which
 // subscription is used up and until when, from the record. Two presses, each one write: Move to
 // another of the agent's that isn't used up, then, once moved, the not-run card's own Try again.
+// With no other of the agent's but another program ready, "Use … instead" opens the Runs on sheet,
+// where the person chooses whether to move and retry the unanswered message.
 // Past the reset the not-run card shows as it is, with its Try again. Nothing moves or runs by
 // itself, but for the message the person asks to go again at the reset (`atReset`), which waits here
 // with Cancel. While it says the subscription is used up, View in Providers opens that
@@ -15,8 +17,10 @@ import { useWeekOutlasts } from "../usage/WeekRetry.tsx";
 import type { RunNowParts } from "../routines/RunNow.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
 import { changedSince, leftOut, movedEffort, reviewedStart } from "./reviewed-start.ts";
-import { RunsOnSheet } from "./RunsOnSubscription.tsx";
+import { RunsOnSheet, type MoveRetry } from "./RunsOnSubscription.tsx";
 import {
+  agentName,
+  carryOnElsewhere,
   carryOnWith,
   endsTriesLine,
   nextHereLine,
@@ -170,6 +174,7 @@ export function UsedUp({
   connection,
   help,
   retry,
+  retryAfterMove,
   atReset = null,
   notTried = null,
   runNow,
@@ -188,6 +193,7 @@ export function UsedUp({
   /** The card's Get help, while the subscription it names is still the bot's. */
   help?: ReactNode;
   retry: Retry | null;
+  retryAfterMove?: MoveRetry | undefined;
   atReset?: AtReset | null;
   /** The try promised for the reset that didn't happen, and why; null for none. */
   notTried?: string | null;
@@ -199,7 +205,8 @@ export function UsedUp({
   const now = useNow();
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The subscription pressed whose list doesn't have the bot's model: the sheet asks about that.
+  // The subscription pressed that the sheet asks about first: another program's, or one whose list
+  // doesn't have the bot's model.
   const [asking, setAsking] = useState<GatewayAccount | null>(null);
   const name = providerName(used.account, accounts.accounts);
   const computer = connection.computer ?? "this computer";
@@ -225,6 +232,11 @@ export function UsedUp({
   const canRetry = live && retry !== null && (movedTo !== undefined || offFree);
   const other =
     live && movedTo === undefined ? carryOnWith(used.account, accounts.accounts, now) : undefined;
+  const bot = useClawtrateSelector((state) => state.bots.find((each) => each.id === binding.botId));
+  const elsewhere =
+    live && movedTo === undefined && other === undefined && bot
+      ? carryOnElsewhere(bot, used.account, accounts.accounts, now)
+      : undefined;
   // The level it moves with is said beside the press, which sends that one.
   const effort = other === undefined ? null : movedEffort(accounts, other, binding);
   const effortId = useId();
@@ -361,22 +373,33 @@ export function UsedUp({
             >
               {retry.word}
             </button>
+          ) : other ? (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              {...(atReset === null && { "data-variant": "primary" })}
+              data-testid="move-to"
+              aria-describedby={
+                [effort && effortId, here && hereId, ends && endsId].filter(Boolean).join(" ") ||
+                undefined
+              }
+              disabled={moving}
+              onClick={() => void move()}
+            >
+              {W.moveTo(providerName(other, accounts.accounts))}
+            </button>
           ) : (
-            other && (
+            elsewhere && (
               <button
                 type="button"
                 className="button"
                 data-size="sm"
                 {...(atReset === null && { "data-variant": "primary" })}
-                data-testid="move-to"
-                aria-describedby={
-                  [effort && effortId, here && hereId, ends && endsId].filter(Boolean).join(" ") ||
-                  undefined
-                }
-                disabled={moving}
-                onClick={() => void move()}
+                data-testid="use-instead"
+                onClick={() => setAsking(elsewhere)}
               >
-                {W.moveTo(providerName(other, accounts.accounts))}
+                {W.goOnWith(agentName(elsewhere))}
               </button>
             )
           )}
@@ -408,6 +431,7 @@ export function UsedUp({
           onClose={() => setAsking(null)}
           chat={chat}
           to={asking}
+          retryAfterMove={retryAfterMove}
         />
       )}
     </div>

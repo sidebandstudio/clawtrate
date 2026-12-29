@@ -1998,7 +1998,13 @@ export type BridgeCommand =
    * Delete a task and its transcript, stopping an active run first. `stamp` as for archiving.
    * `seen`: what `readTaskDelete` said. A message after it refuses the delete (`refusedNewMessages`).
    */
-  | { type: "deleteTask"; key: string; stamp: GatewayStamp; seen?: number }
+  | {
+      type: "deleteTask";
+      key: string;
+      stamp: GatewayStamp;
+      seen?: number;
+      reviewedApps?: number;
+    }
   /** A bot's archived tasks, read now, the newest first; with `after`, those archived before it. */
   | { type: "listArchived"; botId: string; after?: ArchivedPlace; stamp?: HelloStamp }
   /**
@@ -4066,6 +4072,9 @@ function deleteReview(value: unknown): BotDeleteReview {
     folder,
     sharedWith: review.sharedWith.map((v) => shortText(v, MAX_SHOWN_NAME_CHARS, "name")),
     sharedOmitted: count(review.sharedOmitted, Number.MAX_SAFE_INTEGER, "count"),
+    ...(review.reviewedApps !== undefined && {
+      reviewedApps: count(review.reviewedApps, Number.MAX_SAFE_INTEGER, "apps"),
+    }),
   };
 }
 
@@ -6883,6 +6892,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "deleteTask":
       return {
         type: "deleteTask",
+        ...(command.reviewedApps !== undefined && {
+          reviewedApps: count(command.reviewedApps, Number.MAX_SAFE_INTEGER, "apps"),
+        }),
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
         ...seenOf(command.seen),

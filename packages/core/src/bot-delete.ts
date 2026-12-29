@@ -36,6 +36,8 @@ export type FolderStatus = "own" | "shared" | "unknown";
 
 /** What the dialog showed of the bot. A delete is sent only while all of it is unchanged. */
 export type BotDeleteReview = {
+  /** How many apps the dialog said would go with the bot. */
+  reviewedApps?: number;
   /** SHA-256 of the bot's whole name as the gateway gives it, however long; null when unlisted. */
   nameDigest: string | null;
   /** The gateway's creation record; null when it keeps none for this bot. */
@@ -87,6 +89,8 @@ export type BotDeleteRead = BotDeleteReview & {
    * The saved apps this bot made. Older engines take them with the bot.
    */
   apps?: { count: number; names: string[]; stay?: boolean };
+  /** The engine counts unsaved apps separately, including ones outside the list. */
+  unsavedApps?: number;
   /** The bot's own routines, on an engine. Shown only, as `leads` is. */
   routines?: BotRoutinesNow;
   /** Deleted with its folder kept, `restoreBot` can put the bot back. Absent when it can't. */
@@ -149,6 +153,8 @@ export type ChangedReason =
   | "moved"
   /** Another bot now uses the folder, or other bots than the dialog named. */
   | "shared"
+  /** Another number of apps would go with it. */
+  | "apps"
   /** Anything else the dialog showed. */
   | "changed"
   /** Someone wrote to the bot, or it did, after the dialog read it (`BotDeleteRead.seen`). */
@@ -272,6 +278,7 @@ export const confirmMatches = (typed: string, target: ConfirmTarget): boolean =>
 
 /** What of a read the dialog showed, to send back with the delete. */
 export const reviewOf = (read: BotDeleteRead): BotDeleteReview => ({
+  ...(read.unsavedApps && { reviewedApps: read.unsavedApps }),
   nameDigest: read.nameDigest,
   createdAt: read.createdAt,
   workspace: read.workspace,

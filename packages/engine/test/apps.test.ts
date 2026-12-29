@@ -1,6 +1,7 @@
 // The record of apps (`apps/apps.ts`): what an app keeps and refuses, that a write lands whole or
 // not at all, that nothing a person kept is lost by a new version, and what goes with what.
-import { describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { describe, expect, it, onTestFinished } from "vitest";
 import {
   APP_BOT_MOVING,
   APP_ENTRY_CHANGED,
@@ -1030,6 +1031,156 @@ describe("a bot's use of an app", () => {
 });
 
 describe("what goes with an app's chat and bot", () => {
+  it("#7342: deleting a chat waits for a warning about every unsaved app", async () => {
+    const s = await appSetUp();
+    const taskId = s.taskId;
+    const appId = s.make();
+    s.add(appId, "a");
+    expect(s.send("task.delete", { taskId }).error).toContain("Update Clawtrate");
+    s.make();
+    expect(s.send("task.delete", { taskId, reviewedApps: 1 }).status).toBe("refused");
+    expect(s.records(appId).records).toHaveLength(1);
+    s.ok("task.delete", { taskId, reviewedApps: 2 });
+    expect(s.shell().apps).toEqual([]);
+  });
+
+  it("#7342: a bot's entries survive an older device's purge and return on restore", async () => {
+    const s = await appSetUp();
+    const botId = "pip";
+    const appId = s.make();
+    s.ok("app.save", { appId });
+    s.add(appId, "a");
+    const hidden = s.make();
+    s.ok("app.remove", { appId: hidden });
+    expect(s.record().readers()["bot.teams"]!({ botId, deleting: true })).toMatchObject({
+      value: { appCount: 1 },
+    });
+    await s.settled("bot.remove", { botId });
+    expect(s.send("bot.purge", { botId }).error).toContain("Update Clawtrate");
+    expect(s.send("bot.purge", { botId, reviewedApps: 2 }).status).toBe("refused");
+    await s.settled("bot.restore", { botId });
+    expect(s.records(appId).records).toHaveLength(1);
+    await s.settled("bot.remove", { botId });
+    await s.settled("bot.purge", { botId, reviewedApps: 1 });
+    expect(s.db.prepare("SELECT id FROM apps").all()).toEqual([{ id: appId }]);
+    expect(s.records(appId).records).toHaveLength(1);
+  });
+
+  /** What a paired device's command is told; `iPhone`: whether the engine knows it as one. */
+  const asks = (
+    s: AppSetUp,
+    kind: string,
+    payload: Record<string, unknown>,
+    iPhone: boolean,
+    theirs = false,
+  ) =>
+    s.record().commit({
+      ...{ id: randomUUID(), kind, payload, at: ++s.clock.now, deviceId: "phone", iPhone },
+      from: {
+        allowed: "manage",
+        owner: !theirs,
+        device: "phone",
+        ...(theirs && { person: "sam" }),
+      },
+    }).receipt.error;
+  const MAC = process.platform === "darwin" ? "your Mac" : "a computer";
+
+  it("#7342: an iPhone is told where to delete a chat or a bot whose apps it can't name, and any other device how to go on", async () => {
+    const s = await appSetUp();
+    s.make();
+    const { taskId } = s;
+    const one = "This would delete 1 unsaved app and its entries. Saved apps stay in Apps.";
+    const update = "Update Clawtrate on this device to see what will be deleted";
+    expect(asks(s, "task.delete", { taskId }, true)).toBe(
+      `${one} Delete the chat in Clawtrate on ${MAC}.`,
+    );
+    // One the engine doesn't know as an iPhone can be one that was given another name.
+    expect(asks(s, "task.delete", { taskId }, false)).toBe(
+      `${one} ${update}, or delete the chat in Clawtrate on ${MAC}.`,
+    );
+    // The app on the engine's own computer.
+    expect(s.send("task.delete", { taskId }).error).toBe(`${one} ${update}.`);
+    s.make();
+    expect(asks(s, "task.delete", { taskId }, true)).toBe(
+      `This would delete 2 unsaved apps and their entries. Saved apps stay in Apps. Delete the chat in Clawtrate on ${MAC}.`,
+    );
+    await s.settled("bot.remove", { botId: "pip" });
+    expect(asks(s, "bot.purge", { botId: "pip" }, true)).toBe(
+      `This would delete 2 unsaved apps and their entries. Saved apps stay in Apps. Delete the bot in Clawtrate on ${MAC}.`,
+    );
+    expect(s.db.prepare("SELECT count(*) AS n FROM apps").get()).toEqual({ n: 2 });
+  });
+
+  it("#7342: of somebody else on a shared engine nobody knows that they have a Mac", async () => {
+    const s = await appSetUp();
+    s.make();
+    addPerson(s.db, "sam");
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    onTestFinished(() => void Object.defineProperty(process, "platform", platform));
+    const says = (value: NodeJS.Platform, theirs: boolean) => {
+      Object.defineProperty(process, "platform", { ...platform, value });
+      return asks(s, "task.delete", { taskId: s.taskId }, true, theirs);
+    };
+    expect(says("darwin", false)).toContain("in Clawtrate on your Mac.");
+    expect(says("darwin", true)).toContain("in Clawtrate on a computer.");
+    // Nor does an engine on another kind of computer.
+    expect(says("linux", false)).toContain("in Clawtrate on a computer.");
+  });
+
+  it.each([
+    ["a chat with no app", "task.delete"],
+    ["a chat whose app was saved", "task.delete"],
+    ["a bot with no app, folder and all", "bot.purge"],
+    ["a bot with an app, its folder kept", "bot.remove"],
+  ])("#7342: an iPhone still deletes %s as before", async (what, kind) => {
+    const s = await appSetUp();
+    if (what.includes("saved")) s.ok("app.save", { appId: s.make() });
+    if (kind === "bot.remove") s.make();
+    if (kind === "bot.purge") await s.settled("bot.remove", { botId: "pip" });
+    const payload = kind === "task.delete" ? { taskId: s.taskId } : { botId: "pip" };
+    expect(asks(s, kind, payload, true)).toBeNull();
+  });
+
+  it("#7342: an iPhone that says how many apps go deletes the chat, and the bot with its folder", async () => {
+    const s = await appSetUp();
+    s.make();
+    expect(asks(s, "task.delete", { taskId: s.taskId, reviewedApps: 1 }, true)).toBeNull();
+    s.make({ taskId: s.task("pip") });
+    expect(
+      asks(s, "bot.remove", { botId: "pip", stopWork: true, reviewedApps: 1 }, true),
+    ).toBeNull();
+    await s.drain();
+    expect(asks(s, "bot.purge", { botId: "pip", reviewedApps: 1 }, true)).toBeNull();
+    await s.drain();
+    expect(s.db.prepare("SELECT * FROM apps").all()).toEqual([]);
+  });
+
+  it("#7342: a bot that got another app since the question stays on the list, whole", async () => {
+    const s = await appSetUp();
+    s.make();
+    s.make();
+    for (const reviewedApps of [0, 1, 3])
+      expect(s.send("bot.remove", { botId: "pip", stopWork: true, reviewedApps }).error).toBe(
+        "The apps that would go with it have changed. Check what goes, then delete again.",
+      );
+    expect(s.shell().bots.find(({ id }) => id === "pip")?.status).toBe("ready");
+    await s.settled("bot.remove", { botId: "pip", stopWork: true, reviewedApps: 2 });
+    expect(s.shell().bots.find(({ id }) => id === "pip")?.status).toBe("removed");
+  });
+
+  it("#7342: the engine can still delete a chat itself", async () => {
+    const s = await appSetUp();
+    s.make();
+    const result = s.record().commit({
+      id: "internal-delete",
+      kind: "task.delete",
+      payload: { taskId: s.taskId },
+      at: ++s.clock.now,
+    });
+    expect(result.receipt.error).toBeNull();
+    expect(s.shell().apps).toEqual([]);
+  });
+
   it("#6634: a deleted chat takes an unsaved app, and leaves a saved one; an archived one takes neither", async () => {
     const s = await appSetUp();
     const unsaved = s.make();
@@ -1039,7 +1190,7 @@ describe("what goes with an app's chat and bot", () => {
     s.ok("task.archive", { taskId: s.taskId });
     const ids = () => s.shell().apps!.map(({ id }) => id);
     expect(ids()).toEqual([unsaved, saved]);
-    s.ok("task.delete", { taskId: s.taskId });
+    s.ok("task.delete", { taskId: s.taskId, reviewedApps: 1 });
     expect(ids()).toEqual([saved]);
     expect(s.get(saved)).toMatchObject({ taskId: null, recordCount: 1 });
   });
@@ -1066,7 +1217,7 @@ describe("what goes with an app's chat and bot", () => {
     expect(s.get(appId)).toEqual(before);
     expect(s.read("app.export", { appId: unsaved })).toEqual(draft);
     await s.settled("bot.remove", { botId: "pip" });
-    await s.settled("bot.purge", { botId: "pip" });
+    await s.settled("bot.purge", { botId: "pip", reviewedApps: 1 });
     await s.settled("bot.create", { name: "Pip", job: "Another.", agent: "codex" });
     expect(s.record().view((state) => state.bot("pip")?.status)).toBe("ready");
     expect(s.record().view((state) => state.hasApps("pip"))).toBe(false);

@@ -34,6 +34,7 @@ import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
+import { unsaidApps } from "./unsaid-apps.ts";
 import { leaveBotApps } from "../apps/apps.ts";
 import { leaveBotTeams } from "./teams.ts";
 import { asksNotYetLine, type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
@@ -2069,6 +2070,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
    * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
    * to be stopped first. An engine before `stopWork` ignores it and refuses. With `seen`, one with
    * a message after it in any of its tasks is refused too, before anything stops.
+   * With `reviewedApps` the folder goes too. A different number of apps keeps the bot listed.
    */
   "bot.remove": (state, command) =>
     decide(() => {
@@ -2081,7 +2083,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         ? stoppingRemoval(state, row, command.at, by)
         : removal(row, command.at, by);
       if ("refused" in removed) return removed;
-      return unseenMessages(state, command, { botId }) ?? removed;
+      const unseen = unseenMessages(state, command, { botId });
+      if (unseen !== undefined) return unseen;
+      if (command.payload.reviewedApps !== undefined) {
+        const refused = unsaidApps(state, command, "bot", state.botAppCount(botId));
+        if (refused !== undefined) return { refused };
+      }
+      return removed;
     }),
 
   "bot.restore": (state, command) => decide(() => restoration(state.bot(botIdOf(command)))),
@@ -2090,6 +2098,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     decide(() => {
       const botId = botIdOf(command);
       if (state.botTurnRunning(botId)) return { refused: WORKING };
+      const refused = unsaidApps(state, command, "bot", state.botAppCount(botId));
+      if (refused !== undefined) return { refused };
       return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
         payload: { botId: id, entry: removedEntry, ...deletedBy(state, command) },

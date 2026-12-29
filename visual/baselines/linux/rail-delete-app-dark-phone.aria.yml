@@ -1,6 +1,6 @@
 - dialog "Delete “Certificate renewal warning”?":
   - heading "Delete “Certificate renewal warning”?" [level=2]
   - paragraph: This removes the task and its conversation from this Mac. It can't be undone. What Otto saved to memory during it stays.
-  - paragraph: An app made here that you haven't saved goes too, with everything kept in it.
+  - paragraph: 1 app made here that you haven't saved goes too, with everything kept in it. Saved apps stay in Apps.
   - button "Cancel"
   - button "Delete"

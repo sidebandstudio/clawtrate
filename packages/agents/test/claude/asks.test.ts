@@ -110,6 +110,39 @@ async function decided(
   return "allowed";
 }
 
+it("#7415: declining one question keeps the other answer in Claude Code's reply", async () => {
+  const questions = [
+    { question: "Which day?", options: [{ label: "Monday" }, { label: "Tuesday" }] },
+    { question: "Where?", options: [{ label: "Home" }, { label: "Office" }] },
+  ];
+  const skip = { optionId: "decline" };
+  for (const which of ["first", "last", "both", "cancel"]) {
+    const asks = new Asks(() => {}, true);
+    const controller = new AbortController();
+    const result = asks.decide(
+      "turn-1",
+      "AskUserQuestion",
+      { questions },
+      { ...options(1), signal: controller.signal },
+    );
+    asks.answer("tool-1/1", which === "first" || which === "both" ? skip : { optionId: "2" });
+    if (which === "cancel") controller.abort();
+    else asks.answer("tool-1/2", which === "first" ? { text: "Park" } : skip);
+    if (which === "both" || which === "cancel") {
+      expect(await result).toMatchObject({ behavior: "deny" });
+    } else {
+      const answers =
+        which === "first"
+          ? { "Which day?": "User skipped this question.", "Where?": "Park" }
+          : { "Which day?": "Tuesday", "Where?": "User skipped this question." };
+      expect(await result).toMatchObject({
+        behavior: "allow",
+        updatedInput: { questions, answers },
+      });
+    }
+  }
+});
+
 describe("a file sent with a message", () => {
   for (const asking of [true, false]) {
     it(`is read without a request ${asking ? "in the asking mode" : "with full access"}`, async () => {
@@ -2247,3 +2280,30 @@ it.each([
     expect([behavior, there()]).toEqual(["deny", KEPT]);
   },
 );
+
+it("#7444: both of Claude Code's questions reach it even when their words repeat", async () => {
+  for (const sameHeading of [false, true]) {
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), true);
+    const questions = ["Outbound", sameHeading ? "Outbound" : "Return"].map((header) => ({
+      header,
+      question: "Which time?",
+      options: [{ label: "Morning" }, { label: "Evening" }],
+      multiSelect: false,
+    }));
+    const reply = asks.decide("turn-1", "AskUserQuestion", { questions }, options(1));
+    const prompts = sameHeading
+      ? ["1 of 2 · Outbound — Which time?", "2 of 2 · Outbound — Which time?"]
+      : ["Outbound — Which time?", "Return — Which time?"];
+    expect(events).toMatchObject(prompts.map((prompt) => ({ prompt })));
+    asks.answer("tool-1/2", { optionId: "2" });
+    asks.answer("tool-1/1", { optionId: "1" });
+    expect(await reply).toMatchObject({
+      behavior: "allow",
+      updatedInput: {
+        questions: questions.map((item, index) => ({ ...item, question: prompts[index] })),
+        answers: { [prompts[0]!]: "Morning", [prompts[1]!]: "Evening" },
+      },
+    });
+  }
+});

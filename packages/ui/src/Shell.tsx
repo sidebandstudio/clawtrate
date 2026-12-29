@@ -234,7 +234,7 @@ import {
   type ReturnPlace,
   type WayBack,
 } from "./return-place.ts";
-import { draftHome, onComposerSent } from "./Composer.tsx";
+import { command, draftHome, onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
@@ -1337,7 +1337,7 @@ export function Shell({
     if (!canOpenNewBot || inert || shellDialogOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (
-        (event.metaKey || event.ctrlKey) &&
+        command(event) &&
         !event.shiftKey &&
         !event.altKey &&
         event.key.toLowerCase() === "n" &&

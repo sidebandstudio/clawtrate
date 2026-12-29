@@ -30,6 +30,7 @@ export function appsGoLine({ count, names }: { count: number; names: string[] })
     count === 1
       ? "Its app goes too, with everything kept in it"
       : `Its ${count} apps go too, with everything kept in them`;
+  if (names.length === 0) return goes + ".";
   const more = count > names.length ? ` and ${count - names.length} more` : "";
   return `${goes}: ${names.map(appName).join(", ")}${more}.`;
 }
