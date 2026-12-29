@@ -17,14 +17,14 @@ const REMOVALS: ReadonlySet<string | undefined> = new Set(["skill.removing", "bo
 export interface OwnSkills {
   /** Whether the bot's `skills/<name>` is a copy of a skill it shares. */
   isShared(botId: string, name: string): boolean;
-  /** Whether it is a skill of the bot's own there. */
+  /** Whether it is a skill of the bot's own, there or where its agent's program looks. */
   has(botId: string, name: string): boolean;
   /**
    * The archive's newest folder recorded as the bot's own skill `name`, removed whole: Undo of a
    * change to a skill leaves a folder named alike there, with only the files it replaced.
    */
   lastRemoved(botId: string, name: string): string | undefined;
-  /** Archives `skills/<name>`, as `archived` when given: its folder in the archive. */
+  /** Archives the bot's own skill `name`, as `archived` when given: its folder in the archive. */
   remove(
     botId: string,
     name: string,
@@ -46,8 +46,7 @@ export function createOwnSkills(options: {
 }): OwnSkills {
   const { record, botsRoot, shared } = options;
   const has = (botId: string, name: string) =>
-    !shared.isShared(botId, name) &&
-    ownSkillFiles(botsRoot, botId, [name])[0] === `skills/${name}/SKILL.md`;
+    !shared.isShared(botId, name) && ownSkillFiles(botsRoot, botId, [name])[0] !== undefined;
   /** Moves a skill's folder, and keeps that `by` did. */
   const move = <T>(botId: string, by: By, removed: boolean, work: () => T & { name: string }) => {
     const before = lookOutside(record, botsRoot, botId);

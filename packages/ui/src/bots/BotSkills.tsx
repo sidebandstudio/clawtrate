@@ -401,8 +401,8 @@ export function SkillPage({
               onChange={(event) => setDraft(event.target.value)}
             />
           </label>
-          {read.editable && (
-            <div className="b-actions" style={{ marginTop: 8 }}>
+          <div className="b-actions" style={{ marginTop: 8 }}>
+            {read.editable && (
               <button
                 type="button"
                 className="button"
@@ -413,17 +413,17 @@ export function SkillPage({
               >
                 Save
               </button>
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                disabled={!editable || busy}
-                onClick={() => void remove()}
-              >
-                Remove
-              </button>
-            </div>
-          )}
+            )}
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              disabled={!admin || busy}
+              onClick={() => void remove()}
+            >
+              Remove
+            </button>
+          </div>
         </>
       )}
       {error && (
