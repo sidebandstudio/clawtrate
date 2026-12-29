@@ -246,11 +246,15 @@ function readJson<T extends object>(key: string): T {
   }
 }
 
-/** The bot whose chat is open on this home, as the shell keeps it: for a page over the chat. */
-export function chatBotId(home: string): string | null {
+/** Only the first desktop home has the selection kept from before homes were named. */
+const onHome = (name: string, home: string): string => {
   const first = readPreference("firstHome");
-  return readPreference(home && first && first !== home ? `bot:${home}` : "bot");
-}
+  return home && first && first !== home ? `${name}:${home}` : name;
+};
+/** The bot whose chat is open on this home, as the shell keeps it: for a page over the chat. */
+export const chatBotId = (home: string): string | null => readPreference(onHome("bot", home));
+/** The chat each bot of this home had open last, by the bot's id, as the shell keeps them. */
+export const chatTasks = (home: string): Record<string, string> => readJson(onHome("tasks", home));
 
 // A late reply updates only the selection it started on, even when two homes use the same keys.
 function useHomeValue<T>(home: string, initial: () => T) {

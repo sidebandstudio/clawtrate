@@ -1,6 +1,7 @@
 import {
   App,
   appearanceStore,
+  askLastChatAhead,
   BridgeProvider,
   draftCopy,
   followStorageWrites,
@@ -61,6 +62,7 @@ async function boot() {
     // Before anything reads a draft.
     await copy?.start();
     const bridge = api ? await createDesktopBridge(api, window) : await createWebBridge();
+    askLastChatAhead(bridge);
     // The host can receive the theme's background once it has answered hello.
     if (api) appearanceStore().onBackground((color) => api.setBackground(color));
     const onUnreadCount = api
