@@ -124,7 +124,10 @@ export function ComputerBots({ machine }: { machine: Machine }) {
       : [];
   return (
     <>
-      <h4 className="b-group">Bots</h4>
+      <h4 className="b-group mh-bots-heading">
+        Bots
+        {lastReported && <span>Last reported</span>}
+      </h4>
       <div className="facts settings-card mh-bots" role="list" aria-label="Bots">
         {here.map((bot) => {
           const binding = bindings.find((each) => each.botId === bot.id);
@@ -156,7 +159,7 @@ export function ComputerBots({ machine }: { machine: Machine }) {
               <span className="settings-card-title" title={bot.name}>
                 {bot.name}
               </span>
-              {runsOn && <small>{lastReported ? `Last reported · ${runsOn}` : runsOn}</small>}
+              {runsOn && <small>{runsOn}</small>}
             </div>
           );
         })}

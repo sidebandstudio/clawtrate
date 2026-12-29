@@ -286,9 +286,10 @@ it("#5505: the same bot id on two computers keeps each name and model, and the s
   const here = computerBots(state, "here");
   expect(here).toContain(">Pip</span>");
   expect(here).toContain("Codex · Work · green");
+  expect(here).not.toContain("Last reported");
   const away = computerBots(state, "box");
   expect(away).toContain(">Finch</span>");
-  expect(away).toContain(">Last reported · blue</small>");
+  expect(away).toContain(">blue</small>");
   expect(away).not.toMatch(/Codex|Work|green|Pip|sample/);
 
   // The bot still lives here when another computer runs it on its own sign-in.
@@ -338,7 +339,7 @@ it("#5505: switching computers keeps the previous subscription's model hidden on
   const original = computerBots(switched, "here");
   expect(original).toContain(">Pip</span>");
   expect(original).not.toMatch(/large|blue/);
-  expect(original).toContain(">Last reported · green</small>");
+  expect(original).toContain(">green</small>");
 });
 
 it("#5505: after switching, the other computer reports the bot's program from its own tasks, without a subscription from here", () => {
@@ -359,12 +360,35 @@ it("#5505: after switching, the other computer reports the bot's program from it
   };
   const shown = computerBots(state, "box");
   expect(shown).toContain(">Claude Code · blue</small>");
-  expect(shown).not.toMatch(/Codex|Work|green/);
+  expect(shown).not.toMatch(/Codex|Work|green|Last reported/);
   delete away.tasksRead;
-  expect(computerBots(state, "box")).toContain(">Last reported · Claude Code · blue</small>");
+  expect(computerBots(state, "box")).toContain(">Claude Code · blue</small>");
   away.connected = false;
   away.tasksByBot = {};
-  expect(computerBots(state, "box")).toContain(">Last reported · blue</small>");
+  expect(computerBots(state, "box")).toContain(">blue</small>");
+});
+
+it("#5505: Last reported appears once in the Bots heading while the other computer's list is out of date", () => {
+  const box = home("box", {
+    kind: "ssh",
+    bots: [
+      { ...PIP, model: "blue" },
+      { ...JUNE, model: "green" },
+    ],
+  });
+  const state = stateOf([HOMES[0]!, box]);
+  const stale = () => {
+    const html = computerBots(state, "box");
+    expect(html.match(/Last reported/g)).toHaveLength(1);
+    expect(html).toMatch(/<h4[^>]*>Bots.*Last reported.*<\/h4>/);
+    expect(html).toContain(">blue</small>");
+    expect(html).toContain(">green</small>");
+  };
+  stale();
+  box.tasksRead = true;
+  expect(computerBots(state, "box")).not.toContain("Last reported");
+  box.connected = false;
+  stale();
 });
 
 it("#5505: another computer can connect before it reports that it has no bots", () => {
