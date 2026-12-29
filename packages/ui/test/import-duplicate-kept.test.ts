@@ -60,7 +60,10 @@ async function show(which: "import" | "duplicate", start = on()) {
       sent.push(command);
       if (command.type === "readBotCopy") return { name: "Wren", stamp: stamp() };
       if (command.type === "checkBotImport")
-        return { model: "none", effort: "none", defaultModel: null };
+        return {
+          ...{ model: "none", effort: "none", defaultModel: null },
+          runsOn: { agent: "codex", model: null, effort: null },
+        };
       return new Promise(() => {});
     },
   } as unknown as ClawtrateBridge;

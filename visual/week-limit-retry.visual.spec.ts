@@ -113,7 +113,9 @@ for (const size of [WIDE, PHONE])
         await expect(card.getByTestId("try-at-reset")).toHaveAccessibleDescription(PAUSED);
         await picture(page, `week-retry-before-${theme}-${size.name}.png`);
         await card.getByTestId("try-at-reset").click();
-        await expect(card.getByTestId("waits-for-reset")).toContainText("Trying again at 7:20 PM");
+        await expect(card.getByTestId("waits-for-reset")).toContainText(
+          "Trying again at 7:20 PM, if this Mac is awake",
+        );
         await expect(outlasts(page)).toHaveText(PAUSED);
         expect(await sent(page)).toHaveLength(1);
         await picture(card, `week-retry-waits-${theme}-${size.name}.png`);
@@ -124,7 +126,7 @@ for (const size of [WIDE, PHONE])
       }) => {
         await otto(page, theme, { stopped: true });
         await expect(refusal(page).locator(".shelf-text")).toHaveText(STOPPED);
-        await expect(page.getByRole("button", { name: "Try again", exact: true })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: /^Try (again|now)$/ })).toHaveCount(0);
         await picture(page, `week-retry-stopped-${theme}-${size.name}.png`);
         await page.getByRole("button", { name: "Send once anyway" }).click();
         await expect.poll(() => sent(page)).toHaveLength(1);
@@ -145,7 +147,7 @@ test.describe("A retry and a changed weekly limit at 1440", () => {
     await expect(page.getByTestId("try-at-reset")).toBeFocused();
   });
 
-  test("#6472: after it was stopped, too little keeps it held, and enough gives Try again back", async ({
+  test("#6472: after it was stopped, too little keeps it held, and enough gives Try now", async ({
     page,
   }) => {
     await otto(page, "dark", { stopped: true });
@@ -156,7 +158,7 @@ test.describe("A retry and a changed weekly limit at 1440", () => {
     await expect(page.getByTestId("not-tried-at-reset")).toHaveText(
       "Not tried again: Otto had reached its weekly limit at 5:20 PM.",
     );
-    await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try now", exact: true })).toBeVisible();
   });
 
   test("#6472: a bot with no limit has no word of one, and someone who can't change it is told who can", async ({

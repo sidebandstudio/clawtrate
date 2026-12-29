@@ -224,7 +224,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
   test.describe(`a bot with apps ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("#7014: deleting a bot names its saved apps among what goes, with its folder kept or not", async ({
+    test("#7785: deleting a bot names its saved apps among what stays, with its folder kept or not", async ({
       page,
     }) => {
       await openFixture(page, `${PIP}&access=admin&delapps=1`, "dark");
@@ -232,20 +232,22 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       await page.getByRole("button", { name: "Delete bot…" }).click();
       const dialog = page.getByTestId("delete-bot");
       const goes = dialog.getByTestId("delete-goes").getByRole("listitem");
-      const apps = "Its 2 apps go too, with everything kept in them: Workouts, Shopping list.";
+      const kept = dialog
+        .getByTestId("delete-stays")
+        .getByText("Your 2 saved apps stay in Apps (Workouts, Shopping list).");
+      await expect(kept).toBeVisible();
       await expect(goes).toHaveText([
         "Pip, with its settings and its place in your sidebar",
-        apps,
         /Undo doesn't bring these back$/,
       ]);
       await settle(page);
       await expect(page).toHaveScreenshot(`delete-bot-engine-apps-dark-${size.name}.png`);
       await dialog.getByRole("checkbox", { name: "Also remove this bot's folder" }).check();
+      await expect(kept).toBeVisible();
       await expect(goes).toHaveText([
         "Pip, with its settings and its place in your sidebar",
         "Its tasks",
         "Its routines",
-        apps,
         "Its folder, with its job, instructions, memory, skills and files",
       ]);
     });
