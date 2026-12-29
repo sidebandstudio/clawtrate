@@ -473,9 +473,10 @@ export interface TurnRunnerOptions {
   agents: ReadonlyMap<string, AgentAdapter>;
   /**
    * The sign-ins of the subscriptions here (`AgentWork`): a message that waited goes to one its bot
-   * has left only once a look found that very one signed in. Without it, none is held to that.
+   * has left only once a look found that very one signed in. Without it, none is held to that. One
+   * for which no paid plan was named is looked at again after a run on it failed.
    */
-  signIns?: Pick<AgentWork, "isSignedIn" | "lookAt">;
+  signIns?: Pick<AgentWork, "isSignedIn" | "lookAt"> & Partial<Pick<AgentWork, "lookAtUnpaid">>;
   /**
    * Undefined when the bot is gone; for a turn, given its task. With `current`, the engine's own
    * (`createBotResolver`): a setup it resolved is held to the record's settings for the bot now
@@ -2038,6 +2039,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // A usage limit is the subscription's: a bot on another one goes on. One of the account before
     // says nothing of the one signed in since. Its agent's free models used up are all of it only
     // while it has no other: a bot on another provider's model goes on.
+    if (failure?.kind === "not_signed_in" || failure?.kind === "other") {
+      const { worksOn, subscriptionId } = record.view((state) => state.turn(turn.id)) ?? {};
+      if (worksOn === undefined && subscriptionId !== undefined)
+        void options.signIns?.lookAtUnpaid?.(subscriptionId).catch(() => {});
+    }
     const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
     const all = failure?.kind === "usage_limit" && (!failure.free || hasOnlyFree(session?.agent));
     if (all && here && sameAccount) {

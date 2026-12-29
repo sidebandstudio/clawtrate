@@ -18,6 +18,7 @@ import { changedSince, leftOut, movedEffort, reviewedStart } from "./reviewed-st
 import { RunsOnSheet } from "./RunsOnSubscription.tsx";
 import {
   carryOnWith,
+  endsTriesLine,
   nextHereLine,
   onOtherProvider,
   RUNS_ON_WORDS as W,
@@ -72,21 +73,25 @@ export function wakeAt(at: number, wake: () => void, clock: WakeClock = timers):
 }
 
 /**
- * Now, as `useNow` ticks it, and again the moment the earliest of `resets` still ahead comes, so a
+ * Now, every 30 seconds and again the moment the earliest of `resets` still ahead comes, so a
  * used-up card ends at its reset rather than at the next tick. A changed reset waits for the new
  * one; with none, nothing waits. Nothing is written when it wakes.
  */
 export function useNowUntil(resets: readonly (number | null | undefined)[]): number {
-  const ticked = useNow();
-  const [woke, setWoke] = useState(0);
-  const now = Math.max(ticked, woke);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
   const next = nextReset(resets, now);
-  useEffect(() => (next === null ? undefined : wakeAt(next, () => setWoke(Date.now()))), [next]);
+  useEffect(() => (next === null ? undefined : wakeAt(next, () => setNow(Date.now()))), [next]);
   return now;
 }
 
 /** The not-run card's Try again, as the card holds it: null where it has none. */
 export type Retry = {
+  /** Try again, or Try now after a promised try that didn't happen. */
+  word: string;
   send: () => void;
   busy: boolean;
   error: string | null;
@@ -119,10 +124,13 @@ export type AtReset = {
 export function WaitsForReset({
   atReset,
   now,
+  computer,
   className,
 }: {
   atReset: AtReset;
   now: number;
+  /** The one that has to be awake then. */
+  computer: string;
   className: string;
 }) {
   const { at, waiting } = atReset;
@@ -131,7 +139,9 @@ export function WaitsForReset({
       className={waiting ? `${className} reset-wait` : "visually-hidden"}
       data-testid={waiting ? "waits-for-reset" : undefined}
     >
-      <span role="status">{waiting && W.tryingAt(untilWords(at, Math.min(at, now)))}</span>
+      <span role="status">
+        {waiting && W.tryingAtIfAwake(untilWords(at, Math.min(at, now)), computer)}
+      </span>
       {waiting && (
         <button
           ref={atReset.button}
@@ -161,6 +171,7 @@ export function UsedUp({
   help,
   retry,
   atReset = null,
+  notTried = null,
   runNow,
   announce = () => {},
 }: {
@@ -178,6 +189,8 @@ export function UsedUp({
   help?: ReactNode;
   retry: Retry | null;
   atReset?: AtReset | null;
+  /** The try promised for the reset that didn't happen, and why; null for none. */
+  notTried?: string | null;
   /** On a routine's run: Run now, where a person's message is sent again. */
   runNow?: RunNowParts | undefined;
   announce?: ((text: string) => void) | undefined;
@@ -189,6 +202,7 @@ export function UsedUp({
   // The subscription pressed whose list doesn't have the bot's model: the sheet asks about that.
   const [asking, setAsking] = useState<GatewayAccount | null>(null);
   const name = providerName(used.account, accounts.accounts);
+  const computer = connection.computer ?? "this computer";
   // Moved off it since: the bot's subscription is another now.
   const movedTo =
     binding.account === used.account.id
@@ -220,6 +234,10 @@ export function UsedUp({
     ? nextHereLine({ transcripts, connection }, chat, providerName(other, accounts.accounts))
     : null;
   const hereId = useId();
+  const tasksByBot = useClawtrateSelector((state) => state.tasksByBot);
+  // This chat's own is said above, with Cancel.
+  const ends = other ? endsTriesLine(tasksByBot, [binding.botId], chat ?? "") : null;
+  const endsId = useId();
   // One write: the Runs on sheet's move, the bot's model kept.
   const move = async () => {
     if (other === undefined || moving) return;
@@ -273,7 +291,7 @@ export function UsedUp({
     <button
       ref={again.button}
       type="button"
-      className="button"
+      className="button reset-try"
       data-size="sm"
       {...(!canRetry && outlasts.words === null && { "data-variant": "primary" })}
       data-testid="try-at-reset"
@@ -281,7 +299,7 @@ export function UsedUp({
       disabled={again.busy}
       onClick={() => again.set(false)}
     >
-      {W.tryAt(untilWords(again.at, now))}
+      {W.tryAtIfAwake(untilWords(again.at, now), computer)}
     </button>
   );
   return (
@@ -293,7 +311,12 @@ export function UsedUp({
         </p>
       )}
       {movedTo === undefined && atReset && (
-        <WaitsForReset atReset={atReset} now={now} className="fr-line" />
+        <WaitsForReset atReset={atReset} now={now} computer={computer} className="fr-line" />
+      )}
+      {notTried && (
+        <p className="fr-line" data-testid="not-tried-at-reset">
+          {notTried}
+        </p>
       )}
       {outlasts.words && (
         <p id={outlastsId} className="fr-line" data-testid="week-outlasts">
@@ -310,6 +333,11 @@ export function UsedUp({
       {here && (
         <p className="fr-line" id={hereId}>
           {here}
+        </p>
+      )}
+      {ends && (
+        <p className="fr-line" id={endsId} data-testid="move-ends-tries">
+          {ends}
         </p>
       )}
       {canRetry && retry.atLimit}
@@ -331,7 +359,7 @@ export function UsedUp({
               disabled={retry.busy || retry.held === true}
               onClick={retry.send}
             >
-              Try again
+              {retry.word}
             </button>
           ) : (
             other && (
@@ -342,7 +370,8 @@ export function UsedUp({
                 {...(atReset === null && { "data-variant": "primary" })}
                 data-testid="move-to"
                 aria-describedby={
-                  [effort && effortId, here && hereId].filter(Boolean).join(" ") || undefined
+                  [effort && effortId, here && hereId, ends && endsId].filter(Boolean).join(" ") ||
+                  undefined
                 }
                 disabled={moving}
                 onClick={() => void move()}

@@ -45,6 +45,11 @@ export const RUNS_ON_WORDS = {
   /** Before a switch, in a chat with something said in it. */
   nextHere: (name: string) =>
     `Your next message in this chat uses ${name}. The conversation so far goes along.`,
+  /** Before a move, with `chats` whose message waits for the reset: it ends each of those tries. */
+  endsTries: (chats: number, other: boolean) =>
+    chats === 1
+      ? `${other ? "Another" : "One"} chat has a message waiting to be tried again. It won't be tried after this change.`
+      : `${chats}${other ? " other" : ""} chats have a message waiting to be tried again. They won't be tried after this change.`,
   changeTitle: (name: string) => `Change to ${name}?`,
   change: "Change",
   /** Above the model a bot starts on, where the agent's own pick waits for a yes. */
@@ -118,12 +123,22 @@ export const RUNS_ON_WORDS = {
   /** On the used-up card: the message goes again at the reset, once pressed for. */
   tryAt: (time: string) => `Try again at ${time}`,
   tryingAt: (time: string) => `Trying again at ${time}`,
+  /** The same with what it takes: a computer asleep then sends nothing. */
+  tryAtIfAwake: (time: string, computer: string) => `Try again at ${time}, if ${computer} is awake`,
+  tryingAtIfAwake: (time: string, computer: string) =>
+    `Trying again at ${time}, if ${computer} is awake`,
   /** Under the first of the two messages that then say the same. */
   triedAt: (time: string) => `Tried again at ${time}`,
-  /** `why`: the computer was away, as a routine's missed run says it, or the bot couldn't run. */
+  /** "Tried at 8:12 AM. Clawtrate wasn't running at 3:00 AM.": it went late, and why. */
+  triedLate: (went: string, time: string, why: string) => `Tried at ${went}. ${why} at ${time}.`,
+  /** `why`: Clawtrate wasn't running then (`notRunningWords`), or the bot couldn't run. */
   notTriedAt: (time: string, why: string) => `Not tried again: ${why} at ${time}.`,
   /** Before the sentence that says why, while that still holds the bot. */
   notTried: (time: string) => `Not tried again at ${time}.`,
+  /** Given up before that time, or by a move whenever it was. */
+  tryCancelled: (time: string, why: string) => `The try at ${time} was cancelled because ${why}.`,
+  /** On the card of a promised try that didn't happen, in Try again's place. */
+  tryNow: "Try now",
   /** On the used-up card: that subscription's own page under Providers. */
   viewInProviders: "View in Providers",
   /** A subscription its own look found signed in, as its row's dot says. */
@@ -345,6 +360,23 @@ export function nextHereLine(
   return joins ? null : RUNS_ON_WORDS.nextHere(name);
 }
 
+/**
+ * What a move of `bots` to another subscription does to the messages that wait in their chats for a
+ * reset, said before it. Null with none waiting. `besides`: a chat that says so itself.
+ */
+export function endsTriesLine(
+  tasksByBot: ClawtrateState["tasksByBot"],
+  bots: readonly string[],
+  besides?: string,
+): string | null {
+  const waiting = bots
+    .flatMap((id) => tasksByBot[id] ?? [])
+    .filter((task) => task.waitsForReset && task.key !== besides);
+  return waiting.length === 0
+    ? null
+    : RUNS_ON_WORDS.endsTries(waiting.length, besides !== undefined);
+}
+
 /** Its plan as a person pays for it ("ChatGPT Pro"); null while its agent reported none. */
 export function providerPlan(account: GatewayAccount): string | null {
   const plan = planWord(account);
@@ -450,7 +482,13 @@ export const onOtherProvider = (model: string | null | undefined): boolean =>
 export function canStartOn(account: GatewayAccount, now: number): boolean {
   const usedUp =
     account.out !== undefined && (account.out.until === null || account.out.until > now);
-  return !usedUp && !signedOut(account) && !ownSignedOut(account) && !account.homeChanged;
+  return (
+    !account.namesNoPaidPlan &&
+    !usedUp &&
+    !signedOut(account) &&
+    !ownSignedOut(account) &&
+    !account.homeChanged
+  );
 }
 
 /**

@@ -139,6 +139,7 @@ export type ConnectionState = {
    * engine from before, which would ignore them: none is offered or sent there.
    */
   routineFiles?: boolean;
+  routineSkip?: boolean;
   /** A bot here can find out why another can't answer (its welcome's `checksBots`). */
   checksBots?: boolean;
   /**
@@ -237,6 +238,8 @@ export type ConnectionState = {
    * welcome's `sendsAsRun`). False on an engine from before, which runs it wherever the bot is now.
    */
   sendsAsRun?: boolean;
+  /** The engine checks the destination named by a retry before accepting it and at turn start. */
+  retryTargets?: boolean;
   /**
    * A message that waits for a run goes on what its bot ran on as it was sent, or asks (its
    * welcome's `waitsAsSent`). False on an engine from before, which runs it on whatever the bot has
@@ -910,6 +913,13 @@ export type Task = {
    * reset: `status` is `idle` meanwhile, and `failed` again when it won't go.
    */
   waitsForReset?: true;
+  /**
+   * On the engine, that message was to go again at the reset, `at`, and the engine gave it up:
+   * `turnId` is the run that stopped, which says why (`Run.atReset`). Gone once anything is sent
+   * there; never there when a person ended the wait themselves. `moved`: because its bot had moved,
+   * which was said before the move.
+   */
+  notTriedAgain?: { turnId: string; at: number; moved?: true };
   /**
    * On the engine, while a request of it is open: how its last run ended, by that run's id, which
    * `status` can't say while an earlier run's request keeps it waiting. `asks`: a request of its own is open.
@@ -1629,7 +1639,14 @@ export type SignInAccount = "google" | "github" | "builder-id";
  */
 export type EngineAgent = {
   agent: EngineAgentKind;
-  state: "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
+  state:
+    | "looking"
+    | "ready"
+    | "needs-plan"
+    | "not-signed-in"
+    | "not-found"
+    | "unchecked"
+    | "unknown";
   /** Why the last look didn't finish, while it is the last; it says nothing of the sign-in. */
   checkFailed?: "timed-out" | "failed" | "could-not-look";
   /**
@@ -1872,6 +1889,8 @@ export type ImportResult = {
     items?: ImportLeftItem[];
     paused?: number;
     added?: number;
+    /** The engine confirms this run made the bot, even if the preview said it was here. */
+    made?: true;
     /** Why no bot was made for it, in the engine's words. */
     refused?: string;
     unfinished?: true;
@@ -2584,6 +2603,8 @@ export type BotHome = {
   /** The name the person gave it here, while they have one for it. */
   called?: string;
   kind?: "here" | "code" | "ssh";
+  /** This connection by code is still only in memory. */
+  unsavedPairing?: true;
   /** This Mac's background engine, listed beside the app's own (#4124). */
   thisMac?: true;
   current: boolean;

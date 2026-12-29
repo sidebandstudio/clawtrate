@@ -46,6 +46,7 @@ import {
   addRefusedWords,
   botNames,
   botsOn,
+  endsTriesLine,
   isAgentsOwn,
   jobsThere,
   movesTo,
@@ -613,7 +614,14 @@ export function useProvidersSection({
     const waits =
       isOut &&
       W.waitsForSignIn(providerName(to, accounts.accounts), running.length > 0 || on.length === 1);
-    const becomes = [...running, ...(moves ? [moves] : []), ...(waits ? [waits] : [])];
+    // With nowhere to move they stay as they are, their messages waiting.
+    const ends = to && endsTriesLine(tasksByBot, botsOn(account, accounts.bindings));
+    const becomes = [
+      ...running,
+      ...(moves ? [moves] : []),
+      ...(waits ? [waits] : []),
+      ...(ends ? [ends] : []),
+    ];
     const remove = async () => {
       const shownOn = accounts.readOn ?? shownStamp(connection);
       const mine = (removals.current += 1);

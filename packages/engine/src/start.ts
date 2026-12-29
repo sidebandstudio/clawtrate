@@ -1318,6 +1318,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         signIns: {
           isSignedIn: (id) => programs?.isSignedIn(id) ?? "unchecked",
           lookAt: async (id) => programs?.lookAt(id),
+          lookAtUnpaid: async (id) => programs?.lookAtUnpaid(id),
         },
         resolveBot,
         live,

@@ -213,6 +213,7 @@ export interface MachineHub {
 export type SignInState = Exclude<AgentState, "looking">;
 const SIGN_IN_STATES: readonly string[] = [
   "ready",
+  "needs-plan",
   "not-signed-in",
   "not-found",
   "unchecked",

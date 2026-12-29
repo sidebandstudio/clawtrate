@@ -239,6 +239,7 @@ export async function peer(
     reconnect?: boolean;
     fileLimits?: SendLimits;
     showsFiles?: boolean;
+    showsNeedsPlan?: boolean;
     /** Whether its app shows the engine's cards for T3 Code whole; it does by default. */
     showsT3Code?: boolean;
     /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
@@ -272,6 +273,7 @@ export async function peer(
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
     ...(options.showsFiles === undefined ? {} : { showsFiles: options.showsFiles }),
+    showsNeedsPlan: options.showsNeedsPlan ?? false,
     showsT3Code: options.showsT3Code ?? true,
     readsProgress: options.readsProgress ?? true,
     ...(options.showsServiceWaits && { showsServiceWaits: true }),

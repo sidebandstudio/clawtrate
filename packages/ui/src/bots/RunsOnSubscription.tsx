@@ -32,6 +32,7 @@ import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { moveLine } from "./rule-words.ts";
 import {
   agentName,
+  endsTriesLine,
   limitLine,
   nextHereLine,
   openLabel,
@@ -230,8 +231,9 @@ export function RunsOnSheet({
     return cantGoHere(accounts, { ...of, name: botName }, account.provider) ?? undefined;
   };
   const [moving, setMoving] = useState<string | null>(null);
-  // The subscription pressed that needs a yes first: what it does in this chat (`nextHereLine`), or
-  // that its agent decides by itself when to ask (`DecidesItselfConfirm`).
+  // The subscription pressed that needs a yes first: what it does in this chat (`nextHereLine`) or
+  // to messages that wait for a reset (`ends`), or that its agent decides by itself when to ask
+  // (`DecidesItselfConfirm`).
   const [asking, setAsking] = useState<GatewayAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
   // On a program that runs only on a chosen model, the one it is to start on is shown first, until
@@ -284,6 +286,10 @@ export function RunsOnSheet({
     );
     return (row?.id === DEFAULT_MODEL ? row.today : row?.name) ?? null;
   };
+  // A move ends each try that waits for a reset, in any chat of the bot's.
+  const ends = (account: GatewayAccount) =>
+    account.id === binding.account ? null : endsTriesLine(state.tasksByBot, [botId]);
+  const inLine = (...lines: (string | null)[]) => lines.filter(Boolean).join(" ");
   const moves = W.moves(botName, connection.waitsAsSent === true, chat === undefined);
   const move = async (account: GatewayAccount, yes = false) => {
     if (moving !== null || (chosen && account.id === binding.account)) return;
@@ -302,7 +308,12 @@ export function RunsOnSheet({
       setAsking(null);
       return choosing(start);
     }
-    if (!yes && (needsYes(state, bot, account.provider) || hereLine(account) !== null))
+    if (
+      !yes &&
+      (needsYes(state, bot, account.provider) ||
+        hereLine(account) !== null ||
+        ends(account) !== null)
+    )
       return setAsking(account);
     const allowed = yes && needsYes(state, bot, account.provider);
     setMoving(account.id);
@@ -512,7 +523,7 @@ export function RunsOnSheet({
       {asking && !needsYes(state, bot, asking.provider) && (
         <Confirm
           title={W.changeTitle(providerName(asking, accounts.accounts))}
-          text={hereLine(asking) ?? moves}
+          text={inLine(hereLine(asking) ?? moves, ends(asking))}
           action={W.change}
           plain
           busy={moving !== null}
@@ -525,7 +536,7 @@ export function RunsOnSheet({
           bot={botName}
           agent={asking.provider}
           subscription={providerName(asking, accounts.accounts)}
-          here={hereLine(asking)}
+          here={inLine(hereLine(asking), ends(asking)) || null}
           busy={moving !== null}
           onChange={() => void move(asking, true)}
           onCancel={() => setAsking(null)}

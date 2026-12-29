@@ -569,14 +569,16 @@ export type Run = {
   retryFiles?: "held" | "gone";
   /**
    * On the engine, on a run its plan's limit stopped, once the person asked for its message to go
-   * again at the reset, `at`: it waits, went (`sent`), or didn't, as the engine wasn't running then
-   * (`missed`) or its bot couldn't run (`not-sent`). None once anything else ended the wait.
+   * again at the reset, `at`: it waits, went (`sent`), or didn't, as the engine wasn't running in
+   * time (`missed`), its bot couldn't run (`not-sent`) or had moved (`moved`). None once a person
+   * ended the wait. `triedAt`: on `sent`, when it went, only where that was late.
    * `week`: on `not-sent`, the weekly limit that held its bot then, and when new work can start;
    * not there for any other reason, or from an engine that doesn't say.
    */
   atReset?: {
     at: number;
-    state: "waiting" | "sent" | "missed" | "not-sent";
+    state: "waiting" | "sent" | "missed" | "not-sent" | "moved";
+    triedAt?: number;
     week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
   };
   /** The direct address now answers as another gateway. This run's message stays here. */

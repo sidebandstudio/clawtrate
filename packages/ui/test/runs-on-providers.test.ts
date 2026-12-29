@@ -82,6 +82,7 @@ const connection: ConnectionState = {
   canOperate: true,
   canManage: true,
   engine: true,
+  retryTargets: true,
   computer: "this Mac",
 };
 
@@ -1100,7 +1101,7 @@ describe("a bot whose subscription is used up", () => {
         ...own[each.id],
       })),
     };
-    const start = { ...initialState, connection, bots: BOTS };
+    const start = { ...initialState, connection, bots: BOTS, workMachines: [] };
     return foldAccounts(start, shell, { gatewayId: "gw", target: 1, connectedAt: 9 }, NOW);
   };
   /** A failed run, on Work unless the record named another subscription or (null) none. */
@@ -1351,7 +1352,7 @@ describe("a bot whose subscription is used up", () => {
     expect(carryOnWith(byId(state, "codex:side"), state.accounts.accounts, NOW)).toBeUndefined();
   });
 
-  const retry = { send: () => {}, busy: false, error: null };
+  const retry = { word: "Try again", send: () => {}, busy: false, error: null };
   const card = (
     state: ClawtrateState,
     {
@@ -1512,7 +1513,7 @@ describe("the agent's own and a named one of the same name (#2631)", () => {
         binding: bound(state, botId, to),
         accounts: state.accounts,
         connection,
-        retry: { send: () => {}, busy: false, error: null },
+        retry: { word: "Try again", send: () => {}, busy: false, error: null },
       }),
     );
   const text = (html: string) => html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");

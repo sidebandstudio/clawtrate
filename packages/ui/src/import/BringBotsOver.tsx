@@ -79,7 +79,9 @@ export function chooseLine(bot: ImportBotPreview, anyBefore: boolean, as?: strin
         as === undefined ? W.alreadyHere : W.alreadyHereAs(as),
         tickedAtFirst(bot)
           ? bot.new !== undefined && bot.new.chats > 0 && W.newChats(bot.new.chats)
-          : unread === 0 && W.nothingNew,
+          : bot.chats > 0
+            ? W.checkMessages
+            : unread === 0 && W.nothingNew,
         bot.unfinished && W.mayBeIncomplete,
       ]
     : [
@@ -715,10 +717,22 @@ function cameLine(run: BringRun, source: string, bot: ImportBotPreview): string 
   if (result === undefined)
     return countsWords({ chats: bot.chats, routines: bot.schedules, skills: bot.skills });
   const { came, paused } = result;
-  return countsWords(
+  const counts = countsWords(
     { chats: came.chats ?? 0, routines: came.schedules ?? 0, skills: came.skills ?? 0 },
     paused,
   );
+  // The preview counts chats without reading them. Only the result knows how many
+  // messages an existing chat gained, including a check that brought none.
+  if (
+    bot.before &&
+    bot.chats > 0 &&
+    !came.chats &&
+    !result.unfinished &&
+    (came.messages || !tickedAtFirst(bot))
+  ) {
+    return [counts, W.newMessages(came.messages ?? 0)].filter(Boolean).join(" · ");
+  }
+  return counts;
 }
 
 /** Panel 4: each bot as it lands; Close leaves it running, Stop keeps what landed. */

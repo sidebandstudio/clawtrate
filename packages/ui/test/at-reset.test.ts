@@ -30,7 +30,13 @@ const bot = { id: "ada", name: "Ada" } as Bot;
 const connection = {
   ...initialState.connection,
   ...{ status: "connected" as const, engine: true as const, computer: "this Mac" },
-  ...{ canOperate: true, canManage: true, sendsAtReset: true, gatewayId: "engine-a" },
+  ...{
+    canOperate: true,
+    canManage: true,
+    sendsAtReset: true,
+    retryTargets: true,
+    gatewayId: "engine-a",
+  },
 };
 const error = {
   message: "Used up.",
@@ -55,6 +61,8 @@ type Given = {
   limit?: WeekLimit | null;
   /** The plan isn't marked used up any more. */
   back?: boolean;
+  /** The bot's chats whose message waits for a reset. */
+  waiting?: string[];
   week?: Partial<BotWeek> | null;
   /** On OpenCode, its free models used up: the model its bot has now, and the chat's own if any. */
   openCode?: { model: string; chats?: string };
@@ -72,6 +80,7 @@ async function drawn(given: Given = {}) {
     other,
     limit,
     back,
+    waiting = [],
     week = null,
     openCode,
   } = given;
@@ -93,10 +102,12 @@ async function drawn(given: Given = {}) {
     ...{ ...account, id: "claude:work", subscription: "work", label: "Work" },
     status: "ok" as const,
   };
-  const state = {
+  let state = {
     ...initialState,
     connection: here,
+    workMachines: [],
     bots: [mine],
+    ...(here.apps && { apps: [] }),
     accounts: {
       ...initialState.accounts,
       accounts: [{ ...account, ...(!back && { out: { until: RESET } }) }, ...(other ? [work] : [])],
@@ -108,9 +119,13 @@ async function drawn(given: Given = {}) {
       ],
     },
     transcripts: { "chat-1": transcript },
-    ...(openCode?.chats && {
-      tasksByBot: { ada: [{ key: "chat-1", modelOverride: `opencode/${openCode.chats}` }] },
-    }),
+    tasksByBot: {
+      ada: [...new Set([...waiting, ...(openCode?.chats ? ["chat-1"] : [])])].map((key) => ({
+        ...{ key, botId: "ada" },
+        ...(waiting.includes(key) && { waitsForReset: true }),
+        ...(key === "chat-1" && openCode?.chats && { modelOverride: `opencode/${openCode.chats}` }),
+      })),
+    },
   } as unknown as ClawtrateState;
   const sent: BridgeCommand[] = [];
   const bridge = {
@@ -153,6 +168,19 @@ async function drawn(given: Given = {}) {
   const spaced = (text: string) => text.replace(/\s/gu, " ");
   return {
     ...{ sent, focused },
+    moveAgain: () =>
+      act(async () => {
+        const third = { ...work, id: "claude:third", subscription: "third", label: "Studio" };
+        state = {
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: [...state.accounts.accounts, { ...state.accounts.accounts[1]!, ...third }],
+            bindings: state.accounts.bindings.map((binding) => ({ ...binding, account: third.id })),
+          },
+        };
+        tree.update(ending({ ...run }));
+      }),
     /** The engine's record of the run changes. */
     becomes: (more: Partial<Run>) => act(async () => tree.update(ending({ ...run, ...more }))),
     names: () => buttons().map((node) => spaced(textOf(node))),
@@ -178,7 +206,8 @@ async function drawn(given: Given = {}) {
   };
 }
 
-const TRY = "Try again at 7:20 PM";
+const TRY = "Try again at 7:20 PM, if this Mac is awake";
+const TRYING = "Trying again at 7:20 PM, if this Mac is awake";
 const CLOSE = "Dismiss this error";
 
 describe("a message sent again at its plan's reset", () => {
@@ -191,7 +220,7 @@ describe("a message sent again at its plan's reset", () => {
 
   it("#5276: while it waits, it says until when, with Cancel in place of the button", async () => {
     const card = await drawn({ run: { atReset: { at: RESET, state: "waiting" } } });
-    expect(card.status()).toEqual(["Trying again at 7:20 PM"]);
+    expect(card.status()).toEqual([TRYING]);
     expect(card.names()).toEqual(["Cancel", "View in Providers"]);
     await card.press("Cancel");
     expect(card.sent).toEqual([
@@ -207,7 +236,23 @@ describe("a message sent again at its plan's reset", () => {
     expect(card.names()).toContain("Cancel");
     await card.press(CLOSE);
     expect(card.sent).toEqual([]);
-    expect(card.names()).toEqual([expect.stringMatching(/. · Trying again at 7:20 PM$/)]);
+    expect(card.names()).toEqual([
+      expect.stringMatching(/. · Trying again at 7:20 PM, if this Mac is awake$/),
+    ]);
+  });
+
+  it("#7395: Try again names the bot's plan and computer, and isn't there on an engine that can't check them", async () => {
+    const card = await drawn({ other: "moved", refuse: "The setup changed." });
+    await card.press("Try again");
+    expect(card.sent).toMatchObject([{ retryOn: { subscription: "work", worksOn: null } }]);
+    await card.moveAgain();
+    expect(card.words().join(" ")).toContain("Studio");
+    expect(card.words().join(" ")).toContain("The setup changed.");
+    expect(card.sent).toHaveLength(1);
+    await card.press("Try again");
+    expect(card.sent[1]).toMatchObject({ retryOn: { subscription: "third", worksOn: null } });
+    const old = await drawn({ other: "moved", on: { retryTargets: false } });
+    expect(old.names()).not.toContain("Try again");
   });
 
   it("#5276: a move to another plan can be made while it waits; then nothing waits and Try again stands", async () => {
@@ -221,6 +266,14 @@ describe("a message sent again at its plan's reset", () => {
     const moved = await drawn({ other: "moved" });
     expect(moved.status()).toEqual([]);
     expect(moved.names()).toEqual(["Try again"]);
+  });
+
+  it("#7387: after a plan change the used-up card asks before sending without a removed app", async () => {
+    const moved = await drawn({ other: "moved", on: { apps: true }, item: { app: "lifts" } });
+    expect(moved.names()).toEqual(["Send without app"]);
+    expect(moved.sent).toEqual([]);
+    await moved.press("Send without app");
+    expect(moved.sent).toMatchObject([{ key: "chat-1", withoutApp: "lifts" }]);
   });
 
   it.each([
@@ -284,7 +337,7 @@ describe("a message sent again at its plan's reset", () => {
     const away = { status: "disconnected" as const };
     for (const given of [{ now: RESET + 1 }, { now: RESET + 26 * 3_600_000, on: away }]) {
       const card = await drawn({ run: { atReset }, ...given });
-      expect(card.status()).toEqual(["Trying again at 7:20 PM"]);
+      expect(card.status()).toEqual([TRYING]);
       expect(card.names()).toContain("Cancel");
       expect(card.names()).not.toContain("Try again");
     }
@@ -299,7 +352,7 @@ describe("a message sent again at its plan's reset", () => {
     await card.press(TRY);
     expect(card.focused).toEqual([]);
     await card.becomes({ atReset: { at: RESET, state: "waiting" } });
-    expect(card.status()).toEqual(["Trying again at 7:20 PM"]);
+    expect(card.status()).toEqual([TRYING]);
     expect(card.focused).toEqual(["cancel-at-reset"]);
     await card.press("Cancel");
     await card.becomes({});
@@ -320,24 +373,90 @@ describe("a message sent again at its plan's reset", () => {
     }
   });
 
-  it("#5276: one the engine missed, or its bot couldn't run, says so with Try again", async () => {
+  it("#5276: one the engine missed, or its bot couldn't run, says so with Try now", async () => {
     const now = RESET + 3_600_000;
     // Its bots run in the app, on the background engine, or on another computer.
     const inApp = { scopes: ["owner"] };
     const background = { ...inApp, backgroundEngine: { app: "on" } };
     for (const [on, why] of [
-      [inApp, "this Mac was asleep or Clawtrate was closed"],
-      [background, "this Mac was away"],
-      [{ computer: "studio" }, "studio was away"],
+      [inApp, "Clawtrate wasn't running"],
+      [background, "Clawtrate wasn't running"],
+      [{ computer: "this PC" }, "Clawtrate wasn't running"],
+      [{ computer: undefined }, "Clawtrate wasn't running"],
+      [{ computer: "studio" }, "Clawtrate wasn't running on studio"],
     ] as const) {
       const run = { atReset: { at: RESET, state: "missed" as const } };
       const missed = await drawn({ run, now, on: on as unknown as Partial<ConnectionState> });
       expect(missed.words()).toContain(`Not tried again: ${why} at 7:20 PM.`);
-      expect(missed.names()).toContain("Try again");
+      expect(missed.names()).toContain("Try now");
+      expect(missed.names()).not.toContain("Try again");
     }
     const not = await drawn({ run: { atReset: { at: RESET, state: "not-sent" } }, now });
     expect(not.words()).toContain("Not tried again: Ada couldn't run at 7:20 PM.");
-    expect(not.names()).toContain("Try again");
+    expect(not.names()).toContain("Try now");
+    await not.press("Try now");
+    expect(not.sent).toMatchObject([{ key: "chat-1" }]);
+  });
+
+  it("#7387: one given up before its time says that it was cancelled, on both cards, and never that it was then", async () => {
+    const run = { atReset: { at: RESET, state: "not-sent" as const } };
+    const said = "The try at 7:20 PM was cancelled because Ada couldn't run.";
+    for (const back of [false, true]) {
+      const card = await drawn({ run, back });
+      expect(card.words()).toContain(said);
+      expect(card.words().join(" ")).not.toContain("Not tried again");
+    }
+    const past = await drawn({ run, now: RESET });
+    expect(past.words()).toContain("Not tried again: Ada couldn't run at 7:20 PM.");
+    expect(past.words()).not.toContain(said);
+  });
+
+  it("#7387: one that went late says when, and that Clawtrate wasn't running at its time", async () => {
+    const triedAt = new Date(2026, 11, 15, 8, 12).getTime();
+    for (const [on, why] of [
+      [{ scopes: ["owner"] }, "Clawtrate wasn't running"],
+      [{ computer: "studio" }, "Clawtrate wasn't running on studio"],
+    ] as const) {
+      const note = await drawn({
+        run: { atReset: { at: RESET, state: "sent", triedAt } },
+        now: triedAt + 60_000,
+        on: on as unknown as Partial<ConnectionState>,
+      });
+      expect(note.words()).toEqual([`Tried at 8:12 AM. ${why} at 7:20 PM.`]);
+      expect(note.names()).toEqual([]);
+    }
+  });
+
+  it("#7387: the words before the press and while it waits name the computer that has to be awake", async () => {
+    const on = { computer: "studio" };
+    expect((await drawn({ on })).names()).toContain("Try again at 7:20 PM, if studio is awake");
+    const waits = await drawn({ on, run: { atReset: { at: RESET, state: "waiting" } } });
+    expect(waits.status()).toEqual(["Trying again at 7:20 PM, if studio is awake"]);
+  });
+
+  it("#7448: Move to says before the press that another chat's try ends, and nothing of this one's", async () => {
+    const ends =
+      "Another chat has a message waiting to be tried again. It won't be tried after this change.";
+    const run = { atReset: { at: RESET, state: "waiting" as const } };
+    const card = await drawn({ run, other: "there", waiting: ["chat-1", "chat-2"] });
+    expect(card.words()).toContain(ends);
+    const own = await drawn({ run, other: "there", waiting: ["chat-1"] });
+    expect(own.words().join(" ")).not.toContain("waiting to be tried again");
+    // With nowhere to move there is nothing to say.
+    const stays = await drawn({ run, waiting: ["chat-1", "chat-2"] });
+    expect(stays.words()).not.toContain(ends);
+  });
+
+  it("#7448: once its bot moved, the chat says that its try was cancelled, with Try now", async () => {
+    const run = { atReset: { at: RESET, state: "moved" as const } };
+    const said = "The try at 7:20 PM was cancelled because Ada moved.";
+    const card = await drawn({ run, other: "moved" });
+    expect(card.words()).toContain(said);
+    expect(card.names()).toEqual(["Try now"]);
+    // Past the reset, on the card it has then.
+    const later = await drawn({ run, other: "moved", now: RESET + 60_000, back: true });
+    expect(later.words()).toContain(said);
+    expect(later.names()).toContain("Try now");
   });
 });
 
@@ -417,13 +536,13 @@ describe("#6472: a message to go again at the reset, for a bot paused for the we
     ["the limit was removed", { limit: null, week }],
     ["it was raised past what was used", { limit: { ...limit, tokens: 2000 }, week }],
     ["it was raised, with the week not read", { limit: { ...limit, tokens: 2000 }, week: null }],
-  ])("#6472: once %s it says what stopped it then, with Try again", async (_, given) => {
+  ])("#6472: once %s it says what stopped it then, with Try now", async (_, given) => {
     const card = await drawn({ run: stopped, now: later, ...given });
     expect(card.ofWeek()).toEqual([]);
     expect(card.words().join(" ")).toMatch(
       /Not tried again: Ada had reached its weekly limit at .*7:20 PM\./,
     );
-    expect(card.names()).toContain("Try again");
+    expect(card.names()).toContain("Try now");
   });
 
   it("#6472: a limit raised too little still holds it", async () => {
@@ -451,6 +570,6 @@ describe("#6472: a message to go again at the reset, for a bot paused for the we
     const card = await drawn({ limit, week, run, now: later });
     expect(card.words()).toContain("Not tried again: Ada couldn't run at 7:20 PM.");
     expect(card.ofWeek()).toEqual([]);
-    expect(card.names()).toContain("Try again");
+    expect(card.names()).toContain("Try now");
   });
 });

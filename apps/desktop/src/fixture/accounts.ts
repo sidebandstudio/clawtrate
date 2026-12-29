@@ -1332,16 +1332,13 @@ export function withAccess(state: ClawtrateState, params: AccountParams): Clawtr
   if (!params.access) return state;
   // On the engine, the owner may do everything a gateway's admin may; a device paired to write
   // may not manage, and one paired to read may do neither.
-  if (state.connection.engine)
-    return params.access === "admin"
-      ? state
-      : {
-          ...state,
-          connection: withEngineTier(
-            state.connection,
-            params.access === "write" ? "operate" : "read",
-          ),
-        };
+  if (state.connection.engine) {
+    if (params.access === "admin") return state;
+    // Neither is told of the engine's computers.
+    const { workMachines: _, ...rest } = state;
+    const tier = params.access === "write" ? "operate" : "read";
+    return { ...rest, connection: withEngineTier(state.connection, tier) };
+  }
   const scopes =
     params.access === "admin"
       ? [...ADMIN_SCOPES]

@@ -18,6 +18,7 @@ import {
   randomId,
   ROUTINE_FAILURES,
   RUN_WAITS,
+  sameSchedule,
   sameStamp,
   savedAs,
   utf8Length,
@@ -87,6 +88,8 @@ export interface CheckIn {
   unconfirmedTeam?: true;
   pausedReason: "person" | "imported" | "bot-removed" | "team" | "team-lost" | null;
   nextRunAt: number | null;
+  skipAt?: number;
+  skipAction?: Routine["skipAction"];
   lastRunAt: number | null;
   lastStatus: string | null;
   lastError: string | null;
@@ -340,6 +343,8 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     delivery: "none",
     deliveryChannel: null,
     nextRunAt: checkIn.nextRunAt,
+    ...(checkIn.skipAt === undefined ? {} : { skipAt: checkIn.skipAt }),
+    ...(checkIn.skipAction && { skipAction: checkIn.skipAction }),
     lastRunAt: checkIn.lastRunAt,
     ...(typeof last?.endedAt === "number" ? { lastEndedAt: last.endedAt } : {}),
     lastStatus: failed ? "error" : lastOf(checkIn.lastStatus),
@@ -1151,9 +1156,14 @@ export const ROUTINE_COMMANDS = {
       if (!sameFields(fieldsOf(routine), expected) || (guards() && routine.change !== mine))
         return { status: "conflict", current: routine };
       const edit = withFilesOf(command.original, command.edit);
-      const keys = changedFields(command.original, edit);
+      // The same interval saved elsewhere already has an anchor. Sending it again resets the clock.
+      const keys = changedFields(command.original, edit).filter(
+        (key) => key !== "schedule" || !sameSchedule(routine.schedule, edit.schedule),
+      );
       if (keys.includes("files") && !keepsFiles(client)) return NO_ROUTINE_FILES;
       const payload = checkInFields(edit, keys);
+      if (keys.includes("schedule") && command.clearSkipAt !== undefined)
+        Object.assign(payload, { clearSkipAt: command.clearSkipAt });
       // A routine the engine named no change for takes no guard: it would refuse any.
       const guard = guards() && mine !== undefined ? { ifChange: mine } : {};
       if (Object.keys(payload).length > 0)
@@ -1193,6 +1203,28 @@ export const ROUTINE_COMMANDS = {
     // The engine that keeps deleted routines marks each change, for an Undo of it.
     if (back.status !== "saved" || client.state.connection.routineRestore !== true) return back;
     return { ...back, change: made[0] ?? null };
+  },
+  async setRoutineSkip(command, { client }) {
+    const held = notSent(client, command.stamp, "canManage", command.listedOn);
+    if (held !== null) return held;
+    if (client.state.connection.routineSkip !== true) throw new NotAvailable();
+    const { routines } = client.state;
+    if (routines.status !== "loaded" || routines.listedOn !== command.listedOn)
+      return { status: "not-sent", reason: "changed" };
+    const { id, slot, skip, ifChange } = command;
+    let made: string[];
+    try {
+      ({ made } = await client.command("checkin.skip", { checkInId: id, slot, skip, ifChange }));
+    } catch (error) {
+      if (error instanceof EngineRefusal && error.reason === CHANGED) return changedNow(client, id);
+      return failed(error);
+    }
+    const back = await readBack(client, id);
+    if (back.status !== "saved") return back;
+    // Another device may even have undone and skipped the same time again.
+    const change = made[0];
+    if (change === undefined || back.routine.change !== change) return changedSince(back);
+    return { ...back, change };
   },
   async confirmRoutineTeam(command, { client }) {
     const held = notSent(client, command.stamp, "canManage", command.listedOn);

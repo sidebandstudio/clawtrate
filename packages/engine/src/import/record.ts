@@ -809,7 +809,18 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     }
     if (state.runningImport() !== undefined) return { refused: "An import is running." };
     // A bot already here keeps what it runs on: what its choice says is of nothing new.
-    const here = [...sources].filter((source) => isHere(state, source));
+    // A bot shown as already here was chosen only for updates. Keep that decision
+    // even if another device removed it before the person pressed Bring over.
+    const { existing = [] } = command.payload;
+    if (
+      !Array.isArray(existing) ||
+      existing.length > MAX_IMPORT_BOTS ||
+      existing.some((source) => !sources.has(source))
+    ) {
+      return { refused: "Choose the bots to bring over." };
+    }
+    const seen = new Set(existing);
+    const here = [...sources].filter((source) => seen.has(source) || isHere(state, source));
     for (const source of sources) {
       if (here.includes(source)) continue;
       // OpenCode's name alone says nothing of the model: its default can be a free one nobody saw.
