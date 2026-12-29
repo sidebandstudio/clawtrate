@@ -87,6 +87,22 @@ export function isTerminal(state: RunState): boolean {
   return TERMINAL_RUN_STATES.includes(state);
 }
 
+export function widgetsByRun(runs: Run[]): Map<string, string[]> {
+  const placed = new Set<string>();
+  const byRun = new Map<string, string[]>();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i]!;
+    if (!isTerminal(run.state)) continue;
+    for (const { engineTool, engineTitle, status } of run.steps) {
+      if (engineTool !== "make_widget" && engineTool !== "update_widget") continue;
+      if (status !== "done" || !engineTitle || placed.has(engineTitle)) continue;
+      placed.add(engineTitle);
+      byRun.set(run.id, [...(byRun.get(run.id) ?? []), engineTitle]);
+    }
+  }
+  return byRun;
+}
+
 /** A run that is doing or about to do work: running, waiting or stopping. */
 export function isActive(state: RunState): boolean {
   return state === "running" || state === "waiting" || state === "stopping";
