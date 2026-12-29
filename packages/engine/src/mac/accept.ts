@@ -9,6 +9,7 @@ import {
 } from "../computer.ts";
 import {
   KNOWS_PERSON_FROM,
+  KNOWS_MENU_FROM,
   lane,
   readChannel,
   request,
@@ -139,7 +140,12 @@ export function acceptComputer(
       .then((result) => {
         if (closed || busy.get(key) !== active) return;
         busy.delete(key);
-        send(socket, { id: message.id, result: sendable(result) });
+        // Older engines reject unknown fields. Never invite one to repeat an interrupted input.
+        if (message.id < KNOWS_MENU_FROM && result.status === "person") {
+          const status =
+            message.id >= KNOWS_PERSON_FROM && result.menu !== "interrupted" ? "person" : "failed";
+          send(socket, { id: message.id, result: { status, typed: result.typed } });
+        } else send(socket, { id: message.id, result: sendable(result) });
       })
       .catch(stop);
   }

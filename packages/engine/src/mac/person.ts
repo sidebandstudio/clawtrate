@@ -3,6 +3,60 @@ import type { macPipe } from "./preview.ts";
 
 /** The person has stopped once nobody has used the keyboard or the mouse for this long. */
 const QUIET_MS = 3000;
+
+/** Only the item's native menu drives this. Stopping the driver cannot recall a click it posted. */
+export function macMenuTracking() {
+  let opening = new AbortController();
+  let openedAt = 0;
+  let closedAt = -Infinity;
+  let openings = 0;
+  let pending = 0;
+  let pendingAt = 0;
+  return {
+    get signal() {
+      return opening.signal;
+    },
+    get openings() {
+      return openings;
+    },
+    get openedAt() {
+      return openedAt;
+    },
+    get closedAt() {
+      return closedAt;
+    },
+    show() {
+      if (opening.signal.aborted) return;
+      openings++;
+      openedAt = macTime();
+      opening.abort();
+    },
+    close() {
+      if (!opening.signal.aborted) return;
+      closedAt = macTime();
+      opening = new AbortController();
+    },
+    /** The menu can close before the press, and the press can need a round trip to the engine. */
+    async action(send: () => void | Promise<unknown>) {
+      if (pending++ === 0) pendingAt = macTime();
+      try {
+        await send();
+      } finally {
+        pending--;
+      }
+    },
+    /** A missing close or reply must neither free the driver nor hold the call indefinitely. */
+    hold() {
+      const now = macTime();
+      if (pending || opening.signal.aborted)
+        return now - (pending ? pendingAt : openedAt) < 5 * 60_000 ? "open" : "expired";
+      if (now - closedAt < QUIET_MS) return "open";
+    },
+  };
+}
+
+export type MacMenu = ReturnType<typeof macMenuTracking>;
+
 /** The driver's own input can still arrive this long after it answers. */
 const MARGIN_MS = 200;
 /**
@@ -96,7 +150,9 @@ function countsOf(action: Sent): Partial<Counts> {
  * person, for as long as macOS drops the input. One that stays open doesn't. While the helper can't
  * answer, nothing is the person's, so nothing waits.
  */
-export function personWatch(read: ReadInputUse) {
+export function personWatch(read: ReadInputUse, menu?: MacMenu) {
+  let openings = menu?.openings ?? 0;
+  let inMenu = false;
   let last: InputUse | undefined;
   let owed: Partial<Counts> = {};
   let text = false;
@@ -137,14 +193,35 @@ export function personWatch(read: ReadInputUse) {
       personAt = undefined;
       return false;
     }
+    // Only the opening press belongs to the menu. Once it opens the driver is stopped,
+    // so its allowance for late pointer moves must not hide movement after the close.
+    const opened = menu && menu.openings !== openings;
+    if (menu && opened) {
+      openings = menu.openings;
+      owed = {};
+    }
+    // The helper samples between the question and its reply. A move at the boundary
+    // may be after the close. Count it unless it was clearly inside the menu.
+    const lastInput = asked - use.idle;
+    const latest = macTime() - use.idle;
+    inMenu = !!menu && (menu.signal.aborted || latest <= menu.closedAt);
+    const moving =
+      menu &&
+      before &&
+      use.move > before.move &&
+      lastInput >= menu.openedAt &&
+      (menu.signal.aborted || latest < menu.closedAt);
+    let presses = menu && opened && inMenu && (lastInput <= menu.openedAt || moving) ? 1 : 0;
     let more = false;
     for (const kind of KINDS) {
       const rise = before ? Math.max(0, use[kind] - before[kind]) : 0;
       const due = owed[kind] ?? 0;
-      more ||= rise > due;
+      const extra = Math.max(0, rise - due);
+      if (kind === "left" || kind === "right") presses -= extra;
+      else if (kind !== "move" || !moving) more ||= extra > 0;
       owed[kind] = Math.max(0, due - rise);
     }
-    const person = more || (!sending && asked - use.idle > own);
+    const person = more || presses < 0 || (!sending && !inMenu && lastInput > own);
     if (person) personAt = macTime() - use.idle;
     return person;
   }
@@ -152,7 +229,8 @@ export function personWatch(read: ReadInputUse) {
   return {
     /** With each picture, so that a session that opens or closes after it is noticed. */
     async looked(signal: AbortSignal): Promise<void> {
-      changed(await read(signal).catch(() => undefined));
+      if (menu) await look(signal);
+      else changed(await read(signal).catch(() => undefined));
     },
     /** Right before the driver sends something: whether the person has just used the Mac. */
     async busy(signal: AbortSignal): Promise<boolean> {
@@ -187,6 +265,8 @@ export function personWatch(read: ReadInputUse) {
     /** While the bot waits, so any input is the person's. */
     async quiet(signal: AbortSignal): Promise<boolean> {
       await look(signal);
+      if (last && inMenu)
+        return (personAt === undefined || macTime() - personAt >= QUIET_MS) && !dropping();
       return !last || (last.idle >= QUIET_MS && !dropping());
     },
     /** Whether the person did anything after `time`, or a session opened or closed. */

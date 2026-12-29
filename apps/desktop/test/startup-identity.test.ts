@@ -1885,6 +1885,21 @@ describe("Mac computer use at launch", () => {
     };
   }
 
+  it("#7039: the local and linked Mac hosts follow only the menu bar item's own menu", async () => {
+    const host = await launch({ hidden: false });
+    await host.connect();
+    const tracking = host.remote.mock.calls[0]![5]!;
+    expect(host.local.mock.calls[0]![6]).toBe(tracking);
+    const item = recorded.tray as unknown as { emit(name: string): void };
+    const before = tracking.signal;
+    expect(before.aborted).toBe(false);
+    item.emit("menu-will-show");
+    expect(before.aborted).toBe(true);
+    item.emit("menu-will-close");
+    expect(tracking.signal.aborted).toBe(false);
+    quit();
+  });
+
   it("#3348: an ordinary build cannot start a Mac host from a launch argument", async () => {
     const { computerMode } = await import("../src/main/computer-mode.ts");
     expect(computerMode("darwin", true, "production")).toBe("local");
@@ -2209,7 +2224,7 @@ describe("a Mac session in the menu bar", () => {
     const end = vi.fn();
     const host = windowlessComputer(() => ({ perform, close: end }), item.activity);
     await window.listeners.get("ready-to-show")!();
-    return { window, host, perform, end, viewer };
+    return { window, host, perform, end, viewer, tracking: item.tracking };
   }
 
   const labels = () => recorded.tray?.map((line) => line.label ?? "—");
@@ -2309,6 +2324,37 @@ describe("a Mac session in the menu bar", () => {
   const top = () => labels()!.slice(0, 3);
   const USING = ["Otto is using this Mac", "Take control", "Stop computer use"];
   const PAUSED = ["Otto is paused on this Mac", "Watching", "Stop computer use"];
+
+  it.each(["Take control", "Watching"])(
+    "#7039: %s holds input from the press until the engine answers or fails",
+    async (label) => {
+      recorded.tasks = { a: [] };
+      const command = Promise.withResolvers<unknown>();
+      recorded.engineCall.mockReset().mockReturnValue(command.promise);
+      const { host, tracking } = await session();
+      await ottoHas(label === "Watching" ? { usesMac: true, macPaused: true } : { usesMac: true });
+      host.activity!({ kind: "bot", name: "Otto", stop: vi.fn() });
+      await menu("menu-will-show");
+      const press = click(label);
+      void menu("menu-will-close");
+      press();
+      expect(recorded.engineCall).toHaveBeenCalledWith("computer.control", {
+        take: label === "Take control",
+      });
+      const later = process.hrtime.bigint() + 4_000_000_000n;
+      const clock = vi.spyOn(process.hrtime, "bigint").mockReturnValue(later);
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(tracking.hold()).toBe("open");
+        if (label === "Watching") command.reject(new Error("disconnected"));
+        else command.resolve(true);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(tracking.hold()).toBeUndefined();
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
 
   it("#6835: with another app in front, Take control and Watching are one call each, and the menu says only what the engine answered", async () => {
     recorded.tasks = { a: [] };

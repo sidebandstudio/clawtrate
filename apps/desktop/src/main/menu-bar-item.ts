@@ -1,4 +1,5 @@
 import type { ComputerActivity } from "@clawtrate/engine";
+import { macMenuTracking } from "@clawtrate/engine/mac";
 import { Menu, nativeImage, Tray } from "electron";
 import { MENU_BAR_IMAGE } from "./menu-bar-image.ts";
 import { computerMenuTemplate, menuBarTemplate, type MenuBar } from "./menu-bar.ts";
@@ -12,7 +13,7 @@ function createTray() {
 
 type Actions = Parameters<typeof menuBarTemplate>[1] & {
   /** What the computer view's Take control (`true`) and Watching (`false`) do. */
-  control(take: boolean): void;
+  control(take: boolean): void | Promise<unknown>;
 };
 
 /** One item for the app. The local session can start before there is a window or a usual menu. */
@@ -24,7 +25,7 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
   let shownStop: (() => void) | undefined;
   let shownMenu: Menu | undefined;
   /** The person has the menu open. A new one would close it under their hand. */
-  let open = false;
+  const tracking = macMenuTracking();
   let quitting = false;
   let endPending = false;
 
@@ -34,7 +35,7 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
     shown = undefined;
     shownStop = undefined;
     shownMenu = undefined;
-    open = false;
+    tracking.close();
     previous?.destroy();
   }
 
@@ -44,27 +45,30 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
       // A visible window can be showing a different bot or another machine.
       const actor = current && (current.kind === "bot" || !windowVisible()) ? current : null;
       if (!actor && !usual) return remove();
-      if (open) return;
+      if (tracking.signal.aborted) return;
       // Two successive sessions can show the same name but have different Stop actions.
       const next = JSON.stringify([usual?.bar, actor]);
       if (next === shown && actor?.stop === shownStop) return;
       const lines = usual ? menuBarTemplate(usual.bar, usual.actions) : [];
       // In a menu that stayed open, Stop is for whichever session has the Mac by then.
-      const stop = () => (shownMenu === menu ? current : actor)?.stop();
+      const stop = () => {
+        void tracking.action(() => (shownMenu === menu ? current : actor)?.stop());
+      };
       // In a menu that stayed open, a press does what it says, while a bot still has the Mac.
       const press = (take: boolean) => {
-        if (current?.kind === "bot" && usual?.bar.control) usual.actions.control(take);
+        if (current?.kind === "bot" && usual?.bar.control)
+          void tracking.action(() => usual?.actions.control(take));
       };
       const control = usual?.bar.control && { ...usual.bar.control, press };
       const menu = Menu.buildFromTemplate(
         computerMenuTemplate(actor && { ...actor, stop }, lines, control),
       );
       menu.on("menu-will-show", () => {
-        if (shownMenu === menu) open = true;
+        if (shownMenu === menu) tracking.show();
       });
       menu.on("menu-will-close", () => {
         if (shownMenu !== menu) return;
-        open = false;
+        tracking.close();
         // macOS closes the menu before it carries out the line the person chose in it.
         setImmediate(refresh);
       });
@@ -85,6 +89,7 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
   }
 
   return {
+    tracking,
     show(bar: MenuBar | null, actions: Actions) {
       if (quitting) return;
       usual = bar ? { bar, actions } : undefined;

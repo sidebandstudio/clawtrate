@@ -41,6 +41,130 @@ async function looked() {
   return { ...stand, does };
 }
 
+it("#7039: the menu holds a click without claiming the person is using the Mac", async () => {
+  const { menu, use, does, landed } = await looked();
+  use("left");
+  menu.show();
+  const reading = { ...person, menu: "open" };
+  expect(await does(click)).toEqual(reading);
+  now += 125_000;
+  use();
+  expect(await does(quiet)).toEqual(reading);
+  expect(landed).toEqual([]);
+  menu.close();
+  now += 2999;
+  expect(await does(quiet)).toEqual(reading);
+  now++;
+  expect(await does(quiet)).toEqual({ status: "ready" });
+  expect(await does(click)).toEqual(sent);
+  expect(landed).toEqual([["TextEdit", "click"]]);
+});
+
+it("#7039: even a short look between calls leaves three quiet seconds after closing", async () => {
+  const { menu, use, does } = await looked();
+  use("left");
+  menu.show();
+  now += 100;
+  use();
+  now += 500;
+  menu.close();
+  expect(await does(quiet)).toEqual({ ...person, menu: "open" });
+  now += 2999;
+  expect(await does(key)).toEqual({ ...person, menu: "open" });
+  now++;
+  expect(await does(key)).toEqual(sent);
+});
+
+it.each(["left", "right", "move"] as const)(
+  "#7039: a %s at dismissal counts even in the same millisecond as closing",
+  async (kind) => {
+    const { menu, use, does } = await looked();
+    use("left");
+    menu.show();
+    now += 500;
+    if (kind !== "move") use(kind);
+    menu.close();
+    if (kind === "move") use();
+    expect(await does(key)).toEqual(person);
+    now += 3000;
+    expect(await does(quiet)).toEqual({ status: "stale" });
+  },
+);
+
+it("#7039: a move after closing is the person's even just after a driver click", async () => {
+  const { menu, use, does } = await looked();
+  expect(await does(click)).toEqual(sent);
+  use("left");
+  menu.show();
+  expect(await does(quiet)).toEqual({ ...person, menu: "open" });
+  menu.close();
+  use();
+  expect(await does(key)).toEqual(person);
+  now += 3000;
+  expect(await does(quiet)).toEqual({ status: "stale" });
+});
+
+it("#7039: a menu opened without a click cannot discount a later click elsewhere", async () => {
+  const { menu, use, does } = await looked();
+  menu.show();
+  now += 500;
+  use("left");
+  menu.close();
+  expect(await does(key)).toEqual(person);
+  now += 3000;
+  expect(await does(quiet)).toEqual({ status: "stale" });
+});
+
+it.each(["key", "scroll", "left", "move"] as const)(
+  "#7039: a %s after closing the menu still holds the bot",
+  async (kind) => {
+    const { menu, use, does, landed } = await looked();
+    use("left");
+    menu.show();
+    now += 500;
+    menu.close();
+    now += 100;
+    use(kind);
+    expect(await does(click)).toEqual(person);
+    now += 2999;
+    expect(await does(quiet)).toEqual(person);
+    now++;
+    expect(await does(quiet)).toEqual({ status: "stale" });
+    expect(landed).toEqual([]);
+  },
+);
+
+it("#7039: opening the menu cannot hide typing or a new sharing session", async () => {
+  const { menu, use, does, mac } = await looked();
+  mac.sessions = 0;
+  expect(await does(shot)).toMatchObject({ status: "picture" });
+  now += 100;
+  use("key");
+  use("left");
+  menu.show();
+  expect(await does(key)).toEqual(person);
+  menu.close();
+  now += 3000;
+  expect(await does(quiet)).toEqual({ status: "stale" });
+  mac.sessions = 1;
+  menu.show();
+  expect(await does(key)).toEqual(person);
+  menu.close();
+  expect(await does(quiet)).toEqual(person);
+});
+
+it("#7039: a picture with the menu over the target cannot guide a later click", async () => {
+  const { menu, does, landed } = await looked();
+  menu.show();
+  expect(await does(shot)).toMatchObject({ status: "picture" });
+  menu.close();
+  now += 3000;
+  expect(await does(click)).toEqual({ status: "stale" });
+  expect(landed).toEqual([]);
+  expect(await does(shot)).toMatchObject({ status: "picture" });
+  expect(await does(click)).toEqual(sent);
+});
+
 describe("#4626: a bot using the Mac waits for the person", () => {
   it.each([
     ["key", "key"],
@@ -571,6 +695,7 @@ async function app() {
   const menu = vi.fn<(actor: ComputerActivity | null) => void>();
   const ended = vi.fn();
   let use!: ReturnType<typeof standInMac>["use"];
+  let tracking!: ReturnType<typeof standInMac>["menu"];
   onTestFinished(
     acceptComputer(
       near,
@@ -578,16 +703,40 @@ async function app() {
         const stand = standInMac("cG5n", undefined, waits);
         stand.mac.focus = "TextEdit";
         use = stand.use;
+        tracking = stand.menu;
         return stand.host;
       },
       menu,
       ended,
     ),
   );
-  return { far, menu, ended, use: (kind?: Parameters<typeof use>[0]) => use(kind) };
+  return { far, menu, ended, tracking, use: (kind?: Parameters<typeof use>[0]) => use(kind) };
 }
 
 describe("#4626: an app and an added Mac's engine of different ages", () => {
+  it.each([
+    [1, "failed"],
+    [1_000_000, "person"],
+  ] as const)(
+    "#7039: engine generation %i sees no new field and sends no input through the menu",
+    async (id, status) => {
+      const { far, tracking, ended } = await app();
+      const read = lines(far);
+      await read.next();
+      const say = (message: unknown) => far.write(JSON.stringify(message) + "\n");
+      say({ op: "show", actor: { kind: "bot", name: "Ada" } });
+      say({ op: "bot", id, action: shot });
+      expect((await read.next()).value).toMatchObject({ result: { status: "picture" } });
+      tracking.show();
+      say({ op: "bot", id: id + 1, action: key });
+      expect((await read.next()).value).toEqual({ id: id + 1, result: { status } });
+      now += 5 * 60_000;
+      say({ op: "bot", id: id + 2, action: key });
+      expect((await read.next()).value).toEqual({ id: id + 2, result: { status } });
+      expect(ended).not.toHaveBeenCalled();
+    },
+  );
+
   it("#4626: with an older engine a newer app never waits and says only what that engine knows", async () => {
     const { far, ended, use } = await app();
     const read = lines(far);

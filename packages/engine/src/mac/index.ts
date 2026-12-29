@@ -1,6 +1,7 @@
 export { macGoogle } from "../connections/mac.ts";
 export { appComputer, macComputer, macPermissions, openPermission } from "./host.ts";
 export { type HeldKeyboard, type OutsideClawtrate } from "./own-window.ts";
+export { macMenuTracking } from "./person.ts";
 export { startDriver, type Driver } from "./driver.ts";
 export { screenPreview } from "./preview.ts";
 export { windowlessComputer } from "./session.ts";

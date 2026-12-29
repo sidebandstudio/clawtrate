@@ -60,8 +60,10 @@ type ComputerStatus =
   /**
    * The person uses the keyboard or mouse, so it wasn't sent. `quiet` answers this until they have
    * stopped for 3 seconds. Then `stale`, or `ready` when all they did was before the last picture.
+   * With the menu open, hold input without counting use. Interrupted input may already have landed
+   * and must never be repeated.
    */
-  | { status: "person" }
+  | { status: "person"; menu?: "open" | "interrupted" | undefined }
   | { status: "picture"; png: string; width: number; height: number }
   | { status: "locked" | "display" | "accessibility" | "recording" | "failed" | "stale" }
   /** Clawtrate is on this Mac more than once, or only outside Applications: none is used. */

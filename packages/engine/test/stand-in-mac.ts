@@ -1,7 +1,7 @@
 import { macTime, type ComputerHost } from "../src/computer.ts";
 import { macComputer } from "../src/mac/host.ts";
 import type { Driver } from "../src/mac/driver.ts";
-import type { InputUse } from "../src/mac/person.ts";
+import { macMenuTracking, type InputUse } from "../src/mac/person.ts";
 
 /**
  * A Mac in memory, with Clawtrate on the left half of its screen and TextEdit on the right. The
@@ -21,6 +21,7 @@ export function standInMac(
      * driver takes as long over the text as a promise it gives back.
      */
     typing?: (count: number) => unknown;
+    clicking?: () => void;
     /** Runs as each check of the Mac does, as between two pieces of a text. It can take time too. */
     checking?: () => unknown;
     /** The helper doesn't say how much the keyboard and mouse were used. */
@@ -86,6 +87,7 @@ export function standInMac(
           break;
         }
         default: {
+          if (name === "click") mac.clicking?.();
           const app = Number(args.x ?? args.from_x) < 80 ? "Clawtrate" : "TextEdit";
           landed.push([app, name]);
           // Each of these moves the pointer there first.
@@ -100,6 +102,7 @@ export function standInMac(
       return { details: { effect: "unverifiable" } };
     },
   });
+  const menu = macMenuTracking();
   const session = (viewer: boolean) =>
     macComputer(
       async () => {
@@ -113,11 +116,12 @@ export function standInMac(
       viewer,
       undefined,
       viewer ? undefined : async () => (waits() ? read() : undefined),
+      viewer ? undefined : menu,
     );
   const host: ComputerHost = {
     ...session(false),
     controller: () => session(true),
     preview: async () => ({ status: "frame", jpeg: "screen" }),
   };
-  return { mac, landed, host, use };
+  return { mac, landed, host, use, menu };
 }

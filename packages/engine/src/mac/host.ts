@@ -20,7 +20,7 @@ import {
   type Landing,
   type OutsideClawtrate,
 } from "./own-window.ts";
-import { inputUse, personWatch, type ReadInputUse } from "./person.ts";
+import { inputUse, personWatch, type MacMenu, type ReadInputUse } from "./person.ts";
 
 const target = { kind: "desktop", display_id: "primary" };
 // The keyboard can take a moment to move after a shortcut or a Return. Look again until it has.
@@ -52,6 +52,8 @@ type Picture = {
   down: number;
   /** When it was asked for: anything later may not be in it. */
   at: number;
+  /** While the item was open, the picture may show its menu over the intended target. */
+  menu: boolean;
 };
 type Input = Exclude<ComputerAction, { action: "check" | "quiet" | "screenshot" | "settings" }>;
 
@@ -158,8 +160,14 @@ export function macComputer(
   keyboard?: ReturnType<typeof keyboardOf>,
   /** A bot waits while the person uses the keyboard or mouse. Without it nothing waits. */
   use?: ReadInputUse,
+  menu?: MacMenu,
 ): ComputerHost {
-  const person = use && personWatch(use);
+  const person = use && personWatch(use, menu);
+  function menuHold(): ComputerResult | undefined {
+    const hold = menu?.hold();
+    if (!hold) return;
+    return hold === "open" ? { status: "person", menu: "open" } : { status: "person" };
+  }
   let driver: Driver | undefined;
   let picture: Picture | undefined;
   let active: AbortController | undefined;
@@ -194,6 +202,7 @@ export function macComputer(
       const started = macTime();
       let done = "";
       let sending = false;
+      let opening: AbortSignal | undefined;
       const partly = (result: ComputerResult): ComputerResult => {
         const typed = action.action === "type" && typedOf(action.text, done, sending);
         return typed ? { ...result, typed } : result;
@@ -217,7 +226,11 @@ export function macComputer(
           const quiet = !person || (await person.quiet(stop));
           stop.throwIfAborted();
           if (!quiet) return { status: "person" };
-          return { status: !picture || person?.since(picture.at) ? "stale" : "ready" };
+          return (
+            menuHold() ?? {
+              status: !picture || picture.menu || person?.since(picture.at) ? "stale" : "ready",
+            }
+          );
         }
         stop.throwIfAborted();
         const takeBack = !begun && action.action === "screenshot" ? keyboard?.held() : undefined;
@@ -254,6 +267,7 @@ export function macComputer(
         if (action.action === "screenshot") {
           await person?.looked(stop);
           const at = macTime();
+          const before = menu?.signal;
           // The driver binds the capped PNG to the session and maps its pixels back on Retina.
           const { details, png } = await session.call(
             "get_desktop_state",
@@ -297,10 +311,16 @@ export function macComputer(
             across: fullWidth / width / scale,
             down: fullHeight / height / scale,
             at,
+            menu: before?.aborted === true,
           };
           // The person may be writing in Clawtrate. Only the driver in front has the keyboard taken
           // back from it, never an app the person or the bot has gone to.
-          if (takeBack && (await keyboard!.taken(stop).catch(() => false)) && !stop.aborted)
+          if (
+            takeBack &&
+            (await keyboard!.taken(stop).catch(() => false)) &&
+            !stop.aborted &&
+            !menu?.signal.aborted
+          )
             takeBack();
           return { status: "picture", width, height, png };
         }
@@ -318,6 +338,8 @@ export function macComputer(
           let checked = true;
           for (;;) {
             if (await person?.busy(stop)) return { status: "person" };
+            const held = menuHold();
+            if (held) return held;
             let clear = true;
             for (const each of where) clear &&= await outside(each, stop).catch(() => false);
             stop.throwIfAborted();
@@ -355,10 +377,24 @@ export function macComputer(
           }
           const refused = await refusal(landings(part, picture));
           if (refused) return partly(refused);
+          // The menu may have opened while the helper was checking the landing.
+          const held = menuHold();
+          if (held) return partly(held);
+          if (picture?.menu) return partly({ status: "stale" });
           const [name, args] = input(part);
           sending = true;
           person?.sending(part);
-          const { details } = await session.call(name, { ...args, target }, stop);
+          opening = menu?.signal;
+          opening?.addEventListener("abort", close, { once: true });
+          let reply: Awaited<ReturnType<Driver["call"]>>;
+          try {
+            reply = await session.call(name, { ...args, target }, stop);
+          } finally {
+            opening?.removeEventListener("abort", close);
+          }
+          stop.throwIfAborted();
+          opening = undefined;
+          const { details } = reply;
           const meanwhile = await person?.sent(stop);
           if (
             details.effect !== "confirmed" &&
@@ -379,6 +415,10 @@ export function macComputer(
       } catch (error) {
         close();
         if (sending) person?.over();
+        if (opening?.aborted && !signal.aborted) {
+          await leaving;
+          return partly({ status: "person", menu: "interrupted" });
+        }
         if (error instanceof CaptureConfirmationRequired) return { status: "confirmation" };
         return partly({ status: "failed" });
       } finally {
@@ -440,6 +480,7 @@ export function appComputer(
   open: (url: string) => Promise<void>,
   userStopped?: () => void,
   held?: HeldKeyboard,
+  menu?: MacMenu,
 ): ComputerHost {
   const preview = screenPreview(join(helpers, "ClawtrateConsole"), userStopped);
   const helper = macPipe(join(helpers, "ClawtrateConsole"), "input");
@@ -456,6 +497,7 @@ export function appComputer(
     false,
     keyboardOf(held, helper),
     inputUse(helper),
+    menu,
   );
   return {
     perform: host.perform,

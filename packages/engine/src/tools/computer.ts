@@ -369,7 +369,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     inspected?: true;
     /** While its card for a yes is open: aborted once the level it asks about changes. */
     card?: AbortController | undefined;
-    needsPicture: "control" | "setup" | "person" | undefined;
+    needsPicture: "control" | "setup" | "person" | "menu" | undefined;
     /** Its bot has been given a picture of the Mac. */
     saw?: true;
     /** While its call waits for macOS to give this. */
@@ -546,10 +546,16 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     name: string,
     signal: AbortSignal,
     runs: AbortSignal,
+    reading: boolean,
   ): Promise<ComputerResult> {
-    const end = macTime() + PERSON_MS;
-    person.set(taskId);
-    activity?.bot(name, true);
+    let end: number | undefined;
+    function showWait(value: boolean) {
+      if ((end !== undefined) === value) return;
+      end = value ? macTime() + PERSON_MS : undefined;
+      person.set(value ? taskId : undefined);
+      if (!runs.aborted) activity?.bot(name, value);
+    }
+    showWait(!reading);
     try {
       for (;;) {
         await pause(ASK_PERSON_MS, signal).catch(() => undefined);
@@ -557,12 +563,12 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         if (signal.aborted || view.held() || !host) return { status: "ready" };
         const result = await askMac(() => host.perform({ action: "quiet" }, signal));
         if (view.held()) return { status: "ready" };
-        if (result.status !== "person" || macTime() >= end) return result;
+        if (result.status !== "person") return result;
+        showWait(result.menu !== "open");
+        if (end !== undefined && macTime() >= end) return result;
       }
     } finally {
-      person.set(undefined);
-      // A call given up is no end of the run, whose bot still has the Mac.
-      if (!runs.aborted) activity?.bot(name);
+      showWait(false);
     }
   }
   /** Its later calls are refused until its turn ends. */
@@ -839,7 +845,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             const prepare = missing === "recording" ? host.prepareCapture?.bind(host) : undefined;
             missing = undefined;
             if (!prepare && run.needsPicture && action.action !== "screenshot") {
-              if (run.needsPicture === "setup") return LOOK_FIRST;
+              if (run.needsPicture === "setup" || run.needsPicture === "menu") return LOOK_FIRST;
               if (run.needsPicture === "person") return refuse(`${words.meanwhile} ${LOOK_FIRST}`);
               return refuse(
                 `${partly}Control returned. Take a fresh screenshot before continuing.`,
@@ -877,7 +883,17 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             }
             if (result.status === "person") {
               const typed = typedSoFar(action, result);
-              const waited = await waitForPerson(run.taskId, bot.name, signal, run.stop.signal);
+              if (result.menu === "interrupted") {
+                run.needsPicture ??= "menu";
+                return refuse((typed || "Your last input may not have arrived. ") + LOOK_FIRST);
+              }
+              const waited = await waitForPerson(
+                run.taskId,
+                bot.name,
+                signal,
+                run.stop.signal,
+                result.menu === "open",
+              );
               if (signal.aborted) break;
               if (waited.status === "person") {
                 run.stopReason = words.busy;
