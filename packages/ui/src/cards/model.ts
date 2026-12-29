@@ -324,11 +324,7 @@ export function approvalView(
     };
     // Exactly as it will be sent, what would not show written as its code, and said to be.
     if (card.plugin.detail) exact = { label: "Detail", text: shownExactly(card.plugin.detail) };
-    rows.push(...hiddenRow(card.plugin.detail ?? ""));
-    if (card.plugin.detail && card.plugin.detailCut) {
-      const most = MAX_PLUGIN_DETAIL_CHARS.toLocaleString("en-US");
-      rows.push({ label: "Cut", value: `Only its first ${most} characters are shown.` });
-    }
+    rows.push(...detailRows(card.plugin.detail ?? "", card.plugin.detailCut));
     if (card.plugin.pluginId) rows.push({ label: "Plugin", value: card.plugin.pluginId });
     if (card.plugin.toolName) rows.push({ label: "Tool", value: card.plugin.toolName, mono: true });
     if (card.plugin.severity) rows.push({ label: "Severity", value: card.plugin.severity });
@@ -410,6 +406,15 @@ export function approvalView(
     saysAll: !!question,
     ...(asks && { ownSetting: { notHere: asks.notHere } }),
   };
+}
+
+export function detailRows(text: string, cut = false): Row[] {
+  const rows = hiddenRow(text);
+  if (text && cut) {
+    const most = MAX_PLUGIN_DETAIL_CHARS.toLocaleString("en-US");
+    rows.push({ label: "Cut", value: `Only its first ${most} characters are shown.` });
+  }
+  return rows;
 }
 
 /** Says that text shown by `shownExactly` holds characters written as their codes; none when it holds none. */

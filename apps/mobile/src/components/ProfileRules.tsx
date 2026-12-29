@@ -115,6 +115,8 @@ function Status({ word, tone }: { word: string; tone: RuleTone | null }) {
 
 const hintColor = (tone: RuleTone): Tone => (tone === "bad" ? "danger" : "warn");
 
+const fileKey = (bot: Bot, paths = bot.rules?.writeOnly) => JSON.stringify([bot.id, paths]);
+
 export function ProfileRules({
   bot,
   agent,
@@ -143,7 +145,9 @@ export function ProfileRules({
   const [whyShown, setWhyShown] = useState<string | null>(null);
   // shortcut: the folder's first page at its top level only; a deeper path waits for a tree picker.
   const [entries, setEntries] = useState<readonly WorkspaceEntry[]>([]);
-  const [picked, setPicked] = useState<readonly string[] | null>(null);
+  const [picked, setPicked] = useState<{ from: string; paths: string[] } | null>(null);
+  const savedFiles = fileKey(bot);
+  if (picked && picked.from !== savedFiles) setPicked(null);
   useEffect(() => {
     let live = true;
     send({ type: "listWorkspace", botId: bot.id, path: "", offset: 0 }).then(
@@ -167,10 +171,7 @@ export function ProfileRules({
     setBusy(true);
     setFailure(undefined);
     send({ ...command, botId: bot.id, stamp: editStamp(now, shown) })
-      .then(() => {
-        setPicked(null);
-        AccessibilityInfo.announceForAccessibility(said);
-      })
+      .then(() => AccessibilityInfo.announceForAccessibility(said))
       .catch((error: unknown) => setFailure(refusalWords(error, redactExcerpt)))
       .finally(() => setBusy(false));
   };
@@ -222,7 +223,7 @@ export function ProfileRules({
   // Neither shows for a program that can't be held to it, but files already set, to take off.
   const ruled = agent !== null && RULES_AGENTS.includes(agent);
   const asks = bot.permissions !== "full";
-  const files = picked ?? bot.rules?.writeOnly ?? [];
+  const files = picked?.paths ?? bot.rules?.writeOnly ?? [];
   const limited = bot.rules?.writeOnly !== undefined;
   const off = disabled(!shown || busy);
   const surface = listRowBackground(c["bg-bubble"]);
@@ -496,11 +497,14 @@ export function ProfileRules({
                 <UIButton
                   key={entry.path}
                   testID={`profile-rule-file-${entry.path}`}
-                  onPress={() =>
+                  onPress={() => {
+                    const paths = chosen
+                      ? files.filter((each) => each !== entry.path)
+                      : [...files, entry.path];
                     setPicked(
-                      chosen ? files.filter((each) => each !== entry.path) : [...files, entry.path],
-                    )
-                  }
+                      fileKey(bot, paths) === savedFiles ? null : { from: savedFiles, paths },
+                    );
+                  }}
                   modifiers={[off, accessibilityLabel(chosen ? `${label}, chosen` : label)]}
                 >
                   <HStack>
@@ -514,7 +518,15 @@ export function ProfileRules({
             <UIButton
               testID="profile-rules-files-save"
               label={limited ? "Save files" : `Use ${ONLY_FILES_LABEL}`}
-              onPress={() => write((current) => withOnlyFiles(current.rules, files), "Files saved")}
+              onPress={() =>
+                write(
+                  (current) =>
+                    fileKey(current) === savedFiles
+                      ? withOnlyFiles(current.rules, files)
+                      : undefined,
+                  "Files saved",
+                )
+              }
               modifiers={[disabled(!shown || busy || (limited && picked === null))]}
             />
             {limited ? (

@@ -1,5 +1,6 @@
 // The person's message that stopped on a used-up plan, sent again at its reset: the button on the
 // used-up card, the waiting line with Cancel, and what the chat says after.
+import "./english-times.ts";
 import {
   emptyActivity,
   initialState,
@@ -47,7 +48,7 @@ type Given = {
   item?: object;
   later?: Run[];
   now?: number;
-  refuse?: string;
+  refuse?: string | Error;
   /** Another plan the bot can move to, and whether it has. */
   other?: "there" | "moved";
   /** The bot's weekly limit, and its week as the engine counts it; null for one not read. */
@@ -55,6 +56,8 @@ type Given = {
   /** The plan isn't marked used up any more. */
   back?: boolean;
   week?: Partial<BotWeek> | null;
+  /** On OpenCode, its free models used up: the model its bot has now, and the chat's own if any. */
+  openCode?: { model: string; chats?: string };
 };
 
 /** How the run ended, as the chat draws it, at `now`. */
@@ -70,10 +73,12 @@ async function drawn(given: Given = {}) {
     limit,
     back,
     week = null,
+    openCode,
   } = given;
   vi.useFakeTimers({ now });
   onTestFinished(() => void vi.useRealTimers());
-  const run = { ...failed, ...more };
+  const free = openCode && { error: { ...error, subscription: "opencode", free: true as const } };
+  const run = { ...failed, ...free, ...more } as Run;
   const mine = limit === undefined ? bot : { ...bot, weekLimit: limit };
   const here = { ...connection, ...on };
   const transcript = {
@@ -82,7 +87,8 @@ async function drawn(given: Given = {}) {
     items: [{ id: "m1", role: "user", timestamp: 9, blocks: [], model: null, ...item }],
     ...{ runs: [run, ...later], outbox: [], status: "ready" },
   } as unknown as Transcript;
-  const account = { id: "claude:claude", subscription: "claude", provider: "claude", label: null };
+  const agent = openCode ? "opencode" : "claude";
+  const account = { id: `${agent}:${agent}`, subscription: agent, provider: agent, label: null };
   const work = {
     ...{ ...account, id: "claude:work", subscription: "work", label: "Work" },
     status: "ok" as const,
@@ -96,12 +102,15 @@ async function drawn(given: Given = {}) {
       accounts: [{ ...account, ...(!back && { out: { until: RESET } }) }, ...(other ? [work] : [])],
       bindings: [
         {
-          ...{ botId: "ada", provider: "claude", model: "default" },
+          ...{ botId: "ada", provider: agent, model: openCode?.model ?? "default" },
           account: other === "moved" ? work.id : account.id,
         },
       ],
     },
     transcripts: { "chat-1": transcript },
+    ...(openCode?.chats && {
+      tasksByBot: { ada: [{ key: "chat-1", modelOverride: `opencode/${openCode.chats}` }] },
+    }),
   } as unknown as ClawtrateState;
   const sent: BridgeCommand[] = [];
   const bridge = {
@@ -112,7 +121,9 @@ async function drawn(given: Given = {}) {
       if (command.type === "readBotWeek")
         return week === null ? Promise.reject(new Error("Away.")) : Promise.resolve(week);
       sent.push(command);
-      return refuse ? Promise.reject(new Error(refuse)) : Promise.resolve();
+      return refuse
+        ? Promise.reject(typeof refuse === "string" ? new Error(refuse) : refuse)
+        : Promise.resolve();
     },
     send: () => {},
   } as unknown as ClawtrateBridge;
@@ -132,6 +143,7 @@ async function drawn(given: Given = {}) {
   const focused: unknown[] = [];
   const createNodeMock = ({ props }: { props: Record<string, unknown> }) => ({
     focus: () => void focused.push(props["data-testid"]),
+    querySelector: () => null,
   });
   let tree!: Renderer;
   await act(async () => {
@@ -209,6 +221,42 @@ describe("a message sent again at its plan's reset", () => {
     const moved = await drawn({ other: "moved" });
     expect(moved.status()).toEqual([]);
     expect(moved.names()).toEqual(["Try again"]);
+  });
+
+  it.each([
+    ["its bot's", { model: "bravo/small" }],
+    ["the chat's own", { model: "opencode/pickle-free", chats: "bravo/small" }],
+  ])(
+    "#5634: with another provider's model chosen, %s, the message can go now, once and only when pressed",
+    async (_, openCode) => {
+      const card = await drawn({ openCode });
+      expect(card.names()).toEqual(["Try again", TRY, "View in Providers"]);
+      expect(card.sent).toEqual([]);
+      await card.press("Try again");
+      expect(card.sent).toMatchObject([{ type: "retryNotRun", key: "chat-1", runId: "run-1" }]);
+    },
+  );
+
+  it.each(["Try again", TRY])("#5634: beside each other, a refused %s says why", async (name) => {
+    const card = await drawn({ openCode: { model: "bravo/small" }, refuse: "Not now." });
+    await card.press(name);
+    expect(card.words()).toContain("Not now.");
+  });
+
+  it("#5634: it can go now while it waits for the reset too", async () => {
+    const atReset = { at: RESET, state: "waiting" as const };
+    const card = await drawn({ run: { atReset }, openCode: { model: "bravo/small" } });
+    expect(card.names()).toEqual(["Cancel", "Try again", "View in Providers"]);
+    await card.press("Try again");
+    expect(card.sent).toMatchObject([{ type: "retryNotRun", key: "chat-1", runId: "run-1" }]);
+  });
+
+  it.each([
+    ["one of its free models", { model: "opencode/other-free" }],
+    ["a free one in this chat", { model: "bravo/small", chats: "opencode/pickle-free" }],
+    ["none", { model: "default" }],
+  ])("#5634: with %s chosen, it can only go at the reset", async (_, openCode) => {
+    expect((await drawn({ openCode })).names()).toEqual([TRY, "View in Providers"]);
   });
 
   it("#5276: a refused press says the engine's words, and stays", async () => {
@@ -385,6 +433,17 @@ describe("#6472: a message to go again at the reset, for a bot paused for the we
       "Ada has used its 1,100 tokens this week across all its subscriptions.",
     );
     expect(card.names()).toContain("Send once anyway");
+  });
+
+  it("#5634: beside Try again now, Change limit leads; refused at the limit, the refusal's buttons take its place", async () => {
+    const refusal = Object.assign(new Error("Ada has used its tokens this week."), {
+      weekLimit: { botId: "ada", botName: "Ada", tokens: 1000, resetsAt: MONDAY, mayChange: true },
+    });
+    const card = await drawn({ limit, week, openCode: { model: "bravo/small" }, refuse: refusal });
+    expect(card.ofWeek()).toEqual([PAUSED]);
+    expect(card.names()).toEqual(["Change limit", "Try again", TRY, "View in Providers"]);
+    await card.press("Try again");
+    expect(card.names()).toEqual(["Change limit", "Send once anyway", TRY, "View in Providers"]);
   });
 
   it("#6472: another reason is said as before, at the limit too", async () => {

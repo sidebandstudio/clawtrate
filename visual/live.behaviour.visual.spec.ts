@@ -96,6 +96,42 @@ async function setOutbox(page: Page, change: (message: OutgoingMessage) => Outgo
 }
 
 test.describe("sending", () => {
+  test("#7428: Up in a shared chat brings back only your own message", async ({ page }) => {
+    await open(page, "composer");
+    const history = (mine: boolean) =>
+      page.evaluate((mine) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => {
+          const key = "agent:otto:disk-space";
+          const chat = state.transcripts[key]!;
+          const row = (id: string, text: string) => ({
+            id,
+            messageId: id,
+            role: "user" as const,
+            blocks: [{ kind: "text" as const, text }],
+            timestamp: Date.now(),
+            model: null,
+          });
+          const items = [
+            ...(mine ? [{ ...row("first", "Check the draft"), from: { you: true as const } }] : []),
+            { ...row("second", "Publish it"), from: { name: "Sam" } },
+            { ...row("third", "Old note"), writerUnknown: true as const },
+          ];
+          return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, items } } };
+        });
+      }, mine);
+    await history(false);
+    await expect(page.getByText("Publish it", { exact: true })).toBeVisible();
+    await field(page).press("ArrowUp");
+    await expect(field(page)).toHaveValue("");
+    await history(true);
+    await expect(page.getByText("Check the draft", { exact: true })).toBeVisible();
+    await field(page).press("ArrowUp");
+    await expect(field(page)).toHaveValue("Check the draft");
+  });
+
   test("F-068 F-072: Enter sends and clears the draft, Shift+Enter adds a line, and an empty draft sends nothing", async ({
     page,
   }) => {

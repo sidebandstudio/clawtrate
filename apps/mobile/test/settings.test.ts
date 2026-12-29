@@ -1696,7 +1696,7 @@ describe("Usage in iPhone Settings", () => {
       expect(limit.props.accessible).toBe(true);
       // A window that resets within a day says the time.
       expect(limit.props.accessibilityLabel).toMatch(
-        /80% used, as of .+, resets (?:today|tomorrow) at \d+:\d\d\s[AP]M\./,
+        /^Example provider's weekly limit: 80% used, as of .+, resets Nov 20\.$/,
       );
       const bar = (inRow: ReactTestInstance) =>
         inRow.find((node) => ["Gauge", "ProgressView"].includes(node.type as string));
