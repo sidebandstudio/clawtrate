@@ -3946,6 +3946,8 @@ export interface ShellTask extends Task {
   openRequests?: ShellOpenRequest[];
   /** A running turn has an open question that takes a hidden answer, even if it isn't first. */
   liveHiddenQuestion?: true;
+  /** A running turn has an open approval, even when a question came first. */
+  liveApproval?: true;
   /**
    * When its last message came that is no routine's run's, neither the routine's message nor what
    * its bot wrote in that run; null for a task that holds nothing else. Absent from an engine
