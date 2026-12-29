@@ -375,10 +375,10 @@ describe("#3870 the files an owner gave the bot", () => {
 
   it("#3870: a bot that may have the files after all isn't said to be without them", () => {
     expect(mayBeWithout("Wren", ["trip.txt"])).toBe(
-      "Wren was made, but trip.txt may not have been added. Look on its Knowledge page.",
+      "Wren was made, but trip.txt may not have been added.",
     );
     expect(mayBeWithout("Wren", ["trip.txt", "notes.txt"])).toBe(
-      "Wren was made, but trip.txt and notes.txt may not have been added. Look on its Knowledge page.",
+      "Wren was made, but trip.txt and notes.txt may not have been added.",
     );
   });
 });

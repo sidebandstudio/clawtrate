@@ -268,7 +268,10 @@ async function give(
   let lost = false;
   for (const [index, { name, text }] of files.entries()) {
     try {
-      if (!here()) throw new Error(name);
+      if (!here() || !client.sendsNow()) {
+        const notAdded = [...missed, ...files.slice(index).map((file) => file.name)];
+        return { notAdded, unsure: true };
+      }
       const file = { name, text, imported: true, ...(onlyNew && { onlyNew }) };
       await client.call("bot.reference.add", { botId, createdBy, ...file });
     } catch (error) {
@@ -278,7 +281,7 @@ async function give(
         return { notAdded, removed: true, ...(lost && { unsure: true }) };
       }
       missed.push(name);
-      lost ||= error instanceof OutcomeUnknownError;
+      lost ||= !(error instanceof EngineRefusal) && !(error instanceof NotAvailable);
     }
   }
   if (!lost) return { notAdded: missed };

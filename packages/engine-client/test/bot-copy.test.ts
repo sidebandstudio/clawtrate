@@ -115,6 +115,7 @@ async function replaceBot(me: Peer, botId: string, name: string) {
   const other = await peer(me.sockets[0]!.requested);
   await until(other.client, () => other.client.bot(botId)?.status === "ready");
   await other.client.command("bot.remove", { botId });
+  await until(other.client, () => other.client.bot(botId)?.status === "removed");
   await other.client.command("bot.purge", { botId });
   await until(other.client, () => other.client.bot(botId) === undefined);
   expect(await bot(other, name, "A different job.")).toBe(botId);

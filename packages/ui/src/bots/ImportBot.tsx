@@ -305,7 +305,8 @@ export function ImportBot({
     const line = removed
       ? removedDuringImport(named, notAdded, unsure)
       : (unsure ? mayBeWithout : madeWithout)(named, notAdded);
-    setPhase({ at: "not-added", botId: removed ? null : botId, line });
+    // With no answer the same id can point at a different bot by the time we reconnect.
+    setPhase({ at: "not-added", botId: removed || unsure ? null : botId, line });
     setSaid(line);
   };
   const halfWay = (added: Added, why: HalfWayAt) => {

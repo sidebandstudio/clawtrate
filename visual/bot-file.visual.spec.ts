@@ -552,8 +552,9 @@ for (const size of SHOWN)
       );
       await dialog.getByTestId("import-add").click();
       await expect(dialog.getByTestId("import-not-added")).toHaveText(
-        "Robin was made, but trip.txt may not have been added. Look on its Knowledge page.",
+        "Robin was made, but trip.txt may not have been added.",
       );
+      await expect(dialog.getByRole("button", { name: "Open", exact: true })).toHaveCount(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`import-bot-unsure-${size.name}.png`);
     });
