@@ -1885,6 +1885,21 @@ describe("Mac computer use at launch", () => {
     };
   }
 
+  it("#7039: the local and linked Mac hosts follow only the menu bar item's own menu", async () => {
+    const host = await launch({ hidden: false });
+    await host.connect();
+    const tracking = host.remote.mock.calls[0]![5]!;
+    expect(host.local.mock.calls[0]![6]).toBe(tracking);
+    const item = recorded.tray as unknown as { emit(name: string): void };
+    const before = tracking.signal;
+    expect(before.aborted).toBe(false);
+    item.emit("menu-will-show");
+    expect(before.aborted).toBe(true);
+    item.emit("menu-will-close");
+    expect(tracking.signal.aborted).toBe(false);
+    quit();
+  });
+
   it("#3348: an ordinary build cannot start a Mac host from a launch argument", async () => {
     const { computerMode } = await import("../src/main/computer-mode.ts");
     expect(computerMode("darwin", true, "production")).toBe("local");

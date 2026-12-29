@@ -3,6 +3,45 @@ import type { macPipe } from "./preview.ts";
 
 /** The person has stopped once nobody has used the keyboard or the mouse for this long. */
 const QUIET_MS = 3000;
+
+/** Only the item's own native menu drives this. Opening it also ends input already on its way. */
+export function macMenuTracking() {
+  let opening = new AbortController();
+  let openedAt = 0;
+  let closedAt = -Infinity;
+  let changes = 0;
+  return {
+    get signal() {
+      return opening.signal;
+    },
+    get changes() {
+      return changes;
+    },
+    get closedAt() {
+      return closedAt;
+    },
+    show() {
+      if (opening.signal.aborted) return;
+      changes++;
+      openedAt = macTime();
+      opening.abort();
+    },
+    close() {
+      if (!opening.signal.aborted) return;
+      changes++;
+      closedAt = macTime();
+      opening = new AbortController();
+    },
+    /** A missing close must neither free the driver nor hold the call indefinitely. */
+    hold() {
+      if (!opening.signal.aborted) return;
+      return macTime() - openedAt < 5 * 60_000 ? "open" : "expired";
+    },
+  };
+}
+
+export type MacMenu = ReturnType<typeof macMenuTracking>;
+
 /** The driver's own input can still arrive this long after it answers. */
 const MARGIN_MS = 200;
 /**
@@ -96,7 +135,9 @@ function countsOf(action: Sent): Partial<Counts> {
  * person, for as long as macOS drops the input. One that stays open doesn't. While the helper can't
  * answer, nothing is the person's, so nothing waits.
  */
-export function personWatch(read: ReadInputUse) {
+export function personWatch(read: ReadInputUse, menu?: MacMenu) {
+  let menuChanges = menu?.changes ?? 0;
+  let inMenu = false;
   let last: InputUse | undefined;
   let owed: Partial<Counts> = {};
   let text = false;
@@ -137,14 +178,24 @@ export function personWatch(read: ReadInputUse) {
       personAt = undefined;
       return false;
     }
+    // A menu takes the pointer while it tracks. Allow one press per show or dismissal,
+    // never a key, scroll, extra click, or any input newer than the close.
+    const transitions = (menu?.changes ?? 0) - menuChanges;
+    menuChanges += transitions;
+    const lastInput = asked - use.idle;
+    inMenu = !!menu && (menu.signal.aborted || lastInput <= menu.closedAt);
+    let presses = inMenu ? transitions : 0;
     let more = false;
     for (const kind of KINDS) {
       const rise = before ? Math.max(0, use[kind] - before[kind]) : 0;
       const due = owed[kind] ?? 0;
-      more ||= rise > due;
+      const extra = Math.max(0, rise - due);
+      if (kind === "left" || kind === "right") presses -= extra;
+      else if (kind !== "move" || !(menu?.signal.aborted || (inMenu && transitions > 0)))
+        more ||= extra > 0;
       owed[kind] = Math.max(0, due - rise);
     }
-    const person = more || (!sending && asked - use.idle > own);
+    const person = more || presses < 0 || (!sending && !inMenu && lastInput > own);
     if (person) personAt = macTime() - use.idle;
     return person;
   }
@@ -152,7 +203,8 @@ export function personWatch(read: ReadInputUse) {
   return {
     /** With each picture, so that a session that opens or closes after it is noticed. */
     async looked(signal: AbortSignal): Promise<void> {
-      changed(await read(signal).catch(() => undefined));
+      if (menu) await look(signal);
+      else changed(await read(signal).catch(() => undefined));
     },
     /** Right before the driver sends something: whether the person has just used the Mac. */
     async busy(signal: AbortSignal): Promise<boolean> {
@@ -187,6 +239,8 @@ export function personWatch(read: ReadInputUse) {
     /** While the bot waits, so any input is the person's. */
     async quiet(signal: AbortSignal): Promise<boolean> {
       await look(signal);
+      if (last && inMenu)
+        return (personAt === undefined || macTime() - personAt >= QUIET_MS) && !dropping();
       return !last || (last.idle >= QUIET_MS && !dropping());
     },
     /** Whether the person did anything after `time`, or a session opened or closed. */

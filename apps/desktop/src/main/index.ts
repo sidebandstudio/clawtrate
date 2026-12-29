@@ -1128,6 +1128,7 @@ function localComputer(stopped?: () => void) {
     (url) => shell.openExternal(url),
     stopped,
     keyboard,
+    menuItem.tracking,
   );
 }
 
@@ -2453,7 +2454,9 @@ const computer =
           acceptComputer(
             socket,
             (stop, waits) =>
-              botComputer(installedComputer(APP_ID, helpers(), stop, keyboard, waits)),
+              botComputer(
+                installedComputer(APP_ID, helpers(), stop, keyboard, waits, menuItem.tracking),
+              ),
             macActivity,
             ended,
           ),

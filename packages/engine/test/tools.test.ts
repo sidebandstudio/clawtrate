@@ -2318,6 +2318,76 @@ if (process.argv[2] === "serve") {
   const KEY = { action: "key", keys: "enter" };
 
   it.each(["direct", "linked"])(
+    "#7039: reading the menu past the ordinary timeout never announces a wait or ends the run (%s)",
+    async (path) => {
+      const { clockMac, menu, use, landed, call, kinds, quiets } = await atTheMac(path);
+      use("left");
+      menu.show();
+      clockMac.second = (count) => {
+        use();
+        if (count === 125) {
+          use("left");
+          menu.close();
+        }
+      };
+      expect((await call("computer", KEY)).error).toBe(false);
+      expect(quiets()).toBe(125);
+      expect(kinds()).toEqual([{ kind: "bot", name: "Ada", stop: undefined }]);
+      expect(landed).toEqual([["TextEdit", "enter"]]);
+    },
+  );
+
+  it.each(["direct", "linked"])(
+    "#7039: a click overtaken by the menu is uncertain and never repeated (%s)",
+    async (path) => {
+      const { mac, menu, landed, call } = await atTheMac(path);
+      mac.clicking = () => menu.show();
+      const click = { action: "click", x: 120, y: 40 };
+      expect(await call("computer", click)).toEqual({
+        error: true,
+        text: "Your last input may not have arrived. Take a fresh screenshot before continuing.",
+      });
+      menu.close();
+      expect((await call("computer", click)).text).toBe(
+        "Take a fresh screenshot before continuing.",
+      );
+      expect(landed).toEqual([["TextEdit", "click"]]);
+    },
+  );
+
+  it.each(["Stop", "Take control"])(
+    "#7039: %s from the menu ends the hold without letting the pending key through",
+    async (how) => {
+      const { menu, landed, call, clockMac, activity, e } = await atTheMac();
+      menu.show();
+      const socket = new AbortController();
+      clockMac.second = async () => {
+        menu.close();
+        if (how === "Stop") activity.mock.lastCall![0]!.stop();
+        else {
+          const control = e.tools.computer!["computer.control"] as DirectCall;
+          await control({ take: true }, socket.signal);
+          await control({ take: false }, socket.signal);
+        }
+      };
+      expect((await call("computer", KEY)).text).toBe(
+        how === "Stop"
+          ? "Computer use stopped."
+          : "Control returned. Take a fresh screenshot before continuing.",
+      );
+      expect(landed).toEqual([]);
+    },
+  );
+
+  it("#7039: a missing menu close falls back to the bounded wait and never sends a key", async () => {
+    const { menu, landed, call, kinds } = await atTheMac();
+    menu.show();
+    expect((await call("computer", KEY)).text).toContain("You're using the bot's computer.");
+    expect(kinds()).toContainEqual({ kind: "bot", name: "Ada", waiting: true, stop: undefined });
+    expect(landed).toEqual([]);
+  });
+
+  it.each(["direct", "linked"])(
     "#4626: a bot waits while the person uses the Mac, then has to look again (%s)",
     async (path) => {
       const { clockMac, use, landed, e, taskId, call, told, kinds } = await atTheMac(path);

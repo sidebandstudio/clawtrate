@@ -3,7 +3,7 @@ import type { ComputerHost, ComputerSession } from "../computer.ts";
 import { startDriver } from "./driver.ts";
 import { macComputer } from "./host.ts";
 import { keyboardOf, outsideClawtrate, type HeldKeyboard } from "./own-window.ts";
-import { inputUse } from "./person.ts";
+import { inputUse, type MacMenu } from "./person.ts";
 import { macPipe, screenPreview } from "./preview.ts";
 
 function availability(reply: string) {
@@ -27,6 +27,7 @@ export function installedComputer(
   held?: HeldKeyboard,
   /** Whether the engine knows what it means that a bot waits for the person. */
   waits: () => boolean = () => true,
+  menu?: MacMenu,
 ): ComputerHost {
   const helper = { paired: join(helpers, "ClawtrateConsole") };
   const start = (signal: AbortSignal) =>
@@ -86,6 +87,7 @@ export function installedComputer(
       viewer,
       viewer ? undefined : keyboardOf(held, probe),
       viewer ? undefined : async (signal) => (waits() ? use(signal) : undefined),
+      viewer ? undefined : menu,
     );
     return {
       perform: host.perform,

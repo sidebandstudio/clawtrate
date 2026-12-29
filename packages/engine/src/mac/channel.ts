@@ -52,6 +52,8 @@ const actor = z.union([
  * that knows both has answered.
  */
 export const KNOWS_PERSON_FROM = 1_000_000;
+// Only this generation understands a menu hold or an interrupted driver call.
+export const KNOWS_MENU_FROM = 2_000_000;
 
 // Each direction has a closed vocabulary. No paths, launch arguments, raw driver commands
 // or persisted frames cross the private stream.
@@ -76,7 +78,15 @@ export function show({ stop: _stop, ...actor }: ComputerActivity): Request {
   return { op: "show", actor };
 }
 
+const typed = z
+  .strictObject({ count: z.int().min(0), unsure: z.literal(true).optional() })
+  .optional();
 const result = z.union([
+  z.strictObject({
+    status: z.literal("person"),
+    menu: z.enum(["open", "interrupted"]).optional(),
+    typed,
+  }),
   z.strictObject({
     status: z.enum([
       "ready",
@@ -92,9 +102,8 @@ const result = z.union([
       "capture-failed",
       "dialog",
       "own-window",
-      "person",
     ]),
-    typed: z.strictObject({ count: z.int().min(0), unsure: z.literal(true).optional() }).optional(),
+    typed,
   }),
   z.strictObject({
     status: z.literal("frame"),
