@@ -84,8 +84,9 @@ const transcript = (run: Run, progress = false) => {
   } as unknown as Transcript;
 };
 
-/** `kept`: what this person can't write to: the chat, or its bot. */
-async function mount(run: Run, engine: string | null = null, kept: "chat" | "bot" | null = null) {
+/** What keeps this person from writing: the chat, its bot, the connection or an unmarked device. */
+type Kept = "chat" | "bot" | "connection" | "device";
+async function mount(run: Run, engine: string | null = null, kept: Kept | null = null) {
   const invoked: BridgeCommand[] = [];
   const connection = {
     ...initialState.connection,
@@ -93,6 +94,8 @@ async function mount(run: Run, engine: string | null = null, kept: "chat" | "bot
     engine: true as const,
     computer: "this Mac",
     connectedAt: NOW,
+    canOperate: kept !== "connection",
+    ...(kept === "device" && { onlyReads: true as const }),
     ...(engine !== null && { gatewayId: engine }),
   };
   const bot = { ...OTTO, ...(kept === "bot" && { cantChat: true as const }) };
@@ -294,7 +297,7 @@ describe("a run a restart found at work", () => {
     expect(limit.reason).toContain(GO_ON);
   });
 
-  for (const kept of ["chat", "bot"] as const)
+  for (const kept of ["chat", "bot", "connection", "device"] as const)
     it(`#7315: never says to send a message where this person can't (${kept})`, async () => {
       const run = recovered({ outcome: "unknown", action: true });
       const { renderer } = await mount(run, null, kept);
