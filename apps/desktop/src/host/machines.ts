@@ -342,6 +342,7 @@ export type MachinesOptions = {
  * Each of these is the one function its button calls, for a later caller to make the same change.
  */
 export type MachinesRuntime = OtherComputerRuntime & {
+  afterWake(): void;
   found(): ReturnType<typeof foundMachines>;
   /**
    * Where `ssh` goes for a machine found, in one line: its host, with the user when it isn't this
@@ -513,11 +514,10 @@ type Held = {
   dial(link: EngineLink): EngineSocket | null;
   /** Whether the engine it leads to shows `key`, on a connection that says nothing. */
   shows(key: string): Promise<boolean>;
-  /**
-   * Only where each dial is a stream of its own: nothing there drops by itself, so a client that
-   * lost its connection says so, and the machine reconnects over SSH.
-   */
-  dropped?: () => void;
+  /** Each dial opens a stream of its own, with no socket to dial again through. */
+  streams: boolean;
+  /** Retire this forward and reconnect over SSH, only if it is still the one held. */
+  dropped(): void;
 };
 
 /** One try's watch over the checks Tailscale SSH holds its calls and dials at (`watch`). */
@@ -1333,7 +1333,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     // update, on an even, short wait until its welcome or the restart's wait ends; after any other
     // drop, on the usual waits, each failed dial doubling the next. A drop of the forward itself
     // reconnects over SSH, as before, and Try now does at once. So does any drop where each dial is an
-    // `ssh` of its own.
+    // `ssh` of its own. A silent socket also retires its forward, which may be open but dead.
     let dial: ReturnType<typeof setTimeout> | undefined;
     let failed = 0;
     let was = followed?.state.connection.status;
@@ -1354,7 +1354,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       }
       was = status;
       if (dial !== undefined || !waiting(on)) return;
-      if (machine.forward?.dropped) return machine.forward.dropped();
+      if (on.linkCheck === "checking") return;
+      if (machine.forward && (machine.forward.streams || on.linkCheck === "silent"))
+        return machine.forward.dropped();
       const forRestart = restarts(machine, on);
       const wait = forRestart ? restartRetryMs : Math.min(retryFirstMs * 2 ** failed, RETRY_MAX_MS);
       failed = forRestart ? 0 : failed + 1;
@@ -1645,6 +1647,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       open: (url) => dials.get(client)!(url),
       here,
       reconnect: false,
+      liveness: true,
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
@@ -1968,6 +1971,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const openMs = pair === undefined ? joinWaitMs : FORWARD_TIMEOUT_MS;
     const held: Held = {
       close: made.close,
+      streams: pair !== undefined,
+      dropped,
       dial: (link) =>
         // A URL leaves out the port its scheme has anyway.
         Number(new URL(link.url).port || 80) === made.enginePort ? way(url, link.key!) : null,
@@ -2142,6 +2147,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         here,
         waits: true,
         reconnect: false,
+        liveness: true,
         fileLimits: ENGINE_SEND_LIMITS,
         showsFiles: true,
         showsMailFiles: true,
@@ -2185,7 +2191,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     }
     // A forward that drops by itself is closed, and the machine reconnects by itself, in a wait of
     // its own. The app's own close takes it out of `forward` first.
-    const dropped = () => {
+    function dropped() {
       if (machine.forward !== held) return;
       machine.forward = null;
       leaveEndedCheck(machine);
@@ -2193,8 +2199,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       machine.waitSince = Date.now();
       machine.gaveUp = null;
       reconnect(machine);
-    };
-    if (pair !== undefined) held.dropped = dropped;
+    }
     // The new connection would hold it, and through it every way before that one.
     ownWay = undefined;
     const before = { client: machine.client, forward: machine.forward, kept: machine.kept };
@@ -2433,6 +2438,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     return (machine.update?.state ?? on?.state.engineUpdate)?.phase === "restarting";
   }
 
+  let nextSilentTry = 0;
   /**
    * Reconnects a machine by itself, with this device's session only, waiting longer after each
    * failed try (`now`: at once, as Try now; nothing more while a try is under way). Never once that
@@ -2443,6 +2449,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * Tailscale's check held a try unanswered. Try now starts a new wait.
    */
   function reconnect(machine: Machine, now = false, quiet = false) {
+    if (machine.forward && machine.client?.linkCheck === "checking") {
+      machine.pressed = false;
+      return;
+    }
     if (now) machine.update?.pressed();
     // Try now after it gave up: a new wait, from the press; a quiet try under way is its first.
     if (now && machine.gaveUp !== null && machine.kept && !machine.revoked && !closed) {
@@ -2536,7 +2546,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (now) void go();
     else if (quiet) machine.retry = setTimeout(() => void go(), quietRetryMs);
     else {
-      const wait = Math.min(retryFirstMs * 2 ** machine.attempt, RETRY_MAX_MS);
+      let wait = Math.min(retryFirstMs * 2 ** machine.attempt, RETRY_MAX_MS);
+      // Several checks can expire together after sleep. Space their first SSH starts apart.
+      if (machine.attempt === 0 && machine.client?.linkCheck === "silent") {
+        const at = performance.now();
+        wait = Math.max(wait, Math.ceil(nextSilentTry - at));
+        nextSilentTry = at + wait + 250;
+      }
       machine.retryAt = Date.now() + wait;
       machine.retry = setTimeout(() => void go(), wait);
     }
@@ -2844,7 +2860,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (each.client?.state.connection.status !== "connected") continue;
       // Over streams the key kept says it: what is connected opened only at the engine that shows
       // it. A stream for this would sign in anew, and go where the name leads by now.
-      if (each.forward?.dropped) {
+      if (each.forward?.streams) {
         if (each.kept?.key !== link.key) continue;
       } else {
         const socket = each.forward?.dial(link);
@@ -3281,6 +3297,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
 
   const runtime: MachinesRuntime = {
+    afterWake() {
+      if (closed) return;
+      for (const machine of machines)
+        if (machine.forward && !machine.revoked && !machine.removing) machine.client?.afterWake();
+    },
     client: {
       store,
       get state() {

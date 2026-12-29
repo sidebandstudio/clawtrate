@@ -6,6 +6,9 @@ import type { SecretBox } from "@clawtrate/core/node";
 import { startEngine } from "@clawtrate/engine";
 import {
   createEngineClient,
+  NOT_CONNECTED,
+  PING_AFTER_MS,
+  SILENT_MS,
   type EngineClient,
   engineLink,
   type EngineSocket,
@@ -34,12 +37,15 @@ import {
   type ComputerStore,
 } from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
+import { throughSocket } from "../../src/host/machine-socket.ts";
 import { pairingId } from "../../src/host/saved-view.ts";
 import { answerMachineCommand } from "../../src/main/machine-commands.ts";
 import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
 import {
   agents,
   boxTransport,
+  chat,
+  heldWaits,
   engineBox,
   PKG,
   seedBox,
@@ -281,6 +287,133 @@ async function four() {
   );
   return { local, box, mini, fakes, studio, office, files, runtime };
 }
+
+describe("an open SSH forward that stops carrying traffic", () => {
+  async function setup(...retries: number[]) {
+    vi.useFakeTimers({ toFake: ["Date", "performance"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const waits = heldWaits(PING_AFTER_MS, 5_000, ...retries);
+    const { transport, fakes, mini } = await twoBoxes();
+    const sockets: EngineSocket[] = [];
+    const runtime = await app(
+      await thisMac(),
+      transport,
+      keptFiles(),
+      undefined,
+      undefined,
+      [],
+      {},
+      {
+        open: showingNoKey((path, url) => {
+          const socket = throughSocket(path, url);
+          sockets.push(socket);
+          return socket;
+        }),
+      },
+    );
+    await addMachine(runtime, "box");
+    await addMachine(runtime, "mini");
+    await switchTo(runtime, "mini", "Bea");
+    const clients = await connectedEach(runtime);
+    const socket = sockets.at(-1)!;
+    return { runtime, fakes, clients, socket, sockets, mini, waits };
+  }
+
+  it("#6092: on wake each machine waits for an answer, replaces a silent forward and keeps a message once", async () => {
+    const { runtime, fakes, clients, socket, mini, waits } = await setup();
+    const { send, received } = await chat(runtime, mini.owner);
+    socket.onmessage = () => {};
+    const sent = send("Water the roses").then(
+      () => "sent",
+      (error: unknown) => error,
+    );
+    await received("Water the roses");
+    const writes: string[] = [];
+    socket.send = (data) => writes.push(data);
+    vi.setSystemTime(Date.now() + 3_600_000);
+    runtime.afterWake();
+    runtime.afterWake();
+    expect(runtime.client.state.connection.status).toBe("reconnecting");
+    expect(entries(runtime).map((entry) => entry.connected)).toEqual([false, false]);
+    await expect(send("And the beans")).rejects.toThrow(NOT_CONNECTED);
+    expect(writes).toEqual([JSON.stringify({ t: "ping" })]);
+    await until(clients.box!.store, (state) => state.connection.status === "connected");
+    expect(clients.mini!.sendsNow()).toBe(false);
+    expect(fakes.box.forwards).toHaveLength(1);
+    vi.advanceTimersByTime(5_000);
+    waits.pass(5_000);
+    await connectedEach(runtime);
+    expect(fakes.mini.forwards).toHaveLength(2);
+    expect(await sent).toBe("sent");
+    await send("And the beans");
+    expect(await received("And the beans")).toBe(1);
+    expect(await received("Water the roses")).toBe(1);
+  });
+
+  it("#6092: a late reply from before sleep cannot stand in for the wake check, and a slow reply keeps the tunnel", async () => {
+    const { runtime, fakes, socket, waits } = await setup();
+    const hear = socket.onmessage!;
+    socket.onmessage = () => {};
+    socket.send = () => {};
+    vi.advanceTimersByTime(PING_AFTER_MS);
+    waits.pass(PING_AFTER_MS);
+    runtime.afterWake();
+    const pong = { data: JSON.stringify({ t: "pong" }) } as never;
+    hear(pong);
+    expect(runtime.client.state.connection.status).toBe("reconnecting");
+    vi.advanceTimersByTime(4_900);
+    hear(pong);
+    expect(runtime.client.state.connection.status).toBe("connected");
+    vi.advanceTimersByTime(100);
+    waits.pass(5_000);
+    expect(runtime.client.state.connection.status).toBe("connected");
+    expect(fakes.mini.forwards).toHaveLength(1);
+  });
+
+  it("#6092: waking again without a network leaves the staggered SSH retries and backoff alone", async () => {
+    const { runtime, fakes, sockets, waits } = await setup(50, 100, 300);
+    for (const socket of sockets) socket.send = () => {};
+    for (const fake of Object.values(fakes)) {
+      fake.say.down = true;
+      fake.calls.length = 0;
+    }
+    runtime.afterWake();
+    vi.advanceTimersByTime(5_000);
+    waits.pass(5_000);
+    const tries = () =>
+      Object.values(fakes).map((fake) => fake.calls.filter((call) => call === "status").length);
+    runtime.afterWake();
+    expect(tries()).toEqual([0, 0]);
+    waits.pass(50);
+    await later(0);
+    expect(tries()).toEqual([1, 0]);
+    runtime.afterWake();
+    waits.pass(50);
+    await later(0);
+    expect(tries()).toEqual([1, 0]);
+    waits.pass(100);
+    waits.pass(300);
+    await until(runtime.client.store, (state) => state.connection.wait?.failed === 1);
+    expect(tries()).toEqual([2, 1]);
+  });
+
+  it("#6092: without a wake event an idle SSH machine is checked and a silent tunnel is replaced", async () => {
+    const { runtime, fakes, socket, waits } = await setup();
+    socket.onmessage = () => {};
+    const writes: string[] = [];
+    socket.send = (data) => writes.push(data);
+    for (let ms = PING_AFTER_MS; ms < SILENT_MS; ms += PING_AFTER_MS) {
+      vi.advanceTimersByTime(PING_AFTER_MS);
+      waits.pass(PING_AFTER_MS);
+    }
+    expect(writes).toContain(JSON.stringify({ t: "ping" }));
+    vi.advanceTimersByTime(SILENT_MS % PING_AFTER_MS);
+    waits.pass(SILENT_MS % PING_AFTER_MS);
+    expect(runtime.client.state.connection.status).toBe("reconnecting");
+    await connectedEach(runtime);
+    expect(fakes.mini.forwards).toHaveLength(2);
+  });
+});
 
 describe("several computers", () => {
   it("keeps two machines over SSH and two computers by setup code, each reachable on its own", async () => {

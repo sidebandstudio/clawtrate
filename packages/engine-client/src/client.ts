@@ -321,11 +321,10 @@ export type EngineClientOptions = {
    */
   holdsQueued?: boolean;
   /**
-   * For the local owner's client (#2576): an engine that sends nothing on an open connection is
-   * asked with a `ping` after `PING_AFTER_MS`, and again as long after while it stays silent; one
-   * that sends no frame at all for `SILENT_MS`, or doesn't welcome a dial made after the first
-   * welcome within it, is let go as a drop is, except that no command or call that went is sent
-   * again (`silenced`). Off, nothing is watched, as before.
+   * An engine that sends nothing on an open connection is asked with a `ping` after
+   * `PING_AFTER_MS`, and again as long after while it stays silent. One that sends no frame for
+   * `SILENT_MS`, or doesn't welcome a dial made after the first welcome within it, is let go as
+   * a drop is, except that no command or call that went is sent again (`silenced`).
    */
   liveness?: boolean;
   /**
@@ -365,6 +364,10 @@ export interface EngineClient extends HostClient {
    * read on connecting, on connecting again or to catch up brought.
    */
   handlingEvent(): boolean;
+  /** Check the open connection after sleep. A second wake leaves a check under way alone. */
+  afterWake(): void;
+  /** A host with its own transport waits during a check and replaces the transport on silence. */
+  readonly linkCheck: "checking" | "silent" | null;
   suspend(): void;
   /**
    * Lets go of the socket as a drop does, but dials nothing until `retry`: a command that went
@@ -783,7 +786,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** Stops the silence watch on the socket in use (`liveness`). */
   let unwatch: (() => void) | null = null;
   /** Tells that watch a frame came after the welcome, which starts its count of silence again. */
-  let heard: (() => void) | null = null;
+  let heard: ((pong: boolean) => void) | null = null;
+  let afterWake: (() => void) | null = null;
+  let linkCheck: EngineClient["linkCheck"] = null;
   /** Tells it a piece of a long frame came: the engine is there, the frame isn't whole yet. */
   let arriving: (() => void) | null = null;
   /**
@@ -1051,7 +1056,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return receive(whole, on, long);
     }
     // Only once welcomed does a frame count as the engine answering: the welcome starts that.
-    if (ready) heard?.();
+    if (ready) heard?.(frame.t === "pong");
     switch (frame.t) {
       case "welcome": {
         if (pair !== null && frame.device !== undefined && "pair" in options) {
@@ -1416,9 +1421,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     // A socket never welcomed took no command: its end, silent or not, neither spends nor revokes
     // the one resend a command cut off before it still has (#2578).
     const wasWelcomed = ready;
+    const checking = linkCheck === "checking";
     stopWatching();
     socket = null;
     ready = false;
+    if (how === "silent" || checking) linkCheck = "silent";
     if (how === "silent") from.close();
     if (joinWaiting) return endJoin("closed");
     if (address === null) return;
@@ -1454,6 +1461,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     let deadline = elapsed() + SILENT_MS;
     let nextPing = elapsed() + PING_AFTER_MS;
     let extended = false;
+    // Pongs come in order. A reply already in the socket before sleep cannot clear the wake check.
+    let outstanding = 0;
+    const ping = () => {
+      outstanding++;
+      send({ t: "ping" });
+    };
     let cancel = () => {};
     /** When the look waited for now is due. */
     let due = 0;
@@ -1470,7 +1483,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         return false;
       }
       if (probe || at >= nextPing) {
-        if (ready) send({ t: "ping" });
+        if (ready) ping();
         nextPing = at + PING_AFTER_MS;
       }
       return true;
@@ -1494,7 +1507,28 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       next();
       return true;
     };
-    heard = () => {
+    afterWake = () => {
+      if (!ready || linkCheck === "checking") return;
+      if (on.readyState !== OPEN) return dropped(on, "silent");
+      cancel();
+      linkCheck = "checking";
+      // The system's monotonic clock can stand still during sleep. Start a fresh wait here.
+      deadline = elapsed() + 5_000;
+      nextPing = deadline;
+      extended = true;
+      next();
+      connection({ status: "reconnecting", retryAt: null });
+      if (socket === on) ping();
+    };
+    heard = (pong) => {
+      if (pong && outstanding > 0) outstanding--;
+      if (linkCheck === "checking") {
+        if (!pong || outstanding !== 0) return;
+        linkCheck = null;
+        // Leaving connected cleared the accounts and service links. Read them again on this socket.
+        send(shellFollow);
+        connection({ status: "connected" });
+      }
       const at = elapsed();
       deadline = at + SILENT_MS;
       nextPing = at + PING_AFTER_MS;
@@ -1502,6 +1536,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     };
     // A piece keeps the socket and takes no ping back: the engine hears from this app meanwhile too.
     arriving = () => {
+      if (linkCheck === "checking") return;
       deadline = elapsed() + SILENT_MS;
       extended = false;
     };
@@ -1510,6 +1545,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   function stopWatching() {
     unwatch?.();
     unwatch = null;
+    afterWake = null;
+    linkCheck = null;
     heard = null;
     arriving = null;
     stillWatched = null;
@@ -1673,6 +1710,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       ? null
       : (frame: ClientFrame) => {
           if (!ready || socket?.readyState !== OPEN) return false;
+          if (linkCheck === "checking" && frame.t !== "read") return false;
           send(frame);
           return true;
         };
@@ -1882,6 +1920,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return store.get();
     },
     handlingEvent: () => live,
+    afterWake: () => afterWake?.(),
+    get linkCheck() {
+      return linkCheck;
+    },
     get engineKey() {
       const key: unknown = ready ? said?.key : undefined;
       return typeof key === "string" && PIN_PATTERN.test(key) ? key : null;
