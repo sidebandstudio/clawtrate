@@ -349,6 +349,7 @@ describe("app history", () => {
     const restored = { ...change, change: 5, op: "add", restored: true, undoable: false };
     send.mockResolvedValueOnce({ changes: [restored], next: 5 });
     await history("What changed");
+    expect(byId("app-history")[0]!.props.edges).not.toContain("bottom");
     expect(text()).toContain("Restored Squat");
     expect(text()).toContain("You · ");
     expect(byId("app-undo-5")).toHaveLength(0);
@@ -407,6 +408,7 @@ describe("app history", () => {
       .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce({ changes: [], next: null });
     await history("What changed", withApps([sets], { canManage: false }));
+    expect(byId("app-undo-4")[0]!.parent!.type).toBe("HStack");
     await press("app-undo-4");
     expect(send).toHaveBeenLastCalledWith({ type: "readAppActivity", appId: sets.id, stamp });
     expect(text()).toContain("No recent changes");
@@ -419,6 +421,7 @@ describe("app history", () => {
     expect(text()).toContain("Current");
     expect(text()).not.toContain("Proposal");
     expect(byId("app-preview-2")).toHaveLength(0);
+    expect(byId("app-preview-1")[0]!.parent!.type).toBe("HStack");
     await press("app-preview-1");
     await press("app-history-done");
     expect(view.root.findAll(ofType("AppFrame"))).toHaveLength(0);
@@ -446,6 +449,12 @@ describe("app history", () => {
     expect(text()).toContain("Meals");
     expect(byId("app-restore-Meals")).toHaveLength(0);
     expect(byId("app-purge-Meals")).toHaveLength(0);
+    const buttonsRow = byId("app-restore-Sets")[0]!.parent!;
+    expect(buttonsRow.type).toBe("HStack");
+    expect(buttonsRow.findAll(ofType("Button")).map((b) => b.props.label)).toEqual([
+      "Restore",
+      "Delete for good",
+    ]);
     await press("app-restore-Sets");
     expect(send).toHaveBeenCalledWith({ type: "restoreApp", appId: sets.id, stamp });
     expect(byId("app-restore-Sets")).toHaveLength(0);

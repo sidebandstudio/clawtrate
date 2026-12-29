@@ -6,7 +6,15 @@ import {
   type ClawtrateState,
   type RemovedApp,
 } from "@clawtrate/core";
-import { Button as UIButton, Host, List, Section, Text as UIText, VStack } from "@expo/ui/swift-ui";
+import {
+  Button as UIButton,
+  Host,
+  HStack,
+  List,
+  Section,
+  Text as UIText,
+  VStack,
+} from "@expo/ui/swift-ui";
 import {
   accessibilityLabel,
   background,
@@ -15,13 +23,14 @@ import {
   disabled,
   font,
   foregroundStyle,
+  frame,
   listRowBackground,
   listStyle,
   scrollContentBackground,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Alert, View } from "react-native";
+import { Alert, useWindowDimensions, View } from "react-native";
 import { activityValue, entryFacts, verb, who } from "../../../../packages/ui/src/apps/words.ts";
 import { clockTime, listDay } from "../../../../packages/ui/src/format.ts";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
@@ -29,7 +38,7 @@ import { Button, Name, Txt } from "../components/ui.tsx";
 import { activityDays, appRights, APPS_WORDS as W } from "../presentation/apps.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { accessibilitySize, S, TOUCH, useTheme } from "../theme/index.ts";
 
 const AppFrame = lazy(() => import("../components/AppFrame.tsx"));
 
@@ -137,6 +146,9 @@ export function AppHistory({
       { userInterfaceStyle: scheme },
     );
 
+  const { fontScale } = useWindowDimensions();
+  const Row = accessibilitySize(fontScale) ? VStack : HStack;
+  const details = [frame({ maxWidth: Infinity, alignment: "leading" })];
   const section = [listRowBackground(c["bg-bubble"])];
   const title = (text: string) => (
     <UIText modifiers={[font({ textStyle: "body", weight: "semibold" }), foregroundStyle(c.text)]}>
@@ -177,7 +189,7 @@ export function AppHistory({
                   {title(name)}
                   {line(W.expires(listDay(app.purgedAt)))}
                   {use && manage && !app.readOnly && (
-                    <>
+                    <Row spacing={8}>
                       {button(
                         `app-restore-${app.id}`,
                         W.restore,
@@ -185,7 +197,7 @@ export function AppHistory({
                         () => void run({ type: "restoreApp", appId: app.id, stamp }),
                       )}
                       {button(`app-purge-${app.id}`, W.purge, name, () => purge(app))}
-                    </>
+                    </Row>
                   )}
                 </VStack>
               </Section>
@@ -215,17 +227,19 @@ export function AppHistory({
               {group.map(({ change, at, by, op, restored, title: entry, fields, undoable }) => {
                 const name = redact(`${restored ? "Restored" : verb[op]} ${entry}`);
                 return (
-                  <VStack key={change} alignment="leading" spacing={4}>
-                    {title(name)}
-                    {op === "update"
-                      ? fields.map(({ label, type, before, value }, index) =>
-                          line(
-                            `${label} from ${activityValue(type, before!, value)} to ${activityValue(type, value, before)}`,
-                            index,
-                          ),
-                        )
-                      : fields.length > 0 && line(entryFacts(fields))}
-                    {line(`${who(by)} · ${clockTime(at)}`)}
+                  <Row key={change} spacing={12}>
+                    <VStack alignment="leading" spacing={4} modifiers={details}>
+                      {title(name)}
+                      {op === "update"
+                        ? fields.map(({ label, type, before, value }, index) =>
+                            line(
+                              `${label} from ${activityValue(type, before!, value)} to ${activityValue(type, value, before)}`,
+                              index,
+                            ),
+                          )
+                        : fields.length > 0 && line(entryFacts(fields))}
+                      {line(`${who(by)} · ${clockTime(at)}`)}
+                    </VStack>
                     {use &&
                       !previewing &&
                       undoable &&
@@ -235,7 +249,7 @@ export function AppHistory({
                         name,
                         () => void run({ type: "undoAppChange", appId: appId!, change, stamp }),
                       )}
-                  </VStack>
+                  </Row>
                 );
               })}
             </Section>
@@ -260,13 +274,15 @@ export function AppHistory({
         {used.map(({ n, note, madeAt, madeBy, current }) => {
           const name = redact(note || W.design(n));
           return (
-            <VStack key={n} alignment="leading" spacing={4}>
-              {title(name)}
-              {line(`${who(madeBy)} · ${listDay(madeAt)}, ${clockTime(madeAt)}`)}
+            <Row key={n} spacing={12}>
+              <VStack alignment="leading" spacing={4} modifiers={details}>
+                {title(name)}
+                {line(`${who(madeBy)} · ${listDay(madeAt)}, ${clockTime(madeAt)}`)}
+              </VStack>
               {current
                 ? line(W.current)
                 : button(`app-preview-${n}`, W.preview, name, () => setPreview(n))}
-            </VStack>
+            </Row>
           );
         })}
         {used.length < 2 && line(W.noDesigns)}
@@ -274,7 +290,12 @@ export function AppHistory({
     );
   };
   return (
-    <ScreenFrame top={false} testID="app-history" style={{ flex: 1, backgroundColor: c.bg }}>
+    <ScreenFrame
+      top={false}
+      bottom={false}
+      testID="app-history"
+      style={{ flex: 1, backgroundColor: c.bg }}
+    >
       <ClockRow
         style={{
           flexDirection: "row",
