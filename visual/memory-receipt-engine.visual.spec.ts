@@ -174,6 +174,17 @@ for (const theme of ["dark", "light"] as const) {
     test.describe(`A memory receipt on the engine at ${size.name}, ${theme}`, () => {
       test.use(contextFor(size, theme));
 
+      test("#7154: a correction stops saying You when a team joins", async ({ page }) => {
+        await onReceipt(page, theme, change("bot"), "put back");
+        const saved = receipt(page).locator(".memory-receipt-saved");
+        await expect(saved).toHaveText("You saved this yesterday.");
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => ({ ...state, hasTeam: true }));
+        });
+        await expect(saved).toHaveText("A person saved this yesterday.");
+      });
+
       test("#3736: shows what the bot's memory said and says now, who gets it, and Undo, which puts it back", async ({
         page,
       }) => {
@@ -182,9 +193,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(card.getByRole("status")).toHaveText(
           "Only Otto gets this, from its next run.",
         );
-        await expect(card.locator(".memory-receipt-saved")).toHaveText(
-          "A person saved this yesterday.",
-        );
+        await expect(card.locator(".memory-receipt-saved")).toHaveText("You saved this yesterday.");
         const undo = card.getByRole("button", { name: `Undo: Otto updated ${NOW_TEXT}` });
         await expect(undo).toBeVisible();
         await page.mouse.move(0, 0);
@@ -240,7 +249,7 @@ for (const theme of ["dark", "light"] as const) {
         );
         await expect(card.locator(".memory-receipt-values dd")).toHaveText([
           WAS,
-          "A person saved this yesterday.",
+          "You saved this yesterday.",
           NOW_TEXT,
         ]);
         await expect(card.getByRole("status")).toHaveCount(0);

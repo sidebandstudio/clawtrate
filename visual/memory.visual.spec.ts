@@ -57,6 +57,20 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
   test.describe(size.name, () => {
     test.use(contextFor(size));
 
+    test("#7154: a memory saved before a team joins no longer names the reader", async ({
+      page,
+    }) => {
+      const memory = await openMemory(page);
+      await expect(memory.getByText("You · Fri")).toBeVisible();
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({ ...state, hasTeam: true }));
+      });
+      await expect(memory.getByText("A person · Fri")).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-team-${size.name}.png`);
+    });
+
     test("F-211: a bot's memory is About you, what it remembers and each conversation's notes, each with who saved it and when", async ({
       page,
     }) => {
@@ -262,7 +276,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await editor.fill(revised);
       await memory.getByRole("button", { name: "Save memory" }).click();
       const item = memory.getByRole("listitem").filter({ hasText: revised });
-      await expect(item.locator("small")).toHaveText("A person · 5:40 PM");
+      await expect(item.locator("small")).toHaveText("You · 5:40 PM");
       await expect(memory.getByText(OLD_ITEM, { exact: true })).toHaveCount(0);
     });
 
@@ -448,7 +462,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await memory.getByRole("button", { name: "Save memory" }).click();
       await expect(
         group(page, "About you").getByRole("listitem").filter({ hasText: "Moving to a new flat" }),
-      ).toContainText("A person · 5:40 PM");
+      ).toContainText("You · 5:40 PM");
       await memory.getByRole("button", { name: "Add something Otto remembers" }).click();
       await memory.getByLabel("Memory text").fill("The archive drive is the blue one.");
       await memory.getByRole("button", { name: "Save memory" }).click();

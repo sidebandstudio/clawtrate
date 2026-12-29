@@ -3,11 +3,13 @@
 
 import {
   engineRowTitle,
+  type ClawtrateState,
   type MemoryEntry,
   type MemoryFile,
   type PersonShown,
 } from "@clawtrate/core";
 import { daysAgo, listDay, rowTime } from "../format.ts";
+import { botListStamp } from "../stamp.ts";
 
 export const ABOUT_YOU = "About you";
 export const ABOUT_YOU_LINE = "Shared with every bot that uses your profile.";
@@ -70,18 +72,27 @@ export function readingStops({ personal, bot, tasks }: MemoryGroups): ReadonlySe
   ]);
 }
 
-/** A human source records no identity today. Only an explicit writer can name the reader. */
-export function memoryWriter(
-  source: Extract<MemoryEntry["source"], { by: "person" }> & PersonShown,
-): string {
+type Writer = Extract<MemoryEntry["source"], { by: "person" }> & PersonShown;
+
+/** A recorded writer takes precedence over what we know about the engine now. */
+export function memoryWriter(source: Writer, alone = false): string {
   if (source.unknown) return "A person";
   if (source.you) return "You";
-  return source.name?.trim() || (source.owner ? "The owner" : "A person");
+  return source.name?.trim() || (source.owner ? "The owner" : alone ? "You" : "A person");
+}
+
+const soleWriter = (source: Writer) => memoryWriter(source, true);
+
+/** Only the shell on this connection can tell us the reader is the only person here. */
+export function memoryWriterFor(state: ClawtrateState) {
+  return state.hasTeam === false && botListStamp(state.connection, state.discovery)
+    ? soleWriter
+    : memoryWriter;
 }
 
 /** The writer, and a bot and conversation by id. A missing bot or conversation gives null. */
 export type MemoryNames = {
-  person?: typeof memoryWriter;
+  person?: (source: Writer) => string;
   bot: (botId: string) => string | null;
   task: (taskId: string) => string | null;
 };

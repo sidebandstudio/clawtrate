@@ -98,7 +98,7 @@
         - button "Forget" [disabled]
       - listitem:
         - paragraph: Prefers short answers with the steps numbered.
-        - text: A person · Fri
+        - text: You · Fri
         - button "Edit" [disabled]
         - button "Forget" [disabled]
     - heading "Otto remembers" [level=4]

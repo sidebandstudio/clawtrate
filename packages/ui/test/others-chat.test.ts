@@ -771,8 +771,8 @@ describe("another person's chat on a shared engine", () => {
       ...{ id, scope: "task", taskId: KEY, file: `memory/tasks/${KEY}.md`, text: `Note ${id}.` },
       ...{ source: { by: "person" }, updatedAt: T0, ...more },
     });
-    const memory = async (more: Partial<MemoryEntry>) => {
-      const state = { ...initialState, connection, bots: [bot] };
+    const memory = async (more: Partial<MemoryEntry>, held: Partial<ClawtrateState> = {}) => {
+      const state = { ...initialState, connection, bots: [bot], ...held };
       const bridge = {
         info,
         getState: () => state,
@@ -797,6 +797,17 @@ describe("another person's chat on a shared engine", () => {
       await act(() => tree.unmount());
       return { shown, buttons: names.filter((name) => ["Edit", "Forget"].includes(name)) };
     };
+
+    it("#7154: You requires a current list from an engine without a team", async () => {
+      const { gatewayId, target, connectedAt } = connection;
+      const discovery = { ...initialState.discovery, botsRead: { gatewayId, target, connectedAt } };
+      const alone = { discovery, hasTeam: false };
+      expect((await memory({}, alone)).shown).toContain("You · ");
+      expect((await memory({}, { discovery, hasTeam: true })).shown).toContain("A person · ");
+      expect((await memory({}, { discovery })).shown).toContain("A person · ");
+      const moved = { ...connection, gatewayId: "elsewhere" };
+      expect((await memory({}, { ...alone, connection: moved })).shown).toContain("A person · ");
+    });
 
     it("#7154: a note on another person's chat doesn't say the reader wrote it", async () => {
       const { shown } = await memory({ cantChange: true });

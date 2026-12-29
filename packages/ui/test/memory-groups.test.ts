@@ -75,6 +75,7 @@ describe("a bot's memory groups", () => {
       /^A person · /,
     );
     expect(line({ by: "person", name: "Sam" })).toMatch(/^Sam · /);
+    expect(memoryWriter({ by: "person", name: "Sam" }, true)).toBe("Sam");
     expect(line({ by: "person", owner: true })).toMatch(/^The owner · /);
     expect(line({ by: "person", you: true })).toMatch(/^You · /);
   });

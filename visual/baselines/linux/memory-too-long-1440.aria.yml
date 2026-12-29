@@ -153,7 +153,7 @@
         - button "Forget"
       - listitem:
         - paragraph: Prefers short answers with the steps numbered.
-        - text: A person · Fri
+        - text: You · Fri
         - button "Edit"
         - button "Forget"
     - button "Add something about you": Add
