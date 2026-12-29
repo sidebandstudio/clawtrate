@@ -533,7 +533,6 @@ export function NewBot({
     <Wait>{engineWaitLine(why, connection.computer, systemName(globalThis.navigator))}</Wait>
   );
   const cantMake = connection.status === "connected" && !admin ? "no-manage" : "reconnecting";
-  const [now] = useState(() => Date.now());
   const clock = useUsedUpClock(accounts.accounts);
   const keepFirstDraft = (
     typed: Pick<Draft, "id" | "name" | "job" | "jobs" | "picture" | "request" | "permissions"> &
@@ -1948,8 +1947,8 @@ export function NewBot({
                 onChoose={chooseFirstAccount}
                 disabled={preparing || (held && !stuck)}
                 gatewayLine=""
-                now={now}
-                engine={{ computer, onSetUp, installs }}
+                now={clock}
+                engine={{ computer, onSetUp, installs, showUsedUp: true }}
               />
             </div>
             <div className="b-create-review">
@@ -2277,8 +2276,8 @@ export function NewBot({
           onChoose={choose}
           disabled={!admin || (holding && !stuck)}
           gatewayLine=""
-          now={now}
-          engine={{ computer, onSetUp, installs }}
+          now={clock}
+          engine={{ computer, onSetUp, installs, showUsedUp: true }}
         />
       </div>
     );

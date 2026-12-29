@@ -28,6 +28,7 @@ import {
   act,
   bridgeFor,
   create,
+  drawnText,
   setUpRailWorld,
   textOf,
   waitUntil,
@@ -172,6 +173,7 @@ async function world(agent: Agent, signedOut?: string) {
         ),
       /** The one checked this moment. */
       shown: checked,
+      row: (name: string) => radio(id(name))!,
       checkedIds: () =>
         accounts()
           .filter(({ id }) => radio(id)?.props["aria-checked"] === true)
@@ -356,6 +358,36 @@ it("#7101: a subscription chosen by hand is chosen after a restart with nothing 
     await again.close();
   }
 });
+
+it.each([false, true])(
+  "#7101: a saved subscription shows when it is used up after a restart until it resets (first setup: %s)",
+  async (first) => {
+    const at = await world("codex");
+    await at.before();
+    await at.startOn(WORK);
+    const form = await at.open(first);
+    if (!first) await fill(form);
+    await form.choose(SIDE);
+    if (!first) {
+      await form.back();
+      await form.type("b-name", "");
+      await form.type("b-job", "");
+    }
+    await form.close();
+    restart(at);
+    at.useUp(SIDE);
+    const again = await at.open(first);
+    if (!first) await fill(again);
+    expect(again.shown()).toBe(SIDE);
+    expect(drawnText(again.row(SIDE))).toContain("Used up until");
+    expect(again.row(SIDE).props["aria-label"]).toContain("Used up until");
+    await at.pass(61_000);
+    expect(again.shown()).toBe(SIDE);
+    expect(drawnText(again.row(SIDE))).not.toContain("Used up");
+    expect(again.row(SIDE).props["aria-label"]).not.toContain("Used up");
+    await again.close();
+  },
+);
 
 it("#7101: starters ticked in first setup are ticked after a restart, and none once they were taken off", async () => {
   const at = await world("codex");
