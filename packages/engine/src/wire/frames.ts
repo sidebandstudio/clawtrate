@@ -3939,6 +3939,8 @@ export interface ShellTask extends Task {
    * by this name. Absent while none runs, and from an engine before it.
    */
   runsOn?: { id: string; removed?: { agent: BotAgent; name: string } };
+  /** The turn of it that runs, also while it waits on someone. Absent from an engine before it. */
+  running?: { turnId: string; startedAt: number };
   /**
    * While it waits, runs or is queued: every request of it still open, oldest first, empty when
    * none is. Absent at any other time, from an engine before it, and when it has more open than

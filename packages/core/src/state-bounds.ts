@@ -2122,6 +2122,7 @@ const task = flagged<Task>()({
   updatedAt: NUMBER,
   lastInteractionAt: NUMBER,
   runStartedAt: NUMBER,
+  running: object<NonNullable<Task["running"]>>()({ turnId: ID, startedAt: NUMBER }),
   status: ENUM,
   unread: FLAG,
   isMain: FLAG,
