@@ -803,7 +803,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await page.keyboard.press("Escape");
         const allowed = { status: "answered", answer: { optionId: "allow_once" } };
         const done = transcript(page).getByText(
-          `Clawtrate is installed on ${mac}. Otto can still use it in every task.`,
+          `Clawtrate was installed on ${mac} again. Otto could already use it in every task.`,
           { exact: true },
         );
         for (const status of ["skipped", "closed", "answered"]) {

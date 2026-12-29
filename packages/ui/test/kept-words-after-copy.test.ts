@@ -328,7 +328,7 @@ it("#7301: the disk alone carries a waiting entry through two starts with the sa
   const first = await launch(dir);
   first.store.full = true;
   const sent: [boolean | number, number][] = [];
-  const stop = first.followUnsent((held, lost = 0) => sent.push([held, lost]));
+  const stop = first.followUnsent((held, _keys, lost) => sent.push([held, lost]));
   (await here.open(first)).open(() => {}).receive({ appWrite: set });
   expect(sent.at(-1)).toEqual([true, 1]);
   await first.quit();
@@ -359,7 +359,7 @@ for (const room of ["disk", "browser"])
     const first = await launch(dir);
     vi.useFakeTimers();
     const sent: [boolean | number, number][] = [];
-    const stop = first.followUnsent((held, lost = 0) => sent.push([held, lost]));
+    const stop = first.followUnsent((held, _keys, lost) => sent.push([held, lost]));
     const session = await here.open(first);
     first.store.full = disk.full = true;
     session.open(() => {}).receive({ appWrite: set });
@@ -423,7 +423,7 @@ it("#7301: losing the file on a full disk warns again for the entry still waitin
   first.store.full = true;
   const session = await tracker().open(first);
   const lost: number[] = [];
-  const stop = first.followUnsent((_, count) => lost.push(count));
+  const stop = first.followUnsent((_, _keys, count) => lost.push(count));
   note(first, "Shorter");
   session.open(() => {}).receive({ appWrite: set });
   await Promise.resolve();
