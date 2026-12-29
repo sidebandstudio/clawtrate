@@ -2,7 +2,15 @@
 // All of it runs on every system, and the Windows job runs it by this file's name: only there has a
 // folder a short name.
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterAll, expect, it, onTestFinished } from "vitest";
@@ -44,16 +52,18 @@ it("#6935: a test finds no instruction file above its temporary folder, and is t
   expect(instructions).toContain("Be brief.");
   expect(instructions).not.toContain(STAND_IN);
   expect(await isFolderSkill(folder, env, "mine")).toBe(false);
+  // The search reads them where the folder leads, not as its temporary folder is spelled.
+  const theirs = realpathSync.native(home);
   expect(looks).toEqual(
     expect.arrayContaining([
-      join(home, "CLAUDE.md"),
-      join(home, ".claude", "CLAUDE.md"),
-      join(home, ".claude", "skills", "mine", "SKILL.md"),
+      join(theirs, "CLAUDE.md"),
+      join(theirs, ".claude", "CLAUDE.md"),
+      join(theirs, ".claude", "skills", "mine", "SKILL.md"),
     ]),
   );
   const said = looksMessage(looks);
   expect(said).toContain("looked for instruction files above its temporary folder");
-  expect(said).toContain(join(home, "CLAUDE.md"));
+  expect(said).toContain(join(theirs, "CLAUDE.md"));
   expect(said).not.toContain(STAND_IN);
 });
 
