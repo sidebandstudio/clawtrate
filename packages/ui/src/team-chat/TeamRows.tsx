@@ -298,7 +298,7 @@ function AnswerRow({
   item: TeamItem;
   part: Extract<TeamPart, { kind: "answer" }>;
 }) {
-  const { lead } = useTeamChat();
+  const { lead, taskKey } = useTeamChat();
   const bot = useBotOf()(part.ask.botId);
   const { ask, text, pictures, files } = part;
   const actions = ask.stand?.actions ?? 0;
@@ -330,7 +330,7 @@ function AnswerRow({
           <OpenTheirs ask={ask} bot={bot} at="end" />
         </p>
       )}
-      <Pictures taskKey={ask.taskKey} pictures={pictures} />
+      <Pictures taskKey={ask.taskKey} openTask={taskKey} pictures={pictures} />
       <BotFiles taskKey={ask.taskKey} files={files} sentAt={item.timestamp} />
     </Said>
   );

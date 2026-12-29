@@ -14,6 +14,7 @@ import {
   type ConnectionState,
   type GatewayStamp,
 } from "@clawtrate/core";
+import { cutEnd } from "@clawtrate/core/web-address";
 import * as Haptics from "expo-haptics";
 import { useRef, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
@@ -21,6 +22,7 @@ import { alwaysAllowedLine, askedByRule } from "../../../../packages/ui/src/bots
 import {
   accountsLine,
   allowLabel,
+  detailRows,
   resolvedView,
   sendableDecisions,
   whoAllows,
@@ -96,7 +98,7 @@ export function ApprovalCard({
   /** Opens the bot's Rules, where an action allowed for good is taken back. */
   onRules?: (() => void) | undefined;
 }) {
-  const { client, send, redact } = useRuntime();
+  const { client, send, redact, redactExcerpt } = useRuntime();
   const [error, setError] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
   const pending = useRef(false);
@@ -202,6 +204,15 @@ export function ApprovalCard({
     );
   }
 
+  // Where the text was cut, it can end in the first part of a secret.
+  const hide = card.plugin?.detailCut ? redactExcerpt : redact;
+  const text = !card.mailState && card.plugin?.detail ? hide(card.plugin.detail) : "";
+  // A message to another bot can already end the prompt, folded onto one line.
+  const suffix = `: ${text.replace(/\s+/gu, " ").trim()}`;
+  const repeated = (card.plugin?.toBot || card.plugin?.files) && text && title.endsWith(suffix);
+  const detail = text && !text.trim() ? "The text is blank." : shownExactly(text);
+  const preview = cutEnd(detail, 160);
+  const more = preview !== detail;
   const decisions = sendableDecisions(card, false, connection);
   // With a team, and on a card for the owner alone, the engine says what it takes from this device.
   const { answer: mayAllow = true, decline: mayDecline = true } = card.you ?? {};
@@ -264,7 +275,7 @@ export function ApprovalCard({
         {redact(`Approval · ${bot.name}`)}
       </Txt>
       <Txt testID="approval-title" accessibilityRole="header" weight="strong" size={S["text-lg"]}>
-        {title}
+        {repeated ? title.slice(0, -suffix.length) : title}
       </Txt>
       <FileNames files={card.plugin?.files} />
       {webText && mono("approval-asked", webText)}
@@ -286,12 +297,23 @@ export function ApprovalCard({
         </Txt>
       )}
       {card.draft && <MailLetter mail={card.draft} />}
-      {/* What runs, as the agent asked for it, one step down. */}
-      {call && (
+      {detail && !(more && details) && <Txt testID="approval-detail">{preview}</Txt>}
+      {detailRows(text, card.plugin?.detailCut).map(({ label, value }) => (
+        <Txt
+          key={label}
+          testID={`approval-${label.toLowerCase()}`}
+          size={S["text-sm"]}
+          color="text-muted"
+        >
+          {value}
+        </Txt>
+      ))}
+      {(call || more) && (
         <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>
           <Button
             testID="approval-details"
             label={details ? "Hide details" : "Details"}
+            {...(more && !details && { hint: "Shows the rest of the text." })}
             variant="quiet"
             small
             onPress={() => setDetails(!details)}
@@ -304,7 +326,8 @@ export function ApprovalCard({
               {redact(reason)}
             </Txt>
           )}
-          {details && mono("approval-call", call)}
+          {details && more && <Txt testID="approval-detail">{detail}</Txt>}
+          {details && call && mono("approval-call", call)}
         </View>
       )}
       {cant && (
