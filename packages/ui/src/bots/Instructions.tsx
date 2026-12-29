@@ -171,7 +171,11 @@ export function forgetInstructionsOf(
 ): void {
   const start = draftKey(gatewayId, "");
   const goes = (key: string) => key.startsWith(start) && !there(key.slice(start.length));
-  for (const key of [...kept.keys()]) if (goes(key)) kept.delete(key);
+  for (const key of [...kept.keys()])
+    if (goes(key)) {
+      kept.delete(key);
+      store(key, null);
+    }
   try {
     const names = Array.from(
       { length: localStorage.length },
