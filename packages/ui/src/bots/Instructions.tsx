@@ -17,7 +17,7 @@ import {
   type InstructionRead,
   type InstructionWrite,
 } from "@clawtrate/core";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts";
 import { atStart, engineMachine } from "../format.ts";
@@ -157,6 +157,13 @@ type Outcome =
   | { kind: "unknown"; error: string }
   | { kind: "failed"; error: string };
 
+/** Only a complete file, including Clawtrate's section, can confirm a save. */
+const matchesDraft = (now: InstructionRead, { base, text }: Draft) =>
+  now.name === base.name &&
+  !now.missing &&
+  !now.tooLong &&
+  instructionContent(now, now.text) === instructionContent(base, text);
+
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -218,10 +225,29 @@ export function useInstructionsEditor({
   // Saves written so far: a read that began before the last one may hold the text it replaced, so
   // the files are read again.
   const saves = useRef(0);
+  // Reads and saves settle only the draft they started with.
+  const revisions = useRef<Partial<Record<InstructionFile, number>>>({});
+  // A lost reply may leave a draft whose whole text is already on the computer.
+  const settleRead = useEffectEvent(
+    (files: InstructionRead[], started: typeof revisions.current) => {
+      if (saving) return;
+      for (const now of files) {
+        const draft = drafts[now.name];
+        if (
+          !draft ||
+          draft.text === draft.base.text ||
+          started[now.name] !== revisions.current[now.name]
+        )
+          continue;
+        if (matchesDraft(now, draft)) settleSaved(now);
+      }
+    },
+  );
   useEffect(() => {
     if (!online || !visible || !stamp || missing) return;
     let active = true;
     const began = saves.current;
+    const started = { ...revisions.current };
     bridge
       .invoke({ type: "readBotInstructions", botId, stamp })
       .then((files) => {
@@ -229,6 +255,7 @@ export function useInstructionsEditor({
         if (saves.current !== began) return setRevision((n) => n + 1);
         setReads(files);
         setReadError(null);
+        settleRead(files, started);
         // A file shows what was read now, unless text typed in it waits to be saved: that stays,
         // held to the read it was typed on.
         setDrafts((current) => {
@@ -250,12 +277,20 @@ export function useInstructionsEditor({
 
   const draftOf = (read: InstructionRead): Draft =>
     drafts[read.name] ?? { text: read.text, base: read };
-  // Each file's draft revision: Check again settles only the draft it started with.
-  const revisions = useRef<Partial<Record<InstructionFile, number>>>({});
   const setDraft = (name: InstructionFile, draft: Draft) => {
     revisions.current[name] = (revisions.current[name] ?? 0) + 1;
     keep(key, name, draft);
     setDrafts((current) => ({ ...current, [name]: draft }));
+  };
+  const settleSaved = (now: InstructionRead) => {
+    const file = now.name;
+    const clean = { text: now.text, base: now };
+    // Another window may have kept a later edit while the reply was on its way.
+    const keptDraft = keptOf(key)?.[file];
+    if (keptDraft && keptDraft.text !== drafts[file]?.text)
+      setDrafts((current) => ({ ...current, [file]: clean }));
+    else setDraft(file, clean);
+    setOutcomes((current) => ({ ...current, [file]: { kind: "written" } }));
   };
   const tooLongErrorOf = (base: InstructionRead, text: string): string | null => {
     if (base.tooLong) return null;
@@ -292,6 +327,7 @@ export function useInstructionsEditor({
       setOutcomes((current) => ({ ...current, [file]: { kind: "failed", error: tooLong } }));
       return false;
     }
+    const started = revisions.current[file];
     let result: InstructionWrite;
     try {
       // Sent nothing unless the bot list shown is still the read the page opened on.
@@ -305,24 +341,28 @@ export function useInstructionsEditor({
         stamp: at,
       });
     } catch (error) {
-      if (!live.current) return false;
+      if (!live.current || started !== revisions.current[file]) return false;
       setOutcomes((current) => ({
         ...current,
         [file]: { kind: "failed", error: errorText(error) },
       }));
       return false;
     }
-    if (!live.current) return false;
-    if (result.outcome === "written") {
+    if (!live.current || started !== revisions.current[file]) return false;
+    if (
+      result.outcome === "written" ||
+      (result.outcome === "changed" && matchesDraft(result.file, { base, text }))
+    ) {
       saves.current += 1;
       const saved = result.file;
       // The file as it is now, which Cancel puts back.
       setReads((current) => current && current.map((each) => (each.name === file ? saved : each)));
-      setDraft(file, { text: saved.text, base: saved });
-      setOutcomes((current) => ({ ...current, [file]: { kind: "written" } }));
+      settleSaved(saved);
       return true;
     }
     if (result.outcome === "changed") {
+      // A read already on its way cannot dismiss this newer warning.
+      revisions.current[file] = (started ?? 0) + 1;
       setOutcomes((current) => ({
         ...current,
         [file]: { kind: "changed", now: result.file, again },
@@ -346,15 +386,8 @@ export function useInstructionsEditor({
       const now = files.find((each) => each.name === file)!;
       const draft = drafts[file];
       setReads(files);
-      // The file holds what Save sent: Clawtrate's section as read, then the person's text. A file
-      // too long to edit is read only in part, so it never confirms a save.
-      if (
-        draft &&
-        !now.tooLong &&
-        instructionContent(now, now.text) === instructionContent(draft.base, draft.text)
-      ) {
-        setDraft(file, { text: now.text, base: now });
-        setOutcomes((current) => ({ ...current, [file]: { kind: "written" } }));
+      if (draft && matchesDraft(now, draft)) {
+        settleSaved(now);
       } else if (draft && now.hash !== draft.base.hash) {
         setOutcomes((current) => ({ ...current, [file]: { kind: "changed", now, again: false } }));
       } else setOutcomes((current) => ({ ...current, [file]: undefined }));
