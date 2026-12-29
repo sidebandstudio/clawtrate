@@ -8,7 +8,7 @@ const object = z.looseObject({});
 const later = z.array(z.object({ at: z.union([z.string(), z.number()]), values: object }));
 
 // A widget carries words across chats, including into unattended routines.
-function allowed({ record, turnId }: ToolContext) {
+function allowed({ record, turnId, devices }: ToolContext) {
   const own = record.view((state) => {
     const turn = turnId && state.turn(turnId);
     return (
@@ -18,6 +18,10 @@ function allowed({ record, turnId }: ToolContext) {
     );
   });
   if (!own) refuse("Use widgets in a chat with only the owner's words.");
+  if (devices && !devices.list().some((each) => each.widgets))
+    refuse(
+      "No iPhone that shows widgets is paired. The person needs the newest Clawtrate app on their iPhone, opened once with this computer.",
+    );
 }
 
 export const widgetGuide = defineTool({
@@ -45,15 +49,13 @@ export const makeWidget = defineTool({
   input: { design: object, values: object, later: later.optional() },
   run({ design, ...data }, context) {
     allowed(context);
-    const { botId, taskId, turnId, devices } = context;
+    const { botId, taskId, turnId } = context;
     const payload = { botId, taskId, design, data };
     const id = turnId && askId("make_widget", turnId, payload, 1);
     const { receipt, committed } = context.commit("widget.make", payload, id);
     if (receipt.status === "refused") return refuse(receipt.error ?? "Refused.");
     const title = String(design.name).trim();
-    const how = devices?.list().some((each) => each.iphone)
-      ? ` On your iPhone, touch and hold the Home Screen, tap Edit, then Add Widget. Choose Clawtrate, then pick ${title}.`
-      : "";
+    const how = ` On your iPhone, touch and hold the Home Screen, tap Edit, then Add Widget. Choose Clawtrate, then pick ${title}.`;
     return {
       title,
       text: `Made the widget ${title}.${how}\nKeep this id for updates: ${receipt.made[0]}`,
