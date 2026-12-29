@@ -1281,6 +1281,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       computers,
       appSettings,
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
+      ...(log && { log }),
       ...(options.waitForYes && { waitForYes: options.waitForYes }),
       ...(options.administratorCommand && {
         administratorCommand: options.administratorCommand,
