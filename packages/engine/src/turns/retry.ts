@@ -283,7 +283,8 @@ function sameAgain(state: StateView, message: Message): Record<string, unknown> 
     ...(quotes?.length && { quotes }),
     ...(links.length > 0 && { links: links.map((link) => link.taskId) }),
     ...(replyTo && state.message(replyTo.messageId) && { replyTo: replyTo.messageId }),
-    ...(app !== undefined && state.app(app) && { app }),
+    // Keep even a removed app's id so message.send refuses to send its words alone.
+    ...(app !== undefined && { app }),
   };
 }
 
@@ -347,7 +348,10 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
       .filter(({ kind, payload: { turnId } }) => kind !== CANCELLED || turnId !== retry.turnId)
       .map((event) =>
         event.kind === "message.sent"
-          ? { ...event, payload: { ...event.payload, ...(speaker && { speaker }), ...as } }
+          ? {
+              ...event,
+              payload: { ...event.payload, again: message.id, ...(speaker && { speaker }), ...as },
+            }
           : event,
       );
     // A message handed to this bot came to nothing where it was handed on, as once Try again is
