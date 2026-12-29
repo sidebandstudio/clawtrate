@@ -52,6 +52,11 @@
     - listitem:
       - checkbox "Wren" [checked]
       - text: Wren New · 3 chats · 1 skill Claude Code
+  - heading "Ask before changes" [level=4]
+  - radiogroup "Ask before changes":
+    - radio "Ask me first"
+    - radio "Let it work without asking" [checked]
   - paragraph: Changes you made to a bot here are kept.
+  - paragraph: Wren can change or delete files and run commands on this Mac without checking with you.
   - button "Bring over what's new"
 - status

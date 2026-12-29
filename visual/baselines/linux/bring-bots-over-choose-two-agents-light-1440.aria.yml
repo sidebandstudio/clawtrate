@@ -59,8 +59,13 @@
       - checkbox "Pip" [checked]
       - text: Pip 2 routines · 1 skill
       - 'button "Runs on, Pip: Claude Code"': Claude Code
+  - heading "Ask before changes" [level=4]
+  - radiogroup "Ask before changes":
+    - radio "Ask me first"
+    - radio "Let it work without asking" [checked]
   - paragraph:
     - text: Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. The sign-ins and keys that OpenClaw keeps stay behind. A key saved in a chat, note, routine or skill can come along.
     - button "About Bring your bots over"
+  - paragraph: The new bots can change or delete files and run commands on this Mac without checking with you.
   - button "Bring 4 bots over"
 - status

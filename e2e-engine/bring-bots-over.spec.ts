@@ -98,6 +98,7 @@ async function bringsBoth(
     await expect(sheet.getByTestId("bring-bot")).toHaveText([/^Pebble/, /^Scout/]);
     await pickFrom(sheet.getByRole("button", { name: /^Runs on, Pebble: / }), "Codex");
     await pickFrom(sheet.getByRole("button", { name: /^Runs on, Scout: / }), "Claude Code");
+    await expect(sheet.getByRole("radio", { name: "Let it work without asking" })).toBeChecked();
     await sheet.getByRole("button", { name: "Bring 2 bots over" }).click();
     await expect(sheet.getByRole("heading", { name: "2 bots are here" })).toBeVisible({
       timeout: 30_000,
@@ -113,6 +114,8 @@ async function bringsBoth(
       ["Pebble", "codex"],
       ["Scout", "claude"],
     ]);
+    // #5850: nothing else was chosen, so both work without asking, as a new bot does.
+    expect(bots.map((bot) => bot.permissions)).toEqual(["full", "full"]);
     await expect(sheet.getByRole("button", { name: "Undo" })).toHaveCount(1);
     await landed?.(sheet);
     await sheet.getByTestId("bring-here").first().getByRole("button", { name: "Open" }).click();
