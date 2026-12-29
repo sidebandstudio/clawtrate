@@ -12,7 +12,15 @@
 // else reads who can, or where, in its place. When something is wrong with a bot, one that can
 // answer is offered to take it over (`help-ask.ts`): its new chat opens in the panel's place.
 
-import type { EngineAgentKind, HelpCheck, HelpFix, HelpState, HelpSubject } from "@clawtrate/core";
+import {
+  type EngineAgentKind,
+  type HelpCheck,
+  type HelpFix,
+  helpReport,
+  type HelpState,
+  type HelpSubject,
+  type ReportLine,
+} from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
@@ -32,6 +40,7 @@ import {
 } from "./help-prompt.ts";
 import { helpAsk, HELP_ASK_WORDS, limitNote } from "./help-ask.ts";
 import { helpCause, withReason } from "./help-reason.ts";
+import { HelpReport } from "./HelpReport.tsx";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { requestRunModel } from "./task-model-request.ts";
@@ -207,14 +216,16 @@ export function HelpSheet({
   const help = state.help ?? null;
   // The prompt as it was when the person asked for it: what the preview shows is what is copied.
   const [prompt, setPrompt] = useState<string | null>(null);
+  const [report, setReport] = useState<ReportLine[] | null>(null);
   // Back returns focus to the button that opened the prompt.
   const promptButton = useRef<HTMLButtonElement>(null);
+  const checkButton = useRef<HTMLButtonElement>(null);
   const back = useRef(false);
   useEffect(() => {
-    if (prompt !== null || !back.current) return;
+    if (prompt !== null || report !== null || !back.current) return;
     back.current = false;
-    promptButton.current?.focus();
-  }, [prompt]);
+    (promptButton.current ?? checkButton.current)?.focus();
+  }, [prompt, report]);
   const [confirming, setConfirming] = useState(false);
   const [asking, setAsking] = useState(false);
   const busy = !help || help.status !== "ready" || confirming || asking;
@@ -323,6 +334,17 @@ export function HelpSheet({
       )
       .finally(() => setAsking(false));
   };
+  if (report !== null)
+    return (
+      <HelpReport
+        lines={report}
+        onBack={() => {
+          back.current = true;
+          setReport(null);
+        }}
+        onClose={onClose}
+      />
+    );
   if (prompt !== null)
     return (
       <PromptSheet
@@ -334,6 +356,10 @@ export function HelpSheet({
         onClose={onClose}
       />
     );
+  const lines =
+    onEngine && info.kind === "desktop" && info.macOSVersion !== undefined && help
+      ? helpReport(info, help.checks, botId !== null)
+      : [];
   const openPrompt = () => {
     if (!help || busy) return;
     setPrompt(
@@ -461,6 +487,7 @@ export function HelpSheet({
           className="button"
           aria-disabled={busy || undefined}
           data-testid="help-check"
+          ref={checkButton}
           onClick={() => {
             if (busy) return;
             setRefused(null);
@@ -469,6 +496,19 @@ export function HelpSheet({
         >
           {HELP_WORDS.checkAgain}
         </button>
+        {lines.length > 0 && (
+          <button
+            type="button"
+            className="button"
+            aria-disabled={busy || undefined}
+            ref={promptButton}
+            onClick={() => {
+              if (!busy) setReport(lines);
+            }}
+          >
+            Report a problem…
+          </button>
+        )}
         {/* Its prompt describes a gateway's connection, which an engine has none of. */}
         {!onEngine && (
           <button

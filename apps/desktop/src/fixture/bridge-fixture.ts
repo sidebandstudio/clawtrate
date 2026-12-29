@@ -1948,6 +1948,7 @@ export function createFixtureBridge(
         kind: "desktop",
       }),
       ...(options.platform && { setup: { platform: options.platform } }),
+      ...(options.platform === "darwin" && { macOSVersion: "15.6" }),
       ...(options.phone &&
         !options.engine &&
         !options.other &&

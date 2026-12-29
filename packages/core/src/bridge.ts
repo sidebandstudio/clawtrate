@@ -2906,6 +2906,8 @@ export type BridgeResultFor<C extends BridgeCommand> = BridgeResultByType[C["typ
 export type HostInfo = {
   kind: "desktop" | "web";
   version: string;
+  /** The Mac app's own system version for Get help, even when the engine is elsewhere. */
+  macOSVersion?: string;
   /** The name this device gives the gateway when it pairs, for example "Clawtrate Desktop". */
   deviceName?: string;
   /** Set by a host that runs on the person's own computer, for This Mac in Machines and updates. */

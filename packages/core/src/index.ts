@@ -52,6 +52,7 @@ export * from "./exchange.ts";
 export * from "./bot-names.ts";
 export * from "./missing-folder.ts";
 export * from "./diagnostics.ts";
+export * from "./help-report.ts";
 export * from "./diagnostics-bot.ts";
 export * from "./bot-label.ts";
 export * from "./bot-picture.ts";

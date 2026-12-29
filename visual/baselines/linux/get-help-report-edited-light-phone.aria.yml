@@ -1,0 +1,38 @@
+- dialog "Report a problem":
+  - banner:
+    - heading "Report a problem" [level=2]
+    - button "Close"
+  - paragraph: Choose what to include. This is the whole report. Clawtrate won’t send it for you.
+  - group "Include in the report":
+    - text: Include in the report
+    - checkbox "Clawtrate version" [checked]
+    - text: Clawtrate version
+    - checkbox "macOS version" [checked]
+    - text: macOS version
+    - checkbox "Claude Code version" [checked]
+    - text: Claude Code version
+    - checkbox "Program check" [checked]
+    - text: Program check
+    - checkbox "Subscription check"
+    - text: Subscription check
+    - checkbox "Free space" [checked]
+    - text: Free space
+    - checkbox "Failed run" [checked]
+    - text: Failed run
+  - region "Report preview": Clawtrate 0.1.0 macOS 15.6 on this Mac Claude Code 2.1.9 The program wasn’t available. The engine’s computer is low on space. The program wasn’t available for this run.
+  - paragraph:
+    - link "Email hello@sideband.studio":
+      - /url: mailto:hello@sideband.studio?subject=Clawtrate%20problem%20report
+    - text: Goes to the Clawtrate team.
+  - paragraph:
+    - link "Open the GitHub form":
+      - /url: https://github.com/sidebandstudio/clawtrate/issues/new?template=bug.yml
+    - text: Anyone can read it, with your username. Needs a GitHub account.
+  - paragraph:
+    - text: Security issue?
+    - link "Report it privately on GitHub":
+      - /url: https://github.com/sidebandstudio/clawtrate/security/advisories/new
+  - contentinfo:
+    - status
+    - button "Copy report"
+    - button "Back"

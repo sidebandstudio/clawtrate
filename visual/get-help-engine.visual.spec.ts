@@ -6,7 +6,16 @@
 // person may make it, or what is said in its place. Every name here is made up.
 import type { ConnectionState, RunError } from "../packages/core/src/index.ts";
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settle,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
 import { onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const SHOWN = SIZES.filter((size) => size.name === "1440" || size.phone === true);
@@ -19,12 +28,13 @@ async function openHelp(
     owner,
     more = "",
   }: { state?: string; access?: string; owner?: boolean; more?: string } = {},
+  theme: Theme = "dark",
 ) {
   const asked = state === undefined ? "" : `&enginehelp=${state}`;
   await openFixture(
     page,
     `scene=not-run-sign-in&${OTTO_DISK}&panel=closed&access=${access}${asked}${more}`,
-    "dark",
+    theme,
   );
   await onEngine(page);
   // The owner's own app, or someone's on another device: only the first confirms a moved folder.
@@ -43,6 +53,51 @@ async function openHelp(
   const panel = page.getByTestId("get-help-panel");
   await expect(panel.getByTestId("help-engine")).toBeVisible();
   return panel;
+}
+
+const MAC = "&engine=on&platform=darwin";
+
+for (const size of SHOWN) {
+  for (const theme of ["dark", "light"] as const) {
+    test.describe(`report ${theme} ${size.name}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#5792: the Mac shows the whole problem report and explains who can see it", async ({
+        page,
+      }) => {
+        const panel = await openHelp(page, { state: "two", more: MAC }, theme);
+        const open = panel.getByRole("button", { name: "Report a problem…" });
+        const suffix = `${theme}-${size.name}.png`;
+        await picture(panel, `get-help-report-offer-${suffix}`);
+        await open.press("Enter");
+        await expect(panel.getByRole("heading", { name: "Report a problem" })).toBeFocused();
+        const email = panel.getByRole("link", { name: "Email hello@sideband.studio" });
+        await expect(email).toHaveAccessibleDescription("Goes to the Clawtrate team.");
+        await expect(email).toHaveAttribute(
+          "href",
+          "mailto:hello@sideband.studio?subject=Clawtrate%20problem%20report",
+        );
+        const link = panel.getByRole("link", { name: "Open the GitHub form" });
+        const warning = "Anyone can read it, with your username. Needs a GitHub account.";
+        await expect(link).toHaveAccessibleDescription(warning);
+        await expect(link).toHaveAttribute(
+          "href",
+          "https://github.com/sidebandstudio/clawtrate/issues/new?template=bug.yml",
+        );
+        await expect(panel.getByText(warning)).toBeInViewport({ ratio: 1 });
+        const boxes = await panel
+          .getByRole("checkbox")
+          .evaluateAll((inputs) => inputs.map((input) => input.getBoundingClientRect().left));
+        expect(new Set(boxes).size).toBe(2);
+        await picture(panel, `get-help-report-full-${suffix}`);
+        await panel.getByRole("checkbox", { name: "Subscription check" }).press("Space");
+        await expect(panel.getByLabel("Report preview")).not.toContainText("usage limit");
+        await picture(panel, `get-help-report-edited-${suffix}`);
+        await panel.getByRole("button", { name: "Back" }).click();
+        await expect(open).toBeFocused();
+      });
+    });
+  }
 }
 
 for (const size of SHOWN) {
@@ -525,6 +580,72 @@ test.describe("behaviour", () => {
       ),
     );
   const NOT_CONNECTED = "Clawtrate isn't connected to your bots' engine.";
+
+  test("#5792: only Copy writes the reviewed lines, even after a reconnect", async ({ page }) => {
+    const panel = await openHelp(page, { state: "folder", more: MAC });
+    const before = await sent(page);
+    await page.evaluate(() => {
+      Clipboard.prototype.writeText = async (text) => {
+        document.body.dataset.copiedReport = text;
+      };
+    });
+    const copied = () => page.evaluate(() => document.body.dataset.copiedReport);
+    await panel.getByRole("button", { name: "Report a problem…" }).click();
+    const preview = panel.getByLabel("Report preview");
+    const copy = panel.getByRole("button", { name: "Copy report" });
+    const folder = panel.getByRole("checkbox", { name: "Bot folder" });
+    await folder.uncheck();
+    await expect(copy).toBeDisabled();
+    await expect(panel.getByRole("status")).toContainText("Include at least one problem");
+    await folder.check();
+    await panel.getByRole("checkbox", { name: "macOS version" }).uncheck();
+    const expected = "Clawtrate 0.1.0\nClaude Code 2.1.9\nThe bot’s folder is missing.";
+    expect(await preview.textContent()).toBe(expected);
+    expect(await sent(page)).toEqual(before);
+    await connection(page, "disconnected", "gone");
+    await expect.poll(async () => (await sent(page)).length).toBeGreaterThan(before.length);
+    await connection(page, "connected");
+    expect(await copied()).toBeUndefined();
+    await copy.click();
+    await expect(panel.getByRole("status")).toHaveText("Report copied.");
+    expect(await copied()).toBe(expected);
+    expect(await preview.textContent()).toBe(expected);
+    await panel.getByRole("checkbox", { name: "macOS version" }).check();
+    await expect(panel.getByRole("status")).toBeEmpty();
+  });
+
+  test("#5792: an error shown in Get help never goes into the report", async ({ page }) => {
+    const panel = await openHelp(page, { state: "failed", more: MAC });
+    const message = "Private Willow /Volumes/Private/Willow user@example.test";
+    await recorded(page, { kind: "other", message, detail: message });
+    await expect(panel.getByTestId("help-attempt")).toContainText(message);
+    await panel.getByRole("button", { name: "Report a problem…" }).click();
+    await expect(panel.getByLabel("Report preview")).toContainText("The run failed.");
+    await expect(panel).not.toContainText("Private");
+  });
+
+  test("#5792: when copying fails the offline report is selected for manual copy", async ({
+    page,
+  }) => {
+    const panel = await openHelp(page, { state: "offline", more: MAC });
+    await panel.getByRole("button", { name: "Report a problem…" }).click();
+    await page.evaluate(() => {
+      Clipboard.prototype.writeText = () => Promise.reject(new Error("Denied"));
+      document.execCommand = () => false;
+    });
+    await panel.getByRole("button", { name: "Copy report" }).click();
+    await expect(panel.getByRole("status")).toContainText("Press ⌘C");
+    const preview = panel.getByLabel("Report preview");
+    await expect(preview).toContainText("Clawtrate isn’t connected to the engine.");
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
+      await preview.textContent(),
+    );
+  });
+
+  test("#5792: checks that found no problem offer no report", async ({ page }) => {
+    const panel = await openHelp(page, { state: "well", more: MAC });
+    await expect(panel.getByRole("button", { name: "Report a problem…" })).toHaveCount(0);
+  });
 
   test("#1649: Reconnect in Get help sends the window's own Reconnect once, says so, and the panel checks again when it is back", async ({
     page,

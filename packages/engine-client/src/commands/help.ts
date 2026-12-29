@@ -10,11 +10,13 @@ import {
   folderWords,
   type HelpCheck,
   type HelpCheckId,
+  type HelpFinding,
   type HelpFix,
   type HelpOutcome,
   type HelpState,
   type HelpSubject,
   parseModelRef,
+  reportProgramVersion,
 } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { programNameOf } from "@clawtrate/engine/subscription-name";
@@ -90,7 +92,8 @@ const check = (
   line: string,
   reason: string,
   source: string,
-): HelpCheck => ({ id, outcome, line, reason, source, words: null });
+  finding?: HelpFinding,
+): HelpCheck => ({ id, outcome, line, reason, source, words: null, ...(finding && { finding }) });
 
 /** An engine from before these checks, on `computer`, as the app names the engine's computer. */
 export const olderEngineCheck = (computer: string): HelpCheck =>
@@ -100,6 +103,7 @@ export const olderEngineCheck = (computer: string): HelpCheck =>
     `${atStart(computer)} runs an older Clawtrate that can't do these checks. Update it, then choose Check again.`,
     "It answered that it doesn't know them.",
     ENGINE_SOURCE,
+    "older",
   );
 
 /** The engine itself: whether this device reached it for these checks. */
@@ -113,6 +117,7 @@ export const engineCheck = (reached: "answered" | "not-connected" | "no-answer")
           // Whether it keeps trying is the panel's to say: only the window knows the host's wait.
           "Nothing else can be checked until it connects again.",
           "This device's connection.",
+          "offline",
         ),
         // Anyone may reconnect: the window's own Reconnect, or Restart engine for its own engine.
         fix: "reconnect",
@@ -131,6 +136,7 @@ export const engineCheck = (reached: "answered" | "not-connected" | "no-answer")
           "The engine didn't answer these checks.",
           "Choose Check again in a moment.",
           ENGINE_SOURCE,
+          "silent",
         );
 
 /** A program on the engine's computer; `account`, the subscription its sign-in or install is for. */
@@ -169,6 +175,7 @@ function programCheck(
           `${name} is signed out on ${computer}.`,
           "Bots on it can't answer until it's signed in.",
           LOOK_SOURCE,
+          "unavailable",
         ),
         ...repair("sign-in", repairs, instead, account),
       };
@@ -180,6 +187,7 @@ function programCheck(
           `${name} isn't installed on ${computer}.`,
           "Bots on it can't answer until it is.",
           LOOK_SOURCE,
+          "missing",
         ),
         ...repair("install", repairs, instead, account),
       };
@@ -198,6 +206,7 @@ function programCheck(
         `The engine hasn't looked at ${name} yet.`,
         "Choose Check again in a moment.",
         LOOK_SOURCE,
+        "unchecked",
       );
     case "unknown":
       return check(
@@ -206,6 +215,7 @@ function programCheck(
         `The engine couldn't tell whether ${name} is ready.`,
         "Its last look gave no clear answer.",
         LOOK_SOURCE,
+        "unchecked",
       );
   }
 }
@@ -227,6 +237,7 @@ function subscriptionCheck(
         "This bot's subscription is gone from the engine.",
         "Choose another one in the bot's settings.",
         BOT_SOURCE,
+        "subscription",
       ),
       ...change,
     };
@@ -244,6 +255,7 @@ function subscriptionCheck(
         `${name}'s folder moved or changed, so nothing starts on it.`,
         "Confirm the folder in Settings, then choose Check again.",
         BOT_SOURCE,
+        "moved",
       ),
       // Only the owner's own app confirms a folder; someone who manages does it on that computer.
       ...(viewer.owner && agent !== undefined
@@ -260,6 +272,7 @@ function subscriptionCheck(
           ? "Its program didn't say when the limit resets."
           : `It resets ${resetTime(out.until)}. Bots on it answer again after that.`,
         BOT_SOURCE,
+        "limit",
       ),
       ...change,
     };
@@ -334,6 +347,7 @@ function attemptCheck(
       line,
       "The engine recorded this when the run ended.",
       RUN_SOURCE,
+      kind === "not-signed-in" || kind === "auth-required" ? "run-unavailable" : kind,
     ),
     ...((kind === "other" || !line) && { unexplained: true as const }),
     ...(NEEDS_MODEL.has(turn.failureKind) && repair("model", viewer.manage, NOT_YOURS)),
@@ -368,6 +382,7 @@ function thereProgram(
           `${name} is signed out on ${computer.name}.`,
           THERE_REASON,
           said,
+          "unavailable",
         ),
         ...there,
       };
@@ -379,6 +394,7 @@ function thereProgram(
           `${name} isn't installed on ${computer.name}.`,
           THERE_REASON,
           said,
+          "missing",
         ),
         ...there,
       };
@@ -389,6 +405,7 @@ function thereProgram(
         `Clawtrate can't check ${name} on ${computer.name} from here.`,
         THERE_REASON,
         BOT_SOURCE,
+        "unchecked",
       );
   }
 }
@@ -410,6 +427,7 @@ function elsewhereChecks(
             `This bot works on another computer. You can't check ${AGENT_NAMES[program.agent]} there from this device.`,
             THERE_REASON,
             BOT_SOURCE,
+            "unchecked",
           ),
         ]
       : [];
@@ -422,6 +440,7 @@ function elsewhereChecks(
           `Two computers have connected as ${name}, where this bot works.`,
           "Its runs wait until you choose one in Settings › Computers.",
           COMPUTER_SOURCE,
+          "duplicate",
         )
       : connected
         ? check("computer", "ok", `${name} is connected.`, "Its runs start there.", COMPUTER_SOURCE)
@@ -431,6 +450,7 @@ function elsewhereChecks(
             `This bot works on ${name}, which isn't connected.`,
             "Its runs wait until it connects again.",
             COMPUTER_SOURCE,
+            "away",
           ),
     ...(program ? [thereProgram(computer, program)] : []),
   ];
@@ -445,6 +465,7 @@ const spaceCheck = (low: boolean, computer: string): HelpCheck =>
         `${atStart(computer)} is almost out of space.`,
         "Bots' files and updates may not fit. Free up some space there, then choose Check again.",
         SPACE_SOURCE,
+        "space",
       )
     : check(
         "space",
@@ -495,8 +516,17 @@ export function engineHelpChecks(
   return [
     engineCheck("answered"),
     ...(bot && elsewhere
-      ? elsewhereChecks(bot, program, twoConnected)
-      : answer.agents.map((each) => programCheck(each, viewer, accountOf(each.agent)))),
+      ? elsewhereChecks(bot, program, twoConnected).map((row) =>
+          row.id === "program" && program ? { ...row, agent: program.agent } : row,
+        )
+      : answer.agents.map((each) => {
+          const programVersion = reportProgramVersion(each.agent, each.version);
+          return {
+            ...programCheck(each, viewer, accountOf(each.agent)),
+            agent: each.agent,
+            ...(programVersion && { programVersion }),
+          };
+        })),
     ...(bot && !elsewhere ? [subscriptionCheck(bot.subscription, viewer, program?.agent)] : []),
     ...(bot
       ? [
@@ -508,6 +538,7 @@ export function engineHelpChecks(
                   "This bot's folder is missing.",
                   "The engine can't start its runs until the folder is back.",
                   BOT_SOURCE,
+                  "folder",
                 ),
                 ...(putBack !== undefined && { instead: putBack }),
               }

@@ -2658,6 +2658,9 @@ export const HELP: Bound = object<HelpState>()({
     HELP_CHECK_IDS.length,
     object<HelpCheck>()({
       id: ENUM,
+      finding: ENUM,
+      agent: ENUM,
+      programVersion: text(14),
       unexplained: FLAG,
       outcome: ENUM,
       line: text(MAX_HELP_LINE_CHARS),

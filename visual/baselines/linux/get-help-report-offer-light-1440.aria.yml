@@ -1,0 +1,30 @@
+- dialog "Get help":
+  - banner:
+    - heading "Get help" [level=2]
+    - button "Close"
+  - paragraph: These checks read what your bots' engine recorded and last saw of their programs. They ask no model anything, and send nothing anywhere else.
+  - list:
+    - listitem:
+      - text: "Fine: Clawtrate is connected to your bots' engine."
+      - button "About Clawtrate is connected to your bots' engine."
+    - listitem:
+      - text: "Problem: Claude Code is signed out on this Mac."
+      - button "About Claude Code is signed out on this Mac."
+      - button "Sign in"
+    - listitem:
+      - text: "Problem: Claude Code is at its usage limit."
+      - button "About Claude Code is at its usage limit."
+      - button "Change subscription"
+    - listitem:
+      - text: "Fine: This bot's folder is in place."
+      - button "About This bot's folder is in place."
+    - listitem:
+      - text: "Problem: This Mac is almost out of space."
+      - button "About This Mac is almost out of space."
+    - listitem:
+      - text: "Problem: Claude Code was signed out for this run."
+      - button "About Claude Code was signed out for this run."
+  - status
+  - contentinfo:
+    - button "Check again"
+    - button "Report a problem…"

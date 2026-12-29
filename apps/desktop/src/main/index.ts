@@ -18,6 +18,7 @@ import {
   NOT_OPEN_IN_VIEW,
   OPEN_LINK,
   PendingSaves,
+  REPORT_MAILTO,
   type WorkFilePlace,
 } from "@clawtrate/core";
 import {
@@ -902,7 +903,14 @@ onSessionEnd(app, () => void engineProcess?.pauseRuns(true));
 app.on("web-contents-created", (_event, contents) => {
   followUse(contents, () => windowUsed?.());
   contents.setWindowOpenHandler(({ url }) => {
-    openExternally(url);
+    if (process.platform === "darwin" && url === REPORT_MAILTO) {
+      // Keep the address selectable in Get help even if the Mac has no mail app.
+      if (
+        SETUP.kind !== "sandbox" &&
+        fromAppPage({ sender: contents, senderFrame: contents.mainFrame })
+      )
+        void shell.openExternal(REPORT_MAILTO).catch(() => {});
+    } else openExternally(url);
     return { action: "deny" };
   });
   contents.on("will-navigate", (event) => event.preventDefault());
@@ -1584,7 +1592,11 @@ async function startInterface(): Promise<void> {
       // A second read mustn't swallow changes still waiting for the window's next batch.
       if (page === commitsOf(event.sender) && !lastSentState.has(event.sender))
         lastSentState.set(event.sender, state);
-      return { info, state, origin: originOf(state) };
+      const host =
+        process.platform === "darwin"
+          ? { ...info, macOSVersion: process.getSystemVersion() }
+          : info;
+      return { info: host, state, origin: originOf(state) };
     },
   );
   // Nothing starts the helper until a press of Dictate with the person's switch on.

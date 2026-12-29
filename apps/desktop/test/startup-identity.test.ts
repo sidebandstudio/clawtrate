@@ -27,6 +27,7 @@ type WindowOptions = NonNullable<ReturnType<typeof windowFrame>>;
 type FakeFrame = { url: string; detached: boolean };
 type FakeContents = {
   mainFrame: FakeFrame;
+  openWindow?: (details: { url: string }) => { action: string };
   isLoadingMainFrame(): boolean;
   executeJavaScript(): Promise<unknown>;
   getZoomFactor(): number;
@@ -152,7 +153,9 @@ vi.mock("electron", () => {
         this.heard.set(name, [...(this.heard.get(name) ?? []), listener]);
         return this;
       },
-      setWindowOpenHandler() {},
+      setWindowOpenHandler(this: FakeContents, handler: NonNullable<FakeContents["openWindow"]>) {
+        this.openWindow = handler;
+      },
       setIgnoreMenuShortcuts: (ignore: boolean) => calls.push(`ignore shortcuts ${ignore}`),
       emit(name: string, ...args: unknown[]) {
         for (const listener of this.heard.get(name) ?? []) listener(...args);
@@ -427,7 +430,7 @@ vi.mock("electron", () => {
         flushStorageData: recorded.flush,
       },
     },
-    shell: {},
+    shell: { openExternal: vi.fn(async (_url: string) => {}) },
   };
 });
 
@@ -511,9 +514,11 @@ vi.mock("../src/engine/process.ts", async (importOriginal) => {
 });
 
 const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+const systemVersion = Object.getOwnPropertyDescriptor(process, "getSystemVersion");
 let dataDir: string;
 
 beforeEach(() => {
+  Object.defineProperty(process, "getSystemVersion", { configurable: true, value: () => "15.6" });
   recorded.calls.length = 0;
   recorded.lock.mockReset().mockReturnValue(true);
   recorded.computer = undefined;
@@ -559,6 +564,8 @@ afterEach(async () => {
   // A quit under way asks again a turn after what it waits for: that belongs to its own test.
   for (let turn = 0; turn < 2; turn++) await new Promise((resolve) => setImmediate(resolve));
   Object.defineProperty(process, "platform", platform);
+  if (systemVersion) Object.defineProperty(process, "getSystemVersion", systemVersion);
+  else Reflect.deleteProperty(process, "getSystemVersion");
   vi.unstubAllEnvs();
   rmSync(dataDir, { recursive: true, force: true });
   for (const dir of recorded.userData.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -846,6 +853,16 @@ async function startWith(
   }
   return recorded.windows[0]!;
 }
+
+it("#5792: the Mac opens only a blank email to the team with the fixed report subject", async () => {
+  const { webContents } = await startWith("darwin", []);
+  const { shell } = await import("electron");
+  const email = "mailto:hello@sideband.studio?subject=Clawtrate%20problem%20report";
+  for (const url of [email + "&body=details", email + "&cc=other", "mailto:someone", email]) {
+    expect(webContents.openWindow!({ url })).toEqual({ action: "deny" });
+  }
+  expect(vi.mocked(shell.openExternal).mock.calls).toEqual([[email]]);
+});
 
 it("#3461: reading the state while a batch is waiting keeps the change for the open window", async () => {
   const window = await startWith("darwin", []);
