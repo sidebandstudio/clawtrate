@@ -253,9 +253,14 @@ export interface ImportedBot {
 
 export type LeftItem = { code: string; where: string; count?: number };
 
+const IMPORT_ID_PREFIX = `${REPORT_ID_PREFIX}import:`;
+
 /** The id of a commit of an import's own work: what it did is found in the log by it. */
 export const importCommandId = (importId: string, key: string): string =>
-  `${REPORT_ID_PREFIX}import:${importId}:${key}`;
+  `${IMPORT_ID_PREFIX}${importId}:${key}`;
+
+/** Whether a commit is one of an import's own work, by its command's id. */
+export const isOfImport = (commandId: string): boolean => commandId.startsWith(IMPORT_ID_PREFIX);
 
 /**
  * An import as recorded. Of `bots`, the first `progress.bots.done` are finished. Once it ended

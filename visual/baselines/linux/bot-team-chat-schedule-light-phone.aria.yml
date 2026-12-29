@@ -1,6 +1,7 @@
 - dialog "New routine":
-  - heading "New routine" [level=2]
-  - button "Close"
+  - banner:
+    - heading "New routine" [level=2]
+    - button "Close"
   - paragraph:
     - text: "In this chat:"
     - strong: “Real estate”
@@ -34,9 +35,10 @@
     - 'button "Time zone: Auto-detect (New York)"': Auto-detect (New York)
     - paragraph: This routine stays on New York time if you travel.
     - group: More
-  - paragraph:
-    - text: The next answer will be in “Real estate”, with Otto, Marlow and Pip. The run may wait for approval.
-    - button "Bot settings"
-  - text: Nothing is sent now.
-  - button "Cancel"
-  - button "Create routine"
+  - contentinfo:
+    - paragraph:
+      - text: The next answer will be in “Real estate”, with Otto, Marlow and Pip. The run may wait for approval.
+      - button "Bot settings"
+    - text: Nothing is sent now.
+    - button "Cancel"
+    - button "Create routine"

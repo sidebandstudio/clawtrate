@@ -47,6 +47,7 @@ import {
   routineStopLine,
   undoable,
   undoLine,
+  waitingLine,
 } from "./delete-words.ts";
 import { Dialog } from "./Dialog.tsx";
 import { forgetBot, forgetBotLater } from "./forget-typed.ts";
@@ -356,7 +357,7 @@ export function DeleteBot({
   let foot: ReactNode;
   // On the engine, the sentence of what happens to the bot's work, once it is on screen (F-050).
   let stopsShown = false;
-  // The teams the bot leads, a sentence for each, said with the dialog.
+  // The teams the bot leads and who waits for its answer, a sentence for each, said with the dialog.
   let teamsShown = false;
   // Its routines that are on, listed with when each is due, said with the dialog too.
   let routinesShown = false;
@@ -496,8 +497,13 @@ export function DeleteBot({
     // A delete under way stays shown as under way, whatever the connection offers meanwhile.
     const offered = !blocked && (busy || offer === "ready");
     stopsShown = offered && on !== undefined;
-    const leads = blocked ? [] : (facts.leads ?? []);
-    teamsShown = leads.length > 0;
+    const teamLines = blocked
+      ? []
+      : [
+          ...(facts.waiting ?? []).map((each) => waitingLine(name, each)),
+          ...(facts.leads ?? []).map((each) => leadLine(name, each)),
+        ];
+    teamsShown = teamLines.length > 0;
     const routines = blocked ? undefined : facts.routines;
     routinesShown = routines !== undefined && routines.on.length > 0;
     const canDelete =
@@ -513,9 +519,9 @@ export function DeleteBot({
         </p>
         {teamsShown && (
           <div id="b-delete-teams" data-testid="delete-teams">
-            {leads.map((each, n) => (
+            {teamLines.map((line, n) => (
               <p className="b-delete-lead" key={n}>
-                {leadLine(name, each)}
+                {line}
               </p>
             ))}
           </div>
