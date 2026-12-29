@@ -696,12 +696,27 @@ describe("a routine's sheet", () => {
 
   it("#7036: only the same pairing and the same source routine reopen a copy", async () => {
     const copy = (source: string, pairingId: string) =>
-      editor({ mode: "new", botId: "pip", source }, stateOf({ pairingId }));
+      editor({ mode: "new", botId: "pip", source: { routine: source } }, stateOf({ pairingId }));
     await (await copy("r1", "one")).type("e-name", "Beds");
     await restart();
     expect((await copy("r1", "two")).value("e-name")).toBe("");
     expect((await copy("r2", "one")).value("e-name")).toBe("");
     expect((await copy("r1", "one")).value("e-name")).toBe("Beds");
+  });
+
+  it("#7348: a form from a message outlives a restart for its own chat, and Discard ends it", async () => {
+    const from = { ...newDraft("pip", [], 0), text: "Water the beds." };
+    const make = (chat: string) =>
+      editor({ mode: "new", botId: "pip", from, source: { chat } }, stateOf());
+    await (await make("beds")).type("e-name", "Beds");
+    await restart();
+    expect((await make("garden")).value("e-name")).toBe("");
+    const back = await make("beds");
+    expect(back.value("e-name")).toBe("Beds");
+    await back.escape();
+    await back.press("Discard");
+    await restart();
+    expect((await make("beds")).value("e-name")).toBe("");
   });
 
   it("#7036: after a restart the form says when a file needs choosing again", async () => {

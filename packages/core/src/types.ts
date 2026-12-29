@@ -116,6 +116,8 @@ export type ConnectionState = {
    */
   canOperate: boolean;
   replyQuotes?: boolean;
+  /** A quote's place may count the tags its reply shows (its welcome's `quoteTags`). */
+  quoteTags?: boolean;
   /** An away sign-in can be stopped by the attempt its starter named. */
   signInAttempts?: boolean;
   /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
@@ -835,6 +837,8 @@ export type Task = {
   openRequests?: string[];
   /** One of the running turn's questions needs a hidden answer, which ends with the run. */
   liveHiddenQuestion?: true;
+  /** The running turn needs approval, even when a question came first. */
+  liveApproval?: true;
   /**
    * On the engine, only for the person who linked the bot in Slack or Discord: what waits for them
    * there, or is going out for them, oldest first (#4187). Whatever the task's status is.
@@ -1229,6 +1233,11 @@ export type TranscriptItem = {
   id: string;
   role: "user" | "assistant" | "system";
   timestamp: number | null;
+  /**
+   * When the bot was given a person's message, later than it was written (`timestamp`): it stands
+   * among the rows by this (`standsAt`). Absent when the engine doesn't say.
+   */
+  wentAt?: number;
   blocks: TranscriptBlock[];
   model: string | null;
   /** The pictures the bot's messages of this item hand over, in their order. Absent when none. */
@@ -1469,9 +1478,10 @@ export type HandedTo = {
   end?: "failed" | "stopped" | "no-reply";
   /**
    * The first answer that came back to this task: a message from that bot, an item of its own here
-   * (`interSession`), so an app that draws no card for the hand-off still shows it.
+   * (`interSession`), so an app that draws no card for the hand-off still shows it. `theirId`: the
+   * message it begins at in that bot's own task (`taskKey`), absent where the engine doesn't say.
    */
-  answer?: { messageId: string; at: number };
+  answer?: { messageId: string; at: number; theirId?: string };
 };
 
 /**

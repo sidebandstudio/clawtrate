@@ -20,6 +20,7 @@ import {
   parseCron,
   scheduleWords,
   viewerZone,
+  yourTime,
   zoneCity,
   zonedTime,
   type Cron as ParsedCron,
@@ -221,6 +222,7 @@ export function forBot(draft: Draft, botId: string, routines: Routine[], complet
 }
 
 export function newDraft(botId: string, routines: Routine[], now: number, complete = true): Draft {
+  const today = Date.parse(`${wall(now, viewerZone()).date}T00:00:00Z`);
   return {
     botId,
     name: "",
@@ -230,7 +232,8 @@ export function newDraft(botId: string, routines: Routine[], now: number, comple
     days: [1],
     count: "30",
     unit: "minutes",
-    date: wall(now + DAY, viewerZone()).date,
+    // Tomorrow by the calendar: a day the clocks change isn't 24 hours.
+    date: new Date(today + DAY).toISOString().slice(0, 10),
     tz: usualZone(routines, botId, complete) ?? "auto",
     tzChosen: false,
     cron: "",
@@ -646,7 +649,7 @@ export function schedulePreview(
   const zone = schedule.kind === "every" ? viewer : tz;
   const firstDay = day(next[0]!);
   const firstClock = clock(next[0]!, zone);
-  const first = `${firstDay}, ${firstClock}${zone !== viewer ? ` (${clock(next[0]!, viewer)} your time)` : ""}`;
+  const first = `${firstDay}, ${firstClock}${zone !== viewer ? ` (${yourTime(next[0]!, tz)})` : ""}`;
   let prevDay = firstDay;
   let prevClock = firstClock;
   const rest = next
@@ -668,8 +671,9 @@ export function schedulePreview(
 
 /**
  * The desktop editor's line under the schedule: its next run, short ("Next run · Tue Nov 17 at
- * 8:00 AM"), with the time here beside it when the routine keeps another zone. With no next run,
- * what it does in words, as `schedulePreview` says it. `engine` as for `nextRuns`.
+ * 8:00 AM"), with the viewer's time, and day where it differs, beside it when the routine keeps
+ * another zone. With no next run, what it does in words, as `schedulePreview` says it. `engine` as
+ * for `nextRuns`.
  */
 export function nextRunLine(
   draft: Draft,
@@ -692,12 +696,11 @@ export function nextRunLine(
   })
     .format(next)
     .replace(",", "");
-  const clock = (place: string) =>
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: place,
-      hour: "numeric",
-      minute: "2-digit",
-    }).format(next);
-  const here = zone !== viewer ? ` (${clock(viewer)} your time)` : "";
-  return { text: `Next run · ${day} at ${clock(zone)}${here}`, hasNext: true };
+  const clock = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(next);
+  const here = zone !== viewer ? ` (${yourTime(next, zone)})` : "";
+  return { text: `Next run · ${day} at ${clock}${here}`, hasNext: true };
 }

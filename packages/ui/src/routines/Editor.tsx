@@ -42,6 +42,7 @@ import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog, focusInside } from "../bots/Dialog.tsx";
 import { Note, Select } from "../bots/parts.tsx";
+import { RoutineModel } from "../bots/BotsModel.tsx";
 import {
   draftOf,
   AT_A_TIME,
@@ -78,7 +79,12 @@ import { ROUTINE_FILES } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
-  | { mode: "new"; botId: string | null; from?: Draft; source?: string }
+  | {
+      mode: "new";
+      botId: string | null;
+      from?: Draft;
+      source?: { chat: string } | { routine: string };
+    }
   | { mode: "edit"; routine: Routine };
 
 /** How long Save waits before saying the answer hasn't come; a later answer still counts. */
@@ -140,11 +146,15 @@ type Asked =
 const keptAs = (engineId: string, target: EditorTarget, pairing: string): string => {
   if (target.mode === "edit")
     return sheetKey(engineId, target.routine.botId, "routine", target.routine.id, pairing);
-  if (target.source)
-    return sheetKey(engineId, target.botId, "routine", target.source, pairing, "copy");
+  const { source } = target;
+  // A copy's goes with the routine it is of.
+  if (source && "routine" in source)
+    return sheetKey(engineId, target.botId, "routine", source.routine, pairing, "copy");
   const { name = "", text = "", when, date = "" } = target.from ?? {};
   const day = when === "once" ? date : "";
-  const start = sha256Hex(utf8Bytes(JSON.stringify([name, text, day])));
+  // The same words from another chat are another routine.
+  const chat = source ? [source.chat] : [];
+  const start = sha256Hex(utf8Bytes(JSON.stringify([name, text, day, ...chat])));
   return sheetKey(engineId, target.botId, "new-routine", start, pairing);
 };
 
@@ -353,10 +363,18 @@ export function Editor({
   const botName = bot?.name ?? draft.botId;
   // The files its runs are given: named in the open chat, or in the bot's own when that is another's.
   // Never one of someone else's, whose files the engine gives no routine but theirs.
-  const main = state.tasksByBot[draft.botId]?.find((each) => each.isMain === true);
-  const chat =
-    openChat?.botId === draft.botId && !openChat.channel && !openChat.cantWrite
+  const tasks = state.tasksByBot[draft.botId];
+  // Make routine has no fallback. A namesake in the bot's main chat can be a different file.
+  const source = target.mode === "new" ? target.source : undefined;
+  const fromMessage = source && "chat" in source ? source.chat : null;
+  const main = fromMessage === null ? tasks?.find((each) => each.isMain === true) : undefined;
+  const candidate =
+    fromMessage === null
       ? openChat
+      : tasks?.find((each) => each.key === fromMessage && !each.teamChat);
+  const chat =
+    candidate?.botId === draft.botId && !candidate.channel && !candidate.cantWrite
+      ? candidate
       : main?.cantWrite
         ? undefined
         : main;
@@ -1317,6 +1335,14 @@ export function Editor({
                 </div>
               )}
             </div>
+            {engine && bot && (
+              <RoutineModel
+                key={bot.id}
+                state={state}
+                bot={bot}
+                taskKey={draft.target === "isolated" ? undefined : kept?.sharedSessionKey}
+              />
+            )}
             <Field id="e-text" label="Instructions" error={errors.text}>
               <textarea
                 className="input"
@@ -1335,6 +1361,11 @@ export function Editor({
                 </p>
               )}
             </Field>
+            {fromMessage !== null && canFile && !chat && (
+              <p className="r-hint" role="status">
+                Couldn&apos;t look for files in the original chat.
+              </p>
+            )}
             {(fileChat !== null || files.files.length > 0) && (
               <Files
                 draft={draft}

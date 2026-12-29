@@ -384,6 +384,7 @@ function WeekLimitDialog({
                 inputMode="numeric"
                 autoComplete="off"
                 value={typed}
+                readOnly={busy}
                 aria-invalid={error?.at === "tokens" || undefined}
                 aria-describedby={
                   [error?.at === "tokens" && `${id}-tokens-error`, last && `${id}-last`]
@@ -408,6 +409,7 @@ function WeekLimitDialog({
             <span>{W.atLimit}</span>
             <Select
               label={W.atLimit}
+              disabled={busy}
               labelShown={false}
               value={pause ? "pause" : "warn"}
               choices={[
@@ -421,6 +423,7 @@ function WeekLimitDialog({
             <span>{W.duration}</span>
             <Select
               label={W.duration}
+              disabled={busy}
               labelShown={false}
               value={once ? "once" : "every"}
               choices={[

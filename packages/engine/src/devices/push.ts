@@ -347,8 +347,8 @@ export interface PushNotifierOptions {
   clock: PushClock;
   /** The sender said `address` is no longer valid for the device `id`. */
   gone(id: string, address: string): void;
-  /** The device `id` as it is now, while it still keeps `address`: a retry is sent only then. */
-  kept(id: string, address: string): PushTarget | undefined;
+  /** The device as it is now, if it still keeps this address and wants this notification. */
+  kept(id: string, address: string, moment: PushMoment): PushTarget | undefined;
   log?: (line: string) => void;
 }
 
@@ -401,8 +401,7 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
     let status = await attempt(bodyFor(target, moment));
     if ((status === undefined || status >= 500) && !closing.signal.aborted) {
       await wait(PUSH_RETRY_MS);
-      // A device revoked, or one whose address went, meanwhile gets nothing more.
-      const now = kept(target.id, target.address);
+      const now = kept(target.id, target.address, moment);
       if (now === undefined) return;
       // Made again: it may have asked for a code for the bot, or given another key, meanwhile.
       status = await attempt(bodyFor(now, moment));

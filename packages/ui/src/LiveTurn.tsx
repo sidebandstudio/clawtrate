@@ -11,7 +11,14 @@ import { scrollToMessage } from "./reading-line.ts";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { canOperate } from "./access.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
-import { providerName, ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
+import {
+  agentName,
+  providerName,
+  ranOn,
+  RUNS_ON_WORDS,
+  untilWords,
+  usedUpOf,
+} from "./bots/runs-on-words.ts";
 import { canChangeBots } from "./bots/line-words.ts";
 import { modelsOf } from "./bots/words.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
@@ -1168,6 +1175,30 @@ function RunEndingCard({
   // one, only Try again is offered, for once it is put right there.
   const agent = binding?.provider;
   const missing = run.error?.kind === "not-found";
+  if (
+    missing &&
+    binding &&
+    run.error?.subscription !== undefined &&
+    binding.account !== `${agent}:${run.error.subscription}`
+  ) {
+    // Setup and Try again belong to the plan the run used. The new plan's
+    // readiness says nothing about that run, even on the same computer.
+    const previous = ranOn(run, accounts.accounts);
+    const current = accounts.accounts.find((each) => each.id === binding.account);
+    return (
+      <div className="card fr-notice" data-testid="agent-missing" data-run={run.id}>
+        <p className="fr-name">
+          {previous ? agentName(previous) : "The agent program"} was missing on{" "}
+          {ranAt ?? "this computer"} when this run started.
+        </p>
+        {current && (
+          <p className="fr-line">
+            Your next message uses {providerName(current, accounts.accounts)}.
+          </p>
+        )}
+      </div>
+    );
+  }
   // One plan is all its sign-in is for: refused for want of a sign-in, it is signed out.
   const onePlan =
     (agent === "kiro" || agent === "copilot") &&
