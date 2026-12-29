@@ -331,8 +331,11 @@ describe("#7283: the chat a person has open, as another device takes it off the 
   it("settled by a press here, the bot's main conversation shows as ever, and a later change elsewhere counts again", async () => {
     const { me, other, botId, key, here, left } = await twoDevices();
     leavesHere(me.client.state.connection.gatewayId, [key]);
-    await me.apply({ type: "archiveTask", key, stop: false, stamp: stamp(me.client) });
+    await act(async () => {
+      await me.apply({ type: "archiveTask", key, stop: false, stamp: stamp(me.client) });
+    });
     await left();
+    await waitUntil(() => here.now().task?.key !== key, "another chat to be shown");
     expect(here.now().held).toBeNull();
     expect(here.now().task?.isMain).toBe(true);
 
