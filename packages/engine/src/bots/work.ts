@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { fromHome, leftToAsk, ownSettingsOnly } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
+import { isFull } from "../record-copy.ts";
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { BotSetup, TurnRunner } from "../turns/runner.ts";
@@ -175,7 +176,8 @@ function report(
       return { kind: "bot.settle", payload: { botId, work, ok: true, ...asked, ...done } };
     } catch (error) {
       if (error instanceof EngineClosingError) throw error;
-      const failure = error instanceof BotError ? error.code : "unavailable";
+      const failure =
+        error instanceof BotError ? error.code : isFull(error) ? "disk-full" : "unavailable";
       // A copy that fails leaves no bot, and says which file stopped it.
       const file = error instanceof BotError ? error.file : undefined;
       const copy =

@@ -46,6 +46,12 @@ export const worksFreeLine = (computer: string | undefined): string =>
     computer && computer !== "this computer" ? computer : "the computer this bot runs on"
   } without checking with you.`;
 
+/** First setup keeps the chosen permission in sight over Create. */
+export const FIRST_PERMISSION = {
+  full: "This bot can change or delete files and run commands without asking.",
+  ask: "This bot asks before it changes files or runs commands.",
+} as const;
+
 /**
  * What a bot on `agent` asks about while Ask before changes is on. `isNew`: it isn't made yet. With
  * no agent given, only what every agent asks about.

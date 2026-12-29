@@ -103,6 +103,8 @@ vi.mock("react", async (original) => ({
 
 /** A bridge's state on engine `machine-<n>`, connected since `since`. */
 const connectedTo = (n: number, since = 1) => ({
+  bots: [],
+  tasksByBot: {},
   connection: {
     engine: true,
     status: "connected",
@@ -756,6 +758,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       };
       return {
         connection: now,
+        tasksByBot: {},
         bots: (on.listed ?? []).map((id) => ({ id })),
         discovery: {
           botsRead:
