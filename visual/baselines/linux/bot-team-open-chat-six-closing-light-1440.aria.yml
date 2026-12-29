@@ -143,5 +143,6 @@
   - button "Attach files"
   - textbox "Message Pip the Coordinator"
   - button "Send to Pip the Coordinator" [disabled]
+  - text: Runs on Claude Code
   - status: Pip the Coordinator has answered, after Marlow, Tours and Calendars.
 - status

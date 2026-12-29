@@ -347,6 +347,23 @@ describe("choosing", () => {
     expect(s.row().model).toBe(PAID);
   });
 
+  it("#7831: Undo of a move to another agent leaves a chat's own model that may not with the bot's", async () => {
+    const s = await setup();
+    s.stands({ model: PAID });
+    const [free, effort] = [s.chat(), s.chat()];
+    s.ok("task.model.set", { taskId: free, model: FREE });
+    s.ok("task.model.set", { taskId: effort, effort: "high" });
+    const change = { botId: "otto", agent: "codex", model: null, by: "bot", taskId: effort };
+    s.ok("bot.update", change, `${REPORT_ID_PREFIX}tool:1`);
+    const line = s.record.snapshot(effort).messages.find((each) => each.line != null)!.line!;
+    const { changeId } = line as unknown as { changeId: string };
+    hasRead(s);
+    expect(s.refusal("bot.runs-on.undo", { botId: "otto", changeId })).toBeNull();
+    expect(s.row().model).toBe(PAID);
+    expect(s.record.view((state) => state.task(free))).toMatchObject({ model: null });
+    expect(s.record.view((state) => state.task(effort))).toMatchObject({ effort: "high" });
+  });
+
   it("#5570: a bot already on such a model still takes a new effort, a name and its other settings", async () => {
     const s = await setup();
     s.stands({ model: FREE });

@@ -73,12 +73,14 @@
     - paragraph: Claude Code is used up until 7:20 PM.
     - paragraph:
       - status
-    - button "Try again at 7:20 PM"
+    - button "Try again at 7:20 PM, if this Mac is awake"
+    - button "Use Codex instead"
     - button "View in Providers"
     - button "Get help"
     - status
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
+  - text: Runs on Claude Code
   - status
 - status

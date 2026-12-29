@@ -35,7 +35,7 @@ export function useGoneLinks(
 export function goneLinksNote(titles: readonly (string | undefined)[]): string | null {
   if (titles.length === 0) return null;
   if (titles.length > 1)
-    return "Remove the unavailable links to send. To link other tasks, type @.";
+    return "Remove the unavailable links to send. To link other chats, type @.";
   const named = titles[0] ? ` “${titles[0]}”` : "";
-  return `Remove the unavailable link${named} to send. To link another task, type @.`;
+  return `Remove the unavailable link${named} to send. To link another chat, type @.`;
 }
