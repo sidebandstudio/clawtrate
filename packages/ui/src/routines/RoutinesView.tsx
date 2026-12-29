@@ -1251,8 +1251,6 @@ export function RoutinesView({
     store.listedOn,
     () => true,
   );
-  if (menu && (!admin || !menuRow || menuVersion(menuRow) !== menuVersion(menu.routine)))
-    setMenu(null);
   // The engine can have a newer version than the row: only Run now waits then. The rest starts
   // nothing, and Delete asks first (#6427).
   const newer =
@@ -1309,18 +1307,18 @@ export function RoutinesView({
       stamp: gatewayStamp(connection),
     };
   };
-  // A tick can move the next time or end Undo without changing the edit revision. Close before
-  // paint, while we can still tell whether focus belongs to the menu.
-  const row = menu && listed.find((job) => job.id === menu.routine.id);
+  // An edit elsewhere changes the routine. A tick can move the next time or end Undo without one.
+  // Close before paint, while we can still tell whether focus belongs to the menu.
   useLayoutEffect(() => {
-    if (!menu?.routine.skipAction) return;
+    if (!menu) return;
     if (
-      row &&
+      menuRow &&
       admin &&
-      row.change === menu.routine.change &&
-      row.skipAction === menu.routine.skipAction &&
-      row.skipAt === menu.routine.skipAt &&
-      row.nextRunAt === menu.routine.nextRunAt
+      menuVersion(menuRow) === menuVersion(menu.routine) &&
+      (!menu.routine.skipAction ||
+        (menuRow.skipAction === menu.routine.skipAction &&
+          menuRow.skipAt === menu.routine.skipAt &&
+          menuRow.nextRunAt === menu.routine.nextRunAt))
     )
       return;
     if (document.activeElement?.closest(".r-row-menu")) {
@@ -1328,7 +1326,7 @@ export function RoutinesView({
       target?.focus();
     }
     setMenu(null);
-  }, [menu, row, admin]);
+  }, [menu, menuRow, admin]);
   // The retained page can outlive the bot read that supplied it.
   const choice = routine && !deleted ? skipCommand(routine) : null;
   const pendingSkip = !!(choice && actions.skipping[choice.id]);

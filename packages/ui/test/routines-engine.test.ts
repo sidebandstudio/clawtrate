@@ -309,6 +309,22 @@ describe("an open routine page with a skip", () => {
     expect(writes).toEqual([]);
   });
 
+  it("#6513: an edit on another device closes a focused menu and returns focus to More", async () => {
+    const { engine, button, pass, press, writes, focus } = await open(slot - 1000, 0, true);
+    await press("More for Garden, Otto");
+    vi.stubGlobal("document", { ...document, activeElement: { closest: () => ({}) } });
+    const { state } = engine;
+    const [routine] = state.routines.routines;
+    engine.state = {
+      ...state,
+      routines: { ...state.routines, routines: [{ ...routine!, change: "v2", text: "Weed." }] },
+    };
+    await pass(1);
+    expect(button("Undo skip")).toBeUndefined();
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(writes).toEqual([]);
+  });
+
   it("#6513: holding Space or Enter can't submit a changed skip command", async () => {
     const { button, pass, writes, capped } = await open(slot - 1000, 0);
     const key = async (name: string, step: "down" | "up" | "repeat Enter") => {
