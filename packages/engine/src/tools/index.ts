@@ -1,3 +1,4 @@
+import { APPS_OFF } from "../apps/on.ts";
 import { COMPUTER_RULES } from "./computer.ts";
 import { PICTURE_FILE_RULE } from "./set-bot-picture.ts";
 
@@ -201,9 +202,12 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   "at both pictures, try the controls with check, and fix what you see before calling render_page once " +
   "on that same source. A page that works but looks like a default template is not finished: follow the " +
   "design notes in preview_page. Use the person's real content, readable contrast and keyboard controls. " +
-  "Never claim a check you could not run. When it is for them to come back to and keep things in, such as " +
-  "a tracker, a list or a budget, it is an app: look in list_apps for one that does it, else make one with " +
-  "make_app. What they tell you to put in an app goes in with change_app_records." +
+  "Never claim a check you could not run." +
+  (APPS_OFF === undefined
+    ? " When it is for them to come back to and keep things in, such as " +
+      "a tracker, a list or a budget, it is an app: look in list_apps for one that does it, else make one with " +
+      "make_app. What they tell you to put in an app goes in with change_app_records."
+    : "") +
   (!sends ? "" : " Ordinary HTML files sent with send_file have scripts off.") +
   "\n" +
   "For a small static visual, use a fenced block tagged " +

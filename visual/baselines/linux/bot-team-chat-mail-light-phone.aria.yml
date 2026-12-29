@@ -35,6 +35,6 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Stop everyone in Real estate"
-  - button "Send" [disabled]
+  - button "Send to Otto" [disabled]
   - status: "Otto: Marlow is checking the price and Pip is finding a time. I'll put it together when both are back. Marlow needs you"
 - status

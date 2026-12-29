@@ -77,7 +77,7 @@
     - heading "Paused" [level=2]
     - list:
       - listitem:
-        - button "Plan the week, Pip, paused, Once, Nov 16, 2026, waiting for spare laptop":
+        - button "Plan the week, Pip, paused, Once, Nov 16, 2026 at 4:40 PM, waiting for spare laptop":
           - time: 4:40 PM
           - text: Plan the week Pip · Once, Nov 16, 2026 · Waiting for Spare laptop
         - switch "Plan the week, Pip, runs on schedule"

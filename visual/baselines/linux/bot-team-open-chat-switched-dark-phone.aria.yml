@@ -37,6 +37,6 @@
   - text: Messages here go to Pip, who may still ask Otto and Marlow.
   - button "Attach files"
   - textbox "Message Pip"
-  - button "Send" [disabled]
+  - button "Send to Pip" [disabled]
   - status: "Pip: It's worth a tour."
 - status

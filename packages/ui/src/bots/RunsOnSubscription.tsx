@@ -26,7 +26,7 @@ import { DecidesItselfConfirm } from "./DecidesItself.tsx";
 import { Confirm, Dialog } from "./Dialog.tsx";
 import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
 import { LookAgain } from "./LookAgain.tsx";
-import { changedSince, movedEffort, reviewedStart, typedModel } from "./reviewed-start.ts";
+import { changedSince, leftOut, movedEffort, reviewedStart, typedModel } from "./reviewed-start.ts";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { moveLine } from "./rule-words.ts";
 import {
@@ -123,6 +123,51 @@ export function SubscriptionRow({
   );
 }
 
+/**
+ * Under a model the other subscription doesn't list: that it is gone, or, with `onKeep`, the way to
+ * say that it was typed.
+ */
+export function NotListed({
+  agent,
+  disabled,
+  onKeep,
+}: {
+  agent: string;
+  disabled: boolean;
+  onKeep?: (() => void) | undefined;
+}) {
+  return (
+    <>
+      <p className="b-field-error" role="status">
+        {onKeep ? W.modelAsk(agent) : W.modelGone(agent)}
+      </p>
+      {onKeep && (
+        <div className="b-actions" style={{ margin: "8px 0 12px" }}>
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            data-testid="keep-model"
+            disabled={disabled}
+            onClick={onKeep}
+          >
+            {W.keepModel}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** How hard a bot thinks on a model with no row to choose it in: it goes along as it is. */
+export function KeptEffort({ effort }: { effort: string }) {
+  return (
+    <p className="b-hint" data-testid="move-effort">
+      {`${EFFORT_LABEL}: ${levelWord(effort)}`}
+    </p>
+  );
+}
+
 /** Every subscription with what is left on it; pressing one moves the bot onto it. */
 export function RunsOnSheet({
   botId,
@@ -135,6 +180,7 @@ export function RunsOnSheet({
   onClose,
   chosen = true,
   chat,
+  to,
 }: {
   botId: string;
   botName: string;
@@ -151,6 +197,8 @@ export function RunsOnSheet({
   chosen?: boolean;
   /** The bot's chat this opened beside: with something said in it, a move is asked about first. */
   chat?: string | undefined;
+  /** The subscription pressed before this opened: it opens on the model the bot starts on there. */
+  to?: GatewayAccount;
 }) {
   const bridge = useBridge();
   const lineOf = useSubscriptionLine();
@@ -180,7 +228,9 @@ export function RunsOnSheet({
   // On OpenCode, the model decides who gets the bot's messages and what that costs: the one it is to
   // start on is shown first, until the person chooses another. So it is wherever a bot can't simply
   // keep the model it has (`shownStart`). Only what is shown is sent.
-  const [starting, setStarting] = useState<Starting | null>(null);
+  const [starting, setStarting] = useState<Starting | null>(() =>
+    to ? shownStart(state, to, binding, bot?.google?.choice !== undefined) : null,
+  );
   const title = useRef<HTMLHeadingElement>(null);
   const startsOn = accounts.accounts.find((each) => each.id === starting?.account) ?? null;
   const models = useModelList(
@@ -240,7 +290,7 @@ export function RunsOnSheet({
         firstModel(offered, account.provider, false, only) ??
         "",
       effort: chose
-        ? effortFor(rowFor(offered, account.provider, chose.model), chose.effort)
+        ? movedEffort(accounts, account, chose)
         : same
           ? movedEffort(accounts, account, binding)
           : null,
@@ -293,6 +343,7 @@ export function RunsOnSheet({
               starting={starting}
               account={startsOn}
               accounts={accounts}
+              binding={binding}
               list={models}
               held={bot?.google?.choice}
               choiceOnly={startsOn.provider === "opencode" || binding.modelChoice !== undefined}
@@ -486,6 +537,7 @@ function StartingModel({
   starting,
   account,
   accounts,
+  binding,
   list,
   held,
   choiceOnly,
@@ -499,6 +551,7 @@ function StartingModel({
   starting: Starting;
   account: GatewayAccount;
   accounts: AccountsState;
+  binding: BotBinding;
   list: ReturnType<typeof useModelList>;
   /** Why the bot can't have a model marked `noGoogle`. */
   held: string | undefined;
@@ -523,6 +576,14 @@ function StartingModel({
   const gone = !none && !starting.typed && accounts.modelsStatus === "ready" && !row?.available;
   const costs = !gone && row !== undefined && row.note !== starting.note;
   const live = admin && connection.status === "connected";
+  const go = useRef<HTMLButtonElement>(null);
+  const asks = starting.model === binding.model && leftOut(accounts, account, binding) === "ask";
+  // Its button goes with the press: Move, which it lets go, takes the focus.
+  const keep = () => {
+    const note = typedModel(provider, starting.model)?.note;
+    flushSync(() => onChange({ ...starting, typed: true, note }));
+    go.current?.focus();
+  };
   return (
     <div data-testid="runs-on-model">
       <h4 className="b-group">{W.startsOn(agentName(account))}</h4>
@@ -548,10 +609,13 @@ function StartingModel({
         onEffort={(effort) => onChange({ ...starting, effort })}
       />
       {gone && (
-        <p className="b-field-error" role="status">
-          {`${agentName(account)} no longer lists this model. Choose another model.`}
-        </p>
+        <NotListed
+          agent={agentName(account)}
+          disabled={!live || busy}
+          onKeep={asks ? keep : undefined}
+        />
       )}
+      {!gone && !listed && starting.effort && <KeptEffort effort={starting.effort} />}
       {costs && (
         <p className="b-field-error" role="status">
           OpenCode changed what this model costs. Choose a model again.
@@ -574,6 +638,7 @@ function StartingModel({
           Back
         </button>
         <button
+          ref={go}
           type="button"
           className="button"
           data-variant="primary"

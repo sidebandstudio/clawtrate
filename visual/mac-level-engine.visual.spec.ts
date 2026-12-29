@@ -201,6 +201,28 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(card, name("card"));
       });
 
+      test("#6668: its look waits for Accessibility, and the card says why and that it still can't click or type", async ({
+        page,
+      }) => {
+        const waits: AgentRequest = {
+          ...looks,
+          prompt: "Allow Accessibility for Clawtrate",
+          action: { kind: "access", computer: "accessibility" },
+          options: [{ id: "allow_once", label: "Open System Settings" }],
+        };
+        const shown = await chat(page, record("What is on the screen?", waits), theme);
+        const card = shown.getByTestId("approval-card");
+        const why = card.locator(".request-summary");
+        await expect(why).toHaveText(
+          "Clawtrate needs this from macOS before Otto can see this Mac’s screen. " +
+            "Otto stays on View only and can’t click or type.",
+        );
+        await expect(card.getByRole("button")).toHaveText(["Open System Settings"]);
+        await picture(card, name("accessibility-card"));
+        await mine(page, { macLevel: "control" });
+        await expect(why).toHaveCount(0);
+      });
+
       for (const [scene, installs] of [
         ["", {}],
         ["-install", { installClawtrate: true, macAccess: "checking" }],

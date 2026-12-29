@@ -2974,12 +2974,112 @@ describe("a gallery theme's own light and weather", () => {
     if ("refused" in before) throw new Error(before.refused);
     const copy = before.theme;
     expect(copy).not.toHaveProperty("seed");
-    expect(landscape(copy, "light")).toEqual(landscape(original, "light"));
     const edited = page.store.saveTheme({ ...copy, light: { ...copy.light, accent: ACCENT } });
     if ("refused" in edited) throw new Error(edited.refused);
     expect(landscape(edited.theme, "dark")).toEqual(landscape(copy, "dark"));
-    expect(seeds(here.window().store.shownTheme())).toEqual(seeds(original));
+    expect(seeds(here.window().store.shownTheme())).toEqual(seeds(copy));
   });
+
+  /** A copy of Sundown as 0.2.254 wrote one made before seeds were kept: scene and look, no seed. */
+  const OLDER_SUNSET = {
+    id: "custom-0123456789abcdef",
+    name: "Sunset",
+    light: {
+      background: "#fff9f4",
+      sidebar: "#f6ece6",
+      accent: "#ab4626",
+      messages: "#ffbe91",
+      text: "#2e2030",
+      secondary: "#8e62b6",
+      raised: "#fde3db",
+      muted: "#7b6e68",
+      warning: "#fe9a00",
+      error: "#fb2c36",
+    },
+    dark: {
+      background: "#15141b",
+      sidebar: "#101016",
+      accent: "#ffb589",
+      messages: "#ffb589",
+      text: "#f7f3f2",
+      secondary: "#ad87de",
+      raised: "#2a1e17",
+      muted: "#908582",
+      warning: "#fe9a00",
+      error: "#fb414a",
+    },
+    scene: "cape",
+    look: DEFAULT_LOOK,
+  };
+  /** What 0.2.254 drew for it with ACCENT on one side only, recorded from that version. */
+  const drew = (day: boolean, colours: string) => {
+    const [sky, low, haze, lit, mid, deep, ink] = colours.split(" ");
+    const glow = OLDER_SUNSET[day ? "light" : "dark"].secondary;
+    return { scene: "cape", seed: 3305809627, glow, day, sky, low, haze, lit, mid, deep, ink };
+  };
+  const SUNSET_DREW = {
+    dark: {
+      light: drew(true, "#c1a5a8 #aa5d4f #dbad92 #fffdf1 #a56e5f #9b8191 #645961"),
+      dark: drew(false, "#372f4f #9c4b80 #de6291 #f7d8d5 #642b4c #352d4c #0c0e1d"),
+    },
+    light: {
+      light: drew(true, "#cfa8c5 #cb6495 #efb1bc #fffdf1 #be7394 #a282a0 #685a6a"),
+      dark: drew(false, "#372f4f #b0817f #ffbc90 #ffecd5 #74564c #352d4c #0c0e1d"),
+    },
+  };
+  for (const changed of ["dark", "light"] as const) {
+    const record = { ...OLDER_SUNSET, [changed]: { ...OLDER_SUNSET[changed], accent: ACCENT } };
+    const older = () =>
+      device({
+        "saved-themes": JSON.stringify([record]),
+        themes: JSON.stringify({ light: record.id, dark: record.id }),
+        extended: "on",
+      });
+
+    it(`#6614: an older copy of Sundown with only its ${changed} colors changed opens with the picture it had`, () => {
+      const here = older();
+      const theme = here.window().store.shownTheme();
+      expect(landscape(theme, "light")).toEqual(SUNSET_DREW[changed].light);
+      expect(landscape(theme, "dark")).toEqual(SUNSET_DREW[changed].dark);
+      // Opening it writes nothing over what was kept.
+      expect(records(here)).toEqual([record]);
+    });
+
+    for (const side of ["dark", "light"] as const)
+      it(`#6614: with only its ${changed} colors changed before, an edit of an older copy's ${side} colors leaves the other picture in place`, () => {
+        const other = side === "dark" ? "light" : "dark";
+        // A color of its own, then Sundown's own again.
+        for (const accent of ["#2f6f9f", gallery("sundown")[side].accent]) {
+          const here = older();
+          const { store } = here.window();
+          const before = store.shownTheme();
+          const kept = store.saveTheme({ ...before, [side]: { ...before[side], accent } });
+          if ("refused" in kept) throw new Error(kept.refused);
+          const reopened = here.window().store.shownTheme();
+          expect(reopened[side].accent).toBe(accent);
+          expect(landscape(reopened, other)).toEqual(SUNSET_DREW[changed][other]);
+          expect(seeds(reopened)).toEqual([3305809627, 3305809627]);
+        }
+      });
+  }
+
+  for (const side of ["dark", "light"] as const)
+    it(`#6614: an older copy that still has Sundown's colors keeps its ${side === "dark" ? "Light" : "Dark"} picture when its ${side} colors are edited`, () => {
+      const here = device({
+        "saved-themes": JSON.stringify([OLDER_SUNSET]),
+        themes: JSON.stringify({ light: OLDER_SUNSET.id, dark: OLDER_SUNSET.id }),
+        extended: "on",
+      });
+      const { store } = here.window();
+      const before = store.shownTheme();
+      expect(pictures(before)).toEqual(pictures(gallery("sundown")));
+      const kept = store.saveTheme({ ...before, [side]: { ...before[side], accent: ACCENT } });
+      if ("refused" in kept) throw new Error(kept.refused);
+      const other = side === "dark" ? "light" : "dark";
+      const reopened = here.window().store.shownTheme();
+      expect(landscape(reopened, other)).toEqual(landscape(gallery("sundown"), other));
+      expect(seeds(reopened)).toEqual(seeds(gallery("sundown")));
+    });
 
   for (const id of THEMES.map((theme) => theme.id))
     it(`#3585: Customize a copy of ${id} with a new accent keeps the original's details, in its own colours`, () => {
