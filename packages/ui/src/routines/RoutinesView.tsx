@@ -68,7 +68,7 @@ import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { WaitingChat } from "./WaitingChat.tsx";
-import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
+import { draftOf, MAX_NAME_CHARS, newDraft, onceAt } from "./draft.ts";
 import { STARTED_BY_HAND, History } from "./History.tsx";
 import { RunNow } from "./RunNow.tsx";
 import { canManage, failedRunOffer } from "./runnable.ts";
@@ -123,9 +123,10 @@ const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
+    // Tick on the minute so Calendar drops today's plus as soon as 23:59 starts.
+    const timer = setTimeout(() => setNow(Date.now()), 30_000 - (Date.now() % 30_000));
+    return () => clearTimeout(timer);
+  }, [now]);
   return now;
 }
 
@@ -1237,23 +1238,14 @@ export function RoutinesView({
       from: { ...opened, name: `${routine.name} copy`.slice(0, MAX_NAME_CHARS), from: null },
     });
   };
-  /** A new routine that runs once, at nine on `day`, or in an hour when that has passed. */
-  const onDay = (day: number) => {
+  /** A new routine that runs once at the local time Calendar suggested. */
+  const onDay = (wall: Date) => {
     const botId = startingBot();
     if (!botId) return;
-    const nine = day + 9 * 3_600_000;
-    const at = nine > now ? nine : Math.ceil((now + 1) / 3_600_000) * 3_600_000;
-    const wall = new Date(at);
-    const pad = (value: number) => String(value).padStart(2, "0");
     edit({
       mode: "new",
       botId,
-      from: {
-        ...newDraft(botId, store.routines, now, complete),
-        when: "once",
-        date: `${wall.getFullYear()}-${pad(wall.getMonth() + 1)}-${pad(wall.getDate())}`,
-        time: `${pad(wall.getHours())}:${pad(wall.getMinutes())}`,
-      },
+      from: onceAt(newDraft(botId, store.routines, now, complete), wall),
     });
   };
   const rowEntries = (routine: Routine): MenuEntry[] => {
