@@ -1207,7 +1207,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return held === undefined ? bot : { ...bot, askStatus: held };
     });
     // What bots may do without asking is on no page of a Member's, so none of it is sent there.
-    const bots = member ? listed.map(({ allowed: _, allowedAt: _at, ...bot }) => bot) : listed;
+    const bots = member
+      ? listed.map(({ allowed: _, allowedAt: _at, allowedReads: _reads, ...bot }) => bot)
+      : listed;
     const viewer = viewerOf(connection);
     const onlyReads = viewer.standing === "unassigned";
     const you = record.view((state) => viewerShown(state, viewer));
@@ -1241,7 +1243,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                 ...(you !== undefined && old && { membersCantChat: "needs-update" as const }),
               };
             })
-          : bots.map(({ worksOn, allowedOn: _, ...bot }) => ({
+          : bots.map(({ worksOn, allowedOn: _, allowedReads: _reads, ...bot }) => ({
               ...bot,
               ...(member &&
                 cant({ id: bot.id, agent: bot.agent, worksOn }) && {
@@ -2637,7 +2639,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           if (reason !== undefined) return { t: "result", id, ok: false, reason };
         }
         // "Always allow" changes what the bot does from now on, as its settings do.
-        const always = (payload.answer as { always?: unknown } | null)?.always === true;
+        const given = payload.answer as { always?: unknown; readScope?: unknown } | null;
+        const always = given?.always === true || given?.readScope !== undefined;
         if (always && !scopes.includes("manage"))
           return { t: "result", id, ok: false, reason: "not allowed" };
         // A setting's card: Allow, once, from whoever may make that change; anyone may decline.

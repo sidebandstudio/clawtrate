@@ -10,6 +10,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
   type AllowedAction,
+  type ReadScope,
   askKindOf,
   ASKS_HELD,
   isAboutOffers,
@@ -443,7 +444,14 @@ export function listBotRows(db: DatabaseSync, botsRoot?: string): BotRow[] {
     .map((row) => toBot(row, botsRoot));
 }
 
+const scopedRead = (action: AllowedAction): action is ReadScope & { on?: string } =>
+  action.kind === "read_folder" || action.kind === "read_file";
+
 export const toShellBot = (row: BotRow): ShellBot => {
+  const allowed = row.allowed.filter((action) => !scopedRead(action));
+  const reads = row.allowed.flatMap((action, i) =>
+    scopedRead(action) ? [{ ...action, at: row.allowedAt[i] ?? null }] : [],
+  );
   const { id, name, label, picture, agent, model, effort, fast, permissions, subscription } = row;
   const { createdAt, status, failure, nameBy, previousName, renameId, commandsRev, pictureRev } =
     row;
@@ -477,13 +485,16 @@ export const toShellBot = (row: BotRow): ShellBot => {
           ),
         }),
     ...(row.askFirst.length > 0 && { askFirst: row.askFirst }),
-    ...(row.allowed.length === 0
+    ...(reads.length > 0 && { allowedReads: reads }),
+    ...(allowed.length === 0
       ? {}
       : {
-          allowed: row.allowed.map(({ on: _, ...action }) => action),
-          allowedAt: row.allowed.map((_, at) => row.allowedAt[at] ?? null),
-          ...(row.allowed.some(({ on }) => on !== undefined) && {
-            allowedOn: row.allowed.map(({ on }) => on ?? null),
+          allowed: allowed.map(({ on: _, ...action }) => action),
+          allowedAt: row.allowed.flatMap((each, at) =>
+            scopedRead(each) ? [] : [row.allowedAt[at] ?? null],
+          ),
+          ...(allowed.some(({ on }) => on !== undefined) && {
+            allowedOn: allowed.map(({ on }) => on ?? null),
           }),
         }),
     ...(row.keptAlways.length === 0 ? {} : { keptAlways: row.keptAlways }),
@@ -1745,6 +1756,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const allowing = "allowed" in payload;
       const allowed = allowing ? checkAllowed(payload.allowed, row.allowed) : [];
       if ("refused" in allowed) return { refused: allowed.refused };
+      // An older app sends the visible list back whole. It never saw the scoped reads.
+      if ("allowed" in command.payload)
+        for (const read of row.allowed.filter(scopedRead))
+          if (!allowed.some((entry) => sameAllowed(entry, read))) allowed.push(read);
       const kept = { kind: "bot.allowed", payload: { botId: row.id, allowed } };
       const recordOnly = [
         ...(ruling ? [ruled] : []),
