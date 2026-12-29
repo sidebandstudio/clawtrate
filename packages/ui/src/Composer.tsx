@@ -281,7 +281,7 @@ import { goneLinksNote, useGoneLinks } from "./gone-links.ts";
 import { draggedThread, linkReach, toldApart } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
-import { namedAfter, takesChats } from "./whose.ts";
+import { namedAfter, sentBy, takesChats } from "./whose.ts";
 import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
@@ -3548,10 +3548,15 @@ export function Composer({
       // One that went straight to another bot comes back with that bot, so only while it can.
       const returns = (botId?: string) => botId === undefined || goesBackTo(botId) !== null;
       const pending = transcript?.outbox.findLast(
-        (message) => !shelf.includes(message) && returns(message.handTo),
+        (message) =>
+          !shelf.includes(message) && sentBy(message.from) === null && returns(message.handTo),
       );
       const item = transcript?.items.findLast(
-        (item) => isPersonsOwn(item, transcript.interSession) && returns(item.handedTo?.botId),
+        (item) =>
+          isPersonsOwn(item, transcript.interSession) &&
+          !item.writerUnknown &&
+          sentBy(item.from) === null &&
+          returns(item.handedTo?.botId),
       );
       const wentTo = pending ? pending.handTo : item?.handedTo?.botId;
       const last =
