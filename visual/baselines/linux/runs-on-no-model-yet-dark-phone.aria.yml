@@ -1,0 +1,10 @@
+- dialog "Otto runs on":
+  - heading "Otto runs on" [level=2]
+  - button "Close"
+  - heading "Kiro · Model" [level=4]
+  - 'button "Model: Choose"': Model Choose
+  - status: Kiro needs a model before Otto can switch. Try again once its models have loaded.
+  - paragraph: 2 chats have their own model. They go back to Otto's.
+  - button "Back"
+  - button "Move" [disabled]
+  - paragraph: Otto moves from your next message. Messages you already sent finish where they started.

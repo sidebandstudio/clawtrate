@@ -38,7 +38,7 @@ export function bindDictate(
   send: Send,
 ) {
   const contents = win.webContents;
-  let active: { id: number; session?: Dictate } | undefined;
+  let active: { id: number; recording: boolean; session?: Dictate } | undefined;
   let refused: SpeechAccess | undefined;
   /** The recording that waits, and the dictation it was last part of. One at most. */
   let held: { id: number; recording: Recording } | null = null;
@@ -115,7 +115,8 @@ export function bindDictate(
       return;
     }
     if (command === "drop") {
-      if (!active) held = null;
+      // Deleting the task can discard its recording while the Mac listens in another task.
+      if (!active?.recording) held = null;
       return;
     }
     // Its words are in the person's message: said by the page once they are.
@@ -124,7 +125,12 @@ export function bindDictate(
       return;
     }
     if (command !== "listen" && command !== "again") {
-      if (active?.id !== arg) return;
+      if (active?.id !== arg) {
+        // Discard holds for its recording also while the end of that is on the way to the page. One
+        // the page kept, or heard the end of, is named by no later Discard.
+        if (command === "cancel" && held?.id === arg) held = null;
+        return;
+      }
       if (command === "cancel") close();
       if (command === "keep") leave();
       if (command === "finish") active?.session?.finish();
@@ -136,6 +142,8 @@ export function bindDictate(
       return;
     }
     if (active?.id === arg) return;
+    // The recording is part of this dictation now, also when it is refused below.
+    if (command === "again" && held) held = { ...held, id: arg };
     // The page is never trusted: with the switch off nothing listens, whatever it asks. A trusted
     // click can arrive before the visible window becomes key.
     if (!choice.on() || away()) {
@@ -164,7 +172,7 @@ export function bindDictate(
       event.reply("clawtrate:dictation", arg, { kind: "failed", ...why, ...kept });
       return;
     }
-    const mine: NonNullable<typeof active> = { id: arg };
+    const mine: NonNullable<typeof active> = { id: arg, recording: !!service };
     active = mine;
     began();
     const report = (update: Report) => {
@@ -192,11 +200,13 @@ export function bindDictate(
       report,
       keep: (recording: Recording | null) => void (held = recording && { id: arg, recording }),
     };
+    // Transcribe and Try again keep the original service and audio. Each press takes the current language.
+    const tag = language.chosen();
     const session = again
-      ? sendRecording(again, send, ways)
+      ? sendRecording(again.language === tag ? again : { ...again, language: tag }, send, ways)
       : service
-        ? record(start, service, language.chosen(), send, ways)
-        : listen(start, report, language.chosen());
+        ? record(start, service, tag, send, ways)
+        : listen(start, report, tag);
     if (active === mine) {
       mine.session = session;
       watch = setInterval(checkWindow, 100);

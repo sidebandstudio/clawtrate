@@ -447,7 +447,7 @@ const WRITES_NOT = [
   // A routine's words and Run now go by whose the routine is, and the rest of it by the role.
   ...["checkin.update", "checkin.line.undo", "checkin.run", "checkin.run.reviewed"],
   ...["checkin.keep", "checkin.claim", "checkin.confirmTeam"],
-  ...["checkin.enable", "checkin.disable", "checkin.remove", "checkin.restore"],
+  ...["checkin.enable", "checkin.disable", "checkin.skip", "checkin.remove", "checkin.restore"],
   // A chat's notes go by whose the chat is, where they are changed.
   ...["bot.memory.item", "bot.memory.edit", "bot.memory.restore", "bot.memory.revert"],
   ...["bot.memory.add", "bot.memory.write", "bot.memory.remove", "bot.memory.put-back"],
@@ -459,10 +459,11 @@ const WRITES_NOT = [
   ...["bot.skill.add", "bot.skill.remove", "bot.skill.undo", "botTeam.create", "botTeam.update"],
   ...["botTeam.remove", "botTeam.restore", "library.share", "library.edit", "library.rename"],
   ...["library.switch", "library.delete", "library.restore", "library.undo"],
+  ...["bot.skill.remove-checked", "library.delete-checked"],
   ...["profile.memory.item", "profile.memory.edit", "profile.memory.add"],
   ...["profile.memory.write", "profile.memory.remove", "profile.memory.put-back"],
   // Bringing bots over is the original owner's alone.
-  ...["import.start", "import.stop", "import.settle", "import.undo.task"],
+  ...["import.start", "import.stop", "import.settle", "import.undo.bot", "import.undo.task"],
   // Agent programs, subscriptions and the question a bot's page asks one.
   ...["agent.ask", "agent.ask.stop", "agent.ask.subscriptions", "agents.look", "agent.install"],
   ...[
@@ -869,6 +870,31 @@ describe("#3617: what waits in a chat, in each app's list", () => {
     });
     for (const turnId of [id, asked.turnId]) e.ask(turnId, "approval");
     expect(await told()).toEqual({ ...nobodys, ...mapped(allowing, waiting) });
+  });
+
+  it("#6700: a routine's run behind one that asks waits for an answer only of whoever may give it, and for earlier work to anyone else", async () => {
+    const e = await engine();
+    e.team();
+    const checkInId = e.routine(FROM.kit, "one-task");
+    const taskId = e.ran(checkInId, FROM.kit);
+    const { events } = e.done("message.send", { taskId, text: "Count the shelves" }, FROM.kit);
+    const sent = events.find(({ kind }) => kind === "message.sent")!.payload.messageId;
+    const turnId = e.record.view((state) => state.turnOfMessage(String(sent)))!.id;
+    e.done("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
+    e.done("checkin.run", { checkInId }, FROM.kit);
+    const told = async () => {
+      const each = Object.entries(e.peers).map(async ([who, peer]) => {
+        const { value } = await request(peer, "checkin.runs", { checkInId }, "read");
+        return [who, (value as { runs: { turn: Frame }[] }).runs[0]!.turn.waitsOn];
+      });
+      return Object.fromEntries(await Promise.all(each));
+    };
+    const work = mapped(e.peers, "work");
+    expect(await told()).toEqual(work);
+    e.ask(turnId, "question");
+    expect(await told()).toEqual({ ...work, kit: "answer" });
+    e.ask(turnId, "approval");
+    expect(await told()).toEqual({ ...work, ...allowing });
   });
 
   it("#3617: with one person, an email and a card for the owner wait for them on a device that isn't marked too, and with a second person they don't", async () => {

@@ -180,6 +180,7 @@ type Props = {
   onChange(event: unknown): void;
   onKeyDown(event: unknown): void;
   onClick(): void;
+  onClose(refocus: boolean): void;
   entries: Row[];
 };
 const none = () => {};
@@ -237,12 +238,13 @@ async function box(first: Transcript) {
     },
     /** How the words would go, as the word beside Send says it. */
     word: () =>
-      ["Answer", "Message", "After"].find(
+      ["Answer", "Message", "After", "Now"].find(
         (label) => all({ "aria-label": `How to send: ${label}` }).length > 0,
       ),
     openMenu: (label: string) =>
       act(() => all({ "aria-label": `How to send: ${label}` })[0]!.onClick()),
     menu: () => all({ label: "How to send" })[0]!.entries,
+    closeMenu: () => act(() => all({ label: "How to send" })[0]!.onClose(false)),
     /** The props of the first `part` drawn that has them. */
     part: <P>(name: string) =>
       tree.root.findAll((each) => name in each.props)[0]!.props as unknown as P,
@@ -337,6 +339,50 @@ it.each<[string, Transcript, object, string]>([
   expect(types(at.sent)).not.toContain("answerQuestion");
   expect(at.sent).toHaveLength(1);
   expect(at.word()).toBe(word);
+  await at.close();
+});
+
+it("#7407: a file waits for a run on another computer, in the queue and when taken back", async () => {
+  const file = { id: "f1", name: "beds.pdf", type: "application/pdf", size: 12 };
+  const running: Told[] = [
+    ends("finished"),
+    person("m2", 2, { startsTurn: "u2", worksOn: "studio" }),
+    ["turn.began", { turnId: "u2", canSteer: true }],
+  ];
+  const waiting = (files: (typeof file)[]) =>
+    chat(...running, person("m3", 3, { startsTurn: "u3", worksOn: "studio", files }));
+  const at = await box(waiting([file]));
+  const row = () => at.part<{ steers: boolean; onTakenBack(back: object): void }>("onTakenBack");
+  expect(row().steers).toBe(false);
+  await at.type("Just words");
+  expect(at.word()).toBe("Now");
+  await at.type("");
+  await act(() =>
+    row().onTakenBack({
+      text: "Read this",
+      attachments: [
+        { id: file.id, fileName: file.name, mimeType: file.type, sizeBytes: file.size },
+      ],
+    }),
+  );
+  // A different waiting message with no files can still join, whatever is in the box.
+  await at.now(waiting([]));
+  expect(row().steers).toBe(true);
+  expect(at.word()).toBe("After");
+  await at.openMenu("After");
+  expect(at.menu().map(({ label }) => label)).not.toContain("Tell it now");
+  await at.closeMenu();
+  await at.now(chat());
+  expect(at.word()).toBe("Now");
+  await at.now(chat(...running));
+  await at.enter();
+  expect(at.sent).toContainEqual(
+    expect.objectContaining({
+      type: "sendMessage",
+      mode: "queue",
+      attachmentIds: ["f1"],
+    }),
+  );
   await at.close();
 });
 

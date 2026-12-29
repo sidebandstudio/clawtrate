@@ -13,6 +13,7 @@ import { MAX_MESSAGE_FILES, MAX_SENT_FILE_BYTES, TOO_MUCH_WAITING } from "@clawt
 import { describe, expect, it } from "vitest";
 import type { WebSocket } from "ws";
 import { fileStopped, fileTooLarge } from "../src/commands/files.ts";
+import { handedForSave } from "../src/commands/handed.ts";
 import {
   createEngineSession,
   ENGINE_ATTACHMENTS,
@@ -313,10 +314,10 @@ describe("the engine's file limits", () => {
     PNG.copy(picture);
     await send(session, key, "", [hold(store, "garden.png", "image/png", picture)]);
     const item = await sentItem(me, key);
-    expect(item.attachments).toEqual([
-      { fileName: "garden.png", mimeType: "image/png", sizeBytes: 7 * MB },
-    ]);
     const fileId = persons(me, key)[0]!.files[0]!.id;
+    expect(item.attachments).toEqual([
+      { fileName: "garden.png", mimeType: "image/png", sizeBytes: 7 * MB, fileId },
+    ]);
     expect((await served(me, key, fileId)).equals(picture)).toBe(true);
   });
 
@@ -489,6 +490,28 @@ describe("a picture you send over what a viewer is handed whole", () => {
     const file = persons(me, key).find((each) => each.id === messageId)!.files[0]!;
     expect(file.size).toBe(hike.byteLength);
     expect(await served(me, key, file.id)).toEqual(hike);
+  });
+
+  it("#7131: is saved whole by the id its message names, which a picture held whole has none of", async () => {
+    const { session, store, key, me } = await task();
+    const hike = Buffer.from(bigPicture("large"));
+    await send(session, key, "The view", [
+      hold(store, "hike.png", "image/png", hike),
+      hold(store, "dot.png", "image/png", PNG),
+    ]);
+    const [large, small] = (await sentItem(me, key)).attachments!;
+    expect(large).toMatchObject({ fileName: "hike.png", sizeBytes: hike.byteLength });
+    expect(small).not.toHaveProperty("fileId");
+    const file = handedForSave(me.client, stamp(me.client), key, large!.fileId!);
+    expect(file).toMatchObject({ name: "hike.png", size: hike.byteLength });
+    const pieces: Uint8Array[] = [];
+    for await (const piece of file.pieces()) pieces.push(piece);
+    expect(Buffer.concat(pieces)).toEqual(hike);
+    // Only for a save: no read of the page's takes a file the person gave for a bot's.
+    const read = { key, artifactId: large!.fileId!, stamp: stamp(me.client) };
+    expect(await session.apply({ type: "readChatPicture", ...read })).toMatchObject({
+      status: "failed",
+    });
   });
 
   it("#3358: is no picture when its bytes aren't the picture it is named as", async () => {
