@@ -124,6 +124,7 @@ export async function startEngineRuntime(
     showsMailFiles: true,
     showsT3Code: true,
     showsDrafts: true,
+    showsWidgets: true,
     readsProgress: true,
     showsServiceWaits: true,
     showsWorkspaces: true,
