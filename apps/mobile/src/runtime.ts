@@ -84,7 +84,7 @@ export type Runtime = {
     host: string;
     name: string;
     engineId?: string;
-    forget(replacement?: EngineSession): Promise<void>;
+    forget(replacement?: EngineSession, saved?: () => void): Promise<void>;
   };
   machines?: Store<readonly Runtime[]>;
   send: <C extends BridgeCommand>(
@@ -382,7 +382,7 @@ function createRuntime(
     deviceModel: ios.deviceModel,
     loopback: ios.simulator,
     learn: (code) => secrets.learn(ENGINE_CODE, code),
-    joined: async (at, device, name, engineId, pin) => {
+    joined: async (at, device, name, engineId, pin, saved) => {
       const next = {
         host: at,
         id: device.id,
@@ -397,8 +397,9 @@ function createRuntime(
           (each) =>
             (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) === engineId,
         );
-      if (previous) return previous.engineSession!.forget(next);
+      if (previous) return previous.engineSession!.forget(next, saved);
       await ios.engineSessions.save(next);
+      saved();
       addMachine(ios, next, ended ? shown : undefined);
     },
   };
@@ -521,7 +522,7 @@ function createRuntime(
           },
           name: joined.name,
           // The next runtime is shown once let go of, so a throw in showing it can't undo that.
-          forget: async (replacement) => {
+          forget: async (replacement, saved) => {
             const engineId = joined.engineId ?? client.state.connection.gatewayId;
             if (replacement) {
               if (!engineId || replacement.engineId !== engineId)
@@ -536,6 +537,7 @@ function createRuntime(
                 if (next.kept)
                   await Promise.all([drafts.saveBeforePairing(), openApps.saveBeforePairing()]);
                 await ios.engineSessions.save(next, joined);
+                saved?.();
               });
               // A late answer on the old connection must not overwrite the new session's work.
               await Promise.all([drafts.handOver(), openApps.handOver()]);

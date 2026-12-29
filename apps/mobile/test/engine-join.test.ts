@@ -1157,6 +1157,43 @@ describe("joining an engine by its link", () => {
     },
   );
 
+  it("#7851: a failed join leaves a device on the computer only if the phone saved it", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const save = vi.spyOn(ios.engineSessions, "save").mockRejectedValueOnce(new Error("locked"));
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    host.session = null;
+    const phone = startRuntime();
+    try {
+      const ids = async () => (await devices()).map(({ id }) => id);
+      const before = await ids();
+      expect(await redeem(phone.setupCodes!, await newLink())).toBe("failed");
+      expect(save).toHaveBeenCalledOnce();
+      expect(await ids()).toEqual(before);
+
+      save.mockImplementationOnce(async ({ id }) => {
+        await asOwner((owner) => owner.call("device.revoke", { deviceId: id }));
+        throw new Error("locked");
+      });
+      expect(await redeem(phone.setupCodes!, await newLink())).toBe("failed");
+      expect(await ids()).toEqual(before);
+
+      const unsubscribe = shownRuntime.subscribe(() => {
+        throw new Error("A screen failed to draw.");
+      });
+      expect(await redeem(phone.setupCodes!, await newLink())).toBe("failed");
+      unsubscribe();
+      expect(await ids()).toContain(ios.engineSessions.read()[0]!.id);
+      await shownRuntime.get().engineSession!.forget();
+    } finally {
+      save.mockRestore();
+      shownRuntime.get().client.stop();
+      host.session = null;
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
   it("#7851: a fresh code for the same computer keeps waiting entries, fields, drafts and their files", async () => {
     const first = await scriptedEngine([]);
     const maker = await peer(first.address);
@@ -1259,11 +1296,13 @@ describe("joining an engine by its link", () => {
       keep([["lift", "Benc"]]);
       expect(await redeem(old.setupCodes!, await link())).toBe("failed");
       expect(shownRuntime.get()).toBe(old);
+      expect.soft(await owner.client.read("devices.list", {})).toMatchObject([{ id: previous.id }]);
       host.keychainLocked = false;
       save.mockRejectedValueOnce(new Error("locked"));
       expect(await redeem(old.setupCodes!, await link())).toBe("failed");
       expect(shownRuntime.get()).toBe(old);
       expect(ios.engineSessions.read()).toEqual([previous]);
+      expect.soft(await owner.client.read("devices.list", {})).toMatchObject([{ id: previous.id }]);
       expect(files.size).toBe(1);
       expect(session.state.unsaved).toBe(1);
       expect(await redeem(old.setupCodes!, await link())).toBe("paired");
