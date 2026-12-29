@@ -212,6 +212,8 @@ function setting({
   const answers: (RequestAnswer | undefined)[] = [];
   /** What happens while the next card is up, before its answer comes. */
   const meanwhile: (() => void)[] = [];
+  /** The subscriptions a look found signed out. */
+  const signedOut = new Set<string>();
   const context = (): ToolContext =>
     ({
       botId: "ada",
@@ -221,6 +223,13 @@ function setting({
       record,
       signal: new AbortController().signal,
       canAsk: canAskOf,
+      programs: {
+        // It reads the record, as the engine's own does.
+        signInOf: ({ id }: { id: string }) =>
+          record.view((state) => state.subscription(id)) && {
+            state: signedOut.has(id) ? "not-signed-in" : "ready",
+          },
+      },
       commit: (kind: string, payload: Record<string, unknown>) =>
         record.commit({ id: `effect:tool:${randomUUID()}`, kind, payload, at: ++at }),
       refusal: (kind: string, payload: Record<string, unknown>) =>
@@ -261,7 +270,19 @@ function setting({
   return {
     ...{ record, write, ok, commit, work, home, asked, routine, messaged, ended },
     taskId: () => taskId,
-    ...{ cards, answers, meanwhile, call, run, startsOn, lines, changeOf, undo, requests },
+    ...{
+      cards,
+      answers,
+      meanwhile,
+      signedOut,
+      call,
+      run,
+      startsOn,
+      lines,
+      changeOf,
+      undo,
+      requests,
+    },
   };
 }
 
@@ -687,6 +708,29 @@ describe("#3873: a bot removes a named subscription", () => {
     );
     expect(alone.lines()[0]!.text).toBe(`Ada removed ${NAME("Work")}.`);
     expect(alone.startsOn()).toBe("codex");
+  });
+
+  it("#7368: the card says that its bots wait where the subscription they move to is signed out", async () => {
+    const s = setting();
+    s.signedOut.add("codex");
+    onWork(s, "kit");
+    s.asked();
+    s.answers.push(DECLINE, DECLINE, DECLINE, ALLOW);
+    await remove(s);
+    onWork(s, "ada");
+    await remove(s);
+    s.signedOut.clear();
+    await remove(s);
+    const moves = `Remove ${NAME("Work")}? Ada and Kit move to Codex.`;
+    expect(s.cards.map((card) => card.prompt)).toEqual([
+      `Remove ${NAME("Work")}? Kit moves to Codex. Codex is signed out, so it waits until you sign in.${LEAVES}`,
+      `${moves} Codex is signed out, so they wait until you sign in.${LEAVES}`,
+      `${moves}${LEAVES}`,
+    ]);
+    // Signed out while the card is up: Allow doesn't cover it.
+    s.meanwhile.push(() => s.signedOut.add("codex"));
+    expect(await remove(s)).toEqual({ refused: CHANGED });
+    expect(there(s)).toBe(true);
   });
 
   it("#3873: the card opens to every bot that moves where it cuts their names", async () => {

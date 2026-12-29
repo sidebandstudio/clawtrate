@@ -802,6 +802,8 @@ export type Run = {
    * Absent on a gateway's run and on a turn that is not running.
    */
   steerable?: boolean;
+  /** On another computer, files can go only at the start of a run, even when words can join. */
+  filesWait?: true;
   /**
    * A history read asked after the run ended held every row of it (`historyCoversRun`): what
    * history shows after its messages is all the gateway wrote of it. Only then is the run said to
@@ -4185,6 +4187,16 @@ export function retainActivity(activity: TaskActivity): TaskActivity {
 function rowIdempotencyKey(message: RawRecord): string | null {
   return str(meta(message).idempotencyKey) ?? str(message.idempotencyKey);
 }
+
+/**
+ * The time an item stands at among the rows: its own, but for a person's message the bot was given
+ * later, which stands below what came while it waited (#6307). Null for an item with no time.
+ */
+export const standsAt = ({
+  timestamp,
+  wentAt,
+}: Pick<TranscriptItem, "timestamp" | "wentAt">): number | null =>
+  timestamp === null ? null : (wentAt ?? timestamp);
 
 /**
  * Whether a row key names a message this client kept pictures of, to find that copy

@@ -4,6 +4,8 @@
 export const GATEWAY_CHANGED_MESSAGE = "The selected gateway changed. Choose again.";
 /** What an open task says when its live updates couldn't be started, after the tries again. */
 export const LIVE_UPDATES_NOT_STARTED = "Live updates for this task couldn't be started.";
+/** What an open task says once the engine has it no more. */
+export const NO_SUCH_TASK = "This task no longer exists.";
 /** Why a write stamped on an earlier connection target is not sent (`requireSameGateway`). */
 export const CONNECTION_CHANGED =
   "The connection changed since this screen was read, so nothing was sent. Look again, then try again.";

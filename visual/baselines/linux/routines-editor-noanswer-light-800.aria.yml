@@ -154,6 +154,9 @@
         - text: Weekly reading list
       - text: Bot
       - 'button "Bot: Otto" [disabled]': Otto
+      - text: Model
+      - paragraph: gpt-5.5
+      - button "Change model" [disabled]
       - text: Instructions
       - textbox "Instructions" [disabled]:
         - /placeholder: What should Otto do each time?

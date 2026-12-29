@@ -22,7 +22,6 @@ import { OtherComputerSheetProvider } from "../src/OtherComputer.tsx";
 import { Rail } from "../src/Rail.tsx";
 import { useSelection } from "../src/selection.ts";
 import { IDENTITY_WAIT_MS } from "../src/stamp.ts";
-import type { NeedsYouRow } from "../src/needs-you/words.ts";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
 // No page here: what goes over the window is drawn in place, in a "portal" of its own.
@@ -91,6 +90,7 @@ function windowOn(
             kind: "code",
             current: on === id,
             connected: machine === "connected",
+            ...(machine === "connected" && { tasksRead: true as const }),
             gatewayId: machine === "connected" ? engine : null,
             ...(machine === "ended" && { ended: true as const }),
             bots: machine === "connected" ? [ottoStudio] : [],
@@ -127,6 +127,7 @@ function windowOn(
         current: on === "here",
         connected: true,
         gatewayId: HERE,
+        tasksRead: true,
         bots: [ottoHere],
         tasksByBot: hereTasks,
       },
@@ -203,8 +204,8 @@ function scriptedHost(first: ClawtrateState) {
   };
 }
 
-/** The tasks a link to what waits for the person cleared the way to, or null for the list. */
-const waitingShown: (string | null)[] = [];
+const waitingShown = vi.fn(() => true);
+const openedChat = vi.fn();
 /** The sidebar is inert, as under the Work drawer or a whole-window file. Read as Rail draws. */
 let railInert = false;
 /** The window shows one pane at a time, as on a phone. */
@@ -226,12 +227,9 @@ function RailOnState() {
     catchingUp: false,
     selection,
     onePane: railOnePane,
-    onOpen: () => {},
+    onOpen: openedChat,
     onShowList: () => {},
-    onShowWaiting: (only: NeedsYouRow | null) => {
-      waitingShown.push(only?.taskKey ?? null);
-      return true;
-    },
+    onShowWaiting: waitingShown,
     onOpenSettings: () => {},
     onNewBot: () => {},
     inert: railInert,
@@ -253,7 +251,7 @@ const touch = (type = "pointerdown", key?: string) =>
 /** The words the window hands out, listened to only for the app launched last. */
 let stopListening = () => {};
 
-async function launch(first: ClawtrateState) {
+async function launch(first: ClawtrateState, options?: unknown) {
   const host = scriptedHost(first);
   const handed: { gatewayId: string; taskKey: string; text: string }[] = [];
   stopListening();
@@ -277,6 +275,7 @@ async function launch(first: ClawtrateState) {
           children: createElement(RailOnState),
         }),
       }),
+      options,
     );
   });
   const notices = () =>
@@ -354,7 +353,8 @@ describe("A chat link taken while another computer connects", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     page.clear();
-    waitingShown.length = 0;
+    waitingShown.mockClear();
+    openedChat.mockClear();
     railInert = false;
     railOnePane = false;
     vi.spyOn(window, "addEventListener").mockImplementation((type: string, listener: unknown) => {
@@ -374,6 +374,75 @@ describe("A chat link taken while another computer connects", () => {
     delete (window as { dispatchEvent?: unknown }).dispatchEvent;
     keyboardIn(null);
     stopListening();
+  });
+
+  const listEvent = (tree: Renderer, name: string) =>
+    act(async () => {
+      const list = tree.root.findAllByProps({ "data-testid": "bot-list" })[0]!;
+      (list.props[name] as (event: unknown) => void)({ pointerType: "mouse" });
+    });
+  const offlineRows = (tree: Renderer) => tree.root.findAllByProps({ className: "rail-offline" });
+
+  it("#7077: a computer going offline announces it at once but moves no row until the pointer leaves", async () => {
+    const boxes: { height: string }[] = [];
+    const app = await launch(windowOn("here", "connected"), {
+      createNodeMock({ props }: { props: Record<string, unknown> }) {
+        if (props.className !== "bot-chats") return null;
+        const style = { height: "" };
+        boxes.push(style);
+        return { style, firstElementChild: { getBoundingClientRect: () => ({ height: 96 }) } };
+      },
+    });
+    await listEvent(app.tree, "onPointerMove");
+    const dropped = { ...hereOffline("connected"), bots: [], tasksByBot: {} };
+    await app.step(dropped);
+    expect(offlineRows(app.tree)).toHaveLength(0);
+    expect(app.said()).toContain("This PC offline");
+    expect(boxes[0]?.height).toBe("96px");
+    const otto = app.tree.root.findAllByProps({ "data-testid": "bot" })[0]!;
+    expect(otto.props["aria-disabled"]).toBe(true);
+    await listEvent(app.tree, "onPointerLeave");
+    expect(boxes[0]?.height).toBe("");
+    expect(offlineRows(app.tree)).toHaveLength(1);
+    expect(app.tree.root.findAllByProps({ "aria-label": "Retry this PC" })).toHaveLength(1);
+  });
+
+  it("#7077: a reconnected computer keeps its space but no live Retry until the next key", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    expect(offlineRows(app.tree)).toHaveLength(1);
+    await listEvent(app.tree, "onPointerMove");
+    await app.step(windowOn("here", "connected"));
+    const [space] = offlineRows(app.tree);
+    expect(space?.props.inert).toBe(true);
+    expect(space?.findAllByProps({ "aria-label": "Retry Studio" })[0]?.props.disabled).toBe(true);
+    await listEvent(app.tree, "onKeyDownCapture");
+    expect(offlineRows(app.tree)).toHaveLength(0);
+    await app.step(windowOn("here", "connecting"));
+    expect(offlineRows(app.tree)).toHaveLength(1);
+  });
+
+  it("#7077: two pending rows stay put when the pointer has just moved to another bot", async () => {
+    const app = await launch(windowOn("here", "connected"));
+    await listEvent(app.tree, "onPointerMove");
+    await app.step(windowOn("here", "connecting"));
+    await app.wait(1400);
+    await app.step(windowOn("here", "connecting", "connecting"));
+    await listEvent(app.tree, "onPointerMove");
+    await app.wait(100);
+    expect(offlineRows(app.tree)).toHaveLength(0);
+    await listEvent(app.tree, "onPointerLeave");
+    expect(offlineRows(app.tree)).toHaveLength(2);
+  });
+
+  it("#7077: an offline row appears even under a resting mouse and further updates do not defer it", async () => {
+    const app = await launch(windowOn("here", "connected"));
+    await listEvent(app.tree, "onPointerMove");
+    await app.step(windowOn("here", "connecting"));
+    expect(offlineRows(app.tree)).toHaveLength(0);
+    await app.wait(1000);
+    await app.step(windowOn("here", "connecting", "connecting"));
+    await app.wait(500);
+    expect(offlineRows(app.tree)).toHaveLength(2);
   });
 
   it("#103: a link for a computer still connecting at launch opens on it once it connects, once and unsent", async () => {
@@ -682,6 +751,62 @@ describe("A chat link taken while another computer connects", () => {
     expect(only.notices()).toEqual([LINK_WORDS.offline("This computer")]);
   });
 
+  const onStudio = (state: ClawtrateState) => ({
+    ...state,
+    botHomes: state.botHomes!.map((home) =>
+      home.id === "studio" ? { ...home, tasksByBot: asking(state).tasksByBot } : home,
+    ),
+  });
+  const needs = (app: Awaited<ReturnType<typeof launch>>) =>
+    app.tree.root.findAllByProps({ "data-testid": "rail-need" });
+
+  it("#6432: Studio's row shows at once while this computer is offline and opens only on press", async () => {
+    const app = await launch(onStudio(hereOffline("connected")));
+    await app.link(1, OPEN_LINK);
+    expect(waitingShown).toHaveBeenCalledWith();
+    expect(needs(app).map(textOf).join(" ")).toContain("Studio");
+    expect(app.commands).toEqual([]);
+    await act(async () => (needs(app)[0]!.props.onClick as () => void)());
+    expect(app.state().botHomeId).toBe("studio");
+  });
+
+  it("#6432: one request shows the list and a late computer adds its own row with the same id", async () => {
+    const app = await launch(asking(windowOn("here", "connecting")));
+    await app.link(1, OPEN_LINK);
+    expect(needs(app)).toHaveLength(1);
+    await app.step(onStudio(asking(windowOn("here", "connected"))));
+    expect(needs(app)).toHaveLength(2);
+    expect(waitingShown).toHaveBeenCalledTimes(1);
+    expect(app.commands).toEqual([]);
+  });
+
+  it("#6432: typing before Studio answers leaves the open chat alone when its row arrives", async () => {
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, OPEN_LINK);
+    vi.stubGlobal("KeyboardEvent", Event);
+    try {
+      await touch("keydown", "A");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    await app.step(onStudio(windowOn("here", "connected")));
+    expect(needs(app)).toHaveLength(1);
+    expect(waitingShown).not.toHaveBeenCalled();
+    expect(openedChat).not.toHaveBeenCalled();
+    expect(app.commands).toEqual([]);
+  });
+
+  it("#6432: a request answered elsewhere just before the link leaves the chat alone", async () => {
+    const app = await launch(onStudio(windowOn("here", "connected")));
+    expect(needs(app)).toHaveLength(1);
+    await app.step(windowOn("here", "connected"));
+    await app.link(1, OPEN_LINK);
+    expect(waitingShown).not.toHaveBeenCalled();
+    expect(needs(app)).toHaveLength(0);
+    expect(openedChat).not.toHaveBeenCalled();
+    expect(app.commands).toEqual([]);
+  });
+
   it("#103: a link to what waits replaces a chat link that waits or is offered: only what waits opens, and no notice stays", async () => {
     for (const offered of [false, true]) {
       const app = await launch(asking(windowOn("here", "connecting")));
@@ -697,7 +822,7 @@ describe("A chat link taken while another computer connects", () => {
       }
       await app.link(2, OPEN_LINK);
       await app.settle();
-      expect(waitingShown, "what waits opens").toEqual(["agent:otto:main"]);
+      expect(waitingShown).toHaveBeenCalledWith();
       expect(app.notices(), "the chat link's notice goes with it").toEqual([]);
 
       await app.step(asking(windowOn("here", "connected")));
@@ -707,7 +832,7 @@ describe("A chat link taken while another computer connects", () => {
       expect(app.notices()).toEqual([]);
       expect(listenersOn(), "nothing listens for it").toBe(listening);
       app.tree.unmount();
-      waitingShown.length = 0;
+      waitingShown.mockClear();
     }
   });
 
@@ -719,7 +844,7 @@ describe("A chat link taken while another computer connects", () => {
     const app = await launch(unread(asking(windowOn("here", "connecting"))));
     await app.link(1, OPEN_LINK);
     await app.settle();
-    expect(waitingShown, "it waits for the list to be read").toEqual([]);
+    expect(waitingShown).not.toHaveBeenCalled();
     await app.link(2, TASK_LINK);
     await app.settle();
     expect(app.notices()).toEqual([WAITING]);
@@ -731,7 +856,7 @@ describe("A chat link taken while another computer connects", () => {
       { gatewayId: STUDIO, taskKey: STUDIO_TASK, text: "Check the backups" },
     ]);
     await app.wait(IDENTITY_WAIT_MS * 2);
-    expect(waitingShown, "what waits never opens after it").toEqual([]);
+    expect(waitingShown).not.toHaveBeenCalled();
     expect(moves(app.commands)).toBe(1);
   });
 
@@ -1099,9 +1224,10 @@ describe("a notification whose computer didn't come back in time", () => {
     const state = windowOn("here", "connected");
     return {
       ...state,
-      botHomes: state.botHomes!.map((home) =>
-        home.id === "studio" && tasksRead ? { ...home, tasksRead: true as const } : home,
-      ),
+      botHomes: state.botHomes!.map((home) => {
+        const { tasksRead: _read, ...unread } = home;
+        return home.id === "studio" && !tasksRead ? unread : home;
+      }),
     };
   };
 
