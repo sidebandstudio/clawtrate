@@ -258,10 +258,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         }));
       });
       await last.getByRole("button", { name: "Set up Codex" }).click();
-      // At Codex: its steps are open, and no other agent's.
+      // At Codex, with its own Set up: nothing is installed before a press there.
       const firstRun = page.getByTestId("first-run");
-      await expect(firstRun.locator('[data-agent="codex"].fr-agent .fr-steps')).toBeVisible();
-      await expect(firstRun.locator(".fr-steps")).toHaveCount(1);
+      const codex = firstRun.locator('[data-agent="codex"].fr-agent');
+      await expect(codex.getByRole("button", { name: "Set up" })).toBeInViewport();
+      await expect(firstRun.locator(".fr-steps")).toHaveCount(0);
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
     });
