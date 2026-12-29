@@ -107,6 +107,7 @@ import { googleRunRefused } from "../connections/google-models.ts";
 import type { lookAt } from "../bots/changes.ts";
 import {
   learnedSkills,
+  withSavedMain,
   skillMarks,
   skillsChanged,
   type SeenSkill,
@@ -707,10 +708,10 @@ export interface TurnRunner {
    */
   reopen(botId: string): void;
   /**
-   * Have each running turn compare this skill with what the app just left, so only a later
-   * change belongs to the turn and Undo goes back to the person's save.
+   * Exclude the app's write from each running turn. A save of SKILL.md alone leaves
+   * changes to the rest of the skill for the turn's Undo.
    */
-  skillMoved(botId: string, name: string): void;
+  skillMoved(botId: string, name: string, main?: string): void;
   /**
    * What the bot gets when its next turn starts in the task, built as a turn builds it, with the
    * setup it runs on: the text its session opens with, in parts, and the note ahead of the turn's
@@ -4663,7 +4664,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     closeBot,
     reopen,
     lookAtHeld,
-    skillMoved(botId, name) {
+    skillMoved(botId, name, main) {
       const turns = [...active.values()].filter((turn) => turn.skillsBefore?.botId === botId);
       if (turns.length === 0) return;
       const seen = readSkills(botId);
@@ -4671,7 +4672,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const now = seen === undefined ? null : seen.get(name);
       for (const turn of turns) {
         const skills = new Map(turn.skillsBefore!.skills);
-        if (now === undefined) skills.delete(name);
+        if (main !== undefined) skills.set(name, withSavedMain(name, skills.get(name), main, now));
+        else if (now === undefined) skills.delete(name);
         else skills.set(name, now);
         turn.skillsBefore = { botId, skills };
       }

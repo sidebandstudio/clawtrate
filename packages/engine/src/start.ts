@@ -1135,7 +1135,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...botCallers({
           ...{ record, botsRoot, profile, shared: library.copies },
           reopen: (botId) => runner?.reopen(botId),
-          skillMoved: (botId, name) => runner?.skillMoved(botId, name),
+          skillMoved: (botId, name, main) => runner?.skillMoved(botId, name, main),
         }),
         ...library.callers,
         // A host may come without a view, so one that has it, or a virtual screen, takes this over.

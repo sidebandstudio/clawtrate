@@ -1378,7 +1378,7 @@ export function botCallers(options: {
   /** Has each of the bot's next turns open a new session of its program. */
   reopen?: (botId: string) => void;
   /** Tells running turns what the person changed, so none takes that skill change as its own. */
-  skillMoved?: (botId: string, name: string) => void;
+  skillMoved?: (botId: string, name: string, main?: string) => void;
 }): Record<string, DirectRequest> {
   const { record, botsRoot, shared } = options;
   /** Where the engine puts no link: a skill of the bot's own comes back there. */
@@ -1428,7 +1428,7 @@ export function botCallers(options: {
       // A bot a bot made can no longer be undone once a client has written to it.
       const id = `bot-file-written:${randomUUID()}`;
       const skill = /^skills\/([^/]+)\/SKILL\.md$/u.exec(name)?.[1];
-      if (skill !== undefined) options.skillMoved?.(botId, skill);
+      if (skill !== undefined) options.skillMoved?.(botId, skill, text);
       const about = { botId, ...(skill !== undefined && { skill }) };
       record.commit({ id, kind: "bot.file.written", payload: about, at: Date.now() });
       return { hash: written };
