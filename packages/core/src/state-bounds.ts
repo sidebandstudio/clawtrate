@@ -2132,6 +2132,7 @@ const task = flagged<Task>()({
     byOwner: FLAG,
     setting: ENUM,
     live: FLAG,
+    endsWithRun: FLAG,
     stopAsking: FLAG,
     inWords: FLAG,
     title: text(MAX_ASKING_CALL_CHARS),

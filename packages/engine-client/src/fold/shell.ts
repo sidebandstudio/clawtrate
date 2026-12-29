@@ -244,6 +244,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
     ...(asking.byOwner === true && { byOwner: true }),
     ...settingAsked(asking.requestId),
     ...(asking.live === true && { live: true }),
+    ...(asking.kind === "question" && asking.endsWithRun === true && { endsWithRun: true }),
     ...(asking.stopAsking === true && { stopAsking: true }),
     ...(asking.inWords === true && { inWords: true }),
     ...(words(asking.title) && { title: asking.title }),

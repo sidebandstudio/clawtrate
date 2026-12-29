@@ -775,6 +775,8 @@ export type TaskAsking = {
   setting?: string;
   /** Its run is still going, held by the answer; absent once that run has ended. */
   live?: true;
+  /** Only the running bot that asked this question can take the answer. */
+  endsWithRun?: true;
   /** The bot asks to turn its own Ask before changes off (`ApprovalCard.stopAsking`). */
   stopAsking?: true;
   /** A question's `prompt` is its words: the engine has read its Markdown. */

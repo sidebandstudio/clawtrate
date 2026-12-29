@@ -4081,6 +4081,8 @@ export interface ShellAsking {
    * open then outlives a restart of the engine.
    */
   live?: true;
+  /** Only the running bot that asked this question can take the answer. */
+  endsWithRun?: true;
   /** It asks to turn the bot's Ask before changes off. An app from before it ignores it. */
   stopAsking?: true;
   /**

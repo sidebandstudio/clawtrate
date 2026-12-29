@@ -87,6 +87,7 @@ export type NoticeTarget = {
 };
 
 export type TaskNotice = NoticeTarget & {
+  endsWithRun?: true;
   event: NoticeEvent;
   title: string;
   body: string;
@@ -405,6 +406,10 @@ function taskNotice(
       : "Clawtrate",
     body: name ? `${name}\n${sentence}` : sentence,
     ...(requestId === undefined ? {} : { requestId }),
+    ...(event === "question" &&
+      requestId !== undefined &&
+      task.asking?.requestId === requestId &&
+      task.asking.endsWithRun && { endsWithRun: true }),
   };
 }
 

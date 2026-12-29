@@ -35,6 +35,26 @@ const open = (count: number, turnId = "turn-1") =>
   Array.from({ length: count }, (_, at) => ({ requestId: `q${at}`, turnId }));
 
 describe("open requests", () => {
+  it("#7244: the exact question keeps its lifetime without guessing from the task or an older engine", () => {
+    const asking = {
+      requestId: "q1",
+      turnId: "turn-1",
+      kind: "question" as const,
+      prompt: "Key?",
+      createdAt: 1,
+      live: true as const,
+    };
+    const task = taskOf(row({ asking: { ...asking, endsWithRun: true } }), undefined);
+    const state = enforceState({ ...initialState, tasksByBot: { ada: [task] } });
+    expect(state.tasksByBot.ada![0]!.asking).toMatchObject({
+      requestId: "turn-1:q1",
+      endsWithRun: true,
+    });
+    expect(taskOf(row({ asking, liveHiddenQuestion: true }), undefined).asking).not.toHaveProperty(
+      "endsWithRun",
+    );
+  });
+
   it("#7081: the task keeps the engine's hidden question flag and assumes nothing from an older engine", () => {
     const task = taskOf(row({ liveHiddenQuestion: true, openRequests: open(2) }), undefined);
     const state = enforceState({ ...initialState, tasksByBot: { ada: [task] } });
