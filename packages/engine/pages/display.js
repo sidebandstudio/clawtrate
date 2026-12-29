@@ -578,6 +578,7 @@
         for (const key of [
           "key",
           "isComposing",
+          "repeat",
           "code",
           "altKey",
           "ctrlKey",
@@ -597,6 +598,8 @@
           "deltaMode",
         ])
           if (key in event) props[key] = event[key];
+        // Safari ends composing before the Enter that accepts the word, and marks that key 229.
+        if (event.keyCode === 229) props.isComposing = true;
         if (type === "input") {
           const edit = (edits.get(target) ?? 0) + 1;
           edits.set(target, edit);

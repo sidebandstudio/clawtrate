@@ -25,7 +25,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
-import { appScripts, holdsLiteral } from "../apps/desktop/packaging/app-scripts.ts";
+import { appScripts, appsProblem, holdsLiteral } from "../apps/desktop/packaging/app-scripts.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
 import { checkUniversal } from "../apps/desktop/packaging/mac-slices.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
@@ -35,6 +35,7 @@ import { SLOW_START_MS, STARTING_TITLE } from "../apps/desktop/src/main/starting
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
+import { appsAskedOff } from "../packages/engine/src/apps/on.ts";
 import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { RECORD as ENGINE_RECORD } from "../packages/engine/src/record-copy.ts";
 import { CLOSED_MS } from "../packages/engine/src/record-switch.ts";
@@ -957,6 +958,23 @@ test("#6292: the Mac app's own engine carries the sender its build was given, an
   const scripts = appScripts(join(realpathSync(APP), "Contents/Resources/app.asar"));
   expect(scripts.some((text) => holdsLiteral(text, sender!))).toBe(true);
   expect(scripts.filter((text) => text.includes("push.clawtrate.dev"))).toEqual([]);
+});
+
+test("a package made with CLAWTRATE_APPS=off has an engine without apps, and its window shows none", async () => {
+  test.skip(!appsAskedOff(process.env.CLAWTRATE_APPS), "Only for a package made with apps off");
+  const resources = WINDOWS ? "resources" : "Contents/Resources";
+  expect(appsProblem(join(realpathSync(APP), resources, "app.asar"), "off")).toBeUndefined();
+  const { state } = await hello();
+  expect(state.connection).toMatchObject({ status: "connected", apps: false });
+  expect(state.apps).toBeUndefined();
+  await expect(page.getByRole("button", { name: "Routines", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Apps", exact: true })).toHaveCount(0);
+  await expect(page.getByText("Apps", { exact: true })).toHaveCount(0);
+  // Search names what it looks through: no apps among it.
+  await page.keyboard.press("ControlOrMeta+k");
+  const search = "Search bots, tasks, messages, files, links and settings";
+  await expect(page.getByPlaceholder(search, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
 });
 
 test("#3636: the Mac app includes its speech helper, and a setup sandbox has no Dictate and never starts it", async () => {
