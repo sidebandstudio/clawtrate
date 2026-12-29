@@ -270,6 +270,8 @@ export type ConnectionState = {
    */
   canManage: boolean;
   deviceId: string | null;
+  /** Engine device id that keeps local drafts and app data separate by pairing, even offline. */
+  pairingId?: string;
   pairing: PairingRequest | null;
   error: ConnectionError | null;
   /** Epoch ms of the next reconnect attempt, when one is scheduled. */

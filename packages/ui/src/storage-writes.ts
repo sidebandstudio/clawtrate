@@ -21,13 +21,30 @@ export function followStorageWrites(
   const kept = Storage.prototype;
   const { setItem, removeItem } = kept;
   const isFiles = (key: string) => isHeldFileList(key) || isFileOrder(key);
+  // Flush the first change, once a second while typing, and at Create and discard.
+  const routine = /^clawtrate\.draft\.engine:[^|]+\|routine-form\|/;
+  let lastRoutine = "";
+  let flushed = 0;
+  const routineDue = (key: string, value: string) => {
+    if (!routine.test(key)) return false;
+    const now = Date.now();
+    const recent = lastRoutine === key && now >= flushed && now - flushed < 1000;
+    if (recent && value !== "null" && !value.startsWith('{"pending":true')) return false;
+    lastRoutine = key;
+    flushed = now;
+    return true;
+  };
   kept.setItem = function (this: Storage, key: string, value: string) {
     const copies = copied && this === localStorage && isCopiedDraft(key);
     const was = copies ? this.getItem(key) : null;
     setItem.call(this, key, value);
     if (this !== localStorage) return;
     const atOnce =
-      isKeptSend(key) || isPressedForm(key, value) || isFiles(key) || takesAppOut(key, value);
+      isKeptSend(key) ||
+      isPressedForm(key, value) ||
+      isFiles(key) ||
+      takesAppOut(key, value) ||
+      routineDue(key, value);
     tell(atOnce);
     if (copies) copied(key, was, value, atOnce);
   };
@@ -35,7 +52,10 @@ export function followStorageWrites(
     const copies = copied && this === localStorage && isCopiedDraft(key);
     const was = copies ? this.getItem(key) : null;
     removeItem.call(this, key);
-    if (this === localStorage) tell(isFiles(key));
+    if (this === localStorage) {
+      if (lastRoutine === key) lastRoutine = "";
+      tell(isFiles(key) || routine.test(key));
+    }
     if (copies) copied(key, was, null, true);
   };
 }
