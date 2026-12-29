@@ -549,6 +549,8 @@ export const MACHINES_WORDS = {
   /** Behind its "i": where such an address points, and where to run the commands that remove it. */
   tailscaleOff: (name: string, several: boolean) =>
     `If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run ${several ? "these" : "this"} on ${name}: `,
+  unverified: (name: string) =>
+    `Couldn't confirm that Clawtrate on ${name} is the same installation. Nothing was removed.`,
   cantReach: (name: string) => `Couldn't reach ${name} to remove Clawtrate.`,
   cantRemove: (name: string) =>
     `Couldn't remove Clawtrate from ${name}. It's still installed there, and your bots keep running.`,
@@ -677,10 +679,12 @@ export const MACHINES_WORDS = {
  * head of a sentence.
  */
 export const removeFailed = (result: MachineResult, name: string, atStart = name) =>
-  ({
-    list: () => MACHINES_WORDS.saveFailed(atStart),
-    unknown: MACHINES_WORDS.unconfirmed,
-    reach: MACHINES_WORDS.cantReach,
-    half: MACHINES_WORDS.halfRemoved,
-    there: MACHINES_WORDS.cantRemove,
-  })[removalStop(result)](name);
+  result.state === "installation-unverified"
+    ? MACHINES_WORDS.unverified(name)
+    : {
+        list: () => MACHINES_WORDS.saveFailed(atStart),
+        unknown: MACHINES_WORDS.unconfirmed,
+        reach: MACHINES_WORDS.cantReach,
+        half: MACHINES_WORDS.halfRemoved,
+        there: MACHINES_WORDS.cantRemove,
+      }[removalStop(result)](name);

@@ -49,6 +49,18 @@ const as = (scopes: string[]): ClawtrateState => ({
 });
 
 describe("the owner's Google accounts in the state", () => {
+  it("#6762: an empty list carries the read policy, including an older shared engine", () => {
+    const shell = { ...shellWith([]), you: { owner: true as const, you: true as const } };
+    const state = as(["owner"]);
+    const held = connectionsOf(state, shell, [])!;
+    expect(held.readsAsk).toBe(true);
+    expect(connectionsOf(state, { ...shell, connectionReadsAsk: true }, [])?.readsAsk).toBe(true);
+    expect(
+      connectionsOf({ ...state, connections: held }, { ...shell, connectionReadsAsk: false }, [])
+        ?.readsAsk,
+    ).toBeUndefined();
+  });
+
   it("are the owner's alone, with Ask and a stale Allow as off, and only what the sign-in holds", () => {
     const shell = shellWith([
       account({

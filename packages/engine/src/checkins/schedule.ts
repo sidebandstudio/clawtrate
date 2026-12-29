@@ -31,7 +31,7 @@ export const isTooSoonAfter = (next: number, ran: number): boolean =>
 /** A cron expression's fields: minute, hour, day of the month, month and day of the week. */
 export const CRON_FIELDS = 5;
 
-const isTime = (value: unknown): value is number =>
+export const isTime = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_TIME;
 
 function cronOf(expression: string, timeZone: string): Cron {
@@ -81,6 +81,9 @@ export function parseSchedule(value: unknown): Schedule | { refused: string } {
       return { refused: "A schedule is once, every or cron." };
   }
 }
+
+export const sameSchedule = (a: Schedule, b: unknown): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * The values a cron field of numbers (minute or hour) takes, from 0 to `max`. A part it cannot read
@@ -217,7 +220,8 @@ const CRON_TRIES = 5000;
  * - In the hour a clock goes forward, a time that is not on the clock runs an hour later: a daily
  *   02:30 runs at 03:30 that day. A quarter-hourly schedule has no runs in that hour.
  * The library answers with a time before `after` when asked from the second pass of a repeated
- * hour; such an answer is stepped over along the schedule's own runs, never kept.
+ * hour; such an answer is stepped over along the schedule's own runs, never kept. Asked from the
+ * hour after a jump forward, it misses the run moved into that hour, so it is asked from before.
  */
 function nextCron(
   schedule: Schedule & { kind: "cron" },
@@ -225,7 +229,8 @@ function nextCron(
   due?: number | null,
 ): number | null {
   const cron = cronOf(schedule.expression, schedule.timeZone);
-  let from = due == null ? after : cronSearchStart(schedule.timeZone, due, after);
+  // A paused routine can be resumed without a recorded slot, even during the jump.
+  let from = cronSearchStart(schedule.timeZone, due ?? Number.NEGATIVE_INFINITY, after);
   let last = Number.NEGATIVE_INFINITY;
   for (let tries = 0; tries < CRON_TRIES; tries++) {
     const answer = cron.nextRun(new Date(from))?.getTime() ?? null;
@@ -254,12 +259,38 @@ export function nextRun(schedule: Schedule, after: number, due?: number | null):
 }
 
 /**
+ * The last run at or before `at`, or null when there is none in about eight years. The cron
+ * library's own previous run differs from `nextRun` around a clock change, so this asks that.
+ */
+export function lastRun(schedule: Schedule, at: number): number | null {
+  for (let back = MIN_EVERY_MS; back < 8 * MAX_EVERY_MS; back *= 2) {
+    let last = nextRun(schedule, at - back);
+    if (last === null || last > at) continue;
+    // Halved, not walked: a window can hold a month of runs a minute apart. None is after `end`.
+    let end = at;
+    while (last < end) {
+      const middle: number = last + Math.floor((end - last) / 2);
+      const next = nextRun(schedule, middle);
+      if (next !== null && next <= at) last = next;
+      else end = middle;
+    }
+    return last;
+  }
+  return null;
+}
+
+/**
  * The slot a run due at `due` fires as, at `now`, or null when it was missed. `once` and `every`
  * fire once, late. A `cron` run fires late only within the grace; past it, a later slot that is
  * itself within the grace fires instead.
  */
-export function slotToFire(schedule: Schedule, due: number, now: number): number | null {
+export function slotToFire(
+  schedule: Schedule,
+  due: number,
+  now: number,
+  next: (after: number) => number | null,
+): number | null {
   if (schedule.kind !== "cron" || now - due <= MISSED_GRACE_MS) return due;
-  const current = nextRun(schedule, now - MISSED_GRACE_MS - 1, due);
+  const current = next(now - MISSED_GRACE_MS - 1);
   return current !== null && current <= now && now - current <= MISSED_GRACE_MS ? current : null;
 }
