@@ -383,6 +383,36 @@ describe("what a press does", () => {
     expect(at.disabled("Try again")).toBe(true);
   });
 
+  it("#7860: the missing plan card asks for an update when the engine cannot retry the run", async () => {
+    const at = await card({ retryTargets: false, sendsAsRun: false });
+    expect(at.offered()).toBe(true);
+    expect(at.text()).toContain("Update the engine to try this again.");
+    expect(at.buttons()).toEqual(["Use Codex instead", "View in Providers"]);
+    expect(at.sent).toEqual([]);
+  });
+
+  it("#7860: an older engine can retry on the original plan and needs an update after a move", async () => {
+    const error = { kind: "other" as const, message: "No.", subscription: "claude" };
+    const at = await card({
+      others: [[account("codex"), agent("codex")]],
+      retryTargets: false,
+      run: { error },
+    });
+    const update = "Update the engine to try this again.";
+    expect(at.buttons()).toContain("Try again");
+    expect(at.text()).not.toContain(update);
+    await at.becomes({ on: "codex:codex" });
+    expect(at.text()).toContain("Pip now runs on Codex.");
+    expect(at.text()).toContain(update);
+    expect(at.buttons()).not.toContain("Try again");
+    expect(at.sent).toEqual([]);
+    await at.becomes({ on: UNPAID.id });
+    expect(at.text()).not.toContain(update);
+    await at.press("Try again");
+    expect(at.sent).toMatchObject([{ asRun: "run-1" }]);
+    expect(at.sent[0]).not.toHaveProperty("retryOn");
+  });
+
   it("#7464: the new plan stays named without Try again on an engine that cannot check the destination", async () => {
     const at = await card({
       others: [[account("codex"), agent("codex")]],

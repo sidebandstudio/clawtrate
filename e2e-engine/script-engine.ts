@@ -197,6 +197,29 @@ const work = (
   more: Partial<Extract<ScriptStep, { type: "work" }>> = {},
 ): ScriptStep => ({ type: "work", id, kind, title, ...more });
 
+/** The same designs whether the bot makes them in this run or they are already in Apps. */
+export const workouts = () =>
+  ({
+    name: "Workouts",
+    icon: "dumbbell",
+    tint: "green",
+    collections: WORKOUT_COLLECTIONS,
+    html: workoutsHtml(),
+  }) as const;
+
+export const addSetDesign = () => ({
+  note: "Call it Add set.",
+  adds: [
+    {
+      key: "sets",
+      fields: [
+        { key: "unit", type: "text", label: "Unit", required: true, default: "kg" } as const,
+      ],
+    },
+  ],
+  html: workoutsHtml().replaceAll("Log set", "Add set"),
+});
+
 /**
  * The script a turn plays, by a phrase in its message; undefined for the web host's own. `asks`:
  * its session was opened to ask first, so a change waits on the person, as an agent's does.
@@ -210,13 +233,7 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
         type: "tool",
         id: "make-workouts",
         tool: "make_app",
-        input: {
-          name: "Workouts",
-          icon: "dumbbell",
-          tint: "green",
-          collections: WORKOUT_COLLECTIONS,
-          html: workoutsHtml(),
-        },
+        input: workouts(),
       },
       { type: "say", pieces: ["Here’s your tracker."] },
     ];
@@ -227,17 +244,7 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
         type: "tool",
         id: "revise-workouts",
         tool: "revise_app",
-        input: {
-          app,
-          note: "Call it Add set.",
-          adds: [
-            {
-              key: "sets",
-              fields: [{ key: "unit", type: "text", label: "Unit", required: true, default: "kg" }],
-            },
-          ],
-          html: workoutsHtml().replaceAll("Log set", "Add set"),
-        },
+        input: { app, ...addSetDesign() },
       },
       { type: "say", pieces: ["You can try the new design now."] },
     ];

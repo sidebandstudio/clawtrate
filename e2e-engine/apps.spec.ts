@@ -10,12 +10,19 @@ import {
 } from "../packages/core/src/index.ts";
 import { pickFrom } from "../e2e/pick-from.ts";
 import { openTask } from "./handed.ts";
-import { startScriptEngine } from "./script-engine.ts";
+import { openSavedApp, seedApp } from "./seed-app.ts";
+import { addSetDesign, startScriptEngine, workouts } from "./script-engine.ts";
 import { seedBot, seedCommand, seedDelete, seedTask } from "./seed.ts";
+
+// Each design can take 30 s to start a browser and 14 s to check. Wait for the reply
+// before looking for the controls the tool makes available.
+const designCheck = 30_000 + 14_000;
+const reply = { timeout: designCheck + 5_000 };
 
 test("#7490: a new bot in Ask me first uses the guide and shows its first app without a question or approval", async ({
   page,
 }) => {
+  test.setTimeout(test.info().timeout + designCheck);
   let start = "";
   const engine = await startScriptEngine({
     answer: (_, session) => {
@@ -30,12 +37,14 @@ test("#7490: a new bot in Ask me first uses the guide and shows its first app wi
     const field = page.getByTestId("composer-input");
     await field.fill("Make a workout tracker");
     await field.press("Enter");
+    await expect(page.getByTestId("transcript").getByText("Here’s your tracker.")).toBeVisible(
+      reply,
+    );
     await expect(
       page.getByTestId("app-card").getByRole("button", { name: "Save to Apps" }),
     ).toBeVisible();
     expect(start).toContain("list_apps with making:true");
     expect(start).toContain("Skip shell commands");
-    await expect(page.getByTestId("transcript").getByText("Here’s your tracker.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Stop Pip" })).toHaveCount(0);
     // This engine has one turn. Count every request, including ones already answered or closed.
     await engine.drop();
@@ -60,6 +69,8 @@ test("#7490: a new bot in Ask me first uses the guide and shows its first app wi
 test("#6634: a saved app shares entries with its chat and keeps them through a redesign, Undo and an engine restart", async ({
   page,
 }) => {
+  test.setTimeout(test.info().timeout + 2 * designCheck);
+  const transcript = page.getByTestId("transcript");
   const engine = await startScriptEngine();
   try {
     const { url } = engine;
@@ -73,8 +84,11 @@ test("#6634: a saved app shares entries with its chat and keeps them through a r
       await field.press("Enter");
     };
     await send("Make a workout tracker");
+    await expect(transcript.getByText("Here’s your tracker.")).toBeVisible(reply);
     const card = page.getByTestId("app-card");
-    await card.getByRole("button", { name: "Save to Apps" }).click();
+    const save = card.getByRole("button", { name: "Save to Apps" });
+    await expect(save).toBeVisible();
+    await save.click();
     const entry = "Remove Squat 60 kg × 5";
     await card.frameLocator("iframe").getByRole("button", { name: "Log set" }).click();
     const inChat = card.frameLocator("iframe").getByRole("button", { name: entry });
@@ -88,11 +102,10 @@ test("#6634: a saved app shares entries with its chat and keeps them through a r
     await expect(page.getByRole("button", { name: "Remove Workouts" })).toBeVisible();
     await expect(card).toHaveText("Workouts", { useInnerText: true });
     await send("Call it Add set");
-    const tag = page
-      .getByTestId("transcript")
-      .getByRole("button", { name: "Workouts", exact: true });
+    const tag = transcript.getByRole("button", { name: "Workouts", exact: true });
     await expect(tag).toBeVisible();
-    await expect(view.getByText("New design ready")).toBeVisible({ timeout: 15000 });
+    await expect(transcript.getByText("You can try the new design now.")).toBeVisible(reply);
+    await expect(view.getByText("New design ready")).toBeVisible();
     await expect(inside.getByRole("button", { name: "Log set" })).toBeVisible();
     await view.getByRole("button", { name: "Use it" }).click();
     await expect(inside.getByRole("button", { name: "Add set" })).toBeVisible();
@@ -178,15 +191,9 @@ test("#6634: seven entries survive trying and restoring both designs, undoing a 
   try {
     const { url } = engine;
     const bot = await seedBot(url, "Pip", "full");
-    await seedTask(url, bot, "Exercises");
-    await openTask(page, url, "Pip", "Exercises");
-    const field = page.getByTestId("composer-input");
-    await field.fill("Make a workout tracker");
-    await field.press("Enter");
-    const card = page.getByTestId("app-card");
-    await card.getByRole("button", { name: "Save to Apps" }).click();
-    await card.getByRole("button", { name: "Open in Apps" }).click();
-    const view = page.getByTestId("apps-view");
+    const task = await seedTask(url, bot, "Exercises");
+    await seedApp(engine, bot, task, workouts(), addSetDesign());
+    const view = await openSavedApp(page, url, "Workouts");
     const inside = view.locator("iframe:visible").contentFrame();
     const entries = inside.getByRole("button", { name: /^Remove Squat/ });
     const more = async (name: string) => {
@@ -197,10 +204,7 @@ test("#6634: seven entries survive trying and restoring both designs, undoing a 
       await inside.getByRole("button", { name: "Log set" }).click();
       await expect(entries).toHaveCount(count);
     }
-    await view.getByTestId("app-edit").click();
-    await field.fill("Call it Add set");
-    await field.press("Enter");
-    await view.getByRole("button", { name: "Use it" }).click({ timeout: 15000 });
+    await view.getByRole("button", { name: "Use it" }).click();
     await expect(inside.getByRole("button", { name: "Add set" })).toBeVisible();
     const history = page.getByTestId("app-history");
     for (const name of ["Log set", "Add set"]) {
@@ -274,14 +278,20 @@ test("#6634: seven entries survive trying and restoring both designs, undoing a 
 test("#7342: a device that doesn't say apps will go deletes none: the chat and the bot stay, and the app keeps its entry until the person is told and deletes it", async ({
   page,
 }) => {
-  const engine = await startScriptEngine();
+  let app = "";
+  const engine = await startScriptEngine({
+    answer: () => [
+      { type: "tool", id: "show-workouts", tool: "read_app", input: { app, show: true } },
+    ],
+  });
   try {
     const { url } = engine;
     const botId = await seedBot(url, "Pip", "full");
     const task = await seedTask(url, botId, "Exercises");
+    app = await seedApp(engine, botId, task, workouts(), "unsaved");
     await openTask(page, url, "Pip", "Exercises");
     const field = page.getByTestId("composer-input");
-    await field.fill("Make a workout tracker");
+    await field.fill("Show my workout tracker");
     await field.press("Enter");
     const inside = page.getByTestId("app-card").frameLocator("iframe");
     const entry = inside.getByRole("button", { name: "Remove Squat 60 kg × 5" });
