@@ -123,7 +123,8 @@ struct BlockView: View {
 
   var body: some View {
     switch block {
-    case let .stack(row, items, space, align, card, list):
+    case let .stack(_, items, space, _, _, _, true): led(items, space: gap(space))
+    case let .stack(row, items, space, align, card, list, false):
       stack(row: row, items: items, space: gap(space), align: align, list: list && !place.locked)
         .padding(card ? 10 : 0)
         .background(card ? ink.card : .clear, in: RoundedRectangle(cornerRadius: 12))
@@ -153,14 +154,32 @@ struct BlockView: View {
           alignment: badge ? .center : .leading)
         .background(badge ? ink.badge : .clear, in: RoundedRectangle(cornerRadius: 10))
         .accessibilityHidden(true)
-    case let .meter(part, ring, steps, text, tone):
-      meter(part, ring: ring, steps: steps, text: text, tone: tone)
+    case let .meter(part, span, ring, steps, text, tone):
+      meter(span?.part(at: moment) ?? part, ring: ring, steps: steps, text: text, tone: tone)
     case let .chart(kind, points, tone, ends):
       if kind == "dots" { dots(points, ink.color(tone)) } else { chart(kind == "bars", points, ink.color(tone), ends) }
     case let .time(at, show, style, tone):
       time(at, show).font(font(style)).foregroundStyle(ink.color(tone)).lineLimit(1)
         .minimumScaleFactor(0.6)
     case .unknown: EmptyView()
+    }
+  }
+
+  /// A list whose rows start with a time or a short word, so what follows lines up.
+  private func led(_ rows: [ShownBlock], space: CGFloat) -> some View {
+    Grid(alignment: .leading, horizontalSpacing: 7, verticalSpacing: space) {
+      ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+        if case let .stack(_, items, between, align, _, _, _) = row, let first = items.first {
+          let rest = ShownBlock.stack(
+            row: true, items: Array(items.dropFirst()), gap: between, align: align, card: false,
+            list: false, leads: false)
+          GridRow {
+            BlockView(block: first, ink: ink, place: place)
+            BlockView(block: rest, ink: ink, place: place)
+              .frame(maxWidth: .infinity, maxHeight: place.locked ? nil : 32, alignment: .leading)
+          }
+        }
+      }
     }
   }
 
@@ -354,22 +373,31 @@ func fromNow(_ at: Date) -> Text {
 extension ShownBlock {
   /// A column that a space pushes apart, so it is as high as the room.
   var reaches: Bool {
-    guard case .stack(false, let items, _, _, _, _) = self else { return false }
+    guard case .stack(false, let items, _, _, _, _, _) = self else { return false }
     return items.contains { if case .space = $0 { true } else { $0.reaches } }
   }
 
   /// More than one line high.
   var tall: Bool {
-    if case .stack(false, let items, _, _, _, _) = self { return items.count > 1 }
+    if case .stack(false, let items, _, _, _, _, _) = self { return items.count > 1 }
     return false
+  }
+
+  /// The times its meters fill between: a timeline needs an entry at each step of them.
+  var spans: [MeterSpan] {
+    switch self {
+    case .meter(_, let span, _, _, _, _): return span.map { [$0] } ?? []
+    case .stack(_, let items, _, _, _, _, _), .grid(_, let items, _): return items.flatMap(\.spans)
+    default: return []
+    }
   }
 
   /// Whether it takes a share of a row: a column, a grid or a chart, or anything with one inside.
   var fills: Bool {
     switch self {
-    case .stack(let row, let items, _, _, _, _): return !row || items.contains { $0.fills }
+    case .stack(let row, let items, _, _, _, _, _): return !row || items.contains { $0.fills }
     case .grid, .chart: return true
-    case .meter(_, let ring, _, _, _): return !ring
+    case .meter(_, _, let ring, _, _, _): return !ring
     default: return false
     }
   }
@@ -399,7 +427,7 @@ struct WidgetFace: View {
   /// A column starts at the top; anything else sits in the middle of the height it leaves.
   private func edge(_ block: ShownBlock) -> Alignment {
     if place == .circular { return .center }
-    if case .stack(false, _, _, _, _, _) = block, !place.locked { return .topLeading }
+    if case .stack(false, _, _, _, _, _, _) = block, !place.locked { return .topLeading }
     return .leading
   }
 }

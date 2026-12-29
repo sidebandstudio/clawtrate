@@ -206,7 +206,10 @@ export type WidgetBlock = Shared &
     | { type: "icon"; icon: Bound<WidgetIcon>; tone?: Bound<WidgetTone>; large?: true }
     | {
         type: "meter";
-        value: Bound<number>;
+        value?: Bound<number>;
+        /** In place of a value: it fills by itself from the one time to the other. */
+        from?: string;
+        to?: string;
         max?: Bound<number>;
         /** `steps`: a bar in `max` parts, such as the stops of a parcel. */
         shape?: "bar" | "ring" | "steps";
@@ -270,6 +273,8 @@ export type ShownBlock =
       card?: true;
       /** The rows of a list: they take more room when there is some. */
       list?: true;
+      /** Every row is a row that starts with a time or a short word: those share a column's width. */
+      leads?: true;
     }
   | { type: "grid"; columns: number; items: ShownBlock[]; gap: WidgetGap }
   | { type: "space" }
@@ -281,6 +286,8 @@ export type ShownBlock =
   | {
       type: "meter";
       part: number;
+      /** What the part is at any moment, in place of `part`. */
+      span?: { from: number; to: number };
       shape: "bar" | "ring";
       /** How many parts the bar is in. */
       steps?: number;
@@ -489,7 +496,13 @@ function show(
       };
     }
     case "meter": {
-      const value = numberOf(given(block.value, scopes), `${at}.value`);
+      const timed = block.from !== undefined || block.to !== undefined;
+      const span = timed && {
+        from: widgetMoment(given(block.from, scopes), `${at}.from`),
+        to: widgetMoment(given(block.to, scopes), `${at}.to`),
+      };
+      if (span && span.to <= span.from) return fail(`${at}.to`, "has to be after from.");
+      const value = span ? 0 : numberOf(given(block.value, scopes), `${at}.value`);
       const max = block.max === undefined ? 1 : numberOf(given(block.max, scopes), `${at}.max`);
       const shape = oneOf(
         block.shape,
@@ -500,6 +513,7 @@ function show(
       return {
         type: "meter",
         part: max > 0 ? Math.min(1, Math.max(0, value / max)) : 0,
+        ...(span && { span }),
         shape: shape === "ring" ? "ring" : "bar",
         ...(shape === "steps" && {
           steps: Math.min(MAX_WIDGET_STEPS, Math.max(1, Math.round(max))),
@@ -557,7 +571,14 @@ function show(
               tone: "quiet",
               lines: 2,
             };
-      return { type: "column", items: shown, gap: gap("small"), align: "start", list: true };
+      return {
+        type: "column",
+        items: shown,
+        gap: gap("small"),
+        align: "start",
+        list: true,
+        ...(shown.every(leads) && { leads: true as const }),
+      };
     }
     case "time":
       return {
@@ -655,6 +676,18 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
     }),
     moments,
   };
+}
+
+/** How full a meter is at a moment. */
+export const widgetPart = (
+  { part, span }: Extract<ShownBlock, { type: "meter" }>,
+  now: number,
+): number => (span ? Math.min(1, Math.max(0, (now - span.from) / (span.to - span.from))) : part);
+
+function leads(row: ShownBlock): boolean {
+  if (row.type !== "row" || row.card || row.items.length < 2) return false;
+  const first = row.items[0]!;
+  return first.type === "time" || (first.type === "text" && Array.from(first.text).length <= 8);
 }
 
 function smaller(block: ShownBlock): ShownBlock {
