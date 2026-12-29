@@ -90,14 +90,15 @@
   - heading "Ask before changes" [level=4]
   - radiogroup "Ask before changes":
     - radio "Ask me first" [disabled]
-    - radio "Let it work without asking"
-  - status: Asking before changes doesn't work with OpenCode on Windows yet. Choose another agent, or give Viral full access.
+    - radio "Let it work without asking" [checked]
+  - status: Asking before changes doesn't work with OpenCode on Windows yet.
   - text: First request
   - button "Fill in an example"
   - textbox "First request":
     - /placeholder: Something for Viral to do now
   - paragraph: Optional. Leave it empty and Create just opens Viral's chat.
   - contentinfo:
-    - button "Create" [disabled]
+    - paragraph: It can change or delete files and run commands on this PC without checking with you.
+    - button "Create"
   - status
 - status

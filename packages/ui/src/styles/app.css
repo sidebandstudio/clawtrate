@@ -216,7 +216,8 @@ textarea {
   color: var(--text);
 }
 
-.unfold:disabled {
+.unfold:disabled,
+.unfold[aria-disabled="true"] {
   cursor: default;
 }
 
@@ -1308,6 +1309,11 @@ textarea {
   height: 13px;
 }
 
+/* One that says what to do next: read as a message is, not passed over. */
+.event-line[data-tone="text"] {
+  color: var(--text);
+}
+
 /* A system message: the same quiet line, centred. */
 .event-line[data-side="center"] {
   margin-right: auto;
@@ -1777,6 +1783,10 @@ button.thread-link:hover {
   margin: 0;
   font-size: var(--text-md);
   color: var(--text-muted);
+}
+
+.empty p + .empty-does {
+  margin-top: var(--space-2);
 }
 
 /* A bot's whole job before its ask is pressed: read-only, never cut, scrolling in its box. */
@@ -3555,6 +3565,27 @@ button.thread-link:hover {
   color: var(--text-faint);
 }
 
+.find-history {
+  position: absolute;
+  top: calc(100% - 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-raised);
+  font-size: var(--text-sm);
+}
+
+.find-history .button {
+  flex: none;
+}
+
 .find-bar .icon-button {
   width: 28px;
   height: 28px;
@@ -4838,7 +4869,7 @@ button.settings-card-open:hover {
 
 .rail-all-back,
 .rail-all-bots,
-.rail-routines > button {
+:is(.rail-routines, .rail-apps) > button {
   display: flex;
   align-items: center;
   border: 0;
@@ -5360,24 +5391,26 @@ button.settings-card-open:hover {
   }
 }
 
-/* While Routines covers the conversation, the open bot's task is no longer on screen. */
-.rail:has(.rail-routines [aria-current="page"]) .task-list .task[aria-current="true"]:not(:hover) {
+/* While Routines or Apps covers the conversation, the open bot's task is no longer on screen. */
+.rail:has(:is(.rail-routines, .rail-apps) [aria-current])
+  .task-list
+  .task[aria-current="true"]:not(:hover) {
   background: none;
   color: var(--text-muted);
 }
 
-.rail:has(.rail-routines [aria-current="page"])
+.rail:has(:is(.rail-routines, .rail-apps) [aria-current])
   .task-list
   .task[aria-current="true"]:not(:hover)::before {
   background: none;
 }
 
-.rail-routines {
+:is(.rail-routines, .rail-apps) {
   flex: none;
   padding: 6px 12px;
 }
 
-.rail-routines > button {
+:is(.rail-routines, .rail-apps) > button {
   gap: 11px;
   width: 100%;
   min-height: 38px;
@@ -5388,13 +5421,13 @@ button.settings-card-open:hover {
   color: var(--text);
 }
 
-.rail-routines .icon {
+:is(.rail-routines, .rail-apps) .icon {
   width: 18px;
   height: 18px;
   color: var(--text-muted);
 }
 
-.rail-routines > button[aria-current="page"] {
+:is(.rail-routines, .rail-apps) > button[aria-current] {
   background: var(--bg-selected);
 }
 
@@ -5412,7 +5445,7 @@ button.settings-card-open:hover {
 @media (hover: hover) {
   .rail-all-back:hover,
   .rail-all-bots:hover,
-  .rail-routines > button:hover {
+  :is(.rail-routines, .rail-apps) > button:hover {
     background-color: var(--bg-hover);
     color: var(--text);
   }
@@ -5488,7 +5521,8 @@ button.settings-card-open:hover {
     .rail-all-back,
     .rail-find,
     .rail-filter,
-    .rail-routines > button
+    .rail-routines > button,
+    .rail-apps > button
   ) {
   min-height: var(--tap-min);
 }
@@ -5550,7 +5584,7 @@ button.settings-card-open:hover {
     padding: 0 16px;
   }
 
-  .rail-routines {
+  :is(.rail-routines, .rail-apps) {
     padding: 2px 16px 4px;
   }
 
@@ -5569,7 +5603,7 @@ button.settings-card-open:hover {
 }
 
 /* The rail of pictures: the same parts, each a picture in one column. */
-.rail[data-width="pictures"] :is(.rail-find, .rail-routines > button) {
+.rail[data-width="pictures"] :is(.rail-find, .rail-routines > button, .rail-apps > button) {
   display: grid;
   place-items: center;
   width: 42px;
@@ -5579,6 +5613,10 @@ button.settings-card-open:hover {
   border-radius: var(--radius-md);
   background: none;
   box-shadow: none;
+}
+
+.rail[data-width="pictures"] .rail-apps > button[aria-current] {
+  background: var(--bg-selected);
 }
 
 .rail[data-width="pictures"] .rail-head {
@@ -5591,7 +5629,7 @@ button.settings-card-open:hover {
   margin: 0;
 }
 
-.rail[data-width="pictures"] .rail-routines {
+.rail[data-width="pictures"] :is(.rail-routines, .rail-apps) {
   display: grid;
   place-items: center;
   padding: 6px 8px;

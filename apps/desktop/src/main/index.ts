@@ -1,7 +1,10 @@
 // Electron main process: hosts the core client and serves state to the renderer over IPC.
 
 import {
+  appExportParts,
+  isAppKey,
   batchSnapshots,
+  type BridgeCommand,
   type BridgeSession,
   diffState,
   parseBridgeCommand,
@@ -15,6 +18,7 @@ import {
   NOT_OPEN_IN_VIEW,
   OPEN_LINK,
   PendingSaves,
+  type WorkFilePlace,
 } from "@clawtrate/core";
 import {
   app,
@@ -112,6 +116,7 @@ import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
 import { typedOnDisk } from "./typed-on-disk.ts";
+import { allDraftsOf, draftChangesOf, unsentWords } from "./unsent-words.ts";
 import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
@@ -157,6 +162,7 @@ import {
   caughtUp,
   menuBarOf,
   quitAsker,
+  type QuitDialog,
   stoppedBotIds,
   worksWithoutWindow,
 } from "./menu-bar.ts";
@@ -370,6 +376,8 @@ let calling: ReturnType<typeof bindCall> | undefined;
 const sendsGoing = createSendsGoing(() => quitting);
 const callChecks = new AbortController();
 let endingSession = false;
+/** Takes a quit's question off the window: Clawtrate goes, whatever is answered. */
+const goes = new AbortController();
 let refreshMenuBar: (() => void) | undefined;
 
 // A link waits here until the window takes it; the window is told one is waiting.
@@ -996,7 +1004,7 @@ function askWhere(contents: WebContents, name: string) {
 async function saveHanded(
   contents: WebContents,
   name: string,
-  file: { size: number; pieces(): AsyncGenerator<Uint8Array> },
+  file: { size: number | null; pieces(): AsyncGenerator<Uint8Array> },
 ): Promise<SaveResult> {
   const gone = new AbortController();
   const signal = AbortSignal.any([gone.signal, quitSaves.signal]);
@@ -1311,6 +1319,7 @@ const unsentHere = () =>
 /** Quits with nothing more asked: what would end was asked about, or found free, before. */
 function quitNow(): void {
   quitting = true;
+  goes.abort();
   computer?.close();
   menuItem.quit();
   app.quit();
@@ -1414,6 +1423,7 @@ async function main(): Promise<void> {
     // Electron receives macOS's will-power-off notification for logout too.
     powerMonitor.on("shutdown", () => {
       endingSession = true;
+      goes.abort();
       computer?.close();
     });
     // The updater closes windows before before-quit. It already asked before staging.
@@ -1425,6 +1435,7 @@ async function main(): Promise<void> {
       if (!window || putAway)
         closedForUpdate(closedForUpdatePath(), app.dock?.isVisible() === true);
       quitting = true;
+      goes.abort();
       computer?.close();
       menuItem.quit();
     });
@@ -1451,11 +1462,32 @@ async function startInterface(): Promise<void> {
   // Every way the app ends by itself or is asked to: Quit, a restart for an update or from another
   // folder, and this Mac's own shutdown. Each may come more than once.
   const typed = typedOnDisk(() => session.defaultSession.flushStorageData());
-  app.on("before-quit", typed.now);
+  const words = unsentWords(join(app.getPath("userData"), "unsent-words"), (state) =>
+    appWindow()?.webContents.send("clawtrate:draft-copy-state", state),
+  );
+  const ending = () => {
+    typed.now();
+    words.now();
+  };
+  app.on("before-quit", ending);
   if (process.platform === "darwin") {
-    autoUpdater.on("before-quit-for-update", typed.now);
-    powerMonitor.on("shutdown", typed.now);
+    autoUpdater.on("before-quit-for-update", ending);
+    powerMonitor.on("shutdown", ending);
   }
+  ipcMain.handle("clawtrate:draft-copy", async (event) => {
+    // The page asks as it starts, before its window is the app's.
+    await ready.promise;
+    if (!fromAppPage(event)) throw new NotAvailable();
+    return words.copy();
+  });
+  ipcMain.on("clawtrate:drafts-are", (event, raw: unknown) => {
+    const all = fromAppPage(event) ? allDraftsOf(raw) : null;
+    if (all) words.replace(all);
+  });
+  ipcMain.on("clawtrate:drafts-changed", (event, raw: unknown, atOnce: unknown) => {
+    const changes = fromAppPage(event) ? draftChangesOf(raw) : null;
+    if (changes) words.change(changes, atOnce === true);
+  });
   ipcMain.on("clawtrate:storage-written", (event, atOnce: unknown) => {
     if (!fromAppPage(event)) return;
     if (atOnce === true) typed.now();
@@ -1731,6 +1763,8 @@ async function startInterface(): Promise<void> {
 
   // One bridge session per document. A renderer can disappear without sending pagehide.
   const sessions = new Map<number, BridgeSession>();
+  const applyCommand = <C extends BridgeCommand>(session: BridgeSession, command: C) =>
+    sendsGoing.follow(command, session.apply(command));
   ipcMain.handle("clawtrate:command", async (event, raw: unknown, origin: unknown) => {
     const command = parseBridgeCommand(raw);
     // The files a page added are this app's to keep or let go, whichever computer is in use by now.
@@ -1826,7 +1860,7 @@ async function startInterface(): Promise<void> {
       return answerOwnMarkCommand(command, ownMark, stillAppPage(event));
     // Only the command's plain-data answer crosses back to the renderer. A refusal that names its
     // task crosses as a value, as IPC keeps only an error's words; any other error as it is.
-    return sendsGoing.follow(command, session.apply(command)).catch(crossedRefusal);
+    return applyCommand(session, command).catch(crossedRefusal);
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
   ipcMain.handle("clawtrate:attach", (event, raw: unknown, origin: unknown) => {
@@ -1862,6 +1896,43 @@ async function startInterface(): Promise<void> {
   // engine its row was drawn from, never by its bytes or a path. Only a file of a task the page has
   // open, up to the engine's own limit, and one save of a file at a time.
   const handedSaves = new Set<string>();
+  ipcMain.handle(
+    "clawtrate:saveAppExport",
+    async (event, raw: unknown): Promise<HandedSaveResult> => {
+      const file = raw as {
+        appId?: unknown;
+        stamp?: unknown;
+        name?: unknown;
+        collection?: unknown;
+      } | null;
+      const session = sessions.get(event.sender.id);
+      if (!session || !file) throw new NotAvailable();
+      const command = parseBridgeCommand({
+        type: "exportApp",
+        appId: file.appId,
+        stamp: file.stamp,
+      });
+      const { collection } = file;
+      if (command.type !== "exportApp" || (collection !== null && !isAppKey(collection)))
+        throw new Error("Invalid app export.");
+      const key = JSON.stringify(["app", command.appId, collection]);
+      if (handedSaves.has(key)) return { status: "busy", message: ALREADY_SAVING };
+      handedSaves.add(key);
+      try {
+        return await saveHanded(event.sender, safeFileName(file.name), {
+          size: null,
+          async *pieces() {
+            const parts = appExportParts(collection, (after) =>
+              applyCommand(session, { ...command, ...(after !== undefined && { after }) }),
+            );
+            for await (const part of parts) yield Buffer.from(part);
+          },
+        });
+      } finally {
+        handedSaves.delete(key);
+      }
+    },
+  );
   ipcMain.handle("clawtrate:saveHanded", async (event, raw: unknown): Promise<HandedSaveResult> => {
     const file = raw as {
       taskId?: unknown;
@@ -1901,6 +1972,47 @@ async function startInterface(): Promise<void> {
       handedSaves.delete(key);
     }
   });
+  // Saving a file of a bot's folder, as it is on the engine now: named by where it is, as the reader
+  // that opened it names it, and read from the engine, which decides whether it may be. Only of a
+  // task the page has open, or of the folder itself.
+  ipcMain.handle(
+    "clawtrate:saveWorkFile",
+    async (event, raw: unknown): Promise<HandedSaveResult> => {
+      const asked = raw as {
+        file?: { kind?: unknown; key?: unknown; botId?: unknown; path?: unknown } | null;
+        name?: unknown;
+        stamp?: { gatewayId?: unknown; target?: unknown } | null;
+      } | null;
+      if (engine === null) throw new NotAvailable();
+      const { kind, key, botId, path } = asked?.file ?? {};
+      if (typeof path !== "string") throw new Error("invalid file");
+      let place: WorkFilePlace;
+      if (kind === "task" && typeof key === "string") place = { kind, key, path };
+      else if (kind === "workspace" && typeof botId === "string") place = { kind, botId, path };
+      else throw new Error("invalid file");
+      if (place.kind === "task" && !sessions.get(event.sender.id)?.openTasks().has(place.key))
+        throw new Error(NOT_OPEN_IN_VIEW);
+      const stamp = {
+        gatewayId: typeof asked?.stamp?.gatewayId === "string" ? asked.stamp.gatewayId : null,
+        target: Number(asked?.stamp?.target),
+      };
+      const saving = JSON.stringify(place);
+      if (handedSaves.has(saving)) return { status: "busy", message: ALREADY_SAVING };
+      handedSaves.add(saving);
+      try {
+        let file: Awaited<ReturnType<typeof engine.workFile>>;
+        try {
+          file = await engine.workFile(stamp, place);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return { status: "failed", message, target: "absent" };
+        }
+        return await saveHanded(event.sender, safeFileName(asked?.name), file);
+      } finally {
+        handedSaves.delete(saving);
+      }
+    },
+  );
   // Saving several of them at once: ids alone, as above, of a task the page has open. Their names
   // come from the engine, the folder from the person, and only each file's end goes back.
   ipcMain.handle(
@@ -2259,6 +2371,11 @@ async function startInterface(): Promise<void> {
         open: openWindow,
         quit: () => app.quit(),
         choose: notifications.choose,
+        // What the computer view's button sends. The menu then says what the engine answers.
+        control: (take) => {
+          const own = thisMac as (HostClient & Partial<Pick<EngineClient, "call">>) | null;
+          void own?.call?.("computer.control", { take }).catch(() => {});
+        },
       });
     refreshMenuBar = refresh;
     if (thisMac) batchSnapshots(thisMac.store.subscribe, refresh);
@@ -2385,13 +2502,32 @@ function openWindow(): void {
   else bringForward();
 }
 
+/**
+ * Shows a quit's question on the window in sight, where the chat behind it goes on (#6308). With no
+ * window there it holds this process, as macOS has it, and so it does for an update's restart and
+ * the move to Applications, which wait for the answer where they stand.
+ */
+function showQuit(question: QuitDialog, update: boolean): number | Promise<number> {
+  // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
+  if (quitting || endingSession) return 1;
+  const options = { ...question, defaultId: 0, cancelId: 2 };
+  const open = window && !window.isDestroyed() && !putAway ? window : null;
+  const over = open?.isVisible() && !open.isMinimized() ? open : null;
+  if (update || !over) return dialog.showMessageBoxSync(options);
+  // Quit from the Dock or the menu bar, another app may be in front of it.
+  app.focus({ steal: true });
+  over.focus();
+  const gone = new Promise<number>((resolve) => over.once("closed", () => resolve(2)));
+  const answered = dialog
+    .showMessageBox(over, { ...options, signal: goes.signal })
+    .then(({ response }) => response);
+  // Taken away as this Mac shuts down, its answer is that Clawtrate goes.
+  return Promise.race([answered, gone]).then((answer) => (endingSession ? 1 : answer));
+}
+
 const askQuit = quitAsker({
   now: () => ({ own: thisMac?.state ?? null, background: inBackground() }),
-  // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
-  show: (question) =>
-    quitting || endingSession
-      ? 1
-      : dialog.showMessageBoxSync({ ...question, defaultId: 0, cancelId: 2 }),
+  show: showQuit,
   caughtUp: () => {
     const background = inBackground();
     return caughtUp([

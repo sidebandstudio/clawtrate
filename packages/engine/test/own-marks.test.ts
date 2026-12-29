@@ -207,6 +207,20 @@ it("#6512: saved answers exclude running, stopped and progress messages and boun
   ]);
 });
 
+it("#6512: a saved answer can't be read from inside a character", async () => {
+  const e = await engine();
+  const { me } = e.peers;
+  const turnId = e.running(e.chat(FROM.me), FROM.me);
+  const messageId = randomUUID();
+  e.done("turn.message", { turnId, messageId, text: "𐐀Here.", whole: true });
+  e.end(turnId);
+  expect(await me.call("message.save", { messageId, saved: true })).toMatchObject({ ok: true });
+  const read = (offset: number) => request(me, "messages.saved", { messageId, offset }, "read");
+  for (const offset of [1, 2, 3]) expect(await read(offset)).toMatchObject({ ok: false });
+  expect(await read(4)).toMatchObject({ value: { answers: [{ text: "Here." }] } });
+  expect(await read(9)).toMatchObject({ value: { answers: [{ text: "" }] } });
+});
+
 it("#6512: a bot missing its folder still has readable answers to save and read", async () => {
   const e = await engine();
   const { taskId, messageId } = e.answered(FROM.me);
@@ -307,6 +321,118 @@ it("#6512: saved answers are private to one person and disappear when access end
 });
 
 describe("#3617: each person has their own read marks", () => {
+  it("#6366: the task list distinguishes a partial reply from its end at the same time", async () => {
+    const e = await engine();
+    const taskId = e.chat(FROM.me);
+    const turnId = e.running(taskId, FROM.me);
+    const messageId = randomUUID();
+    const row = () => e.record.shell().tasks.find((task) => task.id === taskId)!;
+    e.done("turn.message", { turnId, messageId, text: "Here", whole: false });
+    const partial = row();
+    expect(partial.replyInProgress).toBe(true);
+    e.done("turn.message", { turnId, messageId, text: "Here it is.", whole: true });
+    expect(row().replyInProgress).toBeUndefined();
+    expect(row().lastMessageAt).toBe(partial.lastMessageAt);
+  });
+
+  it.each(["step", "question"])(
+    "#6366: a delayed read from a member after a new %s",
+    async (what) => {
+      const e = await engine();
+      e.team();
+      const taskId = e.chat(FROM.sam);
+      const turnId = e.running(taskId, FROM.sam);
+      e.say(turnId);
+      const readThrough = e.record.snapshot(taskId).sequence;
+      if (what === "question") e.ask(turnId, "question");
+      else
+        e.done("turn.item", {
+          turnId,
+          itemId: "step",
+          kind: "command",
+          title: "List files",
+          status: "completed",
+        });
+      const payload = { taskId, unread: false, ifMarkedAt: null, readThrough };
+      const read = e.done("task.mark", payload, FROM.sam);
+      expect(read.events).toHaveLength(what === "question" ? 0 : 1);
+      expect(await e.unreadFor(taskId)).toEqual(what === "question" ? ["sam"] : []);
+    },
+  );
+
+  it.each(["me", "sam"] as const)(
+    "#6366: an older read in flight preserves a newer unread mark for %s",
+    async (who) => {
+      const e = await engine();
+      e.team();
+      const from = FROM[who];
+      const taskId = e.chat(from);
+      const mark = (unread: boolean) => e.done("task.mark", { taskId, unread }, from);
+      const read = (ifMarkedAt: number | null) =>
+        e.done("task.mark", { taskId, unread: false, ifMarkedAt }, from);
+      const first = mark(true).events[0]!.occurredAt;
+      mark(false);
+      const latest = mark(true).events[0]!.occurredAt;
+
+      expect(read(null).events).toEqual([]);
+      expect(read(first).events).toEqual([]);
+      expect(await e.unreadFor(taskId)).toEqual(who === "me" ? ["me", "marked"] : [who]);
+      expect(read(latest).events).toHaveLength(1);
+      expect(await e.unreadFor(taskId)).toEqual([]);
+    },
+  );
+
+  it.each(["me", "sam"] as const)(
+    "#6366: marking an already unread chat again protects the new mark for %s",
+    async (who) => {
+      const e = await engine();
+      e.team();
+      const from = FROM[who];
+      const { taskId } = e.answered(from);
+      const mark = () => e.done("task.mark", { taskId, unread: true }, from);
+      const read = (ifMarkedAt: number | null) =>
+        e.done("task.mark", { taskId, unread: false, ifMarkedAt }, from);
+      const first = mark().events[0]!.occurredAt;
+      expect(read(null).events).toEqual([]);
+      const second = mark().events[0]!.occurredAt;
+      expect(read(first).events).toEqual([]);
+      expect(read(second).events).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["me", false],
+    ["sam", false],
+    ["me", true],
+    ["sam", true],
+  ] as const)(
+    "#6366: two marks in the same millisecond stay distinct for %s (read between marks: %s)",
+    async (who, clear) => {
+      const e = await engine();
+      e.team();
+      const from = FROM[who];
+      const taskId = e.chat(from);
+      const mark = (unread = true) =>
+        e.record.commit({
+          id: randomUUID(),
+          kind: "task.mark",
+          payload: { taskId, unread },
+          at: 2000,
+          from,
+        });
+      const marker = async () =>
+        (await chatsOf(e.peers[who])).find(({ id }) => id === taskId)!.markedUnreadAt;
+      const read = (ifMarkedAt: unknown) =>
+        e.done("task.mark", { taskId, unread: false, ifMarkedAt }, from);
+      mark();
+      const first = await marker();
+      if (clear) mark(false);
+      mark();
+      expect(read(first).events).toEqual([]);
+      expect(read(await marker()).events).toHaveLength(1);
+    },
+  );
+
   it("#3617: an answer, a question and an approval make a chat unread only for the person whose chat it is", async () => {
     const e = await engine();
     e.team();
@@ -703,25 +829,32 @@ describe("#3617: each person has their own read marks", () => {
     ]);
   });
 
-  it("#3617: a run limit's line is unread for the person whose chat it comes to", async () => {
-    const e = await engine();
-    e.team();
-    e.done("task.main.new", { botId: "ada" }, FROM.kit);
-    e.done("bot.update", { botId: "ada", runsADay: 1 }, FROM.me);
-    const schedule = { kind: "every", ms: 3_600_000, anchor: 60_000 };
-    const routine = { botId: "ada", name: "Morning", text: "Plan", target: "new-task", schedule };
-    const checkInId = e.done("checkin.create", routine, FROM.sam).receipt.made[0]!;
-    const turnId = e.running(e.chat(FROM.sam), FROM.sam);
-    e.done("turn.hand", { turnId });
-    e.end(turnId);
-    const fire = { checkInId, slot: 60_000 };
-    const { events } = e.record.commit({
-      ...{ id: "fire", kind: "checkin.fire", payload: fire, at: 60_000 },
-    });
-    const line = events.find(({ kind }) => kind === "message.sent")!;
-    expect(line.payload).toMatchObject({ role: "system", runsUsed: 1 });
-    expect(await e.unreadFor(line.taskId!)).toEqual(["kit"]);
-  });
+  it.each([false, true])(
+    "#3617 #6366: a run limit stays unread for the chat's person and keeps a manual mark (marked: %s)",
+    async (marked) => {
+      const e = await engine();
+      e.team();
+      const taskId = e.done("task.main.new", { botId: "ada" }, FROM.kit).receipt.made[0]!;
+      const markedAt = marked
+        ? e.done("task.mark", { taskId, unread: true }, FROM.kit).events[0]!.occurredAt
+        : null;
+      e.done("bot.update", { botId: "ada", runsADay: 1 }, FROM.me);
+      const schedule = { kind: "every", ms: 3_600_000, anchor: 60_000 };
+      const routine = { botId: "ada", name: "Morning", text: "Plan", target: "new-task", schedule };
+      const checkInId = e.done("checkin.create", routine, FROM.sam).receipt.made[0]!;
+      const turnId = e.running(e.chat(FROM.sam), FROM.sam);
+      e.done("turn.hand", { turnId });
+      e.end(turnId);
+      const fire = { checkInId, slot: 60_000 };
+      const { events } = e.record.commit({
+        ...{ id: "fire", kind: "checkin.fire", payload: fire, at: 60_000 },
+      });
+      const line = events.find(({ kind }) => kind === "message.sent")!;
+      expect(line.payload).toMatchObject({ role: "system", runsUsed: 1 });
+      expect(await e.unreadFor(line.taskId!)).toEqual(["kit"]);
+      expect(e.record.view((state) => state.unreadOf("kit").get(taskId))).toBe(markedAt);
+    },
+  );
 
   it("#3617: what the engine or a bot does in a chat reads it for nobody", async () => {
     const e = await engine();

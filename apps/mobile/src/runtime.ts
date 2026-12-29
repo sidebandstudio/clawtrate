@@ -21,6 +21,7 @@ import { createArrangements, type Arrangements } from "./arrangements.ts";
 import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
+import { createOpenApps, type OpenApps } from "./open-apps.ts";
 import { engineClient, noEngine, type PhoneClient } from "./engine.ts";
 import { engineCodes, forgetEngine, type EngineJoin, type SetupCodes } from "./engine-join.ts";
 import {
@@ -106,6 +107,8 @@ export type Runtime = {
   saves: SwitchSaves;
   /** Unsent drafts, per task on each gateway, kept across launches (`drafts.ts`). */
   drafts: Drafts;
+  /** The apps open here, and what waits in them (`open-apps.ts`). */
+  openApps: OpenApps;
   /** The system's pickers for "+" (`host/pickers.ts`). */
   pickers: Pickers;
   prepareScan: IosHost["prepareScan"];
@@ -332,6 +335,7 @@ function createRuntime(
         })
         .then(() => {
           void drafts.forget().catch(() => {});
+          void openApps.forget().catch(() => {});
           attached.forget();
         });
     await drop();
@@ -343,12 +347,22 @@ function createRuntime(
       if (ended || client.state.connection.error?.code !== DEVICE_SESSION_ENDED) return;
       ended = true;
       dials(0);
-      keepMachine(READS_STORE, scope!, null);
-      void ios.engineSessions.forget(joined).catch(() => {});
+      // A session the Keychain kept stays listed: its ended screen's Forget deletes it again, and
+      // says so if that fails too. Its name stays until then, for a relaunch to call it by.
+      void ios.engineSessions
+        .forget(joined)
+        .then(() => {
+          keepMachine(READS_STORE, scope!, null);
+          if (machines.get().length > 1) removeMachine(ios, shown);
+        })
+        .catch(() => {
+          // The list's own subscription below skips an ended machine.
+          if (machines.get().includes(shown)) machines.set([...machines.get()]);
+        });
       void drafts.forget().catch(() => {});
+      void openApps.forget().catch(() => {});
       attached.forget();
       forgetKept(client.state.connection.gatewayId ?? joined.engineId ?? null);
-      if (machines.get().length > 1) removeMachine(ios, shown);
     });
   // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`), and
   // a Wi-Fi session's way there with each welcome (`keepWay`).
@@ -420,6 +434,7 @@ function createRuntime(
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
     return result;
   };
+  const openApps = createOpenApps(joined ? ios.keychain : NOTHING_KEPT, client, send, scope);
   const questions = createQuestionDrafts(client.store);
 
   const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
@@ -534,6 +549,7 @@ function createRuntime(
     previews,
     saves: createSwitchSaves(send, secrets.redact),
     drafts,
+    openApps,
     pickers,
     prepareScan,
     taps,

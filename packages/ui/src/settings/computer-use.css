@@ -433,3 +433,20 @@
   gap: 8px;
   overflow: visible;
 }
+
+/* A task with another of its title has two buttons: on a narrow page they go under its words. */
+@container sp-page (max-width: 480px) {
+  .cu-page .sp-row:has([data-apart]) {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  .cu-page .sp-row:has([data-apart]) > .sp-words {
+    flex-basis: calc(100% - 45px);
+  }
+
+  .cu-page .sp-row:has([data-apart]) > .sp-value {
+    max-width: none;
+    margin-left: 45px;
+  }
+}

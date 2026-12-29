@@ -49,11 +49,11 @@ import {
   ACCESS_WORDS,
   accountState,
   allowedFor,
+  canSend,
   googleOff,
   googleOffWords,
   holds,
   renewFor,
-  mayAsk,
   renewLine,
   sendOf,
 } from "./words.ts";
@@ -97,6 +97,7 @@ export function useLanding(): (accountId: string | null) => void {
 
 export function AccountPage({
   account,
+  none,
   accounts,
   bots,
   bot,
@@ -116,6 +117,8 @@ export function AccountPage({
 }: {
   /** None while no account is listed, as on a reconnect. */
   account: GoogleAccount | undefined;
+  /** Why there is none, said in the page's place. */
+  none: string;
   accounts: readonly GoogleAccount[];
   bots: readonly Bot[];
   /** None while there is no bot, or once the one chosen is gone. */
@@ -137,7 +140,14 @@ export function AccountPage({
   onDisconnect: () => void;
 }) {
   const id = useId();
-  if (!account) return <div className="sp-page" data-testid="connections-account" />;
+  if (!account)
+    return (
+      <SettingsPage>
+        <p className="cx-none" data-testid="connections-account">
+          {none}
+        </p>
+      </SettingsPage>
+    );
 
   const state = accountState(account, offer);
   const step = nextStep(account, offer);
@@ -266,6 +276,22 @@ export function AccountPage({
   );
 }
 
+/** A control's words, and in its name also whose it is and where: each account has one like it. */
+export const NamedFor = ({
+  words,
+  bot,
+  account,
+}: {
+  words: string;
+  bot: Pick<Bot, "name">;
+  account: Pick<GoogleAccount, "address">;
+}) => (
+  <>
+    <span aria-hidden="true">{words}</span>
+    <span className="visually-hidden">{`${words}, ${bot.name}, ${account.address}`}</span>
+  </>
+);
+
 const MODEL_LINE = "cx-model-line";
 
 /** Why none of a bot's access can be turned on: once on a page, over its switches, which name it. */
@@ -305,6 +331,7 @@ export function AbilityRows({
   const off = googleOff(account, offer) || !onModel;
   const shown = shownGroups(account, offer);
   const asks = sendOf(account, bot.id) === "ask";
+  const sends = canSend(account, bot, send?.canAsk === true);
   return (
     <>
       {ABILITY_ORDER.map((ability) => {
@@ -331,7 +358,7 @@ export function AbilityRows({
             ) : (
               <SettingsSwitchRow
                 icon={ICONS[ability]}
-                title={words.name}
+                title={<NamedFor words={words.name} bot={bot} account={account} />}
                 info={info}
                 line={
                   !offered ? (
@@ -350,7 +377,11 @@ export function AbilityRows({
                 onToggle={() => onToggle(ability, on)}
               />
             )}
-            {why && <InfoCard id={why}>{ACCESS_WORDS.whyNote}</InfoCard>}
+            {why && (
+              <InfoCard id={why}>
+                {sends ? `${ACCESS_WORDS.whyNote} ${ACCESS_WORDS.whySends}` : ACCESS_WORDS.whyNote}
+              </InfoCard>
+            )}
           </div>
         );
       })}
@@ -394,7 +425,7 @@ export function AccessEnd({
         <div className="cx-end">
           <RemoveButton
             name={ACCESS_WORDS.remove(bot.name)}
-            accountId={account.id}
+            account={account}
             busy={busy}
             onPress={onRemove}
           />
@@ -405,8 +436,7 @@ export function AccessEnd({
           <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
         )
       )}
-      {((send && bot.google?.access === undefined && mayAsk(account, send.canAsk)) ||
-        sendOf(account, bot.id) === "ask") && (
+      {canSend(account, bot, send?.canAsk === true) && (
         <p className="cx-line cx-lock">
           <LockIcon />
           {ACCESS_WORDS.approveLine}
@@ -517,7 +547,7 @@ function BotTab({
       {...rest}
     >
       <Avatar bot={bot} className="cx-avatar" />
-      <span>{bot.name}</span>
+      <span title={bot.name}>{bot.name}</span>
     </button>
   );
 }
@@ -588,22 +618,23 @@ export function MoreButton({
 /** Remove {bot}'s access. */
 function RemoveButton({
   name,
-  accountId,
+  account,
   busy,
   onPress,
 }: {
   name: string;
-  accountId: string;
+  account: GoogleAccount;
   busy: boolean;
   onPress: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  useLandOnTab(ref, accountId);
+  useLandOnTab(ref, account.id);
   return (
     <button
       ref={ref}
       type="button"
       className="link-button cx-remove"
+      aria-label={`${name}, ${account.address}`}
       aria-haspopup="dialog"
       aria-disabled={busy || undefined}
       onClick={() => {

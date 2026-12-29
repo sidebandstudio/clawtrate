@@ -16,6 +16,12 @@ export function noReplyWords(bot: string): string {
   return `${bot} finished without replying.`;
 }
 
+/** The line in its place under a run that ended on a no to what it asked to do (`Run.endedOnNo`). */
+export function stoppedOnNoWords(bot: string, by: NonNullable<Run["endedOnNo"]>): string {
+  const no = by === "you" ? "You didn't allow this" : "This wasn't allowed";
+  return `${no}, so ${bot} stopped. Tell ${bot} what to do instead.`;
+}
+
 type Scope = Pick<Transcript, "items" | "runs" | "steerAliases" | "queueAliases">;
 
 /** A steer's row is stored under the steer's own id (`chat.send`'s idempotency key). */

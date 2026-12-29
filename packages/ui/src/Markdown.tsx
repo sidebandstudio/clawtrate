@@ -36,7 +36,7 @@ import {
   ReplyFileLink,
   unhandedFileLink,
 } from "./ReplyFiles.tsx";
-import { replyMarkup, replyPageOf } from "./reply-markup.ts";
+import { replyMarkup, replyPageOf, typedMarkup } from "./reply-markup.ts";
 import { nestingOf } from "./work/artifact.ts";
 
 // A diagram's reader, loaded only when a document has one (F-639).
@@ -164,8 +164,21 @@ export class DiagramBoundary extends Component<
 const textOf = (node: Node): string =>
   node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(textOf).join("");
 
-type Reply = boolean | "saved";
-const componentsFor = (reply: Reply): Components => ({
+// Chromium can put a table's scroll container in the tab order. Name it when it overflows,
+// whether the window narrows or the table grows as a reply arrives.
+function nameTableScroller(box: HTMLDivElement | null) {
+  if (!box) return;
+  const watch = new ResizeObserver(() => {
+    const scrolls = box.scrollWidth > box.clientWidth;
+    box.role = scrolls ? "group" : null;
+    box.ariaLabel = scrolls ? "Scrollable table" : null;
+  });
+  watch.observe(box);
+  if (box.firstElementChild) watch.observe(box.firstElementChild);
+  return () => watch.disconnect();
+}
+
+const componentsFor = (reply: boolean): Components => ({
   // A thread's link is the thread (`ThreadLink.tsx`). Other links leave the app; hosts open them
   // in the system browser.
   a: ({ href, children, node }) => {
@@ -175,14 +188,17 @@ const componentsFor = (reply: Reply): Components => ({
       return <span data-generated="">{children}</span>;
     const link = href ? parseThreadLink(href) : null;
     const label = node ? textOf(node as Node) : "";
-    if (link) return <ThreadLinkChip link={link} title={label} />;
+    if (link) {
+      const chip = <ThreadLinkChip link={link} title={label} />;
+      return reply ? <span data-counted={label}>{chip}</span> : chip;
+    }
     if (!href) return <>{children}</>;
     const after =
       typeof (node as Node | undefined)?.properties?.dataAfter === "string"
         ? ((node as Node).properties!.dataAfter as string)
         : "";
     if (isFileLink(href))
-      return reply === true ? (
+      return reply ? (
         <ReplyFileLink url={href} label={label} after={after}>
           {children}
         </ReplyFileLink>
@@ -196,7 +212,8 @@ const componentsFor = (reply: Reply): Components => ({
       const shownLabel = label.replace(/^mailto:/i, "");
       return address && address !== shownLabel ? (
         <>
-          {children} ({address})
+          {children}
+          <span data-counted=""> ({address})</span>
         </>
       ) : (
         <>{children}</>
@@ -207,7 +224,7 @@ const componentsFor = (reply: Reply): Components => ({
   // A table may be wider than the bubble's text: it takes the room beside the
   // message, and scrolls inside itself when even that is not enough.
   table: ({ children }) => (
-    <div className="table-wrap">
+    <div className="table-wrap" ref={nameTableScroller}>
       <table>{children}</table>
     </div>
   ),
@@ -215,7 +232,8 @@ const componentsFor = (reply: Reply): Components => ({
   // numbered, cut when long, with Copy (#1370). Markdown's Preview is drawn as a reply is.
   pre: ({ node, children }) => {
     const code = (node as Node | undefined)?.children?.find((child) => child.type === "element");
-    if (code?.tagName !== "code") return <pre>{children}</pre>;
+    // A block of tags in a person's own message (`typedMarkup`).
+    if (code?.tagName !== "code") return <pre className="md-plain">{children}</pre>;
     const classes = code.properties?.className;
     const named = Array.isArray(classes)
       ? classes.find(
@@ -243,18 +261,17 @@ const componentsFor = (reply: Reply): Components => ({
     }
     const language = named.slice("language-".length);
     const text = textOf(code);
-    const source = text.endsWith("\n") ? text.slice(0, -1) : text;
-    const page = reply ? replyPageOf(language, source, code.data?.meta) : undefined;
-    if (reply === "saved" && page) return <pre className="md-plain">{source}</pre>;
+    const page = reply
+      ? replyPageOf(language, text.endsWith("\n") ? text.slice(0, -1) : text, code.data?.meta)
+      : undefined;
     return <ReplyCodeBlock text={text} language={language} preview={previewOf} page={page} />;
   },
   // Transcripts are untrusted; never load remote images from them.
-  img: ({ alt }) => <span>{alt ? `[image: ${alt}]` : "[image]"}</span>,
+  img: ({ alt }) => <span data-counted="">{alt ? `[image: ${alt}]` : "[image]"}</span>,
 });
 
 const plainComponents = componentsFor(false);
 const replyComponents = componentsFor(true);
-const savedComponents = componentsFor("saved");
 
 /** Markdown's Preview in a reply's block: the source drawn as a reply's words are, its links no cards. */
 const previewOf = (source: string) => (
@@ -398,6 +415,7 @@ function parsedAlready(this: { parser?: unknown }, tree: Root) {
 
 const PLAIN_REMARK_PLUGINS = [remarkGfm];
 const REPLY_REMARK_PLUGINS = [remarkGfm, replyMarkup];
+const TYPED_REMARK_PLUGINS = [remarkGfm, typedMarkup];
 const REHYPE_PLUGINS = [numberDiagrams, keepCodeWhole];
 
 // Keep recent replies for a return to the same chat. Never keep the rendered
@@ -437,22 +455,22 @@ export const ReplyCache = createContext<ReturnType<typeof createReplyCache> | nu
 /**
  * Model output rendered as GitHub-flavored markdown. Raw HTML is not rendered. With `tree`, the
  * text's own Markdown parsed off the page's thread (`markdown-preview.ts`), it is drawn from that
- * tree and the text is not parsed again.
+ * tree and the text is not parsed again. `typed`: a person's own message, its tags shown as words.
  */
 export const Markdown = memo(function Markdown({
   text,
   tree,
   reply = false,
+  typed = false,
 }: {
   text: string;
-  reply?: Reply;
+  reply?: boolean;
+  typed?: boolean;
   tree?: Root | undefined;
 }) {
   useCleanCopy();
-  // Saved answers can come from a different chat. Keep them out of this chat's cache.
-  const current = useContext(ReplyCache);
-  const cache = reply === true ? current : null;
-  const parsed = tree ?? cache?.read(text);
+  const cache = useContext(ReplyCache);
+  const parsed = tree ?? (reply ? cache?.read(text) : undefined);
   if (!parsed && nestingOf(text) > MAX_MARKDOWN_NESTING)
     return (
       <div className="md" data-markdown="">
@@ -463,7 +481,7 @@ export const Markdown = memo(function Markdown({
     <div
       className="md"
       data-markdown=""
-      data-reply={reply === true ? (text.length >= 280 ? "long" : "short") : undefined}
+      data-reply={reply ? (text.length >= 280 ? "long" : "short") : undefined}
     >
       <ReactMarkdown
         remarkPlugins={
@@ -471,12 +489,14 @@ export const Markdown = memo(function Markdown({
             ? [[parsedAlready, parsed]]
             : reply
               ? (cache?.plugins ?? REPLY_REMARK_PLUGINS)
-              : PLAIN_REMARK_PLUGINS
+              : typed
+                ? TYPED_REMARK_PLUGINS
+                : PLAIN_REMARK_PLUGINS
         }
         rehypePlugins={REHYPE_PLUGINS}
-        components={reply === "saved" ? savedComponents : reply ? replyComponents : plainComponents}
+        components={reply ? replyComponents : plainComponents}
         urlTransform={keepLinks}
-        skipHtml={reply !== "saved"}
+        skipHtml
       >
         {text}
       </ReactMarkdown>

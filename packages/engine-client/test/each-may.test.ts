@@ -55,6 +55,20 @@ it("#3617: a Member's app is told which chats and bots they may not change, star
   );
 });
 
+it("#6634: a Manager's app is told that a chat is another person's, listed and settled alike", async () => {
+  const { sam, botId, key, own } = await team(true, "manager");
+  await until(sam.client, (state) => row(state, key) && row(state, own));
+  expect(row(sam.client.state, key)).toMatchObject({ cantWrite: true });
+  expect(row(sam.client.state, own)).not.toHaveProperty("cantWrite");
+  for (const each of [key, own])
+    await sam.apply({ type: "archiveTask", stop: false, key: each, stamp: stamp(sam.client) });
+  const { tasks } = await sam.apply({ type: "listArchived", botId });
+  expect(Object.fromEntries(tasks.map((task) => [task.key, task.cantWrite]))).toEqual({
+    [key]: true,
+    [own]: undefined,
+  });
+});
+
 it.each([
   ["a failed run", "on the newest page", 0],
   ["a failed run", "on an older page the app loaded", 150],

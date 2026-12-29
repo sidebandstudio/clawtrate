@@ -9,7 +9,7 @@ import {
   type ClawtrateState,
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { ENGINE_ATTACHMENTS } from "../../engine-client/src/index.ts";
 import { forgetBot, forgetComputer } from "../src/bots/forget-typed.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
@@ -67,7 +67,7 @@ let engines = 0;
 const engineId = () => `files-${++engines}`;
 
 /** The host: what it holds, with the time limit a browser's page has, and what it was asked. */
-function hostOf() {
+function hostOf(write?: Promise<void>) {
   const store = new AttachmentStore({ newId: () => `file-${++ids}`, ...ENGINE_ATTACHMENTS });
   const held: string[] = [];
   const sent: BridgeCommand[] = [];
@@ -95,6 +95,12 @@ function hostOf() {
     }
     sent.push(command);
     if (command.type === "keepAttachments") return store.renew(command.attachmentIds);
+    if (command.type === "storeAttachments") {
+      if (!write) return null;
+      await write;
+      const there = command.attachmentIds.filter((id) => host.holds().includes(id));
+      return { there, full: [] };
+    }
     if (command.type === "releaseAttachments") return store.release(command.attachmentIds);
     return command.type === "sendMessage" ? host.answer() : {};
   };
@@ -125,6 +131,7 @@ async function box(engine: string, host: ReturnType<typeof hostOf>) {
   const items = [{ id: "m1", messageId: "m1", role: "user", timestamp: 1, blocks: [] }];
   const transcript = { items, runs: [], outbox: [], questions: [], pendingCards: [] };
   let tree!: ReturnType<typeof create>;
+  const said: string[] = [];
   await act(
     () =>
       void (tree = create(
@@ -136,7 +143,8 @@ async function box(engine: string, host: ReturnType<typeof hostOf>) {
               ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}` },
               ...{ gatewayId: engine, taskKey: "t1", transcript, connected: true, canAnswer: true },
               ...{ newTasks: true, notesHost: {}, quoteWrap: {}, notices: [], limits: null },
-              ...{ focusRef: { current: null }, onAnnounce: none, onReview: none, attachFiles },
+              ...{ focusRef: { current: null }, onReview: none, attachFiles },
+              onAnnounce: (text: string) => void said.push(text),
               ...{ onNotice: none, onDismissNotice: none, onClearNotices: none },
             } as unknown as ComponentProps<typeof Composer>),
           }),
@@ -153,9 +161,11 @@ async function box(engine: string, host: ReturnType<typeof hostOf>) {
   return {
     bridge,
     chips,
+    /** What was announced. */
+    said,
     /** Adds a file as a drop on the chat does, without waiting for the host to take it. */
     async drop(name: string, words = "Beds first.", type = "text/plain") {
-      const file = new File([words], name, { type });
+      const file = new File([words], name, { type, lastModified: Date.now() });
       await act(() => attachFiles.current!([file] as unknown as FileList));
     },
     async add(name: string, words?: string, type?: string) {
@@ -249,6 +259,48 @@ it("#6052: a file taken off its message is let go at once", async () => {
   expect(host.holds()).toEqual([]);
   await at.close();
 });
+
+it.each([
+  ["first", 0, "map.txt, 1 of 2", "West gate shut."],
+  ["second", 1, "map.txt, 2 of 2", "East gate open."],
+])(
+  "#6484: of two files with one name and size, the %s is taken off, and Send carries the other after a look at another chat",
+  async (_, at, name, left) => {
+    vi.setSystemTime(new Date(2026, 11, 20, 9, 14));
+    const write = Promise.withResolvers<void>();
+    const [engine, host] = [engineId(), hostOf(write.promise)];
+    const before = await box(engine, host);
+    // The shell normally follows the draft across both chats.
+    onTestFinished(followHeldFiles(before.bridge));
+    await before.add("map.txt", "East gate open.");
+    await before.add("map.txt", "West gate shut.");
+    await before.add("empty.txt", "");
+    const [east, west, empty] = host.holds();
+    // The host has all three files, but hasn't confirmed their copies on disk yet.
+    expect(before.chips()).toEqual([
+      "map.txt1 of 2Saving…",
+      "map.txt2 of 2Saving…",
+      "empty.txtSaving…",
+    ]);
+    await act(async () => write.resolve());
+    expect(before.chips()).toEqual(["map.txt1 of 215 B", "map.txt2 of 215 B", "empty.txt0 B"]);
+    // Another chat, and back.
+    await before.close();
+    const back = await box(engine, host);
+    expect(back.chips()).toEqual(["map.txt1 of 215 B", "map.txt2 of 215 B", "empty.txt0 B"]);
+    await back.takeOff(name);
+    expect(back.said).toEqual([`Removed ${name}`]);
+    expect(host.holds()).toEqual([at === 0 ? west : east, empty]);
+    // Alone, it is a name and a size again.
+    expect(back.chips()).toEqual(["map.txt15 B", "empty.txt0 B"]);
+    await back.press();
+    const [message] = host.messages();
+    expect(message!.attachmentIds).toEqual([at === 0 ? west : east, empty]);
+    const [file] = host.store.get(message!.attachmentIds);
+    expect(Buffer.from(file!.content, "base64").toString()).toBe(left);
+    await back.close();
+  },
+);
 
 for (const [what, forget] of [
   ["chat", (engine: string) => forgetWords(engine, "t1")],

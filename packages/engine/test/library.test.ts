@@ -456,7 +456,7 @@ describe("shared skills", () => {
     );
     const event = { kind: "bot.purged", payload: { botId: "bot-1" }, occurredAt: 5 };
     db.exec("BEGIN");
-    PROJECTORS["bot.purged"]!(db, event as unknown as StoredEvent);
+    PROJECTORS["bot.purged"]!(db, event as unknown as StoredEvent, {});
     db.exec("COMMIT");
     db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
       VALUES ('bot-1', 'New', 'null', 'codex', 'full', 9, 'ready')`);

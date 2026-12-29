@@ -4,7 +4,7 @@
 // search on the engine as the engine client does. The connection is made the engine's as its client
 // folds it (packages/engine-client/src/fold/connection.ts).
 import { test, type Page } from "@playwright/test";
-import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -431,81 +431,6 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect(await places()).toEqual(before);
       });
 
-    test("#6512: Back to saved answers keeps page two after another settled task is deleted", async ({
-      page,
-    }) => {
-      await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
-      const deleteFirst = await page.evaluateHandle(() => {
-        type Fixture = {
-          setState(change: (state: ClawtrateState) => ClawtrateState): void;
-          invoke(command: BridgeCommand): Promise<unknown>;
-        };
-        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
-        const answers = Array.from({ length: 32 }, (_, i) => ({
-          botId: "otto",
-          taskId: `task-${i}`,
-          archivedTitle: `Bed ${i + 1}`,
-          messageId: `message-${i}`,
-          saveId: `save-${i}`,
-          savedAt: Date.now() - i,
-          text: "Water daily.",
-        }));
-        const publish = (savedAnswers: number) =>
-          fixture.setState((state) => ({
-            ...state,
-            connection: { ...state.connection, savedAnswers },
-            bots: state.bots.map((bot) =>
-              bot.id === "otto" ? { ...bot, archivedTasks: answers.length } : bot,
-            ),
-          }));
-        publish(0);
-        const original = fixture.invoke.bind(fixture);
-        let refresh: PromiseWithResolvers<void> | undefined;
-        fixture.invoke = async (command) => {
-          if (command.type !== "readSavedAnswers") return original(command);
-          const { messageId, after } = command;
-          if (messageId)
-            return { answers: answers.filter((a) => a.messageId === messageId), next: null };
-          await refresh?.promise;
-          if (after) return { answers: answers.slice(20), next: null };
-          const last = answers[19]!;
-          return { answers: answers.slice(0, 20), next: { at: last.savedAt, id: last.messageId } };
-        };
-        return () => {
-          refresh = Promise.withResolvers<void>();
-          answers.shift();
-          publish(1);
-          return refresh.resolve;
-        };
-      });
-      await page.keyboard.press("ControlOrMeta+K");
-      const palette = page.getByTestId("search-palette");
-      const field = palette.getByRole("combobox");
-      await palette.getByRole("button", { name: "Saved answers" }).click();
-      await palette.getByRole("option", { name: "Show more saved answers" }).click();
-      const selected = palette.getByRole("option", { selected: true });
-      await expect(selected).toContainText("Bed 21");
-      await expect(selected).toBeInViewport();
-      const scroll = () => palette.locator(".s-body:visible").evaluate((node) => node.scrollTop);
-      await settle(page);
-      const top = await scroll();
-      expect(top).toBeGreaterThan(0);
-      await field.press("Enter");
-      const title = palette.getByRole("heading", { name: /Bed 21/ });
-      await expect(title).toBeFocused();
-      const resume = await deleteFirst.evaluateHandle((remove) => remove());
-      await expect(title).toBeHidden();
-      await settle(page);
-      await resume.evaluate((release) => release());
-      await expect(title).toBeFocused();
-      await palette.getByRole("button", { name: "Back" }).click();
-      await expect(field).toBeFocused();
-      await expect(palette.getByRole("option")).toHaveCount(31);
-      await expect(selected).toContainText("Bed 21");
-      await settle(page);
-      expect(await scroll()).toBe(top);
-    });
-
     test("#5364: a settled chat is found by its name and by its messages, says so, and is reopened when chosen", async ({
       page,
     }) => {
@@ -568,6 +493,105 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await chat.click();
       await expect(palette).toHaveCount(0);
       await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    });
+
+    test("#6599: Enter reopens no other chat while the selected message's chat is checked, then reopens its own", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
+      await onEngine(page);
+      // A settled chat's message, then an older one in a chat still open. What is settled is
+      // answered when the test says so.
+      const chosen = await page.evaluate(
+        async ({ at }) => {
+          type Chat = { key: string; title: string };
+          type Command = { type: string; key?: string; query?: string; botId?: string | null };
+          const { clawtrateFixture: fixture } = window as unknown as {
+            clawtrateFixture: {
+              invoke(command: Command): Promise<unknown>;
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            };
+          };
+          const original = fixture.invoke.bind(fixture);
+          const { tasks } = (await original({ type: "listArchived", botId: "otto" })) as {
+            tasks: Chat[];
+          };
+          const settled = tasks[0]!;
+          const open: Chat[] = [];
+          fixture.setState((state) => {
+            open.push(...state.tasksByBot.otto!);
+            return state;
+          });
+          const chosen = open.find(({ title }) => title === "Weekly backup check")!;
+          const reopened: string[] = [];
+          const hit = (chat: Chat, timestamp: number) => ({
+            sessionKey: chat.key,
+            sessionId: null,
+            messageId: `m-${chat.key}`,
+            botId: "otto",
+            role: "assistant",
+            timestamp,
+            snippet: "The kayak is on the roof.",
+            plain: true,
+            ...(chat === settled && { settled: true }),
+          });
+          fixture.invoke = async (command) => {
+            if (command.type === "restoreTask") {
+              reopened.push(command.key!);
+              return new Promise(() => {});
+            }
+            if (command.type === "listArchived")
+              return new Promise((resolve) => {
+                const task = { ...chosen, archivedAt: at, preview: null };
+                Object.assign(window, { answer: () => resolve({ tasks: [task], more: false }) });
+              });
+            if (command.type !== "searchMessages") return original(command);
+            return {
+              ...((await original(command)) as object),
+              hits: [hit(settled, at), hit(chosen, at - 86_400_000)],
+              titles: { [settled.key]: settled.title, [chosen.key]: chosen.title },
+            };
+          };
+          const settle = () =>
+            fixture.setState((state) => ({
+              ...state,
+              tasksByBot: {
+                ...state.tasksByBot,
+                otto: state.tasksByBot.otto!.filter(({ key }) => key !== chosen.key),
+              },
+            }));
+          Object.assign(window, { reopened, settleElsewhere: settle });
+          return chosen.key;
+        },
+        { at: NOW.getTime() - 9 * 86_400_000 },
+      );
+      const run = (name: "answer" | "settleElsewhere") =>
+        page.evaluate((name) => (window as unknown as Record<string, () => void>)[name]!(), name);
+      const reopened = () =>
+        page.evaluate(() => (window as unknown as { reopened: string[] }).reopened);
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      await page.keyboard.type("kayak");
+      const rows = palette.getByTestId("search-group-messages").getByRole("option");
+      const selected = palette.getByRole("option", { selected: true });
+      await expect(rows).toHaveCount(2);
+      await page.keyboard.press("ArrowDown");
+      await expect(selected).toHaveAccessibleName(/^Message in Weekly backup check, from/);
+      await run("settleElsewhere");
+      await expect(rows).toHaveCount(1);
+      await expect(selected).toHaveCount(0);
+      await page.keyboard.press("Enter");
+      expect(await reopened()).toEqual([]);
+      await expect(palette.getByRole("combobox", { name: "Search" })).toBeFocused();
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`search-engine-chat-checked-dark-${size.name}.png`);
+      await run("answer");
+      await expect(rows).toHaveCount(2);
+      await expect(selected).toHaveAccessibleName(/^Message in Weekly backup check, settled, from/);
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`search-engine-chat-kept-dark-${size.name}.png`);
+      await page.keyboard.press("Enter");
+      await expect.poll(reopened).toEqual([chosen]);
     });
 
     test("#1601: Back from search focuses the file row only if it is already in the Library", async ({
@@ -658,6 +682,91 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(cut).toEqual([]);
       await settle(page);
       await expect(page).toHaveScreenshot(`search-engine-message-rows-dark-${size.name}.png`);
+    });
+
+    test("#6693: bots that share a name are told apart in task and message results", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
+      await onEngine(page);
+      await page.evaluate(
+        ({ at }) => {
+          type Command = { type: string };
+          const { clawtrateFixture: fixture } = window as unknown as {
+            clawtrateFixture: {
+              invoke(command: Command): Promise<unknown>;
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            };
+          };
+          const title = "When do I water the beans?";
+          const names = [
+            { id: "reed-1", theme: "Allotment" },
+            { id: "reed-2", theme: "Balcony" },
+            { id: "reed-3", theme: "Balcony" },
+          ];
+          const key = (id: string) => `agent:${id}:beans`;
+          fixture.setState((state) => {
+            // None is the gateway's own, which Search leaves out: an engine has no such bot.
+            const bot = { ...state.bots[0]!, name: "Reed", isDefault: false };
+            const task = state.tasksByBot.otto!.find((each) => !each.isMain);
+            return {
+              ...state,
+              bots: [...state.bots, ...names.map((each) => ({ ...bot, ...each }))],
+              tasksByBot: {
+                ...state.tasksByBot,
+                ...Object.fromEntries(
+                  names.map(({ id }) => [
+                    id,
+                    [{ ...task!, key: key(id), botId: id, title, updatedAt: at }],
+                  ]),
+                ),
+              },
+            };
+          });
+          const original = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) => {
+            if (command.type !== "searchMessages") return original(command);
+            return {
+              ...((await original(command)) as object),
+              hits: names.map(({ id }) => ({
+                ...{ sessionKey: key(id), sessionId: null, messageId: `m-${id}`, botId: id },
+                ...{ role: "user", timestamp: at, snippet: title, plain: true },
+              })),
+              titles: Object.fromEntries(names.map(({ id }) => [key(id), title])),
+            };
+          };
+        },
+        { at: NOW.getTime() - 60_000 },
+      );
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      await page.keyboard.type("beans");
+      const labels = ["Reed · Allotment", "1 of 2 · Reed · Balcony", "2 of 2 · Reed · Balcony"];
+      for (const group of ["tasks", "messages"]) {
+        const rows = palette.getByTestId(`search-group-${group}`).getByRole("option");
+        await expect(rows).toHaveCount(3);
+        for (const label of labels) {
+          const row = rows.filter({ hasText: label });
+          await expect(row).toHaveCount(1);
+          await expect(row).toHaveAccessibleName(new RegExp(label));
+          // The label is drawn whole; past the row, the time is cut before it.
+          const whole = await row.evaluate((each, label) => {
+            const walker = document.createTreeWalker(each, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) {
+              const node = walker.currentNode;
+              if (!node.textContent?.includes(label)) continue;
+              const range = document.createRange();
+              range.selectNodeContents(node);
+              const line = node.parentElement!.getBoundingClientRect();
+              return range.getBoundingClientRect().right <= line.right + 0.01;
+            }
+            return false;
+          }, label);
+          expect(whole).toBe(true);
+        }
+      }
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`search-engine-same-name-dark-${size.name}.png`);
     });
   });
 }

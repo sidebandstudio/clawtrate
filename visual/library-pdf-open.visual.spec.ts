@@ -3,11 +3,23 @@
 // parse, or is past the engine's limit, says so in the words the reader already has; on a
 // gateway, which sends no PDF, nothing changes. Every file is the fixture's own.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  pictureOnly,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const ENGINE = `scene=main&${OTTO_DISK}&panel=open&tab=files&files=covers&wifi=off`;
 const GATEWAY = `gateway=on&${ENGINE.replace("&wifi=off", "")}`;
+
+/** What this host saved, as the fixture records it (`bot-files.ts`). */
+type Fixture = { clawtrateFixture: { savedFiles: unknown[] } };
 
 test.use(contextFor(WIDE, "dark"));
 
@@ -61,14 +73,17 @@ test("#1546: select all in a PDF opened from the Library selects nothing around 
   expect(await page.evaluate(() => getSelection()!.toString())).toContain("Quarterly");
 });
 
-test("F-784: a PDF that won't parse has no preview, with Save, as a handed-over one", async ({
+test("F-784: a PDF that won't parse says it can't be shown, with Save, as a handed-over one", async ({
   page,
 }) => {
   await openFixture(page, ENGINE);
   for (const name of ["draft.pdf", "scan.pdf"]) {
     await row(page, name).click();
     const cannot = reader(page).getByTestId("reader-cannot");
-    await expect(cannot).toContainText("There's no preview for this kind of file.");
+    await expect(cannot).toContainText(
+      "This PDF can't be shown here. Save it to try in another app, or ask for another copy.",
+    );
+    await expect(cannot).not.toContainText("There's no preview for this kind of file.");
     await expect(cannot.getByRole("button", { name: "Save", exact: true })).toBeVisible();
     await expect(reader(page).locator(".pdf-viewer")).toHaveCount(0);
     await reader(page).getByRole("button", { name: /^Back/ }).click();
@@ -84,6 +99,45 @@ test("F-784: a PDF past the engine's limit names it, and nothing of it is drawn"
   await expect(cannot).toContainText("Files up to 5 MB are shown here.");
   await expect(reader(page).locator(".pdf-viewer")).toHaveCount(0);
 });
+
+for (const size of [WIDE, SIZES.find((each) => each.phone)!])
+  test.describe(`#6742: a file too large to show, ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#6742: Save asks for the whole file by where it is", async ({ page }) => {
+      await openFixture(page, `${ENGINE}&handed=desktop`);
+      await row(page, "archive.pdf").click();
+      const cannot = reader(page).getByTestId("reader-cannot");
+      await expect(cannot).toContainText("Files up to 5 MB are shown here.");
+      await expect(cannot).not.toContainText("The whole file is in");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`library-too-large-save-dark-${size.name}.png`);
+      await cannot.getByRole("button", { name: "Save", exact: true }).click();
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.savedFiles))
+        .toEqual([
+          {
+            name: "archive.pdf",
+            data: "",
+            file: { kind: "task", key: "agent:otto:disk-space", path: "report/archive.pdf" },
+          },
+        ]);
+    });
+
+    test("#6742: where the app can't save it, it says where the whole file is", async ({
+      page,
+    }) => {
+      await openFixture(page, ENGINE);
+      await row(page, "archive.pdf").click();
+      const cannot = reader(page).getByTestId("reader-cannot");
+      await expect(cannot).toContainText("The whole file is in Otto's workspace on ");
+      await expect(cannot.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`library-too-large-where-dark-${size.name}.png`);
+    });
+  });
 
 test("another kind opens as before", async ({ page }) => {
   await openFixture(page, ENGINE);

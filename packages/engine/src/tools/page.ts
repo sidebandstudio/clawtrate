@@ -7,7 +7,7 @@ import { botFile, defineTool, refuse, type ToolContext } from "./tool.ts";
 import type { PageRuntime } from "./page-runtime.ts";
 
 let cachedRuntime: Promise<PageRuntime> | undefined;
-function runtime(): Promise<PageRuntime> {
+export function runtime(): Promise<PageRuntime> {
   return (cachedRuntime ??= import("./page-runtime.ts").then((mod) => mod.loadPageRuntime()));
 }
 
@@ -47,36 +47,49 @@ export async function compilePage(
   if (path && !/\.(?:html?|[jt]sx)$/i.test(path)) return refuse("Use a .html, .jsx or .tsx file.");
   const code = path ? new TextDecoder().decode(botFile(context, path, limit)) : (jsx ?? html ?? "");
   if (!code.trim()) return refuse("The page is empty.");
+  const isJsx = jsx !== undefined || path?.match(/\.[jt]sx$/i);
+  const content = await compileSource(isJsx ? "jsx" : "html", code);
+  if (Buffer.byteLength(content) > limit)
+    return refuse(
+      "Page exceeds 256 KiB including libraries. Shorten the source or use plain HTML.",
+    );
+  return content;
+}
+
+/** The document a page runs as, from what its bot wrote; `app`: one that is an app. */
+export async function compileSource(
+  kind: "jsx" | "html",
+  code: string,
+  app = false,
+): Promise<string> {
   let content = code;
-  if (jsx !== undefined || path?.match(/\.[jt]sx$/i)) {
+  if (kind === "jsx") {
     let js;
     try {
       js = transform(code, { transforms: ["typescript", "jsx", "imports"], production: true }).code;
     } catch (error) {
       return refuse("Fix the JSX before rendering. " + String(error).slice(0, 300));
     }
-    const app = [
+    const component = [
       "(()=>{const exports={};",
-      "const require=id=>{if(id==='react')return globalThis.React;if(id==='react-dom/client')return globalThis.ReactDOM;throw Error('Unavailable import: '+id)};",
+      "const require=id=>{if(id==='react')return globalThis.React;if(id==='react-dom/client')return globalThis.ReactDOM;if(id==='clawtrate/app')return globalThis.ClawtrateApp;throw Error('Unavailable import: '+id)};",
       js,
       "const component=exports.default??(typeof App==='function'?App:null);",
       "if(!component)throw Error('Default export a component or define App.');",
       // React removes the whole view on an uncaught error. In a conversation that stops the page
       // with its reason and the components it passed through. A saved copy opened in a browser
       // reports it as React would, and a browser without reportError throws it.
-      "ReactDOM.createRoot(document.getElementById('root'),{onUncaughtError:(error,info)=>{if(globalThis.pageFailed)pageFailed(error,info&&info.componentStack);else if(typeof reportError==='function')reportError(error);else setTimeout(()=>{throw error})}}).render(globalThis.React.createElement(component));})();",
+      "ReactDOM.mount(component,{onUncaughtError:(error,info)=>{if(globalThis.pageFailed)pageFailed(error,info&&info.componentStack);else if(typeof reportError==='function')reportError(error);else setTimeout(()=>{throw error})}});})();",
     ].join("\n");
-    content = '<div id="root"></div>' + script((await runtime()).react) + script(app);
+    const { react, appStyle } = await runtime();
+    const style = app ? `<style>\n${appStyle}</style>` : "";
+    content = style + '<div id="root"></div>' + script(react) + script(component);
   }
   if (!/<html[\s>]/i.test(content))
     content =
       '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>' +
       content +
       "</body></html>";
-  if (Buffer.byteLength(content) > limit)
-    return refuse(
-      "Page exceeds 256 KiB including libraries. Shorten the source or use plain HTML.",
-    );
   return content;
 }
 
@@ -87,7 +100,7 @@ const design =
   " Design the page, do not only lay it out. Choose one visual direction that suits the subject and carry it through: a palette of its own, type with character, and one thing the eye lands on first. A study deck, a shop's order screen and a server dashboard should not look alike. Let the subject decide dark or light, warm or cool, serif or geometric. Grey cards on a dark page in the system font with the app's accent colour is the default to avoid, and cream paper with a serif is no better when you reach for it every time. Give the page its own background, because it sits in the conversation as an object of its own. Use the app theme variables --background, --foreground, --muted-foreground and --primary only for a small widget that should blend in. No web font loads, so name families already on the person's device and give fallbacks: Georgia, 'Iowan Old Style', Palatino, Didot, 'Bodoni 72', Futura, 'Avenir Next', 'Gill Sans', Optima, 'American Typewriter', ui-rounded, ui-monospace. Set a clear scale with one large size and small labels, and tabular figures for numbers. Where the subject has a shape, draw it in inline SVG instead of an emoji or an empty box. Use the width at 728 px, with columns or a figure beside the text, and stack at 360 px. Keep the first view near 700 px tall when the content allows. Mark a change of state with a short CSS transition. Write real, specific content, never placeholder text.";
 
 const limits =
-  " Give exactly one of path, html or jsx. Keep the complete file under 256 KiB (about 38 KiB of source with React). How a page runs: its scripts work on a private copy of the document with local state, and the person sees that copy drawn. CSS works in full, with animation, grid and :hover. Inline SVG, canvas 2D, text, range, checkbox, radio and select inputs, timers and requestAnimationFrame work. So do click, input, change, keyboard, pointer, mouse, wheel and scroll events, including mouseenter and mouseleave, though a wheel cannot stop the conversation scrolling. IntersectionObserver, ResizeObserver, element.animate, document.activeElement, and Image with a data: address for a canvas work too. For dragging use pointer events with setPointerCapture, not the drag-and-drop API. Keep what the person sets, such as a switch, a choice or an amount they type, in localStorage, and read it back as the page starts (with React, as the first value of useState). A page can start again when it is expanded or put back in the message, and it then starts with what they set. Keep only those values there, at most 32 KiB, and work out totals and labels from them. sessionStorage lasts only until the page restarts. Nothing loads from outside: no web fonts, no scripts or stylesheets by address, and images only as data: URLs. Links, embedded frames, video, audio and form submission do nothing. Inline handlers such as onclick run when they are in the page's HTML, not in markup a script adds; there use addEventListener. alert, confirm and prompt open no dialog. Let the page take its natural height.";
+  " Give exactly one of path, html or jsx. Keep the complete file under 256 KiB (about 38 KiB of source with React). How a page runs: its scripts work on a private copy of the document with local state, and the person sees that copy drawn. CSS works in full, with animation, grid and :hover. Inline SVG, canvas 2D, text, range, checkbox, radio and select inputs, timers and requestAnimationFrame work. So do click, input, change, keyboard, pointer, mouse, wheel and scroll events, including mouseenter and mouseleave, though a wheel cannot stop the conversation scrolling. IntersectionObserver, ResizeObserver, element.animate, document.activeElement, and Image with a data: address for a canvas work too. A form's submit event runs, from its button and from Enter, and sends nothing. It has no FormData and no reset(): read and set its fields. For dragging use pointer events with setPointerCapture, not the drag-and-drop API. Keep what the person sets, such as a switch, a choice or an amount they type, in localStorage, and read it back as the page starts (with React, as the first value of useState). A page can start again when it is expanded or put back in the message, and it then starts with what they set. Keep only those values there, at most 32 KiB, and work out totals and labels from them. sessionStorage lasts only until the page restarts. Nothing loads from outside: no web fonts, no scripts or stylesheets by address, and images only as data: URLs. Links, embedded frames, video and audio do nothing. Inline handlers such as onclick run when they are in the page's HTML, not in markup a script adds; there use addEventListener. alert, confirm and prompt open no dialog. Let the page take its natural height.";
 
 // How a bot revises a page it published when the person sends edits to it (#3866). The person's
 // message holds only their edits; it replies to the page, and the engine names the page's id.
@@ -136,6 +149,7 @@ export const previewPage = defineTool({
         check: values.check ?? "",
       },
       context.signal,
+      context.log,
     );
   },
 });

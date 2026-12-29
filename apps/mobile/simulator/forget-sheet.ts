@@ -51,8 +51,9 @@ const EDGE_OVERLAP = 3;
  * view as the explanation (not only under the same viewport), and that overlap lies inside the
  * viewport. Given the reading `before` a scroll, the overlap may have left the viewport only by
  * moving with the explanation: the heading's bottom by the same distance as the explanation's top,
- * with its sides where they were, while both choices stay put. Only that shared edge is compared:
- * far above the screen the heading's top is reported a point or two off.
+ * give or take the point each edge is rounded to, with its sides where they were, while both
+ * choices stay put. Only that shared edge is compared: far above the screen the heading's top is
+ * reported a point or two off.
  *
  * The explanation and the confirm need boxes with area; the choices too, inside the confirm's box.
  * The explanation scrolls, so its box may run above the confirm's: its end is checked against its
@@ -205,7 +206,7 @@ export function readSheet(
         was !== undefined &&
         at.x1 === was.x1 &&
         at.x2 === was.x2 &&
-        at.y2 - was.y2 === moved &&
+        Math.abs(at.y2 - was.y2 - moved) <= 1 &&
         same(boxes.Forget, before!.forget) &&
         same(boxes.Cancel, before!.cancel);
       if (!sameContent || !(shown || followed))

@@ -82,7 +82,8 @@ const DIALOGS = [
   "setup/FirstRun.tsx",
   "appearance/ThemePanel.tsx",
 ];
-const ROOTS = [...SCREENS, ...DIALOGS];
+// Settings hands "Ask to set up" to the shell. Follow its send and recovery commands too.
+const ROOTS = [...SCREENS, ...DIALOGS, "bots/send-setup.ts"];
 // Other screens' own files, which the two reach only through shared parts (a link in a message, a
 // task's Details, the task list, the reader a file opens in): their commands are those screens', and
 // nothing past them is followed. A file left off here is read, so a wrong guess shows up as an
@@ -526,6 +527,11 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
         action,
       ).toBe(true);
     }
+  });
+
+  it("#6463: only the person can remove the Mac access given to an individual task", () => {
+    expect(actions.has("endTaskMac")).toBe(true);
+    expect(parity.person).toContain("endTaskMac");
   });
 
   it("#4249: a bot never signs in to Google or takes an account away: a screen's press is the person's", () => {

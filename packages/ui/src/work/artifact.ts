@@ -105,13 +105,12 @@ export function isPreviewedPicture(name: string, mimeType: string | null): boole
   return PREVIEWED_PICTURE_NAMES.has(extensionOf(name));
 }
 
-/**
- * Whether a file is named as text the reader compares (F-638): Markdown, code or plain text; not
- * a table, JSON, a page or an SVG, which are drawn as what they are.
- */
-export function comparableName(name: string, mimeType: string | null): boolean {
+/** The kind of comparison this file can join, before either file is read. */
+export function comparisonKind(name: string, mimeType: string | null) {
   const kind = kindOf(name, mimeType);
-  return kind === "markdown" || kind === "text" || kind === "code";
+  if (kind === "csv" || kind === "tsv") return "table";
+  if (kind === "markdown" || kind === "text" || kind === "code") return "text";
+  return null;
 }
 
 /**
@@ -325,6 +324,9 @@ export const ARTIFACT_WORDS = {
     `This file is at ${host}, outside the gateway. Opening it leaves the app, and it may have changed since it was sent.`,
   noPreview: "There's no preview for this kind of file.",
   pictureNotDrawn: "This picture couldn't be drawn.",
+  /** A PDF that couldn't be opened, whatever the reason: it may be cut off, locked or not a PDF. */
+  pdfNotShown:
+    "This PDF can't be shown here. Save it to try in another app, or ask for another copy.",
   /**
    * Over what Clawtrate reads for a viewer: the size the gateway gave, when it gave one. `saves`:
    * the host saves it by its ids, so Save is offered beside the line.

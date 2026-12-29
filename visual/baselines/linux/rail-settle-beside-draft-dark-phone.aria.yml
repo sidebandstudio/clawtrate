@@ -1,0 +1,6 @@
+- dialog "Stop and settle “Rotate the logs on every machine in the rack before the disks fill up again”?":
+  - heading "Stop and settle “Rotate the logs on every machine in the rack before the disks fill up again”?" [level=2]
+  - paragraph: Otto is still working on this task. Settling it will stop this run.
+  - paragraph: Your draft stays in the message box. Your 2 waiting messages appear above it.
+  - button "Cancel"
+  - button "Stop and settle"

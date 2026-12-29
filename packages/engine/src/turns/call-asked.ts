@@ -62,7 +62,9 @@ export function askedOfCall(call: {
     typeof given === "object" && given !== null ? given : {}
   ) as Record<string, unknown>;
   if (typeof message !== "string" || message === "") return {};
-  const asked = message.slice(0, MAX_ASKED_CHARS);
+  const max = MAX_ASKED_CHARS;
+  const split = message.length > max && message.codePointAt(max - 1)! > 0xffff;
+  const asked = message.slice(0, split ? max - 1 : max);
   if (call.handoff === "asked") return { asked, ...filesOf(call.sent(), files) };
   return typeof bot === "string" && bot !== ""
     ? { asked, askedBot: bot.slice(0, MAX_ASKED_BOT_CHARS), ...filesOf([], files) }

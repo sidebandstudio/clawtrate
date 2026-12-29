@@ -57,6 +57,29 @@ test("F-034: the bots' + adds a bot, as ⌘N does, and New task is the open bot'
   );
 });
 
+test("#7075: ⌘Return on New bot's Close sends nothing of the draft behind it, and sends it once New bot has closed", async ({
+  page,
+}) => {
+  await openFixture(page, ADMIN);
+  const box = page.getByTestId("composer-input");
+  const draft = "Clear the old logs too.";
+  const messages = async () => (await sent(page)).filter(({ type }) => type === "sendMessage");
+  await box.fill(draft);
+  await page.keyboard.press("ControlOrMeta+n");
+  await newBot(page).getByRole("button", { name: "Close", exact: true }).focus();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await settle(page);
+  expect(await messages()).toEqual([]);
+  await expect(box).toHaveValue(draft);
+  // A browser may take the key as a press of Close.
+  if ((await newBot(page).count()) > 0) await page.keyboard.press("Escape");
+  await expect(newBot(page)).toHaveCount(0);
+  await page.getByTestId("plus").focus();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect.poll(async () => (await messages()).length).toBe(1);
+  await expect(box).toHaveValue("");
+});
+
 test("F-034 F-035: the picker's groups are radio groups of one tab stop; arrows move and choose; Enter in the name is Next", async ({
   page,
 }) => {
@@ -205,14 +228,14 @@ test("F-476: below admin there are no labels: accounts are told apart by their i
   await settings.getByRole("button", { name: /^OpenAI · work, / }).click();
   await expect(settings.getByRole("button", { name: "Disconnect…" })).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Edit label" })).toHaveCount(0);
-  // Escape goes back to the accounts, a second closes Settings, and ⌘, opens it again on the
-  // section last shown.
+  // Escape goes back to the accounts, a second closes Settings, and ⌘, opens it again on its
+  // first section.
   await page.keyboard.press("Escape");
   await expect(settings.getByRole("heading", { name: "Accounts", level: 3 })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(settings).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+,");
-  await expect(settings.getByRole("heading", { name: "Accounts", level: 3 })).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "General", level: 3 })).toBeVisible();
 });
 
 test("#450: a Disconnect confirmation is refused when another gateway names itself on the same target", async ({

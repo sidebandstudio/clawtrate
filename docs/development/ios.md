@@ -55,3 +55,15 @@ That is the set `DUO_CHECKS` names, not every check the Duo registers. One more 
 The iPhone Duo Simulator starts folded. The hosted check runs on the outer display. For a local run on the inner display, set `CLAWTRATE_IOS_FOLDCTL` to the absolute path of a locally built foldctl and select the iPhone Duo. The checks wait for the requested display and orientation before driving the app. Setting foldctl selects no other checks: `node apps/mobile/simulator/jobs.ts duo` selects the same set, and the checks that can unfold also drive the inner display.
 
 The checks that unfold also need `CLAWTRATE_IOS_SIM_USE`, the absolute path of [sim-use](https://github.com/lycorp-jp/sim-use) v0.16.1 or later. Open, Maestro reads the inner display at an offset in the outer display's coordinates, so its taps miss and controls near the top read as hidden. Those checks read, tap and scroll the inner display through sim-use (`apps/mobile/simulator/duo-posture.ts`), by test id or label. sim-use also scrolls to the computer sign-in fields at AX5.
+
+## A TestFlight build
+
+A maintainer can make a build of `main` for the team's own testers: Actions → [TestFlight build](../../.github/workflows/testflight.yml) → Run workflow, or `gh workflow run testflight.yml`. Its version is the newest desktop beta's, and its build number rises with every run. The build is marked for internal testing only, so it can't be given to the public beta or the App Store. It has the notification extension above, so its notifications can show a bot's own words.
+
+Signing needs an App Store Connect team key with Admin access, which lets Xcode sign with a certificate Apple keeps. Both bundle ids, the app's and the extension's, are already registered. An individual key can't sign. The account holder or an admin makes it in App Store Connect under Users and Access → Integrations, then adds three secrets to the repository's `testflight` environment, which only `main` can use:
+
+- `ASC_KEY_P8`: the text of the downloaded `.p8` file
+- `ASC_KEY_ID`: the key's ID
+- `ASC_ISSUER_ID`: the issuer ID shown above the keys
+
+One job builds the app and holds no secret. A second one signs and uploads it, and runs no code from the repository or its packages.

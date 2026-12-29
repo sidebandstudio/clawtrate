@@ -85,6 +85,7 @@ import {
   LATE_REPLIES_INTRO,
   replyTurnText,
 } from "../src/turns/handoff.ts";
+import { EXAMPLE } from "../src/tools/app-guide.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
 import { setMessagesFrom } from "../src/tools/access-settings.ts";
 import {
@@ -116,6 +117,18 @@ const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
       resolve(event);
     });
   });
+
+/** Says Not now to the card a call waits with while its Mac can't be used, and gives that card. */
+async function notNow(e: { record: EngineRecord; commit(kind: string, payload: Frame): unknown }) {
+  const { payload } = await until(
+    e.record,
+    ({ kind, payload }) =>
+      kind === "request.changed" && !!(payload.action as { macBlocked?: string })?.macBlocked,
+  );
+  const { turnId, requestId } = payload;
+  e.commit("request.answer", { turnId, requestId, answer: { optionId: "decline" } });
+  return payload;
+}
 
 /** Lists, for the bots' subscription in the record at `path`, a model that offers three efforts. */
 function listLevels(path: string) {
@@ -453,13 +466,15 @@ describe("tools for agents", () => {
   });
 
   it.each(["locked", "display"] as const)(
-    "F-141 stops on %s without a card or a retry",
+    "F-141 stops on %s at Not now, with no look of its own",
     async (status) => {
       const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status }));
       const e = await engine({ computerHost: { perform, close: vi.fn() } });
       const { token } = await e.working();
       const { call } = await e.client(token);
+      const card = notNow(e);
       const result = await call("computer", { action: "screenshot" });
+      expect((await card).action).toEqual({ kind: "access", macBlocked: status });
       expect(result).toEqual({
         error: true,
         text:
@@ -630,6 +645,7 @@ describe("tools for agents", () => {
         ...(before === "missing" && { installClawtrate: true }),
         answer: { optionId: "always_allow" },
       });
+      if (status !== "ready" && status !== "missing") await notNow(e);
       const result = await pending;
       expect(result.error).toBe(status !== "ready");
       expect(inspect).toHaveBeenCalledTimes(2);
@@ -780,7 +796,7 @@ describe("tools for agents", () => {
   );
 
   it.each(["failed", "locked", "display"] as const)(
-    "#3348: a %s inspection cannot prompt, install or start a desktop",
+    "#6456: a %s inspection cannot ask for access, install or start a desktop",
     async (status) => {
       const inspect = vi.fn(async () => status);
       const install = vi.fn();
@@ -790,6 +806,7 @@ describe("tools for agents", () => {
       });
       e.commit("computer.permission", { botId: "ada", on: true });
       const { call } = await e.client((await e.working()).token);
+      const card = notNow(e);
       expect(await call("computer", { action: "screenshot" })).toEqual({
         error: true,
         text:
@@ -799,7 +816,13 @@ describe("tools for agents", () => {
               ? "The bot's computer is locked."
               : "The bot's computer has no available display.",
       });
-      expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(false);
+      expect((await card).action).toEqual({
+        kind: "access",
+        macBlocked: status === "failed" ? "unknown" : status,
+      });
+      expect(
+        e.record.eventsAfter(0).filter((each) => each.kind === "request.changed"),
+      ).toHaveLength(1);
       expect(perform).not.toHaveBeenCalled();
       expect(install).not.toHaveBeenCalled();
     },
@@ -830,6 +853,7 @@ describe("tools for agents", () => {
       if (at === "screenshot") e.commit("computer.permission", { botId: "ada", on: true });
       const { token } = await e.working();
       const { call } = await e.client(token);
+      if (at === "check") void notNow(e);
       expect(await call("computer", { action: "screenshot" })).toEqual({ error, text });
     },
   );
@@ -909,6 +933,7 @@ describe("tools for agents", () => {
       const { token, taskId } = await e.working();
       const { call } = await e.client(token);
       const asked = until(e.record, (event) => event.kind === "request.changed");
+      const card = notNow(e);
       const pending = call("computer", { action: "screenshot" });
       if (when === "while the card is open") {
         const { turnId, requestId } = (await asked).payload;
@@ -918,11 +943,9 @@ describe("tools for agents", () => {
         expect(settled?.status).toBe("closed");
       } else {
         expect(await pending).toEqual({ error: true, text });
-        expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
-        expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(
-          false,
-        );
       }
+      expect((await card).action).toEqual({ kind: "access", macBlocked: status });
+      expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
       expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(false);
       expect(perform.mock.calls.every(([action]) => action.action === "check")).toBe(true);
     },
@@ -1603,6 +1626,7 @@ if (process.argv[2] === "serve") {
     const { payload } = await asks;
     expect(payload.action).toEqual({ kind: "access", computer: "consent" });
     expect(payload.options).toEqual([
+      { id: "allow_run", label: "Allow for this run" },
       { id: "allow_once", label: "Allow for this task" },
       { id: "always_allow", label: "Always allow" },
     ]);
@@ -2059,6 +2083,7 @@ if (process.argv[2] === "serve") {
     await vi.waitFor(() => expect(sockets).toHaveLength(1));
     if (ending.startsWith("says")) {
       sockets[0]!.destroy();
+      expect((await notNow(e)).action).toEqual({ kind: "access", macBlocked: "unopened" });
       const text =
         "Clawtrate didn't open on the bot's computer. Open it there once, then ask again.";
       expect(await pending).toEqual({ error: false, text });
@@ -2167,6 +2192,64 @@ if (process.argv[2] === "serve") {
         "The next few characters may have been typed too. The bot's computer couldn't carry out that action.",
     });
     expect(typed()).toEqual(["The garden opens"]);
+  });
+
+  it.each(["direct", "linked"])(
+    "#6835: Take control in the middle of a text ends it there, and nothing more goes in until the bot has looked again (%s)",
+    async (path) => {
+      const { e, mac, taskId, call, type, typed } = await typing(path);
+      const calls = e.tools.computer!;
+      const socket = new AbortController().signal;
+      const control = (take: boolean) =>
+        (calls["computer.control"] as DirectCall)({ take }, socket);
+      let taking: ReturnType<typeof control> | undefined;
+      mac.typing = (count) => {
+        if (count === 2) taking = control(true);
+        return new Promise((resolve) => setTimeout(resolve, 5));
+      };
+      const cut = type(LINE.repeat(4));
+      await vi.waitFor(() => expect(taking).toBeDefined());
+      expect(await taking).toEqual({ value: true });
+      const before = typed();
+      expect(before).toHaveLength(2);
+      // The bot's call stays open, and none of what it had planned goes in meanwhile.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(typed()).toEqual(before);
+      expect(e.record.snapshot(taskId).turns[0]?.status).toBe("running");
+      expect(await control(false)).toEqual({ value: false });
+      const { error, text } = await cut;
+      expect(error).toBe(true);
+      expect(text).toMatch(
+        /^(Typed the first \d+ of 240 characters|Part of the text may have been)/,
+      );
+      expect(text).toMatch(/Control returned\. Take a fresh screenshot before continuing\.$/);
+      expect((await type("more")).error).toBe(true);
+      expect(typed()).toEqual(before);
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      expect((await type("more")).error).toBe(false);
+      expect(typed()).toEqual([...before, "more"]);
+    },
+  );
+
+  it("#6835: a click on its way when control is taken never arrives, and the bot is told it may not have", async () => {
+    const { e, mac, call, typed } = await typing();
+    const socket = new AbortController().signal;
+    const control = (take: boolean) =>
+      (e.tools.computer!["computer.control"] as DirectCall)({ take }, socket);
+    let taking: ReturnType<typeof control> | undefined;
+    // The Mac is still being checked, so the click hasn't gone to the driver yet.
+    mac.checking = () => (taking ??= control(true));
+    const click = call("computer", { action: "click", x: 120, y: 40 });
+    await vi.waitFor(() => expect(taking).toBeDefined());
+    expect(await taking).toEqual({ value: true });
+    await control(false);
+    expect(await click).toEqual({
+      error: true,
+      text:
+        "Your last input may not have arrived. " +
+        "Control returned. Take a fresh screenshot before continuing.",
+    });
+    expect(typed()).toEqual([]);
   });
 
   // The Mac's clock is the test's, and each second a waiting bot waits passes at once: `second` runs
@@ -2702,6 +2785,12 @@ if (process.argv[2] === "serve") {
       "change_routine_schedule",
       "change_routine_message",
       "remove_routine",
+      "list_apps",
+      "read_app",
+      "read_app_records",
+      "change_app_records",
+      "make_app",
+      "revise_app",
       "make_bot",
       "list_bot_teams",
       "propose_bot_team",
@@ -3758,8 +3847,24 @@ if (process.argv[2] === "serve") {
     ).toEqual([
       'Ada scheduled the routine "Look at the build.", once: "Look at the build." Its first run is 1970-01-01 01:00 (UTC).',
       'Ada scheduled the routine "Inbox", every 30 minutes, each run in a new task: "Check the inbox." Its first run is 1970-01-01 00:30 (UTC).',
-      'Ada scheduled the routine "Brief", on the cron schedule 0 8 * * 1-5: "Morning brief." Its first run is 1970-01-01 08:00 (Europe/Berlin).',
+      'Ada scheduled the routine "Brief", weekdays at 8:00 AM Berlin: "Morning brief." Its first run is 1970-01-01 08:00 (Europe/Berlin).',
     ]);
+    // #6711: each line keeps which routine it is of, and what was saved, apart from its words.
+    const lines = e.record.snapshot(taskId).messages.filter(({ role }) => role === "system");
+    expect(lines.map(({ routineMade }) => routineMade)).toMatchObject(
+      [once, every, cron].map(({ checkIn }) => ({
+        ...{ checkInId: checkIn!.id, name: checkIn!.name, schedule: checkIn!.schedule },
+        ...{ text: checkIn!.text, firstRunAt: checkIn!.nextRunAt },
+      })),
+    );
+    expect(lines.map(({ routineMade }) => routineMade?.newTask)).toEqual([
+      undefined,
+      true,
+      undefined,
+    ]);
+    expect(lines.every(({ missedRun, line }) => missedRun === undefined && line === null)).toBe(
+      true,
+    );
     expect(e.record.view((state) => state.botMadeCheckIns("bo"))).toBe(0);
   });
 
@@ -3919,6 +4024,19 @@ if (process.argv[2] === "serve") {
     });
     expect(e.record.snapshot(taskId).messages).toHaveLength(lines);
   });
+
+  it.skipIf(!browserPath())(
+    "#6634: the guide's complete example passes make_app in a browser",
+    { timeout: 60_000 },
+    async () => {
+      const e = await engine();
+      const { token } = await e.working();
+      const { call } = await e.client(token);
+      const result = await call("make_app", EXAMPLE);
+      expect(result.text).toContain("It passed the check.");
+      expect(result.error).toBe(false);
+    },
+  );
 
   it("F-065 a private preview returns a screenshot and an interaction report without sending a file", async () => {
     const e = await engine();
@@ -4090,6 +4208,40 @@ if (process.argv[2] === "serve") {
     e.commit("message.send", { taskId, text: "Thanks", replyTo: notes.id });
     await vi.waitFor(() => expect(e.given).toHaveLength(3));
     expect(e.given[2]).toBe("Thanks");
+  });
+
+  it("#6634: a message written from inside an app gives its bot that app's name and id", async () => {
+    const e = await engine();
+    const { taskId } = await e.working();
+    const make = (botId: string, inTask: string) =>
+      e.commit("app.make", {
+        ...{
+          botId,
+          taskId: inTask,
+          name: 'The "big" one',
+          icon: "box",
+          tint: "blue",
+          collections: [],
+          kind: "jsx",
+        },
+        source: "export default () => null",
+      }).receipt.made[0]!;
+    const app = make("ada", taskId);
+    await vi.waitFor(() => expect(e.held).toHaveLength(1));
+    e.held.shift()!();
+    await vi.waitFor(() => expect(e.record.snapshot(taskId).turns[0]?.status).toBe("finished"));
+    e.commit("message.send", { taskId, text: "Add a notes field", app });
+    await vi.waitFor(() => expect(e.given).toHaveLength(2));
+    expect(e.given[1]).toBe(`> About the app "The 'big' one" (id ${app})\n\nAdd a notes field`);
+    expect(e.record.snapshot(taskId).messages.at(-1)).toMatchObject({
+      ...{ text: "Add a notes field", app },
+    });
+    // One that is gone, and one its bot can't use.
+    const bos = String(e.commit("task.create", { botId: "bo" }).events[0]?.taskId);
+    for (const other of ["gone", make("bo", bos)])
+      expect(e.commit("message.send", { taskId, text: "And this", app: other }).receipt.error).toBe(
+        "That app is no longer available.",
+      );
   });
 
   it("#3866 a command that replies to a page reaches the program as written, in a turn of its own or mid-turn", async () => {
@@ -5396,6 +5548,9 @@ if (process.argv[2] === "serve") {
 });
 
 describe("a person's Stop of a turn and the runs its message_bot calls started (F-296, F-298)", () => {
+  type Engine = Awaited<ReturnType<typeof engine>>;
+  type Sent = Awaited<ReturnType<typeof sentNearLimit>>;
+
   /** Ada's task with a turn running and held, a client of its token, and that turn's id. */
   async function adaWorking(e: Awaited<ReturnType<typeof engine>>) {
     const ada = await e.working("ada");
@@ -5592,6 +5747,262 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
       ]),
     );
     expect(e.commit("turn.stop", { turnId: second.turnId }).events).toEqual([]);
+  });
+
+  async function morning(e: Engine) {
+    const routine = {
+      botId: "ada",
+      name: "Morning",
+      text: "Plan the day",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    };
+    const checkInId = String(e.commit("checkin.create", routine).receipt.made[0]);
+    const ran = e.commit("checkin.run", { checkInId });
+    const taskId = String(ran.events.find((event) => event.kind === "message.sent")?.taskId);
+    const { call } = await e.client(await e.sessionOf(taskId));
+    return { taskId, call, turnId: firstTurn(e, taskId)!.id };
+  }
+
+  /**
+   * Ada's run a minute from its limit of 3, sending Bo a message, and Bo's run for it, held. `says`
+   * reports for Bo's program; `over` moves the clock past Ada's limit, not Bo's.
+   */
+  async function sentNearLimit(e: Engine, wait = true, routine = true) {
+    e.commit("settings.set", { turnLimitMinutes: 3 });
+    const ada = routine ? await morning(e) : await adaWorking(e);
+    e.clock.advance(2 * 60_000);
+    const before = new Set(e.record.shell().tasks.map((task) => task.id));
+    const said = ada.call("message_bot", { bot: "Bo", message: "Check the shelves", wait });
+    // A test that fails first closes the client under the call.
+    said.catch(() => undefined);
+    const started = () =>
+      e.record.shell().tasks.find((task) => task.botId === "bo" && !before.has(task.id));
+    await vi.waitFor(() => expect(started()).toBeDefined());
+    const toBo = started()!.id;
+    const token = await e.sessionOf(toBo);
+    const turnId = String(firstTurn(e, toBo)?.id);
+    const listeners = e.listening.at(-1)!;
+    const says = (event: AgentEvent) => {
+      for (const listener of listeners) listener(event);
+    };
+    const asks = (id: string, kind: "approval" | "question" = "approval") => {
+      const options = kind === "approval" ? [{ id: "allow_once", label: "Allow once" }] : [];
+      says({
+        type: "request",
+        turnId,
+        id,
+        kind,
+        prompt: "Read stock.txt?",
+        options,
+        status: "open",
+      });
+    };
+    const over = () => e.clock.advance(60_000 + TURN_LIMIT_CHECK_MS);
+    const cards = () => e.record.snapshot(toBo).requests.map(({ status }) => status);
+    return { ada, said, toBo, token, turnId, says, asks, over, cards };
+  }
+  const yes = { optionId: "allow_once" };
+
+  it.each([
+    { whose: "its program's", own: false },
+    { whose: "one of the engine's tools'", own: true },
+  ])(
+    "#6493: the time limit of a run waiting for another bot also stops that bot's run when it only waits on an approval, $whose, and closes the card",
+    async ({ own }) => {
+      const e = await engine({ asks: own });
+      e.commit("bot.update", { botId: "ada", permissions: "full" });
+      const at = await sentNearLimit(e);
+      if (own) {
+        const bo = await e.client(at.token);
+        void bo.call("message_bot", { bot: "Ada", message: "Hi" }).catch(() => undefined);
+      } else at.asks("shelf");
+      await vi.waitFor(() => expect(at.cards()).toEqual(["open"]));
+      const [card] = e.record.snapshot(at.toBo).requests;
+      const sequence = e.record.eventsAfter(0).at(-1)!.sequence;
+
+      at.over();
+      // All of it in the limit's own commit, so no yes can come between.
+      const events = e.record.eventsAfter(sequence);
+      expect(events.slice(0, 4).map(({ kind, taskId }) => [kind, taskId])).toEqual([
+        ["turn.stopping", at.ada.taskId],
+        ["turn.stopping", at.toBo],
+        [own ? "request.changed" : "request.closed", at.toBo],
+        ["handoff.stop", at.ada.taskId],
+      ]);
+      expect(events[1]?.payload.stoppedFrom).toBe(at.ada.turnId);
+      expect(at.cards()).toEqual(["closed"]);
+      const late = { turnId: at.turnId, requestId: card!.id, answer: yes };
+      expect(e.commit("request.answer", late).receipt).toMatchObject({
+        status: "refused",
+        error: "That question is no longer open.",
+      });
+
+      expect((await at.said).text).toMatch(/ended stopped without a reply\.$/);
+      await vi.waitFor(() =>
+        expect(firstTurn(e, at.ada.taskId)).toMatchObject({
+          status: "stopped",
+          stopReason: "limit",
+          handoffs: [{ taskId: at.toBo, botId: "bo", stop: "stopped" }],
+        }),
+      );
+      // Only Ada's run reached the limit: Bo's never says it did.
+      expect(firstTurn(e, at.toBo)).toMatchObject({ status: "stopped", stopReason: null });
+      await e.worker.drain();
+      const chat = e.record.snapshot(at.ada.taskId);
+      expect(chat.messages.filter((message) => message.fromTask === at.toBo)).toEqual([]);
+      expect(at.cards()).toEqual(["closed"]);
+    },
+  );
+
+  it.each<{ what: string; wait?: boolean; does: (at: Sent, e: Engine) => unknown; left: string }>([
+    {
+      what: "works on something beside its card",
+      does: ({ asks, says, turnId }) => {
+        asks("shelf");
+        says({
+          type: "work_item",
+          turnId,
+          id: "w",
+          kind: "command",
+          title: "make",
+          status: "running",
+        });
+      },
+      left: "open",
+    },
+    {
+      what: "was asked with no wait",
+      wait: false,
+      does: ({ asks }) => asks("shelf"),
+      left: "open",
+    },
+    { what: "only has a question open", does: ({ asks }) => asks("q", "question"), left: "open" },
+    {
+      what: "was just given its answer",
+      does: ({ asks, turnId }, e) => {
+        asks("shelf");
+        e.commit("request.answer", { turnId, requestId: "shelf", answer: yes });
+      },
+      left: "answered",
+    },
+    {
+      what: "has one of its two cards just answered",
+      does: ({ asks, turnId }, e) => {
+        asks("shelf");
+        asks("other");
+        e.commit("request.answer", { turnId, requestId: "other", answer: yes });
+      },
+      left: "open",
+    },
+  ])("#6493: that limit leaves the other bot's run alone when it $what", async (each) => {
+    const e = await engine();
+    const at = await sentNearLimit(e, each.wait);
+    each.does(at, e);
+    at.over();
+    expect(firstTurn(e, at.ada.taskId)).toMatchObject({ stopRequested: true, stopReason: "limit" });
+    expect(firstTurn(e, at.toBo)).toMatchObject({ status: "running", stopRequested: false });
+    expect(at.cards()[0]).toBe(each.left);
+    expect(e.record.view((state) => state.handoffOf(at.toBo)?.stop)).toBeNull();
+    await at.said;
+    // Its reply still comes back to the chat.
+    e.release();
+    await e.worker.drain();
+    await vi.waitFor(() =>
+      expect(
+        e.record.snapshot(at.ada.taskId).messages.filter(({ fromTask }) => fromTask === at.toBo),
+      ).toMatchObject([{ text: "Done" }]),
+    );
+  });
+
+  it("#6493: an approval asked after the wait ended with the limit stays open, and its run's reply comes back", async () => {
+    const e = await engine();
+    const at = await sentNearLimit(e);
+    at.over();
+    expect((await at.said).text).toMatch(/did not come in time/);
+    at.asks("shelf");
+    e.clock.advance(10 * TURN_LIMIT_CHECK_MS);
+    expect(at.cards()).toEqual(["open"]);
+    expect(firstTurn(e, at.toBo)).toMatchObject({ status: "running", stopRequested: false });
+    e.commit("request.answer", { turnId: at.turnId, requestId: "shelf", answer: yes });
+    e.release();
+    await e.worker.drain();
+    const { messages, turns } = e.record.snapshot(at.ada.taskId);
+    expect(messages.filter(({ fromTask }) => fromTask === at.toBo)).toMatchObject([
+      { text: "Done" },
+    ]);
+    expect(turns).toHaveLength(1);
+  });
+
+  it("#6493: that limit leaves the other bot's run alone once a person spoke in it", async () => {
+    const e = await engine({ canSteer: true });
+    const at = await sentNearLimit(e);
+    const handed = until(e.record, ({ kind }) => kind === "message.handed");
+    e.commit("message.send", { taskId: at.toBo, text: "The top shelf too" });
+    await handed;
+    at.asks("shelf");
+    at.over();
+    expect(firstTurn(e, at.ada.taskId)).toMatchObject({ stopReason: "limit" });
+    expect(firstTurn(e, at.toBo)).toMatchObject({ status: "running", stopRequested: false });
+    expect(at.cards()).toEqual(["open"]);
+    expect((await at.said).text).toMatch(/did not come in time/);
+  });
+
+  it("#6493: a timeout in an ordinary chat leaves its helper's approval open", async () => {
+    const e = await engine();
+    const at = await sentNearLimit(e, true, false);
+    at.asks("shelf");
+    at.over();
+    expect((await at.said).text).toMatch(/did not come in time/);
+    expect(firstTurn(e, at.toBo)).toMatchObject({ status: "running", stopRequested: false });
+    expect(at.cards()).toEqual(["open"]);
+  });
+
+  it("#6493: of what a run started, its limit stops only the exact first runs named as blocked that it still waits on", async () => {
+    const e = await engine();
+    const ada = await morning(e);
+    const startedBy = { botId: "ada", taskId: ada.taskId, turnId: ada.turnId, tool: "message_bot" };
+    const start = async (more: Frame = {}) => {
+      const made = e.commit("task.start", { botId: "bo", text: "Hi", startedBy, ...more });
+      const taskId = String(made.events[0]?.taskId);
+      await e.sessionOf(taskId);
+      return { taskId, turnId: String(firstTurn(e, taskId)?.id) };
+    };
+    const asks = (turnId: string) =>
+      e.commit("turn.request", {
+        ...{ turnId, requestId: "card", kind: "approval", prompt: "Read?", options: [] },
+        status: "open",
+      });
+    const waited = await start();
+    const working = await start();
+    const back = await start({ replyBack: true });
+    const late = await start();
+    e.commit("handoff.late", { taskId: late.taskId });
+    const gaveUp = await start();
+    e.commit("handoff.late", { taskId: gaveUp.taskId, back: true });
+    // Bo's own run, which Ada's never asked for.
+    const own = await e.working("bo");
+    const apart = { taskId: own.taskId, turnId: String(firstTurn(e, own.taskId)?.id) };
+    // Its first run is over, and the person wrote there since.
+    const later = await start();
+    e.commit("turn.stop", { turnId: later.turnId });
+    await vi.waitFor(() => expect(firstTurn(e, later.taskId)?.status).toBe("stopped"));
+    e.commit("message.send", { taskId: later.taskId, text: "Go on" });
+    const second = () => e.record.snapshot(later.taskId).turns[1];
+    await vi.waitFor(() => expect(second()?.status).toBe("running"));
+    const all = [waited, working, back, late, gaveUp, apart, { ...later, turnId: second()!.id }];
+    for (const { turnId } of all) asks(turnId);
+
+    const blocked = all.filter((each) => each !== working).map(({ turnId }) => turnId);
+    const limit = e.commit("turn.limit", { turnId: ada.turnId, blocked });
+    expect(limit.events.map(({ kind, taskId }) => [kind, taskId])).toEqual([
+      ["turn.stopping", ada.taskId],
+      ["turn.stopping", waited.taskId],
+      ["request.closed", waited.taskId],
+      ["handoff.stop", ada.taskId],
+    ]);
+    // Asked to stop once: neither the limit again nor a Stop reaches more.
+    expect(e.commit("turn.limit", { turnId: ada.turnId, blocked }).events).toEqual([]);
+    expect(e.commit("turn.stop", { turnId: ada.turnId }).events).toHaveLength(1);
   });
 
   it("F-296: a call whose turn was asked to stop first starts nothing", async () => {
@@ -5987,6 +6398,45 @@ describe("proof that a call is the engine's own", () => {
         { id: "d", engineTool: "read_task", engineTitle: expect.any(String) },
       ]),
     );
+  });
+
+  it("#6966: a refused app's row says its words for the person, by its ticket or its receipt, and only its own read has what the bot was told", async () => {
+    for (const receipts of [false, true]) {
+      const e = await engine({ receipts });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { mcp } = await e.client(token);
+      const title = "clawtrate: make_app";
+      report({ id: "make", status: "running", title });
+      const ticket = receipts ? undefined : input.toolServer!.ticket!(turnId, "make");
+      const result = await mcp.callTool({
+        name: "make_app",
+        arguments: { name: "Water", ...(ticket && { [ENGINE_TICKET_ARGUMENT]: ticket }) },
+      });
+      const told = "Give exactly one of jsx, html, path or edits.";
+      expect(result).toMatchObject({ isError: true, content: [{ type: "text", text: told }] });
+      const receipt = (result._meta as Record<string, unknown> | undefined)?.[ENGINE_RECEIPT];
+      const proof = receipts ? { engineReceipt: String(receipt) } : {};
+      const changed = until(
+        e.record,
+        ({ kind, payload }) => kind === "item.changed" && payload.status === "failed",
+      );
+      report({ id: "make", status: "failed", title, detail: told, ...proof });
+      const row = {
+        ...{ engineTool: "make_app", status: "failed" },
+        detail: "The bot left out something the app needs, or gave something that doesn't fit.",
+      };
+      const event = await changed;
+      expect(event.payload).toMatchObject(row);
+      expect(JSON.stringify(event)).not.toContain(told);
+      const { items } = e.record.snapshot(taskId);
+      expect(items).toMatchObject([row]);
+      expect(JSON.stringify(items)).not.toContain(told);
+      expect(e.record.readers()["task.item"]!({ taskId, turnId, itemId: "make" })).toMatchObject({
+        value: { item: { ...row, detail: told }, cut: false },
+      });
+    }
   });
 
   it("#3736: tells a correction its call's work item, by its ticket or as its receipt is taken, and its receipt finds it by that alone", async () => {

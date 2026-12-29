@@ -21,7 +21,7 @@
   const tell = (data) => parent.postMessage({ clawtratePage: true, ...data }, "*");
   // The check of a page's values (#3918): at most 1,000 keys and 32 KiB of UTF-8, keys and values
   // together, each entry exactly a key and a value of text. Anything else is null. It is written the
-  // same in worker.js, display.js and packages/ui/src/work/page-values.ts, and
+  // same in worker.js, display.js and packages/core/src/apps.ts, and
   // packages/ui/test/page-values.test.ts holds the three to one table of cases.
   // The worker holds no more than it allows, so what it sends passes; anything that doesn't is
   // passed on as nothing, never as an empty set.
@@ -39,6 +39,44 @@
     }
     return values;
   };
+  const MAX_APP_OPS = 50;
+  const MAX_APP_WRITE_BYTES = 3 * 1024 * 1024;
+  // What a page opened as an app asks of its records (#6634): each change rebuilt from the
+  // fields its kind has, its values plain and short. Null is anything else. The host checks it all
+  // again (packages/core/src/app-session.ts), and says which app it is.
+  const appWriteOf = (write) => {
+    const plain = (values) => {
+      if (values === null || typeof values !== "object" || Array.isArray(values)) return null;
+      const entries = Object.entries(values);
+      const fits = ([key, value]) =>
+        /^[a-z][a-zA-Z0-9]{0,39}$/.test(key) &&
+        (value === null ||
+          typeof value === "boolean" ||
+          Number.isFinite(value) ||
+          (typeof value === "string" && value.length <= 4000));
+      return entries.length <= 40 && entries.every(fits) ? Object.fromEntries(entries) : null;
+    };
+    const name = (value) => typeof value === "string" && value.length > 0 && value.length <= 64;
+    if (!Array.isArray(write.ops) || write.ops.length < 1 || write.ops.length > MAX_APP_OPS)
+      return null;
+    const ops = [];
+    for (const each of write.ops) {
+      const { op, id, collection } = each ?? {};
+      if (op === "add") {
+        const values = plain(each.values);
+        if (!values || !name(collection)) return null;
+        ops.push({ op, collection, values });
+      } else if (op === "update") {
+        const set = plain(each.set);
+        const seen = each.seen === undefined ? undefined : plain(each.seen);
+        if (!set || seen === null || !name(id)) return null;
+        ops.push({ op, id, set, ...(seen && { seen }) });
+      } else if (op === "remove" && name(id)) ops.push({ op, id });
+      else return null;
+    }
+    if (new TextEncoder().encode(JSON.stringify(ops)).length > MAX_APP_WRITE_BYTES) return null;
+    return { n: write.n, ops };
+  };
   const body = document.body;
   const sheet = document.createElement("style");
   document.head.append(sheet);
@@ -52,9 +90,16 @@
   let serial = 0;
   let total = 0;
   let logs = 0;
+  // Whether the host opened the page as an app, and what it has written since the last tick.
+  let asApp = false;
+  let writes = 0;
+  // The host gives the page a place of one size, which it fills and scrolls in.
+  let fills = false;
   let errors = 0;
   let painted;
   const identity = new WeakMap();
+  // A paint already on its way from the worker must not undo a newer keystroke.
+  const edits = new WeakMap();
   let nodes = new Map();
   const stop = (reason) => {
     clearInterval(timeout);
@@ -137,7 +182,11 @@
         el.removeChild(position);
         position = following;
       }
-      if (fields && (tag === "input" || tag === "select" || tag === "textarea")) {
+      if (
+        fields &&
+        fields[2] === (edits.get(el) ?? 0) &&
+        (tag === "input" || tag === "select" || tag === "textarea")
+      ) {
         // A multiple select's options carry each choice. Its value is only the first.
         if (tag === "select" && el.multiple)
           for (const option of el.options) option.selected = option.hasAttribute("selected");
@@ -157,6 +206,7 @@
   let lastHeight = 0;
   let sentBoxes = "";
   let lastWide = false;
+  let lastControls = false;
   let resizes = 0;
   let moving;
   let wasMoving = false;
@@ -166,15 +216,22 @@
     const full = Math.ceil(rect.bottom + parseFloat(getComputedStyle(body).marginBottom || "0"));
     // The frame is made as tall as its page, so it scrolls only past the limit. A scrollbar
     // that takes room would narrow the page and change the height being measured.
-    document.documentElement.style.overflowY = full > 16000 ? "auto" : "";
+    document.documentElement.style.overflowY = fills || full > 16000 ? "auto" : "";
     const height = Math.min(16000, Math.max(80, full));
     const wide = document.documentElement.scrollWidth > innerWidth + 1;
-    if (height !== lastHeight || lastWide !== wide || !ready) {
+    const controls = body.querySelector("button,input,select,textarea") !== null;
+    if (
+      (height !== lastHeight && !fills) ||
+      lastWide !== wide ||
+      lastControls !== controls ||
+      !ready
+    ) {
       if (++resizes > 45) return stop("Avoid viewport-relative or animated page heights.");
       lastWide = wide;
       lastHeight = height;
       ready = true;
-      tell({ height, wide });
+      lastControls = controls;
+      tell({ height, wide, controls });
     }
     // Every element's box, so the page can ask where anything is, whether it takes the pointer,
     // and the z-index of each layer it sits in. Sent only when one changed. Nodes come parent
@@ -217,6 +274,14 @@
   };
   new ResizeObserver(measure).observe(body);
   window.addEventListener("resize", () => {
+    // On iPhone the keyboard can cover the field before the frame resizes.
+    const field = document.activeElement;
+    if (
+      fills &&
+      field?.matches("input,textarea") &&
+      field.getBoundingClientRect().bottom > innerHeight
+    )
+      field.scrollIntoView({ block: "center" });
     worker?.postMessage({ width: innerWidth, height: innerHeight });
     measure();
   });
@@ -483,7 +548,6 @@
     "change",
     "keydown",
     "keyup",
-    "submit",
     "mousedown",
     "mouseup",
     "mousemove",
@@ -513,6 +577,8 @@
         const props = {};
         for (const key of [
           "key",
+          "isComposing",
+          "repeat",
           "code",
           "altKey",
           "ctrlKey",
@@ -532,12 +598,22 @@
           "deltaMode",
         ])
           if (key in event) props[key] = event[key];
+        // Safari ends composing before the Enter that accepts the word, and marks that key 229.
+        if (event.keyCode === 229) props.isComposing = true;
+        if (type === "input") {
+          const edit = (edits.get(target) ?? 0) + 1;
+          edits.set(target, edit);
+          // Checking any other member in an older paint would uncheck the new selection.
+          if (target.type === "radio" && target.name)
+            for (const other of body.querySelectorAll('input[type="radio"]'))
+              if (other.name === target.name) edits.set(other, edit);
+        }
         worker.postMessage({
           type,
           id,
           props,
           ...(/^(input|select|textarea)$/.test(target.localName)
-            ? { value: target.value, checked: target.checked }
+            ? { value: target.value, checked: target.checked, edit: edits.get(target) }
             : {}),
           ...(target.localName === "select"
             ? { selected: Array.from(target.selectedOptions, (option) => option.index) }
@@ -694,6 +770,17 @@
     if (animation && /^(cancel|finish|pause|play|reverse)$/.test(how)) animation[how]();
   }
   function start(data) {
+    asApp = typeof data.app === "object" && data.app !== null;
+    fills = data.fills === true;
+    // The page, and what a component draws it in, reach every edge of the place, however little
+    // they have to show. A rule of the page's own wins. Its end scrolls clear of what a phone draws
+    // over the foot of the place (`--inset-bottom`, from the host).
+    if (fills) {
+      const fill = document.createElement("style");
+      fill.textContent =
+        "html{padding-bottom:var(--inset-bottom,0)}:where(body,#root>:only-child,#root>style:first-child+:last-child){min-height:calc(100vh - var(--inset-bottom,0px))}";
+      document.head.prepend(fill);
+    }
     // A previously sent HTML file can be a fragment with no document shell.
     const source = /<html[\s>]/i.test(data.source)
       ? data.source
@@ -710,6 +797,7 @@
       dark: data.dark,
       reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
       kept: pageValuesOf(data.kept) ?? [],
+      ...(asApp && { app: { connected: data.app.connected === true } }),
     };
     if (
       template.content.querySelector('script[src],script[type="module"],link[rel="stylesheet"]')
@@ -752,6 +840,43 @@
         return;
       }
       if (msg.failure) return stop(msg.failure);
+      if (asApp && data.check && msg.checkText) {
+        const texts = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        let checkText = "";
+        for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+          const el = text.parentElement;
+          if (
+            el.closest(
+              "input,textarea,select,script,style,[hidden],details:not([open]) > :not(summary:first-of-type)",
+            ) ||
+            el.matches("details:not([open])")
+          )
+            continue;
+          if (getComputedStyle(el).visibility !== "visible") continue;
+          range.selectNodeContents(text);
+          let lines = Array.from(range.getClientRects());
+          // Scrolling can reveal a line. Only a hard clip hides it from the check.
+          for (let at = el; lines.length && at; at = at.parentElement) {
+            const style = getComputedStyle(at);
+            if (style.opacity === "0") {
+              lines = [];
+              break;
+            }
+            const x = /^(hidden|clip)$/.test(style.overflowX);
+            const y = /^(hidden|clip)$/.test(style.overflowY);
+            if (!x && !y) continue;
+            const box = at.getBoundingClientRect();
+            lines = lines.filter(
+              (line) =>
+                (!x || (line.right > box.left && line.left < box.right)) &&
+                (!y || (line.bottom > box.top && line.top < box.bottom)),
+            );
+          }
+          if (lines.length) checkText += text.data;
+        }
+        worker.postMessage({ checkText });
+      }
       // Errors have their own allowance, so a talkative page cannot crowd one out.
       if (typeof msg.log === "string" && (msg.level === "error" ? errors++ : logs++) < 20)
         tell({ log: msg.log.slice(0, 500), level: msg.level === "error" ? "error" : "log" });
@@ -764,8 +889,22 @@
         const kept = pageValuesOf(msg.kept);
         if (kept) tell({ kept });
       }
+      if (asApp && Number.isSafeInteger(msg.appWrite?.n)) {
+        const { n } = msg.appWrite;
+        const appWrite = appWriteOf(msg.appWrite);
+        const error =
+          ++writes > 50
+            ? "This app writes too often."
+            : "An entry has only text up to 4000 characters, numbers, true, false and null.";
+        if (appWrite && writes <= 50) tell({ appWrite });
+        else worker.postMessage({ appReply: { n, error } });
+      }
       if (msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
       if (msg.blur) nodes.get(msg.blur)?.blur();
+      if (asApp && fills && Number.isSafeInteger(msg.scrollIntoView)) {
+        nodes.get(msg.scrollIntoView)?.scrollIntoView();
+        measure();
+      }
       if (Array.isArray(msg.scrollTo)) {
         const [id, top, left] = msg.scrollTo;
         const el = nodes.get(id);
@@ -796,11 +935,15 @@
     };
     timeout = setInterval(() => {
       total = 0;
+      writes = 0;
       resizes = 0;
       if (++unanswered > 5) stop("This page stopped responding.");
       else worker?.postMessage({ ping: true });
     }, 1000);
   }
+  document.addEventListener("visibilitychange", () => {
+    if (asApp && !document.hidden) worker?.postMessage({ ping: true });
+  });
   let started = false;
   window.addEventListener("message", (event) => {
     if (event.source !== parent || !event.data?.openPage) return;
@@ -814,6 +957,9 @@
       pins = data.pins.slice(0, 50);
       lookAgain();
     }
+    if (asApp)
+      for (const key of ["appConnected", "appRecords", "appReply"])
+        if (key in data) worker?.postMessage({ [key]: data[key] });
     // Marking and pins alone change nothing else.
     if (!data.theme && data.source === undefined) return;
     for (const [key, value] of Object.entries(data.theme || {}))

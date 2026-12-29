@@ -21,7 +21,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Your bots run on an agent on your computer.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -50,6 +50,10 @@
       - paragraph: Pictures and files inside messages
       - paragraph: The messages came over without them.
       - text: "38"
+    - listitem:
+      - paragraph: Other files in a bot's folder
+      - paragraph: They stay where they are. Copy the ones your bot needs by hand.
+      - text: "2"
     - listitem:
       - paragraph: Links to files kept elsewhere
       - paragraph: Not followed.

@@ -115,6 +115,7 @@ export type ChatRow =
       question?: string;
       /** The passages of the bot's replies it quotes, as the engine recorded them. */
       quotes?: ReplyQuote[];
+      app?: string;
       /** With a team, who sent it (`TranscriptItem.from`). */
       from?: PersonShown;
       /** The service it came through (`TranscriptItem.via`). */
@@ -226,6 +227,7 @@ export type RunningLine = {
 export type Link = {
   connected: boolean;
   closed: boolean;
+  engine?: boolean;
   current?: boolean;
   canApprove?: boolean;
   quick?: ReadonlySet<string>;
@@ -345,6 +347,7 @@ export function runningWords(
   if (run && transcript) {
     const view = statusLineFor(run, transcript, {
       connected: link.connected,
+      engine: link.engine === true,
       current,
       interactive: answersHere(transcript, run, link.canApprove),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
@@ -654,6 +657,7 @@ function rowsOf(
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),
         ...(item.answers ? { question: item.answers.question } : {}),
+        ...(item.app && { app: item.app }),
         ...(item.quotes?.length ? { quotes: item.quotes } : {}),
         ...(item.from ? { from: item.from } : {}),
         ...(item.via ? { via: item.via } : {}),
@@ -816,6 +820,14 @@ export function chatRows(
     // A failed run's row that only repeats its error: its card says it, once.
     if (places.echoes.has(item.id)) continue;
     if (places.resent.items.has(item.id)) continue;
+    // Older engines can send the words of a private answer as a message.
+    if (
+      item.answers &&
+      transcript.questions.some(
+        (card) => card.id === item.answers?.id && card.questions.some((each) => each.secret),
+      )
+    )
+      continue;
     const at = item.timestamp;
     if (at !== null) changesBefore(at);
     if (stampBefore(previous, at))

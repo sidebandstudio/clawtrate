@@ -52,7 +52,11 @@ function start(path: string, turns: ScriptStep[][]) {
   const runner = createTurnRunner({
     record,
     agents: new Map([["scripted", agent]]),
-    resolveBot: async () => ({ folder: "/bots/ada", agent: "scripted", instructions: "Be brief." }),
+    // The bots are on Codex's own subscription in the record, so that is where their runs start.
+    resolveBot: async () => ({
+      ...{ folder: "/bots/ada", agent: "scripted", subscription: "codex" },
+      instructions: "Be brief.",
+    }),
     live: new Live(),
     clock,
   });

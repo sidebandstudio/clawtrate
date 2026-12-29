@@ -41,7 +41,8 @@ import { nextRuns, usualZone, zoneOf } from "../routines/draft.ts";
 import { useKeyedRead } from "../routines/read.ts";
 import { scheduleWords, viewerZone, zoneCity } from "../routines/schedule.ts";
 import { notSentNote } from "../routines/refusals.ts";
-import { ROUTINE_SAID, UNDO } from "../routines/words.ts";
+import { RECOVERY } from "../routines/recovery-words.ts";
+import { ROUTINE_SAID, teamHold, UNDO } from "../routines/words.ts";
 import { botZones, ZoneSelect } from "../routines/ZoneSelect.tsx";
 import { itemIdentity } from "../hold-place.ts";
 import { keepShown } from "../reading-line.ts";
@@ -59,6 +60,7 @@ import {
   writeNote,
   type Choice,
 } from "./proposals.ts";
+import type { BriefShell } from "./BriefReply.tsx";
 import { dayWords } from "./words.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
 
@@ -174,12 +176,12 @@ function onLine(routine: Routine, bot: string, now: number): { lead: string; res
   };
 }
 
-/**
- * What a Turn on that wasn't saved says under the line, in the app's own words: never the engine's,
- * since Edit and Routines are right there. Said only while the record doesn't show it on.
- */
-function turnOnNote(result: RoutineWrite): string | null {
-  if (result.status === "refused") return "Couldn't turn it on.";
+/** Only a direct Turn on of a paused routine includes the reason it couldn't resume. */
+function turnOnNote(result: RoutineWrite, resuming = false): string | null {
+  if (result.status === "refused")
+    return resuming && result.error
+      ? `Couldn't turn it on. ${result.error}`
+      : "Couldn't turn it on.";
   if (result.status === "unknown") return "Couldn't confirm it's on.";
   return writeNote("turn it on", result);
 }
@@ -834,16 +836,18 @@ export function RepeatBrief({
   brief,
   bot,
   sentAt,
+  shell,
 }: {
   brief: RoutineBrief;
   bot: Bot | undefined;
   sentAt: number | null;
+  shell: BriefShell | null;
 }) {
   const env = useContext(CardEnvContext);
   if (!env || !bot) return null;
   const newest = env.transcript.items.findLast((item) => item.routineBrief)?.routineBrief;
   if (newest !== brief) return null;
-  return <RepeatHere env={env} brief={brief} bot={bot} sentAt={sentAt} />;
+  return <RepeatHere env={env} brief={brief} bot={bot} sentAt={sentAt} shell={shell} />;
 }
 
 // A new brief replaces the row that made the routine. Keep only an id to look
@@ -864,11 +868,13 @@ function RepeatHere({
   brief,
   bot,
   sentAt,
+  shell,
 }: {
   env: CardEnv;
   brief: RoutineBrief;
   bot: Bot;
   sentAt: number | null;
+  shell: BriefShell | null;
 }) {
   const state = useClawtrateState();
   const [open, setOpenState] = useState<OpenCard>(null);
@@ -1017,6 +1023,7 @@ function RepeatHere({
   // Only an engine whose brief routines name their chat and honour the phone is offered the card.
   const offered = env.connection.briefRoutines === true;
   const owner = (routine && env.bots.find((each) => each.id === routine.botId)) ?? bot;
+  const checkTeam = routine && (routine.unconfirmedTeam || teamHold(routine) !== null);
   const canGuard = offered && env.connection.routineGuards === true && !!routine?.change;
   const chatKey = JSON.stringify([env.connection.gatewayId, env.taskKey]);
   const [, notify] = useReducer((revision: number) => revision + 1, 0);
@@ -1202,9 +1209,11 @@ function RepeatHere({
       reason =
         result.status === "not-sent"
           ? notSentNote(result.reason)
-          : "error" in result && result.error
-            ? result.error
-            : null;
+          : result.status === "conflict"
+            ? CHANGED_SINCE
+            : "error" in result && result.error
+              ? result.error
+              : null;
     } catch (error) {
       reason = errorText(error) || null;
     }
@@ -1434,7 +1443,7 @@ function RepeatHere({
     // Turn on pressed on the paused line, or Undo of Turn off: what didn't happen is said under the
     // line, only while the record doesn't show it on.
     if (why && enabled)
-      return void failedTurnOn(undo === undefined ? turnOnNote(result)! : why, {
+      return void failedTurnOn(undo === undefined ? turnOnNote(result, true)! : why, {
         botId: target.botId,
         id: target.id,
       });
@@ -1442,7 +1451,9 @@ function RepeatHere({
     if (why) return say(why);
     if (undo !== undefined || result.status !== "saved") return;
     close();
-    const text = enabled ? ROUTINE_SAID.resumed(target.name) : ROUTINE_SAID.paused(target.name);
+    const name = env.bots.find((each) => each.id === target.botId)?.name ?? bot.name;
+    const said = enabled ? ROUTINE_SAID.resumed : ROUTINE_SAID.paused;
+    const text = said(target.name, name);
     savedNotice(
       result.routine,
       result.change,
@@ -1560,16 +1571,20 @@ function RepeatHere({
         repeats(routine) && (
           <div className="rrepeat-offer" data-testid="repeat-paused">
             <p>{pausedLine(owner.name)}</p>
-            {admin && !away && canGuard && (
+            {(checkTeam ? shell : admin && !away && canGuard) && (
               <button
                 ref={offer}
                 type="button"
                 className="button"
                 data-size="sm"
                 disabled={busy}
-                onClick={() => void setEnabled(routine, true, stamp())}
+                onClick={() =>
+                  checkTeam
+                    ? shell?.openRoutine({ id: routine.id, botId: routine.botId })
+                    : void setEnabled(routine, true, stamp())
+                }
               >
-                Turn on
+                {checkTeam ? RECOVERY.why : "Turn on"}
               </button>
             )}
           </div>

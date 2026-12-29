@@ -1,0 +1,8 @@
+- dialog "Review access":
+  - heading "Review access" [level=2]
+  - button "Close"
+  - paragraph: Reed · Travel · desk@example.com
+  - text: Save drafts Write drafts in Gmail without sending them.
+  - paragraph: Sending permissions won't change.
+  - button "Back"
+  - button "Allow access"

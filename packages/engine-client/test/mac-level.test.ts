@@ -202,6 +202,48 @@ it("#4657: an engine that says nothing of the Mac's use, as one from before it, 
   expect(mainOf(me, botId)).not.toHaveProperty("usesMac");
 });
 
+it("#6666: what the session has seen, and the permission it waits for, are read as the engine says them", async () => {
+  const { address } = await engine([], { computerHost });
+  const said: Record<string, unknown> = { usesMac: true, macNeeds: "recording" };
+  const me = await peer(address, {
+    reshape(frame) {
+      // Its lists stay whole (#5332): this changes a chat the engine itself sees no change in.
+      delete frame.shellChanges;
+      for (const task of (frame.tasks ?? []) as object[]) Object.assign(task, said);
+    },
+  });
+  const botId = await bot(me);
+  await until(me.client, () => mainOf(me, botId)?.usesMac === true);
+  expect(mainOf(me, botId)).toMatchObject({ macNeeds: "recording" });
+  expect(mainOf(me, botId)).not.toHaveProperty("sawMac");
+  // A picture came, and a later engine names a permission this app has no words for.
+  Object.assign(said, { sawMac: true, macNeeds: "something-newer" });
+  await me.apply({ type: "setBotComputer", botId, on: true, stamp: stamp(me.client) });
+  await until(me.client, () => mainOf(me, botId)?.sawMac === true);
+  expect(mainOf(me, botId)).not.toHaveProperty("macNeeds");
+});
+
+it("#6835: that someone has control of the Mac is read while the engine says it, and gone once it doesn't", async () => {
+  const { address } = await engine([], { computerHost });
+  const said: Record<string, unknown> = { usesMac: true, macPaused: true, macWaits: true };
+  const me = await peer(address, {
+    reshape(frame) {
+      // Its lists stay whole (#5332): this changes a chat the engine itself sees no change in.
+      delete frame.shellChanges;
+      for (const task of (frame.tasks ?? []) as object[]) Object.assign(task, said);
+    },
+  });
+  const botId = await bot(me);
+  await until(me.client, () => mainOf(me, botId)?.macPaused === true);
+  expect(mainOf(me, botId)).toMatchObject({ macWaits: true });
+  delete said.macPaused;
+  delete said.macWaits;
+  await me.apply({ type: "setBotComputer", botId, on: true, stamp: stamp(me.client) });
+  await until(me.client, () => mainOf(me, botId)?.macPaused === undefined);
+  expect(mainOf(me, botId)).toMatchObject({ usesMac: true });
+  expect(mainOf(me, botId)).not.toHaveProperty("macWaits");
+});
+
 it("#4657: a chat's own yes to the Mac is read while the engine says it, and gone once it doesn't", async () => {
   const { address } = await engine([], { computerHost });
   let yes: unknown = true;

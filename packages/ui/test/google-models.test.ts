@@ -385,7 +385,7 @@ describe("a bot's access", () => {
         ...{ bot, accounts: [desk, { ...desk, id: "club", address: "club@example.com" }] },
         ...{ busy: false, answerOn: () => null, notRemoved: [], sendFor: () => null, offer },
         ...{ whoElse: null, places: [], onToggle: () => {}, onRemove: () => {} },
-        ...{ onRemoveAll: () => {}, onPlace: () => {} },
+        ...{ onRemoveAll: () => {}, onPlace: () => {}, onSignInAgain: () => {}, none: "" },
       }),
     );
     return drawn();

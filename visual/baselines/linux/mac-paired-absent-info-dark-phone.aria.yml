@@ -1,0 +1,7 @@
+- region "Clawtrate isn't installed on Studio Mac":
+  - heading "Clawtrate isn't installed on Studio Mac" [level=2]
+  - button "About checking again" [expanded]
+  - note: Otto's request waits here. Check again only looks at Studio Mac and allows nothing. macOS may then ask there for Accessibility and Screen Recording. If Otto still needs your OK, it asks separately.
+  - paragraph: At Studio Mac or over Screen Sharing, put Clawtrate in Applications and open it once, then check again.
+  - button "Check again"
+  - button "Not now"

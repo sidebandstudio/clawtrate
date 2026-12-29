@@ -60,23 +60,6 @@
   overflow: hidden;
   animation: s-in var(--dur-quick) var(--ease-out);
 }
-.s-palette[hidden] {
-  display: none;
-}
-.s-answer-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px;
-}
-.s-body.s-answer {
-  padding: 8px 16px 16px;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-.s-answer .s-first {
-  margin: 0 0 12px;
-}
 @keyframes s-in {
   from {
     opacity: 0;
@@ -306,8 +289,6 @@
   color: var(--text-muted);
 }
 .s-note {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
   font-size: var(--text-sm);
   line-height: 1.4;
   color: var(--text);
@@ -436,21 +417,9 @@
     padding: 12px 12px 10px;
     gap: 8px;
   }
-  .s-head:has(.s-saved) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .s-saved {
-    grid-row: 2;
-    justify-self: start;
-  }
   .s-glass {
     position: absolute;
     left: 26px;
-  }
-  .s-head:has(.s-saved) .s-glass {
-    top: 34px;
-    translate: 0 -50%;
   }
   .s-field {
     min-height: 44px;

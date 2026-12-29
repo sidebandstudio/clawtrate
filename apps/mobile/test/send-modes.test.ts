@@ -10,8 +10,14 @@
 // does with a message sent into a running turn is in packages/engine-client and
 // e2e-engine/send-modes.spec.ts.
 
-import { AttachmentStore, toBase64, type BridgeCommand } from "@clawtrate/core";
-import { act, createElement, useSyncExternalStore, type ReactElement } from "react";
+import {
+  AttachmentStore,
+  toBase64,
+  type AppSummary,
+  type BridgeCommand,
+  type OutgoingMessage,
+} from "@clawtrate/core";
+import { act, createElement, useState, useSyncExternalStore, type ReactElement } from "react";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -346,6 +352,8 @@ async function working(drawn: Drawn, opened: Opened) {
   await settle(() => running(opened) !== undefined);
 }
 
+const lifts = { id: "lifts", name: "Lifts", icon: "dumbbell", tint: "green" } as AppSummary;
+
 /**
  * A task on an engine whose turn runs with your message "Later" queued behind it, as the engine
  * serves it and its client folds it (`fromSnapshot`, `transcriptOf`), drawn with no engine behind
@@ -358,6 +366,8 @@ async function waitingOnEngine({
   stopRequested = false,
   asking = false,
   reply = false,
+  editing = false,
+  tagged = false,
 } = {}) {
   const key = "task-saturday";
   const message = (id: string, text: string, ordinal: number) => ({
@@ -448,7 +458,7 @@ async function waitingOnEngine({
   } as unknown as Parameters<typeof fromSnapshot>[0]);
   const client = plainClient(
     connected(
-      { transcripts: { [key]: transcriptOf(key, record, 1) } },
+      { apps: [lifts], transcripts: { [key]: transcriptOf(key, record, 1) } },
       { engine: true, computer: "Garden Mac", gatewayId: "engine-test" },
     ),
   );
@@ -458,7 +468,12 @@ async function waitingOnEngine({
     client,
     engine: true,
     work: { record: () => record },
-    send: async (command: BridgeCommand) => void commands.push(command),
+    send: async (command: BridgeCommand) => {
+      commands.push(command);
+      if (command.type === "takeBackMessage")
+        return { text: "Later", attachments: [], ...(tagged && { app: lifts.id }) };
+      if (command.type === "sendMessage") return { messageId: "again" };
+    },
     redact: (text: string) => text,
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
@@ -487,7 +502,17 @@ async function waitingOnEngine({
   };
   function Live() {
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
-    return createElement(Chat, { state, bot, task, now: 0, onBack: () => {}, onRead: () => {} });
+    const [tag, setTag] = useState(editing);
+    const edit = tag ? { id: lifts.id, remove: () => setTag(false) } : undefined;
+    return createElement(Chat, {
+      state,
+      bot,
+      task,
+      edit,
+      now: 0,
+      onBack: () => {},
+      onRead: () => {},
+    });
   }
   let renderer!: ReactTestRenderer;
   await act(async () => {
@@ -1020,6 +1045,23 @@ describe("#4719: a message pressed while the last one is still sending", () => {
     taskKey: task.chat.key,
   });
 
+  it("#6634: Edit takes the app back from a message still waiting on the phone", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await stillSending(task, drawn);
+    const { me, session } = task.chat;
+    task.answers.sendMessage = async (command) =>
+      command.type === "sendMessage" && session.apply({ ...command, app: lifts.id });
+    await type(drawn, "Taller labels");
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "outgoing-takeBackMessage").length === 1);
+    await act(async () => me.client.store.update((state) => ({ ...state, apps: [lifts] })));
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => field(drawn).props.value === "Taller labels");
+    expect(texts(drawn, "composer-app")).toEqual(["Lifts"]);
+    await act(() => task.chat.held.release());
+  });
+
   it("#4719: shows at once as waiting, Sends when it's done, with Edit, Tell it now and Cancel; Edit brings its words back, Cancel takes it away, and neither reaches the engine", async () => {
     const task = await opened(undefined, true);
     const drawn = await draw(task);
@@ -1416,9 +1458,120 @@ describe("F-280 F-281 F-421: waiting messages' buttons", () => {
       waitWords("elsewhere", { engine: true, computer: "Garden Mac" }),
     ]);
   });
+
+  it("#6527: on a connection dead but open, a message on its way says Still sending… with Take back after 5 seconds; pressed, Taking it back… with no second Take back; after a reconnect, Sending again…", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const { client, commands, renderer } = await waitingOnEngine();
+      const drawn = { renderer, commands } as unknown as Drawn;
+      const key = "task-saturday";
+      const going: OutgoingMessage = {
+        ...{ id: "sending:1", text: "Bring the tent", mode: "new", status: "sending" },
+        ...{ runId: null, messageSeq: null, leftAt: null, createdAt: 3, error: null },
+        ...{ attachments: [], onItsWay: true },
+      };
+      /** Its row as the engine client changes it. */
+      const put = (extra: Partial<OutgoingMessage> = {}) =>
+        act(async () =>
+          client.set((now) => {
+            const transcript = now.transcripts[key]!;
+            const outbox = transcript.outbox.filter((each) => each.id !== going.id);
+            return {
+              ...now,
+              transcripts: {
+                ...now.transcripts,
+                [key]: { ...transcript, outbox: [...outbox, { ...going, ...extra }] },
+              },
+            };
+          }),
+        );
+      const inRow = (id: string) =>
+        all(drawn, "outgoing")
+          .find((each) => textOf(each).includes(going.text))!
+          .findAll((each) => typeof each.type === "string" && each.props.testID === id);
+      /** Its line, and whether it offers Take back. */
+      const shown = () => [
+        inRow("outgoing-caption").map(textOf).join(),
+        inRow("outgoing-cancelQueued").length > 0,
+      ];
+      const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+
+      await put();
+      expect(shown()).toEqual(["Sending", false]);
+      await wait(4_999);
+      expect(shown()).toEqual(["Sending", false]);
+      await wait(1);
+      expect(shown()).toEqual(["Still sending…", true]);
+
+      await press(inRow("outgoing-cancelQueued")[0]!);
+      expect(of(drawn, "cancelQueued")).toEqual([
+        { type: "cancelQueued", key, messageId: going.id },
+      ]);
+      await put({ takingBack: true });
+      expect(shown()).toEqual(["Taking it back…", false]);
+
+      await put({ carried: "waiting" });
+      expect(shown()).toEqual(["Sends when reconnected", true]);
+      await put({ carried: "again" });
+      expect(shown()).toEqual(["Sending again…", false]);
+      await wait(5_000);
+      expect(shown()).toEqual(["Sending again…", false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
+  it.each(["send", "remove", "delete", "plain"])(
+    "#6634: Edit restores only the waiting message's app (%s)",
+    async (action) => {
+      const result = await waitingOnEngine({
+        editing: action === "plain",
+        tagged: action !== "plain",
+      });
+      const drawn = result as unknown as Drawn;
+      await press(one(drawn, "outgoing-takeBackMessage"));
+      await settle(() => field(drawn).props.value === "Later");
+      if (action !== "plain")
+        expect(one(drawn, "composer-app").props.accessibilityLabel).toBe(
+          "Remove Lifts from message",
+        );
+      if (action === "remove") await press(one(drawn, "composer-app"));
+      if (action === "delete")
+        await act(async () => result.client.store.update((state) => ({ ...state, apps: [] })));
+      if (action !== "send") expect(all(drawn, "composer-app")).toHaveLength(0);
+      await type(drawn, "Edited");
+      await press(one(drawn, "send"));
+      const sent = of(drawn, "sendMessage").at(-1);
+      expect(sent).toMatchObject({ text: "Edited" });
+      if (action === "send") expect(sent).toMatchObject({ app: lifts.id });
+      else expect(sent).not.toHaveProperty("app");
+    },
+  );
+
+  it("#6634: an app stays with its words across launches, but two apps never share a tag", async () => {
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    const key = "garden|task";
+    drafts.set(key, "First", null, [], undefined, "lifts");
+    const read = async () => {
+      const next = createDrafts(storage);
+      await next.ready;
+      return next;
+    };
+    const again = await read();
+    expect(again.app(key)).toBe("lifts");
+    const first = again.hold(key, "First");
+    expect((await read()).app(key)).toBe("lifts");
+    again.set(key, "Second", null, [], undefined, "notes");
+    expect((await read()).app(key)).toBeNull();
+    first.back();
+    expect(again.get(key)).toBe("First\nSecond");
+    expect(again.app(key)).toBeNull();
+  });
+
   it("takes it back by the engine client: its words into the empty field, with the tasks it links, and it leaves the queue; a message with files offers no Edit", async () => {
     const task = await opened();
     const drawn = await draw(task);
