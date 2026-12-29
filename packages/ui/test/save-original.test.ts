@@ -294,3 +294,62 @@ describe("#7131: Save image… saves the picture as it was sent", () => {
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("#7159: Copy image and Open in default app say when they give less than was sent", () => {
+  const written: unknown[] = [];
+  beforeEach(() => {
+    written.length = 0;
+    // Nothing here decodes a picture: the PNG it is given never comes, as a page would see it fail.
+    const Item = class {
+      constructor(items: Record<string, Promise<Blob>>) {
+        for (const png of Object.values(items)) png.catch(() => {});
+      }
+    };
+    vi.stubGlobal("ClipboardItem", Item);
+    vi.stubGlobal("requestAnimationFrame", (work: () => void) => work());
+    vi.stubGlobal("navigator", {
+      clipboard: { write: async (items: unknown[]) => void written.push(...items) },
+    });
+  });
+  const opens = () => ({ ...desktop(), openPicture: vi.fn(async () => ({ status: "opened" })) });
+  const small = (bytes: Uint8Array, mimeType: string) => {
+    const invoke = vi.fn(async () => ({
+      ...{ status: "content", kind: "image", mimeType, bytes: bytes.length },
+      transfer: { id: null, chunks: 1, data: toBase64(bytes) },
+    }));
+    const pictures = [picture({ sizeBytes: bytes.length, mimeType })];
+    return [
+      host({ ...opens(), invoke }),
+      createElement(Pictures, { taskKey: "t1", pictures }),
+    ] as const;
+  };
+
+  it("#7159: on a smaller copy both say so, online and offline, and so does what is announced", async () => {
+    keep("t1", "file-1");
+    await draw(host(opens()), bots());
+    const said = (save: string) => [
+      ...["Open", "Copy smaller image", save, "Open in default appSmaller preview"],
+    ];
+    expect(await menu()).toEqual(said("Save image…"));
+    await press("Copy smaller image");
+    expect(written).toHaveLength(1);
+    const status = tree!.root.findAll(
+      ({ type, props }) => typeof type === "string" && props.role === "status",
+    );
+    expect(status.map((each) => textOf(each))).toContain("Copied a smaller image");
+    connection({ status: "reconnecting" });
+    expect(await menu()).toEqual(said("Save smaller preview…"));
+  });
+
+  it("#7159: of a GIF held whole both say they give a still picture", async () => {
+    await draw(...small(GIF, "image/gif"));
+    expect(await menu()).toEqual([
+      ...["Open", "Copy imageStill picture", "Save image…", "Open in default appStill picture"],
+    ]);
+  });
+
+  it("#7159: of any other picture held whole they say nothing more", async () => {
+    await draw(...small(COPY, "image/webp"));
+    expect(await menu()).toEqual(["Open", "Copy image", "Save image…", "Open in default app"]);
+  });
+});
