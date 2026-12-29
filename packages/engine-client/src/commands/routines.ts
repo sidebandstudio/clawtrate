@@ -1129,13 +1129,19 @@ export const ROUTINE_COMMANDS = {
     if (routines.status !== "loaded" || routines.listedOn !== command.listedOn)
       return { status: "not-sent", reason: "changed" };
     const { id, slot, skip, ifChange } = command;
+    let made: string[];
     try {
-      await client.command("checkin.skip", { checkInId: id, slot, skip, ifChange });
+      ({ made } = await client.command("checkin.skip", { checkInId: id, slot, skip, ifChange }));
     } catch (error) {
       if (error instanceof EngineRefusal && error.reason === CHANGED) return changedNow(client, id);
       return failed(error);
     }
-    return readBack(client, id);
+    const back = await readBack(client, id);
+    if (back.status !== "saved") return back;
+    // Another device may even have undone and skipped the same time again.
+    const change = made[0];
+    if (change === undefined || back.routine.change !== change) return changedSince(back);
+    return { ...back, change };
   },
   async confirmRoutineTeam(command, { client }) {
     const held = notSent(client, command.stamp, "canManage", command.listedOn);

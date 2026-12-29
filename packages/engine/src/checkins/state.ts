@@ -693,18 +693,21 @@ const COLUMNS: Record<string, { column: string; json?: boolean; flag?: boolean }
   askedFor: { column: "asked_for", flag: true },
 };
 
-function decideSlot(
-  db: DatabaseSync,
-  event: StoredEvent,
-  slot: number,
-  kind: "checkin.skip" | "checkin.fire",
-): void {
+function decideSlot(db: DatabaseSync, event: StoredEvent, slot: number, runId?: string): void {
   const id = fireCommandId(idOf(event), slot);
   if (id === event.commandId) return;
+  // BY_HAND reads the latest decision for this slot, including a catch-up exactly on time.
+  const kind = runId === undefined ? "checkin.skip" : "checkin.fire";
   db.prepare(
-    `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status)
-     VALUES (?, ?, ?, ?, 'accepted') ON CONFLICT (command_id) DO NOTHING`,
-  ).run(id, kind, event.occurredAt, event.sequence);
+    `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status, made_json)
+     VALUES (?, ?, ?, ?, 'accepted', ?) ON CONFLICT (command_id) DO NOTHING`,
+  ).run(
+    id,
+    kind,
+    event.occurredAt,
+    event.sequence,
+    JSON.stringify(runId === undefined ? [] : [runId]),
+  );
 }
 
 function setFields(db: DatabaseSync, event: StoredEvent, fields: Payload): void {
@@ -715,8 +718,7 @@ function setFields(db: DatabaseSync, event: StoredEvent, fields: Payload): void 
     const skipped = db
       .prepare("SELECT skip_at FROM check_ins WHERE id = ?")
       .get(checkInId)?.skip_at;
-    if (typeof skipped === "number" && skipped <= event.occurredAt)
-      decideSlot(db, event, skipped, "checkin.skip");
+    if (typeof skipped === "number" && skipped <= event.occurredAt) decideSlot(db, event, skipped);
   }
   const sets: string[] = [];
   const values: (string | number | null)[] = [];
@@ -932,7 +934,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
         writeMeta(db, FIRST_TASK + run.checkInId, run.taskId);
     }
     // A late cron tick has a receipt for the original due time, even when it ran a later slot.
-    if ("nextRunAt" in fields) decideSlot(db, event, run.slot, "checkin.fire");
+    if ("nextRunAt" in fields) decideSlot(db, event, run.slot, run.id);
     setFields(db, event, { ...last, ...fields });
   },
 };

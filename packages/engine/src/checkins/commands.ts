@@ -1,5 +1,5 @@
 import { hashText } from "../bots/files.ts";
-import { canPause } from "./helper.ts";
+import { canPause, helperRemovalMark } from "./helper.ts";
 import { NO_TEAM_FILES, teamChatRefusal, teamHold, teamTargetRefusal } from "./team-target.ts";
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { proposalReceipt } from "../briefs/propose.ts";
@@ -1127,9 +1127,12 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if (!isOffered(state.bot(checkIn.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     if (!skip) {
       // A pause leaves no time to move back, and a clock change can leave an earlier run due.
-      const fields: Payload = { skipAt: null, changeId: newId() };
+      // Undo changes the revision, but leaves a helper's removal free to resume the routine.
+      const mark = helperRemovalMark(checkIn);
+      const changeId = (mark ?? "") + newId();
+      const fields: Payload = { skipAt: null, changeId };
       if (checkIn.nextRunAt !== null && slot < checkIn.nextRunAt) fields.nextRunAt = slot;
-      return { events: [changed(checkIn, fields)], effects: [] };
+      return { events: [changed(checkIn, fields)], effects: [], ...(mark && { made: [changeId] }) };
     }
     if (checkIn.skipAt !== undefined && checkIn.skipAt > command.at)
       return { refused: "This routine already has a run set to skip." };

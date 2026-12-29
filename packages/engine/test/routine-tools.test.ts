@@ -287,6 +287,49 @@ describe("a bot's tools for its own routines", () => {
     expect(e.undo(said!.id)).toBe(ALREADY_UNDONE);
   });
 
+  it.each([false, true])(
+    "#6513: restoring a helper respects the lead's skipped time (Undo during removal %s)",
+    async (undo) => {
+      const e = await engine();
+      const members = ["ada", "bo"].map((botId) => ({ botId, role: "" }));
+      const teamId = e.commit("botTeam.create", { name: "Harbour", leadBotId: "ada", members })
+        .receipt.made[0]!;
+      const taskId = e.commit("botTeam.chat", { teamId }).receipt.made[0]!;
+      const checkInId = e.commit("checkin.schedule", {
+        botId: "ada",
+        taskId,
+        text: "Check the tide.",
+        schedule: DAILY_8,
+        target: "one-task",
+      }).receipt.made[0]!;
+      const slot = e.checkIn(checkInId)!.nextRunAt!;
+      const choose = (skip: boolean) =>
+        e.commit("checkin.skip", {
+          checkInId,
+          slot,
+          skip,
+          ifChange: e.checkIn(checkInId)!.changeId,
+        }).receipt;
+      expect(choose(true).error).toBeNull();
+      const following = e.checkIn(checkInId)!.nextRunAt!;
+      expect(following).toBeGreaterThan(slot);
+      e.commit("bot.settle", { botId: "bo", work: "remove", ok: true, entry: "bo-1" });
+      expect(e.checkIn(checkInId)).toMatchObject({ enabled: false, pausedReason: "team" });
+      if (undo) {
+        const before = e.checkIn(checkInId)!.changeId;
+        const receipt = choose(false);
+        expect(receipt.error).toBeNull();
+        expect(receipt.made[0]).not.toBe(before);
+        expect(e.checkIn(checkInId)).toMatchObject({ changeId: receipt.made[0], enabled: false });
+      }
+      e.commit("bot.settle", { botId: "bo", work: "restore", ok: true });
+      expect(e.checkIn(checkInId)).toMatchObject({
+        enabled: true,
+        nextRunAt: undo ? slot : following,
+      });
+    },
+  );
+
   it("#6783: the lead's pause_routine survives Undo of a helper deletion until the pause itself is undone", async () => {
     const e = await engine();
     const members = ["ada", "bo"].map((botId) => ({ botId, role: "" }));
