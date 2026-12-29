@@ -30,6 +30,7 @@ export class OpenAsks {
       status: "open",
       ...(part.action === undefined ? {} : { action: part.action }),
       ...(part.secret && { secret: true as const }),
+      ...(part.kind === "question" && !part.freeText && { optionsOnly: true as const }),
       ...(ask.itemId === undefined ? {} : { itemId: ask.itemId }),
       ...part.details,
     }));
