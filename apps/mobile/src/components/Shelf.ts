@@ -113,7 +113,8 @@ export function useShelf(chat: {
       attached.get(key).length === 0 &&
       now.replying === null;
     if (!empty) return note(messageId, SHELF_WORDS.notEmpty);
-    const replyToId = now.transcript?.outbox.find((each) => each.id === messageId)?.replyToId;
+    const waiting = now.transcript?.outbox.find((each) => each.id === messageId);
+    const replyToId = waiting?.replyToId;
     const pressed = drafts.pressed(messageId);
     if ((replyToId || pressed?.quote) && !now.replies)
       return note(messageId, SHELF_WORDS.questionOpen);
@@ -141,7 +142,7 @@ export function useShelf(chat: {
     const taking = { type: "takeBackMessage", key: now.taskKey, messageId } as const;
     const out = await (
       engine
-        ? takeOut({ send, drafts }, key, taking, pressed)
+        ? takeOut({ send, drafts }, key, taking, pressed, waiting?.createdAt)
         : send(taking).then((back) => ({ back, editId: undefined }))
     ).catch((error: unknown) => {
       copies.discard();

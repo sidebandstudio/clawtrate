@@ -142,6 +142,8 @@ export type KeptEdit = {
   quotes: readonly ReplyQuote[];
   /** The app it is about. */
   app?: string | null;
+  /** When it was written. */
+  at?: number;
 };
 
 /**
@@ -237,7 +239,10 @@ export type Drafts = {
   keepEdit(key: string, edit: KeptEdit): Promise<boolean>;
   /** The answer to the Edit `id` was lost: its message may be out of its chat, and not in the box. */
   editLost(id: string): void;
-  /** Those of the draft `key` whose answer was lost, here or before iOS ended the app. */
+  /**
+   * Those of the draft `key` whose answer was lost, here or before iOS ended the app, the newest
+   * message first: each comes back ahead of the one before it.
+   */
   lostEdits(key: string): readonly KeptEdit[];
   /**
    * The Edit `id` is over; `back`, its words and files come back first in its draft, in the same
@@ -419,7 +424,7 @@ function parse(value: string | null): Kept {
           : [];
       }),
       edits: (Array.isArray(kept.edits) ? kept.edits : []).flatMap((each): Kept["edits"] => {
-        const [key, id, message, text, chip, taskKeys, app, files, quotes] = Array.isArray(each)
+        const [key, id, message, text, chip, taskKeys, app, files, quotes, at] = Array.isArray(each)
           ? each
           : [];
         if (!words(key) || !words(id) || !words(message) || typeof text !== "string") return [];
@@ -428,6 +433,7 @@ function parse(value: string | null): Kept {
           ...(words(app) && { app }),
           files: Array.isArray(files) ? files.flatMap(keptFileOf) : [],
           quotes: quotesOf(quotes),
+          ...(typeof at === "number" && { at }),
         };
         return [[key, kept]];
       }),
@@ -640,6 +646,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
                   edit.app ?? null,
                   edit.files.map(fileRow),
                   edit.quotes,
+                  edit.at,
                 ]),
               }),
               // How many files went with them once the engine has those: until then the files are
@@ -1302,7 +1309,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       const before = edits.get(edit.id);
       edits.set(edit.id, { key, edit, lost: false });
       return write((stored) => {
-        if (stored) return;
+        // Over meanwhile, as with its chat deleted: nothing to go back to.
+        if (stored || edits.get(edit.id)?.edit !== edit) return;
         if (before) edits.set(edit.id, before);
         else edits.delete(edit.id);
         // What else that write held is written without it.
@@ -1316,7 +1324,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       notify();
     },
     lostEdits: (key) =>
-      [...edits.values()].flatMap((each) => (each.lost && each.key === key ? [each.edit] : [])),
+      [...edits.values()]
+        .flatMap((each) => (each.lost && each.key === key ? [each.edit] : []))
+        .sort((a, b) => (b.at ?? 0) - (a.at ?? 0)),
     editEnded: (id, back = false) => {
       const each = edits.get(id);
       if (!each) return null;

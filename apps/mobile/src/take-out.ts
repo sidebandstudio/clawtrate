@@ -10,19 +10,21 @@ import type { Runtime } from "./runtime.ts";
 export const NOT_KEPT = "The message couldn't be saved here first, so it stays as it was.";
 
 /**
- * Takes it out for the draft `key`, as it was `pressed` here when that is known, and says what came
- * back and the id its copy is kept under (`putEditBack`). Throws when it stays, and when the answer
- * was lost (`unsureSend`), with its copy left to be asked for.
+ * Takes it out for the draft `key`, as it was `pressed` here and when it was `written` where those
+ * are known, and says what came back and the id its copy is kept under (`putEditBack`). Throws when
+ * it stays, and when the answer was lost (`unsureSend`), with its copy left to be asked for.
  */
 export async function takeOut(
   { send, drafts }: Pick<Runtime, "send" | "drafts">,
   key: string,
   command: Extract<BridgeCommand, { type: "takeBackMessage" }>,
   pressed: Pressed | null = null,
+  written?: number,
 ) {
   // Taken out before with its answer lost, and waiting still: again under the same id, which the
   // engine answers once and for all, so there is one copy of it.
-  const again = drafts.lostEdits(key).find(({ message }) => message === command.messageId);
+  const lost = drafts.lostEdits(key);
+  const again = lost.find(({ message }) => message === command.messageId);
   const editId = again?.id ?? randomId();
   const look = await send({ ...command, look: true });
   const at = Date.now();
@@ -38,6 +40,8 @@ export async function takeOut(
     })),
     quotes: look.quotes ?? [],
     ...(look.app && { app: look.app }),
+    // An engine that doesn't say: before those taken already, as the newest is taken first.
+    at: look.at ?? written ?? again?.at ?? Math.min(at, ...lost.map((each) => each.at ?? at)) - 1,
   });
   if (!kept) throw new Error(NOT_KEPT);
   try {

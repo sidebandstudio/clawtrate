@@ -192,6 +192,42 @@ it("#6526: an Edit whose answer was lost brings back the app its message was abo
   expect(next.app(key)).toBe("lifts");
 });
 
+it("#6319: messages whose answers were lost are asked for newest first, also after a launch", async () => {
+  const storage = memoryStorage();
+  const first = createDrafts(storage);
+  await first.ready;
+  const key = `gw-1|${TASK}`;
+  const none = { chip: null, taskKeys: [], files: [], quotes: [] };
+  await first.keepEdit(key, { ...none, id: "e1", message: "m1", text: "One", at: 1 });
+  await first.keepEdit(key, { ...none, id: "e2", message: "m2", text: "Two", at: 2 });
+  const next = createDrafts(storage);
+  await next.ready;
+  expect(next.lostEdits(key).map(({ text }) => text)).toEqual(["Two", "One"]);
+});
+
+it("#6319: a second try the store refuses keeps the copy from before, and none that is over meanwhile", async () => {
+  const storage = memoryStorage();
+  const drafts = createDrafts(storage);
+  await drafts.ready;
+  const key = `gw-1|${TASK}`;
+  const edit = {
+    ...{ id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] },
+    ...{ files: [], quotes: [] },
+  };
+  await drafts.keepEdit(key, edit);
+  drafts.editLost("e1");
+  const { set } = storage;
+  storage.set = () => Promise.reject(new Error("full"));
+  expect(await drafts.keepEdit(key, { ...edit })).toBe(false);
+  expect(drafts.lostEdits(key)).toEqual([edit]);
+  const again = drafts.keepEdit(key, { ...edit });
+  drafts.editEnded("e1", true);
+  expect(await again).toBe(false);
+  storage.set = set;
+  expect(drafts.lostEdits(key)).toEqual([]);
+  expect(drafts.get(key)).toBe("Later");
+});
+
 describe("words an answer set aside", () => {
   const key = `gw-1|${TASK}`;
   const held = async (storage: ReturnType<typeof memoryStorage>) => {

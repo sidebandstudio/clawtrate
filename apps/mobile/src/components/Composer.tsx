@@ -1393,38 +1393,38 @@ export function Composer({
   // in the box, once; one that began to run stays in the chat. Unanswered, it is asked for again on
   // the next connection, and after `UNSURE_MS` of asking with a connection its words come back as
   // one that may have arrived, as the Mac's do, and it is asked for no more.
-  const lostEdits = useSyncExternalStore(drafts.subscribe, () => drafts.lostEdits(draftKey).length);
+  // One at a time, the newest message first, so an answer that comes late can't change their order.
+  const lostEdit = useSyncExternalStore(drafts.subscribe, () => drafts.lostEdits(draftKey)[0]?.id);
   useEffect(() => {
-    if (!taskKey || !connected || wait !== null || lostEdits === 0) return;
+    const edit = drafts.lostEdits(draftKey)[0];
+    if (!taskKey || !connected || wait !== null || !edit || edit.id !== lostEdit) return;
+    const { id, message } = edit;
     const place = { gatewayId: connection.gatewayId, taskKey };
-    for (const { id, message } of drafts.lostEdits(draftKey))
-      void send({ type: "findSent", key: taskKey, sendId: id, edit: message }).then(
-        ({ found }) => {
-          // An answer after the wait ran out finds its words in the box already.
-          if (found === "sent") drafts.editEnded(id);
-          else if (putEditBack({ drafts, attached }, draftKey, place, id))
-            setNotice({
-              title: W.takenBack,
-              reason: reasonBack(drafts, draftKey, null),
-              quiet: true,
-            });
-        },
-        () => {},
-      );
+    void send({ type: "findSent", key: taskKey, sendId: id, edit: message }).then(
+      ({ found }) => {
+        // Over already after the wait ran out, or no longer the first: then it is asked for again.
+        if (drafts.lostEdits(draftKey)[0]?.id !== id) return;
+        if (found === "sent") drafts.editEnded(id);
+        else if (putEditBack({ drafts, attached }, draftKey, place, id))
+          setNotice({
+            title: W.takenBack,
+            reason: reasonBack(drafts, draftKey, null),
+            quiet: true,
+          });
+      },
+      () => {},
+    );
     const clock = setInterval(() => {
-      for (const { id } of drafts.lostEdits(draftKey)) {
-        const waited = (unanswered.get(id) ?? 0) + TICK_MS;
-        unanswered.set(id, waited);
-        if (waited < UNSURE_MS) continue;
-        putEditBack({ drafts, attached }, draftKey, place, id);
-        setNotice({
-          title: W.unsure,
-          reason: reasonBack(drafts, draftKey, W.mayHaveArrived, true),
-        });
-      }
+      const waited = (unanswered.get(id) ?? 0) + TICK_MS;
+      unanswered.set(id, waited);
+      if (waited < UNSURE_MS || !putEditBack({ drafts, attached }, draftKey, place, id)) return;
+      setNotice({
+        title: W.unsure,
+        reason: reasonBack(drafts, draftKey, W.mayHaveArrived, true),
+      });
     }, TICK_MS);
     return () => clearInterval(clock);
-  }, [taskKey, connected, connection.gatewayId, wait, draftKey, lostEdits, drafts, attached, send]);
+  }, [taskKey, connected, connection.gatewayId, wait, draftKey, lostEdit, drafts, attached, send]);
 
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.

@@ -1737,6 +1737,37 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     expect(field(drawn).props.value).toBe("Then the backups");
   });
 
+  it("#6319: with two answers lost, the newer message is asked for alone first, so both are back in the order they were written", async () => {
+    const task = await opened();
+    const drawn = await draw(task);
+    await working(drawn, task);
+    await task.start("First of all");
+    await task.start("And this");
+    await settle(() => queued(task).length === 2);
+    const draft = draftKey(task.chat.me.client.state.connection, task.chat.key);
+    task.chat.held.hold((frame) => frame.t === "result");
+    await act(async () => {
+      for (const [at, { id, text }] of task.transcript().outbox.entries()) {
+        const none = { chip: null, taskKeys: [], files: [], quotes: [] };
+        await drawn.drafts.keepEdit(draft, {
+          ...none,
+          id: `e-${id}`,
+          message: id,
+          text,
+          at,
+        });
+      }
+    });
+    const [older, newer] = task.transcript().outbox.map(({ id }) => id);
+    await act(async () => [newer, older].forEach((id) => drawn.drafts.editLost(`e-${id}`)));
+    await settle(() => task.chat.held.waiting().length > 0);
+    expect(of(drawn, "findSent")).toMatchObject([{ edit: newer }]);
+    await act(() => task.chat.held.release());
+    await settle(() => drawn.drafts.lostEdits(draft).length === 0);
+    expect(field(drawn).props.value).toBe("First of all\nAnd this");
+    expect(queued(task)).toEqual([]);
+  });
+
   it("#6526: unanswered for two minutes with a connection, its words come back once as one that may have arrived, and are asked for no more; a late answer puts nothing back again", async () => {
     const task = await opened();
     const asked: Promise<unknown>[] = [];
