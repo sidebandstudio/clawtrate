@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD, DECLINES } from "@clawtrate/agents";
-import { FOLLOW_LOOK_MS, type AgentWork } from "./agents/setup.ts";
+import { FOLLOW_LOOK_MS, type AgentWork, type SubscriptionLook } from "./agents/setup.ts";
 import {
   appSettingChange,
   isAppSettingKey,
@@ -213,6 +213,9 @@ import {
 } from "./wire/protocol.ts";
 import type {
   AgentRequest,
+  AgentState,
+  HelpAnswer,
+  ShellAgent,
   AskEndKind,
   RefusalKind,
   BotAgent,
@@ -602,6 +605,34 @@ export type OwnerCall =
 
 /** The call by which a connection says what its app understands, before a task is sent to it. */
 const UNDERSTANDS = "connection.understands";
+
+// Earlier apps know "unknown" means the program is there but its readiness is unclear.
+// Keep the subscription's separate plan evidence. Never report a missing sign-in.
+function earlierSignIn<T extends { state: AgentState } | undefined>(row: T): T {
+  return row?.state === "needs-plan" ? { ...row, state: "unknown" } : row;
+}
+
+function earlierPlanAnswer(kind: string, value: unknown): unknown {
+  if (kind === "agents.look") {
+    const look = value as SubscriptionLook | { agents: ShellAgent[] };
+    return "agents" in look
+      ? { ...look, agents: look.agents.map(earlierSignIn) }
+      : earlierSignIn(look);
+  }
+  if (kind === "help.check") {
+    const help = value as HelpAnswer;
+    const computer = help.bot?.computer;
+    return {
+      ...help,
+      agents: help.agents.map(earlierSignIn),
+      ...(computer?.program === "needs-plan" && {
+        bot: { ...help.bot, computer: { ...computer, program: "unknown" } },
+      }),
+    };
+  }
+  return value;
+}
+
 /** The call by which a connection says no one reads a task it follows, or reads it again. */
 const UNSEEN = "task.unseen";
 const PRESENT = "task.present";
@@ -717,6 +748,8 @@ interface Connection {
    * mark (`older-view.ts`). Only reads carry it, so it may change at any time.
    */
   dailyNotRun: boolean;
+  /** The app distinguishes a missing paid plan from a missing sign-in. */
+  needsPlan: boolean;
   /** The app asked for each turn's own noBrief mark before reading any task. */
   briefOutcomes: boolean;
   /**
@@ -1267,10 +1300,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...each,
           ...(member && { limits: null }),
           ...(home !== undefined && seesFolders(connection) && { home }),
-          ...programs?.signInOf(each),
+          ...(connection.needsPlan
+            ? programs?.signInOf(each)
+            : earlierSignIn(programs?.signInOf(each))),
         })),
         // An app without the owner's scope signs in by code (`seesAccounts` is that scope).
-        ...(programs === undefined ? {} : { agents: programs.list(!seesAccounts(connection)) }),
+        ...(programs === undefined
+          ? {}
+          : {
+              agents: programs
+                .list(!seesAccounts(connection))
+                .map((row) => (connection.needsPlan ? row : earlierSignIn(row))),
+            }),
         offered: [...AGENTS],
         runsOnItsOwn: options.runsOnItsOwn === true,
         reviewsStarts: true as const,
@@ -1280,7 +1321,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(onlyReads && { onlyReads: true as const }),
         // With remote turns off too: a bot on one can still be brought back here.
         ...(managing && {
-          machines: shellMachines(connection.kinds),
+          machines: shellMachines(connection),
           ...(machines && { botsElsewhere: true as const }),
           membersCanChat: bots.some((bot) => bot.status !== "removed" && !cant(bot)),
         }),
@@ -1389,7 +1430,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * brings its own engine's bots here now, whether a bot there can send a file, which agents' bots
    * can't ask before changes there yet, and the mark of the models its programs list.
    */
-  const shellMachines = (kinds: ReadonlySet<string>): ShellMachine[] =>
+  const shellMachines = ({ kinds, needsPlan }: Connection): ShellMachine[] =>
     devices.list(deviceConnected, "machines").map((machine) => {
       const sendsFiles = machines?.sendsFiles(machine.id);
       const modelsMark = machines?.allModels(machine.id)?.mark ?? undefined;
@@ -1412,7 +1453,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           const cant = tooOldToAsk(machine.id, agent);
           return {
             agent: agent as BotAgent,
-            state,
+            state: !needsPlan && state === "needs-plan" ? ("unknown" as const) : state,
             ...(cant.length > 0 && { tooOldToAsk: cant }),
           };
         });
@@ -2228,6 +2269,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       standing(connection.scopes ?? [], connection.deviceId),
       seesPeople(connection),
       whoseLinks(connection),
+      connection.needsPlan,
       [...connection.kinds].sort(),
     ]
       .map(String)
@@ -3250,6 +3292,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.briefOutcomes !== undefined && typeof payload.briefOutcomes !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.needsPlan !== undefined && typeof payload.needsPlan !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.dailyNotRun !== undefined && typeof payload.dailyNotRun !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -3311,15 +3356,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.appSettings = new Set(appSettings);
       carriesAppSettings(connection);
     }
+    let changed = false;
+    if (payload.needsPlan !== undefined && connection.needsPlan !== payload.needsPlan) {
+      connection.needsPlan = payload.needsPlan;
+      changed = true;
+    }
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
       const kinds = new Set((named as string[]).filter(isKnown));
-      const changed =
+      changed ||=
         kinds.size !== connection.kinds.size ||
         [...kinds].some((each) => !connection.kinds.has(each));
       connection.kinds = kinds;
-      if (changed && takesShell(connection)) sendShell(connection);
     }
+    if (changed && takesShell(connection)) sendShell(connection);
     return {
       t: "answer",
       id,
@@ -3333,6 +3383,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.progress === undefined ? {} : { progress: connection.progress }),
         ...(payload.mailFiles === undefined ? {} : { mailFiles: connection.mailFiles }),
         ...(payload.briefOutcomes === undefined ? {} : { briefOutcomes: connection.briefOutcomes }),
+        ...(payload.needsPlan === undefined ? {} : { needsPlan: connection.needsPlan }),
         ...(payload.dailyNotRun === undefined ? {} : { dailyNotRun: connection.dailyNotRun }),
         ...(payload.t3Code === undefined ? {} : { t3Code: connection.t3Code }),
         ...(payload.drafts === undefined ? {} : { drafts: connection.drafts }),
@@ -4191,11 +4242,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                       : connection.dailyNotRun
                         ? answer.value
                         : viewCheckIns(frame.kind, answer.value);
+          const readable = listed
+            ? answerForKinds(frame.kind, value, connection.kinds, left, agentOf)
+            : value;
           return {
             ...answer,
-            value: listed
-              ? answerForKinds(frame.kind, value, connection.kinds, left, agentOf)
-              : value,
+            value: connection.needsPlan ? readable : earlierPlanAnswer(frame.kind, readable),
           };
         };
         const save: FileSave | undefined =
@@ -4354,6 +4406,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       progress: false,
       mailFiles: false,
       dailyNotRun: false,
+      needsPlan: false,
       briefOutcomes: false,
       t3Code: false,
       drafts: false,

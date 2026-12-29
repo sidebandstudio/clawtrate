@@ -3564,6 +3564,8 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
 export type AgentState =
   | "looking"
   | "ready"
+  /** Signed in, but this subscription needs a paid plan to run bots. */
+  | "needs-plan"
   | "not-signed-in"
   | "not-found"
   | "unchecked"

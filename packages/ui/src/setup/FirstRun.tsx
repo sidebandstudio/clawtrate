@@ -35,6 +35,7 @@ import { foundByProduct, type ChosenNote, type Found } from "../import/run.ts";
 import { BRING_WORDS as B, foundWords } from "../import/words.ts";
 import { useBridge, useClawtrateSelector, shallowEqual } from "../bridge.tsx";
 import { providerName } from "../bots/runs-on-words.ts";
+import { canAnswer } from "../bots/words.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { CommandText } from "../CommandText.tsx";
@@ -243,7 +244,10 @@ const subscriptionRow = (row: EngineAgent, account: GatewayAccount): EngineAgent
  */
 const ownRow = (row: EngineAgent, account: GatewayAccount): EngineAgent => ({
   ...subscriptionRow(row, account),
-  state: account.ownSignIn === "ready" ? "ready" : "not-signed-in",
+  state:
+    account.ownSignIn === "needs-plan" || account.ownSignIn === "ready"
+      ? account.ownSignIn
+      : "not-signed-in",
   lookedAt: account.ownLookedAt ?? null,
 });
 
@@ -1469,9 +1473,17 @@ export function FirstRun({
         ?.querySelector(`[data-agent="${opened}"]`)
         ?.scrollIntoView?.({ block: "nearest" });
   }, [opened]);
-  const agents = [...given].sort(
-    (a, b) => place(a.agent) - place(b.agent) || ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent),
-  );
+  // An earlier engine can report the missing plan on the default account alone.
+  const agents = given
+    .map((row): EngineAgent =>
+      row.state === "ready" &&
+      accounts.some((each) => each.id === `${row.agent}:${row.agent}` && each.namesNoPaidPlan)
+        ? { ...row, state: "needs-plan" }
+        : row,
+    )
+    .sort(
+      (a, b) => place(a.agent) - place(b.agent) || ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent),
+    );
   /** After Set up both: the rows still to open, in order. */
   const [queue, setQueue] = useState<EngineAgentKind[]>([]);
   const [done, setDone] = useState<Partial<Record<EngineAgentKind, Done>>>({});
@@ -1516,9 +1528,10 @@ export function FirstRun({
     const followed = press && followSetUp(each, press);
     if (followed !== undefined && followed !== press) mark(each.agent, followed);
   }
-  // An open row that is Ready closes; after Set up both, the next one opens at its step.
-  if (open !== null && isReady(find(open))) {
-    setOpen(queue.find((each) => each !== open && !isReady(find(each))) ?? null);
+  // Signing in can finish without a paid plan. Continue with the next program in either case.
+  const doneHere = (row: EngineAgent | undefined) => isReady(row) || row?.state === "needs-plan";
+  if (open !== null && doneHere(find(open))) {
+    setOpen(queue.find((each) => each !== open && !doneHere(find(each))) ?? null);
     setQueue(queue.filter((each) => each !== open));
   }
 
@@ -1553,7 +1566,7 @@ export function FirstRun({
     const was = done[row.agent]?.signIn;
     return (
       !byCode(row.agent) &&
-      !isReady(row) &&
+      !doneHere(row) &&
       (row.signingIn || was === "pending" || was === "started" || was === "running")
     );
   };
@@ -1561,7 +1574,7 @@ export function FirstRun({
   const cancelledHere = (row: EngineAgent) => {
     const own = done[row.agent]?.cancelled;
     if (own === undefined || row.lastSignInId === undefined) return false;
-    if (stops.of(row.agent) || waitsHere(row) || isReady(row)) return false;
+    if (stops.of(row.agent) || waitsHere(row) || doneHere(row)) return false;
     return own.id !== undefined && row.lastSignInId === own.id
       ? row.lastSignIn === "not-finished"
       : row.lastSignInId === own.before;
@@ -1668,6 +1681,14 @@ export function FirstRun({
   const ready = agents.some(
     (each) =>
       isReady(each) ||
+      (each.state === "needs-plan" &&
+        !isOff(each) &&
+        accounts.some(
+          (account) =>
+            account.provider === each.agent &&
+            account.ownSignIn === "ready" &&
+            canAnswer(account, computer),
+        )) ||
       (BY_HAND.includes(each.agent) &&
         each.state === "unknown" &&
         each.freeModels === undefined &&
@@ -1678,7 +1699,7 @@ export function FirstRun({
   /** The one white button before one is Ready: the open row's step, else the first row's. */
   const lead = ready
     ? null
-    : (open ?? listed.find((each) => each.state !== "looking" && each.state !== "ready")?.agent);
+    : (open ?? listed.find((each) => each.state !== "looking" && !doneHere(each))?.agent);
 
   // Bring your bots over: shown when bots are found; also when OpenClaw there has none, on a
   // machine's ready page or with Choose folder on this Mac. It opens once one agent is ready.
@@ -2152,7 +2173,7 @@ export function FirstRun({
         </Button>
       );
     } else {
-      line = W.unchecked(facts.name);
+      line = state === "needs-plan" ? W.needsPlan : W.unchecked(facts.name);
       end = (
         <Button primary={lead === agent} onClick={() => checkAgain(agent)}>
           {W.checkAgain}
@@ -2176,7 +2197,7 @@ export function FirstRun({
 
   /** On home: one that waits, or whose Cancel the engine hasn't confirmed. */
   const onHome = (row: EngineAgent) =>
-    waitsHere(row) || (!byCode(row.agent) && !isReady(row) && stops.of(row.agent) !== undefined);
+    waitsHere(row) || (!byCode(row.agent) && !doneHere(row) && stops.of(row.agent) !== undefined);
   const waitingRow = agents.find(onHome);
   const waitsOnHome = home !== undefined && waitingRow !== undefined;
   const onWaiting = home?.onWaiting;
@@ -2258,11 +2279,13 @@ export function FirstRun({
               <p className="fr-grow fr-line" role="status">
                 {status === "looking"
                   ? W.checking(name)
-                  : status === "ready"
-                    ? W.ready
-                    : signedOut
-                      ? W.notSignedIn
-                      : W.unchecked(name)}
+                  : status === "needs-plan"
+                    ? W.needsPlan
+                    : status === "ready"
+                      ? W.ready
+                      : signedOut
+                        ? W.notSignedIn
+                        : W.unchecked(name)}
               </p>
               {status !== "looking" && status !== "ready" && (
                 <Button primary onClick={repair.checkAgain}>

@@ -2499,6 +2499,29 @@ describe("a sign-in", () => {
   };
   const FAILED = { status: "failed", failureKind: "not-signed-in", failureMessage: "No." };
 
+  it("#7464: Setup and fresh and cached looks agree when signed-in Claude Code needs a paid plan", async () => {
+    const e = unpaid();
+    const own = { id: "claude", agent: "claude", isDefault: true } as const;
+    await e.look(null);
+    expect(e.entry("claude").state).toBe("needs-plan");
+    expect(e.work.signInOf(own)).toMatchObject({ state: "needs-plan", namesNoPaidPlan: true });
+    expect(e.work.isSignedIn("claude")).toBe(true);
+    const { id } = e.addSubscription("claude");
+    for (const subscription of ["claude", id]) {
+      for (const fresh of [true, false])
+        expect(
+          await e.call("agents.look", { subscription, ...(fresh && { fresh }) }),
+        ).toMatchObject({
+          value: { state: "needs-plan" },
+        });
+    }
+    await e.look("pro");
+    expect(e.entry("claude")).toMatchObject({ state: "ready", plan: "pro" });
+    expect(e.work.signInOf({ ...own, id, isDefault: false })?.state).toBe("needs-plan");
+    await e.look(null);
+    expect(e.entry("claude").state).toBe("ready");
+  });
+
   it("#7464: an account for which no paid plan was ever named is said so, also after a run on it failed", async () => {
     const e = unpaid();
     expect(e.said()).toBe(false);
@@ -3162,6 +3185,18 @@ describe("a look cut short", () => {
   const MODEL = { id: "m-1", name: "M one", isDefault: true, efforts: [], fast: false };
   const never = () => new Promise<AgentLook>(() => {});
   const failing = () => Promise.reject(new Error("The program could not be started."));
+
+  it("#7464: a failed check cannot turn a missing paid plan into Ready", async () => {
+    const { work, entry, look } = stubbed();
+    look.next = async () => ({ found: true, signedIn: true, noPlanNamed: true });
+    await work.lookAll();
+    look.next = failing;
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({ state: "needs-plan", checkFailed: "failed" });
+    expect(work.signInOf({ id: "claude", agent: "claude", isDefault: true })).not.toHaveProperty(
+      "namesNoPaidPlan",
+    );
+  });
 
   it("keeps a finished ready look's state, plan and models through one cut short, failed or that could not look", async () => {
     const { work, clock, entry, look } = stubbed();

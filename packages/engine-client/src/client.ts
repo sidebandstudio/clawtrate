@@ -285,6 +285,8 @@ export type EngineClientOptions = {
    * itself: without it the engine sends the request without the draft.
    */
   showsDrafts?: boolean;
+  /** Setup can show a signed-in program that needs a paid plan. */
+  showsNeedsPlan?: boolean;
   /**
    * The app reads which of a bot's words were on the way to its answer (`TranscriptItem.progress`),
    * as a call does to leave them out of what it reads aloud. An app says so for itself: without it
@@ -630,6 +632,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsMailFiles = false,
     showsT3Code = false,
     showsDrafts = false,
+    showsNeedsPlan = false,
     readsProgress = false,
     showsServiceWaits = false,
     showsWorkspaces = false,
@@ -1081,6 +1084,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             t3Code: showsT3Code,
             markCode: showsMarkCode,
             drafts: showsDrafts,
+            ...(showsNeedsPlan && { needsPlan: true }),
             parts: true,
           },
         });

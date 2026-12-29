@@ -60,7 +60,7 @@ function statusOf(
   agentHeld: GatewayAccount | undefined,
 ) {
   const found = shell.agents?.find((each) => each.agent === agent);
-  if (found === undefined || found.state === "ready") return "ok";
+  if (found === undefined || found.state === "ready" || found.state === "needs-plan") return "ok";
   if (found.state === "looking") return (held ?? agentHeld)?.status ?? null;
   if (found.state === "unchecked") return "unchecked";
   // There, and nothing says whether it is signed in: neither signed out nor missing.

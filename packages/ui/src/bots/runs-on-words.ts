@@ -428,7 +428,13 @@ export function usedUpOf(
 export function canStartOn(account: GatewayAccount, now: number): boolean {
   const usedUp =
     account.out !== undefined && (account.out.until === null || account.out.until > now);
-  return !usedUp && !signedOut(account) && !ownSignedOut(account) && !account.homeChanged;
+  return (
+    !account.namesNoPaidPlan &&
+    !usedUp &&
+    !signedOut(account) &&
+    !ownSignedOut(account) &&
+    !account.homeChanged
+  );
 }
 
 /**

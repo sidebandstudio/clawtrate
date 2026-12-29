@@ -1603,7 +1603,14 @@ export type SignInAccount = "google" | "github" | "builder-id";
  */
 export type EngineAgent = {
   agent: EngineAgentKind;
-  state: "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
+  state:
+    | "looking"
+    | "ready"
+    | "needs-plan"
+    | "not-signed-in"
+    | "not-found"
+    | "unchecked"
+    | "unknown";
   /** Why the last look didn't finish, while it is the last; it says nothing of the sign-in. */
   checkFailed?: "timed-out" | "failed" | "could-not-look";
   /**

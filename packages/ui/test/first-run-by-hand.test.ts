@@ -67,6 +67,16 @@ const openCodeRow = (html: string) => {
   return start === -1 ? null : html.slice(start, html.indexOf("</li>", start));
 };
 
+it("#7464: Setup shows Needs a paid plan without a green dot and waits for a usable program", () => {
+  const html = page(null, true, { claude: "needs-plan", codex: "not-signed-in" });
+  expect(html).toContain("Needs a paid plan");
+  expect(html).not.toMatch(/fr-dot|>Ready<|Your Claude plan/);
+  expect(html).toContain(`disabled="">${W.start}<`);
+  const other = page(null, true, { claude: "needs-plan", codex: "ready" });
+  expect(other).toContain("Needs a paid plan");
+  expect(other).toContain(`data-variant="primary">${W.start}<`);
+});
+
 describe("OpenCode on the first-run page", () => {
   it("is listed once it is on the computer, after Claude Code and Codex; until then it folds under More agents, closed", () => {
     for (const first of [true, false])

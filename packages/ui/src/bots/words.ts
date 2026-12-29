@@ -230,6 +230,7 @@ export function engineState(account: GatewayAccount, computer: string): string |
   if (account.programUntried !== undefined)
     return `Version ${account.programUntried} doesn't work yet`;
   if (needsSignIn(account)) return "Not signed in";
+  if (account.namesNoPaidPlan) return "Needs a paid plan";
   if (account.freeModels === "offered") return NOT_SET_UP;
   return null;
 }
@@ -310,6 +311,7 @@ export function engineCreateLine(
   if (chosen.programUntried !== undefined && chosen.status !== "not-found")
     return `${agent} ${chosen.programUntried} can't run this bot yet.`;
   const signedOut = `${named ?? agent} isn't signed in on ${computer}, so it can't run this bot.`;
+  if (chosen.namesNoPaidPlan) return `${named ?? agent} needs a paid plan to run this bot.`;
   if (needsSignIn(programOnly(chosen))) return signedOut;
   const own = ownProblem(chosen);
   if (chosen.status === "not-found" || own === "not-found")
@@ -635,6 +637,7 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
   const eligible = accounts.accounts.filter(
     (account) =>
       account.keptBy === null &&
+      !account.namesNoPaidPlan &&
       account.freeModels !== "offered" &&
       account.programNeeds !== "runs" &&
       account.programUntried === undefined &&

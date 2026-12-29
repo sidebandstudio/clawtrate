@@ -123,7 +123,7 @@ export type GatewayAccount = {
    * found it: `unchecked` until one has finished. Absent on an agent's own, whose `status` is its
    * agent's, and from an engine that doesn't say.
    */
-  ownSignIn?: "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
+  ownSignIn?: Exclude<EngineAgent["state"], "looking">;
   /** With `ownSignIn` `not-signed-in`: its program couldn't be reached, so it isn't confirmed. */
   ownSignedOutBecause?: "unreachable";
   /** With `ownSignIn`: one added in Clawtrate that the engine knows was never signed in. */
