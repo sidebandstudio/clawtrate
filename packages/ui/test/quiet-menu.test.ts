@@ -127,6 +127,7 @@ async function open(
   const disk = () => rowOf("task", "data-key", DISK);
   const items = () => all((node) => node.props["role"] === "menuitem");
   const item = (name: string) => items().find((node) => textOf(node).startsWith(name));
+  const dialog = () => all((node) => node.props["role"] === "dialog")[0];
   const press = async (name: string) => {
     const button =
       item(name) ?? all((node) => node.type === "button" && textOf(node) === name).at(-1);
@@ -145,7 +146,9 @@ async function open(
     },
     choices: () => items().map((node) => textOf(node)),
     menuText: () => all((node) => node.props["role"] === "menu").map((node) => textOf(node))[0],
-    dialog: () => all((node) => node.props["role"] === "dialog")[0],
+    dialog,
+    // UntilField renders its own hint. Read the rendered span, not the dialog's input props.
+    untilHint: () => textOf(dialog()!.findAllByProps({ id: "quiet-until" })[0]!),
     time: (text: string) =>
       act(async () => {
         const field = all((node) => node.props["data-testid"] === "quiet-until-time")[0]!;
@@ -257,7 +260,7 @@ it("#7234: Until… asks for a time, says when that is, and turns nothing off be
   };
   await ask();
   expect(textOf(shown.dialog()!)).toContain("Turn off notifications for Otto");
-  expect(textOf(shown.dialog()!)).toContain("Off until 7 PM");
+  expect(shown.untilHint()).toBe("Off until 7 PM");
   await shown.press("Cancel");
   expect(shown.bells()).toBe(0);
   await ask();
@@ -266,7 +269,7 @@ it("#7234: Until… asks for a time, says when that is, and turns nothing off be
   expect(textOf(shown.dialog()!)).toContain("Choose a time.");
   expect(shown.bells()).toBe(0);
   await shown.time("17:00");
-  expect(textOf(shown.dialog()!)).toContain("Off until tomorrow, 5 PM");
+  expect(shown.untilHint()).toBe("Off until tomorrow, 5 PM");
   await shown.press("Turn off");
   expect(shown.dialog()).toBeUndefined();
   expect(shown.says(shown.otto())).toMatch(/, notifications off until tomorrow, 5 PM$/);
@@ -281,12 +284,12 @@ it("#7234: the end that was read is the one that is kept, and one that has passe
   await shown.press("Notifications");
   await shown.press("Until…");
   await shown.time("17:45");
-  expect(textOf(shown.dialog()!)).toContain("Off until 5:45 PM");
+  expect(shown.untilHint()).toBe("Off until 5:45 PM");
   vi.setSystemTime(new Date(2026, 11, 28, 17, 46));
   await shown.press("Turn off");
   expect(kept).not.toHaveBeenCalled();
   expect(textOf(shown.dialog()!)).toContain("That time has passed. Choose again.");
-  expect(textOf(shown.dialog()!)).toContain("Off until tomorrow, 5:45 PM");
+  expect(shown.untilHint()).toBe("Off until tomorrow, 5:45 PM");
   await shown.press("Turn off");
   const until = new Date(2026, 11, 29, 17, 45).getTime();
   expect(kept.mock.calls).toEqual([[{ botId: "otto" }, { until }]]);
