@@ -103,7 +103,7 @@ struct BlockView: View {
   private func font(_ style: String) -> Font {
     if place.locked {
       switch style {
-      case "hero", "figure", "title": return .system(size: place == .circular ? 16 : 15, weight: .semibold)
+      case "hero", "figure", "headline", "title": return .system(size: place == .circular ? 16 : 15, weight: .semibold)
       case "label": return .system(size: 12, weight: .semibold)
       case "note": return .system(size: 12)
       default: return .system(size: 14)
@@ -112,6 +112,8 @@ struct BlockView: View {
     switch style {
     case "hero": return .custom("Figtree-SemiBold", size: place == .large ? 68 : 54)
     case "figure": return .custom("Figtree-SemiBold", size: place == .large ? 40 : 34)
+    case "headline":
+      return .custom("Figtree-SemiBold", size: place == .large ? 32 : place == .medium ? 26 : 22)
     case "title": return .custom("Figtree-SemiBold", size: place == .large ? 20 : 17)
     case "label": return .custom("Figtree-SemiBold", size: 13)
     case "note": return .custom("Figtree-Regular", size: 12)
@@ -140,7 +142,7 @@ struct BlockView: View {
     case .line: Rectangle().fill(ink.track).frame(height: 1)
     case let .text(words, style, tone, lines):
       Text(words).font(font(style)).foregroundStyle(ink.color(tone)).lineLimit(lines)
-        .minimumScaleFactor(style == "figure" || style == "hero" ? 0.5 : style == "title" ? 0.85 : 1)
+        .minimumScaleFactor(style == "figure" || style == "hero" ? 0.5 : style == "title" || style == "headline" ? 0.8 : 1)
         .fixedSize(horizontal: false, vertical: lines > 1)
     case let .icon(symbol, tone, large):
       let badge = large && !place.locked
@@ -177,9 +179,11 @@ struct BlockView: View {
         child
       }
     }
+    let align = place == .circular ? "center" : align
     if row {
+      // Headings side by side stay level once one side reaches from top to bottom.
       HStack(
-        alignment: align == "start" ? .top : align == "end" ? .lastTextBaseline : .center, spacing: space
+        alignment: align == "start" || items.contains { $0.reaches } ? .top : align == "end" ? .lastTextBaseline : .center, spacing: space
       ) { inside }
     } else {
       VStack(
@@ -254,37 +258,49 @@ struct BlockView: View {
     .accessibilityLabel(points.last.map { "\($0.label) \($0.value.formatted())" } ?? "")
   }
 
-  @ViewBuilder
-  private func chart(_ bars: Bool, _ points: [ShownPoint], _ color: Color, _ ends: Bool) -> some View {
-    let rows = Array(points.enumerated())
+  private func columns(_ values: [Double], _ color: Color) -> some View {
+    let high = max(values.max() ?? 1, 0.001)
+    return GeometryReader { room in
+      HStack(alignment: .bottom, spacing: values.count > 20 ? 2 : 5) {
+        ForEach(Array(values.enumerated()), id: \.offset) { index, value in
+          RoundedRectangle(cornerRadius: values.count > 20 ? 2 : 4)
+            .fill(color.opacity(index == values.count - 1 ? 1 : 0.45))
+            .frame(maxWidth: 28)
+            .frame(height: max(3, room.size.height * max(0, value) / high))
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    }
+  }
+
+  private func line(_ points: [ShownPoint], _ color: Color) -> some View {
     let values = points.map(\.value)
     let low = values.min() ?? 0
     let high = values.max() ?? 1
-    let room = max((high - low) * 0.15, 0.5)
-    VStack(spacing: 3) {
-      Chart(rows, id: \.offset) { index, point in
-        if bars {
-          BarMark(x: .value("", index), y: .value("", point.value), width: .ratio(0.62))
-            .foregroundStyle(color.opacity(index == rows.count - 1 ? 1 : 0.45)).cornerRadius(3)
-        } else {
-          AreaMark(x: .value("", index), yStart: .value("", low - room), yEnd: .value("", point.value))
-            .foregroundStyle(
-              .linearGradient(colors: [color.opacity(0.22), color.opacity(0)], startPoint: .top, endPoint: .bottom))
-            .interpolationMethod(.monotone)
-          LineMark(x: .value("", index), y: .value("", point.value))
-            .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
-            .interpolationMethod(.monotone)
-          if index == rows.count - 1 {
-            PointMark(x: .value("", index), y: .value("", point.value)).foregroundStyle(color)
-              .symbolSize(44)
-          }
-        }
+    let room = max((high - low) * 0.15, 0.001)
+    return Chart(Array(points.enumerated()), id: \.offset) { index, point in
+      AreaMark(x: .value("", index), yStart: .value("", low - room), yEnd: .value("", point.value))
+        .foregroundStyle(
+          .linearGradient(
+            colors: [color.opacity(0.22), color.opacity(0)], startPoint: .top, endPoint: .bottom))
+        .interpolationMethod(.monotone)
+      LineMark(x: .value("", index), y: .value("", point.value))
+        .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+        .interpolationMethod(.monotone)
+      if index == points.count - 1 {
+        PointMark(x: .value("", index), y: .value("", point.value)).foregroundStyle(color)
+          .symbolSize(44)
       }
-      .chartXAxis(.hidden).chartYAxis(.hidden)
-      .chartYScale(domain: bars ? min(0, low)...max(high, 0.001) : (low - room)...(high + room))
-      .chartXScale(domain: bars ? -0.5...(Double(max(1, rows.count)) - 0.5) : 0...(Double(max(1, rows.count - 1)) + 0.12))
-      .widgetAccentable()
-      .accessibilityLabel(points.last.map { "\($0.label) \($0.value.formatted())" } ?? "")
+    }
+    .chartXAxis(.hidden).chartYAxis(.hidden)
+    .chartYScale(domain: (low - room)...(high + room))
+    .chartXScale(domain: 0...(Double(max(1, points.count - 1)) * 1.02))
+  }
+
+  @ViewBuilder
+  private func chart(_ bars: Bool, _ points: [ShownPoint], _ color: Color, _ ends: Bool) -> some View {
+    VStack(spacing: 3) {
+      if bars { columns(points.map(\.value), color) } else { line(points, color) }
       if ends, let first = points.first, let last = points.last, points.count > 1 {
         HStack {
           Text(first.label)
@@ -294,7 +310,9 @@ struct BlockView: View {
         .font(font("note")).foregroundStyle(ink.color("quiet")).lineLimit(1)
       }
     }
-    .frame(maxWidth: .infinity, minHeight: 24)
+    .frame(maxWidth: .infinity, minHeight: 24).widgetAccentable()
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(points.last.map { "\($0.label) \($0.value.formatted())" } ?? "")
   }
 
   private func daysAway(_ at: Date) -> Int {
@@ -334,6 +352,12 @@ func fromNow(_ at: Date) -> Text {
 }
 
 extension ShownBlock {
+  /// A column that a space pushes apart, so it is as high as the room.
+  var reaches: Bool {
+    guard case .stack(false, let items, _, _, _, _) = self else { return false }
+    return items.contains { if case .space = $0 { true } else { $0.reaches } }
+  }
+
   /// More than one line high.
   var tall: Bool {
     if case .stack(false, let items, _, _, _, _) = self { return items.count > 1 }
