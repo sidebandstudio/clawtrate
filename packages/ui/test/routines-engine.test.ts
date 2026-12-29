@@ -5,6 +5,7 @@ import {
   initialState,
   type Bot,
   type BotTeam,
+  type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -17,10 +18,11 @@ import {
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { act, create, setUpRailWorld, type Renderer } from "./rail-harness.ts";
 import { editorEntry } from "../src/others-chat-words.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Editor } from "../src/routines/Editor.tsx";
-import { ENGINE_TARGETS } from "../src/routines/draft.ts";
+import { ENGINE_TARGETS, skipGuard } from "../src/routines/draft.ts";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { runOutcome } from "../src/routines/schedule.ts";
 import { awayWait } from "../src/bots/works-on-words.ts";
@@ -33,6 +35,7 @@ const reads = vi.hoisted(() => ({ answer: (_key: string): unknown => undefined }
 vi.mock("../src/routines/read.ts", () => ({
   useKeyedRead: (key: string | null) => {
     const value = key === null ? undefined : reads.answer(key);
+    if (value instanceof Error) return [{ status: "error", error: value.message }, () => {}];
     return [value === undefined ? { status: "loading" } : { status: "ready", value }, () => {}];
   },
 }));
@@ -169,7 +172,290 @@ const rows = (html: string) =>
     ([, on, label]) => `${label}: ${on}`,
   );
 
+describe("an open routine page with a skip", () => {
+  setUpRailWorld();
+  const slot = Date.parse("2026-07-15T10:00:00Z");
+  const TICK = 30_000;
+
+  /** The page of a routine skipped at `slot`, on a device whose clock is `ahead` of the engine's. */
+  async function open(at: number, ahead: number, list = false) {
+    vi.stubGlobal("innerWidth", 1200);
+    vi.stubGlobal("innerHeight", 900);
+    onTestFinished(() => void vi.unstubAllGlobals());
+    vi.useFakeTimers({ now: at });
+    onTestFinished(() => void vi.useRealTimers());
+    const job = {
+      ...routine("garden", "Garden", true),
+      nextRunAt: slot + 3_600_000,
+      skipAt: slot,
+      change: "v1",
+    };
+    let nav: RoutinesNav = { ...ROUTINES_HOME, routine: list ? null : job.id };
+    const writes: BridgeCommand[] = [];
+    const read = (): ClawtrateState => {
+      const skipAction = Date.now() - ahead >= slot ? "skip" : "undo";
+      return stateOf([{ ...job, skipAction }], {
+        connection: { gatewayId: "engine", routineSkip: true },
+      });
+    };
+    const engine = { state: read(), asked: 0, error: null as string | null };
+    const bridge = {
+      info,
+      getState: () => engine.state,
+      subscribe: () => () => {},
+      send: () => new Promise(() => {}),
+      invoke: (command: BridgeCommand) => {
+        if (command.type === "setRoutineSkip") {
+          writes.push(command);
+          job.nextRunAt += 3_600_000;
+          job.change = "v2";
+          engine.state = read();
+          return Promise.resolve({
+            status: "conflict",
+            current: engine.state.routines.routines[0],
+          });
+        }
+        if (command.type !== "refreshRoutines") return new Promise(() => {});
+        engine.asked += 1;
+        const { error, state } = engine;
+        engine.state =
+          error === null
+            ? read()
+            : { ...state, routines: { ...state.routines, status: "error", error } };
+        return Promise.resolve();
+      },
+    } as unknown as ClawtrateBridge;
+    const focus = vi.fn();
+    const page = () =>
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(RoutinesView, {
+          state: engine.state,
+          owner: "engine",
+          nav,
+          onNav: (next: RoutinesNav) => void (nav = next),
+          onClose: () => {},
+          onOpenTask: () => {},
+          narrow: false,
+          phone: false,
+          reading: { shown: true, kept: new Set<string>(), read: () => {} },
+        }),
+      });
+    let tree!: Renderer;
+    await act(() => {
+      tree = create(page());
+    });
+    onTestFinished(() => act(() => tree.unmount()));
+    const button = (label: string) =>
+      tree.root.findAll(
+        ({ type, props }) =>
+          type === "button" && (props["aria-label"] === label || props.children === label),
+      )[0];
+    return {
+      engine,
+      button,
+      writes,
+      focus,
+      async capped(status: "ready" | "loading" | "error", change = "v1") {
+        nav = { ...nav, bot: job.botId };
+        const { state } = engine;
+        const routines = state.routines;
+        const value = { routines: [{ ...job, change, skipAction: "undo" }], omitted: 0 };
+        reads.answer = (key) => {
+          if (!key.includes(":otto:") || status === "loading") return undefined;
+          return status === "ready" ? value : new Error("The engine didn't answer.");
+        };
+        onTestFinished(() => void (reads.answer = () => undefined));
+        engine.state = {
+          ...state,
+          routines: { ...routines, revision: routines.revision + 1, omitted: 1, routines: [] },
+        };
+        await act(() => tree.update(page()));
+      },
+      oldTimes: () => tree.root.findAllByProps({ "data-testid": "routine-times-stale" }).length > 0,
+      alert: () => {
+        const [note] = tree.root.findAll(({ props }) => props["data-testid"] === "switch-note");
+        return note && { text: note.props.children, tone: note.props["data-tone"] };
+      },
+      stale: () =>
+        tree.root.findAll(({ props }) => props["data-testid"] === "routines-stale").length > 0,
+      async pass(ms: number) {
+        for (let left = ms; left > 0; left -= TICK) {
+          await act(() => void vi.advanceTimersByTime(Math.min(left, TICK)));
+          await act(() => tree.update(page()));
+        }
+      },
+      async press(label: string) {
+        const currentTarget = {
+          isConnected: true,
+          focus,
+          getBoundingClientRect: () => ({ right: 320, bottom: 100 }),
+        };
+        await act(() =>
+          (button(label)!.props.onClick as (event: unknown) => void)({ currentTarget }),
+        );
+        await act(() => tree.update(page()));
+      },
+    };
+  }
+
+  it("#6513: Undo expiring in a focused menu returns focus to More without sending", async () => {
+    const { button, pass, press, writes, focus } = await open(slot - 1000, 0, true);
+    await press("More for Garden, Otto");
+    expect(button("Undo skip")).toBeDefined();
+    expect(button("Undo skip")!.props["aria-description"]).toMatch(
+      /^Skipping today at \d+:00\s[AP]M$/u,
+    );
+    vi.stubGlobal("document", { ...document, activeElement: { closest: () => ({}) } });
+    await pass(1000);
+    expect(button("Undo skip")).toBeUndefined();
+    expect(button("Skip next run")).toBeUndefined();
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(writes).toEqual([]);
+  });
+
+  it("#6513: an edit on another device closes a focused menu and returns focus to More", async () => {
+    const { engine, button, pass, press, writes, focus } = await open(slot - 1000, 0, true);
+    await press("More for Garden, Otto");
+    vi.stubGlobal("document", { ...document, activeElement: { closest: () => ({}) } });
+    const { state } = engine;
+    const [routine] = state.routines.routines;
+    engine.state = {
+      ...state,
+      routines: { ...state.routines, routines: [{ ...routine!, change: "v2", text: "Weed." }] },
+    };
+    await pass(1);
+    expect(button("Undo skip")).toBeUndefined();
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(writes).toEqual([]);
+  });
+
+  it("#6513: holding Space or Enter can't submit a changed skip command", async () => {
+    const { button, pass, writes, capped } = await open(slot - 1000, 0);
+    const key = async (name: string, step: "down" | "up" | "repeat Enter") => {
+      const { props } = button(name)!;
+      const up = step === "up";
+      const repeat = step === "repeat Enter";
+      const press = props[up ? "onKeyUp" : "onKeyDown"] as ((event: unknown) => void) | undefined;
+      const click = props.onClick as () => void;
+      const preventDefault = vi.fn();
+      await act(() => {
+        press?.({ key: repeat ? "Enter" : " ", repeat, preventDefault });
+        // Buttons click on Space up and Enter down unless the handler cancelled it.
+        if ((up || repeat) && !preventDefault.mock.calls.length) click();
+      });
+    };
+    await key("Undo", "down");
+    await pass(1000);
+    await key("Skip next run", "up");
+    await key("Skip next run", "repeat Enter");
+    await key("Skip next run", "down");
+    await capped("ready", "v2");
+    await key("Undo", "up");
+    await key("Undo", "down");
+    await capped("ready", "v3");
+    await key("Undo", "up");
+    expect(writes).toEqual([]);
+    await key("Undo", "down");
+    await key("Undo", "up");
+    expect(writes).toMatchObject([{ skip: false, slot, ifChange: "v3" }]);
+  });
+
+  it("#6513: a pending or failed bot read after a refresh cannot offer the old Undo", async () => {
+    const { button, capped, oldTimes } = await open(slot - 1000, 0);
+    await capped("ready");
+    expect(button("Undo")).toBeDefined();
+    for (const status of ["loading", "error"] as const) {
+      await capped(status);
+      expect(button("Undo")).toBeUndefined();
+      expect(oldTimes()).toBe(true);
+    }
+    await capped("ready");
+    expect(oldTimes()).toBe(false);
+    expect(button("Undo")).toBeDefined();
+  });
+
+  it("#6513: a stale menu choice shows the changed time and waits for another press", async () => {
+    const { press, writes, alert } = await open(slot + 1000, 0, true);
+    await press("More for Garden, Otto");
+    await press("Skip next run");
+    expect(writes).toMatchObject([
+      { id: "garden", slot: slot + 3_600_000, skip: true, ifChange: "v1" },
+    ]);
+    // Nothing failed: it is not in red.
+    expect(alert()).toEqual({
+      text: "This routine changed on another device. Check the new time first.",
+      tone: "plain",
+    });
+    await press("Skip next run");
+    expect(writes[1]).toMatchObject({ slot: slot + 7_200_000, ifChange: "v2" });
+  });
+
+  it("#6513: on a fast device clock, Undo gives way to Skip once the engine reaches the time", async () => {
+    const { engine, button, pass } = await open(slot - 1000, 5 * 60_000);
+    await pass(1000);
+    expect(button("Undo skip")).toBeDefined();
+    await pass(5 * 60_000 + TICK);
+    expect(button("Undo skip")).toBeUndefined();
+    expect(button("Skip next run")).toBeDefined();
+    expect(engine.asked).toBeLessThanOrEqual(14);
+  });
+
+  it("#6513: on a slow device clock, Undo gives way to Skip before the device reaches the time", async () => {
+    const { button, pass } = await open(slot - 6 * 60_000, -5 * 60_000);
+    expect(button("Undo skip")).toBeDefined();
+    await pass(60_000 + TICK);
+    expect(Date.now()).toBeLessThan(slot);
+    expect(button("Undo skip")).toBeUndefined();
+    expect(button("Skip next run")).toBeDefined();
+  });
+
+  it("#6513: a failed refresh says so with Try again, and nothing asks again until it is pressed", async () => {
+    const { engine, button, stale, pass, press } = await open(slot - 6 * 60_000, 0);
+    engine.error = "The engine didn't answer.";
+    await pass(TICK);
+    expect(stale()).toBe(true);
+    const { asked } = engine;
+    await pass(10 * TICK);
+    expect(engine.asked).toBe(asked);
+    engine.error = null;
+    await press("Try again");
+    expect(stale()).toBe(false);
+    expect(button("Undo skip")).toBeDefined();
+    const retried = engine.asked;
+    await pass(TICK);
+    expect(engine.asked).toBeGreaterThan(retried);
+  });
+});
+
 describe("the Routines page on the engine", () => {
+  it("#6513: the list and page name the skipped time and the next run even for a Member", () => {
+    const now = new Date(2026, 6, 15, 9);
+    vi.useFakeTimers({ now });
+    onTestFinished(() => void vi.useRealTimers());
+    const job = {
+      ...routine("garden", "Garden", true),
+      skipAt: new Date(2026, 6, 15, 10).getTime(),
+      nextRunAt: new Date(2026, 6, 15, 11).getTime(),
+      skipAction: "undo" as const,
+    };
+    const connection = { gatewayId: "engine", routineSkip: true, canManage: false, scopes: [] };
+    const state = stateOf([job], { connection });
+    const list = view(state);
+    expect(list).toMatch(/aria-label="Garden,[^"]*11:00 AM[^"]*, skipping today at 10:00\sAM/u);
+    expect(list).toMatch(/>Skipping today at 10:00\sAM</u);
+    const tomorrow = { ...job, skipAt: new Date(2026, 6, 16, 10).getTime() };
+    expect(view(stateOf([tomorrow], { connection }))).toMatch(
+      />Skipping Thu Jul 16 at 10:00\sAM</u,
+    );
+    const page = view(state, { routine: job.id });
+    expect(page).toContain("Skipping");
+    expect(page).toContain("10:00 AM");
+    expect(page).toContain("11:00 AM");
+    expect(page).not.toContain(">Undo<");
+    expect(page).not.toContain("Skip next run");
+  });
+
   it("shows the list, its switches and New routine", () => {
     const engine = draw();
     expect(engine).toContain("New routine");
@@ -178,6 +464,85 @@ describe("the Routines page on the engine", () => {
       "Brought over, Otto, runs on schedule: false",
     ]);
     expect(engine.match(/data-testid="routine-row"/g)).toHaveLength(2);
+  });
+
+  it("#6513: only an owner can replace the pending skip when editing the schedule", () => {
+    const job = {
+      ...routine("garden", "Garden", true),
+      change: "latest",
+      skipAt: 100,
+      skipAction: "undo" as const,
+    };
+    const { connection } = stateOf([job], {
+      connection: { routineSkip: true, routineGuards: true },
+    });
+    const manager = { ...connection, scopes: ["read", "operate", "manage"] };
+    expect(skipGuard(manager, job)).toBeUndefined();
+    expect(skipGuard(connection, job)).toEqual({ clearSkipAt: job.skipAt });
+    expect(skipGuard(connection, { ...job, skipAction: "skip" })).toBeUndefined();
+  });
+
+  it("#6513: offers one skip or its Undo only to a manager on a current list of repeating routines", () => {
+    const connection = { gatewayId: "engine", routineSkip: true };
+    const job = { ...routine("garden", "Garden", true), skipAction: "skip" as const };
+    const nav = { routine: job.id };
+    const state = stateOf([job], { connection });
+    const show = (each: Routine) => view(stateOf([each], { connection }), nav);
+    expect(show(job)).toContain("Skip next run");
+    const pending = { ...job, skipAction: "undo" as const, skipAt: Date.now() - 60_000 };
+    const skipped = show(pending);
+    expect(skipped).toContain("Skipping");
+    expect(skipped).toContain(">Undo<");
+    expect(skipped).toContain('aria-label="Undo skip"');
+    expect(skipped).not.toContain("Skip next run");
+    expect(show({ ...pending, skipAction: "skip" })).toContain("Skipped");
+    const paused = show({ ...pending, enabled: false, nextRunAt: null });
+    expect(paused).toContain(">Undo<");
+    expect(paused).not.toContain("Skip next run");
+    for (const change of [
+      { enabled: false },
+      { nextRunAt: null },
+      { purpose: "brief" as const },
+      { schedule: { ...job.schedule, kind: "at" as const, at: new Date().toISOString() } },
+    ])
+      expect(show({ ...job, ...change })).not.toContain("Skip next run");
+    for (const change of [
+      { routineSkip: false },
+      { canManage: false },
+      { status: "disconnected" as const },
+      { hello: state.routines.listedOn + 1 },
+    ])
+      expect(view(stateOf([job], { connection: { ...connection, ...change } }), nav)).not.toContain(
+        "Skip next run",
+      );
+    state.routines.status = "error";
+    expect(view(state, nav)).not.toContain("Skip next run");
+  });
+
+  it("#6513: keeps the recorded hourly start in the editor after a skip and after Undo", () => {
+    vi.useFakeTimers({ now: new Date(2026, 6, 15, 9, 37) });
+    onTestFinished(() => void vi.useRealTimers());
+    const at = new Date(2026, 6, 15, 10).getTime();
+    const job = routine("garden", "Garden", true);
+    expect(editor({ ...job, nextRunAt: at })).toContain("at 10:00 AM");
+    const after = editor({ ...job, nextRunAt: at + 3_600_000, skipAt: at, skipAction: "undo" });
+    expect(after).toContain("at 11:00 AM");
+    expect(after).toMatch(/Next run · Today at 11:00\sAM<br\/>Skipping · Today at 10:00\sAM</u);
+    const day = 24 * 3_600_000;
+    const days = (skipAt: number, nextRunAt: number) =>
+      editor({
+        ...job,
+        schedule: { ...job.schedule, kind: "every", everyMs: day, expr: null },
+        skipAt,
+        nextRunAt,
+        skipAction: "undo",
+      });
+    expect(days(at, at + day)).toMatch(
+      /Next run · Tomorrow at 10:00\sAM<br\/>Skipping · Today at 10:00\sAM</u,
+    );
+    expect(days(at + day, at + 2 * day)).toMatch(
+      /Next run · Fri Jul 17 at 10:00\sAM<br\/>Skipping · Tomorrow at 10:00\sAM</u,
+    );
   });
 
   it("leaves out a chosen bot's own check-ins", () => {

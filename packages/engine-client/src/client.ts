@@ -289,6 +289,8 @@ export type EngineClientOptions = {
    * itself: without it the engine sends the request without the draft.
    */
   showsDrafts?: boolean;
+  /** Setup can show a signed-in program that needs a paid plan. */
+  showsNeedsPlan?: boolean;
   /**
    * The app reads which of a bot's words were on the way to its answer (`TranscriptItem.progress`),
    * as a call does to leave them out of what it reads aloud. An app says so for itself: without it
@@ -638,6 +640,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsMailFiles = false,
     showsT3Code = false,
     showsDrafts = false,
+    showsNeedsPlan = false,
     readsProgress = false,
     showsServiceWaits = false,
     showsWorkspaces = false,
@@ -680,7 +683,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** What a bot may do without asking, as a card shows the same command. */
   const shownAllowed = <B extends ShellBot>(bot: B): B => {
     const allowed = hiddenIn(bot.allowed, hideOwn);
-    return allowed === undefined || allowed === bot.allowed ? bot : { ...bot, allowed };
+    const allowedReads = hiddenIn(bot.allowedReads, hideOwn);
+    return allowed === bot.allowed && allowedReads === bot.allowedReads
+      ? bot
+      : {
+          ...bot,
+          ...(allowed && { allowed }),
+          ...(allowedReads && { allowedReads }),
+        };
   };
   const clientId = randomId();
   const requests = createRequests(randomId(), () => store.get().connection);
@@ -1081,6 +1091,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           kind: "connection.understands",
           payload: {
             agents: [...KNOWN_AGENTS],
+            allowedReads: true,
             recovery: true,
             quotes: true,
             mail: true,
@@ -1092,6 +1103,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             t3Code: showsT3Code,
             markCode: showsMarkCode,
             drafts: showsDrafts,
+            ...(showsNeedsPlan && { needsPlan: true }),
             parts: true,
           },
         });
@@ -1104,6 +1116,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           ...{ t: "follow", stream: "shell" },
           ...(frame.botTeams && { botTeams: true as const }),
           ...(frame.apps && { apps: true as const }),
+          ...(frame.appsStay && { appsStay: true as const }),
           ...(frame.shellChanges && { changes: true as const }),
         };
         send(shellFollow);
@@ -1990,8 +2003,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       if (
         kind === "message.send" &&
-        payload.asRun !== undefined &&
-        !store.get().connection.sendsAsRun
+        ((payload.asRun !== undefined && !store.get().connection.sendsAsRun) ||
+          (payload.retryOn !== undefined && !store.get().connection.retryTargets))
       )
         return Promise.reject(new Error(UPDATE_TO_TRY_AGAIN));
       const going = outgoing === undefined ? undefined : sendings.get(outgoing.id);

@@ -24,7 +24,7 @@ import { commandScope } from "../wire/scopes.ts";
 import { AGENT_NAMES } from "../wire/subscription-name.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "./asking.ts";
 import { SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
-import { defineTool, goesOn, refuse, runningTurn, type ToolContext } from "./tool.ts";
+import { defineTool, goesOn, refuse, runningTurn, ToolRefusal, type ToolContext } from "./tool.ts";
 
 const ALLOW = "allow_once";
 /** Allow and Don't allow, never Always allow: a yes is for this one change. */
@@ -34,6 +34,8 @@ const OPTIONS = [
 ] as const;
 
 const NOT_SAVED = "That setting could not be saved. Nothing was changed.";
+/** The change was accepted, and the setting isn't what was asked for: what the call's row says. */
+const READS_OTHERWISE = "The change was accepted, but the setting reads differently now.";
 
 /**
  * Whether the change asks first: the bot asks before changes, or did when this run began, or the
@@ -183,7 +185,11 @@ export async function changeSetting(
   if (result.receipt.status === "refused") return refuse(result.receipt.error ?? NOT_SAVED);
   // Read back from the record.
   const read = now(context, setting, of, to);
-  if (!isDeepStrictEqual(read.from, to)) return refuse(NOT_SAVED);
+  if (!isDeepStrictEqual(read.from, to))
+    throw new ToolRefusal(
+      `${READS_OTHERWISE} Read it again before you tell the person or change it again.`,
+      { forPerson: READS_OTHERWISE },
+    );
   // The line's own sentence, as the person reads it.
   const line = result.events.find((event) => event.kind === "message.sent")!;
   return (
