@@ -375,6 +375,19 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 /** How the source of a bot that came from a machine starts (`moveLander`). */
 export const MACHINE_SOURCE = "machine:";
 
+/** Only when an unfinished copy gives up its source for good. Its removed routines may
+ * already have been purged, leaving just their source keys. */
+export function forgetLandingRoutineRemovals(db: DatabaseSync, id: string): void {
+  const source = db
+    .prepare("SELECT source FROM bots WHERE id = ? AND status = 'removed' AND arrived IS NOT 1")
+    .get(id)?.source;
+  if (typeof source === "string" && source.startsWith(MACHINE_SOURCE)) {
+    db.prepare("DELETE FROM removed_check_in_sources WHERE instr(source_id, ?) = 1").run(
+      `${source}:routine:`,
+    );
+  }
+}
+
 /** Whether a bot is one a move here can still finish: its machine's session hasn't ended. */
 const ARRIVING = `(arrived IS NOT 1 AND source LIKE '${MACHINE_SOURCE}%' AND NOT EXISTS (
   SELECT 1 FROM machines_ended AS ended
@@ -2606,6 +2619,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */
   "bot.purged"(db, event) {
     const id = String(event.payload.botId);
+    forgetLandingRoutineRemovals(db, id);
     botChanged(db, id, "purged", event.occurredAt);
     cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
     for (const task of db.prepare("SELECT id FROM tasks WHERE bot_id = ?").all(id)) {
