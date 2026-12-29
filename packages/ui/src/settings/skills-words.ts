@@ -3,13 +3,11 @@ import type { WaitingSkill } from "@clawtrate/core";
 import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
 
 const one = (names: string, count: number, single: string, several: string) =>
-  `${names} ${count === 1 ? single : several}`;
+  `${names} ${count === 1 ? single : `each ${several}`}`;
 const their = (count: number) => (count === 1 ? "its" : "their");
 /** Shared copies stay in place while any run of that bot is using the folder. */
 const fromNext = (count: number, kind: "own" | "shared" = "shared") =>
-  kind === "own"
-    ? "from its next run"
-    : `from the next run ${count === 1 ? "it" : "each"} starts while idle`;
+  kind === "own" ? "from its next run" : `from ${their(count)} next run with no others going`;
 /** At the start of a line: "the shared one" is "The shared one". */
 export const capital = (words: string) => words.slice(0, 1).toUpperCase() + words.slice(1);
 
@@ -52,8 +50,8 @@ export const SKILLS_WORDS = {
   onBots: "On these bots",
   away: "Works on another computer, where shared skills don't reach yet.",
   follows: "Follows its own changes.",
-  nextRun: capital(fromNext(1)),
-  offNextRun: `Off ${fromNext(1)}`,
+  nextRun: "Next run with no others going",
+  offNextRun: "Off next run with no others going",
   hasSame: "Has the same one.",
   hasOwn: (name: string) => `Has its own ${name}.`,
   itsOwn: "Its own",
@@ -90,7 +88,7 @@ export const SKILLS_WORDS = {
     `${bot} follows the shared one ${fromNext(1)}. Its own goes to its archive.`,
   useEvery: "Use for every bot",
   everyFoot: (names: string, count: number, bot: string, script: boolean) =>
-    `Use it for every bot, and ${one(names, count, "follows", "follow")} ${bot}'s ${fromNext(count)}${script ? ", with the changed script" : ""}.`,
+    `Use it for every bot, and ${one(names, count, "follows", "follow")} ${bot}'s${script ? ", with the changed script," : ""} ${fromNext(count)}.`,
   noOther: "No other bot is on this skill.",
   usesNow: (names: string, count: number, bot: string) =>
     count === 0
