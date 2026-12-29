@@ -117,7 +117,8 @@ export function teamCheck(
     const payload = { checkInId };
     const refused = refusedTo(kind, payload);
     if (refused !== undefined) return { refused };
-    return CHECKIN_DECIDERS[kind]!(state, { id: `look:${kind}`, kind, payload, at }, randomUUID);
+    const look = { ...{ id: `look:${kind}`, kind, payload, at }, ...(from && { from }) };
+    return CHECKIN_DECIDERS[kind]!(state, look, randomUUID);
   };
   const review =
     text === "unconfirmed" && !refusedTo("checkin.confirmTeam", { checkInId })
@@ -142,8 +143,10 @@ function resumeOf(decision: Decision): TeamCheck["resume"] {
 
 function runOf(decision: Decision): TeamCheck["run"] {
   if ("refused" in decision)
-    // At its bot's weekly limit the press asks whether to go past it.
-    return decision.refusedKind === "week-limit" ? {} : { refused: decision.refused };
+    // At its bot's weekly limit the press asks whoever may go past it whether to.
+    return decision.refusedKind === "week-limit" && decision.refusedDetail?.mayChange === true
+      ? {}
+      : { refused: decision.refused };
   const ran = decision.events.find(({ kind }) => kind === "checkin.ran")!.payload.run as CheckInRun;
   return ran.status === "sent" ? {} : { refused: ran.reason ?? "" };
 }

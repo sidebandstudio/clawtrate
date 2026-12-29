@@ -127,6 +127,8 @@ function sendCopy(
       const payload = {
         taskId: key,
         text: message.text,
+        // The engine takes one copy of it, whichever device sends one and under whatever id.
+        again: message.id,
         ...(message.app && { app: message.app }),
         ...(message.quotes?.length && { quotes: message.quotes }),
         ...(message.files.length === 0 ? {} : { files: message.files.map((file) => file.id) }),
@@ -201,6 +203,9 @@ async function retryNotRun(command: NotRun, viewer: Viewer): Promise<void> {
       await client.command("message.delete", { messageId: message.id });
       return { messageId };
     } catch (error) {
+      // Another device sent it too, and removed it first.
+      const gone = !client.record(key)?.messages.some((each) => each.id === message.id);
+      if (error instanceof EngineRefusal && gone) return { messageId };
       return error instanceof EngineRefusal
         ? { messageId, kept: error }
         : { messageId, failed: error };

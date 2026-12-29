@@ -167,6 +167,42 @@ describe("routines on the engine", () => {
     checked("kept", "edited", "busy");
   });
 
+  it("#7206: a routine with earlier runs to come is read again while another one changes", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const row = (id: string) => ({
+      ...{ id, changeId: id, name: id, botId: "bot", preview: "Look", enabled: true },
+      ...{ pausedReason: null, target: "new-task", taskId: null, madeBy: "person" },
+      ...{ schedule: { kind: "every", ms: 3_600_000, anchor: 0 }, lastStatus: "sent" },
+      ...{ lastRunAt: 100, nextRunAt: 200, lastError: null },
+    });
+    const rows = [row("queued"), row("edited")];
+    let toCome: number | undefined = 2;
+    const read = me.client.read.bind(me.client);
+    vi.spyOn(me.client, "read").mockImplementation(async (kind, payload) => {
+      if (kind === "checkins.list") return { checkIns: rows, next: null };
+      const id = String(payload?.checkInId);
+      if (kind === "checkin.get") return { ...rows.find((each) => each.id === id)!, text: "Look" };
+      if (kind === "checkin.runs")
+        return {
+          runs: [{ turn: { state: "done" }, taskId: id }],
+          next: null,
+          ...(id === "queued" && toCome !== undefined && { toCome }),
+        };
+      return read(kind, payload);
+    });
+    const refresh = () => me.apply({ type: "refreshRoutines" });
+    await refresh();
+    expect(listed(me)[0]).toMatchObject({ lastTurn: "done", runsToCome: 2 });
+    for (const left of [1, undefined]) {
+      toCome = left;
+      rows[1]!.changeId += " again";
+      await refresh();
+      expect(listed(me)[0]?.runsToCome).toBe(left);
+    }
+  });
+
   it("#6708: a delete is told the bot's reports that stop and when each is due, and Undo after that leaves the missed run past", async () => {
     // One turn: the other bot's report, which goes on running.
     const { address, clock } = await engine([[{ type: "say", pieces: ["Done."] }]]);

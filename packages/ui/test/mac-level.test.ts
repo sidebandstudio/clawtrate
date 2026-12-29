@@ -535,7 +535,7 @@ describe("#4657: the card with which a View only bot asks for control", () => {
   it.each([
     [
       "Allowed",
-      "Ada may control this Mac, once you allow its next use.",
+      "Ada was allowed to control this Mac. It still had to ask before its next use.",
       { status: "answered", answer: { optionId: "give_control" } },
       "given",
     ],
@@ -558,6 +558,22 @@ describe("#4657: the card with which a View only bot asks for control", () => {
     expect(shown.text.startsWith(tag)).toBe(true);
     expect(shown.text).toContain(says);
     expect(shown.buttons).toEqual([]);
+  });
+
+  it("#6487: allowed, it says what was agreed then, also once the bot is back on View only", async () => {
+    const given = asked({
+      status: "answered",
+      answer: { optionId: "give_control" },
+      action: { kind: "access", macControl: "given" },
+    });
+    for (const level of ["control", "view"] as const) {
+      const ada = { id: "ada", name: "Ada", macLevel: level } as Bot;
+      const shown = await card(given, OWNER, false, { bot: ada });
+      expect(shown.text).toContain(
+        "Ada was allowed to control this Mac. It still had to ask before its next use.",
+      );
+      expect(shown.text).not.toMatch(/Ada (may|can) /);
+    }
   });
 });
 
