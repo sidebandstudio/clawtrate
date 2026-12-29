@@ -192,6 +192,7 @@ import {
   MAIL_SEND,
   STILL_ARRIVING,
 } from "./turns/commands.ts";
+import { isOfImport } from "./import/record.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
@@ -4700,7 +4701,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       purged(event.payload);
       tasksGone();
     }
-    if (inShell(event)) queueShell();
+    // A shell lists every chat, so one for each chat an import brings would take longer than
+    // bringing them: they come with its counts, once a second.
+    if (event.taskId !== null && isOfImport(event.commandId)) shellViews.clear();
+    else if (inShell(event)) queueShell();
     if (
       event.kind === "turn.ended" ||
       (event.kind === "request.changed" && event.payload.status === "open")
