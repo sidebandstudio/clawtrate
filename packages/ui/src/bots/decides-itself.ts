@@ -14,8 +14,10 @@ export const DECIDES_WORDS = {
 type Agents = ClawtrateState["engineAgents"];
 
 /** Whether `agent` decides that by itself; an engine that doesn't say so holds every agent to it. */
-export const decidesItself = (agents: Agents, agent: string | null | undefined): boolean =>
-  agents?.find((each) => each.agent === agent)?.canAskFirst === false;
+export const decidesItself = (
+  agents: Readonly<Agents>,
+  agent: string | null | undefined,
+): boolean => agents?.find((each) => each.agent === agent)?.canAskFirst === false;
 
 type Read = {
   engineAgents?: Agents;

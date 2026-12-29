@@ -5,8 +5,13 @@ import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { BridgeCommand, EngineAgent, ImportBotPreview } from "@clawtrate/core";
-import { BridgeProvider, type ClawtrateBridge } from "../src/bridge.tsx";
+import type {
+  BridgeCommand,
+  ClawtrateBridge,
+  EngineAgent,
+  ImportBotPreview,
+} from "@clawtrate/core";
+import { BridgeProvider } from "../src/bridge.tsx";
 import { BringBotsOver } from "../src/import/BringBotsOver.tsx";
 import { useBringOver } from "../src/import/run.ts";
 
