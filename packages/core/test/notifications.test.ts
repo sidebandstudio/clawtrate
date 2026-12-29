@@ -975,11 +975,11 @@ describe("a task's own setting (section 8)", () => {
 
   it("F-367 the focus rule and quiet hours still apply to a task set to On", () => {
     const tasks = [choice(A, true)];
-    expect(
-      noticesBetween(before, after, { ...VIEW, tasks, onScreenBot: "marlow", focused: true }).map(
-        (each) => each.taskKey,
-      ),
-    ).toEqual([B]);
+    const view = { ...VIEW, tasks, onScreenBot: "marlow", onScreenTask: A, focused: true };
+    expect(noticesBetween(before, after, view).map((each) => each.taskKey)).toEqual([
+      "agent:marlow:c",
+      B,
+    ]);
     const shown: TaskNotice[] = [];
     const notifier = createNotifier({
       view: () => ({ ...VIEW, tasks, quiet: true }),
