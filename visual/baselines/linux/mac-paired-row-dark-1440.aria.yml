@@ -140,6 +140,7 @@
     - tab "Details"
     - tab "Computer" [selected]
   - tabpanel "Computer":
+    - text: Studio Mac Connected
     - button "Open Studio Mac, Working":
       - img "Mac desktop"
       - status: Working

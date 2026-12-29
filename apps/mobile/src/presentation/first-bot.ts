@@ -230,6 +230,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
             botId,
             stamp: currentStamp(),
             reviewed: reviewOf(read),
+            ...(read.seen !== undefined && { seen: read.seen }),
             typed,
             deleteFiles: false,
           });
@@ -273,7 +274,13 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
           add,
         }
       : null;
-  if (!shown || state.bots.length) return { first: null, starters };
+  if (
+    !shown ||
+    state.bots.length ||
+    state.removedAppsWithoutBot ||
+    state.apps?.some((app) => app.saved)
+  )
+    return { first: null, starters };
   const { on, shared, answering, failed, ready } = botAccounts(state, shown);
   const agents = new Map<string, (typeof answering)[number]>();
   for (const account of answering) {

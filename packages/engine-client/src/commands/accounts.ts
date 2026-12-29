@@ -178,6 +178,7 @@ async function lookAtOne(client: EngineClient, subscription: string, stamp: Gate
     answer.signingIn === true ||
     answer.updating === true ||
     (answer.state !== "ready" &&
+      answer.state !== "needs-plan" &&
       answer.state !== "not-signed-in" &&
       answer.state !== "not-found" &&
       answer.state !== "unknown")

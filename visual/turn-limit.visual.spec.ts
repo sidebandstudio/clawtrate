@@ -39,7 +39,7 @@ test.describe("the turn time limit", () => {
     // 50 by default: the field shows it, and its explanation (behind its "i", #798) doesn't repeat it.
     await expect(limit).toHaveValue("50");
     await expect(limit).toHaveAccessibleDescription(
-      "At the limit Clawtrate stops the reply so it doesn't hang. The reply ends with a note naming the limit; send a message to pick up where it left off. It applies to every reply on this Mac, whichever device started it.",
+      "At the limit Clawtrate stops the reply so it doesn't hang. The reply ends with a note naming the limit; send a message to pick up where it left off. It applies to every reply on this Mac, whichever device started it, also to one that is running now: a lower limit can stop it at once.",
     );
     await expect(limit).not.toHaveAccessibleDescription(/is stopped so it does not hang/);
     await limit.fill("0");
