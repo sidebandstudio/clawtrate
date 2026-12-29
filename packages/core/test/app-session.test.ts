@@ -1091,7 +1091,7 @@ describe("an app that was a page", () => {
   });
 
   it.each([true, false])(
-    "#7032: a full restored queue keeps the next edit or reports it was not saved (unsent %s)",
+    "#7032: a full restored queue never folds a new edit into an old one (fresh %s)",
     async (fresh) => {
       const value = (n: number): PageValues => [["n", String(n)]];
       let kept: string | null = JSON.stringify(
@@ -1115,18 +1115,26 @@ describe("an app that was a page", () => {
       session.follow(known(0));
       const here = page(session);
       here.frame.receive({ kept: value(101) });
-      if (fresh) {
-        expect(session.values()).toEqual(value(101));
-        expect(JSON.parse(kept!)).toMatchObject([
-          { change: { before: value(0), values: value(101) } },
-        ]);
-      } else {
-        expect(session.values()).toEqual(value(100));
-        expect(session.state.why).toContain("not saved");
-        expect(here.seen.version).toBe(1);
-      }
+      expect(session.values()).toEqual(value(100));
+      expect(session.state.why).toContain("not saved");
+      expect(here.seen.version).toBe(1);
     },
   );
+
+  it("#7032: a new copy gets the saved values while an older copy keeps its draft", async () => {
+    const { session, engine, page: chat } = await opened({}, { values: [["name", "Pear"]] });
+    chat.frame.receive({ edited: true });
+    engine.values = [["name", "Plum"]];
+    session.follow(known(1));
+    await settled();
+    expect(chat.seen.refresh).toBeTypeOf("function");
+    expect(chat.seen.version).toBe(0);
+    expect(session.values()).toEqual(engine.values);
+    const app = page(session);
+    app.frame.receive({ kept: [["name", "Apple"]] });
+    await settled();
+    expect(engine.values).toEqual([["name", "Apple"]]);
+  });
 
   it("#7032: different offline edits in chat and Apps are both visible on reopening", async () => {
     let kept: string | null = null;
@@ -1224,7 +1232,7 @@ describe("an app that was a page", () => {
     },
   );
 
-  it("#7032: restarting offline folds unsent page edits but preserves an unanswered write", async () => {
+  it("#7032: restarting offline preserves every restored write before a later undo", async () => {
     let kept: string | null = null;
     const store = { read: () => kept, write: (next: string | null) => void (kept = next) };
     const { link } = fakeEngine();
@@ -1238,10 +1246,11 @@ describe("an app that was a page", () => {
     edit.frame.receive({ kept: [["n", "2"]] });
     first.close();
     const next = start();
-    page(next).frame.receive({ kept: [["n", "3"]] });
+    page(next).frame.receive({ kept: [["n", "1"]] });
     expect(JSON.parse(kept!)).toMatchObject([
       { change: { before: [], values: [["n", "1"]] } },
-      { change: { before: [["n", "1"]], values: [["n", "3"]] } },
+      { change: { before: [["n", "1"]], values: [["n", "2"]] } },
+      { change: { before: [["n", "2"]], values: [["n", "1"]] } },
     ]);
   });
 

@@ -345,19 +345,20 @@ function Running({
             Try again
           </button>
         </div>
-      ) : why ? (
-        <div className="app-surface-bar">
-          <p role="status">{why}</p>
-        </div>
       ) : refresh ? (
         <div className="app-surface-bar">
           <p role="status">
+            {why && <span>{why}</span>}
             <b>{PAGE_REFRESH.text}</b>
             <span>{PAGE_REFRESH.more}</span>
           </p>
           <button type="button" className="button" onClick={refresh}>
             {PAGE_REFRESH.button}
           </button>
+        </div>
+      ) : why ? (
+        <div className="app-surface-bar">
+          <p role="status">{why}</p>
         </div>
       ) : (
         !connected && (

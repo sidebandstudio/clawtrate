@@ -147,9 +147,6 @@ export function createOpenApps(
       }),
     changes: (after) => send({ type: "readAppChanges", appId, after, stamp: stamp() }),
     async write(writeId, change) {
-      const target = stamp();
-      // A restart must not fold an edit the engine may already have taken.
-      if ("was" in change) await saving;
       if (forgotten) return { outcome: "unsent" };
       return send({
         ...("ops" in change
@@ -157,7 +154,7 @@ export function createOpenApps(
           : { type: "setAppValues", ...change }),
         appId,
         writeId,
-        stamp: target,
+        stamp: stamp(),
       });
     },
   });

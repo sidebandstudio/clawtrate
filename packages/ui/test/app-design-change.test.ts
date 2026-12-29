@@ -1,5 +1,5 @@
 // The real app surface and session. The frame holds the words and reports only the edited flag.
-import type { AppSummary, BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
+import type { AppSession, AppSummary, BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
 import { createElement, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppSurface } from "../src/apps/AppSurface.tsx";
@@ -125,4 +125,15 @@ it("#7316: typing during a read protects the form through a failed load and a re
   await app.type("");
   expect(app.field().props.name).toBe("v3");
   expect(app.button("Switch design")).toBeUndefined();
+});
+
+it("#7032: a page error leaves the Refresh offer visible", async () => {
+  const app = await open();
+  const { app: session, onRefresh } = tree!.root.findAll(({ props }) => !!props.onRefresh)[0]!
+    .props;
+  const why = "Too many changes are waiting.";
+  (session as AppSession).state.why = why;
+  await act(async () => (onRefresh as (offer: () => void) => void)(() => {}));
+  expect(tree!.root.findAllByProps({ children: why })).toHaveLength(1);
+  expect(app.button("Refresh")).toBeDefined();
 });

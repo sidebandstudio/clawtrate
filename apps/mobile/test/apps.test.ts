@@ -628,14 +628,15 @@ it("#6634: a chat and its app share a draft and finish an offline entry after bo
   expect(await keychain.get("engine.apps.")).toBeNull();
 });
 
-it("#7032: the phone marks a page edit as sent in storage before the engine can take it", async () => {
+it("#7032: the phone sends a page edit without waiting for the Keychain", async () => {
   const keychain = memoryStorage();
   const state = withApps([app("sets")]);
   const store = createStore(state);
-  let atSend: string | undefined;
+  const pending = deferred<void>();
+  let sent = false;
   const send = async ({ type }: BridgeCommand) => {
     if (type === "readApp") return { values: [] };
-    if (type === "setAppValues") atSend = keychain.data.get("engine.apps.");
+    if (type === "setAppValues") sent = true;
     return { outcome: "taken" };
   };
   const open = createOpenApps(keychain, { store }, send as Runtime["send"]);
@@ -643,12 +644,16 @@ it("#7032: the phone marks a page edit as sent in storage before the engine can 
   const { session } = await link.opened;
   await until(() => session.state.status === "ready");
   store.set(withApps(state.apps!, { status: "reconnecting" }));
+  const save = vi.spyOn(keychain, "set").mockImplementation(() => pending.promise);
   session.open(() => {}).receive({ kept: [["n", "1"]] });
-  await until(() => keychain.data.has("engine.apps."));
+  await until(() => save.mock.calls.length > 0);
   store.set(state);
-  await until(() => session.state.pending === 0);
-  expect(atSend).toBeDefined();
-  expect(atSend).not.toContain("fresh");
+  try {
+    await until(() => sent);
+    expect(save.mock.calls[0]![1]).not.toContain("fresh");
+  } finally {
+    pending.resolve();
+  }
   link.release();
 });
 

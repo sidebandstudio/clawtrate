@@ -885,6 +885,8 @@ for (const control of ["textarea", "select"]) {
     const host = page.locator("body");
     await expect(host).toHaveAttribute("data-kept", /note/);
     await expect(host).toHaveAttribute("data-edited", "true");
+    await app.locator("input").clear();
+    await expect(host).toHaveAttribute("data-edited", "true");
     if (control === "select") await field.press("a");
     else await field.clear();
     await expect(host).toHaveAttribute("data-edited", "false");
@@ -934,34 +936,40 @@ for (const control of ["text", "textarea", "checkbox"]) {
   });
 }
 
-test("#7032: a field that saves trimmed text is clean, a write after an await leaves it unsaved", async ({
-  page,
-}) => {
-  const html = `<input><textarea></textarea><script>
-    const field = document.querySelector("input");
-    field.oninput = () => localStorage.setItem("note", field.value.trim());
-    const later = document.querySelector("textarea");
-    later.oninput = async () => { await Promise.resolve(); localStorage.setItem("later", later.value); };
-  </script>`;
-  const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
-  const host = page.locator("body");
-  await app.locator("input").fill(" a ");
-  await expect(host).toHaveAttribute("data-kept", '[["note","a"]]');
-  await expect(host).toHaveAttribute("data-edited", "false");
-  await app.locator("input").pressSequentially("b");
-  await app.locator("input").blur();
-  await expect(host).toHaveAttribute("data-editing", "false");
-  await expect(host).toHaveAttribute("data-edited", "false");
-  await app.locator("input").pressSequentially(" ");
-  await app.locator("input").blur();
-  await expect(host).toHaveAttribute("data-editing", "false");
-  await expect(host).toHaveAttribute("data-edited", "true");
-  await app.locator("input").pressSequentially("c");
-  await expect(host).toHaveAttribute("data-edited", "false");
-  await app.locator("textarea").fill("b");
-  await expect(host).toHaveAttribute("data-kept", /later/);
-  await expect(host).toHaveAttribute("data-edited", "true");
-});
+for (const [type, before, after] of [
+  ["text", "Before", " a "],
+  ["number", "4", "42"],
+  ["date", "2025-10-10", "ArrowUp"],
+  ["textarea", "First", "Draft"],
+] as const) {
+  test(`#7032: a ${type} edit survives a storage write until the original value returns`, async ({
+    page,
+  }) => {
+    const field = type === "textarea" ? "<textarea></textarea>" : `<input type="${type}">`;
+    const html = `${field}<script>
+      const note = document.querySelector("input,textarea");
+      note.value = "${before}";
+      note.oninput = async () => {
+        if (note.localName === "textarea") await Promise.resolve();
+        localStorage.setItem("tab", "notes:" + note.value.trim());
+      };
+    </script>`;
+    const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+    const host = page.locator("body");
+    const note = app.locator("input,textarea");
+    // Playwright fills dates with a synthetic event. Only a trusted edit counts.
+    if (type === "date") await note.press(after);
+    else await note.fill(after);
+    await note.blur();
+    await expect(host).toHaveAttribute("data-kept", /notes:/);
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "true");
+    if (type === "date") await note.press("ArrowDown");
+    else await note.fill(before);
+    await expect(note).toHaveValue(before);
+    await expect(host).toHaveAttribute("data-edited", "false");
+  });
+}
 
 test("#6634: an app's page lists its records as they change, and a write resolves once it is in", async ({
   page,

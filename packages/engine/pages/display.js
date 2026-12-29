@@ -168,6 +168,7 @@
   // Only the display sees browser edits. A worker's redraw can clear a field or remove it,
   // but cannot report an edit. Keep comparisons here and send only the flag.
   const originalFields = new WeakMap();
+  let keepsValues = false;
   // An empty value can be the person's edit, or the page clearing a field after Save.
   const editedFields = new Map();
   const savingFields = new Map();
@@ -204,8 +205,7 @@
         field === saved ||
         sameGroup(field, saved) ||
         !field.isConnected ||
-        (resetForm && field.form === resetForm) ||
-        (now === "" && !cleared) ||
+        (!keepsValues && ((resetForm && field.form === resetForm) || (now === "" && !cleared))) ||
         now === originalFields.get(field)
       ) {
         editedFields.delete(field);
@@ -958,6 +958,7 @@
     asApp = typeof data.app === "object" && data.app !== null;
     // A page that writes on startup must not bounce between two devices on every refresh.
     synced = data.app?.synced === true;
+    keepsValues = data.app?.keepsValues === true;
     fills = data.fills === true;
     resting = asApp && data.resting === true;
     // The page, and what a component draws it in, reach every edge of the place, however little
@@ -1018,7 +1019,6 @@
       data.check || "",
     ].join("\n;\n");
     url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
-    let previous = new Map(input.kept);
     worker = new Worker(url);
     worker.onerror = (event) => stop(event.message || "The page stopped.");
     worker.onmessage = ({ data: msg }) => {
@@ -1083,22 +1083,13 @@
         if (kept) {
           if (!synced) tell({ kept });
           const field = nodes.get(msg.field);
-          // A page can save its active tab on input while the note still needs a press of Save.
-          if (data.app?.keepsValues && field && edits.get(field) === msg.edit) {
-            const choice = field.matches(
-              'select,input[type=checkbox],input[type=radio],[role="switch"]',
-            );
-            const text = field.value?.trim();
-            if (
-              (choice && previous.size !== kept.length) ||
-              kept.some(
-                ([key, value]) =>
-                  previous.get(key) !== value && (choice || (text && value.includes(text))),
-              )
-            )
-              checkFields(field);
-          }
-          previous = new Map(kept);
+          // shortcut: a page that writes something else as a choice changes loses that choice to a restart, ask the page itself once that happens to somebody
+          if (
+            keepsValues &&
+            field?.matches('select,input[type=checkbox],input[type=radio],[role="switch"]') &&
+            edits.get(field) === msg.edit
+          )
+            checkFields(field);
         }
       }
       if (asApp && Number.isSafeInteger(msg.appWrite?.n)) {

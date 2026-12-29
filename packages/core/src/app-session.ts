@@ -32,8 +32,8 @@ function outgoing(change: StoredChange): AppWriteChange | null {
   const before = new Map(change.before);
   const after = new Map(change.values);
   return {
-    was: change.before.filter(([key, value]) => after.get(key) !== value),
-    set: change.values.filter(([key, value]) => before.get(key) !== value),
+    was: [...before].filter(([key, value]) => after.get(key) !== value),
+    set: [...after].filter(([key, value]) => before.get(key) !== value),
   };
 }
 
@@ -93,7 +93,8 @@ export interface AppSession {
   open(
     send: (message: AppToPage) => void,
     onRefresh?: (offer: (() => void) | null) => void,
-    initial?: PageValues,
+    // A retry after a failed start deliberately opens empty, without erasing the saved keys.
+    initial?: PageValues | null,
   ): AppFrame;
   values(): PageValues;
   retry(shown?: AppSessionState): void;
@@ -259,7 +260,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       if (write.stands === "queued" || write.stands === "blocked")
         write.stands = keys.some((key) => blocked.has(key)) ? "blocked" : "queued";
       if (held(write)) for (const key of keys) blocked.add(key);
-      kept.push({ id, order, change, refused, seen, ...(write.fresh && { fresh: true }) });
+      kept.push({ id, order, change, refused, seen });
     }
     store?.write(kept.length > 0 ? JSON.stringify(kept) : null);
     showSaved();
@@ -289,7 +290,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
 
   function showSaved() {
     if (options.values && !writes.length && !asked && !failed && !reading) {
-      if (!frames.size) values = savedValues;
+      values = savedValues;
       for (const frame of frames) frame.show();
     }
     tell();
@@ -439,10 +440,8 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       const missing = new Set<string>();
       active = { write, before, missing, taken: false };
       // Once sent, a lost reply must not let a later offline edit replace this write.
-      if (write.fresh) {
-        write.fresh = false;
-        keepWrites();
-      } else tell();
+      write.fresh = false;
+      tell();
       if ("ops" in write.change)
         for (const op of write.change.ops) {
           const record = records.get(op.id);
@@ -624,7 +623,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       const say = (message: AppToPage) => {
         if (open) tellFrame(message);
       };
-      let current = initial;
+      let current = initial ?? [];
       let editing = false;
       let edited = false;
       let offered = false;
@@ -634,7 +633,6 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         showSaved();
       }
       function show() {
-        if (!editing && !edited) values = savedValues;
         const changed = JSON.stringify(current) !== JSON.stringify(savedValues);
         if (!changed && !offered) return;
         if (editing || edited) {
@@ -650,6 +648,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       }
       const frame = { say, show };
       frames.add(frame);
+      if (options.values && initial !== null) showSaved();
       say({ appConnected: connected });
       const all = [...records.values()].map(shown);
       for (let at = 0; at === 0 || at < all.length; at += RECORDS_A_MESSAGE) {
@@ -829,7 +828,7 @@ function restored(kept: string | null): Write[] {
   return entries
     .slice(0, MAX_APP_WRITES)
     .flatMap((each: unknown): Write[] => {
-      const { id, order, change, refused, seen, fresh } = asRecord(each) ?? {};
+      const { id, order, change, refused, seen } = asRecord(each) ?? {};
       const { ops, values, before } = asRecord(change) ?? {};
       const base = pageValuesOf(before);
       if (before !== undefined && !base) return [];
@@ -838,7 +837,6 @@ function restored(kept: string | null): Write[] {
       return [
         {
           ...{ id, again: false, reply: () => {} },
-          fresh: fresh === true && !!base && !set && typeof refused !== "string",
           seen: typeof seen === "string" ? seen : undefined,
           order: typeof order === "number" ? order : 0,
           stands: typeof refused === "string" ? "held" : "queued",

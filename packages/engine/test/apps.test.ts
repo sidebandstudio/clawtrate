@@ -1302,6 +1302,37 @@ describe("a page kept as an app", () => {
     ]);
   });
 
+  it("#7032: a saved page reads the last value of a repeated key and can edit it", async () => {
+    const s = await appSetUp();
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page("Packing.html"),
+      source: "<p>Packing</p>",
+      values: [
+        ["bag", "red"],
+        ["bag", "blue"],
+      ],
+    });
+    expect(s.get(appId).values).toEqual([["bag", "blue"]]);
+    s.ok("app.values.set", { appId, was: [["bag", "blue"]], set: [["bag", "green"]] });
+    expect(s.get(appId).values).toEqual([["bag", "green"]]);
+  });
+
+  it("#7032: renaming a page in the same millisecond keeps its update ahead of the write", async () => {
+    const s = await appSetUp();
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page("Packing.html"),
+      source: "<p>Packing</p>",
+    });
+    const at = s.clock.now;
+    s.clock.now--;
+    s.ok("app.values.set", { appId, was: [], set: [["bag", "red"]] });
+    s.clock.now--;
+    s.ok("app.rename", { appId, name: "Bags" });
+    expect(s.shell().apps).toMatchObject([{ id: appId, updatedAt: at + 2 }]);
+  });
+
   it("#7032: a whole page from an older device cannot erase a more recent edit", async () => {
     const s = await appSetUp();
     const values = [["list", "[true]"]];

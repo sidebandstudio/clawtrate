@@ -298,7 +298,11 @@ export const appView = (db: DatabaseSync): AppView => {
     unsavedApps: (taskId) =>
       Number(one("SELECT COUNT(*) AS n FROM apps WHERE task_id = ? AND saved = 0", taskId)?.n),
     pageKept: (fileId) => one(`SELECT 1 ${IN_USE} AND apps.file_id = ?`, fileId) !== undefined,
-    pageValues: (id) => json(one("SELECT values_json FROM apps WHERE id = ?", id)?.values_json),
+    pageValues: (id) => [
+      ...new Map(
+        json<AppPageValues>(one("SELECT values_json FROM apps WHERE id = ?", id)?.values_json),
+      ),
+    ],
     appVersion(id, n) {
       if (!Number.isSafeInteger(n)) return undefined;
       const row = one("SELECT * FROM app_versions WHERE app_id = ? AND n = ?", id, n as number);
@@ -899,7 +903,9 @@ export const APP_PROJECTORS: Record<string, Projector> = {
       "UPDATE app_versions SET state = 'set-aside' WHERE app_id = ? AND state = 'proposed'",
     ).run(appId);
     addVersion(db, { appId, n, now }, beside, "proposed");
-    db.prepare("UPDATE apps SET proposed = ?, updated_at = ? WHERE id = ?").run(n, now, appId);
+    db.prepare(
+      "UPDATE apps SET proposed = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ?",
+    ).run(n, now, appId);
     db.prepare(
       `DELETE FROM app_versions WHERE app_id = ?1 AND n IN (
          SELECT v.n FROM app_versions v JOIN apps ON apps.id = v.app_id
@@ -913,7 +919,7 @@ export const APP_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE app_versions SET state = 'used' WHERE app_id = ? AND n = ?").run(appId, n);
     db.prepare(
       `UPDATE apps SET version = ?1, proposed = NULLIF(proposed, ?1), collections_json = ?2,
-         updated_at = ?3, changed = changed + ?4,
+         updated_at = MAX(updated_at + 1, ?3), changed = changed + ?4,
          shape_changed = CASE WHEN ?4 THEN changed + 1 ELSE shape_changed END WHERE id = ?5`,
     ).run(n, JSON.stringify(beside.collections), occurredAt, beside.grew ? 1 : 0, appId);
   },
@@ -926,16 +932,16 @@ export const APP_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE apps SET proposed = NULL WHERE id = ?").run(appId);
   },
   "app.saved"(db, { payload, occurredAt }) {
-    db.prepare("UPDATE apps SET saved = 1, updated_at = ? WHERE id = ?").run(
+    db.prepare("UPDATE apps SET saved = 1, updated_at = MAX(updated_at + 1, ?) WHERE id = ?").run(
       occurredAt,
       appIdOf(payload),
     );
   },
   "app.renamed"(db, { payload, occurredAt }) {
     const { name, icon, tint } = payload as Partial<AppSummary>;
-    db.prepare("UPDATE apps SET name = ?, icon = ?, tint = ?, updated_at = ? WHERE id = ?").run(
-      ...[name!, icon!, tint!, occurredAt, appIdOf(payload)],
-    );
+    db.prepare(
+      "UPDATE apps SET name = ?, icon = ?, tint = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ?",
+    ).run(...[name!, icon!, tint!, occurredAt, appIdOf(payload)]);
   },
   "app.pinned"(db, { payload, occurredAt }) {
     db.prepare("UPDATE apps SET pinned_at = ? WHERE id = ?").run(
@@ -1010,9 +1016,10 @@ export const APP_PROJECTORS: Record<string, Projector> = {
         after && changeRecord(collections, after),
       );
     }
-    stmt(db, "UPDATE apps SET changed = ?, record_count = ?, updated_at = ? WHERE id = ?").run(
-      ...[changed, count, now, appId],
-    );
+    stmt(
+      db,
+      "UPDATE apps SET changed = ?, record_count = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ?",
+    ).run(...[changed, count, now, appId]);
     if (changed > MAX_APP_CHANGES)
       stmt(
         db,

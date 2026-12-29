@@ -344,8 +344,8 @@ export function PageSurface({
         pressedIn(frame, false);
         // A new start of the page: where the last one drew its parts says nothing of this one.
         mark({ pinned: new Map(), lost: new Set() });
-        open();
         records?.close();
+        open();
         records =
           app?.open(
             (message) => frame.contentWindow?.postMessage({ openPage: true, ...message }, "*"),

@@ -3,6 +3,15 @@ import { mergePageValues, PAGE_CHANGED } from "../src/index.ts";
 
 const conflict = { refused: PAGE_CHANGED };
 
+it("#7032: a repeated storage key uses its last value on both sides of a write", () => {
+  const values = (last: string): [string, string][] => [
+    ["n", "old"],
+    ["n", last],
+  ];
+  expect(mergePageValues(values("1"), values("1"), values("2"))).toEqual([["n", "2"]]);
+  expect(mergePageValues(values("3"), values("1"), values("2"))).toEqual(conflict);
+});
+
 it("#7032: JSON merges only edits with an unambiguous common base", () => {
   const cases = [
     [

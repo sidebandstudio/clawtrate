@@ -313,7 +313,7 @@ function Page({
           setRefresh(() => offer);
           if (!offer) setValuesVersion((n) => n + 1);
         },
-        draft.current ? [...draft.current] : undefined,
+        tryEmpty.current ? null : draft.current ? [...draft.current] : undefined,
       );
     } else if (typeof data.editing === "boolean") frame.current?.receive({ editing: data.editing });
     else if (typeof data.edited === "boolean") {
@@ -398,12 +398,15 @@ function Page({
           onPress={() => session.retry(state)}
         />
       </Line>
-    ) : why ? (
-      <Line text={why} />
-    ) : refresh ? (
-      <Line text={PAGE_REFRESH.text} more={PAGE_REFRESH.more}>
-        <Button small label={PAGE_REFRESH.button} testID="app-refresh" onPress={refresh} />
-      </Line>
+    ) : why || refresh ? (
+      <>
+        {why && <Line text={why} />}
+        {refresh && (
+          <Line text={PAGE_REFRESH.text} more={PAGE_REFRESH.more}>
+            <Button small label={PAGE_REFRESH.button} testID="app-refresh" onPress={refresh} />
+          </Line>
+        )}
+      </>
     ) : connected ? null : (
       <Txt
         testID="app-not-connected"

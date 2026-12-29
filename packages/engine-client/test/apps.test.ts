@@ -696,8 +696,7 @@ describe("apps, against an engine", () => {
       await vi.waitFor(() => expect(first.session.state.status).toBe("ready"));
       first.frame.receive({ editing: true });
       second.frame.receive({ kept: list(true, false) });
-      await vi.waitFor(() => expect(second.session.state.pending).toBe(0));
-      expect(first.session.values()).toEqual(values);
+      await both(list(true, false));
       first.frame.receive({ kept: list(false, true) });
       first.frame.receive({ editing: false });
       await both(list(true, true));

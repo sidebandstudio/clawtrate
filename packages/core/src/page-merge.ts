@@ -53,7 +53,6 @@ export function mergePageValues(
   const result = new Map(current);
   const before = new Map(was);
   const after = new Map(set);
-  if (before.size !== was.length || after.size !== set.length) return { refused: PAGE_CHANGED };
   for (const key of new Set([...before.keys(), ...after.keys()])) {
     const base = before.get(key);
     const mine = after.get(key);

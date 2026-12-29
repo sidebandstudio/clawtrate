@@ -753,6 +753,39 @@ it.each([null, { error: true }, { kept: [["name", "Changed"]] }])(
   },
 );
 
+it("#7032: retrying an empty page after a failed start leaves its saved keys intact", async () => {
+  const { say, button } = await recentApps("saved");
+  await say({ ready: true });
+  await say({ opened: true });
+  await say({ error: true });
+  await act(async () => button("app-page-retry").props.onPress({ nativeEvent: {} }));
+  expect(opens().at(-1)).toContain('"kept":[]');
+  const before = opens().length;
+  await say({ opened: true });
+  expect(opens()).toHaveLength(before);
+  await say({ started: true });
+  send.mockImplementationOnce(async () => ({ outcome: "taken" }));
+  await say({ kept: [["tab", "notes"]] });
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "setAppValues",
+      was: [],
+      set: [["tab", "notes"]],
+    }),
+  );
+});
+
+it("#7032: a page that changed between ready and opened shows the new values at once", async () => {
+  const { say, apps } = await recentApps("saved");
+  await say({ ready: true });
+  send.mockImplementationOnce(async () => ({ values: [["name", "Plum"]] }));
+  await act(async () =>
+    store.set({ ...store.get(), apps: apps.map((app) => ({ ...app, updatedAt: 2 })) }),
+  );
+  await say({ opened: true });
+  expect(opens().at(-1)).toContain('"kept":[["name","Plum"]]');
+});
+
 it("#7032: the phone offers Refresh before replacing a field the person edited", async () => {
   const { say, apps, button, drawn } = await recentApps("saved");
   await say({ ready: true });
@@ -763,7 +796,12 @@ it("#7032: the phone offers Refresh before replacing a field the person edited",
   await act(async () =>
     store.set({ ...store.get(), apps: apps.map((app) => ({ ...app, updatedAt: 2 })) }),
   );
+  const held = runtime.openApps.hold("saved");
+  (await held.opened).session.state.why = "Too many changes are waiting.";
+  held.release();
+  await say({ height: 240 });
   const text = JSON.stringify(drawn.toJSON());
+  expect(text).toContain("Too many changes are waiting.");
   expect(text).toContain("Another device changed this page.");
   expect(text).toContain("What you typed and didn't save goes when you refresh.");
   await act(async () => button("app-refresh").props.onPress({ nativeEvent: {} }));
