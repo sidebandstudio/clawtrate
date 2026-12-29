@@ -253,7 +253,8 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     process.once("SIGTERM", () => stop.abort());
     process.once("SIGINT", () => stop.abort());
     const real = realEngineOptions(process.env);
-    const programRoot = serveProgramRoot(process.execPath, import.meta.filename, ENGINE_VERSION);
+    const programRoot =
+      serveProgramRoot(process.execPath, import.meta.filename, ENGINE_VERSION) ?? ownProgramRoot();
     const { closed } = await runServe({
       argv,
       ...real,
