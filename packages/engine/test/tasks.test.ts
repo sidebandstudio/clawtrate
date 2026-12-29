@@ -1091,6 +1091,62 @@ describe("text cut short", () => {
     }
   });
 
+  it("#7024: Search keeps inline code literal", () => {
+    expect(found("Use `2*3*4` today", "234")).toBeUndefined();
+    expect(found("Use `2*3*4` today", "Use 2*3*4 today")).toBeDefined();
+  });
+
+  it("#7024: Search keeps fenced code literal", () => {
+    for (const fence of ["```", "~~~"]) {
+      const message = `First **line** here.\n\n${fence}js\n2*3*4\n${fence}\n\n**Last** line.`;
+      expect(found(message, "234")).toBeUndefined();
+      expect(found(message, "2*3*4")).toBeDefined();
+      expect(found(message, "last line")).toBeDefined();
+    }
+  });
+
+  it("#7024: Search never removes punctuation from an attachment name", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    say(record, newTask(record), "See this.");
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare("UPDATE messages SET files_json = ?").run(
+        JSON.stringify([{ name: "_draft_.pdf" }]),
+      );
+    } finally {
+      db.close();
+    }
+    const search = record.readers()["messages.search"]!;
+    expect(search({ text: "draft.pdf" })).toMatchObject({ value: { hits: [] } });
+    expect(search({ text: "_draft_.pdf" })).toMatchObject({
+      value: { hits: [{ excerpt: "See this. _draft_.pdf" }] },
+    });
+  });
+
+  it("#7024: Search crosses one line break but never joins paragraphs", () => {
+    expect(found("final\n \t\ninvoice", "final invoice")).toBeUndefined();
+    expect(found("final\r\ninvoice", "final invoice")).toBeDefined();
+  });
+
+  it("#7024: a late phrase in a long message appears in its excerpt", () => {
+    const message = "Earlier words. ".repeat(2500) + "The **final** invoice is due.";
+    expect(found(message, "final invoice")?.excerpt).toContain("invoice is due");
+  });
+
+  it("#7024: over 64 KiB only the original search runs", () => {
+    const message = "x".repeat(64 * 1024) + "The **final** invoice is due.";
+    expect(found(message, "final invoice")).toBeUndefined();
+    expect(found(message, "**final** invoice")?.excerpt).toContain("invoice is due");
+  });
+
+  it("#7024: a search with no plain words only finds literal marks", () => {
+    for (const term of ["[]()", "**"]) {
+      expect(found("See the invoice", term)).toBeUndefined();
+      expect(found(`See ${term} here`, term)).toBeDefined();
+    }
+  });
+
   it("#3972: a search excerpt keeps code as it is written, and drops its fences and language", () => {
     const fence = "```";
     expect(

@@ -124,12 +124,15 @@ const BRIEF = `(tasks.started_by_bot = tasks.bot_id AND messages.role = 'person'
   AND messages.ordinal = (SELECT MIN(first.ordinal) FROM messages AS first
     WHERE first.task_id = messages.task_id))`;
 
+/** Only a message this small gets a second comparison. File names always match as written. */
+const PHRASE_BYTES = 64 * 1024;
 const SEARCHED = `messages.id, messages.task_id, messages.role, messages.created_at,
     messages.check_in_id, messages.from_bot, messages.via, messages.source, messages.line_json,
     tasks.bot_id, tasks.title, tasks.archived_at,
     ${BRIEF} AS brief,
-    CASE WHEN instr(fold(${shown("messages")}), ?) > 0
-      OR instr(fold_phrase(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit`;
+    CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")}
+      WHEN octet_length(messages.text) <= ${PHRASE_BYTES}
+        AND instr(fold_phrase(messages.text), ?) > 0 THEN '' END AS hit`;
 const SEARCHED_PAGE = `WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
     AND (? IS NULL OR messages.created_at < ?
     OR (messages.created_at = ? AND messages.id < ?))
@@ -758,15 +761,41 @@ const fold = (text: string): string => {
  * A second chance for a phrase split by inline marks. Keep the scan cheap even with unfinished
  * markup: each pattern stops at its own delimiter. Only excerpts get a full Markdown parse.
  */
-function plainPhrase(text: string): string {
+function unmark(text: string): string {
   if (text.includes("](")) text = text.replace(/\[([^[\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1");
-  if (text.includes("*")) text = text.replace(/\*{1,3}(?!\s)([^*]+)(?<!\s)\*{1,3}/g, "$1");
-  if (text.includes("_")) {
+  if (text.includes("*")) text = text.replace(/(?<!\w)\*{1,3}(?!\s)([^*]+)(?<!\s)\*{1,3}/g, "$1");
+  // Keep long runs whole, as drawnWords does for a device token.
+  if (text.includes("_") && !/[\w-]{43}/.test(text)) {
     text = text.replace(/(?<!\w)_{1,2}(?!\s)([^_]+)(?<!\s)_{1,2}(?!\w)/g, "$1");
   }
-  if (text.includes("`")) text = text.replace(/`{1,3}([^`]+)`{1,3}/g, "$1");
   if (text.includes("~~")) text = text.replace(/~~([^~]+)~~/g, "$1");
-  return oneLine(text);
+  return text.replace(/\s{2,}|[^\S ]/g, " ");
+}
+
+/** Keep the contents of inline code literal. A blank line ends a phrase. */
+function paragraphWords(text: string): string {
+  if (!text.includes("`")) return unmark(text).trim();
+  return text
+    .split(/(?<!`)`+([^`]+)`+/)
+    .map((part, i) => (i % 2 ? part : unmark(part)))
+    .join("")
+    .trim();
+}
+
+/** A newline between parts cannot match a space. Fenced code uses the original search alone. */
+function plainPhrase(text: string): string {
+  const prose = (part: string) =>
+    part
+      .split(/\n[^\S\n]*\n/)
+      .map(paragraphWords)
+      .join("\n");
+  if (!text.includes("\n") && !text.includes("\r")) return paragraphWords(text);
+  text = text.replace(/\r\n?/g, "\n");
+  if (!text.includes("```") && !text.includes("~~~")) return prose(text);
+  return text
+    .split(/^[ \t]*(?:`{3,}|~{3,}).*$/m)
+    .map((part, i) => (i % 2 ? "" : prose(part)))
+    .join("\n");
 }
 
 /** `fold` without accents, for a name, as an app matches the names of the chats it lists. */
@@ -866,7 +895,8 @@ export const TASK_READERS: Record<string, Reader> = {
       return { refused: "Bad read." };
     }
     const folded = fold(text);
-    const phrase = plainPhrase(folded);
+    const query = plainPhrase(folded);
+    const phrase = query.includes("\n") ? "" : query;
     const line = oneLine(folded);
     // The newest messages after the cursor, at most `SEARCH_SCAN_ROWS`; the text only of a match.
     // The engine's own lines are not searched. An empty plain phrase would match every row.
@@ -893,7 +923,13 @@ export const TASK_READERS: Record<string, Reader> = {
         row.brief !== 1 &&
         (row.from_bot == null || row.check_in_id != null);
       const words = markdown.length <= most ? drawnWords(markdown, typed) : null;
-      if (words === null) return { excerpt: excerpt(String(row.hit), folded) };
+      if (words === null) {
+        // An empty hit came only from the second comparison. Cut from the same words so a
+        // phrase beyond the Markdown budget still appears in the excerpt.
+        if (row.hit === "")
+          return { excerpt: excerpt(plainPhrase(markdown), phrase), excerptPlain: true as const };
+        return { excerpt: excerpt(String(row.hit), folded) };
+      }
       unread -= markdown.length;
       const plain = oneLine(`${words} ${String(found.file_names)}`);
       return { excerpt: excerpt(plain, line, phrase), excerptPlain: true as const };
