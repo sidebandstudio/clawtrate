@@ -43,6 +43,7 @@ import { filled } from "./shape.ts";
 export interface AppReadFor {
   viewer: Pick<Viewer, "owner" | "person">;
   kinds?: ReadonlySet<string>;
+  appsStay?: boolean;
 }
 
 type Read = { value: unknown } | { refused: string };
@@ -275,7 +276,8 @@ export function readApp(
   payload: Payload,
   who: AppReadFor,
 ): Read {
-  const reads = (botId: string) => who.kinds?.has(state.bot(botId)?.agent ?? "") ?? true;
+  const reads = (botId: string) =>
+    botId ? !who.kinds || who.kinds.has(state.bot(botId)?.agent ?? "") : who.appsStay !== false;
   if (kind === "apps.removed") {
     const apps = stmt(db, `${REMOVED} ORDER BY apps.removed_at DESC`)
       .all()
@@ -285,9 +287,9 @@ export function readApp(
         purgedAt: Number(row.removed_at) + APP_KEEP_DAYS * 86_400_000,
         recordCount: Number(row.record_count),
         ...(row.file_id &&
-        row.task_id &&
-        state.task(String(row.task_id)) &&
-        !writesIn(state, who.viewer, String(row.task_id))
+        row.page_task_id &&
+        state.task(String(row.page_task_id)) &&
+        !writesIn(state, who.viewer, String(row.page_task_id))
           ? { readOnly: true }
           : {}),
       }))

@@ -95,6 +95,15 @@ const asChanged = (error: unknown): never => {
     ? new Error(CHANGED_SINCE_READ)
     : error;
 };
+/** Never retry a checked removal by name on an engine that cannot check it. */
+export const skillRemovalRefused = (error: unknown): never => {
+  if (error instanceof NotAvailable) {
+    throw new Error(
+      "Update Clawtrate on your bots' machine to check this skill before removing it.",
+    );
+  }
+  return asChanged(error);
+};
 /** An item as it was listed: the engine changes that very one, in that version of its file, or none. */
 const listedAs = ({
   id,
@@ -782,8 +791,17 @@ export const BOT_COMMANDS = {
   },
   async removeBotSkill(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, name } = command;
-    return (await client.call("bot.skill.remove", { botId, name })) as { archived: string };
+    const { botId, name, hash, made } = command;
+    const remove =
+      hash === undefined
+        ? client.call("bot.skill.remove", { botId, name })
+        : client.call("bot.skill.remove-checked", {
+            botId,
+            name,
+            hash,
+            ...(made !== undefined && { made }),
+          });
+    return (await remove.catch(skillRemovalRefused)) as { archived: string };
   },
   async restoreBotSkill(command, { client }) {
     heldTo(client, command.stamp);

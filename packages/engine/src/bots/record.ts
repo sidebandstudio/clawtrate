@@ -34,7 +34,8 @@ import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
-import { forgetBotApps } from "../apps/apps.ts";
+import { unsaidApps } from "./unsaid-apps.ts";
+import { leaveBotApps } from "../apps/apps.ts";
 import { leaveBotTeams } from "./teams.ts";
 import { asksNotYetLine, type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
 import { askRefused, type AskingBot } from "./can-ask.ts";
@@ -994,6 +995,11 @@ function withRunsOnLine(
   const from = runsOnOf(state, row.agent, row.subscription, row.model, row.effort, away);
   const now = runsOnOf(state, to.agent, to.subscription, to.model, to.effort, away);
   if (JSON.stringify(from) === JSON.stringify(now)) return events;
+  // What each chat had that goes back to the bot's with this, for Undo: events aren't kept as long.
+  const chats = events.flatMap((event) => {
+    const chat = event.kind === "task.model.set" ? state.task(event.taskId!) : undefined;
+    return chat === undefined ? [] : [{ taskId: chat.id, model: chat.model, effort: chat.effort }];
+  });
   const shown = {
     kind: "runs-on-changed",
     botId: row.id,
@@ -1002,6 +1008,7 @@ function withRunsOnLine(
     from,
     to: now,
     undone: false,
+    ...(chats.length > 0 && { chats }),
   };
   // On another machine it runs on the sign-in there: the agent's own.
   const found = away ? undefined : state.subscription(to.subscription);
@@ -2013,8 +2020,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   /**
    * Puts back what a bot's own change `changeId` of what the bot `botId` runs on replaced, in the
    * one `bot.update` that change was, while the bot still runs on all of what it set and nothing
-   * chose any of it since; its line says so. A bot made under that id after the change is another
-   * bot: nothing of it is undone.
+   * chose any of it since; its line says so. A chat that lost a model or an effort of its own to
+   * that change has them again, unless it has one of its own by now or may not. A bot made under
+   * that id after the change is another bot: nothing of it is undone.
    */
   "bot.runs-on.undo": (state, command, newId) =>
     decide(() => {
@@ -2048,12 +2056,20 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       };
       const put = BOT_DECIDERS["bot.update"]!(state, { ...command, payload: back }, newId);
       if ("refused" in put) return put;
+      const was = { ...row, ...from, subscription: from.subscriptionId, model: from.modelId };
+      const chats = (shown.chats ?? []).flatMap(({ taskId, model, effort }) => {
+        const chat = state.task(taskId);
+        if (chat?.botId !== row.id || chat.model !== null || chat.effort !== null) return [];
+        const own = { ...was, model: model ?? was.model };
+        if (googleChoiceRefused(state, command, row, own, was) !== undefined) return [];
+        return [{ kind: "task.model.set", taskId, payload: { model, effort } }];
+      });
       const undone = {
         kind: "bot.runs-on.undone",
         taskId: message!.taskId,
         payload: { changeId, messageId },
       };
-      return { ...put, events: [...put.events, undone] };
+      return { ...put, events: [...put.events, ...chats, undone] };
     }),
 
   "bot.picture": (state, command) =>
@@ -2069,6 +2085,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
    * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
    * to be stopped first. An engine before `stopWork` ignores it and refuses. With `seen`, one with
    * a message after it in any of its tasks is refused too, before anything stops.
+   * With `reviewedApps` the folder goes too. A different number of apps keeps the bot listed.
    */
   "bot.remove": (state, command) =>
     decide(() => {
@@ -2081,7 +2098,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         ? stoppingRemoval(state, row, command.at, by)
         : removal(row, command.at, by);
       if ("refused" in removed) return removed;
-      return unseenMessages(state, command, { botId }) ?? removed;
+      const unseen = unseenMessages(state, command, { botId });
+      if (unseen !== undefined) return unseen;
+      if (command.payload.reviewedApps !== undefined) {
+        const refused = unsaidApps(state, command, "bot", state.botAppCount(botId));
+        if (refused !== undefined) return { refused };
+      }
+      return removed;
     }),
 
   "bot.restore": (state, command) => decide(() => restoration(state.bot(botIdOf(command)))),
@@ -2090,6 +2113,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     decide(() => {
       const botId = botIdOf(command);
       if (state.botTurnRunning(botId)) return { refused: WORKING };
+      const refused = unsaidApps(state, command, "bot", state.botAppCount(botId));
+      if (refused !== undefined) return { refused };
       return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
         payload: { botId: id, entry: removedEntry, ...deletedBy(state, command) },
@@ -2120,6 +2145,14 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /** The report of a bot's file work. Never refused, so the work is never run again. */
   "bot.settle"(state, command, newId) {
+    const { removalSequence, botId } = command.payload;
+    if (removalSequence !== undefined) {
+      const original = state.bot(String(botId));
+      if (original?.botSequence !== removalSequence) return NOTHING;
+      // Another device moved this same bot first. Keep its restore entry and
+      // record the outcome of Undo without announcing a second removal.
+      if (original.status === "removed") return settled({ botId, done: 1, alreadyRemoved: true });
+    }
     const decided = catchUp(state, command, settle(state, command, newId));
     if ("refused" in decided) return decided;
     return { ...decided, events: [...decided.events, ...deletionLines(state, command, newId)] };
@@ -2738,7 +2771,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare("DELETE FROM bots WHERE id = ?").run(id);
     // It leaves its teams: a bot made later under its id is in none.
     leaveBotTeams(db, id);
-    forgetBotApps(db, id);
+    leaveBotApps(db, id);
     // The files it was given go with it: a bot made later under its id was given none.
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM bot_changes WHERE bot_id = ?").run(id);

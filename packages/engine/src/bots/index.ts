@@ -1173,6 +1173,35 @@ export function isBotFileWrite(root: string, id: string, name: string, write: st
   });
 }
 
+function checkSkillFile(parts: string[]) {
+  const plain = parts.every(
+    (part, index) =>
+      (SEGMENT.test(part) || (index === parts.length - 1 && isSampleEnv(part))) &&
+      !isDeviceName(part),
+  );
+  if (parts.length < 3 || parts[0] !== "skills" || !plain) {
+    throw new BotError("invalid", "not a file of a skill");
+  }
+}
+
+/** A retry can fill gaps in a skill, but must not combine two different skills. */
+export function skillFileFits(
+  root: string,
+  id: string,
+  parts: string[],
+  bytes: Uint8Array,
+  own: OwnFolder,
+): boolean {
+  return guard(label(id), () => {
+    checkSkillFile(parts);
+    const { folder } = openOwn(root, id, "read", own);
+    const folders = walk(folder, parts.slice(0, -1), false, own.seen);
+    if (!folders) return true;
+    const existing = readSteadyBytes(folders, parts.at(-1) as string, SKILL_MAX_BYTES);
+    return existing === undefined || Buffer.compare(existing, bytes) === 0;
+  });
+}
+
 /**
  * Adds a file under the bot's `skills/` folder, making the folders on the way. Every part is a
  * plain name, the last one an `.env` file's sample too. A file already there is left as it is: returns false then.
@@ -1186,14 +1215,7 @@ export function addSkillFile(
 ): boolean {
   return guard(label(id), () => {
     const { folder } = openOwn(root, id, "write", own);
-    const plain = parts.every(
-      (part, index) =>
-        (SEGMENT.test(part) || (index === parts.length - 1 && isSampleEnv(part))) &&
-        !isDeviceName(part),
-    );
-    if (parts.length < 3 || parts[0] !== "skills" || !plain) {
-      throw new BotError("invalid", "not a file of a skill");
-    }
+    checkSkillFile(parts);
     const folders = walk(folder, parts.slice(0, -1), true, own?.seen) as Folder[];
     if (entryAt(join(folders.at(-1)?.path ?? folder, parts.at(-1) as string)) !== undefined) {
       return false;
