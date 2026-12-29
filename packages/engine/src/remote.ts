@@ -609,6 +609,12 @@ function actionOf(value: unknown): RequestAction | undefined {
           /^(?:[A-Za-z]:)?\/[^/]/u.test(readScope.path) &&
           !/(?:^|\/)\.{1,2}(?:\/|$)/u.test(readScope.path) && {
             readScope: { kind: readScope.kind, path: readScope.path },
+            ...(readScope.kind === "read_folder" &&
+              Array.isArray(value.readFolders) &&
+              value.readFolders.length <= 128 &&
+              value.readFolders.every(
+                (id) => typeof id === "string" && /^-?[0-9]{1,20}:[1-9][0-9]{0,19}$/u.test(id),
+              ) && { readFolders: value.readFolders }),
           })),
     // Reading what a tool server offers is never exact: its tool's name says nothing of the server.
     ...(exact === true && !(isText(tool) && isAboutOffers(tool)) && { exact: true }),

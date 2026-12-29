@@ -1911,17 +1911,80 @@ describe("#5833: the one place a call reads or searches, on its card", () => {
     }
     const link = join(at.folder, "alias");
     symlinkSync(join(at.documents, "june.pdf"), link);
-    expect((await ask("Read", { file_path: link })).action?.readScope).toEqual({
-      kind: "read_file",
-      path: join(at.documents, "june.pdf").replaceAll("\\", "/"),
-    });
-    const hard = join(at.folder, "another-name");
+    expect((await ask("Read", { file_path: link })).action?.readScope).toBe("once");
+    const hard = join(at.root, "another-name");
     linkSync(join(at.documents, "june.pdf"), hard);
     for (const file_path of [join(at.home, "missing"), at.documents, hard]) {
       const read = await ask("Read", { file_path });
       expect(read.action).not.toHaveProperty("exact");
       expect(read.action?.readScope).toBe("once");
     }
+  });
+
+  it("#5718: a path in the bot's own folder gets one use even when it leads elsewhere", async () => {
+    const at = places();
+    const directory = join(at.folder, "notes");
+    mkdirSync(directory);
+    const inside = join(directory, "todo.txt");
+    writeFileSync(inside, "today");
+    const outside = join(at.documents, "Invoices", "may.txt");
+    writeFileSync(outside, "May");
+    const link = join(directory, "link");
+    symlinkSync(outside, link);
+    const ask = asking(at);
+    for (const file_path of [inside, link])
+      expect((await ask("Read", { file_path })).action?.readScope).toBe("once");
+  });
+
+  it("#5718: the same home and Desktop under another spelling offer only the file", async () => {
+    const at = places();
+    const other = join(at.root, "another spelling");
+    for (const folder of [other, join(other, "alias")]) {
+      const file_path = join(folder, "notes.txt");
+      const { asks, events } = bot(at, {
+        ms: 1000,
+        look: async (path) => ({
+          entry: {
+            dev: 2n,
+            ino:
+              path === at.home || path === other
+                ? 10n
+                : path === join(at.home, "Desktop") || path === join(other, "alias")
+                  ? 11n
+                  : path === at.folder
+                    ? 12n
+                    : 13n,
+            nlink: 1n,
+            isSymbolicLink: () => false,
+            isFile: () => path === file_path,
+          },
+        }),
+      });
+      expect(await decided(asks, events, 1, "Read", { file_path })).toMatchObject({
+        action: { readScope: { kind: "read_file", path: file_path.replaceAll("\\", "/") } },
+      });
+    }
+  });
+
+  it("#5718: a worker reports only folders on the file's own disk and stops at a mount", async () => {
+    const at = places();
+    const mount = join(at.documents, "Invoices", "disk");
+    const folder = join(mount, "May");
+    const file_path = join(folder, "notes.txt");
+    const { asks, events } = bot(at, {
+      ms: 1000,
+      look: async (path) => ({
+        entry: {
+          dev: path.startsWith(mount) ? 2n : 1n,
+          ino: path === folder ? 45n : path === mount ? 44n : path === at.folder ? 3n : 1n,
+          nlink: 1n,
+          isSymbolicLink: () => false,
+          isFile: () => path === file_path,
+        },
+      }),
+    });
+    const event = (await decided(asks, events, 1, "Read", { file_path })) as RequestEvent;
+    expect(event.action?.readFolders).toEqual(["2:45", "2:44"]);
   });
 
   it("#5718: at the root of a disk only that file is offered", async () => {
@@ -1932,7 +1995,7 @@ describe("#5833: the one place a call reads or searches, on its card", () => {
       look: async (path) => ({
         entry: {
           dev: 1n,
-          ino: 1n,
+          ino: path === at.folder ? 3n : 1n,
           nlink: 1n,
           isSymbolicLink: () => false,
           isFile: () => path === file_path,

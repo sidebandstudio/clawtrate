@@ -170,7 +170,7 @@ it("#5718: a folder button names the grant, and its chat record survives taking 
   const [button] = chat.root.findAll(
     (node) => node.type === "button" && node.props["data-decision"] === "allow-always",
   );
-  expect(button?.props.children).toBe("Always allow reading in May and its subfolders");
+  expect(button?.props.children).toBe("Always allow in “May”");
   await act(async () => {
     (button!.props.onClick as () => void)();
     await until(me.client, (state) => state.transcripts[key]?.runs.at(-1)?.state === "completed");

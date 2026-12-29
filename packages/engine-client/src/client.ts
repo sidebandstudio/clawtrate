@@ -1077,6 +1077,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           kind: "connection.understands",
           payload: {
             agents: [...KNOWN_AGENTS],
+            allowedReads: true,
             recovery: true,
             quotes: true,
             mail: true,

@@ -223,7 +223,7 @@ function offeredRead(card: ApprovalCard): ReadScope | undefined {
 function readButton(scope: ReadScope): string {
   const name = nameInWords(scope.path.slice(scope.path.lastIndexOf("/") + 1));
   return scope.kind === "read_folder"
-    ? `Always allow reading in ${name} and its subfolders`
+    ? `Always allow in “${name}”`
     : `Always allow reading ${name}`;
 }
 

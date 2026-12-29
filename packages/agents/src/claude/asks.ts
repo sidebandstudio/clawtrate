@@ -123,34 +123,55 @@ export { APPROVAL_PATH_MAX_CHARS } from "../text.ts";
 /** Claude Code's tool that reads one file, by its absolute `file_path`. */
 const READ_TOOL = "Read";
 
-type Located = { place: AskedPlace; scope?: ReadScope | "once" };
+type Located = { place: AskedPlace; scope?: ReadScope | "once"; readFolders?: string[] };
 
-/** Only a file we could follow all the way. At a disk root or a personal folder,
- * never offer all its contents. Compare on the computer that read it, before shortening. */
-function scopeForRead(at: string, home: string, look: ReturnType<typeof near>): ReadScope | "once" {
+/** The worker checks the file anew for every request. A folder above another disk cannot
+ * speak for it. Keep the id at each depth so a replaced parent stops matching too. */
+function scopeForRead(
+  at: string,
+  home: string,
+  bot: string,
+  look: ReturnType<typeof near>,
+): Omit<Located, "place"> {
+  const once = { scope: "once" } as const;
   const entry = look.entry(at);
-  if (!entry?.isFile?.() || entry.nlink !== 1n) return "once";
+  if (!entry?.isFile?.() || entry.nlink !== 1n) return once;
   const folder = dirname(at);
-  const parent = dirname(folder);
-  const here = look.entry(folder);
-  const above = look.entry(parent);
-  if (!here || !above) return "once";
-  // systemPath can also describe a missing component or a chain it couldn't finish.
-  // Neither is evidence for a standing permission.
+  const id = (path: string) => {
+    const info = look.entry(path);
+    return info && !info.isSymbolicLink() && info.ino > 0n ? `${info.dev}:${info.ino}` : undefined;
+  };
+  const own = id(systemPath(bot, look));
+  if (!own) return once;
+  const readFolders: string[] = [];
+  let sameDisk = true;
   for (let part = folder; ; part = dirname(part)) {
-    if (look.entry(part)?.isSymbolicLink() !== false) return "once";
+    const key = id(part);
+    if (!key || key === own) return once;
+    if (look.entry(part)?.dev !== entry.dev) sameDisk = false;
+    if (sameDisk) readFolders.push(key);
     if (part === dirname(part)) break;
   }
-  const one =
-    folder === parent ||
-    here.dev !== above.dev ||
-    home.toLowerCase() === folder.toLowerCase() ||
-    home.toLowerCase().startsWith(folder.toLowerCase() + sep) ||
-    (parent.toLowerCase() === home.toLowerCase() &&
-      /^(?:Desktop|Documents|Downloads|Library)$/iu.test(basename(folder)));
-  return one
-    ? { kind: "read_file", path: at.split(sep).join("/") }
-    : { kind: "read_folder", path: folder.split(sep).join("/") };
+  if (!readFolders.length) return once;
+  const file = { scope: { kind: "read_file", path: at.split(sep).join("/") } } as const;
+  const here = readFolders[0]!;
+  if (readFolders.length === 1 || dirname(folder) === folder) return file;
+  // Compare identities as well as spellings, including an alternate drive name on Windows.
+  for (let part = home; ; part = dirname(part)) {
+    const key = id(part);
+    if (!key || key === here) return file;
+    if (part === dirname(part)) break;
+  }
+  const directlyHome = id(dirname(folder)) === id(home);
+  for (const name of ["Desktop", "Documents", "Downloads", "Library"]) {
+    const key = id(systemPath(join(home, name), look));
+    if (
+      key === here ||
+      (directlyHome && (!key || basename(folder).toLowerCase() === name.toLowerCase()))
+    )
+      return file;
+  }
+  return { scope: { kind: "read_folder", path: folder.split(sep).join("/") }, readFolders };
 }
 
 /** What a bot with rules is refused when it changes one of its settings files. */
@@ -317,7 +338,7 @@ const PLACE_OPTIONAL = new Set(["Glob", "Grep"]);
 const SEARCHES = PLACE_OPTIONAL;
 /** A pattern for names alone, at any depth: one with a folder in it can lead somewhere else. */
 const NAMES_ONLY = /^(?:\*\*\/)?(?!.*\.\.)[^/\\{}[\]~:]+$/u;
-/** What ends the part of a pattern that is a path. On Windows `\` parts names, as `/` does. */
+/** What ends the part of a pattern that is a path. On Windows `` parts names, as `/` does. */
 const WILDCARD = sep === "\\" ? /[*?[{]/u : /[*?[{\\]/u;
 /** The whole folders a pattern starts with: behind its last separator may be half a name. */
 const FOLDERS = sep === "\\" ? /^.*[\\/]/su : /^.*\//su;
@@ -333,9 +354,9 @@ const unsigned = (pattern: string): string =>
   (sep === "\\" ? pattern : pattern.replaceAll("\\", ""))
     .replace(/\[(.)-\1\]/gsu, "$1")
     .replace(/[[\]]/gu, "");
-/** What such signs hold: a set in brackets, ended or not, or the character behind a `\`. */
+/** What such signs hold: a set in brackets, ended or not, or the character behind a ``. */
 const HELD = sep === "\\" ? /\[[!^]?\]?[^\]]*/gu : /\\.|\[[!^]?\]?(?:\\.|[^\]\\])*/gsu;
-/** A pattern, or a choice in its braces, that starts with a `\`: where it leads isn't sure. */
+/** A pattern, or a choice in its braces, that starts with a ``: where it leads isn't sure. */
 const SIGNED = sep === "\\" ? undefined : /^\\|[{,]\\/u;
 /**
  * The patterns that `pattern` stands for, each group in braces spelled out; none for too many, or
@@ -1283,7 +1304,8 @@ export class Asks {
       const asGiven = at === path;
       return {
         place: { name, folder: folderIn, ...(search && { search }), ...(asGiven && { asGiven }) },
-        ...(!search && { scope: scopeForRead(at, home, look) }),
+        ...(!search &&
+          (asGiven ? scopeForRead(at, home, folder, look) : { scope: "once" as const })),
       };
     }, this.#reach);
     return found.then(
@@ -1520,7 +1542,7 @@ export class Asks {
     const asked = { turnId };
     this.#placing.add(asked);
     // Any other call's card is up at once.
-    const { place, scope } = (looks && (await looks)) ?? {};
+    const { place, scope, readFolders } = (looks && (await looks)) ?? {};
     // Its turn ended meanwhile: no card is left for anyone to answer.
     if (!this.#placing.delete(asked)) return "no";
     // The bot's own words for a command could take back what this says.
@@ -1561,7 +1583,9 @@ export class Asks {
                   !there &&
                   server === undefined &&
                   !ruleAsked &&
-                  (toolName === READ_TOOL ? { readScope: scope ?? "once" } : { exact })),
+                  (toolName === READ_TOOL
+                    ? { readScope: scope ?? "once", ...(readFolders && { readFolders }) }
+                    : { exact })),
               },
               itemId: toolUseID,
               ...(within !== undefined && { within }),

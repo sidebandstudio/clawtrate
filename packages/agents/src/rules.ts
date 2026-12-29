@@ -698,7 +698,7 @@ export type ReadScope =
  */
 export type AllowedAction = AllowedCall & { readonly on?: string };
 type AllowedCall =
-  | ReadScope
+  | (ReadScope & { readonly folderId?: string })
   | { readonly kind: "command"; readonly command: string }
   | { readonly kind: "file_change"; readonly path: string }
   | { readonly kind: "tool"; readonly tool: string };

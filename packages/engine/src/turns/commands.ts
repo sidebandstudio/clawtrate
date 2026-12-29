@@ -827,7 +827,11 @@ function allowingForGood(
   const shown = echoed as { kind?: unknown; path?: unknown } | null;
   const allowed = read
     ? scope && scope !== "once" && shown?.kind === scope.kind && shown.path === scope.path
-      ? scope
+      ? scope.kind === "read_file"
+        ? scope
+        : action?.readFolders?.[0]
+          ? { ...scope, folderId: action.readFolders[0] }
+          : undefined
       : undefined
     : echoed === undefined
       ? allowedOf(action)
@@ -880,18 +884,28 @@ function standingAnswer(
   const matches = bot.allowed.some((each) => {
     if (sameAllowed(each, here)) return true;
     if (!scope || scope === "once" || each.on !== here.on) return false;
-    return each.kind === "read_folder"
-      ? (scope.kind === "read_folder" && scope.path === each.path) ||
-          scope.path.startsWith(each.path + "/")
-      : each.kind === "read_file" && scope.kind === "read_file" && each.path === scope.path;
+    if (scope.kind === "read_file") return each.kind === "read_file" && each.path === scope.path;
+    if (
+      each.kind !== "read_folder" ||
+      !each.folderId ||
+      (scope.path !== each.path && !scope.path.startsWith(each.path + "/"))
+    )
+      return false;
+    // Index zero is the file's parent. The worker stops the list at the first change of disk.
+    const depth = scope.path.slice(each.path.length).split("/").length - 1;
+    return action?.readFolders?.[depth] === each.folderId;
   });
   if (!matches) return undefined;
   return { optionId: once.id as string };
 }
 
 /** An action as a run of real work asks for it: never one a person may allow for good. */
-const notExact = ({ exact: _, readScope: _read, ...action }: RequestAction): RequestAction =>
-  action;
+const notExact = ({
+  exact: _,
+  readScope: _read,
+  readFolders: _folders,
+  ...action
+}: RequestAction): RequestAction => action;
 
 /** Why Send is refused for an email other than the one the card holds now. */
 export const MAIL_CHANGED = "This email changed. Review it again before sending.";
@@ -2835,7 +2849,14 @@ const RUNNER: Record<string, Decider> = {
     )
       shown = { ...asked, closesAccounts: true };
     // A runner from before file scopes still calls the whole Read tool exact.
-    const oldRead = shown?.kind === "tool" && shown.tool === "Read" && shown.exact === true;
+    const oldRead =
+      shown?.kind === "tool" &&
+      shown.tool === "Read" &&
+      (shown.exact === true ||
+        (shown.readScope &&
+          shown.readScope !== "once" &&
+          shown.readScope.kind === "read_folder" &&
+          !shown.readFolders?.length));
     const offered =
       (once || oldRead) && Array.isArray(options)
         ? options.filter((each) => !ALLOW_ON.has(each?.id))

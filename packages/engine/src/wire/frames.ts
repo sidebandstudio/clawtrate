@@ -2409,6 +2409,7 @@ export interface RequestAction {
   place?: { name: string; folder: string; search?: true; asGiven?: true };
   /** Read never carries exact. Only an app that echoes this scope can grant it. */
   readScope?: ReadScope | "once";
+  readFolders?: readonly string[];
   /** It can be answered with "Always allow": its command, its one file or its tool is exact. */
   exact?: true;
   /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */

@@ -738,6 +738,7 @@ interface Connection {
    * `KINDS_READ_UNNAMED`: it is sent nothing of another (`kinds-view.ts`).
    */
   kinds: ReadonlySet<string>;
+  allowedReads?: boolean;
   /** A machine's session: its link to the turns it runs. */
   work?: MachineLink | undefined;
   /**
@@ -1209,7 +1210,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // What bots may do without asking is on no page of a Member's, so none of it is sent there.
     const bots = member
       ? listed.map(({ allowed: _, allowedAt: _at, allowedReads: _reads, ...bot }) => bot)
-      : listed;
+      : connection.allowedReads
+        ? listed
+        : listed.map(({ allowedReads: _reads, ...bot }) => bot);
     const viewer = viewerOf(connection);
     const onlyReads = viewer.standing === "unassigned";
     const you = record.view((state) => viewerShown(state, viewer));
@@ -2213,6 +2216,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       seesAccounts(connection),
       seesFolders(connection),
       seesWork(connection),
+      connection.allowedReads === true,
       connection.botTeams,
       connection.apps,
       seesTunnel(connection),
@@ -3313,6 +3317,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (appSettings !== undefined) {
       connection.appSettings = new Set(appSettings);
       carriesAppSettings(connection);
+    }
+    if (payload.allowedReads === true && !connection.allowedReads) {
+      connection.allowedReads = true;
+      if (takesShell(connection)) sendShell(connection);
     }
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.

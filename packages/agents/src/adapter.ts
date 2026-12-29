@@ -739,6 +739,8 @@ export interface AskedPlace {
 export interface RequestAction {
   /** For Read in place of exact. "once" still honors an existing grant for every file. */
   readonly readScope?: ReadScope | "once";
+  /** Fresh folder identities, nearest first, stopping at the edge of the file's disk. */
+  readonly readFolders?: readonly string[];
   readonly kind: "command" | "file_change" | "tool" | "access";
   readonly command?: string;
   /** The files a change makes; for more access, every place it would let the program write. */

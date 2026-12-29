@@ -6820,7 +6820,7 @@ describe("Always allow with another computer", () => {
     const first = run[0]!;
     if (first.type !== "ask") throw new Error();
     const { next, moveTo, machineId } = await twoComputers([
-      { ...first, action: { kind: "tool", tool: "Read", readScope } },
+      { ...first, action: { kind: "tool", tool: "Read", readScope, readFolders: ["1:2"] } },
       run[1]!,
     ]);
     expect(await next({ ...once, readScope })).toBe("asked");

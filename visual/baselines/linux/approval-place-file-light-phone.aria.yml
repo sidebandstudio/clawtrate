@@ -4,5 +4,5 @@
     - code: /srv/sam/Documents/Taxes
   - group: Details
   - button "Allow once"
-  - button "Always allow reading in Taxes and its subfolders"
+  - button "Always allow in “Taxes”"
   - button "Don't allow"

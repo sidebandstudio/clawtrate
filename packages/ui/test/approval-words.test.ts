@@ -375,7 +375,7 @@ describe("#5833: a request to read one file or search one folder", () => {
       place: { name: "notes.txt", folder: path },
     } as const;
     for (const [readScope, button] of [
-      [{ kind: "read_folder", path }, "Always allow reading in May and its subfolders"],
+      [{ kind: "read_folder", path }, "Always allow in “May”"],
       [{ kind: "read_file", path: path + "/notes.txt" }, "Always allow reading notes.txt"],
     ] as const) {
       const action = { ...base, readScope };
