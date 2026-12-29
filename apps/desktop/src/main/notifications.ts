@@ -557,6 +557,7 @@ export function startNotifications(options: {
   const toldAt = new Map<string, number>();
   let system: SystemNotifications = "unknown";
   let showing: string | null = null;
+  let showingTask: string | null = null;
   let calling: string | null = null;
   let pending: { target: NoticeTarget; homeId: string | undefined } | null = null;
   let loaded = false;
@@ -1016,6 +1017,7 @@ export function startNotifications(options: {
           return {
             enabled: !deviceOff(),
             onScreenBot: current ? showing : null,
+            onScreenTask: current ? showingTask : null,
             calling: current ? calling : null,
             focused: options.focused(),
             ...settingsNow(id),
@@ -1600,6 +1602,10 @@ export function startNotifications(options: {
       showing = raw === null ? null : parseBotId(raw);
     },
     showOwn,
+    /** The task that conversation is, from the window; anything else is none. */
+    showingTask(raw: unknown): void {
+      showingTask = raw === null ? null : parseNotifyId(raw, MAX_NOTIFY_TASK_ID_CHARS);
+    },
     /** The task the window has a call on, from the window; anything else is none. */
     calling(raw: unknown): void {
       calling = raw === null ? null : parseNotifyId(raw, MAX_NOTIFY_TASK_ID_CHARS);
@@ -1693,8 +1699,10 @@ export function serveNotifications<Caller>(
   ipc.handle("clawtrate:notifications:off-for", (caller, what, offFor, homeId) =>
     fromAppPage(caller) ? notifications.setOffFor(what, offFor, homeId) : null,
   );
-  ipc.on("clawtrate:notifications:showing", (caller, botId) => {
-    if (fromAppPage(caller)) notifications.showing(botId);
+  ipc.on("clawtrate:notifications:showing", (caller, botId, taskKey) => {
+    if (!fromAppPage(caller)) return;
+    notifications.showing(botId);
+    notifications.showingTask(taskKey);
   });
   ipc.on("clawtrate:notifications:calling", (caller, taskKey) => {
     if (fromAppPage(caller)) notifications.calling(taskKey);

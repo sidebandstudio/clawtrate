@@ -2830,9 +2830,9 @@ export function Shell({
     },
     [drawerBack, setPanel],
   );
-  // The host is told which bot is on screen, so a focused window silences that bot alone, and which
-  // chat, so it can say whether somebody is at it (#5276). None is behind the Work pane as a drawer,
-  // a file in the whole window, or a dialog, also one a message opened.
+  // The host is told which bot and which chat is on screen: a focused window silences that chat, and
+  // what finished in the bot's others (#7372), and somebody may be at it (#5276). None is behind the
+  // Work pane as a drawer, a file in the whole window, or a dialog, also one a message opened.
   const chatCovered = useChatCovered() || dialogShown || drawerOpen || wideShown;
   const showingBot = botOnScreen({
     botId: bot?.id ?? null,
@@ -2840,12 +2840,12 @@ export function Shell({
     covered: inert || settingsShown || chatCovered,
     listShown: onePane && view === "list",
   });
-  useEffect(() => {
-    notifyHost?.showing(showingBot);
-  }, [notifyHost, showingBot]);
-  useEffect(() => () => notifyHost?.showing(null), [notifyHost]);
-  const { chatOnScreen } = useBridge();
   const shownKey = showingBot === null ? null : taskKey;
+  useEffect(() => {
+    notifyHost?.showing(showingBot, shownKey);
+  }, [notifyHost, showingBot, shownKey]);
+  useEffect(() => () => notifyHost?.showing(null, null), [notifyHost]);
+  const { chatOnScreen } = useBridge();
   useEffect(() => {
     chatOnScreen?.(shownKey);
     return () => chatOnScreen?.(null);
