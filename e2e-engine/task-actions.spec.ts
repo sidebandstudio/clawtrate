@@ -74,7 +74,7 @@ for (const [leaves, leave] of [
   test(`#7285: a name field left untouched by ${leaves} keeps the name another window gave meanwhile`, async ({
     page,
   }) => {
-    const bot = leaves === "Enter" ? "Samphire" : "Sainfoin";
+    const bot = leaves === "Enter" ? "Milkwort" : "Spurrey";
     const { key, second } = await twoWindows(page, bot, "Old name");
     await taskRow(page, bot, "Old name").dblclick();
     await expect(page.getByRole("textbox", { name: "Rename Old name" })).toBeFocused();
