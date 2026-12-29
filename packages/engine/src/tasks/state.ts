@@ -128,7 +128,8 @@ const SEARCHED = `messages.id, messages.task_id, messages.role, messages.created
     messages.check_in_id, messages.from_bot, messages.via, messages.source, messages.line_json,
     tasks.bot_id, tasks.title, tasks.archived_at,
     ${BRIEF} AS brief,
-    CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit`;
+    CASE WHEN instr(fold(${shown("messages")}), ?) > 0
+      OR instr(fold_phrase(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit`;
 const SEARCHED_PAGE = `WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
     AND (? IS NULL OR messages.created_at < ?
     OR (messages.created_at = ? AND messages.id < ?))
@@ -746,10 +747,27 @@ const optionalText = (payload: Payload, key: string): string | null | undefined 
  * piece is, and a match in the fold is a match between whole characters of the text.
  */
 const fold = (text: string): string => {
+  // Whole-string lowercasing can turn Σ into ς at the end of a word. Keep σ in every position.
+  if (!text.includes("Σ")) return text.toLowerCase();
   let folded = "";
   for (const char of text) folded += char.toLowerCase();
   return folded;
 };
+
+/**
+ * A second chance for a phrase split by inline marks. Keep the scan cheap even with unfinished
+ * markup: each pattern stops at its own delimiter. Only excerpts get a full Markdown parse.
+ */
+function plainPhrase(text: string): string {
+  if (text.includes("](")) text = text.replace(/\[([^[\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1");
+  if (text.includes("*")) text = text.replace(/\*{1,3}(?!\s)([^*]+)(?<!\s)\*{1,3}/g, "$1");
+  if (text.includes("_")) {
+    text = text.replace(/(?<!\w)_{1,2}(?!\s)([^_]+)(?<!\s)_{1,2}(?!\w)/g, "$1");
+  }
+  if (text.includes("`")) text = text.replace(/`{1,3}([^`]+)`{1,3}/g, "$1");
+  if (text.includes("~~")) text = text.replace(/~~([^~]+)~~/g, "$1");
+  return oneLine(text);
+}
 
 /** `fold` without accents, for a name, as an app matches the names of the chats it lists. */
 const foldName = (name: string): string => fold(name.normalize("NFD").replace(/\p{M}/gu, ""));
@@ -758,7 +776,7 @@ const foldName = (name: string): string => fold(name.normalize("NFD").replace(/\
  * `EXCERPT_CHARS` characters of `text` around the first match of `folded` (already folded), cut
  * between whole characters; a match longer than that from its start.
  */
-function excerpt(text: string, folded: string): string {
+function excerpt(text: string, folded: string, phrase = ""): string {
   const chars = graphemes(text);
   // Where each character's fold starts in the fold of the whole text.
   const starts: number[] = [];
@@ -767,6 +785,7 @@ function excerpt(text: string, folded: string): string {
     starts.push(whole.length);
     whole += fold(char);
   }
+  if (phrase && phrase !== folded && !whole.includes(folded)) folded = phrase;
   const at = Math.max(0, whole.indexOf(folded));
   const within = (offset: number) => starts.findLastIndex((start) => start <= offset);
   const first = within(at);
@@ -784,6 +803,7 @@ const folding = new WeakSet<DatabaseSync>();
 function withFold(db: DatabaseSync): DatabaseSync {
   if (!folding.has(db)) {
     db.function("fold", { deterministic: true }, (text) => fold(String(text)));
+    db.function("fold_phrase", { deterministic: true }, (text) => plainPhrase(fold(String(text))));
     db.function("fold_name", { deterministic: true }, (name) => foldName(String(name)));
     folding.add(db);
   }
@@ -846,11 +866,13 @@ export const TASK_READERS: Record<string, Reader> = {
       return { refused: "Bad read." };
     }
     const folded = fold(text);
+    const phrase = plainPhrase(folded);
+    const line = oneLine(folded);
     // The newest messages after the cursor, at most `SEARCH_SCAN_ROWS`; the text only of a match.
-    // The engine's own lines are not searched.
+    // The engine's own lines are not searched. An empty plain phrase would match every row.
     const scanned = withFold(db)
       .prepare(searchPage(db, botId))
-      .all(folded, botId, botId, ...afterValues(pages.after), SEARCH_SCAN_ROWS);
+      .all(folded, phrase || null, botId, botId, ...afterValues(pages.after), SEARCH_SCAN_ROWS);
     const rows = scanned.filter((row) => row.hit !== null);
     const cursor = (row: Record<string, unknown>) => ({
       at: Number(row.created_at),
@@ -874,7 +896,7 @@ export const TASK_READERS: Record<string, Reader> = {
       if (words === null) return { excerpt: excerpt(String(row.hit), folded) };
       unread -= markdown.length;
       const plain = oneLine(`${words} ${String(found.file_names)}`);
-      return { excerpt: excerpt(plain, fold(oneLine(text))), excerptPlain: true as const };
+      return { excerpt: excerpt(plain, line, phrase), excerptPlain: true as const };
     };
     const hits = rows.slice(0, pages.limit).map((row) => ({
       taskId: String(row.task_id),

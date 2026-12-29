@@ -1068,6 +1068,29 @@ describe("text cut short", () => {
     return hit;
   };
 
+  it("#7024: Search finds a phrase across emphasis, code, links and line breaks", () => {
+    const message =
+      "The **final** *invoice* for [June](https://example.org/june)\n  is `due` ~~Monday~~ _or_ Tuesday.";
+    expect(found(message, "FINAL invoice for June is due Monday or Tuesday")).toMatchObject({
+      excerpt: "The final invoice for June is due Monday or Tuesday.",
+      excerptPlain: true,
+    });
+    expect(found(message, "https://example.org/june")).toBeDefined();
+    expect(found("请看**账单** 👩‍💻 今天", "请看账单 👩‍💻")).toBeDefined();
+    expect(found("请看**账单** 👩‍💻 今天", "请看账单 👨‍💻")).toBeUndefined();
+    expect(found("ΟΣ **κόσμος**", "οσ κόσμος")).toBeDefined();
+  });
+
+  it("#7024: Search accepts formatted phrases and keeps literal marks and file names searchable", () => {
+    const long = `${"Earlier. ".repeat(30)}The final invoice is due.`;
+    expect(found(long, "**final**  invoice")?.excerpt).toContain("final invoice");
+    const message = "Open **these** files: my_file and *.ts";
+    for (const term of ["**", "my_file", "*.ts"]) {
+      expect(found(message, term)).toBeDefined();
+      expect(found("Open these files: myfile and notes.ts", term)).toBeUndefined();
+    }
+  });
+
   it("#3972: a search excerpt keeps code as it is written, and drops its fences and language", () => {
     const fence = "```";
     expect(
