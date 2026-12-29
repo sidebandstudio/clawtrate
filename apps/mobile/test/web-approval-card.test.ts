@@ -89,6 +89,7 @@ async function drawn(
     client: { store: { get: () => ({ ...initialState, connection }) } },
     send: async () => {},
     redact,
+    redactExcerpt: (text: string) => redact(text).replace(/made-up-\w*$/u, "[hidden]"),
   });
   await act(async () => {
     view = create(
@@ -189,6 +190,18 @@ describe("#7166: what a bot asks to send on iPhone", () => {
       "approval-detail",
       "approval-approve",
     ]);
+  });
+
+  it("#7166: a text cut inside a secret doesn't show the secret's first part", async () => {
+    const text = `${"ferns ".repeat(50)}made-up-k`;
+    const card = await drawn(null, prompt, false, undefined, { text, textCut: true });
+    await card.details();
+    expect(card.text("approval-detail")).toBe(`${"ferns ".repeat(50)}[hidden]`);
+  });
+
+  it("#7166: a text of only spaces and line breaks says that it is blank", async () => {
+    const card = await drawn(null, prompt, false, undefined, { text: " \t\n" });
+    expect(card.text("approval-detail")).toBe("The text is blank.");
   });
 
   it("#7166: the same Details button opens both the call and the message", async () => {

@@ -98,7 +98,7 @@ export function ApprovalCard({
   /** Opens the bot's Rules, where an action allowed for good is taken back. */
   onRules?: (() => void) | undefined;
 }) {
-  const { client, send, redact } = useRuntime();
+  const { client, send, redact, redactExcerpt } = useRuntime();
   const [error, setError] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
   const pending = useRef(false);
@@ -204,11 +204,13 @@ export function ApprovalCard({
     );
   }
 
-  const text = !card.mailState && card.plugin?.detail ? redact(card.plugin.detail) : "";
+  // Where the text was cut, it can end in the first part of a secret.
+  const hide = card.plugin?.detailCut ? redactExcerpt : redact;
+  const text = !card.mailState && card.plugin?.detail ? hide(card.plugin.detail) : "";
   // A message to another bot can already end the prompt, folded onto one line.
   const suffix = `: ${text.replace(/\s+/gu, " ").trim()}`;
   const repeated = (card.plugin?.toBot || card.plugin?.files) && text && title.endsWith(suffix);
-  const detail = shownExactly(text);
+  const detail = text && !text.trim() ? "The text is blank." : shownExactly(text);
   const preview = cutEnd(detail, 160);
   const more = preview !== detail;
   const decisions = sendableDecisions(card, false, connection);
