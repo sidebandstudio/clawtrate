@@ -1464,7 +1464,7 @@ export const Rail = memo(function Rail({
   // "All N bots": the bot list takes the rail. Not in the rail of pictures, Settings or the search.
   const allBots = useAllBots(pictures || settings || query !== null);
 
-  const { atList, handlers: listHandlers } = useAtList();
+  const { pointing, atList, handlers: listHandlers } = useAtList();
   const holding = atList || menu !== null;
   const recorded = useMemo(
     () => arrange(bots, tasksByBot, roster.prefs),
@@ -3749,6 +3749,8 @@ export const Rail = memo(function Rail({
               teams={botTeams}
               on={allowedOn(connection)}
               asked={needsAsked}
+              pointing={pointing}
+              dragging={drag !== null}
               onOpen={openTask}
               onLeft={() => focusBot(selection.bot?.id ?? "")}
             />

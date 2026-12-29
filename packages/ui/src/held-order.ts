@@ -2,7 +2,14 @@
 // one of its menus open (#3011): what the record moved meanwhile moves once they are done. The
 // marks and times on the rows go on changing, and a change of the person's own is drawn at once.
 
-import { useEffect, useMemo, useState, type FocusEvent, type PointerEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+  type FocusEvent,
+  type PointerEvent,
+} from "react";
 
 /** The order drawn while held: every row where it was, one that came since after them. */
 export function heldOrder(held: readonly string[], now: readonly string[]): readonly string[] {
@@ -67,6 +74,28 @@ export function useHeldRows(
   return { places, kept, drew };
 }
 
+/** The longest what stands above the bots waits under a pointer at rest. */
+export const ABOVE_WAITS_MS = 1000;
+
+/**
+ * What stands above the bots: a row that comes or goes there moves every bot, so while the person
+ * points at the list it is as it was drawn, for a second at most, and for all of a drag (#7423).
+ * `rows` names the rows there are `now`.
+ */
+export function useHeldAbove<T>(now: T, rows: string, pointing: boolean, dragging: boolean): T {
+  const [drawn, setDrawn] = useState({ now, rows });
+  const changed = drawn.rows !== rows;
+  const held = changed && (pointing || dragging);
+  if (changed && !held) setDrawn({ now, rows });
+  const release = useEffectEvent(() => setDrawn({ now, rows }));
+  useEffect(() => {
+    if (!held || dragging) return;
+    const timer = setTimeout(() => release(), ABOVE_WAITS_MS);
+    return () => clearTimeout(timer);
+  }, [held, dragging]);
+  return held ? drawn.now : now;
+}
+
 /** `rows` in the places held for them, then those with none, in the order given. */
 export const inPlace = <T>(
   rows: readonly T[],
@@ -102,6 +131,7 @@ export function useAtList() {
     if (focused && !document.activeElement?.closest(".bot-list")) setFocused(false);
   });
   return {
+    pointing,
     atList: pointing || focused,
     handlers: {
       onPointerMove: (event: PointerEvent) => {
