@@ -59,6 +59,9 @@ export function widgetPushes(options: {
   const { engineId } = record;
   const runs = new Map<string, Run>();
   const cooling = new Map<string, { cancel: () => void; changed: boolean; retry: boolean }>();
+  // The runs each closed phone last heard of, for its "Working now" widget.
+  const heard = new Map<string, string>();
+  let changedAt = -Infinity;
   const phoneOf = (id: string) => devices.pushTargets().find((phone) => phone.id === id);
   const failed = () => log?.(PUSH_FAILED_LINE);
   let closed = false;
@@ -73,6 +76,7 @@ export function widgetPushes(options: {
   const forget = (id: string) => {
     cooling.get(id)?.cancel();
     cooling.delete(id);
+    heard.delete(id);
     forgetActivities(id);
   };
 
@@ -96,6 +100,36 @@ export function widgetPushes(options: {
     return status;
   };
 
+  const viewerOf = (phone: Phone, role: Standing | undefined) => ({
+    standing: role,
+    owner: role === "original",
+    person: devices.person(phone.id),
+  });
+
+  // Most replies take seconds, and Apple allows a phone a few dozen refreshes a day: so a run counts
+  // once it has lasted, asks for something, or is already on the phone.
+  const working = (phone: Phone, all = false) => {
+    const viewer = viewerOf(phone, standing(phone.scopes, phone.id));
+    const known = heard.get(phone.id);
+    return record.view((state) => {
+      return [...runs.values()].flatMap(({ turnId, taskId, since }) => {
+        const botId = state.task(taskId)?.botId;
+        if (!botId || state.turn(turnId)?.status !== "running") return [];
+        const asks = state
+          .requestsOf(turnId)
+          .some((request) => request.status === "open" && tells(state, request, viewer));
+        const lasted = clock.now() >= since * 1000 + 30_000;
+        if (!all && !asks && !lasted && !known?.includes(turnId)) return [];
+        return [{ botId, taskId, turnId, state: asks ? "needsYou" : "working", since }];
+      });
+    });
+  };
+
+  const hear = (phone: Phone) => {
+    if (!phone.choices?.widgets || connected(phone.id)) return;
+    if (JSON.stringify(working(phone)) !== heard.get(phone.id)) refresh(phone);
+  };
+
   const refresh = (phone: Phone, attempt = 0) => {
     const { id, choices, key } = phone;
     if (!choices?.widgets || !key || !devices.ownerApproval(id)()) return;
@@ -116,7 +150,9 @@ export function widgetPushes(options: {
       const kept = record.view((state) =>
         widgets(state, id).map(({ id, botId, taskId, widget }) => ({ id, botId, taskId, widget })),
       );
-      const text = JSON.stringify({ engineId, widgets: kept });
+      const now = working(phone);
+      heard.set(id, JSON.stringify(now));
+      const text = JSON.stringify({ engineId, widgets: kept, working: now });
       if (Buffer.byteLength(text) + 103 > 48 * 1024) return failed();
       void send(phone, { address: choices.widgets, sealed: sealBrief(key, text) })
         .then((status) => {
@@ -152,7 +188,7 @@ export function widgetPushes(options: {
     if (start && (connected(id) || clock.now() < since * 1000 + 30_000)) return false;
     const role = standing(phone.scopes, id);
     if (role === "removed" || role === "unclaimed") return false;
-    const viewer = { standing: role, owner: role === "original", person: devices.person(id) };
+    const viewer = viewerOf(phone, role);
     const current = record.view((state) => {
       const turn = state.turn(turnId);
       const botId = state.task(taskId)?.botId;
@@ -279,6 +315,7 @@ export function widgetPushes(options: {
           update(run, phone);
           if (turn.endedAt !== null) expire(run, turn.endedAt);
         }
+        hear(phone);
       }
     },
     event({ kind, taskId, payload, occurredAt }: StoredEvent) {
@@ -299,19 +336,31 @@ export function widgetPushes(options: {
         const active: Run = run ?? { turnId, taskId, since: occurredAt / 1000, phones: new Map() };
         active.cancel?.();
         active.cancel = clock.after(30_000, () => {
-          for (const phone of devices.pushTargets()) update(active, phone);
+          for (const phone of devices.pushTargets()) {
+            update(active, phone);
+            hear(phone);
+          }
         });
         runs.set(turnId, active);
+        changedAt = clock.now();
         return;
       }
       if (!run || !(kind === "turn.ended" || kind.startsWith("request."))) return;
-      for (const phone of devices.pushTargets()) update(run, phone);
+      changedAt = clock.now();
+      for (const phone of devices.pushTargets()) {
+        update(run, phone);
+        hear(phone);
+      }
       if (kind === "turn.ended") expire(run, occurredAt);
     },
     disconnected(id: string) {
       if (closed) return;
       const phone = phoneOf(id);
-      if (phone) for (const run of runs.values()) update(run, phone);
+      if (!phone) return;
+      for (const run of runs.values()) update(run, phone);
+      // A phone in a pocket stops listening up to a minute before its connection is given up.
+      if (clock.now() - changedAt < 60_000) hear(phone);
+      else heard.set(id, JSON.stringify(working(phone, true)));
     },
     set(id: string | undefined, payload: Record<string, unknown>) {
       const { turnId, address } = payload;

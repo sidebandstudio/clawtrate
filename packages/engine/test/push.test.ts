@@ -1184,15 +1184,18 @@ describe("notifications to a closed device", () => {
     await serve(record, options);
     commit("change", {});
     commit("turn.end", { turnId, status: "finished" });
-    await vi.waitFor(() => expect(sender.bodies).toHaveLength(4));
+    await vi.waitFor(() => expect(sender.bodies).toHaveLength(5));
     const bodies = parsed(sender);
     expect(bodies.filter((body) => body.address === ADDRESS)).toHaveLength(1);
     expect(bodies).toContainEqual(
       expect.objectContaining({ address: "live", event: "end", turnId }),
     );
-    expect(JSON.parse(key.open(bodies.find((body) => body.address === "widget")!.sealed!))).toEqual(
-      { engineId: record.engineId, widgets: [] },
-    );
+    expect(
+      JSON.parse(key.open(bodies.find((body) => body.address === "widget")!.sealed!)),
+    ).toMatchObject({
+      engineId: record.engineId,
+      widgets: [],
+    });
   });
 
   it("#108: a gone update address waits for a replacement without starting twice", async () => {
@@ -1407,6 +1410,7 @@ describe("notifications to a closed device", () => {
       expect(JSON.parse(key.open(parsed(sender).at(-1)!.sealed!))).toEqual({
         engineId: record.engineId,
         widgets: widgets(),
+        working: [],
       });
       await settle();
       clock.advance(60_000);
@@ -1495,6 +1499,57 @@ describe("notifications to a closed device", () => {
       await settle();
       expect(sender.bodies).toHaveLength(before + 1);
     }
+  });
+
+  it("#7457: a closed phone hears which bots work once a run has lasted, and that it ended, not of a short one", async () => {
+    const sender = await standInSender();
+    const { engine, me, clock } = await engineWith([[HOLD, HOLD, HOLD]], {
+      pushUrl: sender.url,
+    });
+    const { taskId } = await botAndTask(me);
+    const { key, open } = phoneKey();
+    const phone = await pairDevice(engine.port, me);
+    await markOwn(me, phone.peer, phone.id);
+    await ask(phone.peer, "call", "device.push.set", { widgets: "widget", key });
+    const run = async () => (await message(me, taskId, "turn.began")).payload.turnId as string;
+    const stop = async (turnId: string) => {
+      await command(me, "turn.stop", { turnId });
+      await eventOf(me, taskId, "turn.ended");
+    };
+    const working = async (count: number) => {
+      await sender.received(count);
+      return JSON.parse(open(parsed(sender)[count - 1]!.sealed!)).working;
+    };
+
+    // It ends on a phone that showed it, however short it was.
+    const seen = await run();
+    clock.advance(61_000);
+    await closeDevice(me, phone);
+    await settle();
+    expect(sender.bodies).toHaveLength(0);
+    await stop(seen);
+    expect(await working(1)).toEqual([]);
+    clock.advance(60_000);
+
+    await stop(await run());
+    clock.advance(31_000);
+    await settle();
+    expect(sender.bodies).toHaveLength(1);
+
+    const long = await run();
+    clock.advance(31_000);
+    expect(await working(2)).toEqual([
+      {
+        botId: expect.any(String),
+        taskId,
+        turnId: long,
+        state: "working",
+        since: expect.any(Number),
+      },
+    ]);
+    await stop(long);
+    clock.advance(60_000);
+    expect(await working(3)).toEqual([]);
   });
 
   it("#108: a long run waits for the phone to disconnect and a late token gets its end", async () => {
