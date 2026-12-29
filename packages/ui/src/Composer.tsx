@@ -262,6 +262,7 @@ import {
   type QuotePlace,
 } from "./quotes.ts";
 import { OpenTaskContext } from "./cards/context.tsx";
+import { ChatCovered } from "./settings-close.ts";
 import { QuoteAction } from "./ReplyQuotes.tsx";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
 import { ShelfFiles } from "./ShelfFiles.tsx";
@@ -2007,13 +2008,21 @@ export function Composer({
       startingExample.current = false;
     }
   };
+  // A service sends at the recording limit. Keep it instead if Settings hides Done and Discard.
+  const settingsOpen = useContext(ChatCovered);
+  const recordingForService =
+    (dictating.phase === "starting" || dictating.phase === "listening") &&
+    dictating.service !== null;
+  useLayoutEffect(() => {
+    if (settingsOpen && recordingForService) dictation?.leave();
+  }, [settingsOpen, recordingForService, dictation]);
   // Focus is on Done while the bar is up, and back in the field after it.
   const wasListening = useRef(false);
   useLayoutEffect(() => {
     if (listening && !wasListening.current) doneRef.current?.focus();
-    if (!listening && wasListening.current) focusRef.current?.focus();
+    if (!settingsOpen && !listening && wasListening.current) focusRef.current?.focus();
     wasListening.current = listening;
-  }, [listening, focusRef]);
+  }, [listening, focusRef, settingsOpen]);
   // Call, where the host listens and speaks on this device and the engine keeps calls. During one
   // the microphone is the call's: Dictate is not offered, and pressing Call again nudges the strip.
   // During a dictation the bar stands in for the row, Call with it.
@@ -2024,7 +2033,7 @@ export function Composer({
     reportDictation?.(listening);
     return () => reportDictation?.(false);
   }, [listening, reportDictation]);
-  // Settings covers this composer and leaves it listening: its page asks whether it does.
+  // Settings checks whether on-device dictation is still listening before playing a sample.
   useLayoutEffect(() => {
     setDictatingNow(listening);
     return () => setDictatingNow(false);
