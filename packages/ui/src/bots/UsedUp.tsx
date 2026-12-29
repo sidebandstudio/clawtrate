@@ -18,6 +18,7 @@ import { changedSince, leftOut, movedEffort, reviewedStart } from "./reviewed-st
 import { RunsOnSheet } from "./RunsOnSubscription.tsx";
 import {
   carryOnWith,
+  endsTriesLine,
   nextHereLine,
   RUNS_ON_WORDS as W,
   providerName,
@@ -225,6 +226,10 @@ export function UsedUp({
     ? nextHereLine({ transcripts, connection }, chat, providerName(other, accounts.accounts))
     : null;
   const hereId = useId();
+  const tasksByBot = useClawtrateSelector((state) => state.tasksByBot);
+  // This chat's own is said above, with Cancel.
+  const ends = other ? endsTriesLine(tasksByBot, [binding.botId], chat ?? "") : null;
+  const endsId = useId();
   // One write: the Runs on sheet's move, the bot's model kept.
   const move = async () => {
     if (other === undefined || moving) return;
@@ -306,6 +311,11 @@ export function UsedUp({
           {here}
         </p>
       )}
+      {ends && (
+        <p className="fr-line" id={endsId} data-testid="move-ends-tries">
+          {ends}
+        </p>
+      )}
       {canRetry && retry.atLimit}
       {runNow?.under}
       {((canRetry && !retry.refusing) || runs || other || movedTo === undefined) && (
@@ -349,7 +359,8 @@ export function UsedUp({
                 {...(atReset === null && { "data-variant": "primary" })}
                 data-testid="move-to"
                 aria-describedby={
-                  [effort && effortId, here && hereId].filter(Boolean).join(" ") || undefined
+                  [effort && effortId, here && hereId, ends && endsId].filter(Boolean).join(" ") ||
+                  undefined
                 }
                 disabled={moving}
                 onClick={() => void move()}

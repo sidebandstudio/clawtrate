@@ -1021,8 +1021,8 @@ function RunEndingCard({
   if (resentAway) return null;
   // The clock alone on the day it failed, however much later it is read.
   const resetTime = run.atReset && untilWords(run.atReset.at, run.endedAt ?? now);
-  // Its message went again at the plan's reset: said here, as the same words stand below it.
   const computer = connection?.computer ?? "this computer";
+  // Its message went again at the plan's reset: said here, as the same words stand below it.
   if (run.atReset?.state === "sent") {
     const { at, triedAt } = run.atReset;
     return (

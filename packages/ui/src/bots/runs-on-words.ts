@@ -45,6 +45,11 @@ export const RUNS_ON_WORDS = {
   /** Before a switch, in a chat with something said in it. */
   nextHere: (name: string) =>
     `Your next message in this chat uses ${name}. The conversation so far goes along.`,
+  /** Before a move, with `chats` whose message waits for the reset: it ends each of those tries. */
+  endsTries: (chats: number, other: boolean) =>
+    chats === 1
+      ? `${other ? "Another" : "One"} chat has a message waiting to be tried again. It won't be tried after this change.`
+      : `${chats}${other ? " other" : ""} chats have a message waiting to be tried again. They won't be tried after this change.`,
   changeTitle: (name: string) => `Change to ${name}?`,
   change: "Change",
   /** Above the model a bot starts on, where the agent's own pick waits for a yes. */
@@ -340,6 +345,23 @@ export function nextHereLine(
     connection.waitsAsSent !== true &&
     said.runs.some(({ state }) => ["running", "waiting", "stopping"].includes(state));
   return joins ? null : RUNS_ON_WORDS.nextHere(name);
+}
+
+/**
+ * What a move of `bots` to another subscription does to the messages that wait in their chats for a
+ * reset, said before it. Null with none waiting. `besides`: a chat that says so itself.
+ */
+export function endsTriesLine(
+  tasksByBot: ClawtrateState["tasksByBot"],
+  bots: readonly string[],
+  besides?: string,
+): string | null {
+  const waiting = bots
+    .flatMap((id) => tasksByBot[id] ?? [])
+    .filter((task) => task.waitsForReset && task.key !== besides);
+  return waiting.length === 0
+    ? null
+    : RUNS_ON_WORDS.endsTries(waiting.length, besides !== undefined);
 }
 
 /** Its plan as a person pays for it ("ChatGPT Pro"); null while its agent reported none. */

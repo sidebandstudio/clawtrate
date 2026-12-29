@@ -46,9 +46,11 @@ type Facts = {
   other?: RunsOn | undefined;
   /** Whether the engine keeps a waiting message as it was sent; left out by one from before. */
   waitsAsSent?: boolean | undefined;
+  /** Whether a message in the other task waits for its plan's reset. */
+  tries?: boolean;
 };
 
-function stateOf({ moss, listed, main, other, waitsAsSent }: Facts): ClawtrateState {
+function stateOf({ moss, listed, main, other, waitsAsSent, tries }: Facts): ClawtrateState {
   const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
   const connection = {
     ...initialState.connection,
@@ -72,7 +74,13 @@ function stateOf({ moss, listed, main, other, waitsAsSent }: Facts): ClawtrateSt
   });
   const shell = {
     ...{ t: "shell", sequence: 1 },
-    tasks: [task("t1", "Moss", true, main), task("t2", "Count the jars", false, other)],
+    tasks: [
+      task("t1", "Moss", true, main),
+      {
+        ...task("t2", "Count the jars", false, other),
+        ...(tries && { status: "failed", waitsForReset: true }),
+      },
+    ],
     bots: [bot("moss", "Moss", moss), bot("lark", "Lark", "codex")],
     subscriptions: listed.map((id) => ({
       ...{ id, agent: "codex", name: NAMES[id] ?? "Desk", limits: null, out: null },
@@ -188,6 +196,21 @@ it("#6725: before a removal, the job still running, its subscription and where n
   expect(asks()).toEqual([]);
   expect(at.asked).toEqual([]);
   expect(textOf(runsOnRow())).toBe("Runs onCodex · Desk");
+});
+
+it("#7448: before a removal that moves its bots, says that a message waiting for the reset won't be tried", async () => {
+  const listed = ["codex", "desk"];
+  const ends =
+    "One chat has a message waiting to be tried again. It won't be tried after this change.";
+  await mount({ moss: "desk", listed, tries: true });
+  expect(page()).toContain(`Moss moves to Codex. ${ends}`);
+  await press("Remove…");
+  expect(asks()).toEqual([`Remove Codex · Desk? Moss moves to Codex. ${ends} ${FOLDERS}`]);
+  await act(() => shown!.unmount());
+  // One whose bot isn't on it goes on waiting.
+  await mount({ moss: "codex", listed, tries: true });
+  await press("Remove…");
+  expect(asks()).toEqual([`Remove Codex · Desk? ${FOLDERS}`]);
 });
 
 it("#6725: once removed, Providers and Runs on keep the running job apart from the bot's new subscription until it ends", async () => {

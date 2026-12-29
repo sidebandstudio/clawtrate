@@ -54,6 +54,8 @@ type Given = {
   limit?: WeekLimit | null;
   /** The plan isn't marked used up any more. */
   back?: boolean;
+  /** The bot's chats whose message waits for a reset. */
+  waiting?: string[];
   week?: Partial<BotWeek> | null;
 };
 
@@ -69,6 +71,7 @@ async function drawn(given: Given = {}) {
     other,
     limit,
     back,
+    waiting = [],
     week = null,
   } = given;
   vi.useFakeTimers({ now });
@@ -102,6 +105,7 @@ async function drawn(given: Given = {}) {
       ],
     },
     transcripts: { "chat-1": transcript },
+    tasksByBot: { ada: waiting.map((key) => ({ key, botId: "ada", waitsForReset: true })) },
   } as unknown as ClawtrateState;
   const sent: BridgeCommand[] = [];
   const bridge = {
@@ -319,6 +323,19 @@ describe("a message sent again at its plan's reset", () => {
     expect((await drawn({ on })).names()).toContain("Try again at 7:20 PM, if studio is awake");
     const waits = await drawn({ on, run: { atReset: { at: RESET, state: "waiting" } } });
     expect(waits.status()).toEqual(["Trying again at 7:20 PM, if studio is awake"]);
+  });
+
+  it("#7448: Move to says before the press that another chat's try ends, and nothing of this one's", async () => {
+    const ends =
+      "Another chat has a message waiting to be tried again. It won't be tried after this change.";
+    const run = { atReset: { at: RESET, state: "waiting" as const } };
+    const card = await drawn({ run, other: "there", waiting: ["chat-1", "chat-2"] });
+    expect(card.words()).toContain(ends);
+    const own = await drawn({ run, other: "there", waiting: ["chat-1"] });
+    expect(own.words().join(" ")).not.toContain("waiting to be tried again");
+    // With nowhere to move there is nothing to say.
+    const stays = await drawn({ run, waiting: ["chat-1", "chat-2"] });
+    expect(stays.words()).not.toContain(ends);
   });
 
   it("#7448: once its bot moved, the chat says that its try was cancelled, with Try now", async () => {
