@@ -152,6 +152,9 @@ export const computerUseWords = {
   // Where the engine doesn't say which tasks were allowed.
   asksUntold: "Asks, unless its task was allowed",
   allowed: ALLOWED_LABEL,
+  // On this Mac's own page, once a bot goes ahead everywhere; `tasks` are those of the others.
+  goAheadHere: (bots: number, tasks: number) =>
+    `${bots === 1 ? "1 bot" : `${bots} bots`}${tasks > 0 ? ` and ${tasks === 1 ? "1 task" : `${tasks} tasks`}` : ""} can start a session without asking.`,
   // The tasks whose own yes stands (“Allow for this task”), each with the way to end it.
   tasks: "Tasks allowed without asking",
   taskLine: (bot: string, mac: string, looks: boolean, apart = "", settled = false) =>
@@ -244,6 +247,14 @@ export const computerUseWords = {
     "Bots ask before they use this Mac, unless you allowed the task or turn one on here. You can change this any time.",
 };
 const W = computerUseWords;
+
+/**
+ * How bots with their switch off ask for the Mac, where `tasks` of theirs have a yes of their own: said
+ * of a bot here and in its own settings, and of all of them on this Mac's page. Null where the engine
+ * doesn't tell (`told`), for what each of those says then.
+ */
+export const asksForMac = (tasks: number, told: boolean): string | null =>
+  tasks > 0 ? W.asksBut(tasks) : told ? W.asks : null;
 
 /** The card's picture: a Mac at work, with Clawtrate's own mark and a pointer. The same in every theme. */
 function MacPicture() {
@@ -400,7 +411,7 @@ function BotRow({
   const [error, setError] = useState<string | null>(null);
   const on = bot.canUseMac === true;
   const told = mac !== undefined && connection.macTaskAccess === true;
-  const how = on ? W.allowed : tasks > 0 ? W.asksBut(tasks) : told ? W.asks : W.asksUntold;
+  const how = on ? W.allowed : (asksForMac(tasks, told) ?? W.asksUntold);
   const level = useMacLevel(bot, mac ?? "", announce);
   const save = (next: boolean) => {
     // Never `disabled` while it saves: that would drop the keyboard from the row.
