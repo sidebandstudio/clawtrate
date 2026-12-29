@@ -14,9 +14,10 @@ import {
   type RoutineSchedule,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Note, Select } from "../bots/parts.tsx";
+import { awayWait } from "../bots/works-on-words.ts";
 import { type MenuEntry } from "../Menu.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import { draftOf } from "./draft.ts";
@@ -221,7 +222,8 @@ export function useRoutineActions(
             : {
                 status: "failed",
                 error: result.status === "not-sent" ? notSentNote(result.reason) : result.error,
-                ...(result.status === "refused" && result.weekLimit && { week: result.weekLimit }),
+                ...(result.status === "refused" &&
+                  result.weekLimit && { week: result.weekLimit, ...(runGuard && { runGuard }) }),
               },
       );
       if (result.status === "already-running") {
@@ -302,7 +304,7 @@ export function routineEntries(
       label: routine.enabled ? "Pause" : "Resume",
       onSelect: () => {
         close();
-        void actions.setEnabled(routine, !routine.enabled);
+        void actions.setEnabled(routine, !routine.enabled, false, routine.change);
       },
     });
   if (want("run") && !routine.cantReword)
@@ -345,14 +347,15 @@ export function RunAtLimit({ routine, actions }: { routine: Routine; actions: Ro
       at={{ refused: note.week, reason: note.error }}
       title="Couldn't start a run."
       once={WEEK_LIMIT_WORDS.runOnce}
-      onSend={() => void actions.runNow(routine, true)}
+      onSend={() => void actions.runNow(routine, true, note.runGuard)}
       onOver={() => actions.clearRun(routine.id)}
     />
   );
 }
 
 /** Under the page's header: how the last Run now went (section 10). */
-export function RunNoteLine({ note, paused }: { note: RunNote | undefined; paused: boolean }) {
+export function RunNoteLine({ note, routine }: { note: RunNote | undefined; routine: Routine }) {
+  const machines = useClawtrateSelector((state) => state.workMachines);
   if (!note || (note.status === "failed" && note.week)) return null;
   return (
     <p
@@ -361,7 +364,7 @@ export function RunNoteLine({ note, paused }: { note: RunNote | undefined; pause
       data-testid="run-note"
       data-tone={note.status === "failed" ? "danger" : undefined}
     >
-      {runNoteWords(note, paused)}
+      {runNoteWords(note, !routine.enabled, awayWait(machines, routine))}
     </p>
   );
 }
