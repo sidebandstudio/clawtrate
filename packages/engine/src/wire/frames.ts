@@ -5262,6 +5262,8 @@ export type ServerFrame =
        * wherever the bot is now, so an app that needs that held sends it nothing.
        */
       sendsAsRun?: true;
+      /** Checks the original bot on Duplicate and each Export read. */
+      copySource?: true;
       /**
        * A person's message that waits for a run goes on the computer, subscription and model its bot
        * had as it was sent, or asks (`Turn.meantFor`, answered with `queued.send-with`). An engine

@@ -10,6 +10,8 @@ import {
   type AppSummary,
   type BridgeCommand,
   type Bot,
+  selectedForCopy,
+  type CopySelection,
   type ClawtrateState,
   type HostInfo,
   type NoticeTarget,
@@ -1094,9 +1096,9 @@ export function Shell({
     themeNotice.tell({ text: UNDO_DELETE.deleted(name), tone: "info", action, ...on, still });
   };
   // Duplicate <Bot>: the bot as it was when chosen.
-  const [duplicating, setDuplicating] = useState<{ id: string; name: string } | null>(null);
+  const [duplicating, setDuplicating] = useState<CopySelection | null>(null);
   // Export <Bot> and Import a bot.
-  const [exporting, setExporting] = useState<{ id: string; name: string } | null>(null);
+  const [exporting, setExporting] = useState<CopySelection | null>(null);
   const [importing, setImporting] = useState(false);
   // The first run and Bring your bots over wait out of sight while Settings is shown.
   const waitingDialogOpen = agentsPageOpen || bringOpen !== null;
@@ -3082,9 +3084,9 @@ export function Shell({
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={canOpenNewBot ? openNewBot : null}
           onDuplicateBot={
-            makesHere ? (each) => setDuplicating({ id: each.id, name: each.name }) : null
+            makesHere ? (each) => setDuplicating(selectedForCopy(each, state.connection.gatewayId)) : null
           }
-          onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
+          onExportBot={(each) => setExporting(selectedForCopy(each, state.connection.gatewayId))}
           onImportBot={makesHere ? () => setImporting(true) : null}
           importReason={importUnavailable(copyOffer(state.connection), state.connection)}
           duplicateReason={(each) => duplicateReason(each, state.connection)}
@@ -3413,10 +3415,10 @@ export function Shell({
                   onDeleteBot={askDelete}
                   onDuplicateBot={
                     makesHere
-                      ? (each) => setDuplicating({ id: each.id, name: each.name })
+                      ? (each) => setDuplicating(selectedForCopy(each, state.connection.gatewayId))
                       : undefined
                   }
-                  onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
+                  onExportBot={(each) => setExporting(selectedForCopy(each, state.connection.gatewayId))}
                   onMessageBot={messageFromPane}
                   onRoutines={(botId) => openRoutines({ ...ROUTINES_HOME, bot: botId })}
                   drawer={drawerOpen}

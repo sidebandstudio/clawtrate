@@ -17,7 +17,7 @@
 
 import { type InstructionFile } from "./bot-profile.ts";
 import { MAX_SHOWN_NAME_CHARS as MAX_NAME_CHARS } from "./bot-delete.ts";
-import { type ReadStamp } from "./types.ts";
+import { type Bot, type ReadStamp } from "./types.ts";
 
 /** A bot's limits or skills, as JSON, that a copy carries; past it, not written, and said so. */
 export const MAX_COPY_SETTING_CHARS = 65_536;
@@ -100,6 +100,21 @@ export type CopySourceFile =
   | { state: "present"; lines: number }
   | { state: "missing" }
   | { state: "too-large" };
+
+/** The engine and creation the person selected when opening Duplicate or Export. */
+export type CopyOrigin = { gatewayId: string | null; createdAt: number; botSequence: number };
+export const COPY_REPLACED = "This bot was replaced. Close this window and choose the bot again.";
+
+export type CopySelection = { id: string; name: string; source?: CopyOrigin };
+export function selectedForCopy(bot: Bot, gatewayId: string | null): CopySelection {
+  const { id, name, createdAt, botSequence } = bot;
+  return {
+    id,
+    name,
+    ...(createdAt !== undefined &&
+      botSequence !== undefined && { source: { gatewayId, createdAt, botSequence } }),
+  };
+}
 
 /** What Duplicate shows of the bot it copies, read when the dialog opens. */
 export type BotCopySource = {

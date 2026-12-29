@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { DuplicateBot } from "../src/bots/DuplicateBot.tsx";
 import { ImportBot } from "../src/bots/ImportBot.tsx";
+import { ExportBot } from "../src/bots/ExportBot.tsx";
 import { forgetSheets } from "../src/kept-sheets.ts";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
@@ -34,6 +35,7 @@ const on = (over: Partial<ConnectionState> = {}): ConnectionState => ({
   ...{ canOperate: true, canManage: true },
   ...over,
 });
+const SOURCE = { gatewayId: "e1", createdAt: 100, botSequence: 4 };
 const DROPPED = on({ status: "reconnecting", gatewayId: null, canManage: false });
 const BACK = on({ connectedAt: 5, target: 2 });
 const OTHER = on({ gatewayId: "e2", connectedAt: 3, target: 3, computer: "attic" });
@@ -72,7 +74,7 @@ async function show(which: "import" | "duplicate", start = on()) {
         which === "import"
           ? createElement(ImportBot, { connection, accounts, onClose })
           : createElement(DuplicateBot, {
-              ...{ bot: { id: "wren", name: "Wren" }, bots: [], connection, onClose },
+              ...{ bot: { id: "wren", name: "Wren", source: SOURCE }, bots: [], connection, onClose },
             }),
     });
   let tree!: Renderer;
@@ -123,6 +125,72 @@ async function show(which: "import" | "duplicate", start = on()) {
     },
   };
 }
+it("#7248: Duplicate keeps the original bot when the same engine reconnects", async () => {
+  const page = await show("duplicate");
+  await page.type("copy-name", "Fern");
+  await page.now(BACK);
+  await act(async () => {});
+  expect(page.off("copy-send")).toBe(false);
+  await page.press("copy-send");
+  const sent = page.sent.filter((command) => command.type === "duplicateBot");
+  expect(sent).toMatchObject([{ botId: "wren", source: SOURCE }]);
+});
+
+it("#7248: Export checks the original bot before opening the save dialog", async () => {
+  const save = vi.fn(async () => ({ status: "cancelled" }));
+  const sent: BridgeCommand[] = [];
+  const bridge = {
+    getState: () => initialState,
+    subscribe: () => () => {},
+    save,
+    invoke: async (command: BridgeCommand) => {
+      sent.push(command);
+      if (command.type === "readBotCopy")
+        throw new Error("This bot was replaced. Close this window and choose the bot again.");
+      return {
+        botId: "wren",
+        name: "Wren",
+        label: null,
+        picture: null,
+        model: null,
+        account: null,
+        effort: null,
+        job: "Keeps my list.",
+        files: { "AGENTS.md": { state: "missing" }, "SOUL.md": { state: "missing" } },
+        references: [],
+      };
+    },
+  } as unknown as ClawtrateBridge;
+  let tree!: Renderer;
+  await act(async () => {
+    tree = create(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(ExportBot, {
+          bot: { id: "wren", name: "Wren", source: SOURCE },
+          accounts: [],
+          version: "1",
+          onClose: () => {},
+        }),
+      }),
+      { createNodeMock: () => null },
+    );
+  });
+  drawn.push(tree);
+  await act(async () => {
+    const [button] = tree.root.findAllByProps({ "data-testid": "export-save" });
+    (button!.props.onClick as () => void)();
+  });
+  expect(save).not.toHaveBeenCalled();
+  expect(sent).toMatchObject([
+    { type: "readBotExport", source: SOURCE },
+    { type: "readBotCopy", source: SOURCE },
+  ]);
+  expect(tree.root.findAll(({ type }) => type === "p").map(textOf).join(" ")).toContain(
+    "choose the bot again",
+  );
+});
+
 type Shown = Awaited<ReturnType<typeof show>>;
 
 const JOB = "Waters the beds. Asks before it goes near the roses.";

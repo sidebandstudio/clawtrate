@@ -1553,6 +1553,13 @@ export const heldWhereItAsks =
       : { refused: notYetLine(cant, AGENT_NAMES[agent], nameInLine(row.name)) };
   };
 
+/** The bot the person saw, even if another has since taken its id in the same clock tick. */
+export function sameCopySource(bot: BotRow | undefined, source: unknown): boolean {
+  if (bot === undefined || source === null || typeof source !== "object") return false;
+  const { createdAt, botSequence } = source as Partial<BotRow>;
+  return bot.createdAt === createdAt && bot.botSequence === botSequence;
+}
+
 /**
  * What `bot.duplicate` does. `ownTurn`: the run a bot makes the copy in. When it copies itself, its
  * agent waits on the call there, so that run alone keeps no copy from being made.
@@ -1566,6 +1573,8 @@ export const duplicateBot = (
   decide(() => {
     if (COPIED.some((key) => key in command.payload)) return { refused: COPIED_REFUSED };
     const source = state.bot(botIdOf(command));
+    if ("copySource" in command.payload && !sameCopySource(source, command.payload.copySource))
+      return { refused: BOT_REPLACED };
     if (source === undefined) return { refused: "That bot does not exist." };
     if (source.status === "creating") return { refused: "That bot is still being made." };
     if (source.status !== "ready") return { refused: `That bot is ${source.status}.` };
@@ -1624,7 +1633,17 @@ export const duplicateBot = (
           : []),
         mainTaskCreated(bot.id, newId()),
       ],
-      effects: [{ kind: "bot.create", payload: { ...bot, botId: bot.id, copyOf: source.id } }],
+      effects: [
+        {
+          kind: "bot.create",
+          payload: {
+            ...bot,
+            botId: bot.id,
+            copyOf: source.id,
+            copySource: { createdAt: source.createdAt, botSequence: source.botSequence },
+          },
+        },
+      ],
       made: [bot.id],
     };
   });

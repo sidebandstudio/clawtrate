@@ -26,6 +26,8 @@ import {
   sameStamp,
   utf8Bytes,
   withModelsOf,
+  COPY_REPLACED,
+  type CopyOrigin,
   type BotCopyOutcome,
   type BotExportRead,
   type BotFile,
@@ -44,6 +46,7 @@ import {
 } from "@clawtrate/core";
 import {
   BOT_LABEL_MAX_CHARS,
+  BOT_REPLACED,
   REFERENCE_THERE,
   type BotAgent,
   type BotCreated,
@@ -55,7 +58,7 @@ import { DEFAULT_MODEL, defaultModelName } from "../fold/accounts.ts";
 import { pictureUrl, type PictureRead } from "../pictures.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
-import { made, pictureOf, readFile, untilBot } from "./bots.ts";
+import { copyOrigin, made, pictureOf, readForCopy, untilBot } from "./bots.ts";
 
 // The engine's bounds on a new bot's files (`INSTRUCTIONS_MAX_BYTES`, `SOUL_MAX_BYTES`,
 // `BOT_CREATE_CONTENT_MAX_BYTES`), which `@clawtrate/engine/wire` doesn't export: a command past
@@ -117,8 +120,11 @@ const sameRead = (client: EngineClient, stamp: ReadStamp) =>
   stamp.connectedAt === client.state.connection.connectedAt;
 
 /** A bot's file, or null when it has none. */
-async function text(client: EngineClient, botId: string, name: InstructionFile) {
-  const { text, hash } = await readFile(client, botId, name);
+async function text(client: EngineClient, botId: string, name: InstructionFile, source: CopyOrigin) {
+  const { text, hash } = (await readForCopy(client, "bot.file", botId, source, name)) as {
+    text: string;
+    hash: string | null;
+  };
   return hash === null ? null : text;
 }
 
@@ -215,9 +221,9 @@ const has = (answer: unknown) =>
     .map(({ name, size, imported }) => ({ name, size, ...(imported && { imported }) }));
 
 /** The files the owner gave the bot that it still has; none on an engine that keeps none. */
-async function givenFiles(client: EngineClient, botId: string) {
+async function givenFiles(client: EngineClient, botId: string, source: CopyOrigin) {
   try {
-    return has(await client.read("bot.references", { botId }));
+    return has(await readForCopy(client, "bot.references", botId, source));
   } catch (error) {
     // From before a person could give a bot a file (#3857).
     if (error instanceof NotAvailable) return [];
@@ -371,6 +377,8 @@ async function sent(
     if (commandId !== undefined && error instanceof Error && error.message === NOT_CONNECTED)
       return { kind: "not-sent", message: NOT_CONNECTED, why: "offline" };
     if (unknown) return { kind: "unconfirmed", name: plan.name, listed: null, botId };
+    if (kind === "bot.duplicate" && error instanceof EngineRefusal && error.reason === BOT_REPLACED)
+      return { kind: "not-sent", message: COPY_REPLACED };
     const message = error instanceof Error ? error.message : String(error);
     const why = botId === null ? undefined : whyFailed?.(botId);
     if (why === undefined && commandId !== undefined && message === MADE_THEN_REMOVED) {
@@ -390,12 +398,13 @@ async function sent(
 export const BOT_COPY_COMMANDS = {
   async readBotCopy(command, { client }) {
     const { botId } = command;
+    const source = copyOrigin(client, botId, command.source);
     const bot = client.bot(botId);
     const listed = bot !== undefined && bot.status === "ready";
     const files = {} as Record<InstructionFile, CopySourceFile>;
     let soul: string | null = null;
     for (const name of FILES) {
-      const read = listed ? await text(client, botId, name) : null;
+      const read = listed ? await text(client, botId, name, source) : null;
       if (name === "SOUL.md") soul = read;
       files[name] =
         read === null ? { state: "missing" } : { state: "present", lines: lineCount(read) };
@@ -433,6 +442,16 @@ export const BOT_COPY_COMMANDS = {
         why: "unsent",
       };
     const { botId, stamp } = command;
+    let copySource: CopyOrigin;
+    try {
+      copySource = copyOrigin(client, botId, command.source);
+    } catch (error) {
+      return {
+        kind: "not-sent",
+        message: error instanceof Error ? error.message : COPY_REPLACED,
+        why: "unsent",
+      };
+    }
     const source = nameOf(client, botId);
     // Why a copy failed comes as it goes, before the shell that drops it.
     const failed = new Map<string, BotPurged["copy"]>();
@@ -442,7 +461,7 @@ export const BOT_COPY_COMMANDS = {
       return await sent(
         client,
         "bot.duplicate",
-        { botId, name },
+        { botId, name, copySource },
         plan,
         command.commandId,
         (copyId) => {
@@ -457,11 +476,12 @@ export const BOT_COPY_COMMANDS = {
 
   async readBotExport(command, { client, policy }) {
     const { botId } = command;
+    const source = copyOrigin(client, botId, command.source);
     const bot = client.bot(botId);
     if (bot === undefined || bot.status !== "ready") throw new Error("This bot no longer exists.");
     let picture: BotExportRead["picture"] = null;
     if (typeof bot.picture === "string") {
-      const read = (await client.read("bot.picture", { botId })) as PictureRead | null;
+      const read = (await readForCopy(client, "bot.picture", botId, source)) as PictureRead | null;
       const url = read === null ? null : pictureUrl(read);
       // The engine keeps a larger one than a file holds: the page draws it smaller.
       if (url !== null)
@@ -475,7 +495,7 @@ export const BOT_COPY_COMMANDS = {
     const files = {} as Record<InstructionFile, ExportFile>;
     let soul: string | null = null;
     for (const name of FILES) {
-      const read = await text(client, botId, name);
+      const read = await text(client, botId, name, source);
       if (name === "SOUL.md") soul = read;
       files[name] =
         read === null
@@ -498,7 +518,7 @@ export const BOT_COPY_COMMANDS = {
       defaultModel: defaultModelName(bot.agent),
       files,
       job: jobInFile(soul),
-      references: await givenFiles(client, botId),
+      references: await givenFiles(client, botId, source),
     };
     // A view that takes less goes without a large picture, then gets the files' line counts in
     // place of their text, as on a gateway.

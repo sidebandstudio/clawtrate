@@ -128,6 +128,7 @@ export function welcomed(
     }),
     queueSends: frame.queueSends === true,
     sendsAsRun: frame.sendsAsRun === true,
+    copySource: frame.copySource === true,
     waitsAsSent: frame.waitsAsSent === true,
     handTo: operate && frame.handTo !== undefined,
     library: frame.library === true,

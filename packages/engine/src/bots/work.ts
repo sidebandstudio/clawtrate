@@ -20,6 +20,7 @@ import {
   missingFolderWords,
   NOT_OFFERED_LINE,
   NOT_ONE_LINE,
+  BOT_REPLACED,
   SETTING_UNDO_UNFINISHED,
   type BotCommand,
   type BotCommands,
@@ -128,7 +129,7 @@ import {
   writtenByPerson,
 } from "../memory/index.ts";
 import { broughtAt } from "../import/record.ts";
-import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
+import { heldBot, pictureInput, sameCopySource, sentence, type BotWork } from "./record.ts";
 import { carriesLinksOut, folderSeen, isSkillName, skillLinkCheck } from "./skills.ts";
 import type { TrashPlace } from "./trash.ts";
 import { OWNER_DOES } from "../devices/roles.ts";
@@ -288,6 +289,13 @@ export function botEffectHandlers(
         const bot = before ?? createBot(botsRoot, input);
         return { bot, ...(typeof filesFrom === "string" && { filesFrom }) };
       }
+      // A queued copy can start after another bot took the source's id.
+      if (
+        before === undefined &&
+        "copySource" in payload &&
+        !sameCopySource(record.view((state) => state.bot(copyOf)), payload.copySource)
+      )
+        throw new BotError("not-found", asMessage(BOT_REPLACED));
       // A copy gets the files the person gave the source, as the record has them, that the source
       // still has. They are given from when the copy was made: what its own folder holds, so its
       // list and its files always match, also for one made before the engine stopped, or whose
@@ -806,6 +814,11 @@ function aboutReadyBot(
     try {
       const botId = payloadText(payload, "botId");
       if (!isReady(record, botId)) return { refused: NO_SUCH_BOT };
+      if (
+        "copySource" in payload &&
+        !sameCopySource(record.view((state) => state.bot(botId)), payload.copySource)
+      )
+        return { refused: BOT_REPLACED };
       return { value: answer(botId, payload, caller) };
     } catch (error) {
       return refusalOf(error);
@@ -1067,6 +1080,8 @@ export function botReaders(options: {
       const checked = pending ? await pending.done : undefined;
       if (signal?.aborted) return { refused: BAD_READ };
       const row = pending ? record.view((state) => state.bot(botId)) : before;
+      if ("copySource" in payload && !sameCopySource(row, payload.copySource))
+        return { refused: BOT_REPLACED };
       if (
         row?.createdAt !== before.createdAt ||
         (row.status !== "ready" && row.failure !== "missing")
@@ -1087,6 +1102,12 @@ export function botReaders(options: {
           row.failure === "missing" ? await returningFolder(botsRoot, botId, row) : undefined;
         const own =
           before.failure === "missing" || row.failure === "missing" ? row.createdAt : undefined;
+        if (
+          row.failure === "missing" &&
+          "copySource" in payload &&
+          !sameCopySource(record.view((state) => state.bot(botId)), payload.copySource)
+        )
+          return { refused: BOT_REPLACED };
         const value = readBotFile(botsRoot, botId, payloadText(payload, "name"), own, seen);
         if (row.failure === "missing") folderChanged(record, botId, "own");
         return { value };
