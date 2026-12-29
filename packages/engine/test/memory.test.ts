@@ -167,8 +167,9 @@ describe("memory provenance", () => {
       writeFileSync(join(botsRoot, id, "MEMORY.md"), notes.join(""));
       const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
       const found = listMemory(place, id).items;
-      const looks = prepare.mock.calls.filter(([sql]) =>
-        /created_at.* FROM bots WHERE id/s.test(sql),
+      // What was brought over is read once too, and its query names the bot's own time.
+      const looks = prepare.mock.calls.filter(
+        ([sql]) => /created_at.* FROM bots WHERE id/s.test(sql) && !/ FROM imports/.test(sql),
       );
       prepare.mockRestore();
       return { notes: found.length, looks: looks.length };
