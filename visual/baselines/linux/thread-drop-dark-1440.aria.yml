@@ -127,4 +127,5 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
+  - paragraph: Let Otto read this chat
 - status

@@ -98,6 +98,8 @@ async function shown(first: ClawtrateState, at: Partial<RoutinesNav> = {}) {
     ...{ focus: () => {}, contains: () => false, style: {}, dataset: {}, click: () => {} },
     ...{ querySelector: () => null, querySelectorAll: () => [], getClientRects: () => [] },
     closest: () => null,
+    matches: () => false,
+    getBoundingClientRect: () => ({ width: 0 }),
     ...{ addEventListener: () => {}, removeEventListener: () => {}, hasAttribute: () => false },
     ...{ showModal: () => {}, close: () => {} },
   });
@@ -117,6 +119,19 @@ async function shown(first: ClawtrateState, at: Partial<RoutinesNav> = {}) {
   };
   return {
     ...{ sent, looks, all, named, press },
+    close: () => act(() => tree.unmount()),
+    duplicate: async () => {
+      const [row] = all("routine-row")[0]!.findAll((node) => node.type === "button");
+      await act(async () =>
+        (row!.props.onContextMenu as (event: unknown) => void)({
+          preventDefault() {},
+          clientX: 10,
+          clientY: 20,
+        }),
+      );
+      await press("Duplicate");
+      await act(async () => void vi.advanceTimersByTime(400));
+    },
     said: (id: string) => all(id).map(textOf),
     edit: async () => {
       const row = all("routine-row")[0]!.findAll((each) => each.type === "button")[0]!;
@@ -140,6 +155,37 @@ async function shown(first: ClawtrateState, at: Partial<RoutinesNav> = {}) {
   };
 }
 const NAMES = "Count Delivery.xlsx every day.";
+
+it("#7350: Duplicate restores only that routine's edits and saves its own copy of a namesake file", async () => {
+  vi.stubGlobal("innerWidth", 1200);
+  vi.stubGlobal("innerHeight", 900);
+  const copy = async (id: string) => {
+    const files = [{ id: `file-${id}`, name: "Delivery.xlsx", type: "", size: 5 }];
+    const view = await shown(stateOf(routine({ id, files, target: "isolated" }), [main]));
+    await view.duplicate();
+    await act(async () => view.looks[0]!({ uses: [], choose: [] }));
+    return view;
+  };
+  try {
+    const first = await copy("a");
+    await first.type("e-name", "Check supplies");
+    await first.close();
+    const second = await copy("b");
+    await second.press("Create routine");
+    expect(second.sent.filter(({ type }) => type === "createRoutine")).toMatchObject([
+      { input: { name: "Stock copy", files: [{ id: "file-b" }] } },
+    ]);
+    await second.close();
+    const back = await copy("a");
+    await back.press("Create routine");
+    expect(back.sent.filter(({ type }) => type === "createRoutine")).toMatchObject([
+      { input: { name: "Check supplies", files: [{ id: "file-a" }] } },
+    ]);
+    await back.close();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it("#6571: a team's routine is offered no files, and an edit that names one saves its words alone", async () => {
   const view = await shown(stateOf(routine(), TEAM));

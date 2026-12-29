@@ -38,7 +38,7 @@ import {
   type EffectHandler,
   type EffectReport,
 } from "../worker.ts";
-import type { Bot, FoundBot, NewBot, PathFacts } from "./index.ts";
+import type { Bot, BotFileEntry, FoundBot, NewBot, PathFacts } from "./index.ts";
 import {
   clearUnfinishedCreate,
   copyBot,
@@ -127,6 +127,7 @@ import {
   writeProfileItem,
   writtenByPerson,
 } from "../memory/index.ts";
+import { broughtAt } from "../import/record.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
 import { carriesLinksOut, folderSeen, isSkillName, skillLinkCheck } from "./skills.ts";
 import type { TrashPlace } from "./trash.ts";
@@ -812,6 +813,27 @@ function aboutReadyBot(
   };
 }
 
+/**
+ * The bot's files, each note an import brought over with the app it came from (#6692), and when
+ * while it is as it came. Who wrote it there isn't known.
+ */
+function withOrigin(record: EngineRecord, botId: string, files: BotFileEntry[]) {
+  const [copied, imports] = record.view((state) => [
+    state.importedFiles(botId),
+    state.broughtFiles(botId),
+  ]);
+  const last = imports.at(-1);
+  return files.map((file) => {
+    if (last === undefined || !copied[file.name] || !file.name.startsWith("memory/")) return file;
+    const came = broughtAt(imports, file.changedAt);
+    return {
+      ...file,
+      broughtFrom: (came ?? last).product,
+      ...(came !== undefined && { broughtAt: file.changedAt }),
+    };
+  });
+}
+
 /** Whether the bot may have an "Always allow" its program keeps, in its folder on this computer. */
 const keepsAlwaysHere = (record: EngineRecord, botId: string): boolean => {
   const bot = record.view((state) => state.bot(botId));
@@ -1010,7 +1032,9 @@ export function botReaders(options: {
     return { botId, path, mark, limit };
   });
   return {
-    "bot.files": aboutReadyBot(record, (botId) => ({ files: listBotFiles(botsRoot, botId) })),
+    "bot.files": aboutReadyBot(record, (botId) => ({
+      files: withOrigin(record, botId, listBotFiles(botsRoot, botId)),
+    })),
     // None for a bot that doesn't ask first, works on another computer or has another agent, and none
     // when the look fails or takes too long: the list of skills stands without it.
     async "bot.skills.unused"({ botId }: Payload) {
