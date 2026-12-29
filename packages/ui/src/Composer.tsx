@@ -4,6 +4,7 @@ import {
   mentionRows,
   computerOn,
   isPersonsOwn,
+  isDrawnPictureSize,
   isSpeechService,
   isStopNow,
   jsonTextLength,
@@ -36,6 +37,7 @@ import {
   unsureSend,
   type AttachmentInfo,
   type BridgeResultByType,
+  type ClawtrateBridge,
   type LinkedThread,
   type ThreadLink,
   type Bot,
@@ -107,7 +109,9 @@ import {
   type Written,
 } from "./secret-draft.ts";
 import { toldApartFiles } from "./same-name-files.ts";
-import { shownStamp } from "./stamp.ts";
+import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
+import { collectPieces } from "./reduced-picture.ts";
+import { collectBytes } from "./work/content.ts";
 import {
   draftAnew,
   draftArrived,
@@ -734,6 +738,32 @@ function writeDraftList(key: string, values: string[]): void {
   } catch {
     // Storage may be unavailable; the draft still lives for this page.
   }
+}
+
+/** Only a sent picture can be read back into the box. Use its original, never its thumbnail. */
+async function recalledPicture(
+  bridge: ClawtrateBridge,
+  key: string,
+  messageKey: string,
+  index: number,
+  chip: Attached,
+  shown: ShownStamp,
+): Promise<Attached | null> {
+  const stamp = await screenStamp(bridge, shown);
+  const read = (offset: number) =>
+    bridge.invoke({ type: "readSentPicture", key, messageKey, index, stamp, offset });
+  const first = await read(0);
+  if (first.status !== "content" && first.status !== "piece") return null;
+  const bytes =
+    first.status === "piece"
+      ? await collectPieces(first, read)
+      : await collectBytes(bridge, first.transfer, first.bytes);
+  if (!(bytes instanceof Uint8Array)) return null;
+  const file = new File([new Uint8Array(bytes)], chip.name, { type: first.mimeType });
+  const restored = attachedOf([file], !!chip.besideSecret)[0]!;
+  // The message carries no original modification date.
+  delete restored.changed;
+  return restored;
 }
 
 function missingFileNote(names: string[]): string {
@@ -3831,7 +3861,8 @@ export function Composer({
         item?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n") ??
         "";
       const replies = pending ? pending.quotes : item?.quotes;
-      if (last.trim() || replies?.length) {
+      const sent = pending ? pending.attachments : item?.attachments;
+      if (last.trim() || replies?.length || sent?.length) {
         event.preventDefault();
         // Trailing whitespace can belong to a quoted table's last row.
         const back = recalled(last);
@@ -3839,6 +3870,56 @@ export function Composer({
         setText(words, { answers: null });
         setHandTo(wentTo === undefined ? null : goesBackTo(wentTo));
         bringBack(place, back.quotes, replies);
+        if (sent?.length) {
+          // Sent ids can't be reused. Each place blocks Send until recovered, replaced or removed.
+          const messageKey = pending ? pending.id : (item?.idempotencyKey ?? item?.messageId);
+          const attachments = sent.map(({ fileName, mimeType, sizeBytes }) => ({
+            id: randomId(),
+            fileName,
+            mimeType: mimeType ?? "application/octet-stream",
+            sizeBytes: sizeBytes ?? 0,
+          }));
+          const saved =
+            engine && messageKey
+              ? filesBack(draftKey, pending?.id ?? item?.messageId ?? messageKey, { attachments })
+              : attachments;
+          const chips = saved.map((info): Attached => ({
+            ...attachedAs(info),
+            ...(secretNow.current !== null && { besideSecret: true as const }),
+            info: null,
+            missing: "sent",
+          }));
+          setFiles((current) => [...current, ...chips]);
+          if (messageKey) {
+            const { botHomeId, connection } = bridge.getState();
+            const shown = shownStamp(connection);
+            const restore = async () => {
+              for (const [index, chip] of chips.entries()) {
+                if (!isDrawnPictureSize(chip.mimeType, chip.bytes)) continue;
+                const picture = await recalledPicture(
+                  bridge,
+                  taskKey,
+                  messageKey,
+                  index,
+                  chip,
+                  shown,
+                ).catch(() => null);
+                if (
+                  !here.current ||
+                  draftNow.current !== draftKey ||
+                  bridge.getState().botHomeId !== botHomeId
+                )
+                  return;
+                // A replacement of the same name is a new chip, even if the names repeat.
+                if (picture)
+                  setFiles((current) =>
+                    current.map((file) => (file.key === chip.key ? picture : file)),
+                  );
+              }
+            };
+            void restore();
+          }
+        }
         const field = event.currentTarget;
         const end = words.length;
         requestAnimationFrame(() => field.setSelectionRange(end, end));
