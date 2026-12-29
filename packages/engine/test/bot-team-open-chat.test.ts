@@ -715,6 +715,31 @@ describe("#4322: what a bot asked from an open chat is given", () => {
     ]);
   });
 
+  it("#7262: a chat a person links is read by the bot they write to there, and by no other bot of the team", () => {
+    const e = homes();
+    const linked = e.plain("kai");
+    const chat = e.chat();
+    const reaches = (botId: string, taskId: string) =>
+      e.record().view((state) => state.linkReach(botId, taskId, linked));
+    const send = { text: "Read it", links: [linked] };
+    e.commit("message.send", { taskId: chat, ...send }, OWNER);
+    const lead = e.begin("pip", chat);
+    expect(reaches("pip", chat)).toBe("open");
+    // A bot the lead asks is given the person's words, and not the right that came with them.
+    const asked = e.asks(lead, "june", "What does it say?");
+    e.given(asked);
+    expect(reaches("june", asked.taskId)).toBeUndefined();
+    expect(reaches("june", chat)).toBeUndefined();
+    e.ends(lead);
+    // With "@" the message is that bot's: the chat's own copy of it gives the lead nothing.
+    const other = e.chat();
+    e.commit("task.handTo", { taskId: other, botId: "otto", ...send }, OWNER);
+    const to = e.messages(other).findLast(({ handedTo }) => handedTo)!.handedTo!;
+    expect(reaches("otto", to.taskId)).toBe("open");
+    expect(reaches("pip", other)).toBeUndefined();
+    expect(reaches("otto", other)).toBeUndefined();
+  });
+
   it("#4322: what a run that never began was to be given goes with the next request", () => {
     const e = homes();
     const chat = e.chat();

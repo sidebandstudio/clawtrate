@@ -9,6 +9,7 @@ import {
   type Routine,
 } from "@clawtrate/core";
 import { useBridge } from "../bridge.tsx";
+import { leavesHere } from "../gone-chat.ts";
 import type { useActionRunner } from "../RailActions.tsx";
 import { couldnt } from "../task-menu.ts";
 import { plural } from "../search/match.ts";
@@ -87,10 +88,15 @@ export function OldRuns({
     void notices
       .run(OLD_RUNS_WORDS.cantSettle, async () => {
         const stamp = await screenStamp(bridge, shown);
-        const { archived, failed, left } = await bridge.invoke({
-          type: "archiveTasks",
-          ...{ keys, stamp },
-        });
+        const stays = leavesHere(shown.gatewayId, keys);
+        const { archived, failed, left } = await bridge
+          .invoke({ type: "archiveTasks", ...{ keys, stamp } })
+          .catch((failure: unknown) => {
+            stays();
+            throw failure;
+          });
+        const settled = new Set(archived.flatMap((each) => each.keys));
+        stays((key) => !settled.has(key));
         const count = archived.reduce((sum, each) => sum + each.keys.length, 0);
         const said = failed ? OLD_RUNS_WORDS.settledSome : OLD_RUNS_WORDS.settled;
         // Only name a choice still visible to this person on the computer they asked.
