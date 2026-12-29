@@ -227,6 +227,8 @@ async function host(
   const changes: NotificationsSnapshot[] = [];
   const written: string[] = [];
   let chosen = 0;
+  let forward = 0;
+  const unreached: string[] = [];
   // The engine's state as it is now: the last one the host was given.
   let now = state([]);
   const notifications = startNotifications({
@@ -262,6 +264,8 @@ async function host(
     clearTimer: (timer) => ((timer as Timer).cleared = true),
     changed: (snapshot) => changes.push(snapshot),
     chosen: () => (chosen += 1),
+    comeForward: () => (forward += 1),
+    unreached: (homeId) => unreached.push(homeId),
   });
   const update = notifications.update;
   notifications.update = (next, live) => {
@@ -276,6 +280,10 @@ async function host(
     changes,
     written,
     chosen: () => chosen,
+    /** How often the window came forward for a choice that waits for its computer. */
+    forward: () => forward,
+    /** The computers the window was told a choice waited for in vain. */
+    unreached,
     engineNow: (next: NoticeState & { botHomeId?: string }) => (now = next),
     clock,
     /** Every timer set, cleared or not. */
@@ -324,6 +332,166 @@ it("#3721: a background approval opens only its own home even when the same bot 
   app.shown[2]!.events.chosen();
   expect(focused).toEqual(["there", "there"]);
   expect(app.notifications.take()).toBeNull();
+});
+
+describe("a notification clicked while its computer reconnects", () => {
+  const key = "agent:marlow:a";
+  const here = { ...state([task("agent:pip:here")]), botHomeId: "here" };
+  const there = (...tasks: Task[]) => ({ ...state(tasks, "other"), botHomeId: "there" });
+  /** The other computer's connection dropped: its rows are kept, and not read on one open now. */
+  const dropped = (gatewayId: string | null = "other") => {
+    const last = there(askingFor(key, "q1"));
+    return {
+      ...last,
+      connection: { ...last.connection, status: "reconnecting", gatewayId },
+    } as ReturnType<typeof there>;
+  };
+
+  /** The app with a question of the other computer's up, and that computer gone. */
+  async function lost(card: "question" | "failed" = "question") {
+    const clients = new Map([
+      ["here", { state: here, handlingEvent: () => true }],
+      ["there", { state: there(task(key, { status: "running" })), handlingEvent: () => true }],
+    ]);
+    const moved: string[] = [];
+    const app = await host({
+      platform: "darwin",
+      homes: {
+        homeClients: () => clients,
+        useBotHome(id) {
+          moved.push(id);
+          app.engineNow(clients.get(id)!.state);
+          return true;
+        },
+      },
+    });
+    const now = (state: ReturnType<typeof there> | null) => {
+      if (state) clients.set("there", { state, handlingEvent: () => true });
+      else clients.delete("there");
+      app.notifications.update(here, true);
+    };
+    app.notifications.update(here, false);
+    now(there(card === "question" ? askingFor(key, "q1") : task(key, { status: "failed" })));
+    expect(app.shown).toHaveLength(1);
+    now(dropped());
+    const click = () => app.shown[0]!.events.chosen();
+    const wait = () => app.armed().find((each) => each.ms === MAX_CHOICE_WAIT_MS);
+    return { ...app, moved, now, click, wait };
+  }
+
+  it("#7103: the window comes forward at once, and the question opens when its computer is back in time", async () => {
+    const app = await lost();
+    app.click();
+    expect(app.forward()).toBe(1);
+    expect(app.moved).toEqual([]);
+    expect(app.chosen()).toBe(0);
+    expect(app.wait()).toBeDefined();
+    // Connected again, its tasks aren't read yet.
+    const back = there(askingFor(key, "q1"));
+    app.now({ ...back, discovery: { ...back.discovery, tasksRead: null } });
+    expect(app.chosen()).toBe(0);
+    app.now(back);
+    expect(app.moved).toEqual(["there"]);
+    expect(app.chosen()).toBe(1);
+    expect(app.notifications.take()).toMatchObject({
+      gatewayId: "other",
+      taskKey: key,
+      requestId: "q1",
+    });
+    expect(app.wait()).toBeUndefined();
+    expect(app.unreached).toEqual([]);
+  });
+
+  it("#7103: a notification that asks nothing waits for its computer too", async () => {
+    const app = await lost("failed");
+    app.click();
+    expect(app.forward()).toBe(1);
+    app.now(there(task(key, { status: "failed" })));
+    expect(app.moved).toEqual(["there"]);
+    expect(app.notifications.take()).toMatchObject({ taskKey: key });
+  });
+
+  it("#7103: when its computer stays away, the window is told once, and nothing opens later", async () => {
+    const app = await lost();
+    app.click();
+    app.wait()!.run();
+    expect(app.unreached).toEqual(["there"]);
+    // The window came forward for the click alone, never again for this.
+    expect(app.forward()).toBe(1);
+    app.now(there(askingFor(key, "q1")));
+    expect(app.moved).toEqual([]);
+    expect(app.chosen()).toBe(0);
+  });
+
+  it("#7103: a question answered meanwhile, or whose task began again, opens nothing", async () => {
+    for (const after of [
+      task(key, { status: "idle" }),
+      { ...askingFor(key, "q1"), sessionId: "another" },
+      askingFor(key, "q2"),
+    ]) {
+      const app = await lost();
+      app.click();
+      app.now(there({ ...after, ...(after.asking && { openRequests: [after.asking.requestId] }) }));
+      expect(app.moved).toEqual([]);
+      expect(app.chosen()).toBe(0);
+      expect(app.wait()).toBeUndefined();
+      expect(app.unreached).toEqual([]);
+    }
+  });
+
+  it("#7103: a computer removed, or with another engine by then, ends the wait", async () => {
+    for (const gone of [null, dropped("changed")]) {
+      const app = await lost();
+      app.click();
+      app.now(gone);
+      expect(app.wait()).toBeUndefined();
+      app.now(there(askingFor(key, "q1")));
+      expect(app.moved).toEqual([]);
+      expect(app.chosen()).toBe(0);
+      expect(app.unreached).toEqual([]);
+    }
+  });
+
+  it("#7103: a newer choice ends the wait", async () => {
+    const app = await lost();
+    app.click();
+    app.notifications.choose({
+      gatewayId: GATEWAY,
+      botId: "pip",
+      taskKey: "agent:pip:here",
+      sessionId: "s-agent:pip:here",
+      card: null,
+    });
+    expect(app.moved).toEqual(["here"]);
+    expect(app.wait()).toBeUndefined();
+    app.now(there(askingFor(key, "q1")));
+    expect(app.moved).toEqual(["here"]);
+    expect(app.chosen()).toBe(1);
+  });
+
+  it("#7103: nothing opens once the person used the window or went to another app, and they still hear that it is offline", async () => {
+    for (const does of ["uses", "leaves", "leaves and is back"] as const) {
+      const app = await lost();
+      // In another app when they clicked: that isn't leaving this one.
+      app.notifications.inFront(false);
+      app.click();
+      app.notifications.inFront(true);
+      if (does === "uses") app.notifications.used();
+      else app.notifications.inFront(false);
+      if (does === "leaves and is back") app.notifications.inFront(true);
+      const opens = does === "leaves and is back";
+      app.now(there(askingFor(key, "q1")));
+      expect(app.moved).toEqual(opens ? ["there"] : []);
+      expect(app.chosen()).toBe(opens ? 1 : 0);
+      expect(app.wait()).toBeUndefined();
+
+      const away = await lost();
+      away.click();
+      away.notifications.used();
+      away.wait()!.run();
+      expect(away.unreached).toEqual(["there"]);
+    }
+  });
 });
 
 it("#3721: a bot's notification switch follows its home across a restart with matching bot IDs", async () => {

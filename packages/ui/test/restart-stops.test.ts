@@ -127,6 +127,21 @@ describe("#4044: what a restart to update does to the bots", () => {
     expect(restartStopsLine(here([waits("ada", "approval", false)]))).toBeNull();
   });
 
+  it("#7081: Restart counts one run with both a hidden and an ordinary question until the hidden one is answered", () => {
+    const waiting: Task = {
+      ...task("ada", 1, "waiting"),
+      asking: { requestId: "first", kind: "question", prompt: "Which?", createdAt: 1, live: true },
+      openRequests: ["first", "second"],
+      liveHiddenQuestion: true,
+    };
+    expect(restartStopsLine(here([waiting]))).toBe(
+      "1 run on this Mac stops when Clawtrate restarts.",
+    );
+    delete waiting.liveHiddenQuestion;
+    waiting.openRequests = ["first"];
+    expect(restartStopsLine(here([waiting]))).toBeNull();
+  });
+
   it("#4044: the warning names this computer as Settings › Computers does", () => {
     expect(restartStopsLine(here([task("ada", 1, "running")], "this PC"))).toBe(
       "1 run on this PC stops when Clawtrate restarts.",

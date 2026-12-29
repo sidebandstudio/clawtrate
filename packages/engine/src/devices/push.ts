@@ -183,7 +183,7 @@ export function answerableApproval(
   const { turnId, requestId } = event.payload;
   if (typeof turnId !== "string" || typeof requestId !== "string") return undefined;
   const request = state.request(turnId, requestId);
-  if (request?.kind !== "approval" || request.action?.computer) return undefined;
+  if (request?.kind !== "approval" || request.action?.computer || request.text) return undefined;
   // Only a command or a file change: a tool can go out as the person, and a Codex connector's name
   // carries no `mcp__`. Only its card, showing the exact call, answers it.
   const kind = request.action?.kind;

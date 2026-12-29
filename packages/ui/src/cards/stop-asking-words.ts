@@ -17,8 +17,8 @@ export const stopAskingWords = (bot: string) => ({
 });
 
 /**
- * A settled card: its tag, and what the record holds. An allowed one says what was agreed then:
- * Ask before changes may be on again since, and the bot's settings say how it is now.
+ * A settled card: its tag, and what the record holds. An answered one says what was agreed then:
+ * Ask before changes may have been switched since, and the bot's settings say how it is now.
  */
 export function stopAskingOutcome(
   card: Pick<ApprovalCard, "status" | "stopAsking">,
@@ -31,7 +31,7 @@ export function stopAskingOutcome(
       sentence: `${bot} was allowed to work without asking you, from its next run.`,
     };
   if (card.status === "denied")
-    return { tag: "Denied", sentence: `${bot} still asks you before changes.` };
+    return { tag: "Denied", sentence: `Ask before changes stayed on for ${bot}.` };
   if (card.stopAsking === "changed")
     return {
       tag: "Closed",
