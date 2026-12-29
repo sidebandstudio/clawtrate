@@ -314,6 +314,7 @@ const ALLOWED: Record<string, string> = {
     "one notifier per home client, stopped and dropped when that home goes away or the host stops",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
   "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the five reasons an engine skips a run",
+  "packages/core/src/routines.ts:RUN_WAITS": "static, the five things a run waits for",
   "packages/core/src/routines.ts:ROUTINE_FAILURES": "static, the eleven kinds of failed run",
   "packages/core/src/routines.ts:initialRoutinesState.routines":
     "the empty list before the first read; the state replaces it, never grows it",
@@ -502,7 +503,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/phone-wifi.ts:phoneWifiHost>joined":
     "capped by `keep`, the latest `KEPT_CODES` (8) phones that joined with those codes; Remove takes one out",
   "apps/desktop/src/host/saved-view.ts:savedViews>pending":
-    "one per pairing with a write pending, emptied by that write `SAVED_WRITE_MS` later",
+    "one per pairing with a write pending, the newest, emptied as that write begins",
   "apps/desktop/src/host/saved-view.ts:savedViews>removals":
     "one count per pairing whose saved view was cleared or forgotten this launch",
   "apps/desktop/src/host/saved-view.ts:savedViews>gone":
@@ -513,8 +514,6 @@ const ALLOWED: Record<string, string> = {
     "one time per pairing whose sidebar was written this launch",
   "apps/desktop/src/host/saved-view.ts:savedViews>from":
     "one per chat record written, until its task is no longer listed or its pairing goes",
-  "apps/desktop/src/host/saved-view.ts:<anonymous>>batch":
-    "one write's pending views, one per pairing, dropped once written",
   "apps/desktop/src/host/this-mac.ts:UPDATES_OVER":
     "static, the five engine states an update shows over",
   "apps/desktop/src/host/this-mac.ts:NOT_LATER":

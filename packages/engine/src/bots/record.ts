@@ -1377,13 +1377,35 @@ function startsFree(state: StateView, model: string | null | undefined) {
   return selected !== undefined && freeModelLine(selected) !== undefined;
 }
 
-/** Recheck the choice where the destination is committed. Existing bots keep their models. */
+/** Why a bot stays where it is: `agent` runs only on a chosen model, and has listed none yet. */
+export const noModelYetLine = (agent: BotAgent, bot: string): string =>
+  `${AGENT_NAMES[agent]} needs a model before ${bot} can switch. Try again once its models have loaded.`;
+
+/** That line, where `events` leave a bot on this computer on another agent with no model it needs. */
+function noModelYet(state: StateView, events: readonly NewEvent[]): string | undefined {
+  const { botId, set } = (events.find(({ kind }) => kind === "bot.set")?.payload ?? {}) as Payload;
+  const row = set === undefined ? undefined : state.bot(String(botId));
+  if (row === undefined) return undefined;
+  const { agent = row.agent, model = row.model } = set as { agent?: BotAgent; model?: unknown };
+  const goes = events.find(({ kind }) => kind === "bot.relocated")?.payload;
+  // Another computer's programs list their own models.
+  const here = (goes ?? row).worksOn === null;
+  return here && agent !== row.agent && CHOICE_REQUIRED[agent] && model === null
+    ? noModelYetLine(agent, row.name)
+    : undefined;
+}
+
+/**
+ * Recheck the choice where the destination is committed. Existing bots keep their models, and none
+ * goes to an agent it has no model for.
+ */
 export const onceChosen =
   (decide: Decider, onlyFree: (agent: unknown) => boolean | undefined): Decider =>
   (state, command, newId) => {
     const decided = decide(state, command, newId);
-    if ("refused" in decided || state.settings().freeModels === true) return decided;
-    for (const { agent, model } of newOn(state, decided)) {
+    if ("refused" in decided) return decided;
+    const chosen = state.settings().freeModels === true;
+    for (const { agent, model } of chosen ? [] : newOn(state, decided)) {
       if (onlyFree(agent) ?? keptOnlyFree(state, agent))
         return { refused: notSetUpLine(agent as BotAgent) };
       if (agent === "opencode" && startsFree(state, model))
@@ -1392,7 +1414,8 @@ export const onceChosen =
             "This OpenCode model needs the owner's yes first. Enable free models or choose another model.",
         };
     }
-    return decided;
+    const none = noModelYet(state, decided.events);
+    return none === undefined ? decided : { refused: none };
   };
 
 /** The commands that can start a bot on an agent, or move one to it, beside `bot.create` and `bot.update`. */
@@ -1796,12 +1819,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // Moved to a subscription of an agent that needs a model chosen, with none named: it starts
       // on that one's own, as a new bot does, since a choice made elsewhere is no choice there. With
       // none known, another agent's model goes too: it is none of this one's. A bot of that agent
-      // with no model gets none by itself: the person chooses.
+      // with no model gets none by itself: the person chooses. Nor does Undo take one it had none of.
       const hasNone = agent === row.agent && row.model === null;
+      const unnamed = change.model === null && command.kind !== "bot.runs-on.undo";
       if (
         CHOICE_REQUIRED[agent] &&
         subscription !== undefined &&
-        !("model" in payload) &&
+        (!("model" in payload) || (agent !== row.agent && unnamed)) &&
         !hasNone
       ) {
         const starting = startingModel(state, subscription);
@@ -1857,6 +1881,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
           payload: { botId: row.id, set, ...(chosen !== undefined && { chosen }) },
         });
       }
+      // Another agent has none of the models its chats chose for themselves: they go by the bot again.
+      if (agent !== row.agent)
+        for (const taskId of state.tasksOnTheirOwn(row.id))
+          events.push({ kind: "task.model.set", taskId, payload: { model: null, effort: null } });
       // A card asking to turn it off stands for the setting as it was.
       if ("permissions" in change && change.permissions !== row.permissions)
         events.push(...closedByChange(state, row.id));
@@ -1880,7 +1908,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * A person moves the bot `botId` to work on the machine `worksOn` (null: this engine), on the
-   * subscription `subscription` there, from its next task. `there` is what the server found there
+   * subscription `subscription` there, from its next message on. `there` is what the server found there
    * as the command came, never the client's: a machine gone, not connected, or without that
    * subscription signed in changes nothing, and the refusal says why. A machine runs only its own
    * sign-in of each agent, named by the agent's kind, so a name matching one here never chooses.

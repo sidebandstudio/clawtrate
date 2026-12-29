@@ -259,6 +259,14 @@ const sentRestores = (page: Page) =>
       ).clawtrateFixture.sent.filter((command) => command.type === "restoreBot").length,
   );
 
+const sentMessages = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
+      ).clawtrateFixture.sent.filter((command) => command.type === "sendMessage").length,
+  );
+
 /** Pip deleted on the engine with its folder kept: the notice that says so, with Undo. */
 async function deletedOnEngine(page: Page, theme: "dark" | "light", query = "") {
   await openFixture(page, `${PIP}&access=admin${query}`, theme);
@@ -352,6 +360,40 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       await expect(back).toBeVisible();
       expect(await uncovered(back)).toBe(true);
       expect(await sentRestores(page)).toBe(1);
+    });
+  });
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  test.describe(`a helper being waited for ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test("#6680: deleting a helper names the lead that waits and its team before anything is sent, Cancel leaves the wait, and Undo asks nothing again", async ({
+      page,
+    }) => {
+      const dialog = page.getByTestId("delete-bot");
+      const waits = dialog.getByTestId("delete-teams").getByRole("paragraph");
+      const line = "Marlow is waiting for Pip's answer in the team Homes, and won't get it.";
+      await openFixture(page, `${PIP}&access=admin&delwaiting=team`, "light");
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      await expect(waits).toHaveText([line]);
+      expect(await uncovered(waits)).toBe(true);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`delete-bot-waited-for-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(await sentDeletes(page)).toEqual([]);
+
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      await expect(waits).toHaveText([line]);
+      await dialog.getByTestId("delete-type").fill("Pip");
+      await dialog.getByRole("button", { name: "Delete Pip" }).click();
+      const notice = page.getByTestId("rail-notice");
+      await expect(notice).toContainText("Pip was deleted");
+      await notice.getByRole("button", { name: "Undo" }).click();
+      await expect(page.getByText("Pip is back", { exact: true })).toBeAttached();
+      expect(await sentRestores(page)).toBe(1);
+      expect(await sentMessages(page)).toBe(0);
     });
   });
 
