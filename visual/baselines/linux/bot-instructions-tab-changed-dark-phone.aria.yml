@@ -96,6 +96,6 @@
     - button "Use the gateway's"
     - status: Unsaved changes
     - button "Cancel"
-    - button "Save"
+    - button "Save" [disabled]
   - status: "Personality: changed on the gateway"
 - status
