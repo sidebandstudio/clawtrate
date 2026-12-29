@@ -3,7 +3,7 @@
 // only where the person typed them.
 import { expect, test } from "@playwright/test";
 import type { AppRecordsPage } from "../packages/core/src/index.ts";
-import { openTask } from "./handed.ts";
+import { openSavedApp, seedApp } from "./seed-app.ts";
 import { startScriptEngine } from "./script-engine.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 
@@ -39,76 +39,42 @@ draw();
 test("#7316: words typed in an app stay when another device chooses its new design, which opens once they are saved", async ({
   page,
 }) => {
-  let app = "";
-  const engine = await startScriptEngine({
-    answer: ({ text }) =>
-      text === "Make a job list"
-        ? [
-            {
-              type: "tool",
-              id: "make-jobs",
-              tool: "make_app",
-              input: {
-                name: "Jobs",
-                icon: "leaf",
-                tint: "green",
-                collections: [
-                  {
-                    key: "jobs",
-                    label: "Jobs",
-                    one: "job",
-                    fields: [{ key: "text", label: "Job", type: "text", required: true }],
-                  },
-                ],
-                html: html("Add job"),
-              },
-            },
-            { type: "say", pieces: ["Here’s your list."] },
-          ]
-        : text === "Call it Keep job"
-          ? [
-              {
-                type: "tool",
-                id: "revise-jobs",
-                tool: "revise_app",
-                input: { app, note: "Call it Keep job.", html: html("Keep job") },
-              },
-              { type: "say", pieces: ["You can try the new design now."] },
-            ]
-          : undefined,
-  });
+  const engine = await startScriptEngine();
   try {
     const { url } = engine;
     const bot = await seedBot(url, "Pip", "full");
-    await seedTask(url, bot, "Garden");
-    await openTask(page, url, "Pip", "Garden");
-    const composer = page.getByTestId("composer-input");
-    const send = async (text: string) => {
-      await composer.fill(text);
-      await composer.press("Enter");
-    };
-    /** What the engine has of the app now. */
+    const task = await seedTask(url, bot, "Garden");
+    const app = await seedApp(
+      engine,
+      bot,
+      task,
+      {
+        name: "Jobs",
+        icon: "leaf",
+        tint: "green",
+        collections: [
+          {
+            key: "jobs",
+            label: "Jobs",
+            one: "job",
+            fields: [{ key: "text", label: "Job", type: "text", required: true }],
+          },
+        ],
+        html: html("Add job"),
+      },
+      { note: "Call it Keep job.", html: html("Keep job") },
+    );
     const kept = async () => {
       let version = 0;
       let proposed: number | null = null;
       const { records } = await seedCommand<AppRecordsPage>(url, (stamp, state) => {
-        ({ id: app, version, proposed } = state.apps![0]!);
+        ({ version, proposed } = state.apps!.find(({ id }) => id === app)!);
         return { type: "readAppRecords", appId: app, stamp };
       });
       return { version, proposed, jobs: records.map(({ values }) => values.text) };
     };
-    await send("Make a job list");
-    const card = page.getByTestId("app-card");
-    await card.getByRole("button", { name: "Save to Apps" }).click({ timeout: 15_000 });
-    const openIt = card.getByRole("button", { name: "Open in Apps" });
-    await expect(openIt).toBeVisible();
-    expect(await kept()).toEqual({ version: 1, proposed: null, jobs: [] });
-    await expect(page.getByTestId("transcript").getByText("Here’s your list.")).toBeVisible();
-    await send("Call it Keep job");
-    await expect.poll(async () => (await kept()).proposed, { timeout: 15_000 }).toBe(2);
-
-    await openIt.click();
-    const view = page.getByTestId("apps-view");
+    expect(await kept()).toEqual({ version: 1, proposed: 2, jobs: [] });
+    const view = await openSavedApp(page, url, "Jobs");
     const inside = view.frameLocator("iframe");
     const field = inside.getByLabel("Job", { exact: true });
     await field.click();
