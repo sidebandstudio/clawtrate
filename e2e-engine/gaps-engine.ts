@@ -154,6 +154,18 @@ export function gapScript(text: string): ScriptStep[] {
       },
       say("Mapped the trail you chose."),
     ];
+  if (/\bpick a listed trail\b/i.test(text))
+    return [
+      {
+        ...{ type: "ask", id: "listed", kind: "question", prompt: "Which listed trail is next?" },
+        options: [
+          { id: "lake", label: "Lake loop" },
+          { id: "ridge", label: "Ridge trail" },
+        ],
+        optionsOnly: true,
+      },
+      say("Mapped the listed trail."),
+    ];
   if (/\basks? for the gate key\b/i.test(text))
     return [
       { type: "ask", id: "key", kind: "question", prompt: "What is the gate key?", secret: true },

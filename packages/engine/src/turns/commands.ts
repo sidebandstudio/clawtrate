@@ -370,6 +370,8 @@ export function sendToTask(
     quotes?: MessageQuote[];
     /** The call it was said in. */
     call?: MessageCall;
+    /** The message it sends again (`turns/again-kept.ts`). */
+    again?: string;
     /** The task's bot, for a task the same write makes; kept in no event. */
     botId?: string;
     /** Who the words the engine carries are from (`turns/speaker.ts`). */
@@ -762,6 +764,7 @@ function answeredStopAsking(
     : { ...decided, effects: [...decided.effects, respond(state, request, answer)] };
 }
 
+const TAKES_ITS_CHOICES = "This question takes only the answers it offers. Pick one of them.";
 const NOT_FOR_GOOD = "That approval can't be allowed for good.";
 
 /**
@@ -1676,6 +1679,14 @@ const PERSON: Record<string, Decider> = {
     const task = taskId === undefined ? undefined : state.task(taskId);
     if (taskId === undefined || task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt !== null) return { refused: ARCHIVED };
+    // The message it sends again. Once a copy of that is in this task, from whichever device, this one
+    // is that copy: also when the first one was removed, as its run never started.
+    const named = text(command, "again");
+    const copy = named === undefined ? undefined : state.sentAgain(named);
+    if (copy !== undefined && state.message(copy)?.taskId === taskId)
+      return { events: [], effects: [], made: [copy] };
+    const again =
+      named !== undefined && state.message(named)?.taskId === taskId ? named : undefined;
     // Refused before anything is kept, so the person's words stay where they wrote them.
     const unsendable =
       whyNotRunnable(state, task) ?? whyCommandRefused(state, task.botId, command.payload.text);
@@ -1710,6 +1721,7 @@ const PERSON: Record<string, Decider> = {
       ...(replyTo && { replyTo }),
       ...(about && { app: about.id }),
       ...(call && { call }),
+      ...(again !== undefined && { again }),
     };
     const running = state.runningTurn(taskId);
     // Asked to wait (`queue`), it waits for a turn of its own even beside a turn that takes it. So
@@ -2052,6 +2064,8 @@ const PERSON: Record<string, Decider> = {
     }
     const answer = answerOf(command.payload, request);
     if (answer === undefined) return { refused: "That is not an answer to the question." };
+    // Its program would never take them, and would wait on. Whatever app they come from.
+    if (request.optionsOnly && "text" in answer) return { refused: TAKES_ITS_CHOICES };
     const given = command.payload.answer as { optionId?: unknown; always?: unknown };
     // With a Member's words in the turn, or in real work, never one its program would go on using.
     if (
@@ -2835,6 +2849,7 @@ const RUNNER: Record<string, Decider> = {
       ...(ownerOnly === true && typeof address === "string" && { address }),
       ...(command.payload.ruleAsked === true && { ruleAsked: true }),
       ...(kind === "question" && command.payload.secret === true && { secret: true }),
+      ...(kind === "question" && command.payload.optionsOnly === true && { optionsOnly: true }),
       ...(status === "dismissed" && command.payload.unanswered === true && { unanswered: true }),
       ...(byOwner === true && { byOwner }),
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),

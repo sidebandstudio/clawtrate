@@ -3,11 +3,18 @@
 // after it as theirs; and a routine queued behind the person's turn still running. The transcript
 // is the engine client's fold of the task's events (packages/engine-client/src/fold/transcript.ts).
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
+import type {
+  BridgeCommand,
+  ClawtrateBridge,
+  ClawtrateState,
+  Routine,
+  RoutineRun,
+  Transcript,
+} from "../packages/core/src/index.ts";
 import type { StoredEvent, Task } from "../packages/engine/src/wire/frames.ts";
 import { applyEvents, fromSnapshot } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
-import { contextFor, expect, NOW, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, openFixture, pictureOnly, settle, SIZES } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const START = NOW.getTime() - 20 * 60_000;
@@ -167,13 +174,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`engine-routine-row-dark-${size.name}.png`);
     });
 
-    test("F-125: a routine queued behind a turn still running says Queued, with no note", async ({
+    test("F-125: a routine queued behind a turn still running says it waits for earlier work, with no note", async ({
       page,
     }) => {
       await withTranscript(page, queuedBehind());
       const row = page.getByTestId("received-card");
       await expect(row).toHaveAttribute("data-state", "queued");
-      await expect(row.locator("summary")).toHaveAccessibleName(`Routine: ${INSTRUCTION} Queued.`);
+      await expect(row.locator("summary")).toHaveAccessibleName(
+        `Routine: ${INSTRUCTION} Waiting for earlier work.`,
+      );
       await row.locator("summary").click();
       await expect(row.locator(".exchange-note")).toHaveCount(0);
       // In place in the chat, never in the person's outbox.
@@ -181,6 +190,128 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-routine-queued-dark-${size.name}.png`);
+    });
+
+    test("#6700: a report behind earlier work says the same due time and wait in its chat, Routines and History", async ({
+      page,
+    }) => {
+      const capture = async (scene: string) => {
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(`routine-due-${scene}-dark-${size.name}.png`);
+      };
+      await withTranscript(page, queuedBehind());
+      const at = NOW.getTime() - 2 * 60_000;
+      await page.evaluate(
+        ({ task, at, text }) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: Fixture & ClawtrateBridge;
+          };
+          const routine: Routine = {
+            id: "daily-disks",
+            botId: "otto",
+            name: "Daily report",
+            enabled: true,
+            schedule: {
+              kind: "cron",
+              everyMs: null,
+              expr: "15 8 * * *",
+              tz: "America/New_York",
+              at: null,
+              name: null,
+            },
+            payload: "agentTurn",
+            text,
+            textCut: false,
+            canRecreate: false,
+            target: "other",
+            sharedSessionKey: task,
+            delivery: "none",
+            deliveryChannel: null,
+            nextRunAt: at + 86_400_000,
+            lastRunAt: at,
+            lastStatus: "ok",
+            lastError: null,
+            lastTurn: "running",
+            waitsOn: "work",
+            waitsIn: "Shelf counts",
+            waitsDue: at,
+            waitsTurn: "u2",
+            runningAt: null,
+            deleteAfterRun: false,
+            gated: false,
+            updatedAt: null,
+          };
+          clawtrateFixture.setState((state: ClawtrateState) => ({
+            ...state,
+            routines: {
+              ...state.routines,
+              ...{ status: "loaded" as const, schedulerOn: true, routines: [routine] },
+            },
+          }));
+          const run = (runId: string, over: Partial<RoutineRun>): RoutineRun => ({
+            jobId: routine.id,
+            runId,
+            runAt: at,
+            status: "ok",
+            completion: null,
+            error: null,
+            summary: null,
+            durationMs: null,
+            model: null,
+            provider: null,
+            inputTokens: null,
+            outputTokens: null,
+            totalTokens: null,
+            sessionKey: task,
+            manual: false,
+            turn: "running",
+            waitsOn: "work",
+            waitsIn: "Shelf counts",
+            ...over,
+          });
+          const runs = [
+            run("planned", { dueAt: at, waitsDue: at }),
+            run("by-hand", { manual: true, runAt: at - 60_000 }),
+          ];
+          const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+          clawtrateFixture.invoke = (async (command: BridgeCommand) =>
+            command.type === "readRoutineHistory"
+              ? {
+                  runs: runs.map((each) => ({ ...each, botId: routine.botId, name: routine.name })),
+                  nextOffset: null,
+                }
+              : invoke(command)) as ClawtrateBridge["invoke"];
+        },
+        { task: TASK, at, text: INSTRUCTION },
+      );
+      const due = /Due at \d{1,2}:\d{2}\s[AP]M\. Waiting for earlier work/u;
+      const card = page.getByTestId("received-card");
+      await expect(card.locator(".state")).toHaveText(due);
+      const whole = await card
+        .locator(".state")
+        .evaluate((each) => each.scrollWidth <= each.clientWidth + 1);
+      expect(whole).toBe(true);
+      await capture("chat");
+
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      const line = page.getByTestId("routine-row").locator(".r-row-line");
+      await expect(line).toHaveText(new RegExp(`${due.source} in “Shelf counts”`, "u"));
+      await expect(line).not.toContainText("Running");
+      await capture("schedule");
+
+      const view = page.getByTestId("routines-view");
+      await view.getByRole("button", { name: "History", exact: true }).click();
+      const lines = view.getByTestId("history-row").locator(".r-row-line");
+      await expect(lines).toHaveText([
+        new RegExp(`^Otto · ${due.source} in “Shelf counts”$`, "u"),
+        "Otto · Started by hand · Waiting for earlier work in “Shelf counts”",
+      ]);
+      // Whole on a phone too, on as many lines as it takes.
+      for (const each of await lines.all())
+        expect(await each.evaluate((row) => row.scrollWidth <= row.clientWidth + 1)).toBe(true);
+      await capture("history");
     });
   });
 }
