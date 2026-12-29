@@ -16,6 +16,8 @@ import {
 
 setUpRailWorld();
 
+// A typed draft survives unmounting. Give each test its own engine.
+let nextEngine = 0;
 async function memory(fromChat?: Promise<void>) {
   const botId = "wren";
   const connection = {
@@ -23,7 +25,7 @@ async function memory(fromChat?: Promise<void>) {
     engine: true as const,
     status: "connected" as const,
     canManage: true,
-    gatewayId: "garden",
+    gatewayId: `garden-${++nextEngine}`,
     connectedAt: 1,
     target: 1,
   };
