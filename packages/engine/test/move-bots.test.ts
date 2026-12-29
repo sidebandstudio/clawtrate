@@ -725,14 +725,16 @@ describe("moving this computer's bots to the engine it joined", () => {
       sent.push(part);
       throw new MoveRefused(MOVE_NOT_ALLOWED);
     };
+    // The home takes all of each bot's limits. Only routine files are missing.
+    const takes = [true, true, MOVED_LIMITS] as const;
+    const move = (botId: string) =>
+      moveOut(own, ask, parent, "home/join", [botId], undefined, ...takes);
     const why = "Update Clawtrate on";
-    await expect(leavingFor(own, parent, "home/join", at.wren)).rejects.toThrow(why);
-    await expect(moveOut(own, ask, parent, "home/join", [at.wren])).rejects.toThrow(why);
+    await expect(leavingFor(own, parent, "home/join", at.wren, ...takes)).rejects.toThrow(why);
+    await expect(move(at.wren)).rejects.toThrow(why);
     expect(sent).toEqual([]);
     await stillHere(at);
-    await expect(moveOut(own, ask, parent, "home/join", [at.otto])).rejects.toThrow(
-      MOVE_NOT_ALLOWED,
-    );
+    await expect(move(at.otto)).rejects.toThrow(MOVE_NOT_ALLOWED);
     expect(sent).toHaveLength(1);
     const link = at.startLink();
     await at.allowed();
