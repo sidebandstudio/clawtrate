@@ -422,6 +422,38 @@ describe("an import cut short", () => {
   });
 });
 
+it("#6690: cut short beside a bot with its name, one keeps the label that tells them apart and is finished, not made again", async () => {
+  const { from } = SOURCES.OpenClaw();
+  const first = open(from);
+  const mine = first.record.commit({
+    id: "mine",
+    kind: "bot.create",
+    payload: { name: "Scout", job: "", agent: "codex" },
+    at: Date.now(),
+  }).receipt.made[0]!;
+  first.record.close();
+  const { e } = await cut(from, nth("import.bot", 2), first.home);
+  const scouts = () =>
+    new Map(
+      e.record
+        .shell()
+        .bots.filter((bot) => bot.name === "Scout")
+        .map((bot) => [bot.id, bot.label]),
+    );
+  const under = e.preview()[1]!;
+  expect(under).toMatchObject({ name: "Scout", unfinished: true });
+  // It is here by now: the list doesn't offer it as another one to make.
+  expect(under).not.toHaveProperty("namesakeLabel");
+  const labels = new Map([
+    [mine, null],
+    [under.botId, "From OpenClaw"],
+  ]);
+  expect(scouts()).toEqual(labels);
+  expect((await bringAll(e)).status).toBe("done");
+  expect(scouts()).toEqual(labels);
+  expect(e.preview()[1]).not.toHaveProperty("unfinished");
+});
+
 describe("Undo of the chats an import added to a bot already here, each with its line", () => {
   /** A bot here from a first import, and `chats` new in its source since, of so many messages. */
   async function later(chats: Record<string, number>) {

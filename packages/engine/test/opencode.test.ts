@@ -22,7 +22,7 @@ import { onceChosen, STARTS_ON_AGENT } from "../src/bots/record.ts";
 import { DECIDERS } from "../src/commands.ts";
 import { IMPORT_DECIDERS } from "../src/import/record.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
-import { ASKS_FIRST_TEXT, NOTE_OPEN } from "../src/situation.ts";
+import { ASKS_EVERY_COMMAND_TEXT, NOTE_OPEN } from "../src/situation.ts";
 import {
   AGENTS,
   CHOICE_NEEDED_LINE,
@@ -741,7 +741,7 @@ describe("OpenCode, offered", () => {
     // Its AGENTS.md, which OpenCode reads from no folder, is handed to it with the rest.
     expect(opened[0]!.instructions).toContain("Answer in short words.");
     // It asks first, and is told so.
-    expect(opened[0]!.instructions).toContain(ASKS_FIRST_TEXT);
+    expect(opened[0]!.instructions).toContain(ASKS_EVERY_COMMAND_TEXT);
 
     // Another model: the session opens anew on the same conversation.
     expect(

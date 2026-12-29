@@ -629,11 +629,15 @@ export interface TurnStartedEvent {
   readonly turnId: string;
 }
 
-/** Settings confirmed by the program at dispatch, after any per-turn changes. */
+/**
+ * Settings the program confirmed for this turn alone, after any per-turn changes: at dispatch, or
+ * later when another model answers. The last one said is the turn's.
+ */
 export interface TurnSettingsEvent {
   readonly type: "turn_settings";
   readonly turnId: string;
-  readonly model: string;
+  /** Left out when the program changed it without saying to which. */
+  readonly model?: string;
   readonly effort?: string;
 }
 
@@ -797,6 +801,8 @@ export interface RequestEvent {
   readonly ruleAsked?: true;
   /** A question the program says is answered with a secret, such as a key. */
   readonly secret?: true;
+  /** A question the program says takes one of its options alone, never words of the person's own. */
+  readonly optionsOnly?: true;
   /**
    * An approval its turn's end closed, so what it asked for never ran. None on one the program
    * took back itself: it may have settled that another way.

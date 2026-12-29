@@ -362,7 +362,7 @@ export function toolView(
     filesHandedIn: (taskId, turnId) =>
       db
         .prepare(
-          `SELECT files.id, files.name, files.type, files.hash,
+          `SELECT files.id, files.name, files.type, files.hash, files.created_at,
              json_extract(messages.file_json, '$.app') AS app,
              json_extract(messages.file_json, '$.updates') AS updates
            FROM messages JOIN files ON files.id = json_extract(messages.file_json, '$.id')
@@ -375,6 +375,7 @@ export function toolView(
           name: String(row.name),
           type: String(row.type),
           hash: String(row.hash),
+          at: Number(row.created_at),
           ...(row.app == null ? {} : { app: String(row.app) }),
           ...(row.updates == null ? {} : { updates: String(row.updates) }),
         })),

@@ -19,6 +19,7 @@ import { useBridge, useEngineMachine } from "./bridge.tsx";
 import { messageFileDetail, messageFilePlaces } from "./same-name-files.ts";
 import { FileIcon } from "./icons.tsx";
 import { MessageBoundary } from "./MessageBoundary.tsx";
+import type { OriginalPicture } from "./original-picture.ts";
 import { OpenablePicture } from "./PictureViewer.tsx";
 import { drawPieces, keptPicture, pictureSource } from "./reduced-picture.ts";
 import { screenStamp } from "./stamp.ts";
@@ -51,6 +52,7 @@ export function SentPictureView({
   file,
   place,
   shown,
+  original,
   placeholder,
   on,
   onRetry,
@@ -59,6 +61,8 @@ export function SentPictureView({
   file: SentAttachment;
   place?: string | undefined;
   shown: SentPictureShown;
+  /** What the picture shown is a smaller copy of. */
+  original?: OriginalPicture | undefined;
   /** On the engine, the machine the picture was sent to. */
   on?: string | undefined;
   /** The loading placeholder: what is watched to start the read once it is on screen. */
@@ -73,6 +77,7 @@ export function SentPictureView({
           url={shown.url}
           alt={sentPictureAlt(file, place)}
           name={file.fileName}
+          original={original}
           onError={onDrawError}
         />
         {place && (
@@ -207,11 +212,29 @@ function SentPicture({
     };
   }, [bridge, taskKey, messageKey, index, onScreen, attempt, file.sizeBytes]);
 
+  const from = drawnOn.current?.stamp;
+  const reduced = file.sizeBytes !== null && isReducedPictureSize(file.sizeBytes);
   return (
     <SentPictureView
       file={file}
       place={place}
       shown={shown}
+      original={
+        from && messageKey && reduced
+          ? {
+              ...{ taskKey, fileId: file.fileId ?? null, name: file.fileName, shown: from },
+              read: (stamp, offset) =>
+                bridge.invoke({
+                  type: "readSentPicture",
+                  key: taskKey,
+                  messageKey,
+                  index,
+                  offset,
+                  stamp,
+                }),
+            }
+          : undefined
+      }
       placeholder={placeholder}
       on={on}
       onRetry={() => {
