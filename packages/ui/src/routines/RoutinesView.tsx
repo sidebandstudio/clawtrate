@@ -1305,26 +1305,32 @@ export function RoutinesView({
       item(editorEntry(routine), <EditIcon />, () => edit({ mode: "edit", routine })),
       ...(routine.cantReword
         ? []
-        : [
-            {
-              kind: "item" as const,
-              label: routine.enabled ? "Run now" : "Run once now",
-              icon: <RunIcon />,
-              disabled: review?.status !== "ready" || newer,
-              note: newer
-                ? "This routine just changed."
-                : review?.status === "blocked"
-                  ? review.why
-                  : review?.status === "failed"
-                    ? review.error
-                    : "Sends its instruction to the bot now, for real.",
-              onSelect: () => {
-                if (review?.status !== "ready" || newer) return;
-                setMenu(null);
-                void actions.runNow(routine, false, review.runGuard);
+        : routine.unconfirmedTeam || teamHold(routine)
+          ? [
+              item("Runs and details", <ClockIcon />, () =>
+                onNav({ ...nav, routine: routine.id, run: null }),
+              ),
+            ]
+          : [
+              {
+                kind: "item" as const,
+                label: routine.enabled ? "Run now" : "Run once now",
+                icon: <RunIcon />,
+                disabled: review?.status !== "ready" || newer,
+                note: newer
+                  ? "This routine just changed."
+                  : review?.status === "blocked"
+                    ? review.why
+                    : review?.status === "failed"
+                      ? review.error
+                      : "Sends its instruction to the bot now, for real.",
+                onSelect: () => {
+                  if (review?.status !== "ready" || newer) return;
+                  setMenu(null);
+                  void actions.runNow(routine, false, review.runGuard);
+                },
               },
-            },
-          ]),
+            ]),
       item("Duplicate", <CopyIcon />, () => duplicate(routine)),
       item("Delete routine", <TrashIcon />, () => remove(routine), "danger"),
     ];
