@@ -119,7 +119,9 @@ test("a link the engine refuses marks its own chip, and the words and chips stay
   await expect(page.getByTestId("transcript-turn")).toHaveCount(0);
 });
 
-test("more chats than one message links are said in the message box, and mark no chip", async ({ page }) => {
+test("more chats than one message links are said in the message box, and mark no chip", async ({
+  page,
+}) => {
   const botId = await seedBot(URL, "Rowan");
   const beds: string[] = [];
   for (let n = 1; n <= 9; n += 1) beds.push(await seedTask(URL, botId, `Bed ${n}`));
