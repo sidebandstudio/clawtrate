@@ -402,3 +402,15 @@ export function forgetWords(engineId: string | null, taskKey?: string): void {
       (key.startsWith(thread) && key.includes(inThread)),
   );
 }
+
+/** The entries waiting for that app, or for any app of an engine that was removed, go for good. */
+export function forgetAppWrites(engineId: string, appId?: string): void {
+  const start = `clawtrate.app-writes.${engineId}.${appId === undefined ? "" : `${appId}:`}`;
+  try {
+    const local = storage();
+    const keys = Array.from({ length: local.length }, (_, i) => local.key(i));
+    for (const key of keys) if (key?.startsWith(start)) local.removeItem(key);
+  } catch {
+    // Storage may be unavailable.
+  }
+}

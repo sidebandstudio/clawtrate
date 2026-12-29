@@ -1,10 +1,21 @@
 // What moving a bot to a computer whose Clawtrate is too old for its Ask first list says, and a bot's
 // line on the page of the computer it works on. Every name is made up.
-import type { Bot, BotBinding, GatewayAccount, WorkMachine } from "@clawtrate/core";
+import {
+  initialState,
+  type Bot,
+  type BotBinding,
+  type ClawtrateBridge,
+  type GatewayAccount,
+  type WorkMachine,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { botNotYet, cantGoHere, notYetOn } from "../src/bots/asks-not-yet.ts";
 import { moveSheet } from "../src/bots/works-on-words.ts";
+import { BridgeProvider } from "../src/bridge.tsx";
 import { MACHINES_WORDS } from "../src/setup/machine-words.ts";
+import { WorkPage } from "../src/setup/WorkMachines.tsx";
 
 const MAIL = "mcp__mail__send";
 const sheet = (bot: Partial<Bot>, tooOldToAsk?: string[]) => {
@@ -60,8 +71,41 @@ it("#2531: a bot on its computer's page says whether it asks and how many of its
   expect(botLine("full", 1)).toBe("Works without asking · 1 routine on");
   expect(botLine("ask")).toBe("Asks before changes");
   expect(botLine(undefined)).toBe("");
+  // Asking is off, and a rule still makes it ask: "without asking" alone would be wrong.
+  expect(botLine("full", 1, undefined, true)).toBe(
+    "Works without asking, but a rule can still make it ask · 1 routine on",
+  );
+  expect(botLine("ask", 0, undefined, true)).toBe("Asks before changes");
   expect(botLine("ask", 2, "Kiro")).toBe("Kiro decides by itself when it asks · 2 routines on");
   expect(botLine("full", 0, "Kiro")).toBe("Kiro decides by itself when it asks");
+});
+
+it("#7070: the page of a computer says of a bot with asking off that a rule can still make it ask", () => {
+  const machine: WorkMachine = { id: "m1", name: "Studio", connected: true, lastSeenAt: 0 };
+  const works = (id: string, more: Partial<Bot>) =>
+    ({ id, name: id, worksOn: "m1", permissions: "full", ...more }) as Bot;
+  const state = {
+    ...initialState,
+    bots: [
+      works("Moss", { askFirst: ["web"] }),
+      works("Reed", { askFirst: [] }),
+      works("Wren", {}),
+    ],
+  };
+  const bridge = { getState: () => state, subscribe: () => () => {}, info: {} };
+  const page = renderToStaticMarkup(
+    createElement(BridgeProvider, {
+      bridge: bridge as unknown as ClawtrateBridge,
+      children: createElement(WorkPage, {
+        ...{ machine, home: "this Mac", onRemove: () => {}, onClose: () => {} },
+      }),
+    }),
+  );
+  expect(page.match(/Works without asking[^<]*/g)).toEqual([
+    "Works without asking, but a rule can still make it ask",
+    "Works without asking",
+    "Works without asking",
+  ]);
 });
 
 /** What a screen says of Ada, on OpenCode where its bots can't ask before changes yet. */

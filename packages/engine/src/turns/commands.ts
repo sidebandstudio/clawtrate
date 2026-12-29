@@ -51,7 +51,7 @@ import {
   retryMayCome,
   whyNeverRetried,
 } from "./retry.ts";
-import { isId as isModelId } from "../agents/models.ts";
+import { isId as isModelId, type KeptModel } from "../agents/models.ts";
 import {
   cutAtWord,
   NAME_FROM_MESSAGES,
@@ -373,6 +373,8 @@ export function sendToTask(
     quotes?: MessageQuote[];
     /** The call it was said in. */
     call?: MessageCall;
+    /** The message it sends again (`turns/again-kept.ts`). */
+    again?: string;
     /** The task's bot, for a task the same write makes; kept in no event. */
     botId?: string;
     /** Who the words the engine carries are from (`turns/speaker.ts`). */
@@ -765,6 +767,7 @@ function answeredStopAsking(
     : { ...decided, effects: [...decided.effects, respond(state, request, answer)] };
 }
 
+const TAKES_ITS_CHOICES = "This question takes only the answers it offers. Pick one of them.";
 const NOT_FOR_GOOD = "That approval can't be allowed for good.";
 
 /**
@@ -1679,6 +1682,14 @@ const PERSON: Record<string, Decider> = {
     const task = taskId === undefined ? undefined : state.task(taskId);
     if (taskId === undefined || task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt !== null) return { refused: ARCHIVED };
+    // The message it sends again. Once a copy of that is in this task, from whichever device, this one
+    // is that copy: also when the first one was removed, as its run never started.
+    const named = text(command, "again");
+    const copy = named === undefined ? undefined : state.sentAgain(named);
+    if (copy !== undefined && state.message(copy)?.taskId === taskId)
+      return { events: [], effects: [], made: [copy] };
+    const again =
+      named !== undefined && state.message(named)?.taskId === taskId ? named : undefined;
     // Refused before anything is kept, so the person's words stay where they wrote them.
     const unsendable =
       whyNotRunnable(state, task) ?? whyCommandRefused(state, task.botId, command.payload.text);
@@ -1713,6 +1724,7 @@ const PERSON: Record<string, Decider> = {
       ...(replyTo && { replyTo }),
       ...(about && { app: about.id }),
       ...(call && { call }),
+      ...(again !== undefined && { again }),
     };
     const running = state.runningTurn(taskId);
     // Asked to wait (`queue`), it waits for a turn of its own even beside a turn that takes it. So
@@ -2055,6 +2067,8 @@ const PERSON: Record<string, Decider> = {
     }
     const answer = answerOf(command.payload, request);
     if (answer === undefined) return { refused: "That is not an answer to the question." };
+    // Its program would never take them, and would wait on. Whatever app they come from.
+    if (request.optionsOnly && "text" in answer) return { refused: TAKES_ITS_CHOICES };
     const given = command.payload.answer as { optionId?: unknown; always?: unknown };
     // With a Member's words in the turn, or in real work, never one its program would go on using.
     if (
@@ -2239,6 +2253,23 @@ export const whyTaskNotRunnable = (
 /** The subscription a turn ran on, as its end repeats it: nothing when that is not known. */
 const ranOn = (turn: Turn): { subscriptionId?: string } =>
   turn.subscriptionId === undefined ? {} : { subscriptionId: turn.subscriptionId };
+
+/**
+ * Whether the list of the subscription the turn ran on, on the computer it ran on, has the model
+ * `id` as it stands (#6788). Never another subscription's list, nor the agent's for a named one.
+ */
+function isListed(state: StateView, turn: Turn, id: unknown): boolean {
+  if (typeof id !== "string" || !id.includes("/") || turn.subscriptionId === undefined)
+    return false;
+  const on = state.subscription(turn.subscriptionId);
+  if (on === undefined) return false;
+  const has = (models?: readonly KeptModel[]) => models?.some((each) => each.id === id) === true;
+  // Another computer runs its agent's own sign-in, never a named one of this engine's.
+  if (turn.worksOn !== undefined)
+    return on.id === on.agent && has(state.modelsThere(turn.worksOn, on.agent));
+  const kept = state.subscriptionState(on.id)?.models;
+  return kept != null && has(JSON.parse(kept) as KeptModel[]);
+}
 
 /**
  * A turn that may not go on, as a routine's run (`teamRunRefusal`), ended failed with that reason,
@@ -2486,7 +2517,9 @@ const RUNNER: Record<string, Decider> = {
     }
     const { usage, ranModel, ranEffort } = command.payload;
     const report =
-      turn.handed && failureKind !== "model-refused" ? runReport(ranModel, ranEffort) : {};
+      turn.handed && failureKind !== "model-refused"
+        ? runReport(ranModel, ranEffort, isListed(state, turn, ranModel))
+        : {};
     if (command.payload.delegated && status === "finished") {
       // Its program was ended as the task it started took over, so its last call may be cut.
       const events = finishedDelegation(state, turn, {
@@ -2820,6 +2853,7 @@ const RUNNER: Record<string, Decider> = {
       ...(ownerOnly === true && typeof address === "string" && { address }),
       ...(command.payload.ruleAsked === true && { ruleAsked: true }),
       ...(kind === "question" && command.payload.secret === true && { secret: true }),
+      ...(kind === "question" && command.payload.optionsOnly === true && { optionsOnly: true }),
       ...(status === "dismissed" && command.payload.unanswered === true && { unanswered: true }),
       ...(byOwner === true && { byOwner }),
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),

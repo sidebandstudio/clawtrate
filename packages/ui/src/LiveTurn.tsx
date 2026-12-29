@@ -43,6 +43,7 @@ import {
   type ComputerUseChange,
   isPersonsOwn,
   isTerminal,
+  parseModelRef,
   refusedWeekLimit,
   type Bot,
   type OutgoingMessage,
@@ -624,6 +625,10 @@ function RunEndingCard({
   // Another person's chat: nothing is sent again there, nor put away for everyone.
   const othersChat = useClawtrateSelector(
     (s) => s.tasksByBot[bot.id]?.find((task) => task.key === taskKey)?.cantWrite === true,
+  );
+  // The model this chat has of its own, before its bot's.
+  const chatsModel = useClawtrateSelector(
+    (s) => s.tasksByBot[bot.id]?.find((task) => task.key === taskKey)?.modelOverride,
   );
   // The failed call the turn ended on stands above the card with its reason (#3339).
   const reasonInView = useReasonInView(run.id);
@@ -1281,6 +1286,7 @@ function RunEndingCard({
         botName={bot.name}
         used={used}
         binding={binding}
+        model={parseModelRef(chatsModel)?.model ?? binding.model}
         accounts={accounts}
         connection={connection}
         help={askHelp}

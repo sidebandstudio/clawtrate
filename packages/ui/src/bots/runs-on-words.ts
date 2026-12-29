@@ -50,6 +50,18 @@ export const RUNS_ON_WORDS = {
   /** Above the model a bot starts on, where the agent's own pick waits for a yes. */
   startsOn: (agent: string) => `${agent} · Model`,
   move: "Move",
+  /** While a program that runs only on a chosen model lists none: as the engine refuses the move. */
+  noModelYet: (agent: string, bot: string) =>
+    `${agent} needs a model before ${bot} can switch. Try again once its models have loaded.`,
+  /** What a change to another program does to the bot's chats with a model or effort of their own. */
+  chatsGoBack: (bot: string, { chats, effort }: NonNullable<Bot["ownModels"]>) => {
+    const own = effort ? "own model or effort" : "own model";
+    return chats === 1
+      ? `1 chat has its ${own}. It goes back to ${bot}'s.`
+      : `${chats} chats have their ${own}. They go back to ${bot}'s.`;
+  },
+  /** Under a program that picks its own model, which that is now. */
+  itsModel: (model: string) => `Model: ${model}`,
   /** Under a model to move with that the other subscription doesn't list. */
   modelGone: (agent: string) => `${agent} no longer lists this model. Choose another model.`,
   modelAsk: (agent: string) =>
@@ -443,6 +455,13 @@ export function usedUpOf(
   if (until !== null && until <= now) return null;
   return { account, until, ...(free ? { free } : {}) };
 }
+
+/**
+ * Whether OpenCode's `model` ("provider/model", by its id) is another provider's than its own, the
+ * one with its free models. False while none is chosen.
+ */
+export const onOtherProvider = (model: string | null | undefined): boolean =>
+  model != null && model.includes("/") && !model.startsWith("opencode/");
 
 /**
  * Whether nothing known keeps a run from starting on `account`: not used up (out with no reset

@@ -4,6 +4,7 @@
 // packages/ui), and the next start gives them back to a storage that isn't the one they came from. Both have an id.
 import {
   isCopiedDraft,
+  isStoredAppWrite,
   type DraftChange,
   type DraftCopy,
   type DraftCopyHost,
@@ -172,8 +173,13 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
   };
   const later = typedOnDisk(write);
   const set = ({ name, value }: DraftChange) => {
-    if (value !== null) return void drafts.set(name, value);
-    if (drafts.delete(name)) isStale = true;
+    if (value === null) {
+      if (drafts.delete(name)) isStale = true;
+      return;
+    }
+    // An app entry may now be refused. Restoring its earlier copy would send it again.
+    if (isStoredAppWrite(name) && drafts.has(name) && drafts.get(name) !== value) isStale = true;
+    drafts.set(name, value);
   };
 
   read();
