@@ -10,6 +10,7 @@ import {
   AttachmentStore,
   CHANGED_WHILE_CHOOSING,
   initialState,
+  newSendId,
   parseBridgeCommand,
   sendAgainId,
   sendAgainPrefix,
@@ -917,13 +918,16 @@ describe("#5961: a message sent again, and the routine that could be made from i
   it.each([
     ["counted", (id: string) => sendAgainId(id, 1)],
     ["its own", (id: string) => sendAgainId(id)],
+    ["any message's", () => newSendId()],
   ])(
-    "#5961: a copy of an answer sent by an app that names nothing offers none, its attempt %s",
+    "#5961: a copy of an answer sent by an app that names nothing offers none, its id %s",
     async (_, idOf) => {
       const { me, key, first } = await answeredChat([FAIL, FAIL, ANSWER]);
-      const second = await unnamed(me, key, idOf(first), "The north one");
+      // An app sends the very words of the message again.
+      const { text } = persons(me, key).find((each) => each.id === first)!;
+      const second = await unnamed(me, key, idOf(first), text);
       await failed(me, key, second);
-      const third = await unnamed(me, key, idOf(second), "The north one");
+      const third = await unnamed(me, key, idOf(second), text);
       await answered(me, key);
       for (const id of [second, third])
         expect(routineWords(await item(me, key, id), true)).toBeNull();
