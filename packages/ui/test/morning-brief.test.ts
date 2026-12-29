@@ -252,12 +252,15 @@ describe("its form", () => {
   });
 
   it("#6762: once dismissed the calendar isn't offered again, also in the next form", async () => {
+    const focus = vi.fn();
+    const original = document;
     vi.stubGlobal("document", {
-      ...document,
-      getElementById: (id: string) => (id === "avatar-keyframes" ? {} : null),
+      ...original,
+      getElementById: (id: string) => (id === "e-text" ? { focus } : original.getElementById(id)),
     });
     const page = await form(stateOf([account()]));
     await page.press("Don't offer the calendar again");
+    expect(focus).toHaveBeenCalledOnce();
     expect(page.row()).toBeUndefined();
     await leaveAll();
     expect((await form(stateOf([account()]))).row()).toBeUndefined();

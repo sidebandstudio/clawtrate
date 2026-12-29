@@ -839,13 +839,13 @@ test("F-759 F-760: a routine made from a template, its schedule changed, run now
 test("#6762: Morning brief is made and run with nothing connected, and asks for no calendar", async ({
   page,
 }) => {
-  const botId = await seedBot(url(), "Sorrel");
+  const botId = await seedBot(url(), "Aniseed");
   await openRoutines(page);
   await view(page).getByRole("button", { name: "Use the Morning brief template" }).click();
-  await pickFrom(editor(page).getByLabel("Bot"), "Sorrel");
+  await pickFrom(editor(page).getByLabel("Bot"), "Aniseed");
   await expect(editor(page).getByTestId("routine-calendar")).toHaveCount(0);
   await expect(editor(page).getByLabel("Instructions")).not.toHaveValue(/calendar/);
-  const name = "Sorrel morning brief";
+  const name = "Aniseed morning brief";
   await editor(page).getByLabel("Name").fill(name);
   await save(page).click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
