@@ -375,6 +375,13 @@
   overflow-wrap: anywhere;
 }
 
+.r-calendar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
 .r-latest-chat {
   margin: var(--space-2) 4px 0;
 }

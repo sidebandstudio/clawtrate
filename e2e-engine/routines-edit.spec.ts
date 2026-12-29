@@ -836,6 +836,29 @@ test("F-759 F-760: a routine made from a template, its schedule changed, run now
   await expect(view(page).getByTestId("run-view")).toContainText("Hello from the scripted bot.");
 });
 
+test("#6762: Morning brief is made and run with nothing connected, and asks for no calendar", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Sorrel");
+  await openRoutines(page);
+  await view(page).getByRole("button", { name: "Use the Morning brief template" }).click();
+  await pickFrom(editor(page).getByLabel("Bot"), "Sorrel");
+  await expect(editor(page).getByTestId("routine-calendar")).toHaveCount(0);
+  await expect(editor(page).getByLabel("Instructions")).not.toHaveValue(/calendar/);
+  const name = "Sorrel morning brief";
+  await editor(page).getByLabel("Name").fill(name);
+  await save(page).click();
+  await expect(view(page).getByRole("heading", { name })).toBeVisible();
+  const [made] = await named(botId, name);
+  expect(made?.schedule).toMatchObject({ kind: "cron", expr: "0 8 * * 1-5" });
+  await view(page).getByRole("button", { name: "Back to routines" }).click();
+  await row(page, name)
+    .getByRole("button", { name: `More for ${name}` })
+    .click();
+  await page.getByRole("menuitem", { name: /^Run now/ }).click();
+  await expect.poll(async () => (await runsOf(made!.id)).runs.at(-1)?.turn).toBe("done");
+});
+
 test("F-352: Delete removes it from the engine, and an unanswered delete checks both a routine still there and one already gone", async ({
   page,
 }) => {

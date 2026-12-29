@@ -2795,6 +2795,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   cantMakeBots: FLAG,
   reviewsStarts: FLAG,
   connections: object<ConnectionsState>()({
+    readsAsk: FLAG,
     reviewed: NUMBER,
     accounts: list(
       MAX_GOOGLE_ACCOUNTS,

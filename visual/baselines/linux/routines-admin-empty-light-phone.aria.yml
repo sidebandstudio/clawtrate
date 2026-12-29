@@ -6,6 +6,9 @@
   - region "Create your first routine":
     - heading "Create your first routine" [level=2]
     - paragraph: Give a bot a task and choose when it repeats. Start with a template or write your own.
+    - button "Use the Morning brief template":
+      - strong: Morning brief
+      - text: What's worth your time today.
     - button "Use the Reading roundup template":
       - strong: Reading roundup
       - text: This week's best writing on your work.

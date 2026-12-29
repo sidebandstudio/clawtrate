@@ -15,14 +15,14 @@ import {
   type RoutineWrite,
   type Task,
 } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { focusUnmoved } from "../chat-focus.ts";
 import { DISCARD_WORDS, keepSheet, keptSheet, sheetKey } from "../kept-sheets.ts";
 import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
-import { Dialog, focusInside } from "../bots/Dialog.tsx";
+import { Dialog, DialogsWait, focusInside } from "../bots/Dialog.tsx";
 import { Note, Select } from "../bots/parts.tsx";
 import {
   draftOf,
@@ -47,6 +47,8 @@ import {
   type Problems,
   type WhenKind,
 } from "./draft.ts";
+import { calendarFor, withCalendar } from "./calendar.ts";
+import { CalendarRow } from "./CalendarRow.tsx";
 import { RoutineSummary } from "./RoutineSummary.tsx";
 import { useKeyedRead } from "./read.ts";
 import { inTeamChat } from "./runnable.ts";
@@ -57,10 +59,12 @@ import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
 import { draftFiles, Files, filesProblem, useNamedFiles } from "./Files.tsx";
 import { ROUTINE_FILES } from "./words.ts";
+import { ChatCovered } from "../settings-close.ts";
+import type { RoutineTemplate } from "./templates.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
-  | { mode: "new"; botId: string | null; from?: Draft }
+  | { mode: "new"; botId: string | null; from?: Draft; template?: RoutineTemplate }
   | { mode: "edit"; routine: Routine };
 
 /** How long Save waits before saying the answer hasn't come; a later answer still counts. */
@@ -172,7 +176,16 @@ const asCompared = (draft: Draft) => JSON.stringify({ ...draft, files: draft.fil
 /** A Save that waits for the look at the chat's files: the files and draft it was pressed on, and where. */
 type Pressed = { shown: string; draft: Draft; on: string };
 
-export function Editor({
+/** While Settings is open over it, the form waits out of sight and is there again as it was after. */
+export function Editor(props: Parameters<typeof Form>[0]) {
+  return (
+    <DialogsWait.Provider value={useContext(ChatCovered)}>
+      <Form {...props} />
+    </DialogsWait.Provider>
+  );
+}
+
+function Form({
   state,
   target,
   openChat = null,
@@ -352,6 +365,13 @@ export function Editor({
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
   const saving = !deleted && save.status === "saving";
   const busy = saving || (!deleted && save.status === "unknown");
+  // A template's words follow whether its bot can read the calendar, while they are as it gave them.
+  const template = target.mode === "new" ? target.template : undefined;
+  const calendar = template?.calendarText === undefined ? null : calendarFor(state, bot);
+  if (template && !busy && connection.status === "connected") {
+    const worded = withCalendar(draft, template, calendar === "read");
+    if (worded !== draft) setDraft(worded);
+  }
   // A new routine opened for a bot that leaves the gateway's list closes; one opened with no
   // fixed bot switches to another listed bot so the picker never holds a deleted id.
   const newBotMissing = mode.mode === "new" && !busy && !bot;
@@ -585,7 +605,9 @@ export function Editor({
   /** The field the keyboard was in as the question came. */
   const cameFrom = useRef("");
   // A file on its way is the person's choice too. One added and taken out again leaves no change.
-  const dirty = mine !== null || adding || asCompared(draft) !== asCompared(opening);
+  // Nor do the template's own words for the calendar.
+  const plain = (each: Draft) => asCompared(template ? withCalendar(each, template, false) : each);
+  const dirty = mine !== null || adding || plain(draft) !== plain(opening);
   // Of a routine that was deleted, only what can be saved as a new one is.
   const unsaved = dirty && (!deleted || accepted?.canRecreate === true);
   // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
@@ -1164,6 +1186,18 @@ export function Editor({
                 {...described("text")}
                 {...asRead}
               />
+              {template && (
+                <CalendarRow
+                  botId={draft.botId}
+                  // Nothing is said of a calendar under words of the person's own.
+                  calendar={
+                    withCalendar(draft, template, true).text === template.calendarText
+                      ? calendar
+                      : null
+                  }
+                  disabled={busy}
+                />
+              )}
               {theirs && (
                 <p className="r-hint" id="e-theirs">
                   {othersRoutineWords(kept.whose, connection)}

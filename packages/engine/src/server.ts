@@ -1258,7 +1258,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           })),
           viewer,
         ),
-        ...(seesAccounts(connection) && accounts && { connections: accounts }),
+        ...(sees && accounts && { connections: accounts }),
+        // No account yet to carry readsAsk. A team may have just its owner left.
+        ...(sees &&
+          accounts?.length === 0 &&
+          you && {
+            connectionReadsAsk: record.view((state) => state.severalPeople()),
+          }),
         ...(connection.botTeams && { botTeams }),
         ...(connection.apps && { apps }),
         // Each subscription with its own sign-in, from the looks of it alone.
