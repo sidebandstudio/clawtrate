@@ -197,6 +197,19 @@ describe("saving a message's files", () => {
     expect(savedFilesWords(3, [], "Downloaded")).toBe("Downloaded 3 files");
   });
 
+  it("#7592: saving several files says once when space ran out and keeps the count", async () => {
+    const full = { status: "failed" as const, full: true as const };
+    const advice = "There isn't enough space here. Make room or choose another disk.";
+    const partly = mac({ status: "done", files: [saved("plan.pdf"), full, full] });
+    expect(await saveMessageFiles(partly.bridge, "task-1", three, SHOWN)).toBe(
+      `Saved 1 of 3 files. Couldn't save notes.pdf and 1 more. ${advice}`,
+    );
+    const none = mac({ status: "done", files: [full, full, full] });
+    expect(await saveMessageFiles(none.bridge, "task-1", three, SHOWN)).toBe(
+      `Couldn't save the files. ${advice}`,
+    );
+  });
+
   it("#4313: several go to the host in one call by their ids alone, with no name", async () => {
     const { bridge, given } = mac({
       status: "done",

@@ -198,6 +198,7 @@ import { machineTransport } from "./machines/transport.ts";
 import {
   ALREADY_SAVING,
   markDownloaded,
+  outOfSpace,
   safeFileName,
   untilStopped,
   writeExactly,
@@ -1097,8 +1098,8 @@ async function saveHandedFiles(
           mark,
         );
         ends.push({ status: "saved", name });
-      } catch {
-        ends.push({ status: "failed" });
+      } catch (error) {
+        ends.push(outOfSpace(error) ? { status: "failed", full: true } : { status: "failed" });
       }
     }
     return { status: "done", files: ends };

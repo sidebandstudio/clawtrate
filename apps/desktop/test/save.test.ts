@@ -45,7 +45,7 @@ import type * as LowPower from "../src/main/low-power.ts";
 
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof Fs>();
-  return { ...fs, rename: vi.fn(fs.rename), rm: vi.fn(fs.rm) };
+  return { ...fs, open: vi.fn(fs.open), rename: vi.fn(fs.rename), rm: vi.fn(fs.rm) };
 });
 
 /**
@@ -612,6 +612,26 @@ describe("saving a file the Work pane holds", () => {
       target: "unknown",
     });
   });
+
+  it.each(["ENOSPC", "EDQUOT"])(
+    "#7592: a save without enough space says where else to save, even for a disk quota (%s)",
+    async (code) => {
+      const target = join(folder(), "notes.md");
+      writeFileSync(target, "earlier");
+      const failing: SaveFs = {
+        ...real,
+        writeFile: async () => {
+          throw Object.assign(new Error("write failed"), { code });
+        },
+      };
+      expect(await writeExactly(failing, target, bytes, noMark)).toEqual({
+        status: "failed",
+        target: "unchanged",
+        message: "There isn't enough space here. Make room or choose another disk.",
+      });
+      expect(readFileSync(target, "utf8")).toBe("earlier");
+    },
+  );
 
   it("F-319: nothing there before and nothing after is said as nothing saved", async () => {
     const dir = folder();
@@ -1547,6 +1567,25 @@ describe("the main process's save handler", () => {
       afterEach(() => {
         while (electron.pickers.length) choose(null);
         marking.stuck = false;
+      });
+
+      it("#7592: a failed file says the disk was full without giving the folder name", async () => {
+        servingAll({
+          a: { name: "a.bin", pieces: [piece(5, 1)] },
+          b: { name: "b.bin", pieces: [piece(5, 2)] },
+        });
+        const dir = folder();
+        const pending = saveAll(await opened(), ["a", "b"]);
+        await pickerOpened();
+        vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error(dir), { code: "ENOSPC" }));
+        choose(dir);
+        expect(await pending).toEqual({
+          status: "done",
+          files: [
+            { status: "failed", full: true },
+            { status: "saved", name: "b.bin" },
+          ],
+        });
       });
 
       it("#4313: several files are saved into the one folder chosen, starting in Downloads", async () => {

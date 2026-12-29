@@ -15,7 +15,7 @@ import type { Stats } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { numberedFileName, type SaveResult } from "@clawtrate/core";
+import { numberedFileName, SAVE_NEEDS_SPACE, type SaveResult } from "@clawtrate/core";
 import { safeFileName } from "@clawtrate/engine/safe-file-name";
 
 export { safeFileName };
@@ -143,6 +143,11 @@ const besideOf = (target: string) =>
 const CHANGED = "The file or its folder changed. Choose where to save it again.";
 const HELD = "Another program may have this file open. Close it there and try again.";
 const CHECK_FAILED = "Couldn't check the file. Choose where to save it again.";
+
+export function outOfSpace(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "ENOSPC" || code === "EDQUOT";
+}
 
 function held(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | null)?.code;
@@ -460,8 +465,9 @@ async function outcome(
 ): Promise<SaveResult> {
   const after = await look(fs, target, failure === null);
   if (failure === null && after === wanted) return { status: "saved", name: basename(target) };
-  const message =
-    failure instanceof Error
+  const message = outOfSpace(failure)
+    ? SAVE_NEEDS_SPACE
+    : failure instanceof Error
       ? failure.message
       : failure === null
         ? NOT_SAME_BYTES

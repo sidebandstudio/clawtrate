@@ -4,7 +4,12 @@
 // their turn are a message of their own. Only what is drawn there counts: a picture as a file, a
 // document each of its formats, an interactive page once, where it is drawn.
 
-import type { ChatFile, ClawtrateBridge, TranscriptItem } from "@clawtrate/core";
+import {
+  SAVE_NEEDS_SPACE,
+  type ChatFile,
+  type ClawtrateBridge,
+  type TranscriptItem,
+} from "@clawtrate/core";
 import { hostReadsSave, saveChatFile } from "./BotFiles.tsx";
 import { screenStamp, type ShownStamp } from "./stamp.ts";
 import { interactivePage } from "./work/InteractivePage.tsx";
@@ -133,7 +138,10 @@ export async function saveMessageFiles(
       if (result.status === "cancelled") return null;
       if (result.status === "busy") return result.message;
       const failed = all.filter((_, index) => result.files[index]?.status !== "saved");
-      return savedFilesWords(all.length, failed, "Saved");
+      const words = savedFilesWords(all.length, failed, "Saved");
+      return result.files.some((file) => file.status === "failed" && file.full)
+        ? `${words} ${SAVE_NEEDS_SPACE}`
+        : words;
     } catch {
       return savedFilesWords(all.length, all, "Saved");
     }
