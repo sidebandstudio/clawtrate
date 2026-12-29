@@ -1,6 +1,8 @@
 // An interactive page whose runtime failed to load: Try again loads it again, and the page starts.
 // And one that is only slow: it says it hasn't started yet, and is drawn once it does (#4288).
 // And what stays of what was set on a page once its frame is gone (#3925). Mounted through the real component; the runtime's chunk is a stand-in whose first load fails.
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -240,6 +242,63 @@ describe("what was set on a page whose frame was removed", () => {
     tree = null;
   };
 
+  it("#7011: a frame holds an idle update until cleared or closed, at most three days from the first edit", async () => {
+    const { followUnsent, useUnsentHere } = await import("../src/unsent-here.ts");
+    const { restartWaitingMessages } = await import("../src/update-restart.ts");
+    const told: (boolean | number)[] = [];
+    const stop = followUnsent((value) => told.push(value), new EventTarget() as Document);
+    const hour = 3600000;
+    const start = 500000 * hour;
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const Warning = () =>
+      createElement(
+        "output",
+        {},
+        restartWaitingMessages({ bots: [], tasksByBot: {}, transcripts: {} }, useUnsentHere()),
+      );
+    let prompt!: Renderer;
+    await act(async () => {
+      prompt = create(createElement(Warning));
+    });
+    const details = () => prompt.root.findAll((node) => node.type === "output").map(text);
+    try {
+      const first = await open("workout");
+      await first.say({ edited: "yes" });
+      expect(told).toEqual([false]);
+      await first.say({ edited: true });
+      expect(told).toEqual([false, start]);
+      expect(details()).toEqual(["Restarting may discard changes in an app or on a page."]);
+      vi.setSystemTime(start + 23 * hour);
+      await first.say({ edited: true });
+      expect(told.at(-1)).toBe(start + 23 * hour);
+      vi.setSystemTime(start + 71 * hour);
+      await first.say({ edited: true });
+      // Main waits 24 hours past the hour reported, even if a frame keeps reporting edits.
+      expect(told.at(-1)).toBe(start + 48 * hour);
+      await first.say({ edited: false });
+      expect(details()).toEqual([""]);
+      expect(told.at(-1)).toBe(false);
+      await first.say({ edited: true });
+      expect(told.at(-1)).toBe(start + 71 * hour);
+      await first.say({ listening: true });
+      expect(told.at(-1)).toBe(false);
+      await first.say({ edited: true });
+      await leave();
+      expect(told.at(-1)).toBe(false);
+      const next = await open("another");
+      await first.say({ edited: true });
+      expect(told.at(-1)).toBe(false);
+      await next.say({ edited: true });
+      expect(details()[0]).toContain("Restarting");
+      await next.say({ error: "Stopped" });
+      expect(told.at(-1)).toBe(false);
+    } finally {
+      stop();
+      await act(async () => prompt.unmount());
+    }
+  });
+
   it("#3925 is given back when the page is met again, and the old frame never writes over it", async () => {
     const left = await open("task\nbudget");
     expect(left.given).toEqual([]);
@@ -284,4 +343,76 @@ describe("what was set on a page whose frame was removed", () => {
     await leave();
     expect((await open("task\nroute")).given).toEqual([["ferry", "early"]]);
   });
+});
+
+it("#7011: only a person's edits reach the host, as a flag, until the fields are cleared or removed", () => {
+  const script = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
+  const told: object[] = [];
+  const context = { tell: (message: object) => told.push(message) };
+  // The display's field tracking in isolation, with the browser's controls standing in.
+  const from = script.indexOf("  const originalFields =");
+  const to = script.indexOf("  function draw(", from);
+  expect(from).toBeGreaterThan(0);
+  const { observeField, editField, checkFields } = runInNewContext(
+    script.slice(from, to) + "\n({ observeField, editField, checkFields })",
+    context,
+  ) as {
+    observeField(field: object): void;
+    editField(event: object): void;
+    checkFields(): void;
+  };
+  const note = { localName: "textarea", isConnected: true, value: "" };
+  const toggle = { localName: "input", type: "checkbox", isConnected: true, checked: false };
+  const input = (target: object, inputType: string, isTrusted = true) =>
+    editField({ type: "input", isTrusted, target, inputType });
+  observeField(note);
+  observeField(toggle);
+  note.value = "page filled this in";
+  observeField(note);
+  input(note, "insertText", false);
+  checkFields();
+  expect(told).toEqual([]);
+  note.value = "private paste";
+  input(note, "insertFromPaste");
+  note.value = "dictated words";
+  input(note, "insertText");
+  toggle.checked = true;
+  input(toggle, "");
+  note.value = "";
+  checkFields();
+  expect(told).toEqual([{ edited: true }, { edited: true }, { edited: true }]);
+  toggle.checked = false;
+  input(toggle, "");
+  expect(told.at(-1)).toEqual({ edited: false });
+  note.value = "more";
+  input(note, "insertText");
+  note.isConnected = false;
+  checkFields();
+  expect(told.slice(-2)).toEqual([{ edited: true }, { edited: false }]);
+  // A partly typed number such as "-" or "1e" has no value until the number is complete.
+  const amount = {
+    localName: "input",
+    type: "number",
+    isConnected: true,
+    value: "",
+    validity: { badInput: false },
+  };
+  observeField(amount);
+  amount.validity.badInput = true;
+  input(amount, "insertText");
+  checkFields();
+  expect(told.at(-1)).toEqual({ edited: true });
+  amount.validity.badInput = false;
+  input(amount, "deleteContentBackward");
+  expect(told.at(-1)).toEqual({ edited: false });
+  let on = "false";
+  const button = { isConnected: true, getAttribute: () => on };
+  observeField(button);
+  editField({ type: "click", isTrusted: true, target: { closest: () => button } });
+  on = "true";
+  checkFields();
+  expect(told.at(-1)).toEqual({ edited: true });
+  on = "false";
+  checkFields();
+  expect(told.at(-1)).toEqual({ edited: false });
 });

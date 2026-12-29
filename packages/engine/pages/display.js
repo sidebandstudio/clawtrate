@@ -196,6 +196,43 @@
     for (const [name, value] of keep)
       if (node.getAttribute(name) !== value) node.setAttribute(name, value);
   }
+  // Only the display sees browser edits. A worker's redraw can clear a field or remove it,
+  // but cannot report an edit. Keep comparisons here and send only the flag.
+  const originalFields = new WeakMap();
+  const editedFields = new Set();
+  function fieldState(field) {
+    if (field.type === "checkbox" || field.type === "radio") return field.checked;
+    if (field.localName === "select" && field.multiple)
+      return Array.from(field.selectedOptions, (option) => option.index).join(",");
+    if (/^(input|textarea|select)$/.test(field.localName)) return field.value;
+    return field.getAttribute("aria-checked");
+  }
+  function observeField(field) {
+    if (!editedFields.has(field)) originalFields.set(field, fieldState(field));
+  }
+  function checkFields() {
+    if (!editedFields.size) return;
+    for (const field of editedFields) {
+      // A partial number such as "-" still shows in the field, but its value is empty.
+      if (field.isConnected && field.type === "number" && field.validity.badInput) continue;
+      const now = fieldState(field);
+      if (!field.isConnected || now === "" || now === originalFields.get(field)) {
+        editedFields.delete(field);
+        observeField(field);
+      }
+    }
+    if (!editedFields.size) tell({ edited: false });
+  }
+  function editField(event) {
+    if (!event.isTrusted) return;
+    const toggle = event.type === "click";
+    const field = toggle ? event.target.closest?.('[role="switch"]:not(input)') : event.target;
+    if (!originalFields.has(field)) return;
+    editedFields.add(field);
+    // A custom switch changes on the worker's next draw. Native fields have changed already.
+    if (!toggle) checkFields();
+    if (editedFields.has(field)) tell({ edited: true });
+  }
   function draw(json) {
     const [styles, root] = JSON.parse(json);
     if (typeof styles !== "string" || root?.[1] !== "body") throw Error();
@@ -249,11 +286,13 @@
         else if (typeof fields[0] === "string" && el.value !== fields[0]) el.value = fields[0];
         if (tag === "input" && /^(checkbox|radio)$/.test(el.type)) el.checked = !!fields[1];
       }
+      if (fields || el.getAttribute("role") === "switch") observeField(el);
       return el;
     }
     if (sheet.textContent !== styles) sheet.textContent = styles;
     visit(root, 0, false);
     nodes = next;
+    checkFields();
     looked = false;
     rewatch();
     cancelAnimationFrame(painted);
@@ -596,6 +635,9 @@
     markSheet.textContent = on ? "*{cursor:crosshair!important}" : "";
     if (!on) tell({ hover: null });
   }
+  document.addEventListener("input", editField, true);
+  document.addEventListener("click", editField, true);
+  document.addEventListener("reset", () => queueMicrotask(checkFields), true);
   document.addEventListener("submit", (event) => event.preventDefault());
   for (const type of [
     "click",
