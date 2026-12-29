@@ -3,4 +3,5 @@
   - group "Control":
     - button "Watching"
     - button "Take control" [pressed]
+  - button "About this picture"
   - img "Mac desktop"

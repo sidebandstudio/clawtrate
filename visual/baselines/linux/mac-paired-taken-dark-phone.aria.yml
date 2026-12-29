@@ -1,8 +1,8 @@
 - dialog "Studio Mac":
-  - banner:
-    - button "Back"
-    - group "Control":
-      - button "Watching" [pressed]
-      - button "Take control"
+  - button "Back"
+  - group "Control":
+    - button "Watching" [pressed]
+    - button "Take control"
+  - button "About this picture"
   - img "Mac desktop"
   - alert: Another device took control.

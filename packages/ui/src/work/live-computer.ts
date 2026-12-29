@@ -1,0 +1,133 @@
+// What the chat's row says of a bot that uses the Mac (#7267): one word, from what the engine says
+// of the session and of each picture. Nothing here is read from a message or a call's words.
+
+import type { MacView, Run, Step, Task } from "@clawtrate/core";
+import { useCallback, useSyncExternalStore } from "react";
+import type { StatusLineView } from "../live.ts";
+import { readIdSet, writeIdSet } from "../preferences.ts";
+
+export type ComputerWord = "Looking" | "Working" | "Waiting" | "Paused" | "Stopped";
+
+/** What the record and the engine's row of the task say. */
+export type ComputerSession = {
+  /** Known without a picture; otherwise the picture's answer says what the bot does. */
+  word: "Waiting" | "Paused" | null;
+  /** It waits for the person: amber. While they use that Mac themselves it is not. */
+  needsYou: boolean;
+  /** The bot's first call of other work since it last used the Mac. */
+  other: string | null;
+};
+
+const isTool = (step: Step) => step.kind === "tool";
+
+/**
+ * The bot's session on the Mac as its chat shows it. Null while there is none to show: before the
+ * bot itself was given a picture in this run, once Stop is pressed, and while what the task shows
+ * is not this connection's.
+ */
+export function computerSession(
+  task: Pick<Task, "usesMac" | "sawMac" | "macNeeds" | "macPaused" | "personAtMac">,
+  run: Pick<Run, "state" | "steps">,
+  status: Pick<StatusLineView, "state" | "waitsForAnother">,
+  current: boolean,
+): ComputerSession | null {
+  if (!current || !task.usesMac || !task.sawMac) return null;
+  if (run.state !== "running" && run.state !== "waiting") return null;
+  const tools = run.steps.filter(isTool);
+  const last = tools.findLastIndex((step) => step.engineTool === "computer");
+  // The person answers a question where the bot is: asking one is no other work.
+  const next =
+    last < 0 ? undefined : tools.slice(last + 1).find((step) => step.engineTool !== "ask_question");
+  const needsYou = status.state === "waiting" || task.macNeeds !== undefined;
+  const waits = needsYou || status.waitsForAnother === true;
+  return {
+    word: waits ? "Waiting" : task.macPaused ? "Paused" : task.personAtMac ? "Waiting" : null,
+    needsYou,
+    other: next ? (next.toolCallId ?? next.id) : null,
+  };
+}
+
+/** The Mac shows nothing: it is locked, has no display, or macOS keeps its screen from Clawtrate. */
+export const showsNothing = (view: MacView | null): boolean =>
+  view?.status === "locked" || view?.status === "display" || view?.status === "recording";
+
+/** The row's word and whether it needs the person. */
+export function computerWord(
+  session: ComputerSession,
+  view: MacView | null,
+): { word: ComputerWord; needsYou: boolean } {
+  if (session.word === "Waiting") return { word: "Waiting", needsYou: session.needsYou };
+  if (session.word === "Paused" || view?.control) return { word: "Paused", needsYou: false };
+  if (showsNothing(view)) return { word: "Waiting", needsYou: true };
+  // Only what the engine says is a look. All else the bot does, writing too, is work.
+  return { word: view?.looks ? "Looking" : "Working", needsYou: false };
+}
+
+export const LIVE_COMPUTER_WORDS = {
+  row: (bot: string, mac: string, word: string) => `${bot} on ${mac}, ${word}. Open.`,
+  hide: "Hide the picture in this chat",
+  show: "Show the picture",
+  using: (bot: string, mac: string) => `${bot} is using ${mac}.`,
+  waits: (bot: string) => `${bot} is waiting for you.`,
+  yours: "Paused. You have control.",
+  others: (bot: string, mac: string) => `${bot} is paused on ${mac}.`,
+  back: (bot: string) => `${bot} has control again.`,
+  done: (bot: string, mac: string) => `${bot} is done with ${mac}.`,
+};
+
+// Hidden in this chat ---------------------------------------------------------------------------
+
+const KEY = "hiddenMac";
+/** The most chats kept: the oldest goes first, and its picture is back. */
+const MOST = 500;
+const listeners = new Set<() => void>();
+let held: Set<string> | null = null;
+const chats = () => (held ??= readIdSet(KEY));
+
+/** Whether the picture is hidden in this chat, on this device, and the switch. */
+export function useHiddenMac(chat: string): [boolean, (hide: boolean) => void] {
+  const hidden = useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    () => chats().has(chat),
+    () => false,
+  );
+  const choose = useCallback(
+    (hide: boolean) => {
+      const next = new Set(chats());
+      next.delete(chat);
+      if (hide) next.add(chat);
+      held = new Set([...next].slice(-MOST));
+      writeIdSet(KEY, held);
+      for (const listener of listeners) listener();
+    },
+    [chat],
+  );
+  return [hidden, choose];
+}
+
+// The stopped run's own line --------------------------------------------------------------------
+
+/** How long "Stopped" stands before the chat's own line for the run. */
+export const STOPPED_MS = 1000;
+let stoppedRun: string | null = null;
+const stops = new Set<() => void>();
+
+/** Says that "Stopped" stands for this run now; null once it no longer does. */
+export function sayStopped(run: string | null): void {
+  stoppedRun = run;
+  for (const listener of stops) listener();
+}
+
+/** Whether the chat's own line for a stopped run waits for the row's word. */
+export const useStoppedWord = (run: string): boolean =>
+  useSyncExternalStore(
+    (listener) => {
+      stops.add(listener);
+      return () => void stops.delete(listener);
+    },
+    () => stoppedRun === run,
+    () => false,
+  );

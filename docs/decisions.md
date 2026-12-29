@@ -575,6 +575,18 @@ A picture drawn in the conversation, a bot's or one a person sent, has a menu on
 - **The parity check knows the platforms.** A check under `apps/mobile/` is an iOS check and any other is a desktop check (`test/parity.ts`): a `both` row is `done` only when both name it, an `iOS` row needs an iOS check, `desktop done` and `desktop` rows a desktop one. The Simulator checks are listed (not run) by `pnpm test`.
 - **Simulator CI.** Running the full suite for every change to shared code kept other Mac jobs waiting for hours. The [iOS workflow](../.github/workflows/ios.yml) runs one short job for pull requests that touch the app, workflow, core or engine packages, or files the checks load. A change in `packages/ui` alone starts none: the phone takes only words and small functions from it, which the phone app's unit tests and the daily run cover. Edits confined to stand-alone unit tests run on Linux and leave the Simulator free. The daily run on `main` splits the suite across fifteen phone jobs and two Duo jobs. Each has 180 minutes including the build and setup. The last phone job picks up new phone checks. A failed daily run stays in one issue until a later run passes. See [the iPhone guide](development/ios.md) to run a job or check sooner.
 
+## The live picture in the chat
+
+While a bot uses the Mac, its chat shows a small live picture and one word in the running line's place (#7267; `packages/ui/src/work/LiveComputer.tsx`).
+
+- **A person sees what their bot sees, while it sees it.** The picture comes only once the bot itself was given one in this run (`sawMac`), and goes with Stop, a locked screen, ten seconds of other work and the end of the run. Opening a chat is no reason to look. Each picture belongs to one connection and one chat, and to the run it was asked for in, and none is asked for while nobody can see it.
+- **It shows by itself on the owner's paired Mac too.** A bot often works on a Mac without a screen, and there the picture is the only way to see it. Who may ask for it is the engine's rule for `computer.view`, unchanged.
+- **A row outside the window asks for nothing.** The visible row shares one reader with the Computer tab. A lock clears the picture when reported. If the Mac stops answering, a picture expires three seconds after the request.
+- **Whoever records or shares their screen shares the picture with it.** One press hides it in that chat, on that device, until it is pressed back.
+- **No frame without a picture.** Until one has come, and when one can't, the running line stands there as before.
+- **The view says that Clawtrate doesn't save the picture, not that nothing is kept.** The bot's own screenshots go to its agent program, which may keep them, and macOS may swap memory to its disk.
+- **Once a person had control of another Mac, only they close its full view.** The run may end, somebody may press Stop or the connection may drop: the picture goes and nothing is sent, but the view stays and keeps the keyboard. It never shows the Mac again, since by then another bot may use it. What they type for the Mac must not land in the chat's message box.
+
 ## Windows computer use stays off
 
 Issue #2880 plans to let a bot see and use the Windows PC the app runs on. Until that flow passes on a real Windows desktop, no build a person can install may offer it.

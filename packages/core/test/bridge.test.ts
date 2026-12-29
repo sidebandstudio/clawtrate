@@ -413,6 +413,10 @@ describe("parseBridgeCommand", () => {
     for (const value of [
       { type: "viewMac", stamp, ...remote, full: true },
       { type: "controlMac", stamp, remote, take: true },
+      // Opened from the chat: it ends with that run.
+      { ...command, input: click, remote: { ...remote, runId: "run-1" } },
+      { type: "viewMac", stamp, ...remote, full: true, runId: "run-1" },
+      { type: "controlMac", stamp, remote: { ...remote, runId: "run-1" }, take: true },
     ])
       expect(parseBridgeCommand(value)).toEqual(value);
   });

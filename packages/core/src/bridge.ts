@@ -327,6 +327,11 @@ import {
 
 export type MacView = {
   working: boolean;
+  /**
+   * Beside `working`: the bot takes a picture of that Mac now, or just did. Absent while it does
+   * anything else, and from an engine that doesn't say.
+   */
+  looks?: true;
   control: boolean;
   /** Another view holds control. This viewer can take it with a new press. */
   occupied?: true;
@@ -344,7 +349,8 @@ export type MacInput =
   | ({ action: "scroll"; direction: "up" | "down" | "left" | "right"; amount: number } & MacPoint)
   | { action: "key"; keys: string }
   | { action: "type"; text: string };
-type MacTarget = { key: string; view: string };
+/** `runId` for a view opened from the chat: its control ends with that run. */
+type MacTarget = { key: string; view: string; runId?: string };
 
 /**
  * What a bot's program kept of "Always allow" in the bot's folder: the texts as its settings file
@@ -1968,7 +1974,15 @@ export type BridgeCommand =
    * stops nothing once another bot has the Mac.
    */
   | { type: "stopMac"; key: string; stamp: GatewayStamp }
-  | { type: "viewMac"; key: string; full: boolean; view?: string; stamp: HelloStamp }
+  /** `runId` for the chat's own picture: there is none once that run ends. */
+  | {
+      type: "viewMac";
+      key: string;
+      full: boolean;
+      view?: string;
+      runId?: string;
+      stamp: HelloStamp;
+    }
   | { type: "controlMac"; take: boolean; remote?: MacTarget; stamp: HelloStamp }
   | { type: "inputMac"; remote: MacTarget; frameId: string; input: MacInput; stamp: HelloStamp }
   /** A bot's usage, or every bot's (`botId` null), for a period in this person's time zone; read now. */
@@ -4546,8 +4560,12 @@ function byOf(value: unknown): { by?: string } {
 }
 
 function macTarget(value: unknown): MacTarget {
-  const { key, view } = record(value, "Mac view");
-  return { key: sessionKey(key), view: shortText(view, 64, "view") };
+  const { key, view, runId } = record(value, "Mac view");
+  return {
+    key: sessionKey(key),
+    view: shortText(view, 64, "view"),
+    ...(runId === undefined ? {} : { runId: id(runId, "run id") }),
+  };
 }
 
 function macInput(value: unknown): MacInput {
@@ -6790,6 +6808,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         full: command.full,
         ...(command.view === undefined ? {} : { view: shortText(command.view, 64, "view") }),
+        ...(command.runId === undefined ? {} : { runId: id(command.runId, "run id") }),
         stamp: phoneStampOf(command.stamp),
       };
     case "controlMac":

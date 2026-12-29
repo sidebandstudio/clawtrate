@@ -35,7 +35,7 @@
 .mac-row .screen-name {
   padding-left: 4px;
 }
-.mac-view header:has(.screen-caption) {
+.mac-view-bar:has(.screen-caption) {
   grid-template-columns: 40px minmax(0, 1fr) 40px;
 }
 .screen-caption {
@@ -87,7 +87,7 @@
 }
 .mac-view {
   color: var(--text);
-  background: var(--bg);
+  background: transparent;
   border: none;
   max-width: none;
   max-height: none;
@@ -96,12 +96,22 @@
   padding: 0;
   margin: 0;
 }
+.mac-view::backdrop {
+  background: transparent;
+}
 .mac-view[open] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
-.mac-view header {
+/* The view's ground, apart from the picture: it comes and goes as the picture grows out of its row. */
+.mac-view-back {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--bg);
+}
+.mac-view-bar {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
@@ -110,6 +120,21 @@
 }
 .mac-view .icon-button {
   justify-self: start;
+}
+.mac-view .info-tip-button {
+  justify-self: end;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+}
+.mac-view > .info-tip-card {
+  position: absolute;
+  z-index: 1;
+  top: calc(max(12px, env(safe-area-inset-top)) + 48px);
+  right: 16px;
+  width: min(320px, 100% - 32px);
+  margin: 0;
+  text-wrap: pretty;
 }
 .mac-view [role="group"] {
   display: flex;
@@ -139,12 +164,21 @@
   background: var(--bg-inverse);
   color: var(--text-inverse);
 }
-.mac-display {
+.mac-display,
+.mac-picture {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   place-items: center;
-  background: #000;
+  min-width: 0;
+  min-height: 0;
+}
+.mac-display:focus {
+  outline: none;
+}
+.mac-picture {
+  width: 100%;
+  height: 100%;
 }
 .mac-needs {
   display: grid;

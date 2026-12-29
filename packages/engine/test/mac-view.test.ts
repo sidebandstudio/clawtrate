@@ -8,7 +8,7 @@ import {
 } from "../src/computer.ts";
 import { computerActivity } from "../src/tools/computer-activity.ts";
 import { computerView } from "../src/tools/computer-view.ts";
-import { createTask, taskIdOf, testRecord } from "./helpers.ts";
+import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
 import { viaMacSession } from "./mac-session.ts";
 
 const caller = { deviceId: "manager", host: "desk" };
@@ -308,6 +308,92 @@ it("#3348: a Mac check failure, view close or lost socket stops input immediatel
   gate.resolve({ status: "confirmed" });
   expect(await pending).toEqual(denied);
   expect(close).toHaveBeenCalledTimes(3);
+});
+
+/** A running turn of the view's task, and its Stop and end as the engine's tools hear of them. */
+function running({ record, place, view }: ReturnType<typeof setup>) {
+  const { taskId } = place;
+  sendMessage(record, taskId, `send-${record.snapshot(taskId).turns.length}`);
+  const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+  const commit = (kind: string, more = {}) => {
+    record.commit({ id: `${kind}-${turnId}`, kind, payload: { turnId, ...more }, at: 3000 });
+    if (kind !== "turn.begin") view.end(taskId, turnId);
+  };
+  commit("turn.begin");
+  return {
+    turnId,
+    stop: () => commit("turn.stop"),
+    end: () => commit("turn.end", { status: "finished" }),
+  };
+}
+
+it.each(["stop", "end"] as const)(
+  "#7267: control taken from the chat goes at its run's %s, with every picture and key after it",
+  async (how) => {
+    const s = setup();
+    const run = running(s);
+    Object.assign(s.place, { turnId: run.turnId });
+    const frameId = await s.take();
+    // A picture is on its way, and a key waits to be sent.
+    const gate = Promise.withResolvers<ComputerPreview>();
+    s.preview.mockReturnValueOnce(gate.promise);
+    const late = s.read();
+    run[how]();
+    expect(s.view.held()).toBeUndefined();
+    expect(s.close).toHaveBeenCalledTimes(1);
+    expect(await s.input(frameId)).toEqual(denied);
+    gate.resolve({ status: "frame", jpeg: "after the end" });
+    const over = { status: "failed", control: false, working: false };
+    expect(await late).toEqual(over);
+    const asked = s.preview.mock.calls.length;
+    expect(await s.read()).toEqual(over);
+    expect(await s.set(true)).toEqual(denied);
+    // The Mac isn't even looked at, and a later run of the same chat isn't this view's.
+    if (how === "end") running(s);
+    expect(await s.read(false)).toEqual(over);
+    expect(s.preview).toHaveBeenCalledTimes(asked);
+  },
+);
+
+it("#7267: a view from the chat cannot change or omit its run when taking control or sending input", async () => {
+  const s = setup();
+  const { turnId } = running(s);
+  const plain = { ...s.place };
+  Object.assign(s.place, { turnId });
+  await s.read();
+  expect(
+    await s.calls["computer.control"]({ ...plain, take: true }, s.peer.signal, caller),
+  ).toEqual(denied);
+  const frameId = await s.take();
+  expect(
+    await s.calls["computer.input"]({ ...plain, input: click, frameId }, s.peer.signal, caller),
+  ).toEqual(denied);
+  expect(await s.input(frameId)).toEqual({ value: true });
+});
+
+it("#7267: stopping while the chat takes control cancels the handoff", async () => {
+  const s = setup();
+  const run = running(s);
+  Object.assign(s.place, { turnId: run.turnId });
+  await s.read();
+  const pause = Promise.withResolvers<ComputerResult>();
+  s.pause.mockReturnValueOnce(pause.promise);
+  const taking = s.set(true);
+  run.stop();
+  pause.resolve({ status: "confirmed" });
+  expect(await taking).toEqual(denied);
+  expect(s.perform).not.toHaveBeenCalled();
+  expect(s.view.held()).toBeUndefined();
+});
+
+it("#7267: control taken from the Computer tab goes on after the run", async () => {
+  const s = setup();
+  const run = running(s);
+  await s.take();
+  run.stop();
+  run.end();
+  expect(s.view.paused()).toBe(true);
+  expect(await s.input((await s.read()).frameId)).toEqual({ value: true });
 });
 
 it("#6835: a second device that takes over while the bot still has to stop isn't told that someone has control", async () => {
