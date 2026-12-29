@@ -1,5 +1,11 @@
 // A task's open requests as the engine lists them, folded into the row the notifier reads.
-import { enforceState, initialState, MAX_OPEN_REQUEST_IDS, type Task } from "@clawtrate/core";
+import {
+  endsWithEngine,
+  enforceState,
+  initialState,
+  MAX_OPEN_REQUEST_IDS,
+  type Task,
+} from "@clawtrate/core";
 import { SETTING_CARD, type ShellTask } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { taskOf } from "../src/fold/shell.ts";
@@ -35,6 +41,14 @@ const open = (count: number, turnId = "turn-1") =>
   Array.from({ length: count }, (_, at) => ({ requestId: `q${at}`, turnId }));
 
 describe("open requests", () => {
+  it("#7403: a second request only counts as an approval when the engine says so", () => {
+    const requests = { openRequests: open(2) };
+    const task = taskOf(row({ ...requests, liveApproval: true }), undefined);
+    const state = enforceState({ ...initialState, tasksByBot: { ada: [task] } });
+    expect(endsWithEngine(state.tasksByBot.ada![0]!)).toBe(true);
+    expect(endsWithEngine(taskOf(row(requests), undefined))).toBe(false);
+  });
+
   it("#7081: the task keeps the engine's hidden question flag and assumes nothing from an older engine", () => {
     const task = taskOf(row({ liveHiddenQuestion: true, openRequests: open(2) }), undefined);
     const state = enforceState({ ...initialState, tasksByBot: { ada: [task] } });

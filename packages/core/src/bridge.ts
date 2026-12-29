@@ -213,6 +213,7 @@ import type {
   AgentInstallEnd,
   AgentSignInStart,
   AllowedAction,
+  ReadScope,
   EngineAgentKind,
   ReviewedStart,
   SignInAccount,
@@ -739,6 +740,7 @@ export type BridgeCommand =
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
   | {
       type: "sendAgain";
+      withoutApp?: string;
       key: string;
       messageId: string;
       pastWeekLimit?: true;
@@ -749,6 +751,7 @@ export type BridgeCommand =
   | { type: "sendAtReset"; key: string; runId: string; cancel?: true }
   | {
       type: "retryNotRun" | "dismissNotRun";
+      withoutApp?: string;
       key: string;
       runId: string;
       stamp?: GatewayStamp;
@@ -808,6 +811,8 @@ export type BridgeCommand =
    */
   | {
       type: "resolveApproval";
+      /** A standing read echoes the file or folder actually shown on the card. */
+      readScope?: ReadScope;
       key: string;
       approvalId: string;
       /** Sent only by the Mac consent card that explains the installation. */
@@ -1082,7 +1087,8 @@ export type BridgeCommand =
     }
   // Changing routines (automation.md sections 9 and 10). The engine refuses each below admin.
   // `stamp` is where a draft was opened: a write waits for it to match.
-  | { type: "createRoutine"; input: NewRoutine; key: string; stamp: GatewayStamp }
+  // With reuseKey the editor gives each create its own command id and retries only that payload.
+  | { type: "createRoutine"; input: NewRoutine; key: string; reuseKey?: true; stamp: GatewayStamp }
   /**
    * On an engine that keeps briefs (`ConnectionState.briefs`): make a brief routine, the engine's
    * `checkin.create` with its `purpose`, `reads` and `deliver`, and its `taskId` only on an engine
@@ -1115,7 +1121,13 @@ export type BridgeCommand =
    * After a create whose answer never came: the routine its draft made, found
    * by the draft's key, against `input`. Refused when any other gateway answers.
    */
-  | { type: "checkRoutineCreate"; key: string; input: RoutineFields; stamp: GatewayStamp }
+  | {
+      type: "checkRoutineCreate";
+      key: string;
+      reuseKey?: true;
+      input: RoutineFields;
+      stamp: GatewayStamp;
+    }
   /**
    * The files of the chat `key` that a routine's instruction names, before it is saved; reads only.
    * `files`: the ids chosen for it so far, to be told if its bot can't run with one; `routineId`: the
@@ -3832,7 +3844,8 @@ function allowedAction(value: unknown): AllowedAction {
   const fits =
     more.length === 0 &&
     ((kind === "command" && key === "command") ||
-      (kind === "file_change" && key === "path") ||
+      ((kind === "file_change" || kind === "read_file" || kind === "read_folder") &&
+        key === "path") ||
       (kind === "tool" && key === "tool"));
   if (!fits) throw new Error("invalid action");
   return {
@@ -4228,6 +4241,7 @@ function replyQuotes(value: unknown): ReplyQuote[] {
       text: shortText(quote.text, MAX_QUOTE_CHARS, "quote"),
       comment: shortText(quote.comment, MAX_QUOTE_CHARS, "comment"),
       ...(quote.cut === true && { cut: true }),
+      ...(quote.tags === true && { tags: true as const }),
     };
   });
 }
@@ -4376,8 +4390,7 @@ function routineSchedule(value: unknown): RoutineSchedule {
     !(Number.isSafeInteger(everyMs) && (everyMs as number) > 0)
   )
     throw new Error("invalid schedule");
-  // The gateway's own schedule facts: a copy carries them so it runs when the
-  // original did; the form itself never writes them.
+  // A copy carries its original timing. A new interval keeps the first press as its anchor.
   const pacing = (value: unknown): number | undefined => {
     if (value === null || value === undefined) return undefined;
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
@@ -4711,6 +4724,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "createRoutine",
         input: { ...routineFields(input), botId: botId(input.botId) },
         key: shortText(command.key, MAX_DRAFT_KEY_CHARS, "draft key"),
+        ...(command.reuseKey === true && { reuseKey: true as const }),
         stamp: gatewayStampOf(command.stamp),
       };
     }
@@ -4768,6 +4782,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "checkRoutineCreate",
         key: shortText(command.key, MAX_DRAFT_KEY_CHARS, "draft key"),
+        ...(command.reuseKey === true && { reuseKey: true as const }),
         input: routineFields(record(command.input, "routine")),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -6201,6 +6216,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "dismissNotRun":
       return {
         type: command.type,
+        ...(command.withoutApp !== undefined && { withoutApp: id(command.withoutApp, "app id") }),
         key: sessionKey(command.key),
         runId: id(command.runId, "run id"),
         ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
@@ -6225,6 +6241,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.type === "takeBackMessage" &&
           command.settling !== undefined && { settling: gatewayStampOf(command.settling) }),
         ...(command.type === "sendAgain" && {
+          ...(command.withoutApp !== undefined && { withoutApp: id(command.withoutApp, "app id") }),
           ...pastWeekLimitOf(command.pastWeekLimit),
           ...asRunOf(command.asRun),
         }),
@@ -6352,6 +6369,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "resolveApproval": {
       const decision = command.decision;
+      const read = command.readScope === undefined ? undefined : allowedAction(command.readScope);
+      if (
+        read &&
+        (decision !== "allow-always" ||
+          read.on !== undefined ||
+          (read.kind !== "read_file" && read.kind !== "read_folder"))
+      )
+        throw new Error("invalid read scope");
       if (
         decision !== "allow-run" &&
         decision !== "allow-once" &&
@@ -6383,6 +6408,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       }
       return {
         type: "resolveApproval",
+        ...(read && { readScope: read }),
         key: sessionKey(command.key),
         approvalId: id(command.approvalId, "approval id"),
         ...(command.installClawtrate === true && { installClawtrate: true as const }),

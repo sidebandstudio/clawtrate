@@ -20,7 +20,7 @@ import {
   type NamedSubscription,
   type NamePlace,
 } from "@clawtrate/engine/subscription-name";
-import { clockTime, fullDate } from "../format.ts";
+import { clockTime, daysAgo, fullDate } from "../format.ts";
 import {
   ENGINE_AGENT_NAMES,
   NOT_SET_UP,
@@ -143,6 +143,9 @@ export const RUNS_ON_WORDS = {
   /** The same while a job still runs on the one removed. */
   newWorkTo: (bots: readonly string[], to: string) =>
     `New work for ${namesInLine(bots)} goes to ${to}.`,
+  /** After either, where that one is signed out. `one`: one bot moves, or only new work does. */
+  waitsForSignIn: (to: string, one: boolean) =>
+    `${to} is signed out, so ${one ? "it waits" : "they wait"} until you sign in.`,
   /** "Moss's main task and task “Plan” keep running on Codex · Work until they end." */
   keepsRunning: (bot: string, tasks: readonly JobTask[], subscription: string) =>
     `${bot}'s ${namesInLine(tasks.map((task) => (task.isMain ? "main task" : `task “${task.title}”`)))} ${
@@ -501,7 +504,10 @@ export const LOW_LEFT = 20;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-/** "resets in 2 h 14 min", "resets in 38 min", "resets Thursday"; null once it has passed. */
+/**
+ * "resets in 2 h 14 min", "resets in 38 min", "resets Thursday", and from a week away, where the
+ * weekday alone would read as today, "resets Tue Jan 5"; null once it has passed.
+ */
 export function resetWords(resetAt: number, now: number): string | null {
   const ms = resetAt - now;
   if (ms <= 0) return null;
@@ -513,9 +519,11 @@ export function resetWords(resetAt: number, now: number): string | null {
   }
   const at = new Date(resetAt);
   const day =
-    ms < 7 * DAY
+    -daysAgo(resetAt, now) < 7
       ? at.toLocaleDateString("en-US", { weekday: "long" })
-      : at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+      : at
+          .toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })
+          .replace(",", "");
   return `resets ${day}`;
 }
 

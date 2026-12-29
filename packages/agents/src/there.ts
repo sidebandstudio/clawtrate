@@ -9,6 +9,7 @@ import type { Lookups } from "./paths.ts";
 interface There {
   readonly entry: ReturnType<Lookups["entry"]>;
   readonly target?: string | undefined;
+  readonly missing?: boolean;
 }
 export interface Reach {
   readonly look: (path: string) => Promise<There>;
@@ -18,7 +19,12 @@ export interface Reach {
 
 export const SYSTEM_REACH: Reach = {
   look: async (path) => {
-    const entry = await lstat(path, { bigint: true }).catch(() => undefined);
+    let entry;
+    try {
+      entry = await lstat(path, { bigint: true });
+    } catch (error) {
+      return { entry: undefined, missing: (error as NodeJS.ErrnoException).code === "ENOENT" };
+    }
     const target = entry?.isSymbolicLink()
       ? await readlink(path).catch(() => undefined)
       : undefined;
@@ -66,6 +72,7 @@ export async function lookedAtThere<T>(
   };
   const far: Lookups = {
     entry: (path) => at(path)?.entry,
+    missing: (path) => known.get(path)?.missing === true,
     target: (path) => {
       const target = at(path)?.target;
       if (target === undefined) throw new Error("no target");
