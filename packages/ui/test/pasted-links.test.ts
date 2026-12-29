@@ -18,7 +18,7 @@ import { writeDraftHandTo } from "../src/hand-to.ts";
 import { linksIn, onlyLink } from "../src/pasted-links.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { linkBox } from "../src/thread-links.ts";
-import { act, create, setUpRailWorld, textOf, type Instance } from "./rail-harness.ts";
+import { act, create, drawnText, setUpRailWorld, textOf, type Instance } from "./rail-harness.ts";
 
 setUpRailWorld();
 const kept = new Map<string, string>();
@@ -206,7 +206,7 @@ async function box({
       await act(() => (button!.props.onClick as () => void)());
       await settled();
     },
-    chips: () => found("thread-chip").map((chip) => textOf(chip).trim()),
+    chips: () => found("thread-chip").map((chip) => drawnText(chip).trim()),
     offer: () => {
       const [row] = found("link-offer");
       return row ? textOf(row.findAllByProps({ className: "shelf-text" })[0]!) : null;
@@ -473,7 +473,9 @@ describe("a chat still being looked up", () => {
       const at = await box({ draft: `See ${POND}` });
       at.hold("linkTasks");
       await link(at);
-      await act(() => writeDraftHandTo(at.draftKey, { botId: "wren", name: "Wren" }));
+      await act(() =>
+        writeDraftHandTo(at.draftKey, { botId: "wren", name: "Wren", insert: "@Wren" }),
+      );
       await at.answer();
       expect(at.chips()).toEqual([]);
       await at.end();

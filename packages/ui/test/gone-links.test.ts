@@ -2,7 +2,6 @@
 // real composer, on a stand-in for the host that refuses a link as the engine's client does.
 import {
   initialState,
-  THREAD_DRAG_TYPE,
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
@@ -13,6 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { Composer, type Notice } from "../src/Composer.tsx";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
+import { linkBox } from "../src/thread-links.ts";
 import { act, create, setUpRailWorld, textOf, type Instance } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -162,13 +162,10 @@ async function box(links: string[], tasks: Row[], limits: SendLimits | null = nu
       await act(() => (button!.props.onClick as () => void)());
       await settled();
     },
-    /** Another task's row dropped on the box, as the person chooses one instead. */
+    /** What the conversation hands the box when another chat is dropped. */
     async add({ key, title }: Row) {
-      const [target] = tree.root.findAll(({ type, props }) => type === "div" && !!props.onDrop);
       const data = `[${title}](clawtrate://thread/${engine}/${key})`;
-      const dataTransfer = { types: [THREAD_DRAG_TYPE], getData: () => data };
-      const drop = target!.props.onDrop as (event: unknown) => void;
-      await act(async () => drop({ dataTransfer, preventDefault: none }));
+      await act(() => linkBox()!.link(data));
       await settled();
     },
     close: () => act(() => tree.unmount()),

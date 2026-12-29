@@ -18,7 +18,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { Conversation } from "../src/Conversation.tsx";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { dragThread, linksHere } from "../src/thread-links.ts";
-import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
+import { act, create, drawnText, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
 vi.mock("react-dom", async (actual) => ({
   ...(await actual<object>()),
@@ -134,7 +134,8 @@ async function conversation() {
     });
     return taken && dataTransfer.dropEffect;
   };
-  const said = (id: string) => found(id).map((each) => textOf(each).trim());
+  const said = (id: string) =>
+    found(id).map((each) => (id === "thread-chip" ? drawnText(each) : textOf(each)).trim());
   const files = () =>
     tree!.root
       .findAll(({ type, props }) => type === "button" && props.className === "chip-remove")

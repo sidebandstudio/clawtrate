@@ -33,11 +33,13 @@ vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
 const { SearchPalette } = await import("../src/search/SearchPalette.tsx");
 const { showLinkBox } = await import("../src/thread-links.ts");
 
-// The palette scrolls its active row into view by id: no page here, so nothing to scroll.
+// No rows to scroll here. The avatar's styles are present and the clock can watch visibility.
 const hadDocument = "document" in globalThis;
 beforeAll(() => {
   if (!hadDocument)
-    (globalThis as { document?: unknown }).document = { getElementById: () => null };
+    (globalThis as { document?: unknown }).document = Object.assign(new EventTarget(), {
+      getElementById: (id: string) => (id === "avatar-keyframes" ? {} : null),
+    });
 });
 afterAll(() => {
   if (!hadDocument) delete (globalThis as { document?: unknown }).document;
