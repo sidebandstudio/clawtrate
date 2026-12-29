@@ -16,14 +16,20 @@ export function useDeviceNotifications(push: Push, supported: boolean, botUntil?
   const botEnd = active(botUntil);
   useEffect(() => {
     if (!supported) return;
-    const update = () => setAt(Date.now());
     // Midnight and 4 AM change the words even when no pause ends.
-    const minute = setInterval(update, 60_000);
+    let minute: ReturnType<typeof setTimeout>;
+    const update = () => {
+      const now = Date.now();
+      setAt(now);
+      clearTimeout(minute);
+      minute = setTimeout(update, 60_000 - (now % 60_000));
+    };
+    update();
     const next = phoneEnd ?? botEnd;
     const timer = next === null ? undefined : setTimeout(update, next - Date.now());
     const subscription = AppState.addEventListener("change", update);
     return () => {
-      clearInterval(minute);
+      clearTimeout(minute);
       clearTimeout(timer);
       subscription.remove();
     };
@@ -61,7 +67,7 @@ export function NotificationsRow({
     else push.setDevice(value);
   };
   const pause = (how: OffFor) => {
-    change(offUntil(how, new Date(), quiet));
+    change(offUntil(how, how === "morning" ? now : new Date(), quiet));
     setPicking(typeof how === "object");
   };
   const line = held

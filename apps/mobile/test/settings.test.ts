@@ -3355,6 +3355,24 @@ describe("F-206: Notifications in iPhone Settings", () => {
   const host = (renderer: ReactTestRenderer, id: string) =>
     renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
 
+  it("#7632: a morning choice opened between minutes changes day at 4 AM and keeps the day it names", () => {
+    vi.useFakeTimers({ now: new Date(2026, 0, 1, 3, 59, 43) });
+    onTestFinished(() => void vi.useRealTimers());
+    const { renderer } = open("granted");
+    press(renderer, "notifications");
+    const morning = () => host(renderer, "device-notifications-morning")[0]!;
+    const before = morning().props.onPress;
+    expect(textOf(morning())).toContain("Until this morning");
+    act(() => void vi.advanceTimersByTime(17_000));
+    expect(textOf(morning())).toContain("Until tomorrow morning");
+    const line = () => textOf(host(renderer, "device-notifications-line")[0]!);
+    act(() => before());
+    expect(line()).toMatch(/^Off until (?!tomorrow)/);
+    press(renderer, "device-notifications-morning");
+    expect(line()).toMatch(/^Off until tomorrow/);
+    act(() => renderer.unmount());
+  });
+
   it("#7632: Settings offers only the switch on an older engine and updates an open row at expiry", () => {
     const older = open("granted", undefined, { ...connected, pushOffUntil: false }).renderer;
     press(older, "notifications");
