@@ -44,7 +44,7 @@ function windowOn(on: Where): ClawtrateState {
     };
   });
   const home = homes.find(({ id }) => id === on)!;
-  const read = { gatewayId: home.gatewayId, target: on === "here" ? 1 : 2, connectedAt: 1 };
+  const read = { gatewayId: home.gatewayId ?? null, target: on === "here" ? 1 : 2, connectedAt: 1 };
   return {
     ...initialState,
     botHomeId: on,
