@@ -216,6 +216,23 @@ it("#4746: the sheet names each team the bot leads and the chats that go with it
   );
 });
 
+it("#7842: new messages clear the name and a second confirmation uses the new bot read", async () => {
+  await open(engineRead({ seen: 0 }));
+  send.mockResolvedValueOnce({
+    kind: "changed",
+    reason: "messages",
+    read: engineRead({ seen: 3 }),
+  });
+  await type("Pip");
+  await act(async () => button("bot-delete-confirm").props.onPress({ nativeEvent: {} }));
+  expect(deletes()).toMatchObject([[{ seen: 0 }]]);
+  expect(textOf(byId("bot-delete-note"))).toBe("This bot has new messages.");
+  expect(byId("bot-delete-type").props.value).toBe("");
+  await type("Pip");
+  await act(async () => button("bot-delete-confirm").props.onPress({ nativeEvent: {} }));
+  expect(deletes()).toMatchObject([[{ seen: 0 }], [{ seen: 3 }]]);
+});
+
 it("F-050: a delete the engine refused keeps the sheet, says why, and asks for the name again", async () => {
   await open(engineRead());
   send.mockImplementation(async () => ({ kind: "not-sent", message: "Pip is busy." }));

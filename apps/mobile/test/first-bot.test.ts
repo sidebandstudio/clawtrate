@@ -124,11 +124,12 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
       }
     );
   };
-  const send = vi.fn(async (command: BridgeCommand) => {
+  const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {
     if (command.type === "readBotDelete")
       return {
         botId: command.botId,
         name: bot(command.botId)?.name,
+        seen: 8,
         createdAt: 1,
         listed: true,
         sharedWith: [],
@@ -546,6 +547,41 @@ it("F-714: a starter that finished after losing the reply is Added without anoth
   expect(p.send).not.toHaveBeenCalled();
 });
 
+it("#7842: a starter with new messages needs its name again before the failed setup can be replaced", async () => {
+  const p = await phone();
+  await p.submit();
+  await p.press("starter-scout");
+  p.send.mockRejectedValueOnce(Object.assign(new Error("Failed."), { made: ["scout-2"] }));
+  await act(async () => p.flow.starters!.add(p.capture));
+  p.failed.add("scout-2");
+  await p.revise({ bots: [...p.read().bots, plainBot("scout-2", "Scout")] });
+  p.send.mockClear();
+  p.send.mockResolvedValueOnce({
+    kind: "changed",
+    reason: "messages",
+    read: {
+      botId: "scout-2",
+      name: "Scout",
+      createdAt: 1,
+      sharedWith: [],
+      stamp: p.read().connection,
+      seen: 10,
+    },
+  });
+  const retry = async () => {
+    await act(async () => p.host("starter-confirm-scout").props.onChangeText("Scout"));
+    await p.press("starter-retry-scout");
+  };
+  await retry();
+  expect(p.send.mock.calls).toMatchObject([[{ type: "deleteBot", seen: 8 }]]);
+  expect(p.flow.starters!.rows.scout).toMatchObject({ note: "This bot has new messages." });
+  expect(p.host("starter-confirm-scout").props.value).toBe("");
+  expect(p.host("starter-retry-scout").props.disabled).toBe(true);
+  await retry();
+  expect(p.send.mock.calls[1]![0]).toMatchObject({ type: "deleteBot", seen: 10 });
+  expect(p.flow.starters!.rows.scout?.at).toBe("added");
+});
+
 it.each(["failed", "unconfirmed"])(
   "F-714: retry requires confirmation before replacing a %s starter reservation",
   async (outcome) => {
@@ -558,11 +594,12 @@ it.each(["failed", "unconfirmed"])(
         : new OutcomeUnknownError(),
     );
     await act(async () => p.flow.starters!.add(p.capture));
+    p.send.mockClear();
     p.failed.add("scout-2");
     await p.revise({
       bots: [...p.read().bots, plainBot("scout-2", "Scout")],
     });
-    p.send.mockClear();
+    expect(p.send).toHaveBeenCalledWith({ type: "readBotDelete", botId: "scout-2" });
     expect(p.host("starter-retry-scout").props.disabled).toBe(true);
     await act(async () => p.host("starter-confirm-scout").props.onChangeText("Scout"));
     await p.press("starter-retry-scout");
@@ -575,6 +612,7 @@ it.each(["failed", "unconfirmed"])(
       botId: "scout-2",
       deleteFiles: false,
       typed: "Scout",
+      seen: 8,
     });
     expect(p.flow.starters!.rows.scout?.at).toBe("added");
   },
