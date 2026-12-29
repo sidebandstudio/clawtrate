@@ -464,3 +464,25 @@ describe("#6687: a Remembered row is of the one entry its call saved", () => {
     expect(own).toEqual([expect.objectContaining({ entryId: expect.any(String) })]);
   });
 });
+
+it("#7492: folding a Forgot line keeps its confirmed Undo separate from the next line", async () => {
+  const e = await setUp(
+    [
+      { type: "tool", id: "first", tool: "forget", input: { scope: "bot", item: AMBER } },
+      { type: "tool", id: "second", tool: "forget", input: { scope: "bot", item: BLUE } },
+    ],
+    { own: `- ${AMBER}\n- ${BLUE}\n` },
+  );
+  const chat = await e.draw({ panel: false });
+  const row = chat.row(1);
+  await row.open();
+  await row.press("Undo");
+  await row.shows("Put back.");
+  await row.open(false);
+  await row.open();
+  expect(row.has("Undo")).toBe(false);
+  expect(row.text()).toContain("Put back.");
+  await chat.row(0).open();
+  expect(chat.row(0).has("Undo")).toBe(true);
+  expect(e.sent.filter((type) => type === "undoForgottenMemory")).toHaveLength(1);
+});

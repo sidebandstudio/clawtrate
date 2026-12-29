@@ -79,6 +79,8 @@ export const viewKeys = {
   member: (id: string) => `in:${id}`,
   /** The Readable or Raw view of a call. */
   view: (id: string) => `view:${id}`,
+  /** A Forgot call whose archived memory was put back in this window. */
+  restored: (engine: string | null, id: string) => `restored:${JSON.stringify([engine, id])}`,
   /** A "Thought" line, valid only for its run's reasoning revision. */
   thought: (id: string, revision: number) => `thought:${id}@${revision}`,
   /** The run line. */
