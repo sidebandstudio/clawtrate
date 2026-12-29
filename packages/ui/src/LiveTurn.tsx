@@ -1273,6 +1273,7 @@ function RunEndingCard({
         accounts={accounts}
         connection={connection}
         way={way}
+        retryUpdate={retryUpdate}
         runNow={runNow}
         help={askHelp}
         retry={retryOf()}
