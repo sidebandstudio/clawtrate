@@ -86,6 +86,7 @@ const DONE: ImportResult = {
     {
       source: FOUR[0]!.source,
       botId: "otto",
+      made: true,
       came: { chats: 112, schedules: 3, skills: 5 },
       left: { skillSecretFiles: 4, messagePictures: 30, messagesNotReadYet: 4 },
       paused: 3,
@@ -93,6 +94,7 @@ const DONE: ImportResult = {
     {
       source: FOUR[1]!.source,
       botId: "juniper",
+      made: true,
       came: { chats: 48, schedules: 1, skills: 2 },
       left: { skillSecretFiles: 2, messagePictures: 8, eventsOverLimit: 120 },
       paused: 1,
@@ -100,6 +102,7 @@ const DONE: ImportResult = {
     {
       source: FOUR[2]!.source,
       botId: "marlow",
+      made: true,
       came: { chats: 9 },
       left: { linkedFiles: 3, skillsIncomplete: 1 },
       paused: 0,
@@ -107,6 +110,7 @@ const DONE: ImportResult = {
     {
       source: FOUR[3]!.source,
       botId: "pip",
+      made: true,
       came: { schedules: 2, skills: 1 },
       left: { workspacesNotFound: 2 },
       paused: 2,
@@ -123,6 +127,7 @@ const PARTWAY: ImportResult = {
     {
       source: FOUR[1]!.source,
       botId: "juniper",
+      made: true,
       came: { chats: 31, schedules: 1 },
       left: {},
       paused: 1,
@@ -724,8 +729,8 @@ for (const theme of ["dark", "light"] as const) {
       test("F-750: no bots came over says so, and what to do next", async ({ page }) => {
         const none: ImportResult = {
           ...DONE,
-          bots: DONE.bots.map((bot) => ({
-            ...bot,
+          bots: DONE.bots.map(({ source }) => ({
+            source,
             botId: null,
             came: {},
             left: { botNotOffered: 1 },
@@ -911,7 +916,9 @@ for (const theme of ["dark", "light"] as const) {
           importResult: {
             ...DONE,
             status: "failed",
-            bots: DONE.bots.map((bot, at) => (at < 2 ? bot : { ...bot, botId: null })),
+            bots: DONE.bots.map((bot, at) =>
+              at < 2 ? bot : { source: bot.source, botId: null, came: {}, left: {} },
+            ),
           },
         });
         await running(page, null);
@@ -1245,7 +1252,15 @@ for (const theme of ["dark", "light"] as const) {
         const notRun: ImportResult = {
           ...DONE,
           bots: DONE.bots.map((bot, at) =>
-            at < 2 ? bot : { ...bot, botId: null, came: {}, left: { botNotOffered: 1 }, paused: 0 },
+            at < 2
+              ? bot
+              : {
+                  source: bot.source,
+                  botId: null,
+                  came: {},
+                  left: { botNotOffered: 1 },
+                  paused: 0,
+                },
           ),
         };
         const opened = await bringing(page, theme);
@@ -1275,9 +1290,8 @@ for (const theme of ["dark", "light"] as const) {
         const left: ImportResult = {
           ...DONE,
           bots: DONE.bots.map((bot, at) => ({
-            ...bot,
+            ...(at < 2 ? bot : { source: bot.source, botId: null, came: {}, paused: 0 }),
             left: at === 0 ? {} : doubt[at - 1]!,
-            ...(at > 1 && { botId: null, came: {}, paused: 0 }),
           })),
         };
         const opened = await bringing(page, theme);
@@ -1333,6 +1347,7 @@ for (const theme of ["dark", "light"] as const) {
               {
                 source: AGAIN[2]!.source,
                 botId: "wren",
+                made: true,
                 came: { chats: 3, skills: 1 },
                 left: {},
                 paused: 0,

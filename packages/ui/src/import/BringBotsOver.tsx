@@ -1306,7 +1306,9 @@ export function BringBotsOver({
           ? W.stoppedPartway
           : W.areHere(landed);
     const ids = botIds(run);
-    const made = run.bots.filter((bot) => !bot.before && ids.has(bot.source));
+    // Another window may have brought a bot over after this window's preview.
+    const created = new Set(run.result?.bots.flatMap((bot) => (bot.made ? [bot.source] : [])));
+    const made = run.bots.filter((bot) => created.has(bot.source) && ids.has(bot.source));
     // A retry never sends a removal again if it went or its answer was lost. Only name
     // the bots this press can still remove, even if the bot list hasn't caught up yet.
     const sent = new Set([...(run.went ?? []), ...(run.unsure ?? [])]);
@@ -1335,7 +1337,7 @@ export function BringBotsOver({
       confirmation = (
         <Confirm
           title={W.undoTitle(names.length)}
-          text={W.undoWarning(alsoChats === true)}
+          text={W.undoWarning(names.length, alsoChats === true)}
           details={names.join(", ")}
           action={W.removeBots(names.length)}
           onCancel={() => setAsking(null)}

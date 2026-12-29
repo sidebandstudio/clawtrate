@@ -30,6 +30,7 @@ const words = (node: Node | string): string =>
   typeof node === "string" ? node : node.children.map(words).join("");
 
 const bot = (name: string, before = false) => ({
+  made: !before,
   name,
   before,
   source: name.toLowerCase(),
@@ -71,12 +72,12 @@ async function sheet(
         return {
           id: command.importId,
           status: stopped && imports === 1 ? "stopped" : "done",
-          bots: bots.map(({ source, before }) => ({
+          bots: bots.map(({ source, made }) => ({
             botId: source,
             source,
             came: { chats: 1 },
             left: {},
-            ...(before ? { added: 1 } : { made: true }),
+            ...(made ? { made: true } : { added: 1 }),
           })),
         };
       if (command.type === "importUndo") {
@@ -108,7 +109,11 @@ async function sheet(
   });
   const start = () =>
     act(async () => {
-      over.start("home", "openclaw", bots);
+      over.start(
+        "home",
+        "openclaw",
+        bots.map(({ made: _, ...preview }) => preview),
+      );
       await Promise.resolve();
     });
   await start();
@@ -132,9 +137,9 @@ it("#7295: Undo asks before taking a new chat and later edits with an imported b
   const warning = words(question()!);
   expect(warning).toContain("Pip");
   expect(warning).not.toContain("Scout");
-  expect(warning).toContain("chats, messages, memory, skills, routines, files and settings");
-  expect(warning).toContain("added or changed");
-  expect(warning).toContain("Chats with new messages or other changes stay.");
+  expect(warning).toContain(
+    "Its chats, memory, skills, routines, files and any unsaved apps go too, with anything added since it was brought over. This can't be undone. In bots already here, only chats added this time go, unless they changed since.",
+  );
   await press("Cancel");
   expect(question()).toBeUndefined();
   expect(sent).toEqual([]);
@@ -149,6 +154,10 @@ it("#7295: retry asks again for a working bot and never repeats an unconfirmed r
   const { sent, question, press } = await sheet([bot("Pip"), bot("Scout")], ["working", "lost"]);
   await press("Undo");
   expect(sent).toEqual([]);
+  expect(words(question()!)).toContain(
+    "Their chats, memory, skills, routines, files and any unsaved apps go too, with anything added since they were brought over. This can't be undone.",
+  );
+  expect(words(question()!)).not.toContain("In bots already here");
   await press("Remove bots");
   await press("Undo");
   expect(sent).toEqual(["pip"]);
@@ -165,6 +174,22 @@ it("#7295: Undo of chats alone leaves the existing bot without asking to remove 
   await press("Undo");
   expect(question()).toBeUndefined();
   expect(sent).toEqual(["scout"]);
+});
+
+it("#7295: Undo takes only the added chat when another window brought the bot over first", async () => {
+  const { sent, question, press } = await sheet([{ ...bot("Scout"), made: false }]);
+  await press("Undo");
+  expect(question()).toBeUndefined();
+  expect(sent).toEqual(["scout"]);
+  expect(words(tree.root)).toContain("Removed the 1 chat brought over.");
+});
+
+it("#7295: a lost answer for a bot brought over elsewhere names only its chats", async () => {
+  const { press } = await sheet([{ ...bot("Scout"), made: false }], ["lost"]);
+  await press("Undo");
+  expect(words(tree.root)).toContain(
+    "We couldn't confirm whether the chats brought over to Scout were removed.",
+  );
 });
 
 it("#7295: a decision for one result cannot undo the next import of the same bot", async () => {

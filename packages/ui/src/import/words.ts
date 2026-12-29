@@ -128,10 +128,12 @@ export const BRING_WORDS = {
   undo: "Undo",
   undoTitle: (n: number) => `Remove ${many(n, "bot")}?`,
   removeBots: (n: number) => (n === 1 ? "Remove bot" : "Remove bots"),
-  undoWarning: (alsoChats: boolean) =>
-    "Removing a bot takes its chats, messages, memory, skills, routines, files and settings with it. This includes anything you or the bot added or changed here. The bot also loses access to your accounts and any links to Slack or Discord." +
+  undoWarning: (n: number, alsoChats: boolean) =>
+    (n === 1
+      ? "Its chats, memory, skills, routines, files and any unsaved apps go too, with anything added since it was brought over. This can't be undone."
+      : "Their chats, memory, skills, routines, files and any unsaved apps go too, with anything added since they were brought over. This can't be undone.") +
     (alsoChats
-      ? " For bots already here, Undo removes only chats added this time. Chats with new messages or other changes stay."
+      ? " In bots already here, only chats added this time go, unless they changed since."
       : ""),
   done: "Done",
   stayedBehind: (n: number) => `${many(n, "thing")} stayed behind`,
