@@ -147,7 +147,10 @@ function world({
       }),
     go: (task: string, appId?: string) => act(() => tree.update(draw(task, appId))),
     removeApp: () =>
-      act(() => tree.root.findByProps({ "aria-label": "Remove app" }).props.onClick()),
+      act(() => {
+        const [button] = tree.root.findAllByProps({ "aria-label": "Remove app" });
+        (button!.props.onClick as () => void)();
+      }),
     app: () => readDraftApp(`engine:${number}|beds`),
     /** The recording outlives a composer: the next world begins without one. */
     async close() {
