@@ -96,6 +96,42 @@ async function setOutbox(page: Page, change: (message: OutgoingMessage) => Outgo
 }
 
 test.describe("sending", () => {
+  test("#7428: Up in a shared chat brings back only your own message", async ({ page }) => {
+    await open(page, "composer");
+    const history = (mine: boolean) =>
+      page.evaluate((mine) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => {
+          const key = "agent:otto:disk-space";
+          const chat = state.transcripts[key]!;
+          const row = (id: string, text: string) => ({
+            id,
+            messageId: id,
+            role: "user" as const,
+            blocks: [{ kind: "text" as const, text }],
+            timestamp: Date.now(),
+            model: null,
+          });
+          const items = [
+            ...(mine ? [{ ...row("first", "Check the draft"), from: { you: true as const } }] : []),
+            { ...row("second", "Publish it"), from: { name: "Sam" } },
+            { ...row("third", "Old note"), writerUnknown: true as const },
+          ];
+          return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, items } } };
+        });
+      }, mine);
+    await history(false);
+    await expect(page.getByText("Publish it", { exact: true })).toBeVisible();
+    await field(page).press("ArrowUp");
+    await expect(field(page)).toHaveValue("");
+    await history(true);
+    await expect(page.getByText("Check the draft", { exact: true })).toBeVisible();
+    await field(page).press("ArrowUp");
+    await expect(field(page)).toHaveValue("Check the draft");
+  });
+
   test("F-068 F-072: Enter sends and clears the draft, Shift+Enter adds a line, and an empty draft sends nothing", async ({
     page,
   }) => {
@@ -1146,7 +1182,7 @@ test.describe("Stop", () => {
     await expect.poll(() => stopsSent(page)).toBe(1);
   });
 
-  test("F-097: Escape closes the How to send menu left open as Cmd/Ctrl+I comes back to the field, and the run goes on", async ({
+  test("F-097: Escape in the field closes the How to send menu left open, and the run goes on", async ({
     page,
   }) => {
     await open(page, "run-working");
@@ -1155,6 +1191,9 @@ test.describe("Stop", () => {
     const menu = page.getByRole("menu", { name: "How to send" });
     await expect(menu).toBeVisible();
     await page.keyboard.press("ControlOrMeta+i");
+    await expect(menu.locator(":focus")).toHaveCount(1);
+    // Move focus without a pointer press. The shortcut itself stays in the menu (#7463).
+    await field(page).focus();
     await expect(field(page)).toBeFocused();
     await expect(menu).toBeVisible();
     await page.keyboard.press("Escape");
@@ -1177,7 +1216,7 @@ test.describe("Stop", () => {
     await page.getByRole("button", { name: /^Sort bots/ }).click();
     const menu = page.getByRole("menu", { name: "Sort bots" });
     await expect(menu).toBeVisible();
-    await page.keyboard.press("ControlOrMeta+i");
+    await field(page).focus();
     await expect(field(page)).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
@@ -1194,7 +1233,7 @@ test.describe("Stop", () => {
     await page.getByRole("button", { name: /^Sort bots/ }).click();
     const menu = page.getByRole("menu", { name: "Sort bots" });
     await expect(menu).toBeVisible();
-    await page.keyboard.press("ControlOrMeta+i");
+    await field(page).focus();
     await page.setViewportSize({ width: 620, height: 720 });
     await expect(page.getByRole("menu", { name: "Sort bots", includeHidden: true })).toBeHidden();
     await expect(page.getByRole("menu", { name: "Sort bots", includeHidden: true })).toHaveCount(1);
@@ -1218,7 +1257,7 @@ test.describe("Stop", () => {
       await page.getByTestId(select).click();
       const menu = page.getByRole("menu", { name });
       await expect(menu).toBeVisible();
-      await page.keyboard.press("ControlOrMeta+i");
+      await field(page).focus();
       await expect(field(page)).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(menu).toHaveCount(0);

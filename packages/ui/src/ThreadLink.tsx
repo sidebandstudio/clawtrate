@@ -155,7 +155,7 @@ export function ThreadLinkChip({ link, title }: { link: ThreadLink; title: strin
         .catch((error: unknown) => {
           if (unlinked === which) unlinked = null;
           actions.notice({
-            title: "Couldn't unlink this thread.",
+            title: "Couldn't unlink this chat.",
             reason: error instanceof Error ? error.message : String(error),
           });
         });

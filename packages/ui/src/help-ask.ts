@@ -17,6 +17,7 @@ import {
 } from "@clawtrate/core";
 import { cantGoHere } from "./bots/asks-not-yet.ts";
 import { canStartOn, providerName, untilWords } from "./bots/runs-on-words.ts";
+import { PICKS_ITS_MODEL } from "./bots/words.ts";
 import type { HelpCause } from "./help-reason.ts";
 
 /** A bot's name in the person's own words: on one line, in quotes it can't end itself. */
@@ -47,9 +48,6 @@ export const HELP_ASK_WORDS = {
   couldUse: (bot: string, others: string) => `${bot} could use ${others}.`,
   noOther: (bot: string) => `There is no other subscription ${bot} could use now.`,
 } as const;
-
-/** The programs that run a bot with no model chosen (`CHOICE_REQUIRED` in the engine's frames). */
-const PICKS_ITS_MODEL: ReadonlySet<string | null> = new Set(["claude", "codex"]);
 
 /** What of the panel's checks keeps the bot it is about from answering. */
 const STOPS_IT: ReadonlySet<HelpCheck["id"]> = new Set([
