@@ -555,6 +555,9 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
   const dials: Socket[] = [];
   onTestFinished(() => dials.forEach((stream) => stream.destroy()));
   let uninstalled = false;
+  const restartService = () => {
+    uninstalled = false;
+  };
   const named: Record<string, string> = {
     [TRUE_COMMAND]: "true",
     [LOOK_COMMAND]: "look",
@@ -804,5 +807,17 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
     await forward.front.close();
     forward.end();
   };
-  return { transport, say, calls, codes, kept, devicesAtRemoval, forwards, dials, drop, onChecks };
+  return {
+    transport,
+    say,
+    calls,
+    codes,
+    kept,
+    devicesAtRemoval,
+    forwards,
+    dials,
+    drop,
+    onChecks,
+    restartService,
+  };
 }

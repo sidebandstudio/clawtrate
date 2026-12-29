@@ -1611,6 +1611,46 @@ describe("a machine reached over SSH", () => {
     expect(await box.devices()).toEqual([]);
   });
 
+  it("#7436: Remove checks the installation again even with a live connection", async () => {
+    const { fake, runtime, box } = await inUse();
+    fake.say.engineId = "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f";
+    const before = fake.calls.length;
+    expect(await runtime.remove()).toEqual({ state: "installation-unverified" });
+    expect(await box.devices()).toHaveLength(1);
+    expect(keptOf(runtime)?.current).toBe(true);
+    expect(await runtime.forgetHere()).toMatchObject({ state: "removed" });
+    expect(fake.calls.slice(before)).not.toContain("tunnel-off");
+    expect(fake.calls).not.toContain("uninstall");
+    expect(fake.calls).not.toContain("remove");
+  });
+
+  it("#7436: a replacement with the same id must show the original engine's key", async () => {
+    const box = await engineBox();
+    const fake = boxTransport(box, { key: box.owner.engineKey! });
+    const store = sealedMachineStore(join(tempDir("kept-"), "machine"), fakeBox());
+    const none = undefined;
+    const runtime = await app(
+      await thisMac(),
+      fake.transport,
+      store,
+      20,
+      none,
+      none,
+      none,
+      none,
+      none,
+      true,
+    );
+    runtime.add("box");
+    expect((await ended(runtime)).status).toBe("done");
+    await onMachine(runtime);
+    const stranger = await engineBox();
+    fake.say.leadsTo = fake.say.port = stranger.engine.port;
+    expect(await runtime.remove()).toEqual({ state: "installation-unverified" });
+    expect(fake.calls).not.toContain("tunnel-off");
+    expect(await box.devices()).toHaveLength(1);
+  });
+
   it("removes: revokes this Mac there first, then removes Clawtrate, then forgets the machine", async () => {
     const { fake, path, runtime } = await inUse();
     expect(await runtime.remove()).toEqual(REMOVED);
@@ -1649,12 +1689,23 @@ describe("a machine reached over SSH", () => {
     });
     await until(runtime.client.store, (state) => botNames(state).join() === "Mia");
 
+    // A stopped installation can't identify itself. Try again once it is running.
+    expect(await runtime.remove()).toEqual({ state: "installation-unverified" });
     delete say.remove;
+    fake.restartService();
     const before = fake.calls.length;
     expect(
       await answerMachineCommand({ type: "machineRemove" }, runtime, () => true, noOpen),
     ).toEqual(REMOVED);
-    expect(fake.calls.slice(before)).toEqual(["tunnel-off", "uninstall", "status", "remove"]);
+    expect(fake.calls.slice(before)).toEqual([
+      "status",
+      "forward",
+      "close",
+      "tunnel-off",
+      "uninstall",
+      "status",
+      "remove",
+    ]);
     expect(fake.codes).toHaveLength(1);
     expect(keptOf(runtime)).toBeNull();
   });

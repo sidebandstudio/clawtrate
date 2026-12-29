@@ -1084,6 +1084,13 @@ describe("#4082: removing any computer", () => {
     expect(old).toContain("this old Mac is still on it.");
   });
 
+  it("#7436: an installation that could not be matched offers only local removal", () => {
+    const drawn = sheet({ state: "installation-unverified" });
+    expect(drawn).toContain("the same installation");
+    expect(drawn).toContain("Only remove it from this Mac");
+    expect(drawn).not.toContain(">Try again<");
+  });
+
   it("#4082: a removal whose write here failed says the computer is still listed, with Try again only", () => {
     const failed = { state: "save-failed" } as MachineResult;
     expect(removeFailed(failed, "homelab")).toBe(

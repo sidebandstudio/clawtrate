@@ -1522,15 +1522,21 @@ export function RemoveSheet({
         {failed ? (
           // Failed: Try again first, then only here, one under the other; the ✕ closes it.
           <div className="mh-failed-actions">
-            <button
-              type="button"
-              className="button"
-              data-variant="primary"
-              aria-disabled={busy || undefined}
-              onClick={again === "forget" ? forget : remove}
-            >
-              {busy ? W.removing : W.tryAgain}
-            </button>
+            {failed.state === "installation-unverified" ? (
+              <button type="button" className="button" disabled={busy} onClick={onClose}>
+                {W.cancel}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                aria-disabled={busy || undefined}
+                onClick={again === "forget" ? forget : remove}
+              >
+                {busy ? W.removing : W.tryAgain}
+              </button>
+            )}
             {onlyHere && (
               <span className="mh-only">
                 <button type="button" className="button" disabled={busy} onClick={forget}>
