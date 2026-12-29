@@ -162,6 +162,7 @@ const DESKTOP_TEST_PATHS = [
   "vitest.config.ts",
   "playwright.updates.config.ts",
   "apps/desktop/test/update/**",
+  "test/own-folders.ts",
   "test/run-temp.ts",
   "test/temp-dir.ts",
   "e2e/ports.ts",

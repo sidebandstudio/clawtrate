@@ -60,7 +60,12 @@ import { ROUTINE_FILES } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
-  | { mode: "new"; botId: string | null; from?: Draft }
+  | {
+      mode: "new";
+      botId: string | null;
+      from?: Draft;
+      source?: { chat: string } | { routine: string };
+    }
   | { mode: "edit"; routine: Routine };
 
 /** How long Save waits before saying the answer hasn't come; a later answer still counts. */
@@ -112,6 +117,11 @@ const keptAs = (engineId: string, target: EditorTarget): string => {
   if (target.mode === "edit")
     return sheetKey(engineId, target.routine.botId, "routine", target.routine.id);
   const { name = "", text = "", when, date = "" } = target.from ?? {};
+  if (target.source) {
+    return "chat" in target.source
+      ? sheetKey(engineId, target.botId, "message-routine", target.source.chat, text)
+      : sheetKey(engineId, target.botId, "duplicate-routine", target.source.routine);
+  }
   const day = when === "once" ? date : "";
   return sheetKey(engineId, target.botId, "new-routine", name, text, day);
 };
@@ -266,9 +276,12 @@ export function Editor({
   // ones. With the fields it was edited from, so only what the person changed is restored.
   const [mine, setMine] = useState<Mine | null>(left?.mine ?? null);
   const [gateway, setGateway] = useState(connection.gatewayId);
-  // The host's target as the editor opened: a Connect, Disconnect or switch since refuses a save.
+  // An SSH reconnect can give the same engine a new target. Never follow another engine.
   const [openedTarget] = useState(connection.target);
-  const stamp = { gatewayId: gateway, target: openedTarget };
+  const stamp = {
+    gatewayId: gateway,
+    target: gateway !== null && connection.gatewayId === gateway ? connection.target : openedTarget,
+  };
   // The hello that was current when the editor opened: a later one is another
   // connection, whose identity cannot be told from this draft's gateway's.
   const [openedAt] = useState(connection.connectedAt);
@@ -300,10 +313,18 @@ export function Editor({
   const botName = bot?.name ?? draft.botId;
   // The files its runs are given: named in the open chat, or in the bot's own when that is another's.
   // Never one of someone else's, whose files the engine gives no routine but theirs.
-  const main = state.tasksByBot[draft.botId]?.find((each) => each.isMain === true);
-  const chat =
-    openChat?.botId === draft.botId && !openChat.channel && !openChat.cantWrite
+  const tasks = state.tasksByBot[draft.botId];
+  // Make routine has no fallback. A namesake in the bot's main chat can be a different file.
+  const source = target.mode === "new" ? target.source : undefined;
+  const fromMessage = source && "chat" in source ? source.chat : null;
+  const main = fromMessage === null ? tasks?.find((each) => each.isMain === true) : undefined;
+  const candidate =
+    fromMessage === null
       ? openChat
+      : tasks?.find((each) => each.key === fromMessage && !each.teamChat);
+  const chat =
+    candidate?.botId === draft.botId && !candidate.channel && !candidate.cantWrite
+      ? candidate
       : main?.cantWrite
         ? undefined
         : main;
@@ -333,7 +354,14 @@ export function Editor({
   // Save pressed before the chat was looked at: with nothing new found it goes on, else the person
   // sees the files first. It stands for this very draft, here and now (`endsPress`).
   const [pressed, setPressed] = useState<Pressed | "look" | null>(null);
-  const pressedOn = JSON.stringify([mode.mode, id, fileChat, gateway, connection.connectedAt]);
+  const pressedOn = JSON.stringify([
+    mode.mode,
+    id,
+    fileChat,
+    stamp.target,
+    gateway,
+    connection.connectedAt,
+  ]);
   const [adding, setAdding] = useState(false);
   const problemsAt = (at: number, asNew: boolean): Problems => {
     const file = filesProblem(files, asNew);
@@ -1170,6 +1198,11 @@ export function Editor({
                 </p>
               )}
             </Field>
+            {fromMessage !== null && canFile && !chat && (
+              <p className="r-hint" role="status">
+                Couldn&apos;t look for files in the original chat.
+              </p>
+            )}
             {(fileChat !== null || files.files.length > 0) && (
               <Files
                 draft={draft}

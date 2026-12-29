@@ -74,4 +74,8 @@ it("#6448: a draft's local file list goes to disk at once when files are added o
   page.setItem("clawtrate.draft-file-order.engine:e1|t1", '["a","b"]');
   page.removeItem("clawtrate.draft-file-order.engine:e1|t1");
   expect(told.slice(5)).toEqual([true, true]);
+  // So does what is kept of a file that could not be read (#6648).
+  page.setItem("clawtrate.draft-unread-files.engine:e1|t1", '[{"id":"c"}]');
+  page.removeItem("clawtrate.draft-unread-files.engine:e1|t1");
+  expect(told.slice(7)).toEqual([true, true]);
 });

@@ -1338,12 +1338,4 @@ export const TOOL_READERS: Record<string, Reader> = {
       .get(String(payload.fileId), String(payload.taskId));
     return { value: row ?? null };
   },
-  "file.used"(db, payload) {
-    const row = db
-      .prepare(
-        "SELECT 1 FROM files WHERE hash = ?1 UNION ALL SELECT 1 FROM check_in_files WHERE hash = ?1",
-      )
-      .get(String(payload.hash));
-    return { value: row !== undefined };
-  },
 };

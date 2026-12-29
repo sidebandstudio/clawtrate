@@ -15,11 +15,13 @@ import {
   SAME_NAME_MAX,
   routineRunReason,
 } from "../wire/frames.ts";
+import { MAX_LANES } from "../worker.ts";
 import { CHECKIN_TEXT_MAX_BYTES } from "./commands.ts";
 import { chatFiles, heldFiles, namedFiles, type KnownFile } from "./files.ts";
 import {
   BY_HAND,
   REMOVED_KEEP_MS,
+  toCheckIn,
   toRun,
   wholeCheckIn,
   type CheckIn,
@@ -57,14 +59,19 @@ const listed = (checkIn: CheckIn): ShownCheckIn => {
 
 const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
 
+// Both lists need only the warning. The files themselves go with checkin.get.
+const LIST_COLUMNS = `check_ins.*, EXISTS (
+  SELECT 1 FROM check_in_files WHERE check_in_id = check_ins.id AND lost_at IS NOT NULL
+) AS lost_file`;
+
 /** A check-in's row as a list gives it, its text cut to a preview. */
-const inList = (db: DatabaseSync, row: Record<string, unknown>): ListedCheckIn => {
-  const { text: whole, files, ...rest } = listed(wholeCheckIn(db)(row));
-  const lost = files?.some((file) => file.lost) ? { lostFile: true as const } : {};
+const inList = (row: Record<string, unknown>): ListedCheckIn => {
+  const { text: whole, ...rest } = listed(toCheckIn(row));
+  const lost = row.lost_file === 1 ? { lostFile: true as const } : {};
   return { ...rest, ...lost, preview: cutAtWord(oneLine(whole), PREVIEW_MAX_CHARS) };
 };
 
-/** A turn's status as a run tells it: a queued turn is still under way. */
+/** A turn's status as a run tells it: a queued turn is still under way, and says `waitsOn`. */
 const STATES: Record<string, RunTurn["state"]> = {
   queued: "running",
   running: "running",
@@ -76,6 +83,28 @@ const STATES: Record<string, RunTurn["state"]> = {
 /** How much of a reply a run keeps for its preview, read before it is cut at a word. */
 const REPLY_READ_CHARS = 4 * PREVIEW_MAX_CHARS;
 
+/** Whether the turn `each` asks `kind` of a person, or anything with none, and isn't being stopped. */
+const asks = (each: string, kind?: string): string =>
+  `(${each}.stop_requested = 0 AND EXISTS (SELECT 1 FROM requests
+     WHERE turn_id = ${each}.id AND status = 'open'${kind ? ` AND kind = '${kind}'` : ""}))`;
+
+/**
+ * What a queued turn waits for (`RunTurn.waitsOn`). A turn that waits for a person takes no place, and
+ * what was sent after a message that asks the person where it goes (`meantFor`) goes ahead of it.
+ */
+const WAITS_ON = `CASE WHEN status <> 'queued' THEN NULL
+  WHEN EXISTS (SELECT 1 FROM turns AS ahead WHERE ahead.task_id = turns.task_id
+    AND ahead.status = 'running' AND ${asks("ahead", "approval")}) THEN 'approval'
+  WHEN EXISTS (SELECT 1 FROM turns AS ahead WHERE ahead.task_id = turns.task_id
+    AND ahead.status = 'running' AND ${asks("ahead")}) THEN 'answer'
+  WHEN EXISTS (SELECT 1 FROM turns AS ahead WHERE ahead.task_id = turns.task_id
+    AND (ahead.status = 'running' OR (ahead.status = 'queued' AND ahead.rowid < turns.rowid
+      AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'asks-turn:' || ahead.id))))
+    THEN 'work'
+  WHEN (SELECT COUNT(*) FROM turns AS other WHERE other.status = 'running'
+    AND NOT ${asks("other")}) >= ${MAX_LANES} THEN 'place'
+  ELSE 'start' END`;
+
 /**
  * The turns of `ids` that are still kept, read in one statement, by id. Each has the opening of
  * its bot's last reply, cut as a task's preview is, when it has one with words.
@@ -84,7 +113,7 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
   const rows = db
     .prepare(
       `SELECT id, status, started_at, ended_at, failure_kind, failure_message,
-         CASE WHEN status = 'queued' THEN works_on END AS waits_for,
+         CASE WHEN status = 'queued' THEN works_on END AS waits_for, ${WAITS_ON} AS waits_on,
          status = 'running' AND stop_requested = 0 AND EXISTS (
            SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
          ) AS waiting,
@@ -106,6 +135,9 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
         state: STATES[String(row.status)] as RunTurn["state"],
         ...(row.waiting === 1 ? { waiting: true } : {}),
         ...(row.waits_for === null ? {} : { waitsFor: String(row.waits_for) }),
+        ...(row.waits_on === null
+          ? {}
+          : { waitsOn: String(row.waits_on) as NonNullable<RunTurn["waitsOn"]> }),
         ...(row.failure_kind === null ? {} : { failureKind: String(row.failure_kind) }),
         ...(row.failure_message === null
           ? {}
@@ -117,6 +149,21 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
       },
     ]),
   );
+}
+
+/**
+ * How many starts and ends the turns of a check-in's runs still have ahead: two for a queued one, one
+ * for one that runs. It changes each time any of them begins or ends, however many there are.
+ */
+function turnsToCome(db: DatabaseSync, checkInId: string): number {
+  const row = db
+    .prepare(
+      `SELECT SUM(CASE WHEN status = 'queued' THEN 2 ELSE 1 END) AS ahead FROM turns
+       WHERE ended_at IS NULL AND EXISTS (SELECT 1 FROM check_in_runs
+         WHERE check_in_id = ? AND turn_id = turns.id)`,
+    )
+    .get(checkInId);
+  return Number(row?.ahead ?? 0);
 }
 
 /** A run's row, read with `BY_HAND AS by_hand`. */
@@ -236,7 +283,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const deleting = botId !== null && payload.forDelete === true;
     const rows = db
       .prepare(
-        `SELECT * FROM check_ins WHERE removed_at IS NULL AND (:bot IS NULL OR bot_id = :bot${deleting ? ` OR (${HELPER_ROUTINES})` : ""})
+        `SELECT ${LIST_COLUMNS} FROM check_ins WHERE removed_at IS NULL AND (:bot IS NULL OR bot_id = :bot${deleting ? ` OR (${HELPER_ROUTINES})` : ""})
            AND (? IS NULL OR created_at > ? OR (created_at = ? AND id > ?))
          ORDER BY created_at, id LIMIT ?`,
       )
@@ -244,8 +291,8 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     // Page over candidates even when every team on this page was already blocked.
     const page = rows.slice(0, pages.limit);
     const checkIns = page
-      .filter((row) => !deleting || row.bot_id === botId || !teamHold(state, wholeCheckIn(db)(row)))
-      .map((row) => inList(db, row));
+      .filter((row) => !deleting || row.bot_id === botId || !teamHold(state, toCheckIn(row)))
+      .map(inList);
     const last = page.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
     return { value: { checkIns, next: more ? { at: last.created_at, id: last.id } : null } };
@@ -270,7 +317,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     if ((since as number) < prunedThrough(db)) return { refused: "That is no longer kept." };
     const rows = db
       .prepare(
-        `SELECT check_ins.*, came.sequence AS came_at FROM (
+        `SELECT ${LIST_COLUMNS}, came.sequence AS came_at FROM (
            SELECT MAX(sequence) AS sequence, CASE kind
                WHEN 'checkin.created' THEN json_extract(payload_json, '$.checkIn.id')
                ELSE json_extract(payload_json, '$.checkInId') END AS id
@@ -282,7 +329,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
          ORDER BY came.sequence`,
       )
       .all(since as number, botId, after.at, after.at, after.id);
-    const joined = rows.map((row) => ({ at: Number(row.came_at), checkIn: inList(db, row) }));
+    const joined = rows.map((row) => ({ at: Number(row.came_at), checkIn: inList(row) }));
     return { value: { head, joined } };
   },
 
@@ -303,6 +350,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
    * turn's row says now, all read at once, or null when it started none or the turn is gone.
    * Runs are recorded as they fire, so their rowids are in that order, and a page reads its own
    * runs only, not all the routine ever had (#7460).
+   * `toCome`, while any of its runs is under way, is what `turnsToCome` says of all of them.
    */
   "checkin.runs"(db, payload) {
     const checkInId = text(payload, "checkInId");
@@ -337,7 +385,14 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const runs: ListedRun[] = withTurns(db, rows.slice(0, pages.limit).map(runIn));
     const last = runs.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
-    return { value: { runs, next: more ? { at: last.firedAt, id: last.id } : null } };
+    const toCome = turnsToCome(db, checkInId);
+    return {
+      value: {
+        runs,
+        next: more ? { at: last.firedAt, id: last.id } : null,
+        ...(toCome > 0 && { toCome }),
+      },
+    };
   },
 
   /**
