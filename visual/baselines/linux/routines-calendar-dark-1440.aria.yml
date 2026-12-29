@@ -59,7 +59,7 @@
   - button "Previous 7 days"
   - button "Today"
   - button "Next 7 days"
-  - button "Monday, November 16, 2026, 8 routines":
+  - button "Monday, November 16, 2026, 4 routines":
     - text: Mon
     - strong: "16"
   - button "Tuesday, November 17, 2026, 4 routines":
