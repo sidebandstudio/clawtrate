@@ -8,11 +8,13 @@ import type {
 } from "@clawtrate/core";
 import {
   fullWhen,
+  offsetAt,
   otherZone,
   routineZone,
   scheduleWords,
   viewerZone,
   when,
+  yourTime,
   zoneCity,
   zoneWords,
 } from "./schedule.ts";
@@ -237,6 +239,10 @@ export const TEAM_HOLD = {
   },
 } as const;
 
+/** What the page of a routine says that landed off with its bot, from another computer. */
+export const CAME_OFF =
+  "It came here turned off with its bot. Check its chat before you turn it on.";
+
 /** Which of those a routine is held for; null for one that is on, or paused for anything else. */
 export const teamHold = ({ enabled, pausedReason }: Routine): keyof typeof TEAM_HOLD | null =>
   !enabled && (pausedReason === "team" || pausedReason === "team-lost") ? pausedReason : null;
@@ -261,7 +267,7 @@ export function nextRunWords(routine: Routine, now: number): string {
 }
 
 /** The time zone note below Next run in the routine's detail. */
-export function nextRunZoneWords(routine: Routine, now: number, on?: string): string | null {
+export function nextRunZoneWords(routine: Routine, _now: number, on?: string): string | null {
   const at = routine.nextRunAt;
   if (at === null || !routine.enabled) return null;
   const tz = routineZone(routine.schedule);
@@ -269,10 +275,10 @@ export function nextRunZoneWords(routine: Routine, now: number, on?: string): st
     return routine.schedule.kind === "cron"
       ? `Your time. The schedule itself runs in ${on ?? "the gateway"}'s time zone.`
       : "Your time";
-  const yours = when(at, now, viewerZone());
-  return when(at, now, tz) === yours
+  // Both clocks can say “today 9:00 AM” on opposite sides of the date line.
+  return offsetAt(at, tz) === offsetAt(at, viewerZone())
     ? `${zoneCity(tz)} time`
-    : `${yours.replace(/^\S+ /u, "")} your time`;
+    : yourTime(at, tz);
 }
 
 export function omittedWords(omitted: number, on?: string): string {
@@ -294,9 +300,9 @@ export const deleteGuard = (
 /** What a delete held to a version since changed says, before it asks again. */
 export const DELETE_CHANGED = "This routine changed. Check it before deleting it.";
 
-/** The delete confirmation's last sentence (F-352). */
+/** The delete confirmation's last sentence (F-352), in the viewer's own time, as its runs are. */
 export function deleteLastRunLine(routine: Routine, now: number): string {
   return routine.lastRunAt === null
     ? "It hasn't run yet."
-    : `Its last run was ${whenAt(routine.lastRunAt, now, routine.schedule.tz ?? viewerZone())}.`;
+    : `Its last run was ${whenAt(routine.lastRunAt, now, viewerZone())}.`;
 }

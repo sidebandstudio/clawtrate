@@ -1,0 +1,15 @@
+- button "Back to settings"
+- heading "disk-report" [level=3]
+- alert: "This skill changed since you began. It says this now:"
+- paragraph: Says what fills the disk
+- paragraph: List every folder.
+- text: Description
+- textbox "Description":
+  - /placeholder: What it does and when to use it
+  - text: Says what fills the disk
+- text: Instructions
+- textbox "Instructions": List the five largest folders.
+- paragraph: Saving puts your text in its place.
+- button "Cancel"
+- button "Save"
+- button "Remove"

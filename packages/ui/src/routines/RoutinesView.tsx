@@ -72,6 +72,7 @@ import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
 import { STARTED_BY_HAND, History } from "./History.tsx";
 import { RECOVERY } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
+import { useRunReview } from "./RunReview.tsx";
 import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
@@ -84,6 +85,7 @@ import { UnreadRunsLine, useUnreadRuns } from "./UnreadRuns.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import {
   lastCutOff,
+  otherZone,
   ownerOf,
   routineZone,
   runKey,
@@ -94,6 +96,7 @@ import {
   zoneCity,
 } from "./schedule.ts";
 import {
+  CAME_OFF,
   deleteGuard,
   folderWaitWords,
   localRunsLine,
@@ -117,6 +120,17 @@ import { haptic } from "../haptics.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { notSentDelete, restoreNote } from "./refusals.ts";
 import "./routines.css";
+
+// The version a menu opened on. Older engines have no revision, and even on a newer one
+// a first run can give the routine a chat without changing the edit revision.
+function menuVersion(row: Routine) {
+  return JSON.stringify([
+    ...[row.id, row.change, row.updatedAt, row.botId, row.name, row.text, row.textCut],
+    ...[row.schedule, row.enabled, row.pausedReason, row.payload, row.target, row.sharedSessionKey],
+    ...[row.files, row.delivery, row.deliveryChannel, row.purpose, row.reads, row.deliver],
+    ...[row.cantReword, row.whose, row.lastRunAt],
+  ]);
+}
 
 const isRun = (run: RoutinesNav["run"]): run is RoutineRun => run !== null && "jobId" in run;
 
@@ -207,7 +221,7 @@ function useRuns(
   const readKey =
     id === null
       ? null
-      : `${gatewayUrl ?? ""}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}:${routine?.waitingSessionKey ?? ""}`;
+      : `${gatewayUrl ?? ""}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}:${routine?.waitsOn ?? ""}:${routine?.runsToCome ?? ""}:${routine?.waitingSessionKey ?? ""}`;
   const [first, retry] = useKeyedRead(readKey, () =>
     bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
   );
@@ -445,11 +459,15 @@ function Page({
           ) : routine.runningAt !== null ? (
             <>
               <span className="glyph" data-state="working" aria-hidden="true" />
-              Running since {when(routine.runningAt, now, zoneOf(routine))}
+              Running since {when(routine.runningAt, now, viewer)}
             </>
           ) : !routine.enabled ? (
             routine.pausedReason === "imported" ? (
-              BRING_WORDS.routinePaused(routine.importedFrom)
+              routine.movedHere ? (
+                CAME_OFF
+              ) : (
+                BRING_WORDS.routinePaused(routine.importedFrom)
+              )
             ) : (
               "Paused. It won't run until resumed."
             )
@@ -528,7 +546,7 @@ function Page({
         ) : runs.value.runs.length === 0 && routine.runningAt === null ? (
           <p className="r-hint" data-testid="no-runs">
             {routine.enabled && routine.nextRunAt !== null && !folderWait
-              ? `No runs yet. The first is due ${when(routine.nextRunAt, now, zoneOf(routine))}.`
+              ? `No runs yet. The first is due ${[when(routine.nextRunAt, now, zoneOf(routine)), otherZone(routine)].filter(Boolean).join(" ")}.`
               : "No runs yet."}
           </p>
         ) : (
@@ -1194,6 +1212,22 @@ export function RoutinesView({
     setMenu(null);
     setDeleting(null);
   }
+  const menuRow = menu && listed.find((row) => row.id === menu.routine.id);
+  const [review] = useRunReview(
+    menu && !menu.routine.cantReword ? menu.routine : null,
+    admin,
+    state.connection,
+    store.listedOn,
+    () => true,
+  );
+  if (menu && (!admin || !menuRow || menuVersion(menuRow) !== menuVersion(menu.routine)))
+    setMenu(null);
+  // The engine can have a newer version than the row: only Run now waits then. The rest starts
+  // nothing, and Delete asks first (#6427).
+  const newer =
+    menu !== null &&
+    review?.status === "ready" &&
+    menuVersion(review.routine) !== menuVersion(menu.routine);
   const live = shown && !deleted ? shown.routine : null;
   const waits = live && shown ? waitingSince(live, shown.bot, now) : null;
   const hold = shown && teamHold(shown.routine);
@@ -1236,6 +1270,7 @@ export function RoutinesView({
     edit({
       mode: "new",
       botId: routine.botId,
+      source: { routine: routine.id },
       from: { ...opened, name: `${routine.name} copy`.slice(0, MAX_NAME_CHARS), from: null },
     });
   };
@@ -1278,10 +1313,18 @@ export function RoutinesView({
               kind: "item" as const,
               label: routine.enabled ? "Run now" : "Run once now",
               icon: <RunIcon />,
-              note: "Sends its instruction to the bot now, for real.",
+              disabled: review?.status !== "ready" || newer,
+              note: newer
+                ? "This routine just changed."
+                : review?.status === "blocked"
+                  ? review.why
+                  : review?.status === "failed"
+                    ? review.error
+                    : "Sends its instruction to the bot now, for real.",
               onSelect: () => {
+                if (review?.status !== "ready" || newer) return;
                 setMenu(null);
-                void actions.runNow(routine);
+                void actions.runNow(routine, false, review.runGuard);
               },
             },
           ]),
@@ -1298,7 +1341,7 @@ export function RoutinesView({
   const ranRevision = store.routines
     .map(
       (each) =>
-        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.runningAt}:${each.waitingSessionKey}`,
+        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitsOn}:${each.runsToCome}:${each.runningAt}:${each.waitingSessionKey}`,
     )
     .join(",");
   const firstEver = admin && store.routines.length === 0 && store.omitted === 0 && nav.bot === null;
@@ -1450,7 +1493,7 @@ export function RoutinesView({
           ) : (
             <>
               {live && <SwitchNoteLine note={said?.note} />}
-              {live && <RunNoteLine note={said?.run} paused={!live.enabled} />}
+              {live && <RunNoteLine note={said?.run} routine={live} />}
               {live && <RunAtLimit key={live.id} routine={live} actions={actions} />}
               {team.failed !== null && (
                 <Retry
@@ -1843,7 +1886,9 @@ function PageActions({
   /** Delete goes at once, with Undo after (`ConnectionState.routineRestore`). */
   removesNow: boolean;
 }) {
-  const [more, setMore] = useState<HTMLElement | null>(null);
+  const [open, setMore] = useState<{ trigger: HTMLElement; routine: Routine } | null>(null);
+  if (open && menuVersion(open.routine) !== menuVersion(routine)) setMore(null);
+  const more = open?.trigger ?? null;
   const starting = actions.runs[routine.id]?.status === "starting";
   const pending = routine.id in actions.pending;
   return (
@@ -1883,7 +1928,7 @@ function PageActions({
         aria-label="More"
         aria-haspopup="menu"
         aria-expanded={more !== null}
-        onClick={(event) => setMore(more ? null : event.currentTarget)}
+        onClick={(event) => setMore(more ? null : { trigger: event.currentTarget, routine })}
       >
         <MoreIcon />
       </button>
