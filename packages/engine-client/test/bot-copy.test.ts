@@ -111,6 +111,16 @@ const has = async (me: Peer, botId: string) =>
     .map((file) => file.name)
     .sort();
 
+async function replaceBot(me: Peer, botId: string, name: string) {
+  const other = await peer(me.sockets[0]!.requested);
+  await until(other.client, () => other.client.bot(botId)?.status === "ready");
+  await other.client.command("bot.remove", { botId });
+  await other.client.command("bot.purge", { botId });
+  await until(other.client, () => other.client.bot(botId) === undefined);
+  expect(await bot(other, name, "A different job.")).toBe(botId);
+  return other;
+}
+
 const FILE: BotFile = {
   writtenBy: "Clawtrate test",
   name: "Wren",
@@ -611,6 +621,45 @@ describe("a bot copied, exported and imported on the engine", () => {
     expect(outcome).not.toHaveProperty("unsure");
   });
 
+  it("#7247: replacing the bot between files stops the import and names the files left", async () => {
+    const { me, store, session } = await setUp();
+    await bot(me);
+    const call = me.client.call.bind(me.client);
+    const sent: string[] = [];
+    vi.spyOn(me.client, "call").mockImplementation(async (kind, payload) => {
+      if (kind === "bot.reference.add") {
+        sent.push(String(payload.name));
+        if (payload.name === NOTES.name) await replaceBot(me, String(payload.botId), "Wren");
+      }
+      return call(kind, payload);
+    });
+    const id = attach(store, { ...FILE, references: [TRIP, NOTES, PRICES] });
+    const outcome = await importShown(session, me, id, "Wren");
+    expect(outcome).toMatchObject({
+      kind: "made",
+      notAdded: [NOTES.name, PRICES.name],
+      removed: true,
+    });
+    expect(sent).toEqual([TRIP.name, NOTES.name]);
+    if (outcome.kind === "made") expect(await has(me, outcome.plan.botId)).toEqual([]);
+  });
+
+  it("#7247: an engine without the file check gets neither the import nor its files", async () => {
+    const { me, store, session } = await setUp({
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.importFileTarget;
+      },
+    });
+    const id = attach(store, { ...FILE, references: [TRIP] });
+    expect(await importShown(session, me, id, "Wren")).toMatchObject({
+      kind: "not-sent",
+      message: "Update Clawtrate on this computer before importing a bot with files.",
+    });
+    const sent = me.sockets.flatMap((each) => each.sent).map((frame) => frame.kind);
+    expect(sent).not.toContain("bot.create");
+    expect(sent).not.toContain("bot.reference.add");
+  });
+
   it("#3870: an import whose connection goes part way has made the bot, and names the files it may not have", async () => {
     const { me, home, store, session } = await setUp({
       withhold: (frame) =>
@@ -698,6 +747,7 @@ describe("#1458 a bot whose making stopped half way", () => {
       give: (botId: string) =>
         session.apply({
           type: "giveBotFiles",
+          commandId,
           botId,
           stamp: stamp(me.client),
           attachmentId: attach(store, file),
@@ -814,6 +864,16 @@ describe("#1458 a bot whose making stopped half way", () => {
     const text = (name: string) => readFileSync(path(name), "utf8");
     return { me, add, look, give, botId, writes, text };
   }
+
+  it("#7247: recovering a lost answer never counts or writes a replacement's files", async () => {
+    const { me, look, give, botId } = await lostWith([TRIP, NOTES]);
+    expect(await look()).toEqual({ kind: "made", botId });
+    const other = await replaceBot(me, botId, "Robin");
+    await other.client.call("bot.reference.add", { botId, ...TRIP });
+    expect(await look()).toEqual({ kind: "removed" });
+    expect(await give(botId)).toEqual({ notAdded: [TRIP.name, NOTES.name], removed: true });
+    expect(await has(other, botId)).toEqual([TRIP.name]);
+  });
 
   it("#1458: a file the bot was given and somebody edited since stays as it is, found or tried again", async () => {
     const { me, add, look, give, botId, writes, text } = await lostWith([TRIP, NOTES]);

@@ -5243,6 +5243,8 @@ export type ServerFrame =
        * it a changed list whole.
        */
       botEdits?: true;
+      /** bot.reference.add and bot.references check an import's creation receipt. */
+      importFileTarget?: true;
       /**
        * `bot.update` takes `askFirst`. `tools` are the engine's own a bot can ask about, by name;
        * `on` says for a bot on each agent program whether it can ask about those (`own`), the

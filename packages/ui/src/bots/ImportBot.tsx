@@ -20,11 +20,13 @@ import {
   importUnseenLine,
   MAX_BOT_FILE_BYTES,
   madeWithout,
+  removedDuringImport,
   mayBeWithout,
   readBotFile,
   sameStamp,
   shownExactly,
   type BotCopyOutcome,
+  type GivenToBot,
   type BotFile,
   type AccountsState,
   type ConnectionState,
@@ -110,7 +112,7 @@ type Phase =
   /** It isn't known whether the bot was made, or nothing was sent (`HalfWay.tsx`). */
   | { at: "half-way"; chosen: Chosen; added: Added; why: HalfWayAt }
   /** Made, without some of the file's files for the bot: `line` names them. */
-  | { at: "not-added"; botId: string; line: string }
+  | { at: "not-added"; botId: string | null; line: string }
   | { at: "result"; chosen: Chosen; plan: CopyPlan; working?: "check" | "retry"; error?: string };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -299,8 +301,11 @@ export function ImportBot({
     setPhase({ at: "review", chosen, check: checked.current, note });
     setSaid(note.text);
   };
-  const without = (botId: string, line: string) => {
-    setPhase({ at: "not-added", botId, line });
+  const without = (botId: string, named: string, { notAdded, unsure, removed }: GivenToBot) => {
+    const line = removed
+      ? removedDuringImport(named, notAdded, unsure)
+      : (unsure ? mayBeWithout : madeWithout)(named, notAdded);
+    setPhase({ at: "not-added", botId: removed ? null : botId, line });
     setSaid(line);
   };
   const halfWay = (added: Added, why: HalfWayAt) => {
@@ -319,9 +324,9 @@ export function ImportBot({
       refusedWith(chosen, { lead: line.lead.replace("the copy", "the bot"), text: line.rest });
       setSaid("The gateway didn't make the bot");
     } else if (engine) {
-      const { plan, notAdded, unsure } = outcome;
+      const { plan, notAdded } = outcome;
       if (notAdded === undefined) return end(plan.botId);
-      without(plan.botId, (unsure ? mayBeWithout : madeWithout)(plan.name, notAdded));
+      without(plan.botId, plan.name, { ...outcome, notAdded });
     } else {
       setPhase({ at: "result", chosen, plan: outcome.plan });
       setSaid(
@@ -405,7 +410,7 @@ export function ImportBot({
         const { gatewayId, target } = onNow(added, latest.current).stamp;
         const stamp = { gatewayId, target };
         return bridge
-          .invoke({ type: "giveBotFiles", botId, stamp, attachmentId })
+          .invoke({ type: "giveBotFiles", botId, commandId: added.id, stamp, attachmentId })
           .catch((error: unknown) => {
             letGo(attachmentId);
             throw error;
@@ -414,7 +419,7 @@ export function ImportBot({
       .catch(() => ({ notAdded: files.map((file) => file.name), unsure: true as const }));
     if (!live.current) return;
     if (gave.notAdded.length === 0) return end(botId, madeWords(named));
-    without(botId, (gave.unsure ? mayBeWithout : madeWithout)(named, gave.notAdded));
+    without(botId, named, gave);
   };
 
   const again = (chosen: Chosen, plan: CopyPlan, how: "check" | "retry") => {
@@ -539,14 +544,16 @@ export function ImportBot({
     foot = (
       <div className="b-actions b-delete-actions">
         {closeButton()}
-        <button
-          type="button"
-          className="button"
-          data-variant="primary"
-          onClick={() => close(botId)}
-        >
-          Open
-        </button>
+        {botId !== null && (
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            onClick={() => close(botId)}
+          >
+            Open
+          </button>
+        )}
       </div>
     );
   } else if (phase.at === "result") {

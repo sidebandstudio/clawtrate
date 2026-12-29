@@ -20,9 +20,11 @@ import {
   missingFolderWords,
   NOT_OFFERED_LINE,
   NOT_ONE_LINE,
+  BOT_REPLACED,
   SETTING_UNDO_UNFINISHED,
   type BotCommand,
   type BotCommands,
+  type BotCreated,
   type BotReferences,
   type ContextPart,
   type ReferenceOrigin,
@@ -801,10 +803,16 @@ const changeRef = (payload: Payload): ChangeRef => {
 function aboutReadyBot(
   record: EngineRecord,
   answer: (botId: string, payload: Payload, caller: Caller | undefined) => unknown,
+  checkCreation = false,
 ): DirectRequest {
   return (payload: Payload, _signal?: AbortSignal, caller?: Caller) => {
     try {
       const botId = payloadText(payload, "botId");
+      if (checkCreation && "createdBy" in payload) {
+        const read = record.readers()["bot.created"]?.({ commandId: payload.createdBy });
+        const made = read && "value" in read ? (read.value as BotCreated) : undefined;
+        if (made?.state !== "made" || made.botId !== botId) return { refused: BOT_REPLACED };
+      }
       if (!isReady(record, botId)) return { refused: NO_SUCH_BOT };
       return { value: answer(botId, payload, caller) };
     } catch (error) {
@@ -832,6 +840,11 @@ function withOrigin(record: EngineRecord, botId: string, files: BotFileEntry[]) 
       ...(came !== undefined && { broughtAt: file.changedAt }),
     };
   });
+}
+
+/** Check the creation receipt in the same synchronous operation that lists or gives files. */
+function aboutFileTarget(record: EngineRecord, answer: Parameters<typeof aboutReadyBot>[1]) {
+  return aboutReadyBot(record, answer, true);
 }
 
 /** Whether the bot may have an "Always allow" its program keeps, in its folder on this computer. */
@@ -1111,7 +1124,7 @@ export function botReaders(options: {
       profileItemSource(place, payloadText(payload, "id"), listedItem(payload)),
     ),
     // What the bot has of what a person gave it (#3857).
-    "bot.references": aboutReadyBot(record, (botId, _payload, caller) =>
+    "bot.references": aboutFileTarget(record, (botId, _payload, caller) =>
       botReferences(placeFor(options, caller), botId),
     ),
     // How the files an answer read stand now, for the ones on screen alone (#3867).
@@ -1597,7 +1610,7 @@ export function botCallers(options: {
       return {};
     }),
     // A file of the person's, put in the bot's `references/` for it to read when it helps.
-    "bot.reference.add": aboutReadyBot(record, (botId, payload) => {
+    "bot.reference.add": aboutFileTarget(record, (botId, payload) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }

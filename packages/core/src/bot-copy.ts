@@ -159,10 +159,10 @@ export type BotCopyOutcome =
    * `notAdded`: an import's files for the bot that it was made without, by name. `unsure`: the
    * answer for one of them was lost and the bot's list couldn't be read, so it may have them.
    */
-  | { kind: "made"; plan: CopyPlan; notAdded?: string[]; unsure?: true };
+  | { kind: "made"; plan: CopyPlan; notAdded?: string[]; unsure?: true; removed?: true };
 
 /** An import's files the made bot goes without, by name; `unsure` as in `BotCopyOutcome`. */
-export type GivenToBot = { notAdded: string[]; unsure?: true };
+export type GivenToBot = { notAdded: string[]; unsure?: true; removed?: true };
 
 /**
  * What became of a create or a copy whose answer never came, by the id it was sent under: the bot

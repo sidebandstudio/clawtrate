@@ -3,6 +3,7 @@
 // out, the model and effort this gateway lists or doesn't; and the refusal wrapper. Made up.
 import {
   madeWithout,
+  removedDuringImport,
   mayBeWithout,
   type BotExportRead,
   type BotFile,
@@ -349,6 +350,15 @@ describe("#3870 the files an owner gave the bot", () => {
     expect(shownBytesKey(read(), [], [{ name: "trip.txt", text: "9:15" }])).toBe(before);
     expect(shownBytesKey(read(), [], [{ name: "trip.txt", text: "9:45" }])).not.toBe(before);
     expect(shownBytesKey(read(), [], [])).not.toBe(before);
+  });
+
+  it("#7247: a removed bot's missing files come without directions to another bot", () => {
+    expect(removedDuringImport("Wren", ["trip.txt", "notes.txt"])).toBe(
+      "Wren was removed during import. Clawtrate didn't add trip.txt and notes.txt.",
+    );
+    expect(removedDuringImport("Wren", ["trip.txt"], true)).toBe(
+      "Wren was removed during import. Clawtrate couldn't confirm it added trip.txt.",
+    );
   });
 
   it("#3870: a bot made without some of its files says which, one or several", () => {

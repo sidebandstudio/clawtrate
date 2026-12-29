@@ -2323,7 +2323,13 @@ export type BridgeCommand =
    */
   | { type: "readBotMade"; commandId: string; stamp: GatewayStamp; copyOf?: string }
   /** Gives a bot found that way the files of its Clawtrate file it doesn't have yet. */
-  | { type: "giveBotFiles"; botId: string; stamp: GatewayStamp; attachmentId: string }
+  | {
+      type: "giveBotFiles";
+      botId: string;
+      commandId: string;
+      stamp: GatewayStamp;
+      attachmentId: string;
+    }
   // Export and import (`bot-copy.ts`, `bot-file.ts`). Reading needs `operator.read`; Add Bot, admin.
   /** What a Clawtrate file of this bot would hold, read now. */
   | { type: "readBotExport"; botId: string }
@@ -7293,6 +7299,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "giveBotFiles":
       return {
         type: "giveBotFiles",
+        commandId: id(command.commandId, "create command"),
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
         attachmentId: id(command.attachmentId, "attachment id"),

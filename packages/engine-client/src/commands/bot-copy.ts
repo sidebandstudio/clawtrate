@@ -21,6 +21,7 @@ import {
   NEEDS_A_JOB,
   pictureDimensions,
   pictureProblem,
+  randomId,
   rasterType,
   readBotFile,
   sameStamp,
@@ -44,6 +45,7 @@ import {
 } from "@clawtrate/core";
 import {
   BOT_LABEL_MAX_CHARS,
+  BOT_REPLACED,
   REFERENCE_THERE,
   type BotAgent,
   type BotCreated,
@@ -229,11 +231,16 @@ async function givenFiles(client: EngineClient, botId: string) {
  * The names of the files the bot was given, also of one that isn't as it was given any more; null
  * when that can't be read.
  */
-async function namesNow(client: EngineClient, botId: string): Promise<string[] | null> {
+async function namesNow(
+  client: EngineClient,
+  botId: string,
+  createdBy: string,
+): Promise<string[] | "removed" | null> {
   try {
-    const read = client.readNow("bot.references", { botId });
+    const read = client.readNow("bot.references", { botId, createdBy });
     return read === null ? null : ((await read) as BotReferences).files.map((file) => file.name);
   } catch (error) {
+    if (error instanceof EngineRefusal && error.reason === BOT_REPLACED) return "removed";
     // An engine that keeps none has none.
     return error instanceof NotAvailable ? [] : null;
   }
@@ -249,27 +256,35 @@ async function give(
   client: EngineClient,
   stamp: GatewayStamp,
   botId: string,
+  createdBy: string,
   files: readonly BotFileGiven[],
   onlyNew = false,
 ): Promise<GivenToBot> {
   // Another engine can have a bot of this id.
-  const here = () => sameStamp(stamp, gatewayStamp(client.state.connection));
+  const here = () =>
+    client.state.connection.importFileTarget === true &&
+    sameStamp(stamp, gatewayStamp(client.state.connection));
   const missed: string[] = [];
   let lost = false;
-  for (const { name, text } of files) {
+  for (const [index, { name, text }] of files.entries()) {
     try {
       if (!here()) throw new Error(name);
       const file = { name, text, imported: true, ...(onlyNew && { onlyNew }) };
-      await client.call("bot.reference.add", { botId, ...file });
+      await client.call("bot.reference.add", { botId, createdBy, ...file });
     } catch (error) {
       if (error instanceof EngineRefusal && error.reason === REFERENCE_THERE) continue;
+      if (error instanceof EngineRefusal && error.reason === BOT_REPLACED) {
+        const notAdded = [...missed, ...files.slice(index).map((file) => file.name)];
+        return { notAdded, removed: true, ...(lost && { unsure: true }) };
+      }
       missed.push(name);
       lost ||= error instanceof OutcomeUnknownError;
     }
   }
   if (!lost) return { notAdded: missed };
   // One whose answer was lost may be there all the same.
-  const now = here() ? await namesNow(client, botId) : null;
+  const now = here() ? await namesNow(client, botId, createdBy) : null;
+  if (now === "removed") return { notAdded: missed, removed: true, unsure: true };
   return now
     ? { notAdded: missed.filter((name) => !now.includes(name)) }
     : { notAdded: missed, unsure: true };
@@ -284,6 +299,7 @@ async function giveMissing(
   client: EngineClient,
   stamp: GatewayStamp,
   botId: string,
+  createdBy: string,
   files: readonly BotFileGiven[],
   older = false,
 ): Promise<GivenToBot> {
@@ -291,11 +307,16 @@ async function giveMissing(
     some.length === 0
       ? { notAdded: [] }
       : { notAdded: some.map((file) => file.name), unsure: true };
-  if (!sameStamp(stamp, gatewayStamp(client.state.connection))) return unsure(files);
-  const now = await namesNow(client, botId);
+  if (
+    client.state.connection.importFileTarget !== true ||
+    !sameStamp(stamp, gatewayStamp(client.state.connection))
+  )
+    return unsure(files);
+  const now = await namesNow(client, botId, createdBy);
+  if (now === "removed") return { notAdded: files.map((file) => file.name), removed: true };
   if (now === null) return unsure(files);
   const missing = files.filter((file) => !now.includes(file.name));
-  return older ? unsure(missing) : give(client, stamp, botId, missing, true);
+  return older ? unsure(missing) : give(client, stamp, botId, createdBy, missing, true);
 }
 
 /** The file the viewer attached, which leaves the host's store; null when it isn't there. */
@@ -534,6 +555,8 @@ export const BOT_COPY_COMMANDS = {
     const file = parsed.file;
     if (file.references !== undefined && command.references !== true)
       return notSent(GIVEN_FILES_UNSHOWN);
+    if (file.references !== undefined && client.state.connection.importFileTarget !== true)
+      return notSent("Update Clawtrate on this computer before importing a bot with files.");
     const name = copyName(command.name);
     if (name === null) return notSent("The bot needs a name. Nothing was made.");
     // A bot's job is its `SOUL.md`: the file's, when it has one, else the job the review has.
@@ -552,6 +575,7 @@ export const BOT_COPY_COMMANDS = {
       );
     // As the review showed it: a list read again since changes nothing of what was pressed.
     const { agent, model, effort } = command.runsOn ?? importModel(client, file.model, file.effort);
+    const commandId = command.commandId ?? (file.references === undefined ? undefined : randomId());
     const outcome = await sent(
       client,
       "bot.create",
@@ -568,23 +592,25 @@ export const BOT_COPY_COMMANDS = {
         picture,
       },
       { stamp: command.stamp, sourceId: "file", name, origin: "file" },
-      command.commandId,
+      commandId,
     );
-    if (outcome.kind !== "made" || file.references === undefined) return outcome;
-    const { stamp, commandId, again } = command;
+    if (outcome.kind !== "made" || file.references === undefined || commandId === undefined)
+      return outcome;
+    const { stamp, again } = command;
     const { botId } = outcome.plan;
     // The bot of an earlier try may have files by now. An engine that can't tell what became of a
     // request is from before `onlyNew` too.
     const gave =
-      again === true && commandId !== undefined
+      again === true
         ? await giveMissing(
             client,
             stamp,
             botId,
+            commandId,
             file.references,
             (await becameOf(client, commandId, undefined)).kind !== "made",
           )
-        : await give(client, stamp, botId, file.references);
+        : await give(client, stamp, botId, commandId, file.references);
     return gave.notAdded.length > 0 ? { ...outcome, ...gave } : outcome;
   },
   async readBotMade({ commandId, stamp, copyOf }, { client }) {
@@ -592,10 +618,10 @@ export const BOT_COPY_COMMANDS = {
       ? becameOf(client, commandId, copyOf)
       : { kind: "unread" };
   },
-  async giveBotFiles({ botId, stamp, attachmentId }, { client, policy }) {
+  async giveBotFiles({ botId, commandId, stamp, attachmentId }, { client, policy }) {
     const bytes = takeFile(policy, attachmentId);
     const read = bytes === null ? null : readBotFile(bytes);
     if (read?.ok !== true) throw new Error("The file is no longer here; choose it again.");
-    return giveMissing(client, stamp, botId, read.file.references ?? []);
+    return giveMissing(client, stamp, botId, commandId, read.file.references ?? []);
   },
 } satisfies Handlers;

@@ -31,8 +31,10 @@ export const BOT_CREATED_READERS: Record<string, Reader> = {
     if (botId === undefined) return { refused: "That bot can't be read." };
     // A bot deleted for good leaves its id free: one made since under it isn't this one.
     const bot = db
-      .prepare("SELECT status, failure FROM bots WHERE id = ? AND created_at = ?")
-      .get(botId, receipt.accepted_at!);
+      .prepare(
+        "SELECT status, failure FROM bots WHERE id = ? AND created_at = ? AND bot_sequence <= ?",
+      )
+      .get(botId, receipt.accepted_at!, receipt.result_sequence!);
     if (bot === undefined) {
       // A copy that failed leaves no row, only why, for as long as the events are kept.
       const gone = db
