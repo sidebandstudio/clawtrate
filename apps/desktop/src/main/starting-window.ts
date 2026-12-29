@@ -22,7 +22,10 @@ export const STEP_LINES: Readonly<Record<StartStep, string>> = {
 
 /** A start that is through by then shows none, as an ordinary one is. */
 export const SLOW_START_MS = 3_000;
-/** The same for a start that changes the record, which is never an ordinary one. */
+/**
+ * The same for a start that changes the record, which is never an ordinary one, from when the app's
+ * process began: the person waits since then. The engine's first word may come later still.
+ */
 export const CHANGING_START_MS = 1_000;
 /** Such a start's window stays this long at least, so it never just flashes. */
 export const SHOWN_MS = 1_000;
@@ -55,6 +58,7 @@ export interface SlowStart {
  * Follows a start from now on. `open` makes the window that `showSmallWindow` fills. A first start
  * has no record (`hasRecord`), so no chats to get ready: it shows none, however long it takes.
  * `inFront`: whether the person is in Clawtrate. Who went on in another app meanwhile stays there.
+ * `age`: how long the app's process has run, by a clock no change of the time moves.
  */
 export function slowStart(
   open: () => BrowserWindow,
@@ -62,6 +66,7 @@ export function slowStart(
   ending: () => boolean,
   hasRecord: boolean,
   inFront: () => boolean,
+  age = 0,
 ): SlowStart {
   let wanted = false;
   let slow = false;
@@ -105,17 +110,20 @@ export function slowStart(
     up = null;
     if (was && !was.win.isDestroyed()) was.away();
   };
-  const wait = () => {
-    early = setTimeout(() => {
-      soon = true;
-      look();
-    }, CHANGING_START_MS);
+  const wait = (ran = 0) => {
+    early = setTimeout(
+      () => {
+        soon = true;
+        look();
+      },
+      CHANGING_START_MS - Math.min(Math.max(ran, 0), CHANGING_START_MS),
+    );
     timer = setTimeout(() => {
       slow = true;
       look();
     }, SLOW_START_MS);
   };
-  wait();
+  wait(age);
   return {
     opened() {
       wanted = true;

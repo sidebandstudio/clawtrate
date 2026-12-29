@@ -1676,6 +1676,7 @@ async function startInterface(): Promise<void> {
     () => quitting || endingSession,
     existsSync(join(ownHome, "record.sqlite")),
     isInFront,
+    performance.now(),
   );
   const starting = startOnEngine();
   // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):

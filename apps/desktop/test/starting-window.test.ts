@@ -16,8 +16,8 @@ import {
   STEP_LINES,
 } from "../src/main/starting-window.ts";
 
-/** A start followed from now, with every window it opened. */
-function followed(hasRecord = true) {
+/** A start followed from now, `age` after the app's process began, with every window it opened. */
+function followed(hasRecord = true, age?: number) {
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
   const icon = join(tempDir("starting-window-"), "icon.png");
@@ -59,6 +59,7 @@ function followed(hasRecord = true) {
       () => ending,
       hasRecord,
       () => inFront,
+      age,
     ),
     windows,
     /** The windows that stand now. */
@@ -154,6 +155,52 @@ describe("the small window while a start takes long", () => {
     plain.slow.opened();
     vi.advanceTimersByTime(SLOW_START_MS);
     expect(plain.windows[0]!.line).toBe("");
+  });
+
+  it("#7265: the second counts from when the app's process began, and the window still waits for the engine's word", () => {
+    const part = followed(true, 400);
+    part.slow.opened();
+    part.slow.step("copying");
+    vi.advanceTimersByTime(CHANGING_START_MS - 401);
+    expect(part.standing()).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(part.windows.map(({ line }) => line)).toEqual(["copying"]);
+
+    // Over before it is followed: it comes with the engine's word, and not without.
+    const over = followed(true, 2_100);
+    over.slow.opened();
+    vi.advanceTimersByTime(500);
+    expect(over.standing()).toBe(0);
+    over.slow.step("copying");
+    expect(over.windows.map(({ line }) => line)).toEqual(["copying"]);
+  });
+
+  it("#7265: a start that never says a step shows none sooner, however long its process has run", () => {
+    const { slow, standing } = followed(true, SLOW_START_MS * 10);
+    slow.opened();
+    vi.advanceTimersByTime(SLOW_START_MS - 1);
+    expect(standing()).toBe(0);
+    slow.through(null);
+    vi.advanceTimersByTime(SLOW_START_MS);
+    expect(standing()).toBe(0);
+  });
+
+  it("#7265: a time that can't be right holds it back a second at most, and a second try waits anew", async () => {
+    const before = followed(true, -60_000);
+    before.slow.opened();
+    before.slow.step("copying");
+    vi.advanceTimersByTime(CHANGING_START_MS);
+    expect(before.standing()).toBe(1);
+
+    const { slow, standing } = followed(true, 9_000);
+    slow.opened();
+    await expect(slow.during(() => Promise.reject(new Error("No.")))).rejects.toThrow("No.");
+    void slow.during(() => new Promise(() => {}));
+    slow.step("copying");
+    vi.advanceTimersByTime(CHANGING_START_MS - 1);
+    expect(standing()).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(standing()).toBe(1);
   });
 
   it("#7265: it stands a second at least from when it is up, if the record was changed; any other start waits for nothing", async () => {
