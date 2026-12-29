@@ -4600,6 +4600,7 @@ export interface Shell {
   botTeams?: ShellBotTeam[];
   /** The apps, in the order they were made, to a client that follows the shell with `apps`. */
   apps?: AppSummary[];
+  /** In a changed shell, omitted when unchanged and empty when the device loses access. */
   widgets?: WidgetSummary[];
   /** The running import's counts, while one runs. */
   import?: ShellImport;

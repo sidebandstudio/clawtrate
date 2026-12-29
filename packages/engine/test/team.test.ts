@@ -260,6 +260,45 @@ async function welcomed(port: number, hello: Frame) {
 }
 
 describe("#3617: the people of a shared engine", () => {
+  it("#7457: only the original owner's devices see and remove widgets, even among team Owners", async () => {
+    const e = engine();
+    const taskId = e.chat(e.ada);
+    const mine = deviceOf(e, null, DEVICES, true);
+    const other = deviceOf(e, "noor", DEVICES, true);
+    const unmarked = deviceOf(e, null, DEVICES);
+    addPerson(e.db, "noor", "owner");
+    const { port } = await serve(e.record);
+    const peers = [];
+    for (const credential of [mine, other, unmarked]) {
+      const { peer } = await welcomed(port, { credential });
+      peer.send({ t: "follow", stream: "shell", widgets: true });
+      const shell = await until(peer, (frame) => frame.t === "shell");
+      if (credential === mine) expect(shell.widgets).toEqual([]);
+      else expect(shell).not.toHaveProperty("widgets");
+      peers.push(peer);
+    }
+    const design = { name: "Next", sizes: { small: { type: "text", text: "{next}" } } };
+    const widgetId = e.commit("widget.make", {
+      botId: e.ada,
+      taskId,
+      design,
+      data: { values: { next: "Lunch" } },
+    }).receipt.made[0];
+    for (const peer of peers) {
+      const shell = await until(peer, (frame) => frame.t === "shell");
+      if (peer === peers[0]) expect(shell.widgets).toMatchObject([{ id: widgetId }]);
+      else {
+        expect(shell).not.toHaveProperty("widgets");
+        expect(await request(peer, "command", "widget.remove", { widgetId })).toMatchObject({
+          ok: false,
+        });
+      }
+    }
+    expect(await request(peers[0]!, "command", "widget.remove", { widgetId })).toMatchObject({
+      ok: true,
+    });
+  });
+
   it("#3617: an engine has a team from the first person added, and keeps it once they are gone", () => {
     const path = recordPath();
     testRecord(path).close();
@@ -2418,7 +2457,6 @@ describe("#3617: what each role may ask for", () => {
       "app.save-page",
       "app.rename",
       "app.remove",
-      "widget.remove",
       "app.restore",
       "app.purge",
       "app.version.use",
