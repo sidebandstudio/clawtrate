@@ -586,7 +586,7 @@ export function describeAsk(
       const part = approval(
         prompt,
         options,
-        tool === undefined ? undefined : { kind: "tool", tool },
+        tool === undefined ? undefined : { kind: "tool", server: p.serverName, tool },
       );
       const details = call === undefined ? undefined : cardDetails(call.tool, call.input);
       return {

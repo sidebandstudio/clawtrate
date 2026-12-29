@@ -26,6 +26,7 @@ import type {
 import {
   ALWAYS_ANY_SITE,
   approvalHeadline,
+  connectedTool,
   callFromStep,
   cleanLine,
   commandStart,
@@ -226,6 +227,7 @@ export function approvalView(
       : null;
   const web = headline && webAsk(card.action, card.plugin?.title ?? "");
   const place = headline && placeAsk(card.action);
+  const original = headline && connectedTool(card.action)?.original;
   const wants = place ? place.words : headline?.words;
   // A command still to be allowed: what would not show is written as its code, here and in Details.
   const command =
@@ -380,7 +382,9 @@ export function approvalView(
       ? { text: commandStart(command), address: false, command: true }
       : place && card.status === "pending"
         ? { text: place.folder(WEB_ASK_CHARS), address: false }
-        : web && { text: web.short(WEB_ASK_CHARS), address: web.site !== null },
+        : original
+          ? { text: original, address: false }
+          : web && { text: web.short(WEB_ASK_CHARS), address: web.site !== null },
     askerLine,
     reason: asks
       ? asks.line

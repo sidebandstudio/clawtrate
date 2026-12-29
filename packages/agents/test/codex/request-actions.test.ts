@@ -155,6 +155,7 @@ describe("F-721: what a Codex approval asks to do", () => {
     };
     expect(actionOf("mcpServer/elicitation/request", elicitation)).toEqual({
       kind: "tool",
+      server: "github",
       tool: "create_issue",
     });
     expect(

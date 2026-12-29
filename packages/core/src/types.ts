@@ -755,6 +755,8 @@ export type TaskAskingAction = {
   command?: string;
   paths?: string[];
   tool?: string;
+  /** The server when the agent supplies it separately from the tool. */
+  server?: string;
   /** With `tool`: the one place it reads or searches (`ApprovalAction.place`). */
   place?: Omit<NonNullable<ApprovalAction["place"]>, "asGiven">;
 };
