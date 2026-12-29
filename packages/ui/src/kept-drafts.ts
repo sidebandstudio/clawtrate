@@ -419,8 +419,8 @@ export function dropDrafts(which: (key: string) => boolean): void {
 const KEEP_WORDS_MS = 30 * 24 * 60 * 60_000;
 const WORDS = "kept/";
 /** The words kept under `key`, "" for none. */
-export function keptWords(key: string): string {
-  const [, at, words = ""] = /^(\d+) (.*)$/s.exec(readDraft(WORDS + key)) ?? [];
+export function keptWords(key: string, raw = readDraft(WORDS + key)): string {
+  const [, at, words = ""] = /^(\d+) (.*)$/s.exec(raw) ?? [];
   if (Date.now() - Number(at) <= KEEP_WORDS_MS) return words;
   if (at !== undefined) writeDraft(WORDS + key, "");
   return "";

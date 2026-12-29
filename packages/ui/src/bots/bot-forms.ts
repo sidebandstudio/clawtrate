@@ -6,7 +6,15 @@
 // that bot under an id made from the form's, or none was, and the form is New bot's again as it was.
 // No yes to free models is kept with it: the engine is asked again before each Create.
 import { randomId, sha256Hex, utf8Bytes } from "@clawtrate/core";
-import { keepWords, keptDraft, keptWords, readDraft, wordKeys } from "../kept-drafts.ts";
+import {
+  draftKeys,
+  keepWords,
+  keptDraft,
+  keptWords,
+  letGoTyped,
+  readDraft,
+  unkeptDrafts,
+} from "../kept-drafts.ts";
 import type { PictureDraft } from "./AvatarPicker.tsx";
 import type { JobDrafts } from "./job-ideas.ts";
 import { FIRST_BOT_NAME } from "./words.ts";
@@ -140,9 +148,9 @@ function formIn(value: Record<string, unknown>, id: string): Omit<BotForm, "at">
   };
 }
 
-function readAt(key: string): BotForm | null {
+function readAt(key: string, raw?: string): BotForm | null {
   try {
-    const kept: unknown = JSON.parse(keptWords(key));
+    const kept: unknown = JSON.parse(keptWords(key, raw));
     if (!object(kept) || !given(kept.id)) return null;
     const { create, send, at } = kept;
     return {
@@ -227,10 +235,17 @@ export function freeForm(on: string, id: string): void {
 /** Its bot was made and has its request, or nobody wants it any more. */
 export function endForm(on: string | null, id: string | undefined): void {
   if (on === null || id === undefined) return;
-  const own = separate.get(keyOf(on, id)) ?? id;
+  const original = keyOf(on, id);
+  const own = separate.get(original) ?? id;
+  // The dialog may already have branched off after an edit in the other window.
+  if (separate.delete(original)) {
+    mine.delete(original);
+    letGoTyped(`kept/${original}`);
+  }
   const key = keyOf(on, own);
   const seen = mine.get(key);
   if (seen === undefined || stored(key) === seen) keepWords(key, "");
+  letGoTyped(`kept/${key}`);
   mine.delete(key);
   free(own);
 }
@@ -259,12 +274,20 @@ function adopt(on: string): void {
 }
 
 /** The forms an earlier start, or another window, left for the engine `on`, the latest first. */
-function leftOn(on: string): BotForm[] {
+function leftOn(on: string, versions?: Map<string, string>): BotForm[] {
   adopt(on);
-  return wordKeys()
-    .flatMap((key) => {
-      const form = key.startsWith(`engine:${on}${MARK}`) ? readAt(key) : null;
-      return form && !mine.has(key) ? [form] : [];
+  return draftKeys(`kept/engine:${on}${MARK}`)
+    .flatMap((at) => {
+      const key = at.slice("kept/".length);
+      if (mine.has(key)) return [];
+      // An unclaimed form can change in another window. Remember the very value we parse,
+      // even if a different one is in storage by the time the dialog takes this form.
+      if (!unkeptDrafts().has(at)) letGoTyped(at);
+      const raw = readDraft(at);
+      const form = readAt(key, raw);
+      if (!form || keyOf(on, form.id) !== key) return [];
+      versions?.set(key, raw);
+      return [form];
     })
     .sort((a, b) => b.at - a.at);
 }
@@ -274,10 +297,11 @@ export const pressedForms = (on: string): (BotForm & { create: FormCreate })[] =
 /** The latest form left for the engine `on` that no Create is asked about: this window's from now on. */
 export function takeForm(on: string | null): BotForm | null {
   if (on === null) return null;
-  const form = leftOn(on).find(({ create }) => !create) ?? null;
+  const versions = new Map<string, string>();
+  const form = leftOn(on, versions).find(({ create }) => !create) ?? null;
   if (form) {
     const key = keyOf(on, form.id);
-    mine.set(key, stored(key));
+    mine.set(key, versions.get(key)!);
   }
   return form;
 }

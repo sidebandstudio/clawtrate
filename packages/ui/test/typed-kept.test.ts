@@ -85,6 +85,32 @@ it("#7892: creating a bot in either window keeps the other window’s edits afte
   }
 });
 
+it("#7892: returning to a computer in the same window opens the edits another window kept there", async () => {
+  for (const editBeforeMoving of [false, true]) {
+    storage.clear();
+    const first = await start(forms);
+    const original = { id: "a", name: "Moss", request: "Water the roses" };
+    first.saveForm("e1", original);
+    const second = await start(forms);
+    expect(second.takeForm("e1")).toMatchObject(original);
+    const edited = { ...original, name: "Fern", request: "Water the ferns" };
+    second.saveForm("e1", edited);
+
+    // Move the open draft, then finish it on the second computer.
+    const moved = editBeforeMoving ? { ...original, job: "Tends the roses" } : original;
+    if (editBeforeMoving) first.saveForm("e1", moved);
+    first.saveForm("e2", moved);
+    first.endForm("e1", original.id);
+    first.pressForm("e2", moved, { id: "c1", provider: "codex", request: original.request });
+    first.endForm("e2", original.id);
+
+    const back = first.takeForm("e1");
+    expect(back).toMatchObject(edited);
+    first.saveForm("e1", { ...back!, job: "Tends the beds" });
+    expect((await start(forms)).takeForm("e1")).toMatchObject({ ...edited, job: "Tends the beds" });
+  }
+});
+
 it("#7892: a later edit in another window leaves an unanswered Create and its request under their original ids", async () => {
   const first = await start(forms);
   const draft = { id: "a", name: "Moss", request: "Water the roses" };
