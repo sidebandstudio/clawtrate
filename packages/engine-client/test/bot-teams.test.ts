@@ -215,6 +215,17 @@ describe("a person's bot teams in the app", () => {
     }
   });
 
+  it("#7390: a team put back after another window took its name is in the state with its new name", async () => {
+    const { me, members } = await setUp();
+    const make = () =>
+      me.apply({ type: "createBotTeam", team: settings({ members }), stamp: stamp(me.client) });
+    const { teamId } = await make();
+    await me.apply({ type: "removeBotTeam", teamId, stamp: stamp(me.client) });
+    await make();
+    await me.apply({ type: "restoreBotTeam", teamId, stamp: stamp(me.client) });
+    expect(teams(me)?.find(({ id }) => id === teamId)?.name).toBe("Homes 2");
+  });
+
   it("#4322: Open chat makes the team's chat once, a task of its lead, and goes back to it after", async () => {
     const { me, pip, members } = await setUp();
     const { teamId } = await me.apply({

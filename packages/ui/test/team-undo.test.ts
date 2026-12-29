@@ -26,8 +26,11 @@ const invoices = team("a", "Invoices");
 const homes = team("b", "Homes");
 const release = team("c", "Release");
 
-/** Remove Invoices and hold the reply to Undo after the team reappears in the list. */
-async function undoing(pickBefore = true) {
+/**
+ * Remove Invoices and hold the reply to Undo after the team reappears in the list, as `back`. While
+ * `refusals` holds a reason, Undo is refused with it and nothing comes back.
+ */
+async function undoing(pickBefore = true, back = invoices, refusals: string[] = []) {
   let state: ClawtrateState = {
     ...initialState,
     connection: {
@@ -58,8 +61,10 @@ async function undoing(pickBefore = true) {
         list([homes, release]);
         return Promise.resolve();
       }
+      const refused = refusals.shift();
+      if (refused !== undefined) return Promise.reject(new Error(refused));
       // The list has the team again before the answer comes.
-      list([invoices, homes, release]);
+      list([back, homes, release]);
       return answer.promise;
     },
   } as unknown as ClawtrateBridge;
@@ -83,6 +88,12 @@ async function undoing(pickBefore = true) {
   expect(calls).toEqual(["removeBotTeam", "restoreBotTeam"]);
   return {
     choose,
+    press,
+    calls,
+    notices: () =>
+      tree.root
+        .findAll((node) => node.props["data-testid"] === "rail-notice")
+        .map((node) => textOf(node.findAll((each) => each.type === "span")[0]!)),
     keep: () => act(async () => (picker().onKeep as (() => void) | undefined)?.()),
     answered: () => act(async () => answer.resolve()),
     shown: () => tree.root.findAllByProps({ id: "sp-team-name" }).map(textOf),
@@ -126,4 +137,28 @@ it("#6594: choosing the displayed team again while Undo waits keeps it selected"
   await page.answered();
   expect(page.shown()).toEqual([release.name]);
   expect(page.listed()).toEqual([invoices.name, homes.name, release.name]);
+});
+
+it("#7390: a team that comes back under another name is shown, and the notice says it", async () => {
+  const page = await undoing(true, { ...invoices, name: "Invoices 2", revision: 2 });
+  await page.answered();
+  expect(page.shown()).toEqual(["Invoices 2"]);
+  expect(page.notices()).toEqual(["Invoices is back as Invoices 2."]);
+});
+
+it("#7390: a refused Undo of a team says why and stays to press again", async () => {
+  const full = "Clawtrate shows 100 bot teams at most. Remove one first.";
+  const page = await undoing(true, invoices, [full, full]);
+  for (let refused = 1; refused <= 2; refused += 1) {
+    expect(page.notices()).toEqual([`Couldn't put this team back. ${full}`]);
+    expect(page.listed()).toEqual([homes.name, release.name]);
+    await page.press("Undo");
+  }
+  expect(page.calls).toEqual([
+    "removeBotTeam",
+    ...Array.from({ length: 3 }, () => "restoreBotTeam"),
+  ]);
+  await page.answered();
+  expect(page.shown()).toEqual([invoices.name]);
+  expect(page.notices()).toEqual([]);
 });

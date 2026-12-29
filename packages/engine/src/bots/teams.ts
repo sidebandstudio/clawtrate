@@ -307,17 +307,30 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "botTeam.removed", payload: { teamId: team.id } }], effects: [] };
   },
 
-  /** Puts back a team removed within the hour, as it was but for a bot deleted for good since. */
+  /**
+   * Puts back a team removed within the hour, as it was but for a bot deleted for good since. If
+   * another team took its name, it has a number after it.
+   */
   "botTeam.restore"(state, { payload, at }) {
     const kept =
       typeof payload.teamId === "string" ? state.removedBotTeam(payload.teamId) : undefined;
     if (kept === undefined || at >= kept.removedAt + BOT_TEAM_KEEP_MS) {
       return { refused: BOT_TEAM_NOT_KEPT };
     }
-    if (state.botTeams().length >= BOT_TEAMS_MAX) return { refused: BOT_TEAMS_FULL };
+    const teams = state.botTeams();
+    if (teams.length >= BOT_TEAMS_MAX) return { refused: BOT_TEAMS_FULL };
     const { id, name } = kept.team;
-    if (nameTaken(state, name)) return { refused: BOT_TEAM_NAME_TAKEN };
-    return { events: [{ kind: "botTeam.restored", payload: { teamId: id } }], effects: [] };
+    const back: { teamId: string; name?: string } = { teamId: id };
+    for (let n = 2; teams.some((team) => sameName(team.name, back.name ?? name)); n++) {
+      const suffix = ` ${n}`;
+      let stem = "";
+      for (const character of name) {
+        if (stem.length + character.length + suffix.length > BOT_TEAM_NAME_MAX_CHARS) break;
+        stem += character;
+      }
+      back.name = stem.trimEnd() + suffix;
+    }
+    return { events: [{ kind: "botTeam.restored", payload: back }], effects: [] };
   },
 };
 
@@ -362,9 +375,13 @@ export const BOT_TEAM_PROJECTORS: Record<string, Projector> = {
     );
   },
   "botTeam.proposal.receipt": receiptProjector,
-  "botTeam.restored"(db, event) {
-    db.prepare("UPDATE bot_teams SET removed_at = NULL WHERE id = ?").run(
-      String(event.payload.teamId),
+  "botTeam.restored"(db, { payload }) {
+    const id = String(payload.teamId);
+    db.prepare("UPDATE bot_teams SET removed_at = NULL WHERE id = ?").run(id);
+    if (typeof payload.name !== "string") return;
+    db.prepare("UPDATE bot_teams SET name = ?, revision = revision + 1 WHERE id = ?").run(
+      payload.name,
+      id,
     );
   },
 };
