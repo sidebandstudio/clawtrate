@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { copyFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   ScriptedAgent,
@@ -9,6 +11,7 @@ import {
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
   createTurnRunner,
+  EVENT_RETENTION_MS,
   Live,
   MAX_LANES,
   SESSION_IDLE_MS,
@@ -18,6 +21,7 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { SAVED_ANSWERS_MIGRATION } from "../src/schema.ts";
+import { startEngine } from "../src/start.ts";
 import type { Message } from "../src/wire/frames.ts";
 import {
   BEFORE_ANSWERS,
@@ -29,7 +33,7 @@ import {
   taskIdOf,
   testRecord,
 } from "./helpers.ts";
-import { manualClock, owner, serve } from "./socket.ts";
+import { manualClock, owner, SECRET, serve } from "./socket.ts";
 
 const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
 const YES_NO = [
@@ -267,6 +271,102 @@ describe("turns", () => {
       .filter((event) => event.kind === "bot.message");
     expect(writes.length).toBeLessThanOrEqual(2 + (pieces.length * 100) / STREAM_WRITE_MS);
     expect(record.eventsAfter(0, { taskId }).length).toBeLessThan(40);
+  });
+
+  it("#7209: a device away for two days gets the same chat after old partial answers go", async () => {
+    const path = recordPath();
+    const pieces = Array.from({ length: 600 }, (_, i) => `word${i} `);
+    const { record, live, clock, worker, runner } = engine(
+      new ScriptedAgent({ turns: [[{ type: "say", pieces }]] }),
+      path,
+    );
+    const taskId = taskIdOf(createTask(record));
+    live.follow(taskId, () => clock.advance(100));
+    const sent = record.commit({
+      id: "from-tablet",
+      kind: "message.send",
+      payload: { taskId, text: "Hello" },
+      from: { device: "tablet", allowed: "operate", owner: false },
+      at: 5000,
+    });
+    expect(sent.events[0]?.payload.speaker).toMatchObject({ device: "tablet" });
+    await worker.drain();
+    const partials = record
+      .eventsAfter(0)
+      .filter((event) => event.kind === "bot.message" && event.payload.status === "streaming");
+    expect(partials.length).toBeGreaterThan(10);
+    const after = partials[2]!.sequence;
+    expect(record.follow({ taskId, after }).mode).toBe("events");
+    command(record, "task.mark", { taskId, unread: true });
+    await worker.stop();
+    await runner.close();
+    record.close();
+    const copy = recordPath();
+    copyFileSync(path, copy);
+    const original = testRecord(copy);
+    const before = original.snapshot(taskId);
+    expect(before.task?.unread).toBe(true);
+    clock.jump(2 * EVENT_RETENTION_MS);
+    const started = await startEngine({
+      home: dirname(path),
+      port: 0,
+      ownerSecret: SECRET,
+      agents: new Map(),
+      env: {},
+      clock,
+    });
+    try {
+      for (let i = 0; i < 100; i++) clock.advance(60_000);
+      const peer = await owner(started.port, null);
+      peer.send({ t: "follow", stream: "task", taskId, after, limit: 1 });
+      const latest = await peer.next();
+      expect(latest.t).toBe("task.snapshot");
+      expect(latest).toMatchObject({
+        earlier: true,
+        messages: [
+          { text: pieces.join(""), status: "whole", createdAt: before.messages[1]!.createdAt },
+        ],
+      });
+      peer.send({
+        t: "read",
+        id: "older",
+        kind: "task.history",
+        payload: { taskId, before: before.messages[1]!.id },
+      });
+      const older = await peer.next();
+      expect(older.value).toMatchObject({
+        messages: [{ text: "Hello", role: "person" }],
+        earlier: false,
+      });
+      const phone = await owner(started.port);
+      phone.send({ t: "follow", stream: "task", taskId, after: 0 });
+      expect(await phone.next()).toMatchObject({
+        t: "task.snapshot",
+        messages: [{ text: "Hello" }, { text: pieces.join(""), status: "whole" }],
+      });
+    } finally {
+      await started.close();
+    }
+    const reopened = testRecord(path);
+    expect(reopened.snapshot(taskId)).toEqual({
+      ...before,
+      sequence: reopened.snapshot(taskId).sequence,
+    });
+    expect(reopened.eventsAfter(0, { taskId })).toEqual(
+      original
+        .eventsAfter(0, { taskId })
+        .filter((event) => !partials.some((p) => p.sequence === event.sequence)),
+    );
+    expect(reopened.follow({ taskId, after }).mode).toBe("snapshot");
+    expect(reopened.follow({ taskId, after: partials.at(-1)!.sequence }).mode).toBe("events");
+    expect(
+      reopened.commit({
+        id: sent.receipt.commandId,
+        kind: "message.send",
+        at: clock.now(),
+        payload: { taskId, text: "Hello" },
+      }),
+    ).toMatchObject({ committed: false, receipt: sent.receipt });
   });
 
   it("#4389: a thought sent piece by piece is stored at most every two seconds while it goes on, and whole once it ends", async () => {

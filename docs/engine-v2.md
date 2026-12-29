@@ -737,7 +737,7 @@ Commands take the form `{ id, kind, payload, at }`. The caller gives the id and 
 
    While a reply or a thought is under way, it is written at most every two seconds (`STREAM_WRITE_MS`), though the chat shows each piece of a reply as it comes. An ordinary close writes what came since, in the same step in which the record stops taking commands (`TurnRunner.save` in `shutDown`, [`start.ts`](../packages/engine/src/start.ts)), and ends no turn. So a quit or a restart keeps every word shown; a crash can still lose the last two seconds.
 
-Events older than a day are pruned once every state row reflects them. Receipts stay.
+While the worker is idle, the engine clears partial replies older than a day in small batches. It keeps each piece until both the message row and a later event hold the whole reply. A stopped run may have only the row, so its pieces stay. The same transaction records the highest sequence removed from each task in `meta`. A device following from before that point gets a fresh snapshot and can read earlier pages as usual. Messages, other events and all receipts stay.
 
 The tables, from `schema.ts`: `meta`, `receipts`, `events`, `effects`, `tasks`, `messages`, `turns`, `turn_attempts`, `items`, `requests`, `bots`, `check_ins`, `check_in_runs`, `removed_check_in_sources`, `imports`, `imported_files`, `files`, `subscriptions`, `subscription_state`, `devices`, `task_changes` and `calls`.
 

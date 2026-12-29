@@ -114,6 +114,7 @@ import { createNamer, type Namer } from "./tasks/naming.ts";
 import { VIEW_UNAVAILABLE_CALLERS } from "./tools/computer-view.ts";
 import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE, TOOLS_RULES_SENDING } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
+import { startReplyCleanup } from "./log.ts";
 import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, notGivenTo, T3_CHANGES, type ToolEndpoint } from "./tools/server.ts";
@@ -596,6 +597,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   // What the control socket says of this start (`ControlEngine`).
   const start = randomUUID();
   let running = false;
+  let stopReplyCleanup: (() => void) | undefined;
   let stopLooking = (): void => {};
   /** Stops a start held for an update's decision from looking again (`activation.ts`). */
   let stopWaiting = (): void => {};
@@ -624,6 +626,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     folderChecks.abort();
     running = false;
     stopLooking();
+    stopReplyCleanup?.();
     stopWaiting();
     asked?.close();
     // From here no folder read waits for a helper to start.
@@ -1412,6 +1415,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         }),
       });
       scheduler.start();
+      stopReplyCleanup = startReplyCleanup(opened.db, clock);
       if (t3Code !== undefined) {
         t3Watcher = createT3Watcher({ record, clock, t3: t3Code });
         t3Watcher.start();
