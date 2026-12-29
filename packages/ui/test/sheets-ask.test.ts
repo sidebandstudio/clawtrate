@@ -595,13 +595,18 @@ describe("a message scheduled in a bot team's chat", () => {
     ["a team that is gone", stateOf({ teamRoutines: true }, { botTeams: [] })],
   ];
   /** The button of the chat `at` names, which another press can change, as its heading draws it. */
-  const button = (state: ClawtrateState, at = { key: "here" }) =>
+  const button = (
+    state: ClawtrateState,
+    at = { key: "here" },
+    answer?: (command: BridgeCommand) => Promise<unknown>,
+  ) =>
     show(
       () =>
         createElement(TeamSchedule, {
           ...{ key: at.key, botId: "pip", taskId: at.key, onSaved: () => {} },
         }),
       state,
+      answer,
     );
   const OPEN = "Schedule a message…";
   it("#6499: Schedule a message is offered in a team's chat this person can schedule in, and in no other", async () => {
@@ -628,6 +633,47 @@ describe("a message scheduled in a bot team's chat", () => {
     await page.press(OPEN);
     expect(page.value("e-text")).toBe(WORDS);
   });
+
+  for (const [way, take] of [ESCAPE, CLOSE, CANCEL])
+    for (const arrives of [true, false])
+      it(`#6499: ${way} after a lost answer keeps the create that ${arrives ? "was accepted" : "never arrived"}, so opened again there is one routine`, async () => {
+        // As the engine does: a routine for each id it accepted, found by that id's receipt.
+        const made = new Map<string, string>();
+        let tries = 0;
+        const page = await button(inTeam(), undefined, async (command) => {
+          if (command.type === "readTeamRoutine") return { guard: guardOf(command.teamRevision) };
+          if (command.type === "readRoutineCreate") return made.get(command.commandId) ?? null;
+          if (command.type === "readRoutine") return { ...ROUTINE, id: command.id };
+          if (command.type !== "createTeamRoutine") return new Promise(() => {});
+          const { commandId } = command;
+          if (++tries > 1 || arrives)
+            made.set(commandId, made.get(commandId) ?? `made-${made.size + 1}`);
+          if (tries === 1) throw new Error("The connection was lost.");
+          return { status: "saved", routine: { ...ROUTINE, id: made.get(commandId)! } };
+        });
+        await page.press(OPEN);
+        await page.type("e-text", WORDS);
+        await page.press(CREATE);
+        expect(page.text()).toContain("Not confirmed.");
+        await take(page);
+        // Nothing says that what was sent hasn't been saved.
+        expect(page.asks()).toBe(false);
+        expect(page.byId("routine-editor")).toHaveLength(0);
+        await page.press(OPEN);
+        expect(page.text()).toContain("Not confirmed.");
+        expect(page.value("e-text")).toBe(WORDS);
+        expect(page.button(CREATE)).toBeUndefined();
+        await page.press("Check now");
+        if (!arrives) await page.press("Save again");
+        expect(page.byId("routine-editor")).toHaveLength(0);
+        expect(made.size).toBe(1);
+        expect(
+          new Set(madeBy(page).map((each) => (each as { commandId: string }).commandId)).size,
+        ).toBe(1);
+        // Settled: the next one starts empty.
+        await page.press(OPEN);
+        expect(page.value("e-text")).toBe("");
+      });
 
   // As the engine says it of each chat: one of a team that is gone is an ordinary task again.
   const plain = { key: "here", botId: "pip", title: "Weekend plans" } as Task;

@@ -669,6 +669,9 @@ export function Editor({
   const leave = (then: () => void) => {
     if (saving) return;
     setPressed(null);
+    // A create in doubt in a team's chat stays kept as it was sent, and is there when this opens
+    // again: let go of, the next one would have another id, and both could be made.
+    if (team && save.status === "unknown") return then();
     if (asking) setAsking(null);
     else if (unsaved) {
       cameFrom.current = document.activeElement?.id ?? "";
