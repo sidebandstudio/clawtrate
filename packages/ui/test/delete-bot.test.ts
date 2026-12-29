@@ -27,6 +27,7 @@ import {
   sharedLine,
   undoable,
   undoLine,
+  waitingLine,
 } from "../src/bots/delete-words.ts";
 
 const read = (over: Partial<BotDeleteRead> = {}): BotDeleteRead => ({
@@ -69,6 +70,26 @@ describe("Delete bot…: a team's lead", () => {
     );
     expect(line(3)).toBe(
       "Pip leads the team Real estate. The team stays and needs a new lead, but its 3 chats go with Pip.",
+    );
+  });
+});
+
+describe("Delete bot…: who waits for the bot's answer", () => {
+  it("#6680: names the bot that asked and its team, or only the bot outside a team", () => {
+    expect(waitingLine("Moss", { bot: "Lark", by: "bot", team: "Shop" })).toBe(
+      "Lark is waiting for Moss's answer in the team Shop, and won't get it.",
+    );
+    expect(waitingLine("Moss", { bot: "Lark", by: "bot", team: null })).toBe(
+      "Lark is waiting for Moss's answer, and won't get it.",
+    );
+  });
+
+  it("#6680: a person's own message to it is no bot's wait: the chat is what waits", () => {
+    expect(waitingLine("Moss", { bot: "Lark", by: "chat", team: "Shop" })).toBe(
+      "A chat of the team Shop is waiting for Moss's answer, and won't get it.",
+    );
+    expect(waitingLine("Moss", { bot: "Lark", by: "chat", team: null })).toBe(
+      "A chat with Lark is waiting for Moss's answer, and won't get it.",
     );
   });
 });

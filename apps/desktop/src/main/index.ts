@@ -79,6 +79,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AT_CHAT_MS, followAtChat } from "./at-chat.ts";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
+import { lostWords } from "./lost-words.ts";
 import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
 import { bindDictate, hideWhenAway } from "./dictate-window.ts";
@@ -416,6 +417,8 @@ let committedPage: {
   computerKeys: boolean;
   /** What a restart would lose of it: no update installs by itself (`IdleFacts.unsent`). */
   unsent: boolean | number;
+  /** The words of it that a quit loses, by the keys the page holds them under (`lostWords`). */
+  lost: string[];
 } | null = null;
 /**
  * Documents each web contents' top frame has committed: a page that reloaded or was replaced is a
@@ -443,10 +446,17 @@ function trackPage(contents: WebContents): void {
     gone();
     lastSentState.delete(contents);
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
-      committedPage = { contents, frame: contents.mainFrame, computerKeys: false, unsent: false };
+      committedPage = {
+        ...{ contents, frame: contents.mainFrame },
+        ...{ computerKeys: false, unsent: false, lost: [] },
+      };
     else if (committedPage?.contents === contents) committedPage = null;
   });
-  contents.on("render-process-gone", gone);
+  contents.on("render-process-gone", () => {
+    // What only it held has gone with it: a quit asks nothing about that.
+    if (committedPage?.contents === contents) committedPage.lost = [];
+    gone();
+  });
   contents.on("destroyed", gone);
 }
 
@@ -1309,12 +1319,13 @@ async function startOnEngine(): Promise<boolean> {
   return true;
 }
 
+/** The window's own page, while it is the app's. */
+const pageHere = () =>
+  window && !window.isDestroyed() && committedPage?.contents === window.webContents
+    ? committedPage
+    : null;
 /** What a restart would lose of the window, as its page last said (`IdleFacts.unsent`). */
-const unsentHere = () =>
-  !!window &&
-  !window.isDestroyed() &&
-  committedPage?.contents === window.webContents &&
-  committedPage.unsent;
+const unsentHere = () => pageHere()?.unsent ?? false;
 
 /** Quits with nothing more asked: what would end was asked about, or found free, before. */
 function quitNow(): void {
@@ -2198,9 +2209,10 @@ async function startInterface(): Promise<void> {
   ipcMain.on("clawtrate:app-setting:answer", (event, id: unknown, answer: unknown) => {
     if (fromAppPage(event)) pageSettingsHere.answered(id, answer);
   });
-  ipcMain.on("clawtrate:unsent", (event, unsent: unknown) => {
+  ipcMain.on("clawtrate:unsent", (event, unsent: unknown, lost: unknown) => {
     if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;
     committedPage.unsent = typeof unsent === "number" ? unsent : unsent === true;
+    committedPage.lost = Array.isArray(lost) ? lost.filter((key) => typeof key === "string") : [];
   });
   // This only leaves a real key with the focused page. It cannot send input by itself.
   ipcMain.on("clawtrate:computer-keys", (event, focused: unknown) => {
@@ -2510,7 +2522,7 @@ function openWindow(): void {
 function showQuit(question: QuitDialog, update: boolean): number | Promise<number> {
   // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
   if (quitting || endingSession) return 1;
-  const options = { ...question, defaultId: 0, cancelId: 2 };
+  const options = { ...question, defaultId: 0, cancelId: question.buttons.indexOf("Cancel") };
   const open = window && !window.isDestroyed() && !putAway ? window : null;
   const over = open?.isVisible() && !open.isMinimized() ? open : null;
   if (update || !over) return dialog.showMessageBoxSync(options);
@@ -2526,7 +2538,11 @@ function showQuit(question: QuitDialog, update: boolean): number | Promise<numbe
 }
 
 const askQuit = quitAsker({
-  now: () => ({ own: thisMac?.state ?? null, background: inBackground() }),
+  now: () => ({
+    own: thisMac?.state ?? null,
+    background: inBackground(),
+    lost: lostWords(pageHere()?.lost ?? [], engine?.client.state ?? null),
+  }),
   show: showQuit,
   caughtUp: () => {
     const background = inBackground();

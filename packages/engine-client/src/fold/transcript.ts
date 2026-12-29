@@ -18,6 +18,8 @@ import {
   type EngineLine,
   type InterSessionMessage,
   isDrawnPictureSize,
+  isReducedPictureSize,
+  isShownPictureType,
   isTerminal,
   type MessageReaction,
   type LimitLowered,
@@ -84,7 +86,13 @@ const ROLES: Record<string, TranscriptItem["role"]> = {
 
 /** The files a person sent with a message, as a screen draws them. */
 const attachmentsOf = (message: Message) =>
-  message.files.map((file) => ({ fileName: file.name, mimeType: file.type, sizeBytes: file.size }));
+  message.files.map((file) => ({
+    fileName: file.name,
+    mimeType: file.type,
+    sizeBytes: file.size,
+    // Only for a picture drawn from a smaller copy: any other is held whole as it is drawn.
+    ...(isShownPictureType(file.type) && isReducedPictureSize(file.size) && { fileId: file.id }),
+  }));
 
 /**
  * The threads a person linked in a message, each as the engine served it: a message folded from
