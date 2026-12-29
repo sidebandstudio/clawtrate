@@ -1,0 +1,7 @@
+- status:
+  - text: Otto · Weekly limit saved
+  - button "Undo"
+  - button "Dismiss notice"
+- button "Attach files"
+- textbox "Message Otto": Clear the camera imports folder too, and tell me what it freed.
+- button "Send"

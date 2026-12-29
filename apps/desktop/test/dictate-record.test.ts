@@ -272,6 +272,7 @@ function windowCheck(
   const modes: string[] = [];
   const { sends, send } = service();
   let dictation = chosen;
+  let language: string | null = null;
   const host = bindDictate(
     win as unknown as BrowserWindow,
     (mode) => {
@@ -284,7 +285,7 @@ function windowCheck(
     () => false,
     async () => {},
     { on: () => dictation !== "off", set: () => {} },
-    { chosen: () => null } as never,
+    { chosen: () => language } as never,
     () => {},
     { dictation: () => dictation, has: (service) => keys.includes(service) },
     through ?? send,
@@ -316,6 +317,9 @@ function windowCheck(
     say,
     dictate,
     last: () => told.at(-1)?.update,
+    chooseLanguage: (next: string | null) => {
+      language = next;
+    },
     choose: (next: SpeechWith) => {
       dictation = next;
       host.sourceChanged();
@@ -337,6 +341,39 @@ const FOR_OPENAI = {
 };
 
 describe("the window of a dictation for a speech service", () => {
+  it("#7377: Transcribe and Try again use the language chosen at each press for the same recording and service", async () => {
+    const { say, helpers, chooseLanguage, choose, sends, last } = windowCheck("openai", [
+      "openai",
+      "elevenlabs",
+    ]);
+    chooseLanguage("en-US");
+    say("listen", 1);
+    helpers[0]!.say({ ready: true });
+    helpers[0]!.say(sound(200));
+    await settled();
+    say("keep", 1);
+    await settled();
+    chooseLanguage("fr-FR");
+    choose("elevenlabs");
+    say("again", 2);
+    expect(last()).toEqual(FOR_OPENAI);
+    expect(sends).toHaveLength(0);
+    choose("openai");
+    say("again", 3);
+    const first = sends[0]!;
+    expect(first.recording).toMatchObject({ language: "fr-FR", service: "openai" });
+    first.answer({ problem: "failed" });
+    await settled();
+    chooseLanguage(null);
+    expect(sends).toHaveLength(1);
+    say("again", 4);
+    expect(sends[1]!.recording).toMatchObject({ language: null, service: "openai" });
+    expect(sends[1]!.recording.samples).toBe(first.recording.samples);
+    expect(first.recording.language).toBe("fr-FR");
+    sends[1]!.answer({ text: "Bonjour" });
+    await settled();
+  });
+
   it("#4658: with no key for the service chosen, no microphone opens and nothing is sent", () => {
     const { say, modes, sends, last } = windowCheck("elevenlabs", ["openai"]);
     say("listen", 1);
@@ -416,6 +453,19 @@ describe("the window of a dictation for a speech service", () => {
       }
   });
 
+  it("#7367: deleting another task's recording while the Mac listens lets the next recording start", async () => {
+    const { say, dictate, last, choose, sends } = windowCheck();
+    await dictate(1, { problem: "failed" });
+    choose("device");
+    say("listen", 2);
+    say("drop", 3);
+    say("cancel", 2);
+    choose("openai");
+    say("again", 4);
+    expect(last()).toEqual(GONE);
+    expect(sends).toHaveLength(1);
+  });
+
   it("#4658: a second press never takes the place of a recording that waits, and one on the Mac leaves it alone", async () => {
     const { say, dictate, helpers, sends, last, choose } = windowCheck();
     await dictate(1, { problem: "failed" });
@@ -482,6 +532,89 @@ describe("the window of a dictation for a speech service", () => {
       expect(sends, how).toHaveLength(before);
     }
   });
+
+  it.each<[string, Answer]>([
+    ["its words arrive", { text: "A draft." }],
+    ["a failure arrives", { problem: "failed" }],
+    ["word comes that nothing was heard", { text: "" }],
+  ])(
+    "#7104: Discard lets the recording go, also as %s, and the next Dictate is a new one",
+    async (_, answer) => {
+      for (const again of [false, true]) {
+        const { say, dictate, helpers, sends, last } = windowCheck();
+        await dictate(1, again ? { problem: "slow" } : answer);
+        if (again) {
+          say("again", 2);
+          sends[1]!.answer(answer);
+          await settled();
+        }
+        const id = again ? 2 : 1;
+        // The answer is on its way to the page, which hasn't seen it: no "taken" comes.
+        say("cancel", id);
+        const before = sends.length;
+        say("again", 3);
+        expect(last(), String(again)).toEqual(GONE);
+        say("listen", 4);
+        expect(helpers, String(again)).toHaveLength(2);
+        helpers[1]!.say({ ready: true });
+        await settled();
+        expect(last(), String(again)).toEqual({ kind: "ready" });
+        expect(sends, String(again)).toHaveLength(before);
+      }
+    },
+  );
+
+  it("#7104: Discard lets the recording go, also as the window is hidden or the service changes", async () => {
+    for (const how of ["hidden", "service"] as const) {
+      const at = windowCheck("openai", ["openai", "elevenlabs"]);
+      at.say("listen", 1);
+      at.helpers[0]!.say({ ready: true });
+      at.helpers[0]!.say(sound(200));
+      await settled();
+      if (how === "hidden") at.hideWindow();
+      else at.choose("elevenlabs");
+      expect(at.last(), how).toEqual({ kind: "hidden" });
+      at.say("cancel", 1);
+      at.showWindow();
+      at.choose("openai");
+      at.say("again", 2);
+      expect([at.last(), at.sends], how).toEqual([GONE, []]);
+    }
+  });
+
+  it("#7104: Discard lets the recording go, also as a Try again is refused", async () => {
+    const { say, dictate, sends, last, choose } = windowCheck("openai", ["openai", "elevenlabs"]);
+    await dictate(1, { problem: "failed" });
+    choose("elevenlabs");
+    say("again", 2);
+    expect(last()).toEqual(FOR_OPENAI);
+    say("cancel", 2);
+    choose("openai");
+    say("again", 3);
+    expect(last()).toEqual(GONE);
+    expect(sends).toHaveLength(1);
+  });
+
+  it("#7104: a recording that waits stays when another dictation is discarded", async () => {
+    const { say, dictate, sends, last, choose } = windowCheck();
+    await dictate(1, { problem: "failed" });
+    // Refused, as one waits: this press has no recording of its own.
+    say("listen", 2);
+    expect(last()).toMatchObject({ kind: "failed", kept: true });
+    say("cancel", 2);
+    choose("device");
+    say("listen", 3);
+    say("cancel", 3);
+    say("cancel", 3);
+    choose("openai");
+    say("again", 4);
+    // Left as its answer is still out, it waits, also for a Discard of an earlier one.
+    say("keep", 4);
+    say("cancel", 1);
+    say("again", 5);
+    expect(sends).toHaveLength(3);
+    expect(sends[2]!.recording).toBe(sends[0]!.recording);
+  });
 });
 
 describe("the page's side of a recording", () => {
@@ -547,6 +680,25 @@ describe("the page's side of a recording", () => {
       say(id, { kind: "words", text: "A draft.", final: true });
       const after = sent.slice(1).filter(([command]) => command !== "received");
       expect(after, String(fails)).toEqual(fails ? [] : [["taken", id]]);
+    }
+  });
+
+  it("#7104: a recording the page kept, or heard the end of, is named by no later Discard", () => {
+    const ends: (Report | "keep")[] = [
+      "keep",
+      { kind: "failed", message: "It failed.", kept: true },
+      { kind: "words", text: "A draft.", final: true },
+      { kind: "hidden" },
+    ];
+    for (const end of ends) {
+      const { sent, speech, say, report } = page();
+      const listening = speech.listen(report);
+      const id = sent[0]![1] as number;
+      say(id, { kind: "ready" });
+      if (end === "keep") listening.keep!();
+      else say(id, end);
+      listening.cancel();
+      expect(sent.map(([command]) => command)).not.toContain("cancel");
     }
   });
 
