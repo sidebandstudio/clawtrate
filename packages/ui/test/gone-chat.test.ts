@@ -16,6 +16,7 @@ import {
 } from "@clawtrate/core";
 import { bot, engine, peer, stamp, until, type Peer } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useBridge, useClawtrateState } from "../src/bridge.tsx";
+import { followDraft } from "../src/Composer.tsx";
 import {
   became,
   isHeld,
@@ -28,6 +29,7 @@ import {
   type GoneChat,
   type OpenChat,
 } from "../src/gone-chat.ts";
+import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { useSelection, type SelectionModel } from "../src/selection.ts";
 import { act, bridgeFor, create, setUpRailWorld, storage, waitUntil } from "./rail-harness.ts";
 
@@ -139,6 +141,24 @@ describe("#7283: a bot moved to another computer by a press here", () => {
     storage.clear();
     expect(isHeld(open, moved())).toBe(true);
     expect(became(open, moved(), undefined)).toMatchObject({ movedTo: "Potting shed" });
+  });
+
+  it("#7820: the chat stays for words that storage had no room to bring to it from a new bot's first message", () => {
+    const [scope, first] = ["engine:shed", "agent:fern:main"];
+    writeDraft(`${scope}|${first}`, "Water the beans");
+    const { setItem } = globalThis.localStorage;
+    globalThis.localStorage.setItem = (name, value) => {
+      if (name.endsWith("|rows")) throw new Error("QuotaExceededError");
+      setItem(name, value);
+    };
+    try {
+      followDraft(scope, "shed", first, "rows");
+    } finally {
+      globalThis.localStorage.setItem = setItem;
+    }
+    expect(readDraft(`${scope}|rows`)).toBe("");
+    movesHere("shed", ["fern"]);
+    expect(isHeld({ ...open, task: chat("rows") }, moved())).toBe(true);
   });
 
   it("deleted elsewhere before it could go, or moved from another device, it stays", () => {
