@@ -7,7 +7,7 @@ import {
   type ClawtrateState,
 } from "@clawtrate/core";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
-import { COPIED_ENTRY, followCopied, moveCopiedWords } from "../src/copied-words.ts";
+import { COPIED_ENTRY, followCopied, localHomeOf, moveCopiedWords } from "../src/copied-words.ts";
 
 const FROM = "0d9c1f7e-1111-4f1e-9a55-aaaaaaaaaaaa";
 const TO = "7b2e4c10-2222-4a7d-8c11-bbbbbbbbbbbb";
@@ -42,6 +42,8 @@ const kept = (on: string, waits: boolean): [string, string][] => [
   [`clawtrate.draft-files.engine:${on}|t1`, '["plan.pdf"]'],
   [`clawtrate.draft.["engine:${on}","moss","t1","m1"]`, `See clawtrate://file/${on}/t1/f1`],
   [`clawtrate.instructions-draft.${on}\nmoss`, "{}"],
+  // The host's own id for this computer's bots, which it makes from their engine's.
+  [`clawtrate.list.${localHomeOf(on)}`, JSON.stringify([localHomeOf(on), "another"])],
   [
     `clawtrate.draft.kept/engine:${on}|new-bot|b1`,
     `1 ${JSON.stringify({ ...FORM, ...(waits && { create: { id: "c1", provider: "codex", request: "" } }), at: 5 })}`,

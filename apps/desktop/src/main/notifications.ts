@@ -1743,3 +1743,30 @@ export function notificationFileAt(path: string): NotificationFile {
     },
   };
 }
+
+/**
+ * The file of an app that was copied to another Mac with its engine (#7319). What it has of this
+ * computer's bots and chats is by the ids of the first Mac's engine: each of `ids` is taken for its
+ * new one, `once`, as that Mac can be another computer in the list from then on.
+ */
+export function notificationsOfCopy(
+  file: NotificationFile,
+  once: { added(): boolean; mark(): boolean },
+  ids: readonly (readonly [from: string, to: string])[],
+): NotificationFile {
+  return {
+    write: (text) => file.write(text),
+    async read() {
+      const text = await file.read();
+      if (text === null || once.added()) return text;
+      const moved = ids.reduce((so, [from, to]) => so.replaceAll(from, to), text);
+      try {
+        if (moved !== text) await file.write(moved);
+        once.mark();
+      } catch {
+        // Not written: they count for this start, and the next one moves them again.
+      }
+      return moved;
+    },
+  };
+}

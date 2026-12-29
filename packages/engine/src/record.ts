@@ -123,6 +123,7 @@ const RETRY_LATER_MS: readonly number[] = [1_000, 10_000, 60_000];
 const PORT = "port";
 /** The meta keys of whether the local network is on ("1") and of its port, kept once it had one. */
 const LAN_ON = "lan_on";
+const COPIED_FROM = "copied-from";
 const LAN_PORT = "lan_port";
 /** The meta key of the pin of the engine's own key. */
 const KEY_PIN = "key_pin";
@@ -255,9 +256,15 @@ export class EngineRecord {
       this.#db
         .prepare("UPDATE messages SET text = replace(text, ?1, ?2) WHERE instr(text, ?1) > 0")
         .run(before, own);
+      writeMeta(this.#db, COPIED_FROM, before);
       for (const [key, value] of Object.entries(meta)) writeMeta(this.#db, key, value);
     });
     this.#engineId = own;
+  }
+
+  /** The id of the engine this one is a copy of, by which its own app kept things until then. */
+  copiedFrom(): string | undefined {
+    return readMeta(this.#db, COPIED_FROM);
   }
 
   /**

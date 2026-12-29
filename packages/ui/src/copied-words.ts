@@ -2,7 +2,7 @@
 // there, so what the page kept under the id of the first one moves: drafts, forms and what is set for
 // its bots. What would go to the engine by itself waits for a press from then on, as the first Mac may
 // have sent it since.
-import { isStoredAppWrite, type ClawtrateBridge } from "@clawtrate/core";
+import { isStoredAppWrite, sha256Hex, utf8Bytes, type ClawtrateBridge } from "@clawtrate/core";
 import { isPressedForm } from "./bots/bot-forms.ts";
 import { storage } from "./kept-drafts.ts";
 
@@ -32,19 +32,25 @@ function held(name: string, value: string): string {
   return value;
 }
 
+/** The id of this computer's own bots in the list, as the host makes it from their engine's (`pairingId`). */
+export const localHomeOf = (engineId: string): string =>
+  sha256Hex(utf8Bytes(`local\n${engineId}`)).slice(0, 32);
+
 /** Moves all that is kept under the engine id `from` to `to`, once. */
 export function moveCopiedWords(from: string, to: string): void {
   const move = `${from} ${to}`;
+  const homes = [localHomeOf(from), localHomeOf(to)] as const;
+  const own = (text: string) => text.replaceAll(from, to).replaceAll(...homes);
   try {
     const kept = storage();
     if (kept.getItem(MOVED) === move) return;
     for (const name of Array.from({ length: kept.length }, (_, at) => kept.key(at) ?? "")) {
       const value = kept.getItem(name);
-      if (value === null || !`${name}\n${value}`.includes(from)) continue;
-      const [now, own] = [name.replaceAll(from, to), held(name, value.replaceAll(from, to))];
+      if (value === null || own(name + value) === name + value) continue;
+      const [now, moved] = [own(name), held(name, own(value))];
       // Written in its new place first: a page that ends in between finds it in both, as it is there.
-      if (now === name || kept.getItem(now) === null) kept.setItem(now, own);
-      if (now !== name && kept.getItem(now) === own) kept.removeItem(name);
+      if (now === name || kept.getItem(now) === null) kept.setItem(now, moved);
+      if (now !== name && kept.getItem(now) === moved) kept.removeItem(name);
     }
     kept.setItem(MOVED, move);
   } catch {

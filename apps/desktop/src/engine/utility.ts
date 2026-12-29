@@ -46,6 +46,8 @@ export interface EngineReady {
   type: "ready";
   port: number;
   engineId: string;
+  /** For an engine that was copied from another Mac: the id of the first one. */
+  copiedFrom?: string;
 }
 
 /**
@@ -340,8 +342,12 @@ export function serveEngine(
       main.on("close", stop);
       main.start();
       engine.then(
-        ({ port, engineId }) => {
-          if (!stopped) main.postMessage({ type: "ready", port, engineId });
+        ({ port, engineId, copiedFrom }) => {
+          if (!stopped)
+            main.postMessage({
+              ...{ type: "ready", port, engineId },
+              ...(copiedFrom !== undefined && { copiedFrom }),
+            });
         },
         (error: unknown) => {
           const port = takenPort(error);

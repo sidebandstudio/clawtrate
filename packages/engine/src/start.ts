@@ -101,7 +101,6 @@ import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { askedUpdates } from "./asked-update.ts";
 import { computerNames } from "./computer-names.ts";
 import {
-  copiedFrom,
   copiedState,
   endCopiedRuns,
   keepCopiedAnswer,
@@ -328,6 +327,8 @@ export class PortTakenError extends Error {
 export interface Engine {
   port: number;
   engineId: string;
+  /** The id of the engine it is a copy of (`copied.ts`), by which its own app kept things before. */
+  copiedFrom?: string;
   /** Set for an engine that holds its record closed: it listens nowhere, and `status` says why. */
   held?: { why: "failing" | "no-copy" };
   /**
@@ -1227,7 +1228,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       copied: {
         state: copied,
-        from: () => copiedFrom(opened.db),
+        from: () => record?.copiedFrom(),
         subscribe: (changed) => {
           copyChanged.add(changed);
           return () => copyChanged.delete(changed);
@@ -1538,9 +1539,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   let closing: Promise<void> | undefined;
   let runsGoOn = () => {};
+  const from = record.copiedFrom();
   return {
     port: server.port,
     engineId: record.engineId,
+    ...(from !== undefined && { copiedFrom: from }),
     ...(own && { own }),
     pauseRuns(on) {
       const pause = (now: boolean) => {
