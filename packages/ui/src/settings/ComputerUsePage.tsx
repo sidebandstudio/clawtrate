@@ -31,7 +31,7 @@ import { Avatar } from "../Avatar.tsx";
 import { runsComputer } from "../access.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "../bots/MacLevel.tsx";
-import { MAC_CHANGE_WORDS, readSince, useMacChange } from "../bots/mac-change.ts";
+import { isElsewhere, MAC_CHANGE_WORDS, useMacChange } from "../bots/mac-change.ts";
 import { answerLost } from "../connections/words.ts";
 import { useAnnouncer } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -60,7 +60,7 @@ import {
 import { addLinkWords } from "../link-words.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
 import { CoveredBot } from "../settings-close.ts";
-import { botListStamp, screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
+import { botListStamp, sameShown, screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import { liveRead } from "../task-model.ts";
 import mark from "../assets/logo-mark.png";
 import type { OpenTask } from "./BotTeams.tsx";
@@ -799,6 +799,66 @@ function macTasksApart(tasks: AllowedTask[]): Map<string, string> {
   return apart;
 }
 
+/** Why a task still stands there after Remove: refused, or with no answer, so nobody knows yet. */
+type NotRemoved = "failed" | "unsure";
+
+/**
+ * Remove of a task's own yes, and what became of each that got no plain answer, by its key. Kept by
+ * the page: the row goes with the yes, and could then no longer say that it is gone. The task's own
+ * field tells, never its row, which a bot turned on for all its tasks loses too.
+ */
+function useTaskRemovals(mac: string, announce: (text: string) => void) {
+  const bridge = useBridge();
+  const { connection, discovery, bots, tasksByBot } = useClawtrateState();
+  const [left, setLeft] = useState<
+    Readonly<Record<string, { at: ShownStamp; why: NotRemoved } | undefined>>
+  >({});
+  useEffect(() => {
+    const may = (key: string) =>
+      Object.values(tasksByBot).some((tasks) =>
+        tasks.some((task) => task.key === key && task.mayUseMac === true),
+      ) || bots.some((bot) => bot.settledMac?.some((task) => task.key === key));
+    const read = liveRead(discovery.tasksRead, connection) ? discovery.tasksRead : null;
+    const next = { ...left };
+    const said: string[] = [];
+    for (const [key, one] of Object.entries(left)) {
+      if (one === undefined) continue;
+      if (isElsewhere(connection, one.at)) delete next[key];
+      // Only an engine that tells this device of each task's yes can say what became of one.
+      else if (read === null || connection.macTaskAccess !== true) continue;
+      else if (!may(key)) {
+        delete next[key];
+        if (one.why === "unsure") said.push(W.removed);
+      } else if (one.why === "unsure" && !sameShown(read, one.at)) {
+        next[key] = { ...one, why: "failed" };
+        said.push(W.failed);
+      } else continue;
+    }
+    if (Object.keys(left).every((key) => next[key] === left[key])) return;
+    setLeft(next);
+    for (const words of said) announce(words);
+  }, [left, connection, discovery.tasksRead, bots, tasksByBot, announce]);
+  return {
+    why: (key: string): NotRemoved | null => {
+      const one = left[key];
+      return one === undefined || isElsewhere(connection, one.at) ? null : one.why;
+    },
+    async remove(key: string): Promise<void> {
+      const at = shownStamp(connection);
+      setLeft(({ [key]: _before, ...rest }) => rest);
+      try {
+        const stamp = await screenStamp(bridge, at);
+        await bridge.invoke({ type: "endTaskMac", key, stamp });
+      } catch (error) {
+        const lost = answerLost(error);
+        setLeft((all) => ({ ...all, [key]: { at, why: lost ? "unsure" : "failed" } }));
+        return announce(lost ? MAC_CHANGE_WORDS.unsure(mac) : W.failed);
+      }
+      announce(W.removed);
+    },
+  };
+}
+
 /** One of those tasks, and Remove, which leaves the bot's switch and its other tasks as they are. */
 function TaskAccessRow({
   bot,
@@ -806,7 +866,8 @@ function TaskAccessRow({
   settled = false,
   apart = "",
   mac,
-  announce,
+  why,
+  onRemove,
   onOpen,
   heading,
 }: AllowedTask & {
@@ -815,22 +876,14 @@ function TaskAccessRow({
   mac: string;
   /** Null where this window has no chat to show. */
   onOpen: OpenTask | null;
-  announce: (text: string) => void;
+  /** Why it is still there after Remove; null where nothing was tried. */
+  why: NotRemoved | null;
+  onRemove: () => Promise<void>;
   /** The bots' heading, which takes the keyboard when the row goes with it. */
   heading: RefObject<HTMLHeadingElement | null>;
 }) {
-  const bridge = useBridge();
-  const state = useClawtrateState();
-  const { connection } = state;
+  const { connection } = useClawtrateState();
   const [busy, setBusy] = useState(false);
-  // One that didn't go through; with no answer, where it was asked, until the bots are read again.
-  const [failed, setFailed] = useState<true | ShownStamp | null>(null);
-  useEffect(() => {
-    // Still listed then, it wasn't removed.
-    if (failed === null || failed === true || readSince(state, failed) === null) return;
-    setFailed(true);
-    announce(W.failed);
-  }, [failed, state, announce]);
   const row = useRef<HTMLSpanElement>(null);
   useLayoutEffect(
     () => () => {
@@ -841,33 +894,19 @@ function TaskAccessRow({
   const remove = () => {
     // Never `disabled` while it saves: that would drop the keyboard from the row.
     if (busy) return;
-    setFailed(null);
     setBusy(true);
-    const at = shownStamp(connection);
-    screenStamp(bridge, at)
-      .then((stamp) => bridge.invoke({ type: "endTaskMac", key: task.key, stamp }))
-      .then(
-        () => announce(W.removed),
-        (error: unknown) => {
-          const lost = answerLost(error);
-          setFailed(lost ? at : true);
-          announce(lost ? MAC_CHANGE_WORDS.unsure(mac) : W.failed);
-        },
-      )
-      .finally(() => setBusy(false));
+    void onRemove().finally(() => setBusy(false));
   };
   const title = railTaskTitle(task);
   const which = [title, bot.name, apart].filter(Boolean).join(", ");
-  const why = failed === null || failed === true ? W.failed : MAC_CHANGE_WORDS.unsure(mac);
-  const failure = apart ? `${why} ${sentence(apart[0]!.toUpperCase() + apart.slice(1))}` : why;
+  const words = why === "unsure" ? MAC_CHANGE_WORDS.unsure(mac) : W.failed;
+  const failure = apart ? `${words} ${sentence(apart[0]!.toUpperCase() + apart.slice(1))}` : words;
   return (
     <SettingsRow
       icon={<Avatar bot={bot} />}
       title={title}
       line={
-        failed !== null
-          ? failure
-          : W.taskLine(bot.name, mac, bot.macLevel === "view", apart, settled)
+        why !== null ? failure : W.taskLine(bot.name, mac, bot.macLevel === "view", apart, settled)
       }
       testId={`computer-use-task-${task.key}`}
     >
@@ -1017,6 +1056,7 @@ export function ComputerUsePage({
   const apart = macTasksApart(allowedTasks);
   const mac = availableMac(connection);
   const shown = macOf(connection);
+  const removals = useTaskRemovals(shown, announce);
   const listed = macBots(bots);
   const own = onOwnMac(state, bridge);
   // Said only once this Mac's engine has given its bots: there are none, or all work elsewhere.
@@ -1133,7 +1173,8 @@ export function ComputerUsePage({
                   settled={settled}
                   apart={apart.get(task.key)}
                   mac={shown}
-                  announce={announce}
+                  why={removals.why(task.key)}
+                  onRemove={() => removals.remove(task.key)}
                   // A settled task opens only by reopening it, which a look at its access never does.
                   onOpen={settled ? null : openTask}
                   heading={botsHead}

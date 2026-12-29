@@ -1,7 +1,13 @@
 // A change of what a bot may do on the Mac its engine runs on, and what its row says of one that
 // didn't go through (#7303). An answer lost with the connection says nothing either way, so nothing
 // is said to have failed: the engine's own list, once it is read again, tells.
-import type { Bot, BridgeCommand, ClawtrateState, MacLevel } from "@clawtrate/core";
+import type {
+  Bot,
+  BridgeCommand,
+  ClawtrateState,
+  ConnectionState,
+  MacLevel,
+} from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { answerLost } from "../connections/words.ts";
@@ -27,11 +33,15 @@ const cameTo = (now: Access, wish: MacWish): boolean =>
     ? (now.canUseMac === true) === wish.canUseMac
     : now.macLevel === wish.macLevel;
 
-/** One that failed, with the access it left as it was, or one with no answer, asked at `at`. */
-type Left = { botId: string } & (
+/** One that failed, with the access it left as it was, or one with no answer; both asked at `at`. */
+type Left = { botId: string; at: ShownStamp } & (
   | { was: Access }
-  | { at: ShownStamp; wish: MacWish; done: () => void }
+  | { wish: MacWish; done: () => void }
 );
+
+/** Whether the app is on another engine now than the one a change was asked at. */
+export const isElsewhere = ({ gatewayId }: Pick<ConnectionState, "gatewayId">, at: ShownStamp) =>
+  gatewayId !== null && gatewayId !== at.gatewayId;
 
 /** Where the engine's bots were read, once that is on a connection since `at`; null until then. */
 export function readSince(
@@ -51,10 +61,13 @@ export function useMacChange(bots: readonly Bot[], mac: string, announce: (text:
   /** What a change of `bot` that didn't go through leaves behind; `done` if it did after all. */
   const refused = (bot: Bot, wish: MacWish, error: unknown, at: ShownStamp, done: () => void) => {
     const lost = answerLost(error);
-    setLeft({ botId: bot.id, ...(lost ? { at, wish, done } : { was: bot }) });
+    setLeft({ botId: bot.id, at, ...(lost ? { wish, done } : { was: bot }) });
     announce(lost ? W.unsure(mac) : W.failed);
   };
+  // Another engine's bot of that id is another bot: nothing of it is said there, and it is forgotten.
+  const elsewhere = left !== null && isElsewhere(connection, left.at);
   useEffect(() => {
+    if (elsewhere) return setLeft(null);
     const now = left && bots.find(({ id }) => id === left.botId);
     if (!left || !now) return;
     if ("was" in left) {
@@ -62,14 +75,11 @@ export function useMacChange(bots: readonly Bot[], mac: string, announce: (text:
       if (now.canUseMac !== left.was.canUseMac || now.macLevel !== left.was.macLevel) setLeft(null);
       return;
     }
-    // Another engine's bot of that id says nothing of this change.
-    if (connection.gatewayId !== null && connection.gatewayId !== left.at.gatewayId)
-      return setLeft(null);
     if (cameTo(now, left.wish)) {
       setLeft(null);
       left.done();
     } else if (readSince({ connection, discovery }, left.at) !== null) {
-      setLeft({ botId: left.botId, was: now });
+      setLeft({ botId: left.botId, at: left.at, was: now });
       announce(W.failed);
     }
   });
@@ -79,7 +89,7 @@ export function useMacChange(bots: readonly Bot[], mac: string, announce: (text:
     clear: () => setLeft(null),
     /** What the bot's row says in place of its own words. */
     line: (botId: string): string | null =>
-      left?.botId !== botId ? null : "was" in left ? W.failed : W.unsure(mac),
+      elsewhere || left?.botId !== botId ? null : "was" in left ? W.failed : W.unsure(mac),
     /** Sends the one write of a press, from a screen drawn at `at`; `done` once it is so. */
     change(
       bot: Bot,

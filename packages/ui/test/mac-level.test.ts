@@ -248,7 +248,7 @@ const back = (engine = "engine-1"): Partial<ClawtrateState> => {
       ...{ ...read, status: "connected", engine: true, computer: "this Mac", scopes: OWNER },
       ...{ canOperate: true, canManage: true, macTaskAccess: true },
     },
-    discovery: { ...initialState.discovery, status: "ready", botsRead: read },
+    discovery: { ...initialState.discovery, status: "ready", botsRead: read, tasksRead: read },
   };
 };
 const away = (): Partial<ClawtrateState> => {
@@ -318,6 +318,87 @@ describe("#7303: a change of Mac access whose answer was lost", () => {
     expect(shown.text()).not.toContain(UNSURE);
     expect(shown.text()).not.toContain(W.failed);
     expect(shown.said).toEqual([UNSURE]);
+  });
+
+  it("#7303: a refusal stays with its own engine, also one that was uncertain first", async () => {
+    const refused = await show([OFF], page, { refuses: true });
+    await refused.press(row(refused, "pip"));
+    expect(count(refused.text(), W.failed)).toBe(1);
+    // A bot of the same id and the same access, on another Mac.
+    await refused.now([OFF], back("engine-2"));
+    expect(refused.text()).not.toContain(W.failed);
+    await refused.now([OFF], back());
+    expect(refused.text()).not.toContain(W.failed);
+    await act(() => tree!.unmount());
+
+    const lost = await show([OFF], page, { loses: true });
+    await lost.press(row(lost, "pip"));
+    await lost.now([OFF], back());
+    expect(count(lost.text(), W.failed)).toBe(1);
+    await lost.now([OFF], back("engine-2"));
+    expect(lost.text()).not.toContain(W.failed);
+    expect(lost.said).toEqual([UNSURE, W.failed]);
+  });
+
+  /** June, who asks everywhere but in one task, with Remove for that one pressed. */
+  async function removed(how: { loses?: boolean; refuses?: boolean }) {
+    const task = (more: Partial<Task> = {}) =>
+      ({ key: "beds", botId: "june", title: "Beds", createdAt: 1, ...more }) as Task;
+    const tasks = (more?: Partial<Task>) => ({ tasksByBot: { june: [task(more)] } });
+    const HAS = { mayUseMac: true } as const;
+    const shown = await show([JUNE], page, how);
+    const before = back();
+    const at = { gatewayId: "engine-1", target: 1, connectedAt: 1 };
+    await shown.now([JUNE], {
+      ...tasks(HAS),
+      connection: { ...before.connection!, ...at },
+      discovery: { ...before.discovery!, botsRead: at, tasksRead: at },
+    });
+    const listed = () =>
+      shown.find((node) => node.props["data-testid"] === "computer-use-task-beds").length > 0;
+    const [remove] = shown.find(
+      (node) =>
+        node.type === "button" && String(node.props["aria-label"]).startsWith("Remove access from"),
+    );
+    await shown.press(remove);
+    return { ...shown, listed, tasks, HAS };
+  }
+
+  it("#7303: a task's yes whose removal got no answer is said to be gone once the tasks are read again", async () => {
+    const at = await removed({ loses: true });
+    expect(at.said).toEqual([UNSURE]);
+    expect(count(at.text(), UNSURE)).toBe(1);
+    await at.now([JUNE], { ...at.tasks(), ...back() });
+    expect(at.listed()).toBe(false);
+    expect(at.said).toEqual([UNSURE, computerUseWords.removed]);
+  });
+
+  it("#7303: it is said to have failed while the task still has its yes, also once the bot may use the Mac in all its tasks", async () => {
+    const still = await removed({ loses: true });
+    await still.now([JUNE], { ...still.tasks(still.HAS), ...back() });
+    expect(count(still.text(), W.failed)).toBe(1);
+    expect(still.said).toEqual([UNSURE, W.failed]);
+    await act(() => tree!.unmount());
+
+    // Its row goes with the bot's own yes, which removed nothing.
+    const all = await removed({ loses: true });
+    await all.now([{ ...JUNE, canUseMac: true }], { ...all.tasks(all.HAS), ...back() });
+    expect(all.listed()).toBe(false);
+    expect(all.said).toEqual([UNSURE, W.failed]);
+  });
+
+  it("#7303: another engine's task of the same key says nothing of a removal, refused or uncertain", async () => {
+    for (const how of [{ loses: true }, { refuses: true }]) {
+      const at = await removed(how);
+      const said = [...at.said];
+      await at.now([JUNE], { ...at.tasks(at.HAS), ...back("engine-2") });
+      expect(at.listed()).toBe(true);
+      expect(at.text()).not.toContain(UNSURE);
+      expect(at.text()).not.toContain(W.failed);
+      await at.now([JUNE], { ...at.tasks(), ...back("engine-2") });
+      expect(at.said).toEqual(said);
+      await act(() => tree!.unmount());
+    }
   });
 
   it("#7303: a refusal is still one at once, and goes with a change made elsewhere", async () => {
