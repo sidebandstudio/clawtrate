@@ -8,6 +8,7 @@ import { entryValue } from "../src/kept-drafts.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { Composer, type Notice } from "../src/Composer.tsx";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
+import { setReadingAsk } from "../src/work/reading-ask.ts";
 import {
   act,
   bridgeFor,
@@ -55,7 +56,7 @@ const ON_ENGINE = { gatewayId: null, tasks: [], open() {}, bot: () => null, engi
 
 /** Ada's task's composer, drawn anew each time it is opened; `sends` answers its sends instead. */
 function composerOf(
-  { me, ada, key }: { me: Peer; ada: string; key: string },
+  { me, ada, key, appId }: { me: Peer; ada: string; key: string; appId?: string },
   sends?: (command: Sent) => Promise<unknown>,
 ) {
   const real = bridgeFor(me);
@@ -76,6 +77,7 @@ function composerOf(
       gateway: `engine:${key}`,
       gatewayId: state.connection.gatewayId,
       taskKey: key,
+      appId,
       transcript: state.transcripts[key],
       connected: true,
       notesHost: {} as HTMLElement,
@@ -121,6 +123,12 @@ function composerOf(
     edit: () =>
       tree.root.findAll((node) => node.type === "button" && node.props.children === "Edit")[0],
     menu: () => tree.root.findAllByProps({ role: "menuitem" }),
+    async choose(query: string) {
+      await this.type(query);
+      const row = () => tree.root.findAllByProps({ "data-name": query.slice(1) })[0];
+      await waitUntil(() => row() !== undefined, `${query} in the list`);
+      await act(() => (row()!.props.onClick as () => void)());
+    },
     waiting: () =>
       tree.root.findAll(
         (node) =>
@@ -133,6 +141,10 @@ function composerOf(
       await waitUntil(() => row() !== undefined, `${name} in the @ list`);
       await act(() => (row()!.props.onClick as () => void)());
     },
+    chooseBo() {
+      return this.choose("@Bo");
+    },
+    skill: () => tree.root.findAllByProps({ "data-testid": "token-chip" })[0]?.props["data-kind"],
     openSendMenu: () =>
       act(() => {
         const send = tree.root.findAllByProps({ "data-testid": "send" })[0]!;
@@ -311,6 +323,75 @@ describe("the bot a half-written message goes to (#4324)", () => {
     expect(items).toEqual([]);
     await box.leave();
   });
+
+  it("#7143: Up then Return cannot send the previous message past the bot just chosen", async () => {
+    const world = await adaAndBo();
+    const { me, key } = world;
+    await me.apply({ type: "sendMessage", key, mode: "auto", attachmentIds: [], text: "For Ada." });
+    await until(me.client, (state) => state.transcripts[key]?.items[0]);
+    const box = composerOf(world);
+    await box.open();
+    await box.chooseBo();
+    await box.press("ArrowUp");
+    expect([box.chip(), box.text()]).toEqual(["Bo", ""]);
+    await box.press("Enter");
+    expect(box.sent).toHaveLength(0);
+    await box.type(WORDS);
+    await box.press("Enter");
+    expect(box.sent[0]).toMatchObject({ handTo: world.bo, text: WORDS });
+    await box.leave();
+  });
+
+  it("#7143: Up keeps the skill chosen from the bot's menu with no words in the box", async () => {
+    const world = await adaAndBo([
+      { type: "commands", commands: [{ kind: "skill", name: "plan" }] },
+      { type: "say", pieces: ["Hello."] },
+    ]);
+    const { me, key } = world;
+    await me.apply({ type: "sendMessage", key, mode: "auto", attachmentIds: [], text: WORDS });
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+    const box = composerOf(world);
+    await box.open();
+    await box.choose("/plan");
+    expect([box.skill(), box.text()]).toEqual(["skill", ""]);
+    await box.press("ArrowUp");
+    expect([box.skill(), box.text()]).toEqual(["skill", ""]);
+    await box.leave();
+  });
+
+  it.each(["task", "app", "open file", "spaces"])(
+    "#7143: Up checks what is beside the words before recall with %s in the box",
+    async (choice) => {
+      const world = await adaAndBo();
+      const { me, key } = world;
+      await me.apply({ type: "sendMessage", key, mode: "auto", attachmentIds: [], text: WORDS });
+      await until(me.client, (state) => state.transcripts[key]?.items[0]);
+      const home = `engine:${key}|${key}`;
+      if (choice === "task") storage.set(`clawtrate.draft-tasks.${home}`, '["another"]');
+      if (choice === "open file")
+        setReadingAsk({
+          gatewayId: me.client.state.connection.gatewayId,
+          taskKey: key,
+          page: null,
+          chip: false,
+          slot: null,
+          file: { key: "f", name: "plan.pdf", type: "application/pdf", bytes: 2 },
+          attach: () => new Promise(() => {}),
+          onSent() {},
+        });
+      const box = composerOf(choice === "app" ? { ...world, appId: "garden" } : world);
+      await box.open();
+      try {
+        if (choice === "spaces") await box.type("   ");
+        const before = box.text();
+        await box.press("ArrowUp");
+        expect(box.text()).toBe(choice === "spaces" ? WORDS : before);
+      } finally {
+        await box.leave();
+        setReadingAsk(null);
+      }
+    },
+  );
 
   it("#4324: the up arrow brings a sent message back with the bot it went to", async () => {
     const world = await adaAndBo();

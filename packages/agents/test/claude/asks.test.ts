@@ -28,10 +28,12 @@ import {
   QUIET_TOOLS,
   SKILL_COMMAND_ASKS,
 } from "../../src/claude/asks.ts";
+import { queryOptions } from "../../src/claude/launch.ts";
 import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
 import { OpenWork } from "../../src/settle.ts";
 import type { Reach } from "../../src/there.ts";
 import { codexFolder } from "../codex-folder.ts";
+import { GONE, KEPT, otherFolder } from "../other-folder.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
 
@@ -2036,3 +2038,58 @@ describe("#5833: the one place a call reads or searches, on its card", () => {
     expect(events).toEqual([]);
   });
 });
+
+it.each([
+  ["with full access", "full-access", [], false],
+  ["with full access, asking first about commands", "full-access", ["shell"], true],
+  ["asking before changes", "ask", [], true],
+] as const)(
+  "#6589: Claude Code holds a command that deletes another folder until the person answers: %s",
+  async (_, permissionMode, askFirst, holds) => {
+    const { root, bot, command, deletes, there } = otherFolder();
+    const events: AgentEvent[] = [];
+    const asks = new Asks(
+      (event) => events.push(event),
+      ...([permissionMode === "ask", undefined, bot, undefined, undefined, undefined] as const),
+      ...([false, false, askFirst, undefined, false, join(root, "home")] as const),
+    );
+    const started = queryOptions(
+      { cwd: bot, instructions: "", env: {}, permissionMode, askFirst },
+      "claude",
+      {
+        canUseTool: (tool, input, more) => asks.decide("t", tool, input, more),
+        beforeTool: (input) => asks.beforeTool("t", input),
+        stderr: () => {},
+      },
+    );
+    // As Claude Code goes about a call: its hooks first, then its mode, unless a hook has it ask.
+    const input = { command };
+    const call = {
+      ...{ hook_event_name: "PreToolUse", session_id: "s", transcript_path: "/nowhere", cwd: bot },
+      ...{ tool_name: "Bash", tool_input: input, tool_use_id: "tool-1" },
+    } as HookInput;
+    const said: unknown[] = [];
+    for (const { hooks } of started.hooks?.PreToolUse ?? [])
+      for (const hook of hooks)
+        said.push(await hook(call, "tool-1", { signal: new AbortController().signal }));
+    const asksHere =
+      started.permissionMode !== "bypassPermissions" ||
+      JSON.stringify(said).includes('"permissionDecision":"ask"');
+    expect(asksHere).toBe(holds);
+    if (!asksHere) {
+      deletes();
+      expect([events, there()]).toEqual([[], GONE]);
+      return;
+    }
+    const answer = started.canUseTool!("Bash", input, options(1));
+    await expect.poll(() => events).toHaveLength(1);
+    expect(events).toMatchObject([
+      { type: "request", kind: "approval", status: "open", action: { command } },
+    ]);
+    expect(there()).toEqual(KEPT);
+    asks.answer("tool-1", { optionId: "decline" });
+    const { behavior } = (await answer)!;
+    if (behavior === "allow") deletes();
+    expect([behavior, there()]).toEqual(["deny", KEPT]);
+  },
+);

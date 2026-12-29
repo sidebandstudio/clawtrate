@@ -49,6 +49,7 @@ import {
 import { askingFrom, noBriefSql, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
+import { forgetAgain, keepAgain, sentAgain } from "./turns/again-kept.ts";
 import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
@@ -890,6 +891,7 @@ export function stateView(
           }),
       );
     },
+    sentAgain: (messageId) => sentAgain(db, messageId),
     broughtFrom: (taskId) => broughtFrom(db, taskId),
     anewFrom: (taskId) => anewFrom(db, taskId),
     membersIn: (taskId) =>
@@ -1203,6 +1205,8 @@ export const PROJECTORS: Record<string, Projector> = {
     passGoogleRead(db, event.payload.checkInId, event.taskId);
     if (handed !== undefined) handOff(db, event, handed);
     if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);
+    if (typeof event.payload.again === "string")
+      keepAgain(db, text(event, "messageId"), event.payload.again);
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
@@ -1321,10 +1325,17 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_PROJECTORS,
   "task.deleted"(db, event, beside) {
     keepTeamOrigins(db, "?", String(event.taskId));
+    forgetAgain(db, "SELECT id FROM messages WHERE task_id = ?", String(event.taskId));
     TASK_PROJECTORS["task.deleted"]!(db, event, beside);
   },
   "bot.purged"(db, event, beside) {
-    keepTeamOrigins(db, "SELECT id FROM tasks WHERE bot_id = ?", String(event.payload.botId));
+    const its = "SELECT id FROM tasks WHERE bot_id = ?";
+    keepTeamOrigins(db, its, String(event.payload.botId));
+    forgetAgain(
+      db,
+      `SELECT id FROM messages WHERE task_id IN (${its})`,
+      String(event.payload.botId),
+    );
     BOT_PROJECTORS["bot.purged"]!(db, event, beside);
   },
   ...MAKE_PROJECTORS,

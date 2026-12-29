@@ -123,6 +123,25 @@ export function refusalOver(
   return limit === null || !limit.pause || !limit.held || limit.tokens > refused.tokens;
 }
 
+/**
+ * What a task says once its bot has reached its weekly limit: that its new work is paused, and until
+ * when, or that it can go on, as the engine's line in its main chat says. Null below the limit, once
+ * the week has turned, and where the limit isn't held or the week isn't known.
+ */
+export function limitReachedNote(
+  bot: Pick<Bot, "name" | "weekLimit">,
+  week: BotWeek | null,
+  now: number,
+): string | null {
+  const limit = limitNow(bot, week, now);
+  if (limit === null || !limit.held || week === null) return null;
+  if (now >= week.resetsAt || !past(week, limit.tokens)) return null;
+  const then = limit.pause
+    ? `New work is paused until ${weekEnds(week.resetsAt)}.`
+    : "It can go on: this is only a warning.";
+  return `${bot.name} has used its ${fullCount(limit.tokens)} tokens this week ${WEEK_LIMIT_WORDS.across}. ${then}`;
+}
+
 /** Runs this week that couldn't be counted, whole or in part. */
 const uncounted = (week: Pick<BotWeek, "unreported" | "partly">) => week.unreported + week.partly;
 /** "At least " before what was used, whenever something couldn't be counted. */
