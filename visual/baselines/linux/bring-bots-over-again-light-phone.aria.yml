@@ -26,6 +26,7 @@
   - button "Back"
   - heading "From OpenClaw" [level=2]
   - button "Close"
+  - paragraph: Clawtrate couldn't check for routines, so none will come over.
   - paragraph: Runs on
   - list:
     - listitem:

@@ -18,6 +18,7 @@ import {
   type ImportHome,
   type ImportProduct,
   type ImportResult,
+  type ImportRoutineWarning,
   type ImportStamp,
   type ReadStamp,
   type ReviewedStart,
@@ -57,6 +58,7 @@ export function listedPictures(sources: readonly string[]): Record<string, strin
 
 /** A home the engine found, with its bots once read; `bots` is null for one it couldn't read. */
 export type FoundHome = {
+  routineWarning?: ImportRoutineWarning;
   id: string;
   product: ImportProduct;
   /** Its folder's name, which names a home that isn't its product's default. */
@@ -336,7 +338,11 @@ async function previewed(
     const preview = await inTime(
       bridge.invoke({ type: "importPreview", home: id, ...(path === undefined ? {} : { path }) }),
     );
-    return { ...at, bots: preview.bots };
+    return {
+      ...at,
+      bots: preview.bots,
+      ...(preview.routineWarning && { routineWarning: preview.routineWarning }),
+    };
   } catch {
     unanswered?.(id);
     return { ...at, bots: null };
@@ -643,7 +649,7 @@ export function noticeOf(run: BringRun | null): { text: string; partway: boolean
   }
   if (results.some((bot) => bot.refused !== undefined))
     return { text: BRING_WORDS.noticeRefused(here, run.bots.length), partway: true };
-  const { total } = leftGroups(leftOf(results), run.product);
+  const { total } = leftGroups(leftOf(results), run.product, run.result.routineWarning);
   return { text: BRING_WORDS.noticeDone(here, run.product, total), partway: false };
 }
 

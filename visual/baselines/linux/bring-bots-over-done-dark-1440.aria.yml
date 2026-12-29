@@ -58,7 +58,8 @@
       - paragraph: 2 routines, paused · 1 skill
       - button "Open"
     - listitem:
-      - button "174 things stayed behind"
+      - button "176 things stayed behind"
+  - paragraph: 2 routines stay in OpenClaw because their bots aren't there any more.
   - paragraph: Routines are paused so nothing runs twice. Turn them on here once they're off in OpenClaw.
   - button "Undo"
   - button "Done"
