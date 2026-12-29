@@ -14,7 +14,7 @@ import {
 // prettier-ignore
 const EVERY: Record<Kind, 0> = {
   connect: 0, disconnect: 0, nameGateway: 0,
-  otherComputerRead: 0, otherComputerConnect: 0, otherComputerCancel: 0, otherComputerUse: 0, otherComputerForget: 0, otherComputerRename: 0,
+  otherComputerRead: 0, otherComputerConnect: 0, otherComputerCancel: 0, otherComputerUse: 0, otherComputerForget: 0, otherComputerSave: 0, otherComputerRename: 0,
   useBotHome: 0, retryBotHome: 0,
   backgroundEngineCheck: 0, backgroundEngineCancel: 0, backgroundEngineLook: 0, backgroundEngineLoginItems: 0, backgroundEngineStart: 0, backgroundEngineUpdate: 0, backgroundEngineLetIn: 0, backgroundEngineNewKey: 0, backgroundEngineBack: 0, backgroundEngineSharingOff: 0, backgroundEngineConnect: 0, backgroundEngineWithout: 0, backgroundEngineRemove: 0,
   otherComputerPhoneCode: 0, otherComputerLocalNetwork: 0, phoneWifiCode: 0, phoneWifiOn: 0, phoneAddressCode: 0, phoneRemove: 0, sharingOff: 0, engineKeyRenew: 0, phoneTailscaleCode: 0, phoneTailscaleOff: 0, phoneTailscaleLook: 0, machinesFound: 0, machineAdd: 0,
@@ -41,7 +41,7 @@ const EVERY: Record<Kind, 0> = {
   readSentPicture: 0, readFileChunk: 0, releaseFile: 0, refreshRoutines: 0, readBotRoutines: 0,
   readRoutineRuns: 0, readRoutineHistory: 0, readOldRuns: 0, readRoutineTeam: 0, confirmRoutineTeam: 0, readUnreadRoutines: 0, keepRoutine: 0, readCalendarRuns: 0, readRunConversation: 0, createRoutine: 0,
   checkRoutineCreate: 0, readRoutineFiles: 0, addRoutineFile: 0, checkRoutineUpdate: 0, readRoutine: 0, updateRoutine: 0,
-  setRoutineEnabled: 0, runRoutineNow: 0, removeRoutine: 0, restoreRoutine: 0,
+  setRoutineEnabled: 0, setRoutineSkip: 0, runRoutineNow: 0, removeRoutine: 0, restoreRoutine: 0,
   createBriefRoutine: 0, readRoutineCreate: 0, updateBriefRoutine: 0,
   refreshAccounts: 0, checkClaudeCode: 0, useClaudeCode: 0, undoClaudeCode: 0, claudeCodeMoves: 0,
   signInClaudeCode: 0, cancelClaudeCodeSignIn: 0, setUpClaudeCode: 0,
