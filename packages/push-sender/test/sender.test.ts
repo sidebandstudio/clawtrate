@@ -3,6 +3,7 @@
 import { createECDH, randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -37,7 +38,7 @@ async function setUp() {
   let time = 1_000_000;
   const now = () => time;
   const apns = createApns({ key: apnsStandIn.key, origins: apnsStandIn.origins, now });
-  const store = openStore(join(tempDir("push-sender-"), "push.db"));
+  const store = openStore(join(tempDir("push-sender-"), "push.db"), now);
   const lines: string[] = [];
   const handler = createHandler({ store, apns, now, log: (line) => lines.push(line) });
   onTestFinished(async () => {
@@ -80,6 +81,121 @@ async function setUp() {
 }
 
 describe("the push sender", () => {
+  it("#7457: old addresses stay alerts and a token alone cannot retrieve a widget", async () => {
+    const path = join(tempDir("push-sender-"), "push.db");
+    const old = new DatabaseSync(path);
+    old.exec(
+      "CREATE TABLE devices (address TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, environment TEXT NOT NULL)",
+    );
+    old.prepare("INSERT INTO devices VALUES (?, ?, ?)").run("old", TOKEN, "production");
+    old.close();
+    const store = openStore(path);
+    onTestFinished(() => store.close());
+    expect(store.find("old")).toEqual({
+      token: TOKEN,
+      environment: "production",
+      purpose: "alerts",
+    });
+    const device = { token: TOKEN, environment: "production", purpose: "widgets" } as const;
+    const address = store.register(device, "old")!;
+    expect(address).not.toBe("old");
+    store.keep(address, "abcd");
+    const fresh = store.register(device)!;
+    expect(fresh).not.toBe(address);
+    expect(store.widgets(fresh)).toBeUndefined();
+    expect(store.widgets(address)).toBeUndefined();
+    expect(store.find("old")?.purpose).toBe("alerts");
+  });
+
+  it("#7457: keeps only the latest sealed widgets, for a week, and sends just a reload", async () => {
+    const { post, register, pass, apnsStandIn, lines, moment } = await setUp();
+    const phone = { apnsToken: TOKEN, environment: "development" };
+    const address = await register({ ...phone, for: "widgets" });
+    const read = () => post("/widgets", { address });
+    const sealed = randomBytes(48 * 1024).toString("base64url");
+    expect((await post("/register", { ...phone, for: "unknown" })).status).toBe(400);
+    expect((await post("/widgets", {})).status).toBe(400);
+    expect((await post("/widgets", { address: TOKEN })).status).toBe(410);
+    expect((await read()).status).toBe(204);
+    for (const body of [
+      moment(address),
+      { address, sealed: "x" },
+      { address, sealed: sealed + "AA" },
+      { address, sealed: "a/b=" },
+    ])
+      expect((await post("/", body)).status).toBe(400);
+    expect((await post("/", { address, sealed })).status).toBe(200);
+    expect(await (await read()).json()).toEqual({ sealed });
+    expect(apnsStandIn.pushed[0]?.payload).toEqual({ aps: { "content-changed": true } });
+    expect(apnsStandIn.pushed[0]?.headers).toMatchObject({
+      "apns-topic": "dev.clawtrate.mobile.push-type.widgets",
+      "apns-push-type": "widgets",
+      "apns-priority": "5",
+    });
+    expect((await post("/", { address, sealed: "abcd" })).status).toBe(200);
+    expect((await post("/", { address })).status).toBe(429);
+    pass(PUSH_WINDOW_MS);
+    expect((await post("/", { address })).status).toBe(200);
+    expect(await (await read()).json()).toEqual({ sealed: "abcd" });
+    pass(7 * 86400_000 - PUSH_WINDOW_MS);
+    expect((await read()).status).toBe(204);
+    apnsStandIn.answerNext(410, "Unregistered");
+    expect((await post("/", { address, sealed })).status).toBe(410);
+    expect((await read()).status).toBe(410);
+    expect(lines).toEqual([GONE_LINE]);
+  });
+
+  it("#108: only starts with a start token, alerts when waiting and ends with the final state", async () => {
+    const { register, post, apnsStandIn, pass } = await setUp();
+    const phone = { apnsToken: TOKEN, environment: "development" };
+    const start = await register({ ...phone, for: "activity-start" });
+    const address = await register({ ...phone, for: "activity" });
+    const attributes = { engineId: "engine", botId: "bot", taskId: "task" };
+    const update = { address, event: "update", state: "working", since: 900.5, ...attributes };
+    for (const bad of [
+      { address: start },
+      { event: "start" },
+      { event: "end" },
+      { state: "done" },
+      { state: "words" },
+      { since: -1 },
+      { since: "soon" },
+      { taskId: "" },
+      { alert: "words" },
+    ])
+      expect((await post("/", { ...update, ...bad })).status).toBe(400);
+    for (const [event, state] of [
+      ["start", "working"],
+      ["update", "needsYou"],
+      ["update", "working"],
+      ["end", "done"],
+    ]) {
+      const at = event === "start" ? start : address;
+      expect((await post("/", { ...update, event, state, address: at })).status).toBe(200);
+      const { headers, payload } = apnsStandIn.pushed.at(-1)!;
+      expect(headers).toMatchObject({
+        "apns-topic": "dev.clawtrate.mobile.push-type.liveactivity",
+        "apns-push-type": "liveactivity",
+        "apns-priority": state === "needsYou" ? "10" : "5",
+      });
+      expect(payload).toEqual({
+        aps: {
+          event,
+          timestamp: 999 + apnsStandIn.pushed.length,
+          "content-state": { state, since: 900.5 },
+          ...(event === "start" && {
+            "attributes-type": "BotActivity",
+            attributes,
+            "input-push-token": 1,
+            alert: { title: "Clawtrate", body: "Working" },
+          }),
+          ...(state === "needsYou" && { alert: { title: "Clawtrate", body: "Needs you" } }),
+        },
+      });
+      pass(1000);
+    }
+  });
+
   it("turns a token into an address, and keeps the address when the phone brings a new token", async () => {
     const { apnsStandIn, register, push } = await setUp();
     const address = await register({ apnsToken: TOKEN, environment: "production" });

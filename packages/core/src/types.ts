@@ -123,6 +123,7 @@ export type ConnectionState = {
   pushKinds?: boolean;
   /** And `botCode`, a code for the bot in a notification (its welcome's `pushBotCode`). */
   pushBotCode?: boolean;
+  pushWidgets?: boolean;
   /**
    * The engine keeps a deleted routine to put back (its welcome's `routineRestore`): Delete goes at
    * once with Undo. False on a gateway and on an engine from before: Delete asks first.

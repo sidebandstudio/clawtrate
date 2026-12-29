@@ -75,7 +75,7 @@ export function clientOf(peer: string, forwardedFor: string | string[] | undefin
 export function serve(handler: Handler, port: number): Promise<RunningSender> {
   const server = createServer((request, response) => {
     const client = clientOf(request.socket.remoteAddress ?? "", request.headers["x-forwarded-for"]);
-    // Both routes take only POST. Answered here, before a `Request` is built: it throws on methods
+    // All routes take only POST. Answered here, before a `Request` is built: it throws on methods
     // `node:http` still passes on, such as TRACE, and a throw here would stop the process.
     if (request.method !== "POST") {
       response.writeHead(405).end();
