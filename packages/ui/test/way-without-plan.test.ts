@@ -368,6 +368,27 @@ describe("what a press does", () => {
     expect(at.disabled("Try again")).toBe(true);
   });
 
+  it("#7962: after a move an ordinary failure keeps its reason and retries on the named program", async () => {
+    const error = {
+      kind: "other" as const,
+      message: "Service unavailable.",
+      subscription: "claude",
+    };
+    const at = await card({
+      run: { error, startSaid: true, reportedStartAt: ENDED - 1 },
+      claude: account("claude", { plan: "pro" }),
+      others: [FREE],
+      on: "opencode:opencode",
+    });
+    expect(at.offered()).toBe(false);
+    expect(at.text()).toContain(error.message);
+    expect(at.text()).toContain("The bot uses OpenCode on this Mac.");
+    expect(at.buttons()).toContain("Try again");
+    await at.press("Try again");
+    expect(at.sent).toMatchObject([{ retryOn: { subscription: "opencode", worksOn: null } }]);
+    expect(at.sent[0]).not.toHaveProperty("asRun");
+  });
+
   it("#7464: reopened between the move and the press, the app says the same and sends the same, once", async () => {
     // Drawn anew from the record alone: nothing of the card that moved the bot is left.
     const at = await card({ others: [[account("codex"), agent("codex")]], on: "codex:codex" });

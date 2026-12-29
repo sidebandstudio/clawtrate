@@ -25,7 +25,7 @@ import { useRetryUpdate } from "./bots/retry-update.tsx";
 import { shouldRetryAsRun, retryPlace, retryTarget } from "./bots/retry-target.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
 import { NoPlan } from "./bots/NoPlan.tsx";
-import { didAnything, NO_PLAN_WORDS, ranWithoutPlan, wayOn } from "./bots/no-plan.ts";
+import { didAnything, firstFailurePlan, NO_PLAN_WORDS, wayOn } from "./bots/no-plan.ts";
 import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { useWeekOutlasts, WeekStopped } from "./usage/WeekRetry.tsx";
@@ -803,8 +803,15 @@ function RunEndingCard({
     ? accounts.bindings.find((each) => each.botId === bot.id)
     : undefined;
   const retryOn = retryTarget(connection, bot, binding, programs.workMachines);
+  const movedAfterFailure =
+    run.error?.kind === "other" &&
+    run.failedOn === undefined &&
+    run.error.worksOn === undefined &&
+    retryOn?.worksOn === null &&
+    binding?.provider !== "claude" &&
+    ranOn(run, accounts.accounts)?.provider === "claude";
   const retryHere =
-    retryError &&
+    (retryError || movedAfterFailure) &&
     connection &&
     retryPlace(retryOn, binding, accounts.accounts, programs.workMachines, connection);
   // What a restart did to the run, from the record; an earlier engine's restart stop says only
@@ -1120,12 +1127,12 @@ function RunEndingCard({
   const replied = transcript.items.some(
     (item) => item.role === "assistant" && item.runId === run.id,
   );
-  const unpaid =
-    binding && bot.worksOn === undefined && connection
-      ? ranWithoutPlan(run, replied, { ...source, connection })
+  const firstPlan =
+    binding?.account && bot.worksOn === undefined && run.failedOn === undefined && connection
+      ? firstFailurePlan(run, replied, binding.account, { ...source, connection })
       : undefined;
-  // Moved to another since, on that card or anywhere: its Try again says what the bot runs on now.
-  const movedOn = unpaid !== undefined && binding?.account !== unpaid.id;
+  const movedOn = firstPlan !== undefined && binding?.account !== firstPlan.id;
+  const unpaid = movedOn ? undefined : firstPlan;
   // Try again: the run's message sent again, as this card's button and the used-up card's send it.
   // One whose agent was missing or wanted a sign-in goes only while the bot works as the run did, on
   // its plan and computer: its words and files go nowhere else. This app may not have heard of a
@@ -1259,16 +1266,16 @@ function RunEndingCard({
   );
   // On the engine, a first message that needs a paid plan its account hasn't got: another program.
   const way =
-    unpaid && !movedOn && connection?.status === "connected" && connection.canManage
+    unpaid && connection?.status === "connected" && connection.canManage
       ? wayOn(bot, unpaid, source, now)
       : null;
-  if (unpaid && connection && binding && (movedOn || way))
+  if (firstPlan && connection && binding && (movedOn || way))
     return (
       <NoPlan
         runId={run.id}
         chat={transcript.items.length > 0 ? taskKey : undefined}
         botName={bot.name}
-        from={unpaid}
+        from={firstPlan}
         binding={binding}
         accounts={accounts}
         connection={connection}
@@ -1747,6 +1754,9 @@ function RunEndingCard({
             <li key={line}>{line}</li>
           ))}
         </ul>
+      )}
+      {!retryError && resend && !asRan && retryHere && (
+        <p className="turn-error-reason">{retryHere}</p>
       )}
       {retryError && (
         <p className="turn-error-reason" data-testid="retry-error">
