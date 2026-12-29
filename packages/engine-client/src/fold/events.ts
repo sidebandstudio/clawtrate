@@ -174,6 +174,21 @@ function serviceCallOf({ service }: Payload): Pick<WorkItem, "service"> {
   };
 }
 
+/** What the engine says a command does: only what this app reads, as text. */
+function doesIn({ does }: Payload): Pick<WorkItem, "does"> {
+  if (typeof does !== "object" || does === null) return {};
+  const { changes, unclear, reads, said } = does as Record<string, unknown>;
+  const words = (value: unknown): value is string => typeof value === "string" && value !== "";
+  return {
+    does: {
+      ...(words(changes) && { changes }),
+      ...(unclear === true && { unclear }),
+      ...(words(reads) && { reads }),
+      ...(words(said) && { said }),
+    },
+  };
+}
+
 const MAIL_STATES = ["sending", "sent", "not-sent", "unconfirmed"] as const;
 
 const T3_OUTCOMES: ReadonlySet<unknown> = new Set<T3CallOutcome>([
@@ -343,6 +358,9 @@ const retryNow = (record: TaskRecord, { payload }: StoredEvent, now: Partial<Tur
   editTurn(record, text(payload, "turnId"), (turn) =>
     turn.retry === undefined ? turn : { ...turn, retry: { ...turn.retry, ...now } },
   );
+
+const deliveryIn = ({ payload }: StoredEvent) =>
+  payload.delivery as NonNullable<AgentRequest["delivery"]>;
 
 const editRequest = (
   record: TaskRecord,
@@ -962,6 +980,9 @@ export const PROJECT: Record<string, Projector> = {
     retryNow(record, event, {
       state: "cancelled",
       why: text(event.payload, "why") as RetryWhy,
+      ...(event.payload.week !== undefined && {
+        week: event.payload.week as NonNullable<TurnRetry["week"]>,
+      }),
     }),
   "turn.cancelled"(record, event) {
     const turnId = text(event.payload, "turnId");
@@ -1101,6 +1122,7 @@ export const PROJECT: Record<string, Projector> = {
         ? { filesRead: payload.filesRead as ReferenceRead[] }
         : {}),
       ...serviceCallOf(payload),
+      ...doesIn(payload),
     };
     // The first the engine said holds, as its projector keeps it; an event without one leaves it.
     const engine = engineCallOf(payload);
@@ -1216,6 +1238,9 @@ export const PROJECT: Record<string, Projector> = {
           ? { t3Code: payload.t3Code }
           : {}),
         ...(Array.isArray(payload.files) ? { files: payload.files as AskedFile[] } : {}),
+        ...(payload.routineTarget === "one-task" || payload.routineTarget === "new-task"
+          ? { routineTarget: payload.routineTarget }
+          : {}),
         ...(payload.toBot == null
           ? {}
           : { toBot: payload.toBot as NonNullable<AgentRequest["toBot"]> }),
@@ -1264,10 +1289,20 @@ export const PROJECT: Record<string, Projector> = {
       status: "answered",
       answer: event.payload.answer,
       answeredAt: event.occurredAt,
+      ...(event.payload.delivery !== undefined && { delivery: deliveryIn(event) }),
       ...(event.payload.answeredBy != null && {
         answeredBy: event.payload.answeredBy as NonNullable<AgentRequest["answeredBy"]>,
       }),
     })),
+  /** What became of a private answer. `reopened`: its program never got it, so it is asked again. */
+  "request.delivery": (record, event) =>
+    editRequest(record, event.payload, (request) => {
+      const delivery = deliveryIn(event);
+      if (event.payload.reopened !== true || request.status !== "answered")
+        return { ...request, delivery };
+      const { answeredAt: _, answeredBy: __, ...open } = request;
+      return { ...open, status: "open", answer: null, delivery };
+    }),
   "request.closed": (record, event) =>
     editRequest(record, event.payload, (request) =>
       request.status === "open" || request.status === "answered"

@@ -28,6 +28,7 @@ import {
   serverForm,
   SignInNeededError,
   asksNotYet,
+  NotTakenError,
   TOOL_SERVER_NAME,
   unenforced,
   untriedLine,
@@ -83,6 +84,7 @@ import {
   type EffectHandler,
   type WorkerOptions,
 } from "../worker.ts";
+import { withoutAppNext } from "../tools/app-not-made.ts";
 import { checkInText, fromBotText, fromOwnTaskText } from "../tools/record.ts";
 import { ownWritten } from "../tools/written.ts";
 import {
@@ -1339,6 +1341,10 @@ interface Running {
   asks?: { of?: ChatReadOf | undefined; said?: true };
   /** The agent's requests it is waiting on, each with the work item it names. */
   readonly asking: Map<string, AskedCall>;
+  /** The private answers it was given, by the effect that hands each over: here alone, until then. */
+  readonly privateAnswers: Map<string, RequestAnswer>;
+  /** The private answers its program takes once it has those to what it asked with them. */
+  readonly together: Set<string>;
   /** The agent's work items under way, each with the one it was made in (`WorkItemEvent.within`). */
   readonly going: Map<string, string | undefined>;
   /** It said something since it last asked: at work, not waiting. */
@@ -1435,6 +1441,8 @@ function newRunning(id: string, taskId: string): Running {
     steers: new Set(),
     ended: false,
     asking: new Map(),
+    privateAnswers: new Map(),
+    together: new Set(),
     going: new Map(),
     stirred: false,
     waits: new Map(),
@@ -1899,6 +1907,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /** The ends of the runs left as they are (`leaveEnded`), while that is on. */
   let endsLater: Map<Running, () => void> | undefined;
 
+  /** Nobody can tell of the answers `turn` holds together. A write that fails is the next start's. */
+  const unsureOf = (turn: Running): void => {
+    const requestIds = [...turn.together];
+    turn.together.clear();
+    if (requestIds.length === 0) return;
+    const said = { turnId: turn.id, requestIds, delivery: "unsure" };
+    commitAs(turn.taskId, `${turn.id}:${requestIds.join()}:unsure`, "request.delivered", said);
+  };
+
   const finish = (
     turn: Running,
     status: "finished" | "stopped" | "failed",
@@ -1990,6 +2007,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(ranModel !== undefined && { ranModel }),
       ...(ranEffort !== undefined && { ranEffort }),
     });
+    // Its program never had these, unless it is on a machine that didn't say. As the engine closes,
+    // the next start says so.
+    if ((session?.unconfirmed ?? 0) > 0) unsureOf(turn);
+    else if (!closing)
+      for (const requestId of turn.together)
+        commitAs(turn.taskId, `${turn.id}:${requestId}:forward`, "request.forward", {
+          turnId: turn.id,
+          requestId,
+        });
     // A skill the agent wrote in one program's place gets its link in the other's.
     const here = session !== undefined && session.machine === undefined;
     if (here && session.ownFolder === undefined) void linkFor(turn, session.botId);
@@ -2343,7 +2369,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const carry = async (turn: Running, held: Held, message: Message) => {
     if (files === undefined || message.files.length === 0) return [];
     // Files between bots on two computers go nowhere yet (`tools/message-bot.ts`).
-    if (message.fromBot !== null) throw new LineError(NO_FILES_THERE);
+    if (message.fromBot !== null && message.checkInId === null) throw new LineError(NO_FILES_THERE);
     const moved = (turn.carrying = new AbortController());
     try {
       const ids = message.files.map((file) => file.id);
@@ -2396,6 +2422,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.rest?.(waits);
   };
 
+  /** Only the helpers of this run that are idle with no answer on its way to them. */
+  const blockedTurns = (source: Running): string[] =>
+    record.view((state) => {
+      const blocked: string[] = [];
+      for (const handoff of state.handoffsOf(source.id)) {
+        const turn = active.get(handoff.taskId);
+        if (!turn || turn.id !== handoff.turnId || turn.ended || turn.waitingSince === undefined)
+          continue;
+        const requests = [...turn.asking.keys(), ...turn.waits.keys()];
+        if (requests.every((id) => state.request(turn.id, id)?.status === "open"))
+          blocked.push(turn.id);
+      }
+      return blocked;
+    });
+
   /**
    * Stops each running turn whose age by the clock is past the engine's limit as it is now: the
    * whole run from when it began, time the computer slept included, but for the time it waited on
@@ -2407,7 +2448,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (turn.ended || turn.limitReached || turn.startedAt === undefined) continue;
       if ((turn.waitingSince ?? clock.now()) - turn.startedAt - turn.waited < limit) continue;
       turn.limitReached = true;
-      commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", { turnId: turn.id });
+      commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", {
+        turnId: turn.id,
+        blocked: blockedTurns(turn),
+      });
     }
   };
   /**
@@ -2455,11 +2499,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     void closeSession(turn.taskId, held);
   };
   /** Counts input given to a machine until the machine says how it went. */
-  const unconfirmedUntil = async (held: Held, given: Promise<void>): Promise<void> => {
+  const unconfirmedUntil = async <T>(held: Held, given: Promise<T>): Promise<T> => {
     if (held.machine === undefined) return given;
     held.unconfirmed += 1;
     try {
-      await given;
+      return await given;
     } finally {
       held.unconfirmed -= 1;
     }
@@ -2932,7 +2976,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         const title = files ? fileChangeTitle(changes ?? []) : event.title;
         const said = files
           ? withoutPaths(named ?? held.named.report([], item), event.changes ?? [], event.detail)
-          : event.detail;
+          : kind === "tool_call" && typeof event.detail === "string"
+            ? withoutAppNext(event.detail)
+            : event.detail;
         const detail =
           held.ownFolder === undefined || typeof said !== "string"
             ? said
@@ -4280,6 +4326,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const turn = active.get(String(payload.taskId));
     return turn !== undefined && turn.id === payload.turnId && !turn.ended ? turn : undefined;
   };
+  record.holdPrivateAnswer = ({ effectId, payload, answer }) =>
+    void runningFor(payload)?.privateAnswers.set(effectId, answer);
   /**
    * The worker took the task's place back for an answer or a steer (`wakes`) that its running turn
    * never got: that turn may still wait on a person, and so gives the place up again.
@@ -4294,6 +4342,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * write that fails runs the effect again, and the program may have the words.
    */
   const steersOver = new Map<string, { said: Payload; later: UnansweredError["later"] }>();
+  /**
+   * What came of each private answer once it was handed over, by its effect, until that is written: a
+   * write that fails runs the effect again, and the answer is gone.
+   */
+  const answersOver = new Map<string, { requestIds: string[]; delivery: "given" | "unsure" }>();
   /** Each message being given to a run, by its steer: called once what came of it is written. */
   const beingGiven = new Map<string, () => void>();
 
@@ -4418,6 +4471,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     },
 
     async "request.respond"(effect) {
+      const { effectId } = effect;
+      const taskId = String(effect.payload.taskId);
       const {
         turnId,
         requestId,
@@ -4425,10 +4480,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       } = effect.payload as {
         turnId: string;
         requestId: string;
-        answer: RequestAnswer;
+        answer: RequestAnswer | null;
       };
+      // Only what a private answer came to is written, and never its words.
+      const isPrivate = stored === null;
+      const cameTo = (requestIds: string[], delivery: "given" | "unsure"): undefined => {
+        answersOver.set(effectId, { requestIds, delivery });
+        const said = { turnId, requestIds, delivery };
+        mustCommit(taskId, `${effectId}:delivered`, "request.delivered", said);
+        answersOver.delete(effectId);
+      };
+      const over = answersOver.get(effectId);
+      if (over !== undefined) return cameTo(over.requestIds, over.delivery);
+      // Handed to nobody: the next start opens its question again.
+      if (isPrivate && closing) throw new EngineClosingError();
       const turn = runningFor(effect.payload);
-      let answer: RequestAnswer | undefined = stored;
+      let answer = stored ?? turn?.privateAnswers.get(effectId);
+      turn?.privateAnswers.delete(effectId);
       // Its team chat changed since the answer was taken: the run ends before it can act on it.
       const decline =
         saysNo(answer) &&
@@ -4445,27 +4513,50 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // A tool call that asked takes the answer itself.
       if (answer && tools?.answer(turnId, requestId, answer) === true) {
         if (turn && !hasUnfinishedMessage(turn)) turn.answer.took(requestId);
-        return undefined;
+        return isPrivate ? cameTo([requestId], "given") : undefined;
       }
-      const held = turn?.asking.has(requestId) ? turn.session : undefined;
-      if (held !== undefined && answer) {
+      const asked = turn?.asking.get(requestId);
+      const held = asked && turn?.session;
+      if (turn !== undefined && asked !== undefined && held !== undefined && answer) {
         // Answered now, so the place the worker gave it back is never given away meanwhile.
-        turn!.asking.delete(requestId);
-        noteWait(turn!);
+        turn.asking.delete(requestId);
+        noteWait(turn);
+        let given: readonly string[] | undefined;
         try {
-          await unconfirmedUntil(held, held.session.respond({ requestId, answer }));
-          return undefined;
-        } catch {
-          if (held.machine !== undefined) return void unconfirmedThere(turn!, held);
-          // The agent stopped waiting.
+          given = (await unconfirmedUntil(held, held.session.respond({ requestId, answer }))) || [
+            requestId,
+          ];
+        } catch (error) {
+          if (isPrivate && error instanceof NotTakenError) {
+            // Its program has none of it, and waits for one still unless its run ended meanwhile.
+            if (!turn.ended) turn.asking.set(requestId, asked);
+          } else {
+            // What went with it may have got there too, and so may a private answer.
+            unsureOf(turn);
+            if (held.machine !== undefined) unconfirmedThere(turn, held);
+            if (isPrivate) return cameTo([requestId], "unsure");
+            if (held.machine !== undefined) return undefined;
+            // The agent stopped waiting.
+          }
+        }
+        if (given !== undefined) {
+          if (isPrivate) turn.together.add(requestId);
+          // Its run ended as it went: nobody will say of what it was asked with.
+          if (turn.ended && turn.together.size > 0 && given.length === 0)
+            return cameTo([...turn.together], "unsure");
+          const took = given.filter((id) => turn.together.delete(id));
+          return took.length > 0 ? cameTo(took, "given") : undefined;
         }
       }
       // An answer goes to the task as a new message; a skip needs none.
-      const taskId = String(effect.payload.taskId);
       waitsStill(taskId);
-      mustCommit(taskId, `${turnId}:${requestId}:forward`, "request.forward", {
+      // A question can lose more than one private answer: each says so once.
+      const id = isPrivate ? effectId : `${turnId}:${requestId}`;
+      const stillAsks = isPrivate && turn?.ended === false && turn.asking.has(requestId);
+      mustCommit(taskId, `${id}:forward`, "request.forward", {
         turnId,
         requestId,
+        ...(stillAsks && { stillAsks }),
       });
       return undefined;
     },
@@ -4609,6 +4700,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       this.leaveEnded(false);
       for (const over of beingGiven.values()) over();
       unsubscribe();
+      record.holdPrivateAnswer = undefined;
       stopLimitCheck();
       stopHeldLook();
       stopLinks.abort();

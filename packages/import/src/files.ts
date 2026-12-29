@@ -224,8 +224,12 @@ export function readText(
 }
 
 /** What a file that was found and then not read is counted under, by why. */
-export const goneReason = (why: string): GoneReason =>
-  why === WHY.missing || why === WHY.unreadable ? "filesVanished" : "filesChanged";
+export const goneReason = (why: string): GoneReason | "filesUnreadable" =>
+  why === WHY.unreadable
+    ? "filesUnreadable"
+    : why === WHY.missing
+      ? "filesVanished"
+      : "filesChanged";
 
 /** Records `found` as skipped when it exists but can't be read; a missing entry is not reported. */
 export function skipUnlessMissing(

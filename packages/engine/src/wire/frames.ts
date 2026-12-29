@@ -821,6 +821,51 @@ export interface HandedFile {
   document?: TaskDocument;
 }
 
+/** A file a routine keeps, given to each of its runs. */
+export interface RoutineFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** Its bytes are gone: the routine doesn't run until it is chosen again or removed. */
+  lost?: true;
+  /** The file it was copied from, as `checkin.create` or `checkin.update` named it. */
+  from?: string;
+}
+
+/** A file of a chat, as `checkin.files` offers it to a routine. The id is of those exact bytes. */
+export interface ChatFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** When it came into the chat, in milliseconds since the epoch. */
+  at: number;
+  by: "person" | "bot";
+}
+
+/** `checkin.files` gives at most this many files of one name, the newest. */
+export const SAME_NAME_MAX = 20;
+/** `checkin.files` gives at most this many names, and this many files to choose among in all. */
+export const NAMED_FILES_MAX = 50;
+export const FILES_TO_CHOOSE_MAX = 200;
+
+/**
+ * What `checkin.files` answers of a chat and a routine's words: the files the words name, `uses`,
+ * and those they can't tell apart, `choose`: the files of one name that differ. What is past the
+ * most it gives is counted, never left out in silence: `more` names, and `more` older files of one.
+ */
+export interface FilesForRoutine {
+  uses: ChatFile[];
+  choose: { name: string; files: ChatFile[]; more?: number }[];
+  more?: number;
+  /**
+   * Those of these files and the ones the read names that may hold what was read of a Google account,
+   * where the bot can't run with that on what it runs on now, and `why`, as a run there would say.
+   */
+  held?: { why: string; files: string[] };
+}
+
 /** `task.exchange` answers at most this many messages a page, and this many when none is asked. */
 export const EXCHANGE_PAGE = 50;
 /**
@@ -2032,6 +2077,11 @@ export interface TurnRetry {
   subscriptionId: string;
   state: "scheduled" | "queued" | "cancelled";
   why?: RetryWhy;
+  /**
+   * With `not-runnable`, when it was its bot's weekly limit that refused the message at its time:
+   * that limit, and when new work can start. An app from before shows the `why` alone.
+   */
+  week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
   retryTurnId?: string;
 }
 
@@ -2164,6 +2214,15 @@ export interface WorkItem {
    * name ends, or from an engine before it said so.
    */
   service?: ServiceCall;
+  /**
+   * On a command: what it is known to do, read from all of it as its request's title is. `changes`:
+   * what it deletes, moves or writes over, `unclear` where which files or their folder isn't known.
+   * `reads`: for one that only reads, its program and file. `said`: the bot's own words for it, given
+   * only where all it reads is known to be in the bot's folder. Worked out as the item is sent, so one
+   * from before the engine said so has it too. None where nothing is known. An app from before it shows
+   * the command.
+   */
+  does?: { changes?: string; unclear?: true; reads?: string; said?: string };
   /**
    * With `engineTool`, once the call did what it was asked: the title of the record it acted on, as
    * the record had it at the call (a task's name, a page's, a file's, a check-in's, a made bot's).
@@ -2458,6 +2517,13 @@ export interface AgentRequest {
    * is typed for it nowhere. An older engine never says so, and an app from before it ignores it.
    */
   secret?: true;
+  /**
+   * What became of the answer to a `secret` question, whose words the record never has: `sending`
+   * until its bot's program was handed it (`given`). `unsure` when the engine can't tell, and
+   * `not-given` when the program never got it: open again if the engine ended first, else closed.
+   * None before an answer, on any other question, and on one answered before the engine kept it.
+   */
+  delivery?: "sending" | "given" | "unsure" | "not-given";
   /** An approval nobody answered before its run ended, so what it asked for never ran. */
   unanswered?: true;
   /**
@@ -2494,6 +2560,8 @@ export interface AgentRequest {
    * `prompt` says it too, for an app from before this. None on any other card.
    */
   toBot?: { chat?: ChatGoing };
+  /** A routine awaiting approval. One task is this request's own chat. */
+  routineTarget?: "one-task" | "new-task";
   /** With a team: who answered it. None for a device nobody was given, or the engine's own answer. */
   answeredBy?: PersonShown;
   /**
@@ -3241,6 +3309,12 @@ export interface ShellBot {
   /** How many archived tasks this bot has; present only when at least one. */
   archivedTasks?: number;
   /**
+   * Its archived tasks whose own yes to the engine's Mac still stands (`ShellTask.mayUseMac`), to a
+   * connection that may change Mac access (`computer.set`) alone; present only when at least one.
+   * `computer.task.end` ends each, archived as it is. An app from before it ignores it.
+   */
+  settledMac?: { id: string; title: string; createdAt: number }[];
+  /**
    * The machine bots work on it works on, by its session's id (`Shell.machines`), to a connection
    * with `manage` alone; not there for one that works on the engine's own computer.
    */
@@ -3390,6 +3464,8 @@ export interface SubscriptionSignIn {
   lastSignIn: SignInEnd | null;
   /** With `lastSignIn`, that sign-in's own mark, as its start gave it (#4119). */
   lastSignInId?: string | null;
+  /** As on an agent's row (#6713). */
+  signingInId?: string | null;
   /**
    * On a named one only: when the look that found `state` ended, by the engine's clock. Absent until
    * one of its own has finished; a default one's is on its agent's row. It moving alone sends no
@@ -3713,6 +3789,11 @@ export interface ShellAgent {
    */
   lastSignInId?: string | null;
   /**
+   * The mark of the sign-in `signingIn` shows; null while none runs. An engine that sends it stops a
+   * sign-in by its mark alone (`agent.sign-in.stop` `{ attempt }`).
+   */
+  signingInId?: string | null;
+  /**
    * Why the last look did not finish, while it is the last one: cut by its deadline or the
    * engine's close (`timed-out`), it failed (`failed`), or the program was there but could not be
    * looked at (`could-not-look`). None of them says anything of the sign-in or the program; the
@@ -3868,6 +3949,10 @@ export interface ShellTask extends Task {
   sawMac?: true;
   /** Beside `usesMac`, while the run waits for macOS to give Clawtrate this permission. */
   macNeeds?: "accessibility" | "recording";
+  /** Beside `usesMac`, while someone has control of that Mac (`computer.control`). */
+  macPaused?: true;
+  /** Beside `macPaused`, while the bot waits for that Mac. Without it, it is at other work. */
+  macWaits?: true;
   /**
    * While its own yes to the engine's Mac stands (“Allow for this task”), whatever its bot has, to
    * a connection that may change Mac access (`computer.set`) alone. `computer.task.end` ends it.
@@ -5076,6 +5161,12 @@ export type ServerFrame =
       briefs?: true;
       /** Brief routines can stay in a chosen chat and respect `deliver.phone: false`. */
       briefRoutines?: true;
+      /**
+       * `checkin.create` and `checkin.update` take `files`, the ids of the files each run is given,
+       * and `checkin.files` says which a chat has. An engine without it ignores them, so an app
+       * offers a routine's files only after this.
+       */
+      routineFiles?: true;
       /**
        * `checkin.create` and `checkin.update` take a `proposal`, the card of a proposed brief they
        * were pressed on, and write its receipt on its line or refuse whole. An engine without it

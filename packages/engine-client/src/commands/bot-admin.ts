@@ -64,11 +64,15 @@ async function pictureNow(client: EngineClient, botId: string): Promise<string |
   return read === null ? null : pictureDigest(pictureUrl(read));
 }
 
+/** How many of a bot's apps the delete dialog names; it counts the rest. */
+const APPS_NAMED = 3;
+
 /** What the delete dialog shows of a bot, from the engine's latest shell. */
 function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
   const bot = client.bot(botId);
   const listed = bot !== undefined && bot.status !== "removed";
   const name = listed ? bot.name : null;
+  const apps = client.state.apps?.filter((app) => app.saved && app.botId === botId) ?? [];
   return {
     stamp: gatewayStamp(client.state.connection),
     botId,
@@ -84,6 +88,10 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
     sharedWith: [],
     sharedOmitted: 0,
     ...(listed && bot.arriving === true && { arriving: true }),
+    ...(listed &&
+      apps.length > 0 && {
+        apps: { count: apps.length, names: apps.slice(0, APPS_NAMED).map((app) => app.name) },
+      }),
     // One that failed may have no folder to put back.
     ...(listed &&
       bot.status === "ready" && { restorable: true, ends: endsWithBot(client.state, botId) }),

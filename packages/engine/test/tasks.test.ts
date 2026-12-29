@@ -21,6 +21,7 @@ import {
 } from "../src/index.ts";
 import { DECIDERS } from "../src/commands.ts";
 import { cutAtWord } from "../src/tasks/commands.ts";
+import { drawnWords } from "../src/tasks/words.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, serve, type Peer } from "./socket.ts";
@@ -1098,6 +1099,22 @@ describe("text cut short", () => {
     );
   });
 
+  it("#5887: a search excerpt keeps the tags a person typed, as their message shows them", () => {
+    expect(found('Put <Button kind="x"> beside **Save**<br>now', "beside")).toMatchObject({
+      excerpt: 'Put <Button kind="x"> beside Save<br>now',
+      excerptPlain: true,
+    });
+    expect(found("Look for the heron\n\n<!-- by the pond -->", "heron")?.excerpt).toBe(
+      "Look for the heron <!-- by the pond -->",
+    );
+    expect(found("<div>\n  <p>heron</p>\n</div>", "heron")?.excerpt).toBe(
+      "<div> <p>heron</p> </div>",
+    );
+    // A bot's reply is drawn without them, so its words are read as before.
+    expect(drawnWords("One<br>two <Button>")?.replace(/\s+/g, " ").trim()).toBe("One two");
+    expect(drawnWords("One<br>two <Button>", true)?.trim()).toBe("One<br>two <Button>");
+  });
+
   it("#3972: a search excerpt cut inside a long code block is still read as code", () => {
     const lines = Array.from({ length: 60 }, (_, n) => `step_${n} = __run__(*args_${n})`);
     const hit = found(`Here:\n\n~~~python\n${lines.join("\n")}\n~~~\n`, "args_40");
@@ -1426,6 +1443,34 @@ describe("reads", () => {
     const bad = await ask(peer, "task.history", { ...from, steps: "no" });
     expect(bad).toMatchObject({ ok: false, reason: "Bad read." });
     expect(bad).not.toHaveProperty("oldest");
+  });
+
+  it("#6643: a page read without its runs' steps has nothing of a command in them", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const does = (kind: string, payload: Record<string, unknown>) =>
+      expect(run(record, kind, payload).receipt.status).toBe("accepted");
+    say(record, taskId, "Go");
+    const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+    does("turn.begin", { turnId });
+    const title = "cat orders/week.txt";
+    does("turn.item", {
+      ...{ turnId, itemId: "step", kind: "command", title, status: "completed", detail: "Six" },
+      input: { command: title, description: "Read the week's orders" },
+    });
+    does("turn.end", { turnId, status: "finished" });
+    say(record, taskId, "And now?");
+    const before = record.snapshot(taskId).messages.at(-1)!.id;
+    const peer = await owner((await serve(record)).port);
+    const read = async (more: object) =>
+      (await ask(peer, "task.history", { taskId, before, ...more })).value as Record<
+        string,
+        unknown
+      >;
+    expect((await read({})).items).toMatchObject([{ title, does: { reads: title } }]);
+    const bare = await read({ steps: false });
+    expect(bare).toMatchObject({ items: [], turns: [{ stepsLeftOut: true }] });
+    expect(JSON.stringify(bare)).not.toMatch(/orders|"does"|"kind":"command"/);
   });
 
   it("refuses a rename to a caller that may only read", async () => {

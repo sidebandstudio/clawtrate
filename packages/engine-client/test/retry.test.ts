@@ -20,6 +20,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { readWhole } from "../src/commands/files.ts";
 import { NOT_TO_RETRY } from "../src/commands/retry.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
+import { runOf as foldedRun } from "../src/fold/runs.ts";
 import { accountIdOf, createEngineSession, DEFAULT_MODEL } from "../src/index.ts";
 import { canRepeat } from "../src/requests.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
@@ -562,6 +563,84 @@ describe("#5276: a message sent again when the plan resets", () => {
     await me.apply({ type: "sendAgain", key, messageId });
     await until(me.client, () => persons(me, key).length === 3);
     expect(persons(me, key).at(-1)).toMatchObject({ replyTo: { messageId: answer.id } });
+  });
+});
+
+describe("#6472: a message to go again at the reset, for a bot at its weekly limit", () => {
+  const HOUR = 3_600_000;
+  const usage: ScriptStep = {
+    type: "usage",
+    ...{ of: "turn", count: { tokens: { read: 1500, reread: 0, written: 0 } } },
+  };
+  /** Ada past `tokens` a week; her message, sent once anyway, stopped on a plan that resets in an hour. */
+  async function waiting(tokens: number | null) {
+    const resetsAt = new Date(1_000_000 + HOUR).toISOString();
+    const failure = { kind: "usage_limit" as const, message: "Used up.", resetsAt };
+    const out: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
+    const e = await engine([[...ANSWER, usage], out, ANSWER]);
+    const me = await peer(e.address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
+    await me.apply({ type: "openSession", key });
+    const send = (text: string, more = {}) =>
+      me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [], ...more });
+    await send("Count the beds");
+    await answered(me, key);
+    const limit = (tokens: number | null) =>
+      me.apply({
+        ...{ type: "setBotWeekLimit", botId, stamp: stamp(me.client) },
+        limit: tokens === null ? null : { tokens, pause: true, once: false },
+      });
+    if (tokens !== null) await limit(tokens);
+    await send("Water these", { pastWeekLimit: true });
+    const runs = () => me.client.state.transcripts[key]!.runs;
+    const runId = (await until(me.client, () => runs().find((run) => run.state === "failed"))).id;
+    const run = () => runs().find((each) => each.id === runId)!;
+    await me.apply({ type: "sendAtReset", key, runId });
+    await until(me.client, () => run().atReset?.state === "waiting");
+    const { resetsAt: monday } = await me.apply({
+      ...{ type: "readBotWeek", botId, stamp: stamp(me.client) },
+    });
+    return { ...e, me, key, runId, run, limit, monday, at: e.clock.now() + HOUR };
+  }
+
+  it("#6472: says that the limit stopped it and until when, as it happens and read anew, and Send once anyway sends one", async () => {
+    const { address, clock, me, key, runId, run, monday, at } = await waiting(1000);
+    clock.advance(HOUR);
+    await until(me.client, () => run().atReset?.state === "not-sent");
+    const stopped = { at, state: "not-sent", week: { tokens: 1000, resetsAt: monday } };
+    expect(run().atReset).toEqual(stopped);
+    expect(persons(me, key)).toHaveLength(2);
+    const again = await peer(address);
+    await again.apply({ type: "openSession", key });
+    const read = await until(again.client, () =>
+      again.client.state.transcripts[key]?.runs.find((each) => each.id === runId),
+    );
+    expect(read.atReset).toEqual(stopped);
+
+    const messageId = persons(me, key).at(-1)!.id;
+    await expect(me.apply({ type: "sendAgain", key, messageId })).rejects.toThrow("this week");
+    await me.apply({ type: "sendAgain", key, messageId, pastWeekLimit: true });
+    await until(me.client, () => persons(me, key).length === 3);
+  });
+
+  it("#6472: with no limit, or one raised in time, it goes at the reset", async () => {
+    const [free, raised] = [await waiting(null), await waiting(1000)];
+    await raised.limit(5000);
+    for (const { clock, me, key, run, at } of [free, raised]) {
+      clock.advance(HOUR);
+      await until(me.client, () => persons(me, key).length === 3);
+      await until(me.client, () => run().atReset?.state === "sent");
+      expect(run().atReset).toEqual({ at, state: "sent" });
+    }
+  });
+
+  it("#6472: an engine that doesn't say why leaves the reason out", async () => {
+    const { me, key, runId } = await waiting(1000);
+    const turn = me.client.record(key)!.turns.find((each) => each.id === runId)!;
+    const cancelled = { ...turn.retry!, state: "cancelled", why: "not-runnable" } as const;
+    const read = foldedRun({ ...turn, retry: cancelled }, [], [], null);
+    expect(read.atReset).toEqual({ at: cancelled.at, state: "not-sent" });
   });
 });
 

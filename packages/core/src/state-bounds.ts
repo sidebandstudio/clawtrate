@@ -105,11 +105,13 @@ import {
 import {
   BRIEF_READS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
+  MAX_ROUTINE_FILES,
   MAX_ROUTINES,
   type BriefDelivery,
   type BriefRead,
   MAX_ROUTINE_RUN_TEXT_CHARS,
   type Routine,
+  type RoutineFile,
   type RoutineSchedule,
   type RoutinesState,
 } from "./routines.ts";
@@ -144,6 +146,7 @@ import {
 import { DOCUMENT_ID_CHARS, MAX_DOCUMENT_NAME_CHARS } from "./chat-document.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import { MAX_START_TASKS_REASON_CHARS, type StartTasks } from "./start-tasks.ts";
+import { MAX_ARCHIVED_LISTED } from "./task-actions.ts";
 import {
   MAX_BUDGET_ID_CHARS,
   MAX_BUDGETS,
@@ -267,6 +270,7 @@ import type {
   BriefSource,
   BriefSummary,
   RoutineBrief,
+  SettledMacTask,
   WeekLimit,
 } from "./types.ts";
 import {
@@ -778,7 +782,14 @@ export const RUN: Bound = flagged<Run>()({
   recovery: runRecovery,
   anchorKeyed: FLAG,
   retryFiles: ENUM,
-  atReset: object<NonNullable<Run["atReset"]>>()({ at: NUMBER, state: ENUM }),
+  atReset: object<NonNullable<Run["atReset"]>>()({
+    at: NUMBER,
+    state: ENUM,
+    week: object<NonNullable<NonNullable<Run["atReset"]>["week"]>>()({
+      tokens: NUMBER,
+      resetsAt: NUMBER,
+    }),
+  }),
   retryGatewayChanged: FLAG,
   computerUseGatewayChanged: FLAG,
   computerUseReadback: ENUM,
@@ -918,6 +929,8 @@ export const QUESTION: Bound = flagged<QuestionCard>()({
   canAnswer: json(MAX_RECORD_CHARS),
   sent: sentRequest,
   settledBy: list(MAX_SETTLING_RECORDS, settlingRecord),
+  delivery: ENUM,
+  answeredAt: NUMBER,
 });
 const execDetail = object<ExecApprovalDetail>()({
   command: text(MAX_COMMAND_CHARS),
@@ -940,6 +953,7 @@ const pluginDetail = object<PluginApprovalDetail>()({
   detail: text(MAX_PLUGIN_DETAIL_CHARS),
   detailCut: FLAG,
   files: list(MAX_BOT_MESSAGE_FILES, messageFile),
+  routineTarget: ENUM,
   toBot: object<ToBot>()({
     chat: object<NonNullable<ToBot["chat"]>>()({ messages: NUMBER, part: FLAG }),
   }),
@@ -1720,6 +1734,7 @@ const connection = object<ConnectionState>()({
   routineRestore: FLAG,
   sendsAtReset: FLAG,
   routineGuards: FLAG,
+  routineFiles: FLAG,
   checksBots: FLAG,
   macComputer: FLAG,
   macAccessOnly: FLAG,
@@ -1927,6 +1942,10 @@ const bot = flagged<Bot>()({
     { pool: "jobsOn" },
   ),
   archivedTasks: NUMBER,
+  settledMac: list(
+    MAX_ARCHIVED_LISTED,
+    object<SettledMacTask>()({ key: ID, title: text(MAX_TASK_LINE_CHARS), createdAt: NUMBER }),
+  ),
   worksOn: ID,
   needsSubscription: FLAG,
   needsModel: FLAG,
@@ -2154,6 +2173,8 @@ const task = flagged<Task>()({
   usesMac: FLAG,
   sawMac: FLAG,
   macNeeds: ENUM,
+  macPaused: FLAG,
+  macWaits: FLAG,
   mayUseMac: FLAG,
   createdAt: NUMBER,
   cantChange: FLAG,
@@ -2216,6 +2237,7 @@ const limitWindow = object<LimitWindow>()({
   usedPercent: NUMBER,
   resetAt: NUMBER,
   readAt: NUMBER,
+  readAtShared: FLAG,
 });
 const providerLimit = object<ProviderLimit>()({
   provider: usageId,
@@ -2316,6 +2338,7 @@ const account = object<GatewayAccount>()({
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
+  ownSigningInId: ID,
   ownLookedAt: NUMBER,
   subscription: ID,
   models: list(MAX_ACCOUNT_MODELS, catalogModel),
@@ -2534,6 +2557,7 @@ const routine = object<Routine>()({
   lastTurn: ENUM,
   waitsFor: ID,
   waitingSessionKey: ID,
+  waitingOnHelper: FLAG,
   madeBy: ENUM,
   pausedReason: ENUM,
   unconfirmedTeam: FLAG,
@@ -2541,6 +2565,19 @@ const routine = object<Routine>()({
   purpose: ENUM,
   reads: list(BRIEF_READS.length, object<BriefRead>()({ kind: ENUM })),
   deliver: object<BriefDelivery>()({ chat: FLAG, phone: FLAG }),
+  files: list(
+    MAX_ROUTINE_FILES,
+    object<RoutineFile>()({
+      // Both file ids are engine UUIDs. The source id lets a lost save reply be matched.
+      id: id(38),
+      from: id(38),
+      // At most 255 UTF-8 bytes, all double quotes in the longest JSON encoding.
+      name: text(255 * 2 + 2),
+      type: text("application/vnd.clawtrate.page".length + 2),
+      size: scalar(8), // At most 32 MiB per file.
+      lost: scalar(4), // Only true, or absent.
+    }),
+  ),
   cantReword: FLAG,
   whose: object<NonNullable<Routine["whose"]>>()({ name: NAME, owner: FLAG }),
   runningAt: NUMBER,
@@ -2705,6 +2742,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       signingIn: FLAG,
       lastSignIn: ENUM,
       lastSignInId: ID,
+      signingInId: ID,
       checkFailed: ENUM,
       lookedAt: NUMBER,
     }),

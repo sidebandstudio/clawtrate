@@ -9,7 +9,7 @@ import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/ag
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { AT_WORK, BOT_TEAM_CHAT_GONE } from "../src/bots/team-chat.ts";
-import { BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE } from "../src/bots/teams.ts";
+import { BOT_TEAM_CHANGED, BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE } from "../src/bots/teams.ts";
 import { startEngine, type EngineRecord } from "../src/index.ts";
 import { MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../src/turns/first-message.ts";
 import {
@@ -161,6 +161,63 @@ describe("a bot team's chat", () => {
     e.commit("botTeam.remove", { teamId: e.teamId });
     expect(chatOf(first)).toBeUndefined();
     expect(e.tried("botTeam.chat", { teamId: e.teamId }).receipt.error).toBe(BOT_TEAM_GONE);
+  });
+
+  it("#6796: a renamed team takes its chats of the old name along, settled ones too, and back again", () => {
+    const e = homes();
+    const [first, settled, mine] = [e.chat(), e.chat(), e.chat()];
+    e.answers(e.says(first), "Two flats.");
+    e.commit("task.mark", { taskId: first, unread: true });
+    e.commit("task.archive", { taskId: settled });
+    e.commit("task.rename", { taskId: mine, title: "Friday visits" });
+    // Another team's chat and an ordinary task can have the same name.
+    const other = e.commit("botTeam.create", {
+      ...{ name: "Visits", leadBotId: "pip" },
+      members: ["pip", "june"].map((botId) => ({ botId, role: "" })),
+    }).receipt.made[0]!;
+    const theirs = e.commit("botTeam.chat", { teamId: other }).receipt.made[0]!;
+    const alone = e.commit("task.create", { botId: "pip", title: "Homes" }).receipt.made[0]!;
+    e.commit("task.rename", { taskId: theirs, title: "Homes" });
+    const titles = () =>
+      [first, settled, mine, theirs, alone].map((id) => e.record().snapshot(id).task!.title);
+    const rename = (name: string) => {
+      const { revision } = e
+        .record()
+        .view((state) => state.botTeams())
+        .find(({ id }) => id === e.teamId)!;
+      return e.commit("botTeam.update", { teamId: e.teamId, revision, name }).events;
+    };
+    const unread = () => e.db.prepare("SELECT unread FROM tasks WHERE id = ?").get(first)!.unread;
+    const said = e.messages(first);
+    expect(unread()).toBe(1);
+    // One write: the team, then each chat that had its name.
+    expect(rename("Flats").map(({ kind, taskId }) => [kind, taskId ?? null])).toEqual([
+      ["botTeam.changed", null],
+      ["task.titled", first],
+      ["task.titled", settled],
+    ]);
+    expect(titles()).toEqual(["Flats", "Flats", "Friday visits", "Homes", "Homes"]);
+    expect(unread()).toBe(1);
+    expect(e.messages(first)).toEqual(said);
+    e.restart();
+    expect(rename("Homes")).toHaveLength(3);
+    expect(titles()).toEqual(["Homes", "Homes", "Friday visits", "Homes", "Homes"]);
+    // A name typed in between stays, whatever the team is called next or was before.
+    rename("Flats");
+    e.commit("task.rename", { taskId: first, title: "Kept" });
+    expect(rename("Homes").map(({ taskId }) => taskId ?? null)).toEqual([null, settled]);
+    expect(titles()).toEqual(["Kept", "Homes", "Friday visits", "Homes", "Homes"]);
+    // Any other change of the team names nothing.
+    expect(rename("Homes").map(({ kind }) => kind)).toEqual(["botTeam.changed"]);
+  });
+
+  it("#6796: a refused rename leaves the team and its chats as they were", () => {
+    const e = homes();
+    const chat = e.chat();
+    e.commit("botTeam.update", { teamId: e.teamId, revision: 1, goal: "Rent one." });
+    const late = e.tried("botTeam.update", { teamId: e.teamId, revision: 1, name: "Flats" });
+    expect(late.receipt.error).toBe(BOT_TEAM_CHANGED);
+    expect(e.record().snapshot(chat).task!.title).toBe("Homes");
   });
 
   it("#4322: which chats have a run going is read from the tasks at work, never from every run there was", () => {
