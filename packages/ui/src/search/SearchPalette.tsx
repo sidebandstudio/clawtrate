@@ -1820,7 +1820,7 @@ export function SearchPalette({
       ];
       const settled = fileBots.every((bot) => bot.state !== "pending");
       const rows: Row[] = [];
-      // Only a failure, with its Try again, has a line.
+      // Only a failure, with its Try again, and a search that stopped early have a line.
       const lines: string[] = [];
       const retries: Row[] = [];
       for (const bot of fileBots) {
@@ -1845,6 +1845,7 @@ export function SearchPalette({
         }
         const result = bot.result!;
         if (result.status !== "searched") continue;
+        if (result.truncated) lines.push(SEARCH_WORDS.filesCut(name));
         for (const path of result.paths) {
           const slash = path.lastIndexOf("/");
           const file = path.slice(slash + 1);
