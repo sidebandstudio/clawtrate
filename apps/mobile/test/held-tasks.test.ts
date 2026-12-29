@@ -562,6 +562,7 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
     const drawn = await draw(made);
     await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`, 120);
     await press(one(drawn, `swipe-settle-${made.disk}`));
+    await settle(() => native.alerts.length === 1);
     expect(native.alerts.map((asked) => asked.title)).toEqual(["Stop and settle “Disk space”?"]);
     await answer("Cancel");
     await act(() => sleep(50));
@@ -602,6 +603,7 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
     const drawn = await draw(made, { list: true, openKey: made.disk, closesToTasks: true });
     await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`, 120);
     await press(one(drawn, `swipe-settle-${made.disk}`));
+    await settle(() => native.alerts.length === 1);
     await answer("Stop and settle");
     // The list beside the chat went with the chat: Otto's own list is drawn now.
     await settle(() => all(drawn, `task-${made.backups}`).length === 1);
@@ -1294,6 +1296,7 @@ describe("every word handed to the system is scrubbed", () => {
     expect(JSON.stringify(row(drawn, made.disk).props.accessibilityActions)).not.toContain(SECRET);
     await choose(sheet, "Delete…");
     await choose((await hold(drawn, made.backups))!, "Stop and settle…");
+    await settle(() => native.alerts.length === 2);
     expect(native.alerts.map((each) => each.title)).toEqual([
       `Delete “Disk ${REDACTED}”?`,
       `Stop and settle “Backups ${REDACTED}”?`,

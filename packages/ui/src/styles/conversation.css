@@ -1595,6 +1595,33 @@ button.status-line[data-tool]:hover > .status-meter {
   color: var(--danger);
 }
 
+/* One that couldn't be read: its name over the reason, which wraps where the box is narrow, beside
+   Choose again and Remove. */
+.chip[data-unread] {
+  height: auto;
+  padding-block: var(--space-1);
+  border-radius: var(--radius-md);
+}
+
+.chip[data-unread] > :not(.chip-unread) {
+  flex: none;
+}
+
+.chip-unread {
+  display: grid;
+  min-width: 0;
+}
+
+.chip[data-twin] .chip-unread b {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.chip-unread span {
+  white-space: normal;
+}
+
 .chip-remove {
   display: grid;
   place-items: center;
