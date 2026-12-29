@@ -177,7 +177,7 @@ describe("saving a message's files", () => {
     return { bridge, given };
   }
   const saved = (name: string) => ({ status: "saved" as const, name });
-  const failed = { status: "failed" as const };
+  const failed = { status: "failed" as const, message: "There isn't enough room on the disk." };
   afterEach(() => vi.unstubAllGlobals());
 
   it("#4313: the menu's words, for one file and for several", () => {
@@ -187,13 +187,24 @@ describe("saving a message's files", () => {
 
   it("#4313: how a save of several ended is said file by file", () => {
     expect(savedFilesWords(3, [], "Saved")).toBe("Saved 3 files");
-    expect(savedFilesWords(3, ["plan.pdf"], "Saved")).toBe(
-      "Saved 2 of 3 files. Couldn't save plan.pdf.",
+    const not = (name: string, why = "The disk is full.") => ({ name, why });
+    expect(savedFilesWords(3, [not("plan.pdf")], "Saved")).toBe(
+      "Saved 2 of 3 files. Couldn't save plan.pdf. The disk is full.",
     );
-    expect(savedFilesWords(5, ["plan.pdf", "a", "b"], "Saved")).toBe(
-      "Saved 2 of 5 files. Couldn't save plan.pdf and 2 more.",
+    expect(
+      savedFilesWords(
+        5,
+        ["plan.pdf", "a", "b"].map((name) => not(name)),
+        "Saved",
+      ),
+    ).toBe("Saved 2 of 5 files. Couldn't save plan.pdf and 2 more. The disk is full.");
+    expect(savedFilesWords(2, [not("a"), not("b")], "Saved")).toBe(
+      "Couldn't save a and 1 more. The disk is full.",
     );
-    expect(savedFilesWords(2, ["a", "b"], "Saved")).toBe("Couldn't save the files.");
+    // One reason isn't said for a file that has another.
+    expect(savedFilesWords(3, [not("a"), not("b", "It didn't load.")], "Saved")).toBe(
+      "Saved 1 of 3 files. Couldn't save a and 1 more. Save them one at a time to see why.",
+    );
     expect(savedFilesWords(3, [], "Downloaded")).toBe("Downloaded 3 files");
   });
 
@@ -203,7 +214,7 @@ describe("saving a message's files", () => {
       files: [saved("plan.pdf"), failed, saved("costs.pdf")],
     });
     expect(await saveMessageFiles(bridge, "task-1", three, SHOWN)).toBe(
-      "Saved 2 of 3 files. Couldn't save notes.pdf.",
+      "Saved 2 of 3 files. Couldn't save notes.pdf. There isn't enough room on the disk.",
     );
     expect(given).toEqual([
       {
@@ -221,7 +232,9 @@ describe("saving a message's files", () => {
     expect(await ended({ status: "busy", message: "This file is already being saved." })).toBe(
       "This file is already being saved.",
     );
-    expect(await ended(new Error("EACCES: /Volumes/Away"))).toBe("Couldn't save the files.");
+    expect(await ended(new Error("EACCES: /Volumes/Away"))).toBe(
+      "Couldn't save the files. Try again.",
+    );
   });
 
   it("#4313: one file is saved as its row saves it, under the name it took", async () => {
@@ -274,7 +287,7 @@ describe("saving a message's files", () => {
     );
     expect(downloads).toEqual(["plan.pdf", "notes.pdf", "costs.pdf"]);
     expect(await saveMessageFiles(browser("notes"), "task-1", three, SHOWN)).toBe(
-      "Downloaded 2 of 3 files. Couldn't save notes.pdf.",
+      "Downloaded 2 of 3 files. Couldn't save notes.pdf. The file didn't load.",
     );
     expect(await saveMessageFiles(browser("plan"), "task-1", three.slice(0, 1), SHOWN)).toBe(
       "Couldn't save plan.pdf. The file didn't load.",

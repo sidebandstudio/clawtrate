@@ -119,6 +119,13 @@ export interface RunTurn {
   waiting?: true;
   /** Not begun yet, and sent for this machine: it starts there alone. Told to whoever manages it. */
   waitsFor?: string;
+  /**
+   * Not begun yet: what it waits for. Its chat's earlier turn to end (`work`), or the person's
+   * answer or approval that one asks for; else one of the `MAX_LANES` chats that work at once
+   * (`place`), or only to be started (`start`). Its `state` is `running` all the same, as an app
+   * from before this reads that alone.
+   */
+  waitsOn?: "work" | "answer" | "approval" | "place" | "start";
   /** The failure's kind and its sentence, as the turn keeps them, when it has one. */
   failureKind?: string;
   failureMessage?: string;
@@ -349,14 +356,43 @@ function wasTeamChat(db: DatabaseSync, taskId: string): boolean {
   );
 }
 
+/**
+ * Whether a person's brief left a team chat for the task it keeps now (#6627). It names its chat as
+ * it is made and never another, so only a task one of its own runs made can be a replacement: for
+ * any other its creation isn't looked up. That lookup starts at the first team chat and ends at the
+ * creation. A deleted task has no events left to say who made it, so its brief is looked up.
+ */
+function leftTeamChat(db: DatabaseSync, id: string, taskId: string): boolean {
+  const made = db
+    .prepare(
+      `SELECT max(json_extract(ran.payload_json, '$.run.checkInId') = ?) AS by_run
+       FROM events made JOIN events ran ON ran.command_id = made.command_id
+       WHERE made.task_id = ? AND made.kind = 'task.created' AND ran.kind = 'checkin.ran'`,
+    )
+    .get(id, taskId);
+  const there = db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskId) !== undefined;
+  if (there && made?.by_run !== 1) return false;
+  const created = db
+    .prepare(
+      `SELECT json_extract(payload_json, '$.checkIn.taskId') AS task_id FROM events
+       WHERE task_id IS NULL AND kind = 'checkin.created'
+         AND json_extract(payload_json, '$.checkIn.id') = ?
+         AND sequence > (SELECT min(result_sequence) FROM receipts
+           WHERE kind = 'botTeam.chat' AND status = 'accepted')
+       ORDER BY sequence LIMIT 1`,
+    )
+    .get(id);
+  return created?.task_id != null && wasTeamChat(db, String(created.task_id));
+}
+
 // A legacy bot routine may have switched to new tasks after it queued a run
 // in a replacement. The task it kept is still distinct from those fresh tasks.
-function keptReplacement(db: DatabaseSync, row: Row, taskId: string): boolean {
-  return (
-    row.task_id === taskId &&
-    (row.team_target === "unconfirmed" ||
-      (row.started_by_task != null && wasTeamChat(db, String(row.started_by_task))))
-  );
+function keptReplacement(db: DatabaseSync, id: string, row: Row, taskId: string): boolean {
+  if (row.task_id !== taskId) return false;
+  if (row.team_target != null) return row.team_target === "unconfirmed";
+  return row.started_by_task == null
+    ? leftTeamChat(db, id, taskId)
+    : wasTeamChat(db, String(row.started_by_task));
 }
 
 /** Already purged before upgrade. Both kinds of bot run inherit the scheduling task.
@@ -472,7 +508,9 @@ export function checkInView(db: DatabaseSync): CheckInView {
       if (wasTeamChat(db, taskId)) return "unconfirmed";
       if (!row && readMeta(db, REPLACEMENT + id) === taskId) return "unconfirmed";
       if (readMeta(db, FIRST_TASK + id) !== undefined) return undefined;
-      const replaced = row ? keptReplacement(db, row, taskId) : replacedTeamChat(db, id, taskId);
+      const replaced = row
+        ? keptReplacement(db, id, row, taskId)
+        : replacedTeamChat(db, id, taskId);
       return replaced ? "unconfirmed" : undefined;
     },
     teamRemovedAt: (taskId) =>
@@ -820,7 +858,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     if (row?.task_id != null) {
       const taskId = String(row.task_id);
       if (
-        keptReplacement(db, row, taskId) &&
+        keptReplacement(db, id, row, taskId) &&
         !wasTeamChat(db, taskId) &&
         (row.team_target === "unconfirmed" || readMeta(db, FIRST_TASK + id) === undefined)
       )
