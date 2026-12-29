@@ -88,7 +88,7 @@ import { useChatCovered } from "./open-over-window.ts";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
-import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
+import { canFocus, focusChat, focusUnmoved, tabStops } from "./chat-focus.ts";
 import { leaveDraft, messageBox, resumeDraft, takeCaret } from "./draft-caret.ts";
 import {
   CATCHING_UP,
@@ -1334,11 +1334,7 @@ export function Shell({
         // (The delete dialog, opened from the drawer, keeps Tab and Escape to itself.)
         // The drawer keeps focus inside itself, between the controls Tab can reach: a disabled one
         // (a select still loading) is never its first or last stop.
-        const items = [
-          ...panelRef.current.querySelectorAll<HTMLElement>("button, a[href], [tabindex]"),
-        ].filter(
-          (element) => element.tabIndex >= 0 && !element.matches(":disabled") && canFocus(element),
-        );
+        const items = tabStops(panelRef.current);
         const first = items[0];
         const last = items.at(-1);
         const active = document.activeElement;
