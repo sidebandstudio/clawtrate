@@ -173,6 +173,15 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
     }
     putsBy = false;
   };
+  /**
+   * Whether a start that reads the file again would send an entry of an app that only it had, and
+   * that was saved, refused or discarded since.
+   */
+  const sendsAgain = () => {
+    const copy = parsed(readFileSync(path, "utf8"));
+    const there = new Map(copy?.drafts);
+    return copy?.only?.some(([name]) => drafts.get(name) !== there.get(name)) === true;
+  };
   const write = () => {
     clearTimeout(again);
     if (!dirty) return;
@@ -205,6 +214,12 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
       // The file from before is whole still, and stays while it only lacks what was typed since.
       // One that holds what was sent or deleted goes, which a full disk allows. One that is still to
       // be put by isn't this page's, and stays.
+      try {
+        // Put by whole it still has what nobody has seen, and no start reads it.
+        if (isStale && putsBy && sendsAgain()) putBy();
+      } catch {
+        // Held by another program: tried again with the next write.
+      }
       for (const each of isStale && !putsBy ? [path, next] : [next])
         try {
           rmSync(each, { force: true });
