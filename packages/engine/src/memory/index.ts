@@ -47,6 +47,7 @@ import {
   walk,
   writeFile,
 } from "../bots/files.ts";
+import { broughtAt } from "../import/record.ts";
 import type { EngineRecord } from "../record.ts";
 import { botGetsProfile, turnGetsProfile } from "../turns/speaker.ts";
 import {
@@ -372,6 +373,17 @@ function look(
   const identity = live ? found.identity : undefined;
   place.record.memoryRows().seen(keyOf(botId, file), found.text, found.time, by, identity);
   return found;
+}
+
+/** Takes in one of the bot's own memory files, if `path` is one, as an import just wrote it. */
+export function takeIn(place: MemoryPlace, botId: string, path: string): void {
+  const file = memoryFileAt(path);
+  if (file?.scope !== "bot") return;
+  try {
+    look(place, botId, file);
+  } catch {
+    // It is written all the same, and looked at again next time.
+  }
 }
 
 /** Refuses a change of the notes of a chat that isn't theirs who asks (`cantNote`). */
@@ -1784,6 +1796,10 @@ export function listMemory(
   files = filesOf(place, botId),
 ): { items: MemoryEntry[]; unread: MemoryUnread[] } {
   const turning = place.record.turnRunningFor(botId);
+  const [imported, imports] = place.record.view((state) => [
+    state.importedFiles(botId),
+    state.broughtFiles(botId),
+  ]);
   const unread: MemoryUnread[] = [];
   const items = files.flatMap((file) => {
     const key = keyOf(botId, file);
@@ -1806,8 +1822,12 @@ export function listMemory(
     if (turning) place.record.memoryRows().identify(key);
     const kept = place.record.memoryRows().kept(key);
     const shut = file.taskId !== undefined && place.cantNote?.(file.taskId) !== undefined;
+    // An import writes only a file that is empty or as it was copied before, so what nobody here
+    // saved and was there as one ran came with it.
+    const brought = file.scope === "bot" && imported[file.path] !== undefined ? imports : [];
     return memoryItems(text).map((item): MemoryEntry => {
       const known = kept.get(item.text);
+      const from = known?.source.by === "earlier" ? broughtAt(brought, known.updatedAt) : undefined;
       return {
         id: itemId(key, item.text, known?.entryId),
         revision: revisionOf(place, botId, file, hash, item, known?.entryId),
@@ -1821,6 +1841,7 @@ export function listMemory(
         text: item.text,
         source: known?.source ?? { by: "earlier" },
         updatedAt: Math.floor(known?.updatedAt ?? time),
+        ...(from !== undefined && { broughtFrom: from.product }),
         ...(known?.entryId !== undefined && { entryId: known.entryId }),
       };
     });

@@ -23,6 +23,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts";
 import { atStart, engineMachine } from "../format.ts";
 import { folderWords } from "../live.ts";
+import { holdWords } from "../unsent-here.ts";
 import { HOW_IT_WORKS, PERSONALITY } from "./settings-sections.ts";
 
 /** What each file is called when its save or change is said aloud: what it is, not its file name. */
@@ -82,12 +83,17 @@ function keptOf(key: string): Drafts | undefined {
   }
 }
 function store(key: string, drafts: Drafts | null): void {
+  /** A quit would lose it, and asks (#6988). */
+  let isLost = false;
   try {
     if (drafts) localStorage.setItem(STORED + key, JSON.stringify(drafts));
     else localStorage.removeItem(STORED + key);
   } catch {
     // Storage may be unavailable. The draft still lives for this page.
+    isLost = drafts !== null;
   }
+  const [engineId, botId] = key.split("\n");
+  holdWords(`engine:${engineId}|instructions:${botId}`, isLost);
 }
 /** Who is told when a bot's kept drafts change (the "Draft" on its Settings rows). */
 const watchers = new Set<() => void>();
@@ -153,7 +159,10 @@ export function adoptInstructions(
 
 /** Drops what was typed for a deleted bot, so no later bot of its id opens on it. */
 export function forgetInstructions(gatewayId: string | null, botId: string): void {
-  forgetInstructionsOf(gatewayId, (id) => id !== botId);
+  const key = draftKey(gatewayId, botId);
+  kept.delete(key);
+  store(key, null);
+  told();
 }
 /** Drops what was typed for every bot of an engine, as its computer is removed, but those `there`. */
 export function forgetInstructionsOf(
