@@ -34,7 +34,7 @@ export async function standInSender() {
     /** Each body as it came, in order. */
     bodies,
     /** The next request is answered `status`. */
-    answerNext: (status: 410 | 503) => void told.push(status),
+    answerNext: (status: 400 | 404 | 410 | 503) => void told.push(status),
     /** Resolves once `count` bodies have come. */
     received: (count: number): Promise<void> =>
       bodies.length >= count

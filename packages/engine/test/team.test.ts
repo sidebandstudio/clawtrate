@@ -2572,6 +2572,7 @@ describe("#3617: what each role may ask for", () => {
       "task.unseen",
       "task.present",
       "agents.look",
+      "device.activity.set",
       "device.push.set",
       "device.push.clear",
       "tunnel.look",

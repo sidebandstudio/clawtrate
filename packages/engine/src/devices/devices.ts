@@ -909,7 +909,11 @@ export function createDevices(options: DevicesOptions): Devices {
       // The same address, choices and key again write nothing.
       const same =
         JSON.stringify([session.pushChoices, session.pushKey]) === JSON.stringify([choices, key]);
-      if (session.pushAddress === address && same) return true;
+      if (session.pushAddress === address && same) {
+        // A response to the previous registration must not disable this one.
+        session.pushChoices = choices;
+        return true;
+      }
       session.pushAddress = address;
       session.pushChoices = choices;
       session.pushKey = key;
@@ -1363,10 +1367,20 @@ export function deviceCalls(
     "device.push.set"(payload, caller) {
       if (caller.deviceId === undefined) return { refused: PUSH_NO_DEVICE };
       if (!isPushAddress(payload.address)) return { refused: PUSH_BAD_ADDRESS };
-      const choices = pushChoicesFrom(payload);
+      const { widgets, activityStart, ...rest } = payload;
+      const choices = pushChoicesFrom(rest);
       if (choices === undefined) return { refused: PUSH_BAD_CHOICES };
       const key = payload.key === undefined ? null : pushKeyFrom(payload.key);
-      if (key === undefined) return { refused: PUSH_BAD_KEY };
+      if (key === undefined || (widgets !== undefined && key === null))
+        return { refused: PUSH_BAD_KEY };
+      if (widgets !== undefined) {
+        if (!isPushAddress(widgets)) return { refused: PUSH_BAD_ADDRESS };
+        choices.widgets = widgets;
+      }
+      if (activityStart !== undefined) {
+        if (!isPushAddress(activityStart)) return { refused: PUSH_BAD_ADDRESS };
+        choices.activityStart = activityStart;
+      }
       if (!devices.setPush(caller.deviceId, payload.address, choices, key)) {
         return { refused: NO_SUCH_DEVICE };
       }

@@ -5161,6 +5161,8 @@ export type ServerFrame =
       pushKinds?: true;
       /** And `botCode`: an engine without it refuses the whole set too. */
       pushBotCode?: true;
+      /** Accepts widgets and activityStart on device.push.set, and device.activity.set. */
+      pushWidgets?: true;
       /**
        * A deleted routine is kept for an hour and `checkin.restore` puts it back: an app deletes at
        * once with Undo. An engine without it deletes for good, and an app confirms first.

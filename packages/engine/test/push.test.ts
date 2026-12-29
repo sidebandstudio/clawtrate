@@ -977,6 +977,92 @@ const parsed = (sender: StandInSender) =>
   sender.bodies.map((body) => JSON.parse(body) as Record<string, string>);
 
 describe("notifications to a closed device", () => {
+  it("#7457: an old sender pauses new pushes for this phone until it registers again", async () => {
+    const sender = await standInSender();
+    const record = testRecord(undefined, {
+      deciders: {
+        change: () => ({ events: [{ kind: "widget.changed", payload: {} }], effects: [] }),
+      },
+      projectors: { "widget.changed": () => {} },
+    });
+    const clock = manualClock();
+    const { port } = await serve(record, { clock, push: { url: sender.url, widgets: () => [] } });
+    const me = await owner(port);
+    const { peer } = await pairDevice(port, me);
+    const registration = {
+      address: ADDRESS,
+      widgets: "widgets",
+      activityStart: "start",
+      key: phoneKey().key,
+    };
+    for (const bad of [
+      { widgets: "" },
+      { activityStart: 1 },
+      { key: null },
+      { widgets: "x".repeat(513) },
+    ]) {
+      expect(
+        await ask(peer, "call", "device.push.set", { ...registration, ...bad }),
+      ).toHaveProperty("refused");
+    }
+    const change = () =>
+      record.commit({ id: String(++ids), kind: "change", payload: {}, at: clock.now() });
+    for (const status of [400, 404] as const) {
+      expect(await ask(peer, "call", "device.push.set", registration)).toEqual({ value: null });
+      sender.answerNext(status);
+      const before = sender.bodies.length;
+      change();
+      await vi.waitFor(() =>
+        expect(record.deviceRows().all()[0]).toMatchObject({
+          pushAddress: ADDRESS,
+          pushKey: registration.key,
+          pushChoices: null,
+        }),
+      );
+      change();
+      clock.advance(60_000);
+      await settle();
+      expect(sender.bodies).toHaveLength(before + 1);
+    }
+  });
+
+  it("#108: a long run waits for the phone to disconnect and a late token gets its end", async () => {
+    const sender = await standInSender();
+    const { engine, me, clock } = await engineWith([[HOLD]], { pushUrl: sender.url });
+    const { taskId } = await botAndTask(me);
+    const phone = await pairDevice(engine.port, me);
+    expect(
+      await ask(phone.peer, "call", "device.push.set", {
+        address: ADDRESS,
+        activityStart: "start",
+        offKinds: ["finished"],
+        botCode: true,
+      }),
+    ).toEqual({ value: null });
+    const { payload } = await message(me, taskId, "turn.began");
+    clock.advance(31_000);
+    await settle();
+    expect(sender.bodies).toHaveLength(0);
+    await closeDevice(me, phone);
+    await sender.received(1);
+    expect(parsed(sender)[0]).toMatchObject({
+      address: "start",
+      event: "start",
+      state: "working",
+      botId: taskId,
+    });
+    await command(me, "turn.stop", { turnId: payload.turnId });
+    await eventOf(me, taskId, "turn.ended");
+    const again = await connect(engine.port);
+    again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: phone.token });
+    expect(await again.next()).toMatchObject({ t: "welcome" });
+    expect(await ask(again, "call", "device.activity.set", { taskId, address: "live" })).toEqual({
+      value: null,
+    });
+    await sender.received(2);
+    expect(parsed(sender)[1]).toMatchObject({ address: "live", event: "end", state: "stopped" });
+  });
+
   it("sends each kind once, with an empty bot name, to a device with an address and no socket", async () => {
     const sender = await standInSender();
     const { engine, me, lines } = await engineWith([[say("Done"), FAIL, APPROVAL], [QUESTION]], {

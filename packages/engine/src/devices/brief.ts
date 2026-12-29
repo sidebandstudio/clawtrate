@@ -97,7 +97,7 @@ export function sealBrief(
   ]);
   const header = Buffer.alloc(21);
   salt.copy(header, 0);
-  header.writeUInt32BE(RECORD_SIZE, 16);
+  header.writeUInt32BE(Math.max(RECORD_SIZE, sealed.length + 1), 16);
   header.writeUInt8(ours.length, 20);
   return Buffer.concat([header, ours, sealed]).toString("base64url");
 }

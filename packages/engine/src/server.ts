@@ -28,6 +28,7 @@ import {
   type Redeemed,
   type WaitForYes,
 } from "./devices/devices.ts";
+import { widgetPushes, type WidgetsFor } from "./devices/widget-pushes.ts";
 import { briefOf } from "./devices/brief.ts";
 import { type CantAskYet, forOthers, notYetLine } from "./bots/ask-words.ts";
 import { askedOnce } from "./bots/can-ask.ts";
@@ -482,7 +483,7 @@ export interface EngineServerOptions {
    * The sender that notifies a device with a push address and no socket open of a question, an
    * approval, or a turn's end; none sends nothing. `log` is told a fixed line when one fails.
    */
-  push?: { url: string; log?: (line: string) => void };
+  push?: { url: string; log?: (line: string) => void; widgets?: WidgetsFor };
   /** Runs turns on the machines bots work on, over each one's socket; without it none runs. */
   machines?: MachineHub;
   /** Which names of files the disk its bots are on holds. */
@@ -986,6 +987,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         });
   const deviceConnected = (id: string): boolean =>
     [...connections].some((connection) => connection.deviceId === id && !connection.refused);
+  const screens =
+    notifier &&
+    widgetPushes({
+      record,
+      devices,
+      notifier,
+      clock,
+      connected: deviceConnected,
+      standing: (scopes, id) => standing(scopes, id),
+      ...push,
+    });
   /** Another Owner removes and renames any device but the original owner's own. */
   const isKeptFrom = (role: Standing | undefined, deviceId: string): boolean =>
     role === "owner" && isOwners([], deviceId);
@@ -1093,6 +1105,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   );
   const deviceCallTable: typeof ownDeviceCalls = {
     ...ownDeviceCalls,
+    "device.activity.set"(payload, caller) {
+      return screens?.set(caller.deviceId, payload)
+        ? { value: null }
+        : { refused: "That Live Activity can't be updated." };
+    },
+    "device.push.clear"(payload, caller) {
+      const answered = ownDeviceCalls["device.push.clear"]!(payload, caller);
+      if ("value" in answered && caller.deviceId) screens?.forget(caller.deviceId);
+      return answered;
+    },
     "device.rename"(payload, caller) {
       const answered = ownDeviceCalls["device.rename"]!(payload, caller);
       if ("value" in answered) renamedByPerson(String(payload.deviceId));
@@ -3922,6 +3944,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(Object.hasOwn(callers, "agent.sign-in.away.stop") && { signInAttempts: true as const }),
       pushKinds: true,
       pushBotCode: true,
+      ...(screens && { pushWidgets: true as const }),
       routineRestore: true,
       sendsAtReset: true,
       ...(callsOn && { calls: true as const }),
@@ -4399,6 +4422,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (deviceId === undefined || deviceConnected(deviceId)) return;
       try {
         devices.flush(deviceId);
+        screens?.disconnected(deviceId);
       } catch {
         // The record was closed first: what it last wrote stands.
       }
@@ -4743,6 +4767,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       for (const { rows, news } of connections) if (rows) news.add(event.taskId!);
     markUnread(event);
     notify(event);
+    screens?.event(event);
     if (event.taskId === null) return;
     // One text for each view a connection has.
     const texts = new Map<string, string>();
@@ -4802,6 +4827,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     for (const cancel of drops.values()) cancel();
     drops.clear();
     if (deciding !== undefined) clearImmediate(deciding);
+    screens?.close();
     notifier?.close();
     unsubscribePrograms?.();
     unsubscribeTunnel?.();
