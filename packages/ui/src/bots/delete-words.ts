@@ -178,13 +178,13 @@ export const routinesUndoLine = ({ on, paused }: BotRoutinesNow): string =>
     .join(" ");
 
 /** Said once Undo has the bot back with a routine to run, as the engine planned it; else null. */
-export function backWords(name: string, routines: BotRoutinesNow, now: number): string | null {
+export function backWords(back: string, routines: BotRoutinesNow, now: number): string | null {
   const [next] = routines.on;
   const due = next === undefined ? null : dueWords(next, now);
   if (next === undefined || due === null) return null;
   return next.lead === undefined
-    ? `${UNDO_DELETE.back(name)}. Its next routine is ${next.name}, due ${due}.`
-    : `${UNDO_DELETE.back(name)}. ${next.lead}’s team routine ${next.name} is due ${due}.`;
+    ? `${back}. Its next routine is ${next.name}, due ${due}.`
+    : `${back}. ${next.lead}’s team routine ${next.name} is due ${due}.`;
 }
 
 /** The notice after a delete, with Undo, and what Undo came to. */
@@ -192,6 +192,8 @@ export const UNDO_DELETE = {
   deleted: (name: string) => `${name} was deleted`,
   /** Announced: the sidebar shows it. */
   back: (name: string) => `${name} is back`,
+  /** Another bot took its name meanwhile. */
+  backAs: (name: string, now: string) => `${name} is back as ${now}`,
   failed: (name: string) => `bring ${name} back`,
 } as const;
 

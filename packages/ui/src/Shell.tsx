@@ -1086,9 +1086,13 @@ export function Shell({
       if (gone.open !== null) latestSelection.current.selectTask(gone.id, gone.open);
       // When its routines run next is the engine's to say, now that it has planned them again.
       const now = await bridge.invoke({ type: "readBotDelete", botId: gone.id }).catch(() => null);
-      const next = now?.routines && backWords(name, now.routines, Date.now());
+      const as = outcome.name;
+      const back = as === undefined ? UNDO_DELETE.back(name) : UNDO_DELETE.backAs(name, as);
+      const next = now?.routines && backWords(back, now.routines, Date.now());
       if (next) themeNotice.tell({ text: next, tone: "info", ...on });
-      else setChatNote(UNDO_DELETE.back(name));
+      // The sidebar shows it, but not that it is called something else now.
+      else if (as !== undefined) themeNotice.tell({ text: `${back}.`, tone: "info", ...on });
+      else setChatNote(back);
     };
     themeNotice.tell({ text: UNDO_DELETE.deleted(name), tone: "info", action, ...on, still });
   };

@@ -2327,6 +2327,8 @@ The settings a run starts with are the record's own, which the removal leaves al
 
 A restore the engine was stopped in, or was asked for twice, finds the bot's own folder back in place and settles as done. A folder that can't be used once it is back returns to `.removed`. One that is gone, or whose place another folder has, leaves the bot removed, with the reason in its `failure`, which the next `bot.restore` clears until it has its own.
 
+A removed bot’s name is free. If another bot took it meanwhile, on any device, the bot comes back with a number after its name (“Ada 2”), in the write that makes it ready, so there are never two of one name. Its folder’s file takes the name right after. The app’s notice says the new name. Two that shared a name before the delete, as an import can bring them, both keep it. Undo on a `delete_bot` line is refused instead until the other one is renamed, as that line keeps its Undo.
+
 ### A bot someone else deleted
 
 On an engine more people use, the owner is told once of each bot someone else deleted, and can read it again under "Deleted bots", in Settings › People, or in Connections while there is no People ([`bots/deleted.ts`](../packages/engine/src/bots/deleted.ts), table `deleted_bots`). It is kept from the first other person on, never of what the owner deleted, and not while nobody else uses the engine. The newest 50 stay, and any the owner wasn't told of yet. A bot put back is taken out.
