@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { RequestAnswer } from "@clawtrate/agents";
 import { DECIDERS } from "./commands.ts";
-import { enqueueEffect, settle } from "./effects.ts";
+import { enqueueEffect, RUNNING_EFFECT, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
 import { shellApps } from "./apps/apps.ts";
@@ -986,7 +986,7 @@ export class EngineRecord {
     if (this.#worker) return;
     const running = this.#db
       .prepare(
-        "SELECT effect_id, payload_json FROM effects WHERE kind = 'bot.remove' AND status = 'running'",
+        `SELECT effect_id, payload_json FROM effects WHERE kind = 'bot.remove' AND ${RUNNING_EFFECT}`,
       )
       .all();
     for (const effect of running) {
