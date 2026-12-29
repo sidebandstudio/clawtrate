@@ -1,7 +1,6 @@
 import type { ProviderLimits } from "@clawtrate/core";
 import { useEffect, useMemo, useState } from "react";
 import { staleAt } from "./limit-reading.ts";
-import { useNow } from "./parts.tsx";
 
 /** The longest a timer can wait: past it, it fires at once. */
 export const MAX_WAIT_MS = 2 ** 31 - 1;
@@ -48,16 +47,18 @@ export function wakeAt(at: number, wake: () => void, clock: WakeClock = timers):
 }
 
 /**
- * Now, as `useNow` ticks it, and again the moment the earliest of `resets` still ahead comes, so a
+ * Now, every 30 seconds and again the moment the earliest of `resets` still ahead comes, so a
  * used-up card ends at its reset rather than at the next tick. A changed reset waits for the new
  * one; with none, nothing waits. Nothing is written when it wakes.
  */
 export function useNowUntil(resets: readonly (number | null | undefined)[]): number {
-  const ticked = useNow();
-  const [woke, setWoke] = useState(0);
-  const now = Math.max(ticked, woke);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
   const next = nextReset(resets, now);
-  useEffect(() => (next === null ? undefined : wakeAt(next, () => setWoke(Date.now()))), [next]);
+  useEffect(() => (next === null ? undefined : wakeAt(next, () => setNow(Date.now()))), [next]);
   return now;
 }
 

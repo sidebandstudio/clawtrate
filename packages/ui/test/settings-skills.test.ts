@@ -1390,6 +1390,33 @@ describe("Settings › Skills", () => {
     expect(page.switched("pip")).toEqual([true, false]);
   });
 
+  it("#7149: a refused Delete reads the skill again before a new question", async () => {
+    for (const ownOnly of [true, false]) {
+      const says = { versionId: "v-1", text: "How." };
+      const library = ownOnly
+        ? { shared: [], own: [own("wren", "tide")] }
+        : { shared: [shared("tide", stands("wren"))], own: [] };
+      const page = await mount(library, {
+        state: giving,
+        says,
+        answer: () => {
+          throw new Error("This skill changed.");
+        },
+      });
+      await page.open(ownOnly ? "own:wren:tide" : "shared:s-tide");
+      await page.press(W.delete);
+      Object.assign(says, { versionId: "v-2", text: "The new instructions." });
+      await page.press(W.deleteIt);
+      expect(page.sent[0]).toMatchObject(ownOnly ? { hash: "v-1" } : { versionId: "v-1" });
+      expect(page.shown()).toContain(says.text);
+      expect(page.shown()).toContain("This skill changed.");
+      expect(page.all((node) => node.props["data-testid"] === "confirm")).toHaveLength(0);
+      await page.press(W.delete);
+      await page.press(W.deleteIt);
+      expect(page.sent[1]).toMatchObject(ownOnly ? { hash: "v-2" } : { versionId: "v-2" });
+    }
+  });
+
   const deletes = (library: SkillLibrary, skill: SharedSkill) => (command: BridgeCommand) => {
     const gone = command.type === "deleteSharedSkill";
     library.shared = gone ? [] : [skill];

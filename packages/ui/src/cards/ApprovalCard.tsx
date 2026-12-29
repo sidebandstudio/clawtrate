@@ -846,7 +846,7 @@ function PendingApproval({
   const sendable: ReadonlySet<ApprovalDecision> =
     elsewhere || notHere || others
       ? new Set(mayDecline ? ["deny"] : [])
-      : sendableDecisions(card, whole !== null && fullOpen, env.connection);
+      : sendableDecisions(card, whole !== null && fullOpen, env.connection, view.readScope);
   const name = env.bot?.name ?? "The bot";
   // Without approval access nothing here decides: no button, no shortcut, no command.
   const away = env.connection.engine === true && !env.connected;
@@ -869,6 +869,7 @@ function PendingApproval({
         key: env.taskKey,
         approvalId: card.id,
         decision,
+        ...(decision === "allow-always" && view.readScope && { readScope: view.readScope }),
         expiresInDays: decision === "allow-always" && view.form.days ? daysValue : null,
         shownDigest: decision !== "deny" && whole ? whole.digest : null,
       })
@@ -1021,6 +1022,7 @@ function PendingApproval({
       </>
     ) : null;
 
+  const externalDisk = card.action?.readScope === "once" && card.action.externalDisk;
   const allowOnce = view.once && sendable.has("allow-once") && (
     <button
       type="button"
@@ -1033,7 +1035,9 @@ function PendingApproval({
     >
       {sending && chosen === "allow-once"
         ? "Sending…"
-        : allowLabel({ always: sendable.has("allow-always") })}
+        : externalDisk
+          ? "Allow once"
+          : allowLabel({ always: sendable.has("allow-always") })}
     </button>
   );
   const alwaysAllow = view.always && sendable.has("allow-always") && !sending && (
@@ -1043,6 +1047,7 @@ function PendingApproval({
       className="button"
       aria-expanded={view.engine ? undefined : formOpen}
       data-decision="allow-always"
+      data-read={view.readScope?.kind}
       disabled={away}
       aria-disabled={sending || undefined}
       onClick={() => !sending && (view.engine ? decide("allow-always") : openForm())}
@@ -1118,6 +1123,11 @@ function PendingApproval({
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} sender={null} />
       <ConversationSent toBot={card.plugin?.toBot} />
       {!view.asked?.command && reasons}
+      {externalDisk && (
+        <p className="request-reason">
+          On an external disk, {env.bot?.name ?? "the bot"} asks each time.
+        </p>
+      )}
       {view.ruleLine && <p className="request-reason">{view.ruleLine}</p>}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}
       {view.warnings.length > 0 && (
