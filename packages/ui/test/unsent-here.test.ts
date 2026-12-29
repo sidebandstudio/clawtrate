@@ -22,6 +22,23 @@ import { restartWaitingMessages } from "../src/update-restart.ts";
 const none = { transcripts: {}, tasksByBot: {}, bots: [] };
 
 describe("F-231: what a restart would discard", () => {
+  it("#7096: a recording names only its own computer's bot, beside other unsent work", () => {
+    const home = (gatewayId: string, name: string) => ({
+      gatewayId,
+      bots: [{ id: "a", name }],
+      tasksByBot: { a: [{ key: "t" }] },
+    });
+    const state = {
+      ...none,
+      botHomes: [home("one", "Ivy"), home("two", "Ada")],
+    } as unknown as ClawtrateState;
+    const asks = (id: string) =>
+      restartWaitingMessages(state, { files: 1, passages: 0, recording: `engine:${id}|t` });
+    const file = "1 file added to a message hasn't been sent yet. Restarting discards it.";
+    expect(asks("two")).toBe(`${file} A recording is waiting in Ada's chat. Restart and lose it?`);
+    expect(asks("unknown")).toBe(`${file} A recording is waiting. Restart and lose it?`);
+  });
+
   it("names files and passages that live only in this window", () => {
     expect(restartWaitingMessages(none)).toBe("");
     expect(restartWaitingMessages(none, { files: 1, passages: 0 })).toBe(
@@ -120,13 +137,13 @@ describe("#4317: unsent work in the window", () => {
     expect(told).toEqual([false, true, false]);
   });
 
-  it("#4658: a recording that waits holds an update back, and Restart asks nothing about it", () => {
+  it("#4658: live dictation holds an update back without a waiting recording", () => {
     const told: (boolean | number)[] = [];
     const stop = followUnsent((holds) => told.push(holds));
-    holdRecording(true);
+    holdRecording(null, true);
     holdFiles("a", 1);
     holdFiles("a", 0);
-    holdRecording(false);
+    holdRecording(null);
     stop();
     expect(told).toEqual([false, true, false]);
     expect(restartWaitingMessages(none, { files: 0, passages: 0 })).toBe("");
@@ -341,7 +358,7 @@ describe("#4124: what waits where nobody can get to it", () => {
     ];
     const ends = [
       () => holdFiles("engine:e2|beds", 0),
-      () => holdRecording(false),
+      () => holdRecording(null),
       () => removeQuote(place, quotesAt(place)[0]!.id),
     ];
     for (const [index, hold] of holds.entries()) {
@@ -425,7 +442,7 @@ describe("#4124: what waits where nobody can get to it", () => {
     holdFiles("engine:e3|new", 1);
     expect(await look(home([], { bots: [] }))).toBe(true);
     holdFiles("engine:e3|new", 0);
-    holdRecording(false);
+    holdRecording(null);
     removeQuote(place, quotesAt(place)[0]!.id);
     stop();
   });
@@ -440,7 +457,7 @@ describe("#4124: what waits where nobody can get to it", () => {
     const place = { gatewayId: "e1", taskKey: "gate" };
     const adds = [
       [() => holdFiles("engine:e1|wall", 1), () => holdFiles("engine:e1|wall", 0)],
-      [() => holdRecording("engine:e1|gate"), () => holdRecording(false)],
+      [() => holdRecording("engine:e1|gate"), () => holdRecording(null)],
       [
         () => void addQuote(place, quoteOf("Bed 3", "beds.md", "line 1")!),
         () => removeQuote(place, quotesAt(place)[0]!.id),

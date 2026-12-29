@@ -93,7 +93,8 @@ export type DictationView =
 
 export type Dictation = {
   view(): DictationView;
-  hasRecording(): boolean;
+  /** A recording can still be waiting during Try again or a later on-device dictation. */
+  hasRecording(includeLive?: boolean): boolean;
   /**
    * Press the microphone: ask the source to listen. Nothing happens while one is open, nor for a
    * service while a recording waits: a second one would take its place.
@@ -272,7 +273,8 @@ export function createDictation(
   };
   return {
     view: () => view,
-    hasRecording: () => !!kept || (view.phase !== "off" && !!view.service),
+    hasRecording: (includeLive = false) =>
+      !!kept || (includeLive && view.phase !== "off" && !!view.service),
     start() {
       if (view.phase !== "off" || (kept && serviceNow())) return;
       begin(

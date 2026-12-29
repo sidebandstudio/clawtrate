@@ -377,7 +377,7 @@ export function recordingIn(engineId: string | null, taskKey: string): (() => vo
   if (!engineId) return null;
   const home = draftHome(`engine:${engineId}|${taskKey}`);
   const shown = () =>
-    shownDictation?.home() === home && shownDictation.session.hasRecording()
+    shownDictation?.home() === home && shownDictation.session.hasRecording(true)
       ? shownDictation.session
       : null;
   const waiting = () =>
@@ -393,7 +393,7 @@ export function recordingIn(engineId: string | null, taskKey: string): (() => vo
     if (parked) {
       keptRecording = null;
       parked.drop?.();
-      holdRecording(!!shownDictation && shownDictation.session.view().phase !== "off");
+      holdRecording(null, !!shownDictation && shownDictation.session.view().phase !== "off");
     }
   };
 }
@@ -2079,10 +2079,12 @@ export function Composer({
   // An update doesn't install by itself over one, nor over a dictation under way.
   useEffect(() => {
     const at = dictation?.view();
-    const here = !!at && (at.phase !== "off" || !!at.kept);
-    holdRecording(here || (keptRecording?.home ?? false));
-  }, [dictating, dictation, keptElsewhere]);
-  useEffect(() => () => holdRecording(keptRecording?.home ?? false), []);
+    const waiting = dictation?.hasRecording()
+      ? (listedAs.get(draftKey) ?? draftKey)
+      : keptRecording?.home;
+    holdRecording(waiting ?? null, !!at && at.phase !== "off");
+  }, [dictating, dictation, keptElsewhere, draftKey]);
+  useEffect(() => () => holdRecording(keptRecording?.home ?? null), []);
   // A window hidden or closed does the same, into the box; one only behind another keeps listening.
   useLayoutEffect(() => {
     if (!dictation) return;

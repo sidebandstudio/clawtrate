@@ -7,6 +7,7 @@
 import {
   endsWithEngine,
   noticeName,
+  RECORDING_DRAFT,
   openServiceWaits,
   waitsForPerson,
   type ClawtrateState,
@@ -147,8 +148,8 @@ export function quitAsk(
 }
 
 /**
- * What a quit asks: only about the app's own bots it stops, every time, and about words that it
- * loses, as they couldn't be kept (#6988). With background bots it adds to the first what becomes
+ * What a quit asks: about the app's own bots it stops, the words it loses (#6988) and a waiting
+ * recording (#7096). With background bots it adds to the first what becomes
  * of them. A restart for an update (`update`) comes back by itself, so it doesn't.
  */
 function botsAndWords(
@@ -158,19 +159,32 @@ function botsAndWords(
   lost: LostWords,
 ): QuitAsk | null {
   const stops = own ? stoppedBotIds(own) : [];
-  const loses = [...lost.keys()];
+  // Restart has already asked about the recording in its own confirmation.
+  const words = new Map(lost);
+  const key = [...words.keys()].find((each) => each.startsWith(RECORDING_DRAFT));
+  if (key) words.delete(key);
+  const recording = !update && key ? lost.get(key) : undefined;
+  const loses = [...(update ? words : lost).keys()];
   const message = own && stopQuestion(own, stops);
+  const alsoRecording = recording ? `${recording} Quitting discards it.` : "";
   if (!message) {
     if (loses.length === 0) return null;
+    const detail = words.size ? [whereLost(words), alsoRecording].filter(Boolean).join(" ") : "";
     const dialog = {
-      message: "Some of your words can't be kept. Quit and lose them?",
-      detail: whereLost(lost),
+      message: words.size
+        ? "Some of your words can't be kept. Quit and lose them?"
+        : `${recording} Quit and lose it?`,
+      ...(detail && { detail }),
       buttons: ["Cancel", "Quit anyway"],
     };
     return { dialog, stops, keeps: "", loses };
   }
-  const also =
-    loses.length > 0 ? `You'd also lose words that can't be kept. ${whereLost(lost)}` : "";
+  const also = [
+    words.size ? `You'd also lose words that can't be kept. ${whereLost(words)}` : "",
+    alsoRecording,
+  ]
+    .filter(Boolean)
+    .join(" ");
   const buttons = ["Keep working", "Quit and stop", "Cancel"];
   if (update || !background || !hasBots(background))
     return { dialog: { message, ...(also && { detail: also }), buttons }, stops, keeps: "", loses };
