@@ -108,7 +108,7 @@ import { ShortcutList } from "./Shortcuts.tsx";
 import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
-import { setBotSettingsOpener } from "./bots/settings-request.ts";
+import { requestBotSettings, setBotSettingsOpener } from "./bots/settings-request.ts";
 import { setChatOpener, type ChatOpener } from "./memory/source-chat.ts";
 import { leaveTaskModelRequest, setTaskModelOpener } from "./task-model-request.ts";
 import { waitingLine, waitingMachine, workPlace } from "./bots/works-on-words.ts";
@@ -2135,7 +2135,8 @@ export function Shell({
   const openFromSearch = useCallback(
     (target: SearchTarget, term = "", pressed = true) => {
       // A setting is no list of results to go back to: the next search starts empty.
-      setSearchTerm(target.kind === "setting" || target.kind === "zoom-shortcuts" ? "" : term);
+      const setting = ["setting", "bot-model", "zoom-shortcuts"].includes(target.kind);
+      setSearchTerm(setting ? "" : term);
       if (target.kind === "zoom-shortcuts") {
         // Focus goes back first: the list gives it back there as it closes.
         closePalette(true);
@@ -2157,6 +2158,13 @@ export function Shell({
       if (target.kind === "setting") {
         closePalette(false);
         onOpenSettings(target.section, false, target.row ?? null);
+        return;
+      }
+      if (target.kind === "bot-model") {
+        closePalette(false);
+        if (settingsShown) closeSettingsNow.current?.();
+        choose();
+        requestBotSettings(target.botId, "model");
         return;
       }
       if (target.kind === "bring-over") {
@@ -3486,6 +3494,7 @@ export function Shell({
             themesFirst={palette === "themes"}
             // Over Settings a search is for a setting, not back to what a chat was found by.
             term={palette === "search" && !settingsShown ? searchTerm : ""}
+            bot={bot?.id ?? null}
             state={state}
             mac={mac}
             onOpen={openFromSearch}

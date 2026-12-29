@@ -1520,6 +1520,7 @@ const item = flagged<TranscriptItem>()({
   id: ID,
   role: ENUM,
   timestamp: NUMBER,
+  wentAt: NUMBER,
   blocks: list(MAX_BLOCKS_PER_ITEM, block, { pool: "blocks" }),
   model: NAME,
   pictures: list(MAX_PICTURES_PER_ITEM, picture, { pool: "pictures" }),

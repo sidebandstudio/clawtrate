@@ -4412,6 +4412,7 @@ export function Composer({
           place={place}
           bot={bot.name}
           empty={ready && !hasContent && !text && !missingFiles.length && !taskKeys.length}
+          reason={handTo === null ? null : HAND_TO_WORDS.carriesOnly}
           full={quotes.length >= MAX_QUOTES}
           tags={quoteTags}
           send={() => (listening ? finishDictation() : void sendAs(view.mode, true))}
