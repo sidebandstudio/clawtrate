@@ -92,7 +92,7 @@ import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
 import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
-import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
+import { applicationMenu, enableWindowCommands, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import {
   APPLICATIONS_PLACE,
@@ -422,6 +422,7 @@ let committedPage: {
   computerKeys: boolean;
   /** What a restart would lose of it: no update installs by itself (`IdleFacts.unsent`). */
   unsent: boolean | number;
+  entries?: number;
   /** The words of it that a quit loses, by the keys the page holds them under (`lostWords`). */
   lost: string[];
 } | null = null;
@@ -459,7 +460,10 @@ function trackPage(contents: WebContents): void {
   });
   contents.on("render-process-gone", () => {
     // What only it held has gone with it: a quit asks nothing about that.
-    if (committedPage?.contents === contents) committedPage.lost = [];
+    if (committedPage?.contents === contents) {
+      committedPage.lost = [];
+      committedPage.entries = 0;
+    }
     gone();
   });
   contents.on("destroyed", gone);
@@ -675,6 +679,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   }
   rememberWindowBounds(win, boundsPath);
   if (process.platform === "darwin") {
+    enableWindowCommands(Menu.getApplicationMenu(), true);
     // A quit, an update, a start that isn't through, the Mac shutting down and a page that has gone
     // close it for real.
     win.on("close", (event) => {
@@ -707,6 +712,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   win.on("closed", () => {
     if (window !== win) return;
     window = null;
+    if (process.platform === "darwin") enableWindowCommands(Menu.getApplicationMenu(), false);
     putAway = false;
     dictation = undefined;
     serviceSettings = undefined;
@@ -1517,10 +1523,14 @@ async function startInterface(): Promise<void> {
   const menu = applicationMenu(
     process.platform,
     app.isPackaged,
-    (shortcut) => {
-      // A window put away takes no command, as none open would.
-      if (window && !window.isDestroyed() && !putAway)
-        window.webContents.send("clawtrate:shortcut", shortcut);
+    (shortcut, fromKey) => {
+      if (quitting || !window || window.isDestroyed()) return;
+      // An explicit menu choice brings the chat back. A key never acts on a window put away.
+      if (process.platform === "darwin" && (putAway || window.isMinimized())) {
+        if (fromKey) return;
+        bringForward();
+      }
+      window.webContents.send("clawtrate:shortcut", shortcut);
     },
     openExternally,
     () => {
@@ -1538,6 +1548,7 @@ async function startInterface(): Promise<void> {
     },
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
+  if (process.platform === "darwin") enableWindowCommands(Menu.getApplicationMenu(), false);
   // The window had no Undo of its own to run: the text undo the undo role would have done.
   ipcMain.on("clawtrate:undo-in-page", (event) => {
     if (window && !window.isDestroyed() && event.sender === window.webContents) event.sender.undo();
@@ -2222,8 +2233,10 @@ async function startInterface(): Promise<void> {
   ipcMain.on("clawtrate:app-setting:answer", (event, id: unknown, answer: unknown) => {
     if (fromAppPage(event)) pageSettingsHere.answered(id, answer);
   });
-  ipcMain.on("clawtrate:unsent", (event, unsent: unknown, lost: unknown) => {
+  ipcMain.on("clawtrate:unsent", (event, unsent: unknown, lost: unknown, entries: unknown) => {
     if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;
+    committedPage.entries =
+      typeof entries === "number" && Number.isSafeInteger(entries) && entries > 0 ? entries : 0;
     committedPage.unsent = typeof unsent === "number" ? unsent : unsent === true;
     committedPage.lost = Array.isArray(lost) ? lost.filter((key) => typeof key === "string") : [];
   });
@@ -2274,7 +2287,7 @@ async function startInterface(): Promise<void> {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:notifications:unreached", homeId);
     },
-    // Opened as the link from Slack or Discord opens it: the one thing left, else the list.
+    // A summary asks for the same list as a bare link.
     showWaiting() {
       links.receive(OPEN_LINK);
       openWindow();
@@ -2568,6 +2581,7 @@ const askQuit = quitAsker({
     own: thisMac?.state ?? null,
     background: inBackground(),
     lost: lostWords(pageHere()?.lost ?? [], engine?.client.state ?? null),
+    entries: pageHere()?.entries ?? 0,
   }),
   show: showQuit,
   caughtUp: () => {

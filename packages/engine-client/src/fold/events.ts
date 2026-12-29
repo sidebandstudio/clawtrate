@@ -480,6 +480,7 @@ export const PROJECT: Record<string, Projector> = {
       ...(payload.status === "steered" ? { handed: false } : {}),
       fromBot: typeof payload.fromBot === "string" ? payload.fromBot : null,
       ...(typeof payload.fromTask === "string" ? { fromTask: payload.fromTask } : {}),
+      ...(startedId(payload.fromMessage) ? { fromMessage: payload.fromMessage } : {}),
       file: null,
       files: Array.isArray(payload.files) ? (payload.files as Message["files"]) : [],
       links: Array.isArray(payload.links) ? (payload.links as Message["links"]) : [],

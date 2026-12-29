@@ -165,6 +165,13 @@ export interface Message {
    */
   fromTask?: string;
   /**
+   * On the answer to a person's message handed to another bot (`handedTo`): the message of
+   * `fromTask` its words begin at, for an app to open there. Absent on every other message, on the
+   * engine's own word in place of an answer, once that message is gone, and from an engine before
+   * it: nothing then says which message it was.
+   */
+  fromMessage?: string;
+  /**
    * On a person's message handed from this task straight to another bot (`task.handTo`): that bot,
    * the task it started there, and, as the record has it when served, what has become of that task
    * (`gone`, `archived` or `open`, as a link's) and how its run ended when no answer came back:
@@ -3970,6 +3977,8 @@ export interface ShellTask extends Task {
   openRequests?: ShellOpenRequest[];
   /** A running turn has an open question that takes a hidden answer, even if it isn't first. */
   liveHiddenQuestion?: true;
+  /** A running turn has an open approval, even when a question came first. */
+  liveApproval?: true;
   /**
    * When its last message came that is no routine's run's, neither the routine's message nor what
    * its bot wrote in that run; null for a task that holds nothing else. Absent from an engine

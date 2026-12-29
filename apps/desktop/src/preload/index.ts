@@ -57,7 +57,7 @@ export type DesktopHostApi = {
    * passages and recordings not yet sent, or since when words stand in a field that keeps them
    * nowhere. A Mac's only: absent on other systems.
    */
-  setUnsent?(unsent: boolean | number, lost: readonly string[]): void;
+  setUnsent?(unsent: boolean | number, lost: readonly string[], entries: number): void;
   /** The page changed what it keeps in its storage, such as a draft: it goes to the disk soon. */
   storageWritten(atOnce: boolean): void;
   /** The second copy of its unsent messages (`draft-copy.ts` in packages/ui). */
@@ -426,8 +426,8 @@ const api: DesktopHostApi = {
   ...(process.platform === "darwin"
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
-        setUnsent: (unsent: boolean | number, lost: readonly string[]) =>
-          ipcRenderer.send("clawtrate:unsent", unsent, lost),
+        setUnsent: (unsent: boolean | number, lost: readonly string[], entries: number) =>
+          ipcRenderer.send("clawtrate:unsent", unsent, lost, entries),
         macPermissions: {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),
           open: (permission: MacPermission) =>

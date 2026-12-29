@@ -802,6 +802,8 @@ export type Run = {
    * Absent on a gateway's run and on a turn that is not running.
    */
   steerable?: boolean;
+  /** On another computer, files can go only at the start of a run, even when words can join. */
+  filesWait?: true;
   /**
    * A history read asked after the run ended held every row of it (`historyCoversRun`): what
    * history shows after its messages is all the gateway wrote of it. Only then is the run said to

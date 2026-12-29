@@ -82,7 +82,7 @@ import {
   titlePerson,
   type SaidThere,
 } from "./turns/speaker.ts";
-import { answerOf, PRESSED, REPLY_GIVEN, unknownSince } from "./turns/task-result.ts";
+import { answerOf, answerStart, PRESSED, REPLY_GIVEN, unknownSince } from "./turns/task-result.ts";
 import type {
   ChatNote,
   LinkState,
@@ -232,6 +232,47 @@ function handedTos(db: DatabaseSync, rows: readonly Row[]): (HandedTo | undefine
   });
 }
 
+/**
+ * What the run that answered each of the messages `ids` said, a bot's answers to a person's message
+ * handed to it: the words `SQL_MESSAGE_BOT_REPLY` reads for that hand-off, in their order.
+ */
+const HANDED_ANSWERS_SQL = `SELECT back.id AS answer_id, said.id, said.text, said.progress
+  FROM messages back
+  JOIN handoffs h ON h.task_id = back.from_task AND h.source_task_id = back.task_id
+    AND h.bot_id = back.from_bot AND h.tool = 'person'
+  JOIN messages said ON said.task_id = h.task_id AND said.turn_id = ${latestAttempt("h")}
+  WHERE back.id IN (SELECT value FROM json_each(?)) AND said.role = 'bot' AND said.file_json IS NULL
+  ORDER BY said.ordinal`;
+
+/** The message each answer of `rows` begins at in the task it was written in (`fromMessage`). */
+function answerStarts(db: DatabaseSync, rows: readonly Row[]): Map<string, string> {
+  const starts = new Map<string, string>();
+  // An answer has no turn of its own; a line in its place is the engine's word, not the bot's.
+  const ids = rows.flatMap((row) =>
+    row.from_task != null && row.from_bot != null && row.turn_id === null && row.line_json == null
+      ? [String(row.id)]
+      : [],
+  );
+  if (ids.length === 0) return starts;
+  const said = new Map<string, { id: string; text: string; progress?: true }[]>();
+  for (const row of stmt(db, HANDED_ANSWERS_SQL).all(JSON.stringify(ids))) {
+    const words = {
+      id: String(row.id),
+      text: String(row.text),
+      ...(row.progress === 1 && { progress: true as const }),
+    };
+    const answerId = String(row.answer_id);
+    const before = said.get(answerId);
+    if (before === undefined) said.set(answerId, [words]);
+    else before.push(words);
+  }
+  for (const [answerId, words] of said) {
+    const start = answerStart(words);
+    if (start !== undefined) starts.set(answerId, start.id);
+  }
+  return starts;
+}
+
 /** The rows as messages, each link with what has become of its task, read once for them all. */
 export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
   if (rows.length === 0) return [];
@@ -249,10 +290,13 @@ export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
   }
   const states = linkIds !== null ? linkStates(db, linkIds) : EMPTY_STATES;
   const handed = handedTos(db, rows);
+  const starts = answerStarts(db, rows);
   return rows.map((row, i) => {
     const message = toMessage(row, states, parsedLinks?.[i] ?? EMPTY_LINKS);
     const handedTo = handed?.[i];
-    return handedTo === undefined ? message : { ...message, handedTo };
+    if (handedTo !== undefined) return { ...message, handedTo };
+    const fromMessage = starts.get(message.id);
+    return fromMessage === undefined ? message : { ...message, fromMessage };
   });
 }
 
