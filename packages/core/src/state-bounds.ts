@@ -2169,7 +2169,11 @@ const task = flagged<Task>()({
   noMessages: FLAG,
   cutOff: FLAG,
   waitsForReset: FLAG,
-  notTriedAgain: object<NonNullable<Task["notTriedAgain"]>>()({ turnId: ID, at: NUMBER }),
+  notTriedAgain: object<NonNullable<Task["notTriedAgain"]>>()({
+    turnId: ID,
+    at: NUMBER,
+    moved: FLAG,
+  }),
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   activityAt: NUMBER,

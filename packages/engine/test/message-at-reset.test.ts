@@ -468,7 +468,8 @@ describe("#7387: the list says that the engine gave up a chat's promised try", (
     e.press(chat);
     expect(e.notTried(chat)).toBeUndefined();
     await change(e, chat);
-    const said = { turnId: chat.turnId, at: RESET };
+    // Only a move says so: the app told the person before it.
+    const said = { turnId: chat.turnId, at: RESET, ...(change === move && { moved: true }) };
     expect(e.notTried(chat)).toEqual(said);
     // A chat where nobody asked for a try has none to miss.
     expect(e.notTried(other)).toBeUndefined();

@@ -895,9 +895,10 @@ export type Task = {
   /**
    * On the engine, that message was to go again at the reset, `at`, and the engine gave it up:
    * `turnId` is the run that stopped, which says why (`Run.atReset`). Gone once anything is sent
-   * there; never there when a person ended the wait themselves.
+   * there; never there when a person ended the wait themselves. `moved`: because its bot had moved,
+   * which was said before the move.
    */
-  notTriedAgain?: { turnId: string; at: number };
+  notTriedAgain?: { turnId: string; at: number; moved?: true };
   /**
    * On the engine, while a request of it is open: how its last run ended, by that run's id, which
    * `status` can't say while an earlier run's request keeps it waiting. `asks`: a request of its own is open.

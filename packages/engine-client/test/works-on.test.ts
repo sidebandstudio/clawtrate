@@ -337,6 +337,8 @@ describe("where a bot works", () => {
       return foldShell(initialState, given, read).tasksByBot.pip![0]!;
     };
     expect(said({ notTriedAgain })).toMatchObject({ status: "failed", notTriedAgain });
+    const moved = { ...notTriedAgain, moved: true };
+    expect(said({ notTriedAgain: moved }).notTriedAgain).toEqual(moved);
     expect(said({})).not.toHaveProperty("notTriedAgain");
     expect(said({ status: "running", notTriedAgain })).not.toHaveProperty("notTriedAgain");
   });
