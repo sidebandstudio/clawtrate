@@ -86,6 +86,19 @@ async function page() {
     until,
     press,
     button,
+    root: tree.root,
+    choose: async (label: string) => {
+      const radio = await until(() =>
+        tree.root.findAllByProps({ role: "radio" }).find((node) => words(node).startsWith(label)),
+      );
+      await act(() => (radio.props.onClick as () => void)());
+    },
+    pick: async (name: string, text: string) => {
+      const input = tree.root.findAllByProps({ type: "file" })[0]!;
+      const pick = input.props.onChange as (event: { target: { files: File[] } }) => void;
+      await act(() => pick({ target: { files: [new File([text], name)] } }));
+      await until(() => tree.root.findAllByProps({ value: text }).length > 0);
+    },
     text: () => words(tree.root),
     file: () => readFileSync(at, "utf8"),
     write: (text: string) => writeFileSync(at, text),
@@ -101,6 +114,45 @@ async function page() {
     },
   };
 }
+
+it("#7331: saving and removing a note in About you name every bot that uses the profile", async () => {
+  const e = await page();
+  await e.choose("Remember this");
+  await e.choose("About you");
+  await e.pick("trip.txt", "Prefers the night ferry.");
+  await e.press("Remember for Ada");
+  await e.until(() => e.said.length > 0);
+  const saved = "Saved to About you for every bot that uses your profile.";
+  expect(e.said).toEqual([saved]);
+  expect(e.text()).toContain(saved);
+  await e.press(OPTIONS("Prefers the night ferry."));
+  await e.press(REMOVE);
+  const card = e.root.findAllByProps({ role: "group" })[0]!;
+  expect(card.props["aria-label"]).toBe(
+    "Remove this from About you for every bot that uses your profile?",
+  );
+  expect(words(card)).not.toContain("Ada stops getting this.");
+  const remove = card.findAll((node) => node.type === "button" && words(node) === "Remove")[0]!;
+  await act(() => (remove.props.onClick as () => void)());
+  await e.until(() => e.said.includes(MEMORY_REMOVED));
+  await e.until(() => !e.text().includes("Prefers the night ferry."));
+  expect(e.file()).toBe(PLAN + OTHER);
+});
+
+it("#7332: remembering a file's words without adding the file leaves the memory in place", async () => {
+  const e = await page();
+  await e.choose("Remember this");
+  await e.pick("trip.txt", "Prefers the night ferry.");
+  await e.press("Remember for Ada");
+  await e.until(() => e.button(OPTIONS("Prefers the night ferry.")));
+  expect(e.said).toEqual(["Saved to Ada's memory."]);
+  expect(e.text()).toContain("trip.txt isn't in Ada's files. The memory is still here.");
+  expect(e.text()).not.toContain("was removed");
+  await e.press(OPTIONS("Prefers the night ferry."));
+  await e.press(REMOVE);
+  expect(e.text()).toContain("Remove this memory?Ada stops getting this.");
+  expect(e.button(REMOVE_MEMORY)).toBeDefined();
+});
 
 describe("#6390: Remove on a memory in Knowledge", () => {
   it("#6390: a link changed elsewhere stays when the page lists it before the answer", async () => {

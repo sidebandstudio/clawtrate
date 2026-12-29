@@ -1,0 +1,13 @@
+- region "What Otto has":
+  - heading "What Otto has" [level=4]
+  - list:
+    - listitem:
+      - text: Take the 9:15 train. Remembered · For Otto · From trip.txt trip.txt isn't in Otto's files. The memory is still here.
+      - button "Options for Take the 9:15 train."
+    - listitem:
+      - text: Prefers an aisle seat. Remembered · For every bot that uses your profile · From seat.txt
+      - button "Options for Prefers an aisle seat." [expanded]
+      - group "Remove this from About you for every bot that uses your profile?":
+        - paragraph: Remove this from About you for every bot that uses your profile?
+        - button "Cancel"
+        - button "Remove"

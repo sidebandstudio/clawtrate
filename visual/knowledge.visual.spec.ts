@@ -164,6 +164,40 @@ for (const size of sizes)
         await settle(page);
         await expect(page).toHaveScreenshot(`knowledge-has-${theme}-${size.name}.png`);
       });
+      test("#7331: removing a memory from About you names every bot that uses it", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page);
+        await openKnowledge(page);
+        const pane = knowledge(page);
+        const has = pane.getByTestId("knowledge-has");
+        await pane.getByRole("radio", { name: /^Remember this/ }).click();
+        await addFile(page);
+        await pane.getByRole("textbox", { name: "Or paste text" }).fill("Take the 9:15 train.");
+        await pane.getByRole("button", { name: "Remember for Otto" }).click();
+        await expect(has).toContainText("trip.txt isn't in Otto's files. The memory is still here.");
+
+        await pane.getByRole("radio", { name: /^About you/ }).click();
+        await addFile(page, "seat.txt");
+        await pane.getByRole("textbox", { name: "Or paste text" }).fill("Prefers an aisle seat.");
+        await pane.getByRole("button", { name: "Remember for Otto" }).click();
+        await expect(pane.getByRole("status")).toHaveText(
+          "Saved to About you for every bot that uses your profile.",
+        );
+        await has.getByRole("button", { name: "Options for Prefers an aisle seat." }).click();
+        await has.getByRole("button", { name: "Remove", exact: true }).click();
+        const card = has.getByRole("group", {
+          name: "Remove this from About you for every bot that uses your profile?",
+        });
+        await expect(card.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
+        expect(await fits(card)).toBe(true);
+        await has.scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(has).toHaveScreenshot(`knowledge-about-you-${theme}-${size.name}.png`);
+      });
+
       test("#3857: a file the bot no longer has is listed as missing, with Remove and nothing to view", async ({
         page,
       }) => {
