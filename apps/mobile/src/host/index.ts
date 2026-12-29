@@ -154,10 +154,10 @@ const iosPushSystem = (device: SimulatorCheck): PushSystem => ({
         ios: { allowAlert: true, allowSound: true, allowBadge: true },
       })
     ).status,
-  registration: async () => {
+  registration: async (token) => {
     const entitlement = await getIosPushNotificationServiceEnvironmentAsync();
-    const { data } = await getDevicePushTokenAsync();
-    return { apnsToken: String(data), environment: apnsEnvironment(entitlement, device) };
+    const apnsToken = token ?? String((await getDevicePushTokenAsync()).data);
+    return { apnsToken, environment: apnsEnvironment(entitlement, device) };
   },
 });
 
@@ -289,6 +289,7 @@ export function createIosHost(): IosHost {
     "ClawtrateFetch",
   );
   const devEngine = devEngineHint(fetch);
+  const widgets = widgetsEnabled ? requireNativeModule<Widgets>("ClawtrateWidgets") : undefined;
   const sender = pushSender(process.env.EXPO_PUBLIC_CLAWTRATE_PUSH_URL, fetch);
   if (sender !== null)
     void setNotificationCategoryAsync(APPROVAL_CATEGORY, [...APPROVAL_ACTIONS]).catch(() => {});
@@ -298,6 +299,7 @@ export function createIosHost(): IosHost {
         ? null
         : {
             sender,
+            ...(widgets && { widgets }),
             system: iosPushSystem(fetch),
             briefs:
               process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS === "1"
@@ -305,8 +307,8 @@ export function createIosHost(): IosHost {
                 : null,
             keychain,
           },
-    ...(widgetsEnabled && {
-      widgets: requireNativeModule<Widgets>("ClawtrateWidgets"),
+    ...(widgets && {
+      widgets,
       widgetSample: devEngine && (fetch.simulatorEnvironment("CLAWTRATE_WIDGETS") ?? null),
     }),
     taps: iosTaps,
