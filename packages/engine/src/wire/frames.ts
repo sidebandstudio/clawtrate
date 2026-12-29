@@ -5303,6 +5303,8 @@ export type ServerFrame =
       botTeams?: { proposals?: true; open?: true };
       /** It keeps apps: the `app.*` commands and reads, and a shell that carries them (`follow`). */
       apps?: true;
+      /** Deleting a bot keeps its saved apps. */
+      appsStay?: true;
       /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
       shellChanges?: true;
       /** This connection may ask for `skills.inventory`. */

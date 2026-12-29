@@ -216,7 +216,7 @@ describe("apps, against an engine", () => {
     await until(me.client, () => app(me, appId)?.saved);
     expect(await read(botId)).toMatchObject({
       listed: true,
-      apps: { count: 1, names: ["Lifts"] },
+      apps: { count: 1, names: ["Lifts"], stay: true },
     });
     expect(await read(other)).not.toHaveProperty("apps");
   });

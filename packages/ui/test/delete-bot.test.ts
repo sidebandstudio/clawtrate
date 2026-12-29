@@ -170,7 +170,16 @@ describe("Delete bot…: what goes and what stays", () => {
     expect(deleteLines("Pip", read(), false).goes).toContain("Its routines and channel routes");
   });
 
-  it("#7014: a bot's saved apps are among what goes, by their count and first names, with the folder kept or not; a bot without any keeps its lists", () => {
+  it("#7785: saved apps stay whether the folder is kept or removed", () => {
+    const apps = { count: 2, names: ["Workouts", "Shopping list"], stay: true };
+    for (const ticked of [false, true]) {
+      const lines = deleteLines("Pip", read({ apps }), ticked, "this Mac");
+      expect(lines.stays).toContain("Your 2 saved apps stay in Apps (Workouts, Shopping list).");
+      expect(lines.goes.join(" ")).not.toMatch(/apps?\b/);
+    }
+  });
+
+  it("#7014: on an older engine a bot's saved apps are among what goes, by their count and first names, with the folder kept or not; a bot without any keeps its lists", () => {
     const engine = read({ workspace: null });
     const line = "Its 2 apps go too, with everything kept in them: Workouts, Shopping list.";
     const withApps = { ...engine, apps: { count: 2, names: ["Workouts", "Shopping list"] } };

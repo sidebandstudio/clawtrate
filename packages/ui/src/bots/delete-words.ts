@@ -16,6 +16,7 @@ import {
 } from "@clawtrate/core";
 import {
   appsGoLine,
+  appsStayLine,
   botGoesLine,
   FOLDER_LINE,
   leadLine,
@@ -257,12 +258,14 @@ export function deleteLines(
   // pauses its routines (packages/engine/src/bots/record.ts, "bot.purged").
   if (on !== undefined) {
     const bot = botGoesLine(name);
-    const apps = read.apps ? [appsGoLine(read.apps)] : [];
+    const apps = read.apps && !read.apps.stay ? [appsGoLine(read.apps)] : [];
+    const kept = read.apps?.stay ? [appsStayLine(read.apps.count, read.apps.names)] : [];
     return folder
-      ? { goes: [bot, "Its tasks", "Its routines", ...apps, FOLDER_LINE], stays: [said] }
+      ? { goes: [bot, "Its tasks", "Its routines", ...apps, FOLDER_LINE], stays: [...kept, said] }
       : {
           goes: [bot, ...apps, ...(undo ? [endsLine(read.ends)] : [])],
           stays: [
+            ...kept,
             undo ? TASKS_STAY : `${TASKS_STAY}; the app can't bring them back`,
             shared ? `${FOLDER_LINE}. ${shared}.` : FOLDER_LINE,
             said,

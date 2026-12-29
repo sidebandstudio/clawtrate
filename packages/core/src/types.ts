@@ -210,6 +210,8 @@ export type ConnectionState = {
   askFirst?: { tools: string[]; on: Record<string, string[]> };
   /** The engine keeps apps (its welcome's `apps`). False on an engine from before. */
   apps?: boolean;
+  /** Deleting a bot keeps its saved apps on this engine. */
+  appsStay?: boolean;
   engineStartId?: string;
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
