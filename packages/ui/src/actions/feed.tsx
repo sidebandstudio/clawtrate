@@ -48,6 +48,7 @@ import {
   type ChatPicture,
   type RoutineBrief,
   waitsForWords,
+  widgetsByRun,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -98,7 +99,7 @@ import {
 import { useEngineMachine } from "../bridge.tsx";
 import { callSelector, type CallRef } from "../work/links.tsx";
 import { callsClawtrateTool, failedCallEndedOn, failedCallKept } from "../live.ts";
-import { WidgetCard, widgetsByRun } from "../widgets/WidgetCard.tsx";
+import { WidgetCard } from "../widgets/WidgetCard.tsx";
 import { MemoryReceipts } from "../memory/MemoryReceipt.tsx";
 import { BriefReply } from "../brief/BriefReply.tsx";
 import { drawnBrief } from "../brief/words.ts";

@@ -1,9 +1,7 @@
 import {
   gatewayStamp,
-  isTerminal,
   WIDGET_SIZES,
   type GatewayStamp,
-  type Run,
   type ShownWidget,
   type WidgetSummary,
 } from "@clawtrate/core";
@@ -13,22 +11,6 @@ import { useClawtrateSelector } from "../bridge.tsx";
 import { useCardEnv, useMinuteClock } from "../cards/context.tsx";
 import { WidgetFace } from "./WidgetFace.tsx";
 import "./card.css";
-
-export function widgetsByRun(runs: Run[]): Map<string, string[]> {
-  const placed = new Set<string>();
-  const byRun = new Map<string, string[]>();
-  for (let i = runs.length - 1; i >= 0; i--) {
-    const run = runs[i]!;
-    if (!isTerminal(run.state)) continue;
-    for (const { engineTool, engineTitle, status } of run.steps) {
-      if (engineTool !== "make_widget" && engineTool !== "update_widget") continue;
-      if (status !== "done" || !engineTitle || placed.has(engineTitle)) continue;
-      placed.add(engineTitle);
-      byRun.set(run.id, [...(byRun.get(run.id) ?? []), engineTitle]);
-    }
-  }
-  return byRun;
-}
 
 const labels = {
   small: "Small",
@@ -80,12 +62,7 @@ function Sizes({ widget }: { widget: ShownWidget }) {
 export function WidgetCard({ name, readOnly }: { name: string; readOnly: boolean }) {
   const { bot } = useCardEnv();
   const widgets = useClawtrateSelector((state) => state.widgets);
-  // shortcut: two widgets of one bot with the same name show the newer until steps carry ids.
-  let found: WidgetSummary | undefined;
-  for (const each of widgets ?? []) {
-    if (each.botId !== bot?.id || each.widget.name !== name) continue;
-    if (!found || each.madeAt >= found.madeAt) found = each;
-  }
+  const found = widgets?.find((each) => each.botId === bot?.id && each.widget.name === name);
   return found && <Preview key={found.id} entry={found} readOnly={readOnly} />;
 }
 
