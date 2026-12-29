@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import type { AvatarColor } from "@clawtrate/core/avatar";
 import {
   characters,
   macTime,
@@ -440,9 +441,12 @@ export function appComputer(
   open: (url: string) => Promise<void>,
   userStopped?: () => void,
   held?: HeldKeyboard,
+  /** Whether the Mac's Reduce motion is on. */
+  still: () => boolean = () => false,
 ): ComputerHost {
   const preview = screenPreview(join(helpers, "ClawtrateConsole"), userStopped);
   const helper = macPipe(join(helpers, "ClawtrateConsole"), "input");
+  let colour: AvatarColor | undefined;
   const host = macComputer(
     async () => {
       const state = await screenState(helpers);
@@ -451,7 +455,12 @@ export function appComputer(
       return accessible() ? state : "accessibility";
     },
     outsideClawtrate(helper),
-    (signal) => startDriver(join(helpers, "cua-driver"), signal, { appId }),
+    (signal) =>
+      startDriver(join(helpers, "cua-driver"), signal, {
+        appId,
+        cursor: colour ?? "mint",
+        still: still(),
+      }),
     (permission) => openPermission(helpers, permission, accessible, open),
     false,
     keyboardOf(held, helper),
@@ -459,6 +468,7 @@ export function appComputer(
   );
   return {
     perform: host.perform,
+    cursor: (next) => void (colour = next),
     preview: preview.read,
     close() {
       preview.close();
