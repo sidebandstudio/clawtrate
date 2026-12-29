@@ -120,6 +120,7 @@ import {
   readDraft,
   readDraftApp,
   returnDraftApp,
+  takeOver,
   writeDraftApp,
   onUnkept,
   unkeptDrafts,
@@ -494,6 +495,8 @@ export function followDraft(
   movePrivate(was, now);
   listedAs.set(was, now);
   const [box, there] = [draftAt(was, from), draftAt(now, to)];
+  /** What is kept there goes in too, unless storage didn't take this window's own. */
+  const takesAll = secretAnswerTo(now) !== null || !unkeptDrafts().has(now);
   /** What the words that go in with the stand-in's are for. */
   const theirs: (string | null)[] = [];
   // With what another window keeps there, unless storage didn't take this one's own.
@@ -536,6 +539,7 @@ export function followDraft(
     arrivedAt.delete(was);
     arrivedAt.set(now, was);
     movePrivate(now, was);
+    takeOver(was);
     // As one draft there, and in this window whatever storage does.
     writeWords(was, mine.text, { answers, ...mixed, meant: own });
     writeDraftHandTo(was, box.handTo);
@@ -545,6 +549,7 @@ export function followDraft(
     return mine.text === box.text;
   }
   arrivedAt.set(was, now);
+  if (takesAll) takeOver(now);
   // What went there of a draft that holds a secret answer is what is set aside from it.
   if (answers !== null && !holds(there)) writeEntry(now, "", false, earlierWords(was), own);
   // Taken away first: a full store has room for a draft once, not twice.
@@ -554,6 +559,7 @@ export function followDraft(
     if (box.text) returnDraftApp(now, box.app ?? undefined);
     writeDraftApp(was, null);
   } else if (box.app !== readDraftApp(now)) writeDraftApp(now, box.app);
+  takeOver(was);
   writeEntry(was, "", false, "", null);
   writeDraftHandTo(was, null);
   writeDraftChips(was, []);
@@ -1466,13 +1472,14 @@ export function Composer({
   const clearSecret = useCallback(() => {
     const home = homeToWrite();
     // With what another window keeps there, which may hold that message too.
-    const others = othersWords(home);
+    const [others, all] = [othersWords(home), keptDraft(home)];
     const meant = together(draftAnswers(home), ...(others === "" ? [] : [keptAnswers(home)]));
     setText("", { answers: null });
     let earlier = takeEarlier(home);
-    if (`\n${others}\n`.includes(`\n${earlier}\n`)) earlier = others;
-    else if (others !== "") earlier = joined(earlier, others);
+    if (others !== "")
+      earlier = `\n${all}\n`.includes(`\n${earlier}\n`) ? all : joined(earlier, others);
     if (earlier === "") return;
+    takeOver(home);
     setText(earlier, { answers: null, meant });
     caretAt.current = earlier.length;
   }, [homeToWrite, setText]);

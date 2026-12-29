@@ -5,7 +5,15 @@
 // `kept-drafts.ts` writes them (`writeWords`). With nothing kept, the words are a message.
 // The answer to a question that asks for a secret isn't kept here but in `secret-draft.ts`.
 import { useCallback, useSyncExternalStore } from "react";
-import { drawnFor, keepAnswers, keptEntry, onDropped, typedHere } from "./kept-drafts.ts";
+import {
+  drawnFor,
+  drawnNoMore,
+  drawnWith,
+  keepAnswers,
+  keptEntry,
+  onDropped,
+  typedHere,
+} from "./kept-drafts.ts";
 
 /** Over words that are a message while a question could take them as its answer. */
 export const MEANT_WORDS = {
@@ -62,6 +70,7 @@ export function storeDraftAnswers(key: string): void {
 
 /** The box of `key` is drawn empty while `question` could be answered from it. */
 export function boxEmptied(key: string, question: string | null): void {
+  drawnWith(key, "");
   if (here.get(key)) keepAnswers(key, null);
   here.delete(key);
   if (empty.has(key) && empty.get(key) === question) return;
@@ -74,12 +83,14 @@ export function boxEmptied(key: string, question: string | null): void {
  * holds, whatever another window keeps later.
  */
 export function boxBegun(key: string, words: string): void {
+  drawnWith(key, words);
   const question = empty.get(key);
   if (question !== undefined && (words === "" || typedHere(key))) setDraftAnswers(key, question);
   else if (question !== undefined || !here.has(key)) wroteAnswers(key, drawnFor(key, words));
 }
 /** The box of `key` is no longer drawn. Words not written here are read again, and this with them. */
 export function boxLeft(key: string): void {
+  drawnNoMore(key);
   empty.delete(key);
   if (!typedHere(key)) here.delete(key);
 }

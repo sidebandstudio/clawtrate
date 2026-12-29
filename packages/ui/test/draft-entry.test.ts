@@ -211,7 +211,8 @@ it("#6864: what a window's words are for changes only with those very words kept
   expect(await opened()).toEqual(["The north one please", null]);
   there.writeWords(HOME, "Water the beds", answer("q2"));
   here.setDraftAnswers(HOME, "q1");
-  expect(await opened()).toEqual(["Water the beds", "q2"]);
+  // Beside words of another window that it wasn't drawn with (#5866), they are a message.
+  expect(await opened()).toEqual(["The north one please\nWater the beds", null]);
   // Drawn with words another window has changed since: nothing says what they are for.
   const late = await openWindow();
   late.boxBegun(HOME, "The north one please");
