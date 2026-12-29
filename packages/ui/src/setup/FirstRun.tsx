@@ -46,7 +46,9 @@ import {
   DEVICE_START,
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
+  NO_PAID_PLAN,
   SIGN_IN_ACCOUNTS,
+  stepLine,
   toSetUp,
 } from "./first-run-words.ts";
 import { anotherRuns, sameComputer, shownAttempt, useLocalStops } from "./local-sign-in-stop.ts";
@@ -575,6 +577,7 @@ export function AwaySignIn({
   checkAgain,
   profileId,
   step = 2,
+  instead,
 }: {
   repair?: RunRepair | undefined;
   row: EngineAgent;
@@ -589,6 +592,8 @@ export function AwaySignIn({
   profileId?: string;
   /** Its step's number; null on a card of its own. */
   step?: number | null;
+  /** While it waits and once it didn't finish: another agent for who can't sign in here. */
+  instead?: ReactNode;
 }) {
   const bridge = useBridge();
   const { agent } = row;
@@ -839,6 +844,7 @@ export function AwaySignIn({
         title={W.signInDidnt}
         line={why ?? (profileId === undefined ? signInDidntLine(row) : W.signInDidntNamedLine)}
       >
+        {instead}
         <div className="fr-acts">
           <Button
             primary={primary}
@@ -941,6 +947,7 @@ export function AwaySignIn({
             </button>
           </form>
         )}
+        {instead}
         <div className="fr-acts">
           {waiting(held.sent ? W.waitingFor(facts.name) : W.waitingForCode)}
         </div>
@@ -1869,6 +1876,11 @@ export function FirstRun({
       mine.signIn === "started" ||
       mine.signIn === "running";
     const stop = stops.of(agent);
+    // Only beside a Codex a person can use here: this page has its row.
+    const codex = find("codex");
+    const instead = agent === "claude" && codex !== undefined && !isOff(codex) && (
+      <p className="fr-line">{NO_PAID_PLAN}</p>
+    );
     let second: ReactNode;
     if (row.freeModels !== undefined) {
       const refused = typeof mine.freeModels === "object" && mine.freeModels.line;
@@ -1934,12 +1946,14 @@ export function FirstRun({
           repair={repair}
           pressed={mine.awayPress ?? 0}
           onTaken={() => mark(agent, { awayPress: 0 })}
+          instead={instead}
           checkAgain={() => checkAgain(agent)}
         />
       );
     else if (waiting)
       second = (
         <Step n={2} at="now" title={W.signingIn(facts.name)} line={W.signingInLine}>
+          {instead}
           <div className="fr-acts">
             <span className="fr-state" role="status">
               <i className="fr-dot" data-tone="wait" />
@@ -1979,6 +1993,7 @@ export function FirstRun({
               : (mine.signIn === "failed" && mine.signInLine) || signInDidntLine(row)
           }
         >
+          {instead}
           <div className="fr-acts">
             <Button primary={primary} onClick={() => signIn(agent)}>
               {row.signsInBy === undefined ? W.signIn : W.tryAgain}
@@ -2111,7 +2126,7 @@ export function FirstRun({
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
-    else if (isOpen) line = W.step(step);
+    else if (isOpen) line = stepLine(agent, step);
     else if (isReady(row)) {
       line = row.freeModels === "chosen" ? W.usesFreeModels : plan(agent);
       end = (
