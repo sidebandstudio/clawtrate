@@ -169,6 +169,10 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     const title = typeof command.payload.title === "string" ? command.payload.title.trim() : "";
     if (title === "") return { refused: "A name needs text." };
+    // Compare the name shown on the row, including the placeholder for an unnamed chat.
+    const seen = command.payload.seen;
+    if (seen !== undefined && seen !== (task.title || "New task") && title !== task.title)
+      return { refused: "The chat name changed elsewhere. Check the new name before renaming it." };
     const payload = { title, source: "person" };
     return { events: [{ kind: "task.titled", taskId: task.id, payload }], effects: [] };
   },
