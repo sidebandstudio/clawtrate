@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { ChatCovered } from "../src/settings-close.ts";
 import type { CallScope } from "../src/Call.tsx";
 import { Composer, keepTakenBack, recordingIn } from "../src/Composer.tsx";
 import { DICTATION_WORDS } from "../src/dictation.ts";
@@ -77,12 +78,12 @@ const ELSEWHERE = event(4, "request.answered", {
 let worlds = 0;
 /** A window with one composer at a time, for the task named, on a host that listens with OpenAI. */
 function world({
-  heardWhileListening = [],
+  afterReady = [],
   finish = REFUSED,
   again = [WORDS],
   chat,
 }: {
-  heardWhileListening?: readonly SpeechStep[];
+  afterReady?: readonly SpeechStep[];
   finish?: readonly SpeechStep[];
   /** What comes of each Try again, in turn. */
   again?: readonly (readonly SpeechStep[])[];
@@ -97,7 +98,7 @@ function world({
   const state = chat ? ({ ...initialState, connection } as typeof initialState) : initialState;
   const answers = [...again];
   const number = ++worlds;
-  const source = scriptedSpeech([{ after: 0, event: { kind: "ready" } }, ...heardWhileListening], {
+  const source = scriptedSpeech([{ after: 0, event: { kind: "ready" } }, ...afterReady], {
     onFinish: () => finish,
     onAgain: () => answers.shift() ?? WORDS,
   });
@@ -143,7 +144,7 @@ function world({
   let tree: Renderer;
   const focusRef = { current: null as unknown };
   const scope = `engine:${number}`;
-  const draw = (task: string) =>
+  const composer = (task: string) =>
     createElement(BridgeProvider, {
       bridge,
       children: createElement(Composer, {
@@ -168,6 +169,8 @@ function world({
         canAnswer: true,
       } as unknown as ComponentProps<typeof Composer>),
     });
+  const draw = (task: string, covered = false) =>
+    createElement(ChatCovered.Provider, { value: covered }, composer(task));
   const found = (testId: string) =>
     tree.root.findAll(
       (node) => typeof node.type === "string" && node.props["data-testid"] === testId,
@@ -259,6 +262,7 @@ function world({
         now = { ...now, dictation: "device", keys: [] };
         tell();
       }),
+    settings: (covered: boolean) => act(() => tree.update(draw("beds", covered))),
     hideWindow: () => act(() => hide()),
     /** Dictate for `ms`, then Done: no words come. */
     async fail(ms = 2_000) {
@@ -304,7 +308,7 @@ describe("a recording that waits", () => {
   });
 
   it("#7380: leaving a settling chat puts words heard on the Mac after the returned message", async () => {
-    const at = world({ heardWhileListening: WORDS });
+    const at = world({ afterReady: WORDS });
     at.draft("weed.");
     await at.open();
     await at.choose("device");
@@ -527,6 +531,62 @@ describe("a recording that waits", () => {
     }
   });
 
+  it("#7245: Settings stops a service recording and keeps it for Transcribe or Discard", async () => {
+    for (const transcribe of [true, false]) {
+      const at = world({
+        afterReady: [
+          { after: MAX_RECORDING_MS, event: { kind: "limit" } },
+          { after: 0, event: { kind: "sending" } },
+          ...WORDS,
+        ],
+      });
+      await at.open();
+      await at.press("dictate");
+      await at.run(2_000);
+      expect(at.source.microphoneOn).toBe(true);
+      await at.settings(true);
+      expect(at.source.microphoneOn).toBe(false);
+      await at.run(MAX_RECORDING_MS);
+      await at.settings(false);
+      expect(at.source.finishes).toBe(0);
+      expect(at.source.kept).toEqual({ keeps: 1, agains: 0, drops: 0 });
+      expect(at.line()).toContain("Transcribe Discard");
+      await at.press(transcribe ? "dictate-again" : "dictate-discard");
+      expect(at.source.kept.agains).toBe(transcribe ? 1 : 0);
+      expect(at.source.kept.drops).toBe(transcribe ? 0 : 1);
+      expect(at.text()).toBe(transcribe ? "Water bed 3." : "");
+      expect(at.line()).toBeNull();
+      await at.close();
+    }
+  });
+
+  it("#7245: on-device dictation continues while Settings is open", async () => {
+    const at = world({ finish: WORDS });
+    await at.open();
+    await at.choose("device");
+    await at.press("dictate");
+    await at.settings(true);
+    expect(at.source.microphoneOn).toBe(true);
+    await at.settings(false);
+    await at.press("dictation-done");
+    expect(at.text()).toBe("Water bed 3.");
+    await at.close();
+  });
+
+  it("#7245: opening Settings after Done lets the requested transcription finish", async () => {
+    const at = world({ finish: [{ ...WORDS[0]!, after: 1_000 }] });
+    await at.open();
+    await at.press("dictate");
+    await at.run(2_000);
+    await at.press("dictation-done");
+    await at.settings(true);
+    await at.run(1_000);
+    await at.settings(false);
+    expect(at.text()).toBe("Water bed 3.");
+    expect(at.source.kept.keeps).toBe(0);
+    await at.close();
+  });
+
   it("#4658: hiding or closing the window keeps it", async () => {
     const at = world();
     await at.open();
@@ -693,6 +753,30 @@ describe("what a recording was said for", () => {
       expect(JSON.stringify([...storage])).not.toContain(SAID);
       await at.enter();
       expect(at.sent).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
+      await at.close();
+    },
+  );
+
+  it.each(between)(
+    "#4124: a recording made while the run that asks for a secret is being stopped is the person's to send once its card has closed, after %s",
+    async (name, happens) => {
+      storage.clear();
+      const stopping = applyEvents(SECRET, [event(4, "turn.stopping", { turnId: "u1" })]);
+      const at = world({ chat: stopping, again: tries(name) });
+      await at.open();
+      await at.fail();
+      await at.tell(
+        applyEvents(stopping, [
+          event(5, "request.skipped", { turnId: "u1", requestId: "q1" }),
+          event(6, "turn.ended", { turnId: "u1", status: "stopped" }),
+        ]),
+      );
+      await happens(at);
+      await at.press("dictate-again");
+      expect([at.text(), at.found("secret-stays")]).toEqual([SAID, undefined]);
+      expect(JSON.stringify([...storage])).not.toContain(SAID);
+      await at.enter();
+      expect(at.sent).toMatchObject([{ type: "sendMessage", text: SAID }]);
       await at.close();
     },
   );

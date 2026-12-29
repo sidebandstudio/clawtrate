@@ -4,6 +4,7 @@
 // names a folder, an environment, a program home, a subscription's sign-in or a token: the machine
 // runs its own program with its own sign-in (`work.ts`). The engine's tools reach this engine back
 // through `tool` frames, which this side answers with the session's token, kept here.
+import { isPlainlyShown } from "@clawtrate/agents/text";
 import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:http";
 import { isDeepStrictEqual } from "node:util";
@@ -562,7 +563,7 @@ const ACTION_KINDS = new Set(["command", "file_change", "tool", "access"]);
  */
 function actionOf(value: unknown): RequestAction | undefined {
   if (!isObject(value) || !ACTION_KINDS.has(value.kind as string)) return undefined;
-  const { command, paths, tool, reason, botReason, folder, place, exact } = value;
+  const { command, paths, tool, reason, botReason, folder, place, exact, readScope } = value;
   const fits =
     maybe(command, (text) => isText(text) && text.length <= APPROVAL_CHARS) &&
     maybe(
@@ -597,6 +598,25 @@ function actionOf(value: unknown): RequestAction | undefined {
         RequestAction["place"]
       >,
     }),
+    ...(tool === "Read" &&
+      value.kind === "tool" &&
+      exact !== true &&
+      (readScope === "once"
+        ? { readScope, ...(value.externalDisk === true && { externalDisk: true as const }) }
+        : isObject(readScope) &&
+          (readScope.kind === "read_file" || readScope.kind === "read_folder") &&
+          isLine(readScope.path) &&
+          isPlainlyShown(readScope.path) &&
+          /^(?:[A-Za-z]:)?\/[^/]/u.test(readScope.path) &&
+          !/(?:^|\/)\.{1,2}(?:\/|$)/u.test(readScope.path) && {
+            readScope: { kind: readScope.kind, path: readScope.path },
+            ...(readScope.kind === "read_folder" &&
+              Array.isArray(value.readFolders) &&
+              value.readFolders.length <= 128 &&
+              value.readFolders.every(
+                (id) => typeof id === "string" && /^-?[0-9]{1,20}:[1-9][0-9]{0,19}$/u.test(id),
+              ) && { readFolders: value.readFolders }),
+          })),
     // Reading what a tool server offers is never exact: its tool's name says nothing of the server.
     ...(exact === true && !(isText(tool) && isAboutOffers(tool)) && { exact: true }),
   };

@@ -4550,11 +4550,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         // Answered now, so the place the worker gave it back is never given away meanwhile.
         turn.asking.delete(requestId);
         noteWait(turn);
-        let given: readonly string[] | undefined;
+        let given: readonly string[] | null | undefined;
         try {
-          given = (await unconfirmedUntil(held, held.session.respond({ requestId, answer }))) || [
-            requestId,
-          ];
+          const reply = await unconfirmedUntil(held, held.session.respond({ requestId, answer }));
+          given = reply || (isPrivate && held.machine !== undefined ? null : [requestId]);
         } catch (error) {
           if (isPrivate && error instanceof NotTakenError) {
             // Its program has none of it, and waits for one still unless its run ended meanwhile.
@@ -4568,6 +4567,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // The agent stopped waiting.
           }
         }
+        if (given === null) return cameTo([requestId], "unsure");
         if (given !== undefined) {
           if (isPrivate) turn.together.add(requestId);
           // Its run ended as it went: nobody will say of what it was asked with.

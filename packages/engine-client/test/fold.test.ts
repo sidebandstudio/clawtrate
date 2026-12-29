@@ -1463,6 +1463,21 @@ describe("approvals", () => {
     ]);
   });
 
+  it("#5718: a Read from an older engine and a scoped Read both leave shared approvals at once or deny", () => {
+    const read = { kind: "tool", tool: "Read" } as const;
+    const readScope = { kind: "read_folder", path: "/work/May" } as const;
+    for (const action of [{ ...read, exact: true as const }, { ...read, readScope }, read]) {
+      const request = ask(o("allow_once", "always_allow", "decline"), { action });
+      expect(approvalCard(request, null).allowedDecisions).toEqual(["allow-once", "deny"]);
+      expect(optionFor(request, "allow-always")).toBeUndefined();
+    }
+    expect(allowedActionOf({ ...read, readScope, on: "studio" })).toEqual({
+      ...readScope,
+      on: "studio",
+    });
+    expect(allowedActionOf({ ...read, exact: true })).toEqual(read);
+  });
+
   it("#3705: a connector approval from an older engine offers only Allow once and Deny", () => {
     const request = ask(o("allow_once", "always_allow", "decline"), {
       action: { kind: "tool", tool: "mcp__mail__send", exact: true },

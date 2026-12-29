@@ -21,6 +21,7 @@ import type {
   AskStatuses,
   BotRules,
   NamedAllowed,
+  ReadScope,
   RuleStatuses,
 } from "@clawtrate/agents/rules";
 import type { AppRecord, AppSummary } from "./apps.ts";
@@ -2423,6 +2424,10 @@ export interface RequestAction {
    * list (`ShellAsking`) the name and the folder are cut in the middle, with no `asGiven`.
    */
   place?: { name: string; folder: string; search?: true; asGiven?: true };
+  /** Read never carries exact. Only an app that echoes this scope can grant it. */
+  readScope?: ReadScope | "once";
+  externalDisk?: true;
+  readFolders?: readonly string[];
   /** It can be answered with "Always allow": its command, its one file or its tool is exact. */
   exact?: true;
   /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */
@@ -2934,6 +2939,7 @@ export type BotErrorCode =
   | "exists"
   | "changed"
   | "too-large"
+  | "disk-full"
   | "unavailable";
 export type BotStatus = "creating" | "ready" | "failed" | "removed";
 
@@ -2943,6 +2949,28 @@ export type BotStatus = "creating" | "ready" | "failed" | "removed";
  * the folder.
  */
 export type BotFailure = BotErrorCode | "missing" | "interrupted";
+
+/** That the disk of the engine's computer is full, said of a chat (`chat`) or of anything else. */
+export const fullDiskLine = (chat: boolean): string =>
+  chat ? "The computer that keeps this chat is full." : "The computer your bots live on is full.";
+/** After `fullDiskLine`, where nothing was kept. */
+export const ROOM_THEN_AGAIN = "Make some room there, then try again.";
+/** Why a request the engine itself failed at was not done. An engine from before says "failed". */
+export const FAULT_LINE = "Clawtrate couldn't do this. Try again.";
+/** The same where the engine can't tell whether it was done. */
+export const FAULT_UNKNOWN = "It isn't known whether this was done. Check before you try again.";
+/**
+ * Why a bot was not made: its folder could not be. A new bot stays listed then and has its name
+ * (`listed`), so it is deleted first; a copy leaves none.
+ */
+export const botNotMadeLine = (failure: unknown, listed: boolean): string =>
+  [
+    failure === "disk-full" ? `${fullDiskLine(false)} Make some room there.` : "",
+    "Its folder couldn't be made.",
+    listed ? "Delete the bot, then make it again." : "Try again.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
 /** The line under a bot's name is at most this many characters, as a person sees them. */
 export const BOT_LABEL_MAX_CHARS = 40;
@@ -3297,6 +3325,8 @@ export interface ShellBot {
    * it has any. `bot.update` with `allowed` only takes some away. Never sent to a Member.
    */
   allowed?: AllowedAction[];
+  /** Kept apart so an older app never handles a file read as a generic tool. */
+  allowedReads?: (ReadScope & { on?: string; at: number | null })[];
   /**
    * With `allowed`: when each was allowed, in the same order; null where the record can't say. Beside
    * them, not in them, as an app sends an action back whole to take it away.
