@@ -2,10 +2,11 @@
 // and while it waits: that the pause outlasts that reset, with Change limit for who may. After it
 // was stopped by it: whether the pause still holds. Both from the engine's own count of the week.
 import type { Bot, Run } from "@clawtrate/core";
-import type { ReactNode, RefObject } from "react";
+import { useLayoutEffect, type ReactNode, type RefObject } from "react";
 import { canChangeBots } from "../bots/line-words.ts";
 import { untilWords } from "../bots/runs-on-words.ts";
 import { useClawtrateState } from "../bridge.tsx";
+import { limitKey, tellReached } from "./limit-told.ts";
 import { useBotWeeks, useWeekLimit } from "./WeekLimit.tsx";
 import { pausedPast, refusalOver, WEEK_LIMIT_WORDS as W } from "./week-limit-words.ts";
 
@@ -37,6 +38,11 @@ export function useWeekOutlasts({
   const until = bot && at !== null ? pausedPast(bot, weeks.get(botId) ?? null, at, now) : null;
   const held = bot !== undefined && at !== null && until !== null;
   const may = canChangeBots(connection);
+  // It says what the note over the message box would (WeekLimitNote.tsx), which then needn't.
+  const said = held && bot.weekLimit ? limitKey(connection.gatewayId, bot.id, bot.weekLimit) : null;
+  useLayoutEffect(() => {
+    if (said !== null && until !== null) tellReached(said, until);
+  }, [said, until]);
   return {
     words: held
       ? `${W.outlasts(bot.name, until, untilWords(at, now))}${may ? "" : ` ${W.managers}`}`

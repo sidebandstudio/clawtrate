@@ -52,6 +52,7 @@ async function launch(dir: string, store: Store = storageOf()) {
   const modules = {
     ...(await import("../src/apps/open-apps.ts")),
     ...(await import("../src/work/page-edits.ts")),
+    ...(await import("../src/routines/kept.ts")),
     ...(await import("../src/bots/bot-forms.ts")),
     ...(await import("../src/cards/kept-answers.ts")),
     ...(await import("../src/quotes.ts")),
@@ -120,6 +121,38 @@ it("#6853: an old storage's notes on a page don't come back over the later ones"
   await again.quit();
   for (const store of [storageOf(again.store.items), storageOf()])
     expect(notes(await launch(dir, store))).toEqual(["Bolder"]);
+});
+
+it("#7036: the second copy restores routine choices without a quit and drops the discarded form", async () => {
+  const dir = tempDir("routine-copy-");
+  const first = await launch(dir);
+  const { newDraft } = await import("../src/routines/draft.ts");
+  const mode = { mode: "new", botId: "wren" } as const;
+  const key = JSON.stringify(["e1", "wren", "new-routine", "start"]);
+  const opening = newDraft("wren", [], 0);
+  const draft = { ...opening, name: "Beds", days: [1, 3], tz: "Europe/Rome" };
+  const left = {
+    ...{ mode, opening, draft, original: null, accepted: undefined, mine: null },
+    save: { status: "idle" } as const,
+  };
+  expect(first.storeRoutine("e1", key, left)).toBeTruthy();
+  // A form too large for storage leaves the last copy intact.
+  expect(
+    first.storeRoutine("e1", key, { ...left, draft: { ...draft, text: "x".repeat(1024 * 1024) } }),
+  ).toBeUndefined();
+  await Promise.resolve();
+  const back = await launch(dir);
+  expect(back.readRoutineDraft("e1", key, mode)?.draft).toEqual(draft);
+  const name = "clawtrate.draft.engine:e1|routine-form|" + key;
+  const damaged = back.store.items.get(name)!.replace("Beds", "Changed");
+  back.store.items.set(name, damaged);
+  expect(back.readRoutineDraft("e1", key, mode)).toBeNull();
+  expect(back.store.items.get(name)).toBe(damaged);
+  back.storeRoutine("e1", key, { ...left, draft: { ...draft, tz: "Unknown/Zone" } });
+  expect(back.readRoutineDraft("e1", key, mode)).toBeNull();
+  back.endRoutineDraft("e1", key);
+  await Promise.resolve();
+  expect((await launch(dir)).readRoutineDraft("e1", key, mode)).toBeNull();
 });
 
 it("#6853: a new bot's form, a question's answers and a quote's comment come back from a lost storage", async () => {
