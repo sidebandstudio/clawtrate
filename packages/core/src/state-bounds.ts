@@ -2562,6 +2562,7 @@ const routine = object<Routine>()({
   deliveryChannel: NAME,
   nextRunAt: NUMBER,
   lastRunAt: NUMBER,
+  lastSentAt: NUMBER,
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
   lastSkip: ENUM,

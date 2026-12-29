@@ -170,6 +170,8 @@ export type Routine = {
   deliveryChannel: string | null;
   nextRunAt: number | null;
   lastRunAt: number | null;
+  /** After a skip, when the engine last sent this routine to its bot, if known. */
+  lastSentAt?: number;
   /**
    * When the last run ended: its start plus its duration, when the gateway gives both. On the
    * engine, when the turn it started ended; absent where the engine doesn't say.

@@ -455,22 +455,25 @@ async function wholeOne(client: EngineClient, id: string): Promise<Routine | nul
 /** Keep a review's follow-up read on the same connection as its instructions. */
 async function withLast(checkIn: CheckIn, read: EngineClient["readNow"]): Promise<Routine> {
   const { id } = checkIn;
+  let missed: CheckInRun | undefined;
   // A run missed or not started names when it was due, from the run itself.
   if (checkIn.lastStatus === "skipped-missed" || checkIn.lastStatus === "failed") {
     const { runs } = (await read("checkin.runs", { checkInId: id, limit: 1 })) as Page<
       "runs",
       CheckInRun
     >;
-    return withDue(routineOf(checkIn), checkIn.lastStatus, runs[0]);
+    if (checkIn.lastStatus === "failed") return withDue(routineOf(checkIn), "failed", runs[0]);
+    missed = runs[0];
   }
-  if (!["sent", "skipped-busy", "skipped-away"].includes(checkIn.lastStatus ?? ""))
-    return routineOf(checkIn);
+  if (checkIn.lastStatus === null) return routineOf(checkIn);
   const { runs } = (await read("checkin.runs", {
     checkInId: id,
     sentOnly: true,
     limit: 1,
   })) as Page<"runs", CheckInRun>;
-  const last = runs[0];
+  // An older engine may ignore sentOnly and give us the skip itself.
+  const latest = runs[0];
+  const last = latest?.status === "sent" && latest.checkInId === id ? latest : undefined;
   const routine = routineOf(
     checkIn,
     checkIn.lastStatus === "sent" || last?.turn?.state === "running" ? last?.turn : null,
@@ -480,7 +483,9 @@ async function withLast(checkIn: CheckIn, read: EngineClient["readNow"]): Promis
     routine.waitingSessionKey = waiting;
     if (waiting !== last.taskId) routine.waitingOnHelper = true;
   }
-  return routine;
+  if (routine.lastStatus === "skipped" && last && Number.isFinite(last.firedAt) && last.firedAt > 0)
+    routine.lastSentAt = last.firedAt;
+  return missed ? withDue(routine, "skipped-missed", missed) : routine;
 }
 
 const listedOn = (client: EngineClient) => client.state.connection.hello;
