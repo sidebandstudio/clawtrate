@@ -63,12 +63,17 @@ const read = new Set<string>();
 /**
  * An engine's bots, first read in this start: what was typed for one that isn't there any more
  * goes, also for one deleted on another device. Only then: later, Undo may still bring one back.
+ * `whole`: a bot that isn't among them is gone (`allBotsListed`).
  */
-export function endGone(engineId: string, bots: readonly Pick<Bot, "id" | "createdAt">[]): void {
+export function endGone(
+  engineId: string,
+  bots: readonly Pick<Bot, "id" | "createdAt">[],
+  whole = bots.length < MAX_BOTS,
+): void {
   if (read.has(engineId)) return;
   adoptInstructions(engineId, bots);
-  // A bounded list can identify those it includes, but says nothing about the rest.
-  if (bots.length >= MAX_BOTS) return;
+  // One that isn't whole can identify those it includes, but says nothing about the rest.
+  if (!whole) return;
   read.add(engineId);
   const there = (botId: string) => bots.some((bot) => bot.id === botId);
   const start = goneAt(engineId);

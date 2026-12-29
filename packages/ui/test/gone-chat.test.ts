@@ -186,6 +186,15 @@ describe("#7283: what became of it is what the engine says now", () => {
     expect(how(says({ bots, discovery: partial }))).toBeNull();
   });
 
+  it("#7817: with 501 chats listed, one that is in neither list waits for its own record", () => {
+    const chats = Array.from({ length: MAX_LISTED_TASKS + 1 }, (_, at) => `c${at}`);
+    const { tasksRead } = says().discovery;
+    const discovery = { ...initialState.discovery, status: "ready" as const, tasksRead };
+    expect(how(says({ chats, discovery }), false)).toBe("unknown");
+    expect(how(says({ chats, discovery, ...missing }), false)).toBe("deleted");
+    expect(how(says({ chats, discovery: { ...discovery, partial: true } }), false)).toBeNull();
+  });
+
   it("one opened from Search or a link and never listed is as ever, until it is deleted while open", () => {
     const linked = { ...open, listed: false };
     expect(how(says(), undefined, linked)).toBeNull();

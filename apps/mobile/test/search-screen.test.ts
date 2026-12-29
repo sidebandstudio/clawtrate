@@ -713,7 +713,7 @@ describe("where a result opens", () => {
     );
     await press(option(renderer, `message:${other}:o1`));
     expect(textOf(one(renderer, "search-row-note"))).toBe(
-      "This task isn't in this device's task list, which keeps up to 500 tasks.",
+      "This task isn't in this device's task list.",
     );
     expect(opened).toEqual([]);
     expect(commands).not.toContainEqual({ type: "openSession", key: other });

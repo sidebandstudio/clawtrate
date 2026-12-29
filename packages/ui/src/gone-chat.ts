@@ -5,7 +5,6 @@
 import {
   mainTaskKey,
   MAX_BOTS,
-  MAX_LISTED_TASKS,
   NO_SUCH_TASK,
   type ArchivedList,
   type ArchivedPlace,
@@ -19,7 +18,7 @@ import { shownComputer } from "@clawtrate/engine/computer-name";
 import { useEffect, useState } from "react";
 import { holdsKept, readDraft } from "./kept-drafts.ts";
 import { quotesKeptAt } from "./quotes.ts";
-import { botListStamp } from "./stamp.ts";
+import { allBotsListed, allChatsListed, listsRead } from "./whole-lists.ts";
 
 /** Where a bot went with its chats, as far as the engine tells this person. */
 export type Whereabouts = {
@@ -151,19 +150,6 @@ export function isHeld(
   return tasksByBot[id]?.some(({ key }) => key === open.task.key) !== true;
 }
 
-/** Whether the lists are the engine's own, read on this connection. */
-export function listsRead({ connection, discovery }: Pick<Lists, "connection" | "discovery">) {
-  const { status, saved, gatewayId, connectedAt, target } = connection;
-  const read = discovery.tasksRead;
-  return (
-    status === "connected" &&
-    saved === undefined &&
-    read?.gatewayId === gatewayId &&
-    read.connectedAt === connectedAt &&
-    read.target === target
-  );
-}
-
 /** Where a bot that left the list went. It was last there on the connection `on`. */
 function whereabouts(botId: string, on: number | null, state: MoveOf): Whereabouts {
   const { canManage, connectedAt } = state.connection;
@@ -188,21 +174,13 @@ export function became(
   state: Lists,
   settled: boolean | null | undefined,
 ): GoneChat | null {
-  const { bots, tasksByBot, transcripts } = state;
+  const { bots, transcripts } = state;
   const { bot, task } = open;
   const away = !bots.some(({ id }) => id === bot.id);
   if (settled && !away) return { ...open, how: "settled" };
   const read = listsRead(state);
-  // The live engine lists all its bots, even at or above the core state bound.
-  // At that size, a task read alone can't vouch for the bot list.
-  const { connection, discovery } = state;
-  const whole =
-    bots.length < MAX_BOTS ||
-    (connection.engine === true &&
-      discovery.status === "ready" &&
-      !discovery.partial &&
-      botListStamp(connection, discovery) !== null);
-  if (away && read && whole)
+  // At its bound, a task read alone can't vouch for the bot list.
+  if (away && read && (bots.length < MAX_BOTS || allBotsListed(state)))
     return { ...open, how: "deleted", ...whereabouts(bot.id, open.on, state) };
   const own = transcripts[task.key];
   const missing = own?.status === "error" && own.error === NO_SUCH_TASK;
@@ -212,8 +190,7 @@ export function became(
   if (read) {
     // It can't tell, or a list cut at its bound leaves out a bot or a chat that is there.
     if (away || settled === null) return null;
-    const tasks = Object.values(tasksByBot).reduce((sum, each) => sum + each.length, 0);
-    if (settled === false && tasks >= MAX_LISTED_TASKS) return null;
+    if (settled === false && !allChatsListed(state)) return null;
   }
   return { ...open, how: "unknown" };
 }
