@@ -1,13 +1,9 @@
-import {
-  ActiveRunError,
-  type BridgeResultByType,
-  type ClawtrateBridge,
-  type GatewayStamp,
-} from "@clawtrate/core";
+import { type BridgeResultByType, type ClawtrateBridge, type GatewayStamp } from "@clawtrate/core";
 import { draftHome, keepEdit, keepTakenBack, storeAgain } from "./Composer.tsx";
 import { editWaiting } from "./edit-waiting.ts";
 import { readDraftHandTo } from "./hand-to.ts";
 import { editsKept, lookAgain, settleOver } from "./kept-sends.ts";
+import { takeBackWaiting } from "./take-back-waiting.ts";
 
 export { NO_ROOM_TO_SETTLE } from "./edit-waiting.ts";
 
@@ -39,21 +35,16 @@ export async function takeBackBeforeSettling(
   asked: BridgeResultByType["waitingToSettle"],
 ): Promise<void> {
   const { gatewayId } = stamp;
-  const read = () => bridge.invoke({ type: "waitingToSettle", key, stamp });
-  // An older engine cannot guard the write. Check the open chat again at confirmation.
-  if (asked.older && (await read()).count !== 0) throw new ActiveRunError();
   const scope = `engine:${gatewayId}`;
   // With no session, as the box has it on an engine: passages under one never show there (#6800).
   const place = { gatewayId, taskKey: key };
   const home = () => draftHome(`${scope}|${key}`);
-  let waiting = asked;
   let written = Infinity;
-  for (let left = asked.count; left > 0; left--) {
-    if (!waiting.last || waiting.count !== left) throw new ActiveRunError();
-    const messageId = waiting.last;
+  await takeBackWaiting(bridge, key, stamp, asked, async (command, left) => {
+    const { messageId } = command;
     await editWaiting(
       bridge,
-      { type: "takeBackMessage", key, messageId, replyQuotes: true, settling: stamp },
+      command,
       (back) => {
         const taken = editsKept(home());
         // Asked for before, and waiting still: again under the same id, which the engine answers
@@ -77,7 +68,6 @@ export async function takeBackBeforeSettling(
       },
     );
     storeAgain(home(), place);
-    if (left > 1) waiting = await read();
-  }
+  });
   settleOver(home());
 }

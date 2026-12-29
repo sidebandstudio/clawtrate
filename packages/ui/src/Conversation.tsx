@@ -44,6 +44,7 @@ import {
   noReplyWords,
   openServiceWaits,
   readingContextOf,
+  rowAt,
   runWaits,
   saidErrorRows,
   serviceWaitId,
@@ -132,6 +133,7 @@ import { useOpenChat, useSameSet } from "./team-chat/useOpenChat.ts";
 import { OPEN_CHAT_WORDS } from "./team-chat/words.ts";
 import { spokenReply, useAnnouncer } from "./announcer.ts";
 import { shallowEqual, useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
+import { modalOver } from "./bots/on-top.ts";
 import { Avatar, Presence } from "./Avatar.tsx";
 import { useClippedText } from "./clipped-text.ts";
 import {
@@ -1042,18 +1044,21 @@ const TranscriptView = memo(function TranscriptView({
     },
     [press],
   );
-  const holdingQuestion = useRef(false);
+  const holdingQuestion = useRef<{ card: Element; top: number } | null>(null);
   const toEnd = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
-    moveFloor(element, 0);
-    let top = element.scrollHeight;
     // In a short window the end of a question can push its title behind the floating header.
     const question =
       live.needsYou && window.matchMedia(SHORT_WINDOW).matches
         ? element.querySelector('.request[data-kind="question"][data-pending]')
         : null;
-    holdingQuestion.current = question !== null;
+    // A reader can scroll down past that heading. Releasing a click in the answer field
+    // follows the end too, but must not put the heading back over the field.
+    const held = holdingQuestion.current;
+    if (held?.card === question && element.scrollTop - held.top >= 1) return;
+    moveFloor(element, 0);
+    let top = element.scrollHeight;
     if (question) {
       const band = Number.parseFloat(getComputedStyle(element).scrollPaddingTop);
       top =
@@ -1063,6 +1068,7 @@ const TranscriptView = memo(function TranscriptView({
         band;
     }
     element.scrollTop = top;
+    holdingQuestion.current = question && { card: question, top: element.scrollTop };
     pinAt(element.scrollTop);
   }, [pinAt, live.needsYou]);
 
@@ -1307,6 +1313,7 @@ const TranscriptView = memo(function TranscriptView({
   const jumpToLatest = useCallback(() => {
     sought.current = null;
     setJumps((count) => count + 1);
+    holdingQuestion.current = null;
     following.current = true;
     toEnd();
     setAtEnd(true);
@@ -2206,7 +2213,7 @@ export function buildLive(
   const drawsCards = new Set<string>();
   const folded = new Set<string>();
   const itemIndex = (id: string | null) =>
-    id === null ? transcript.items.length : transcript.items.findIndex((item) => item.id === id);
+    id === null ? transcript.items.length : rowAt(transcript.items, id);
   // The gateway's skill notes between a run's message and the next message of yours: they follow
   // that run, and are drawn with its line.
   const notesAfter = (anchor: string, next: string | null): SkillNoteItem[] => {
@@ -2902,7 +2909,7 @@ export function Conversation({
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       if (event.key.toLowerCase() !== "f" || inert || !findKey) return;
-      if (!sectionRef.current?.checkVisibility()) return;
+      if (!sectionRef.current?.checkVisibility() || modalOver(sectionRef.current)) return;
       event.preventDefault();
       if (!finding) findOpener.current = document.activeElement as HTMLElement | null;
       setFindingIn(findKey);
@@ -3934,6 +3941,7 @@ export function Conversation({
               appId={beside?.id}
               notesHost={notesHost}
               quoteWrap={connection.replyQuotes ? transcriptWrap : null}
+              quoteTags={connection.quoteTags === true}
               gateway={draftScope}
               gatewayId={connection.gatewayId}
               taskKey={task.key}

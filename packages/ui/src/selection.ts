@@ -17,6 +17,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type RefObject,
   type SetStateAction,
@@ -625,12 +626,17 @@ export function useSelection(
     [scopeOf, folds, scope, bot, setFolded],
   );
 
+  // A choice made while a task settles takes precedence over the suggested neighbour.
+  // Losing a row can change the displayed task by itself, without a new choice.
+  const choice = useRef(0);
+
   /**
    * Open a bot: its main conversation, also for the bot already open on one of its tasks
    * (docs/design/bot-opens-main.md). Nothing is written to the gateway to open it.
    */
   const selectBot = useCallback(
     (id: string) => {
+      choice.current++;
       setOpen(null);
       const opening = botOpening(id, state.tasksByBot[id], {
         botId: bot?.id ?? null,
@@ -679,6 +685,7 @@ export function useSelection(
   /** Open a task under any bot: one operation for the bot, the task and what is read. */
   const selectTask = useCallback(
     (id: string, key: string, linkedTask: Task | null = null, sessionId: string | null = null) => {
+      choice.current++;
       setOpen(null);
       setFolded(null);
       setOpenedAs(sessionId === null ? null : { botId: id, key, sessionId });
@@ -765,6 +772,7 @@ export function useSelection(
       opened,
       isOpen,
       foldAll,
+      choice,
       selectBot,
       selectTask,
       toggleShowAll,

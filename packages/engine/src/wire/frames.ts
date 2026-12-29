@@ -149,6 +149,11 @@ export interface Message {
    */
   handed?: boolean;
   /**
+   * With `handed`, when that was: what came before it stands above the message, though it was
+   * written earlier when it waited first (#6307). Absent from an engine before it said so.
+   */
+  handedAt?: number;
+  /**
    * The bot whose agent sent it with `message_bot`, or the task's own bot for one it sent with
    * `message_task`; null for anyone else's.
    */
@@ -681,6 +686,8 @@ export interface MessageQuote {
   from: string;
   /** The selection continued past the words kept here. */
   cut: boolean;
+  /** `at` counts the tags the reply shows as text; without it they are left out of the count. */
+  tags?: true;
 }
 
 /** A reply's reference to the message it answers, kept with the reply. */
@@ -4354,8 +4361,8 @@ export interface BotTeamMember {
 /** A bot team as the shell carries it to a client that follows it with `botTeams`. */
 export interface ShellBotTeam extends BotTeam {
   /**
-   * Its newest chat, a task of its lead's, that still has the lead, the bots and the route the team
-   * has now; null when there is none, and `botTeam.chat` opens one.
+   * The newest chat this person can write in with the team's current lead, bots and route.
+   * Null when there is none and `botTeam.chat` opens one.
    */
   chatId: string | null;
   /** A removed bot with its name, as the shell lists none that is removed. */
@@ -5191,6 +5198,8 @@ export type ServerFrame =
        */
       google?: GoogleOffer;
       replyQuotes?: true;
+      /** A quote may say `tags`: an app counts the old way for an engine without it. */
+      quoteTags?: true;
       /** `agent.sign-in.away` accepts an app's `attempt`, which alone names it for its starter's stop. */
       signInAttempts?: true;
       /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
@@ -5437,6 +5446,11 @@ export type ServerFrame =
       items: WorkItem[];
       requests: AgentRequest[];
       earlier: boolean;
+      /**
+       * The person's own messages older than `messages` that still wait for their turn, in their
+       * order. Absent with none, and from an engine from before them.
+       */
+      waits?: Message[];
       /** The calls of the messages it carries, and any call on; absent from an engine before calls. */
       calls?: Call[];
       /** The connection was sent every event before it: the older messages it holds are as they were. */

@@ -9,7 +9,7 @@ import {
   unkeptDrafts,
   writeDraft,
 } from "../kept-drafts.ts";
-import { forgetSheets } from "../kept-sheets.ts";
+import { forgetBotSheets, forgetSheets } from "../kept-sheets.ts";
 import { forgetInstructions, forgetInstructionsOf } from "./Instructions.tsx";
 import { botsTypedFor, forgetPageDrafts } from "./page-drafts.ts";
 
@@ -19,6 +19,7 @@ export function forgetBot(
   botId: string,
   taskKeys: readonly string[],
 ): void {
+  if (engineId !== null) forgetBotSheets(engineId, botId);
   forgetInstructions(engineId, botId);
   forgetPageDrafts(engineId, botId);
   // With what was typed before its main conversation had arrived.

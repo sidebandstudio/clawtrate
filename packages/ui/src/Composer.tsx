@@ -1,6 +1,7 @@
 import { AppTag } from "./apps/AppChat.tsx";
 import {
   atMenuRows,
+  mentionRows,
   computerOn,
   isPersonsOwn,
   isSpeechService,
@@ -81,7 +82,7 @@ import {
   writeDraftHandTo,
   type HandTo,
 } from "./hand-to.ts";
-import { opened } from "./bots/on-top.ts";
+import { modalOver } from "./bots/on-top.ts";
 import { askedWhere, waitingComputer } from "./bots/works-on-words.ts";
 import { checkDictated, endWhy, moveWhy, onWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
 import { Glyph } from "./cards/parts.tsx";
@@ -115,6 +116,7 @@ import {
   showsWords,
   markArrived,
   moveKept,
+  needsRecipient,
   readDraft,
   readDraftApp,
   returnDraftApp,
@@ -284,7 +286,7 @@ import { goneLinksNote, useGoneLinks } from "./gone-links.ts";
 import { draggedThread, linkReach, toldApart } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
-import { namedAfter, takesChats } from "./whose.ts";
+import { namedAfter, sentBy, takesChats } from "./whose.ts";
 import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
@@ -683,6 +685,54 @@ export const MISSING_CHIP = {
   sent: "Already sent. Add it again to send it twice.",
 };
 
+/** What a file's own chip says when it could not be read. */
+const UNREAD_CHIP = "Couldn't be read. It may have moved.";
+
+/** Has the person choose one file, for the one named `name` that could not be read. */
+function ChooseAgain({
+  name,
+  onOpen,
+  choose,
+  chooseLate,
+}: {
+  name: string;
+  /** The picker is about to open. */
+  onOpen: () => void;
+  choose: (files: FileList) => void;
+  /** The same once the box is gone, which React no longer hears: the first one drawn is kept. */
+  chooseLate: (event: Event) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const late = useRef(chooseLate);
+  useEffect(() => input.current?.addEventListener("change", late.current), []);
+  return (
+    <>
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        aria-label={`Choose again for ${name}`}
+        onClick={() => {
+          onOpen();
+          input.current?.click();
+        }}
+      >
+        Choose again
+      </button>
+      <input
+        ref={input}
+        type="file"
+        hidden
+        onChange={(event: ChangeEvent<HTMLInputElement>) => {
+          // None: the picker was cancelled.
+          if (event.target.files?.length) choose(event.target.files);
+          event.target.value = "";
+        }}
+      />
+    </>
+  );
+}
+
 /** The computer the app runs on, by what its browser says of it. */
 const here = () => {
   const system = globalThis.navigator?.platform ?? "";
@@ -1020,6 +1070,7 @@ export function Composer({
   gateway,
   gatewayId,
   quoteWrap,
+  quoteTags = false,
   taskKey,
   transcript,
   connected,
@@ -1049,6 +1100,8 @@ export function Composer({
   /** The gateway's identity: passages quoted with "Ask about this" are kept per gateway and task. */
   gatewayId: string | null;
   quoteWrap?: HTMLElement | null;
+  /** The engine takes a quote whose place counts the reply's tags. */
+  quoteTags?: boolean;
   taskKey: string;
   transcript: Transcript | undefined;
   connected: boolean;
@@ -1205,9 +1258,13 @@ export function Composer({
       const scope = home.slice(0, at);
       const task = home.slice(at + 1);
       // Kept at once, not only once it is drawn: the copy of its message goes right after.
-      keepFiles(scope, task, change(keptFilesOf(scope, task)));
+      const current = keptFilesOf(scope, task);
+      const next = change(current);
+      keepFiles(scope, task, next);
       if (here.current && home === draftNow.current) return setFiles(change);
-      draftWritten(`files:${home}`);
+      // A late read discarded by the old box changed nothing. Reloading that list can
+      // overwrite the replacement's saved id before the new box has drawn it.
+      if (next !== current) draftWritten(`files:${home}`);
     },
     [homeToWrite, setFiles],
   );
@@ -1282,11 +1339,12 @@ export function Composer({
   );
   // The bot chosen with "@" at the very start, which the message goes to instead of this task's: kept
   // with the draft and written where it is now, as its words are.
+  const [chooseBot, setChooseBot] = useState(() => needsRecipient(draftKey));
   const [chosenTo, setHandToState] = useState(() => readDraftHandTo(draftKey));
   const setHandTo = useCallback(
-    (next: HandTo | null) => {
+    (next: HandTo | null, picked = false) => {
       const home = homeToWrite();
-      writeDraftHandTo(home, next);
+      writeDraftHandTo(home, next, picked);
       draftWritten(home);
     },
     [homeToWrite],
@@ -1413,6 +1471,7 @@ export function Composer({
       const words = readDraft(draftKey);
       setTextState((current) => (current === words ? current : words));
       setRestoredApp(readDraftApp(draftKey));
+      setChooseBot(needsRecipient(draftKey));
       const goesTo = readDraftHandTo(draftKey);
       setHandToState((current) => (current?.botId === goesTo?.botId ? current : goesTo));
       setTokensState(readDraftChips(draftKey));
@@ -2132,7 +2191,7 @@ export function Composer({
             placeholder: `Message ${bot.name}`,
           };
   // Said with the way back, while the words could be the answer from here.
-  const saysMessage = !!behind?.answers && handTo === null && holding === null;
+  const saysMessage = !chooseBot && !!behind?.answers && handTo === null && holding === null;
   // The run that words typed now go on in: they answer what it asked. Once it has ended, its question
   // is answered by a message like any other.
   const answered = handTo === null && view.mode === "hold" && live?.id === view.answers?.runId;
@@ -2258,6 +2317,7 @@ export function Composer({
   // a command chip's text in front, and each file as the request names it.
   const refusalOf = (file: Attached) =>
     (file.missing && MISSING_CHIP[file.missing]) ??
+    (file.unreadable && UNREAD_CHIP) ??
     file.error ??
     refusalFor({ size: file.bytes, type: file.mimeType, name: file.name }, ceilings);
   // The reading view's file goes with the message as a chosen file does, and is checked as one.
@@ -2323,6 +2383,7 @@ export function Composer({
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
   const hasContent = holdsContent({ text, files, tokens, quotes, linked });
   const ready =
+    !chooseBot &&
     !bot.missingFolder &&
     !bot.needsSubscription &&
     !refused &&
@@ -2331,6 +2392,9 @@ export function Composer({
     holding === null &&
     !engineAway;
   const canSend = hasContent && ready;
+  const unreadAt = files.findIndex((file) => file.unreadable);
+  const unread = files[unreadAt];
+  const unreadPlace = twins[unreadAt]?.place;
   const refusalReason =
     holding ??
     (engineAway ? away : null) ??
@@ -2342,7 +2406,9 @@ export function Composer({
         readingRefused ??
         whole ??
         missingFilesReason(files) ??
-        "Remove the files that are too large to send.")
+        (unread
+          ? `Choose ${unread.name}${unreadPlace ? ` (${unreadPlace})` : ""} again, or remove it to send without it.`
+          : "Remove the files that are too large to send."))
       : null);
 
   const teamName = team?.name ?? null;
@@ -2475,6 +2541,7 @@ export function Composer({
   const newTasks = takesChats(bot) && !app;
   const sendAs = useCallback(
     async (how: SendMode | "new-task", quoteOnly = false, pastWeek = false, asAnswer = false) => {
+      if (chooseBot) return;
       const question = (asAnswer ? behind : view)?.answers ?? null;
       const home = draftHome(draftNow.current);
       if (!mayGo(home, quoteOnly ? "send" : how, handTo === null ? question : null)) {
@@ -3021,6 +3088,7 @@ export function Composer({
       focusRef,
       reading,
       ready,
+      chooseBot,
       holding,
       engineAway,
       hasContent,
@@ -3102,7 +3170,7 @@ export function Composer({
         if (event.key === "." && !event.shiftKey) {
           if (mayStop) {
             event.preventDefault();
-            stop();
+            if (!event.repeat) stop();
           }
         } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
           event.preventDefault();
@@ -3115,7 +3183,7 @@ export function Composer({
       if (event.key === "." && !event.shiftKey) {
         if (mayStop) {
           event.preventDefault();
-          stop();
+          if (!event.repeat) stop();
         }
       } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
         if (target === focusRef.current) return;
@@ -3267,9 +3335,24 @@ export function Composer({
       : menuRows?.rows && menuRows.trigger === "@" && picksBot && picker
         ? teamAtRows(menuRows.rows, openChat.botIds, team!.members, bots, picker.query)
         : menuRows?.rows;
+  // The ordinary @ list leaves out this chat's own bot. Here it too is a choice.
+  const choices =
+    chooseBot && picker?.trigger === "@" && listedRows
+      ? [
+          ...mentionRows([bot], null),
+          ...listedRows.filter(
+            (row) =>
+              row.kind === "bot" &&
+              row.botId !== bot.id &&
+              handToOffered &&
+              !tokens.length &&
+              bots.some((each) => each.id === row.botId && takesChats(each)),
+          ),
+        ]
+      : listedRows;
   const matchedRows =
-    picker && !queryTooLong && menuRows?.trigger === picker.trigger && listedRows
-      ? listedRows.filter((row) => {
+    picker && !queryTooLong && menuRows?.trigger === picker.trigger && choices
+      ? choices.filter((row) => {
           // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
           if (row.attach && detaching !== null) return false;
           return matches(row, picker.query);
@@ -3368,11 +3451,12 @@ export function Composer({
     }
     const caret = focusRef.current?.selectionStart ?? text.length;
     // In a team's open chat a bot named anywhere is the one that answers; its lead does unnamed.
-    if (picksBot && row.kind === "bot") {
-      setText(`${text.slice(0, picker.start)}${text.slice(caret).trimStart()}`);
+    if ((picksBot || chooseBot) && row.kind === "bot") {
+      const rest = text.slice(caret);
+      setText(text.slice(0, picker.start) + (chooseBot ? rest : rest.trimStart()));
       caretAt.current = picker.start;
       const to = row.botId === bot.id ? null : { ...row, botId: row.botId! };
-      setHandTo(to);
+      setHandTo(to, true);
       setPicker(null);
       onAnnounce(to === null ? TEAM_BOX_WORDS.answers(bot.name) : goesToLine(to));
       focusRef.current?.focus();
@@ -3591,10 +3675,15 @@ export function Composer({
       // One that went straight to another bot comes back with that bot, so only while it can.
       const returns = (botId?: string) => botId === undefined || goesBackTo(botId) !== null;
       const pending = transcript?.outbox.findLast(
-        (message) => !shelf.includes(message) && returns(message.handTo),
+        (message) =>
+          !shelf.includes(message) && sentBy(message.from) === null && returns(message.handTo),
       );
       const item = transcript?.items.findLast(
-        (item) => isPersonsOwn(item, transcript.interSession) && returns(item.handedTo?.botId),
+        (item) =>
+          isPersonsOwn(item, transcript.interSession) &&
+          !item.writerUnknown &&
+          sentBy(item.from) === null &&
+          returns(item.handedTo?.botId),
       );
       const wentTo = pending ? pending.handTo : item?.handedTo?.botId;
       const last =
@@ -3660,8 +3749,9 @@ export function Composer({
   if (batchRefusal && batchRefusal.limit !== fileLimit)
     setAttachments({ files, batchRefusal: null });
   const room = Math.max(0, fileLimit - files.length);
+  const pickerOpens = () => void (secretSincePick.current = secretNow.current !== null);
   const addFiles = useCallback(
-    (list: FileList | File[], asked = false) => {
+    (list: FileList | File[], asked = false, insteadOf?: string) => {
       // Added while a secret is asked for (`asked`: since the picker opened), or typed: it may be part of that.
       const beside =
         asked || secretNow.current !== null || isSecretDraft(draftHome(draftNow.current));
@@ -3669,7 +3759,7 @@ export function Composer({
       const added = list.length > fileLimit ? null : attachedOf(list, beside);
       // Check against the latest draft, even for two pastes before a render.
       setAttachments(({ files, batchRefusal }) => {
-        const next = added && withAdded(files, added, fileLimit);
+        const next = added && withAdded(files, added, fileLimit, insteadOf);
         if (!next)
           return {
             files,
@@ -3683,9 +3773,9 @@ export function Composer({
   useImperativeHandle(attachFiles, () => (list) => addFiles(list), [addFiles]);
   // A picker still open as this box goes answers the input it was opened from, which React no longer
   // hears (#6789): that input keeps this listener of its own.
-  const addLate = useRef<(list: FileList) => void>(() => {});
+  const addLate = useRef<(list: FileList, insteadOf?: string) => void>(() => {});
   useLayoutEffect(() => {
-    addLate.current = (list) => {
+    addLate.current = (list, insteadOf) => {
       const home = draftHome(draftNow.current);
       const task = home.slice(home.indexOf("|") + 1);
       const state = bridge.getState();
@@ -3696,15 +3786,17 @@ export function Composer({
         isSecretDraft(home) ||
         secretAnswerTo(home) !== null ||
         maySecretAsk(row, [transcript, state.transcripts[task]]);
-      onLateFiles?.(addLateFiles(home, list, { bot: bot.name, limit: fileLimit, secret, chat }));
+      const to = { bot: bot.name, limit: fileLimit, secret, chat, insteadOf };
+      onLateFiles?.(addLateFiles(home, list, to));
     };
   });
-  const picked = useRef((event: Event) => {
+  const pickedLate = (event: Event, insteadOf?: string) => {
     const input = event.currentTarget as HTMLInputElement;
     if (here.current || !input.files?.length) return;
-    addLate.current(input.files);
+    addLate.current(input.files, insteadOf);
     input.value = "";
-  });
+  };
+  const picked = useRef((event: Event) => pickedLate(event));
   useEffect(() => fileInput.current?.addEventListener("change", picked.current), []);
 
   // Pictures are drawn one at a time, in the order they are listed: a decode at full size can be
@@ -3756,9 +3848,10 @@ export function Composer({
       const settle = (change: Partial<Attached>, taken?: AttachmentInfo) => {
         const settled = (current: Attached[]) => {
           // Removed while it was on its way, or handed over by the composer drawn since as well:
-          // what the host took for it here is let go at once.
+          // what the host took for it here is let go at once. So is a late read of one that could
+          // not be read: the person chooses that again, and may be doing so.
           const at = current.find((each) => each.key === key);
-          if (at && !at.info)
+          if (at && !at.info && !at.unreadable)
             return current.map((each) => (each === at ? { ...each, ...change } : each));
           if (taken && at?.info?.id !== taken.id) letGoFiles([attachedAs(taken)], bridge);
           return current;
@@ -3771,18 +3864,18 @@ export function Composer({
       // The host keeps a file for the computer in front. One read as another came there waits with
       // its draft: the composer drawn once its chat is open again hands it over.
       const { botHomeId } = bridge.getState();
-      void file
-        .arrayBuffer()
-        .then((data) =>
-          bridge.getState().botHomeId === botHomeId
-            ? bridge.attach({ name: file.name, type: chip.mimeType, data })
-            : null,
-        )
-        .then(
-          (info) => info && settle({ info, file: null, error: null }, info),
-          (error: unknown) =>
-            settle({ error: error instanceof Error ? error.message : String(error) }),
-        );
+      void file.arrayBuffer().then(
+        async (data) => {
+          if (bridge.getState().botHomeId !== botHomeId) return;
+          try {
+            const info = await bridge.attach({ name: file.name, type: chip.mimeType, data });
+            settle({ info, file: null, error: null }, info);
+          } catch (error) {
+            settle({ error: error instanceof Error ? error.message : String(error) });
+          }
+        },
+        () => settle({ file: null, unreadable: true }),
+      );
     }
   }, [files, ceilings, bridge, setFiles, changeFiles]);
 
@@ -3998,6 +4091,15 @@ export function Composer({
         >
           <CloseIcon />
         </button>
+      </div>,
+    );
+  }
+  if (chooseBot) {
+    rows.push(
+      <div className="shelf-row" data-wrap="" key="choose-bot">
+        <span className="shelf-text" role="status">
+          These words come from two drafts. Choose who gets them.
+        </span>
       </div>,
     );
   }
@@ -4316,7 +4418,9 @@ export function Composer({
           place={place}
           bot={bot.name}
           empty={ready && !hasContent && !text && !missingFiles.length && !taskKeys.length}
+          reason={handTo === null ? null : HAND_TO_WORDS.carriesOnly}
           full={quotes.length >= MAX_QUOTES}
+          tags={quoteTags}
           send={() => (listening ? finishDictation() : void sendAs(view.mode, true))}
         />
       )}
@@ -4557,6 +4661,7 @@ export function Composer({
                     <li
                       key={file.key}
                       className="chip"
+                      data-unread={file.unreadable ? "" : undefined}
                       data-tone={refusalOf(file) ? "danger" : undefined}
                       data-note={!refusalOf(file) && file.unkept ? "" : undefined}
                       data-preview={asTile(file) ? "" : undefined}
@@ -4604,6 +4709,24 @@ export function Composer({
                           <span className="visually-hidden">
                             {[file.name, apart, size].filter(Boolean).join(" ")}
                           </span>
+                        </>
+                      ) : file.unreadable ? (
+                        <>
+                          <FileIcon />
+                          <div className="chip-unread" role="alert">
+                            <b title={named}>{named}</b>
+                            <span>{refusalOf(file)}</span>
+                          </div>
+                          <ChooseAgain
+                            name={named}
+                            onOpen={pickerOpens}
+                            choose={(chosen) => {
+                              addFiles(chosen, secretSincePick.current, file.key);
+                              // The button goes with what it was for.
+                              focusRef.current?.focus();
+                            }}
+                            chooseLate={(event) => pickedLate(event, file.key)}
+                          />
                         </>
                       ) : (
                         <>
@@ -4682,7 +4805,7 @@ export function Composer({
               aria-label="Attach files"
               title="Attach files"
               onClick={() => {
-                secretSincePick.current = secretNow.current !== null;
+                pickerOpens();
                 fileInput.current?.click();
               }}
             >
@@ -5001,24 +5124,7 @@ export function reachable(element: Element | null): boolean {
   if (!element || !element.isConnected) return false;
   if (element.closest("[inert]")) return false;
   if (!element.checkVisibility()) return false;
-  const modal = document.querySelector('[aria-modal="true"]');
-  if (modal && !modal.contains(element)) return false;
-  if (!document.querySelector("dialog:modal")) return true;
-  return dialogOnTop()?.contains(element) === true;
-}
-
-/**
- * The dialog opened with `showModal()`, which has no `aria-modal`; of several the one on top: where the
- * keyboard is, as the browser keeps it there, else the last opened.
- */
-function dialogOnTop(): Element | undefined {
-  const modals = [...document.querySelectorAll<HTMLDialogElement>("dialog:modal")];
-  if (modals.length < 2) return modals[0];
-  return (
-    document.activeElement?.closest("dialog:modal") ??
-    opened.findLast((dialog) => modals.includes(dialog)) ??
-    modals.at(-1)
-  );
+  return !modalOver(element);
 }
 
 /**

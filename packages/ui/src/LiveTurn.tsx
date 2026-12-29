@@ -45,6 +45,7 @@ import {
   isTerminal,
   parseModelRef,
   refusedWeekLimit,
+  rowAt,
   type Bot,
   type OutgoingMessage,
   type Run,
@@ -58,6 +59,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -486,7 +488,7 @@ export const RunEnding = memo(function RunEnding(props: {
 }) {
   const bots = useClawtrateSelector((s) => s.bots);
   const { run, transcript } = props;
-  const routineId = transcript.items.find((item) => item.id === run.anchorItemId)?.routineId;
+  const routineId = transcript.items[rowAt(transcript.items, run.anchorItemId)]?.routineId;
   const week = run.atReset?.week;
   const card =
     routineId === undefined ? (
@@ -521,9 +523,14 @@ function RoutineRunEnding({
   const env = useContext(CardEnvContext);
   const { run, transcript } = props;
   // The line of a later run that didn't happen, in the same chat, has the button.
-  const later = transcript.items
-    .slice(transcript.items.findIndex((item) => item.id === run.anchorItemId) + 1)
-    .some((item) => item.missedRun?.routineId === routineId);
+  const { items } = transcript;
+  const later = useMemo(
+    () =>
+      items
+        .slice(rowAt(items, run.anchorItemId) + 1)
+        .some((item) => item.missedRun?.routineId === routineId),
+    [items, run.anchorItemId, routineId],
+  );
   return (
     <RunNow
       routineId={routineId}
@@ -767,7 +774,7 @@ function RunEndingCard({
   // that takes theirs.
   const elses = othersChat || isElses(transcript, run.anchorItemId) || !takesChats(bot);
   // Only the person's own message goes again: never another bot's, nor its bot's own brief.
-  const asked = transcript.items.find((item) => item.id === run.anchorItemId);
+  const asked = transcript.items[rowAt(transcript.items, run.anchorItemId)];
   const persons = asked && isPersonsOwn(asked, []) ? asked.id : null;
   // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
   // on it: a press then would be kept and go later, without a press.
