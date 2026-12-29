@@ -360,6 +360,7 @@ export interface Devices {
    * about its notifications and the key for its briefs; false for no such session.
    */
   setPush(id: string, address: string | null, choices?: PushChoices, key?: PushKey | null): boolean;
+  widgetSent(id: string, at: number): void;
   keepActivity(id: string, turnId: string, keep?: KeptActivity): void;
   /** A phone can keep widget and activity addresses without an alert address. */
   pushTargets(): {
@@ -928,6 +929,8 @@ export function createDevices(options: DevicesOptions): Devices {
         clear || given === undefined || Object.keys(given).length === 0 ? null : given;
       if (choices?.activityStart && session.pushChoices?.activities)
         choices.activities = session.pushChoices.activities;
+      if (choices?.widgets && session.pushChoices?.widgetSentAt !== undefined)
+        choices.widgetSentAt = session.pushChoices.widgetSentAt;
       const key = clear ? null : givenKey;
       // The same address, choices and key again write nothing.
       const same =
@@ -942,6 +945,12 @@ export function createDevices(options: DevicesOptions): Devices {
       session.pushKey = key;
       rows.setPush(id, address, choices, key);
       return true;
+    },
+    widgetSent(id, at) {
+      const session = sessions.get(id);
+      if (!session?.pushChoices) return;
+      session.pushChoices.widgetSentAt = at;
+      rows.setPush(id, session.pushAddress, session.pushChoices, session.pushKey);
     },
     keepActivity(id, turnId, keep) {
       const session = sessions.get(id);

@@ -1,3 +1,4 @@
+import { deflateRawSync } from "node:zlib";
 import type { ShownWidget } from "@clawtrate/core";
 import type { EngineRecord } from "../record.ts";
 import type { StateView, StoredEvent } from "../types.ts";
@@ -57,6 +58,7 @@ export function widgetPushes(options: {
 }) {
   const { record, devices, notifier, clock, connected, standing, widgets, log } = options;
   const { engineId } = record;
+  const startedAt = clock.now();
   const runs = new Map<string, Run>();
   const cooling = new Map<string, { cancel: () => void; changed: boolean; retry: boolean }>();
   // The runs each closed phone last heard of, for its "Working now" widget.
@@ -96,6 +98,7 @@ export function widgetPushes(options: {
     } else if (body.sealed !== undefined) delete choices.widgets;
     else if (body.event === "start") delete choices.activityStart;
     else return status;
+    if (!choices.widgets) delete choices.widgetSentAt;
     devices.setPush(phone.id, current.address, choices, phone.key);
     return status;
   };
@@ -138,35 +141,75 @@ export function widgetPushes(options: {
       pending.changed = true;
       return;
     }
+    let sending = false;
+    let elapsed = false;
     const next = () => {
+      if (cooling.get(id) !== entry) return;
+      if (sending) {
+        elapsed = true;
+        return;
+      }
       cooling.delete(id);
       if (!entry.changed && !entry.retry) return;
       const current = phoneOf(id);
       if (current) refresh(current, entry.changed ? 0 : attempt + 1);
     };
-    const entry = { cancel: clock.after(60_000, next), changed: false, retry: false };
+    const left = Math.min(60_000, (choices.widgetSentAt ?? -Infinity) + 60_000 - clock.now());
+    const entry = {
+      cancel: clock.after(left > 0 ? left : 60_000, next),
+      changed: left > 0,
+      retry: false,
+    };
     cooling.set(id, entry);
+    if (left > 0) return;
     try {
-      const kept = record.view((state) =>
+      let kept = record.view((state) =>
         widgets(state, id).map(({ id, botId, taskId, widget }) => ({ id, botId, taskId, widget })),
       );
       const now = working(phone);
       heard.set(id, JSON.stringify(now));
       const sequence = record.sequence();
-      const text = JSON.stringify({ engineId, sequence, widgets: kept, working: now });
-      if (Buffer.byteLength(text) + 103 > 48 * 1024) return failed();
-      void send(phone, { address: choices.widgets, engineId, sealed: sealBrief(key, text) })
+      const pack = () =>
+        deflateRawSync(
+          JSON.stringify({ engineId, startedAt, sequence, widgets: kept, working: now }),
+        );
+      let data = pack();
+      while (data.length + 103 > 48 * 1024) {
+        const count = kept.reduce((n, item) => Math.max(n, item.widget.moments.length), 0);
+        if (count > 1) {
+          kept = kept.map(({ widget, ...ids }) => {
+            const first = Math.max(
+              0,
+              widget.moments.findLastIndex((item) => item.at <= clock.now()),
+            );
+            const moments = widget.moments.slice(first, first + Math.ceil(count / 2));
+            return { ...ids, widget: { ...widget, moments } };
+          });
+        } else if (kept.length > 1) kept.length = Math.ceil(kept.length / 2);
+        else if (now.length > 1) now.length = Math.ceil(now.length / 2);
+        else return failed();
+        data = pack();
+      }
+      const sealed = sealBrief(key, data);
+      devices.widgetSent(id, clock.now());
+      sending = true;
+      void send(phone, { address: choices.widgets, engineId, sealed })
         .then((status) => {
           if (cooling.get(id) !== entry || status === 200) return;
           if (transient(status) && attempt < 2) {
             entry.retry = true;
             if (attempt === 1 && !entry.changed) {
               entry.cancel();
+              elapsed = false;
               entry.cancel = clock.after(120_000, next);
             }
           } else if (transient(status)) failed();
         })
-        .catch(failed);
+        .catch(failed)
+        .finally(() => {
+          sending = false;
+          if (elapsed) next();
+        });
     } catch {
       failed();
     }
@@ -322,6 +365,7 @@ export function widgetPushes(options: {
     event({ kind, taskId, payload, occurredAt }: StoredEvent) {
       if (
         kind === "widget.made" ||
+        kind === "widget.moved" ||
         kind === "widget.changed" ||
         kind === "widget.removed" ||
         kind === "bot.purged" ||
