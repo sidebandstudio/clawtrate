@@ -962,6 +962,7 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
         checkIn.skipAt > command.at &&
         (command.kind !== "checkin.update" ||
           command.from?.owner !== true ||
+          command.payload.clearSkipAt !== checkIn.skipAt ||
           typeof command.payload.ifChange !== "string")
       )
         return { refused: "A run is set to skip. Undo the skip before changing the schedule." };

@@ -34,7 +34,7 @@ const routine = ({ commit, botId }: From, name: string) =>
     schedule: { kind: "cron", expression: "30 7 * * *", timeZone: "UTC" },
   }).receipt.made[0]!;
 
-it("a move keeps a skipped slot when the destination clock is behind", async () => {
+it("#6513: a move keeps a skipped slot when the destination clock is behind", async () => {
   const from = await otherComputer();
   const checkInId = routine(from, "Morning");
   const slot = from.record.view((state) => state.checkIn(checkInId)!.nextRunAt)!;
@@ -46,7 +46,7 @@ it("a move keeps a skipped slot when the destination clock is behind", async () 
   expect(bot?.nextCheckInAt).toBe(slot + 86_400_000);
 });
 
-it("a move keeps a skipped spring run that shifted into the next hour", async () => {
+it("#6513: a move keeps a skipped spring run that shifted into the next hour", async () => {
   const from = await otherComputer();
   const slot = Date.UTC(2026, 2, 8, 7, 30);
   const schedule = { kind: "cron", expression: "30 2 * * *", timeZone: "America/New_York" };
@@ -65,7 +65,7 @@ it("a move keeps a skipped spring run that shifted into the next hour", async ()
   expect(bot?.nextCheckInAt).toBe(Date.UTC(2026, 2, 9, 6, 30));
 });
 
-it("a move waits for a skipped time even if the routine is paused", async () => {
+it("#6513: a move waits for a skipped time even if the routine is paused", async () => {
   const from = await otherComputer();
   const checkInId = routine(from, "Morning");
   const slot = from.record.view((state) => state.checkIn(checkInId)!.nextRunAt)!;

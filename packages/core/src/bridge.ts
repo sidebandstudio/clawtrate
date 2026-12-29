@@ -1154,6 +1154,8 @@ export type BridgeCommand =
       original: RoutineFields;
       edit: RoutineFields;
       expected: RoutineRevision;
+      /** Only an edit whose preview warned about this specific skip may clear it. */
+      clearSkipAt?: number;
       stamp: GatewayStamp;
     }
   /**
@@ -4768,6 +4770,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         id: id(command.id, "routine id"),
         original: routineFields(record(command.original, "routine")),
         edit: routineFields(record(command.edit, "routine")),
+        ...(command.clearSkipAt === undefined
+          ? {}
+          : { clearSkipAt: count(command.clearSkipAt, Number.MAX_SAFE_INTEGER, "skipped time") }),
         expected: {
           ...routineFields(expected),
           updatedAt,

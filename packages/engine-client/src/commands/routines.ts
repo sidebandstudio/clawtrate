@@ -1079,6 +1079,8 @@ export const ROUTINE_COMMANDS = {
       );
       if (keys.includes("files") && !keepsFiles(client)) return NO_ROUTINE_FILES;
       const payload = checkInFields(edit, keys);
+      if (keys.includes("schedule") && command.clearSkipAt !== undefined)
+        Object.assign(payload, { clearSkipAt: command.clearSkipAt });
       // A routine the engine named no change for takes no guard: it would refuse any.
       const guard = guards() && mine !== undefined ? { ifChange: mine } : {};
       if (Object.keys(payload).length > 0)
@@ -1130,6 +1132,7 @@ export const ROUTINE_COMMANDS = {
     try {
       await client.command("checkin.skip", { checkInId: id, slot, skip, ifChange });
     } catch (error) {
+      if (error instanceof EngineRefusal && error.reason === CHANGED) return changedNow(client, id);
       return failed(error);
     }
     return readBack(client, id);

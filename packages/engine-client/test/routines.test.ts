@@ -76,6 +76,51 @@ const writes = (me: Peer) =>
     .filter((frame) => frame.t === "command" && String(frame.kind).startsWith("checkin."));
 
 describe("routines on the engine", () => {
+  it("#6513: a second device changes the schedule before Skip and the new time comes back for review", async () => {
+    const { address, clock } = await engine([]);
+    const here = await peer(address);
+    const botId = await bot(here);
+    const schedule = { ...HOURLY, anchorMs: clock.now() };
+    const made = await here.apply({
+      type: "createRoutine",
+      input: { ...routine(botId), schedule },
+      key: "before-edit",
+      stamp: stamp(here.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id, change, nextRunAt } = made.routine;
+    const old = {
+      type: "setRoutineSkip" as const,
+      id,
+      slot: nextRunAt!,
+      skip: true,
+      ifChange: change ?? null,
+      listedOn: listedOn(here),
+      stamp: stamp(here.client),
+    };
+    const there = await peer(address);
+    await until(there.client, () => listed(there).find((each) => each.id === id));
+    const original = fieldsOf(made.routine);
+    const edited = await there.apply({
+      type: "updateRoutine",
+      id,
+      original,
+      expected: { ...original, updatedAt: null },
+      edit: { ...original, schedule: { ...schedule, everyMs: 7_200_000 } },
+      stamp: stamp(there.client),
+    });
+    if (edited.status !== "saved") throw new Error(JSON.stringify(edited));
+    const current = edited.routine;
+    expect(current.nextRunAt).not.toBe(nextRunAt);
+    expect(await here.apply(old)).toMatchObject({
+      status: "conflict",
+      current: { nextRunAt: current.nextRunAt, change: current.change },
+    });
+    expect(listed(here)[0]?.nextRunAt).toBe(current.nextRunAt);
+    expect(listed(here)[0]?.skipAt).toBeUndefined();
+    expect(writes(here).filter((frame) => frame.kind === "checkin.skip")).toHaveLength(1);
+  });
+
   it("#6513: saving the same interval as a second device preserves its anchor and skip", async () => {
     const { address, clock } = await engine([]);
     const me = await peer(address);
@@ -107,7 +152,6 @@ describe("routines on the engine", () => {
       original: { ...current, schedule: HOURLY },
       expected: { ...current, updatedAt: null },
       edit: { ...current, name: "Evening", schedule: { ...HOURLY, everyMs: schedule.everyMs } },
-      ifChange: skipped.routine.change,
       stamp: stamp(me.client),
     });
     expect(saved).toMatchObject({
@@ -123,7 +167,7 @@ describe("routines on the engine", () => {
     expect(writes(me).at(-1)?.payload).not.toHaveProperty("schedule");
   });
 
-  it("skips only the run shown, reads the following local time across daylight saving and undoes that skip", async () => {
+  it("#6513: skips only the run shown, reads the following local time across daylight saving and undoes that skip", async () => {
     const { address, clock } = await engine([]);
     const slot = Date.parse("2027-03-13T13:00:00Z");
     const following = Date.parse("2027-03-14T12:00:00Z");
@@ -174,7 +218,7 @@ describe("routines on the engine", () => {
     const undo = { ...skip, skip: false, ifChange: skipped.change ?? null };
     expect((await me.apply({ ...undo, skip: true, slot: following })).status).toBe("refused");
     expect(await me.apply(undo)).toMatchObject({ status: "saved", routine: { nextRunAt: slot } });
-    expect((await me.apply(skip)).status).toBe("refused");
+    expect((await me.apply(skip)).status).toBe("conflict");
     await until(me.client, () => listed(me)[0]?.nextRunAt === slot);
     expect(listed(me)[0]).not.toHaveProperty("skipAt");
 
@@ -191,7 +235,7 @@ describe("routines on the engine", () => {
   });
 
   it.each([{ expr: "0 9 * * *" }, { tz: "America/Chicago" }])(
-    "saves a schedule edit %j against the skip the person saw",
+    "#6513: saves a schedule edit %j against the skip the person saw",
     async (change) => {
       const { address, clock } = await engine([]);
       clock.step(Date.UTC(2027, 2, 14, 7, 59) - clock.now());
@@ -237,11 +281,12 @@ describe("routines on the engine", () => {
         status: "refused",
         error: expect.stringContaining("Undo the skip"),
       });
-      expect(await me.apply({ ...update, ifChange: id })).toMatchObject({
+      const stale = { ...update, expected: { ...update.expected, change: id } };
+      expect(await me.apply(stale)).toMatchObject({
         status: "conflict",
         current: { skipAt: nextRunAt },
       });
-      const parsed = parseBridgeCommand({ ...update, ifChange: skip.routine.change });
+      const parsed = parseBridgeCommand({ ...update, clearSkipAt: nextRunAt });
       if (parsed.type !== "updateRoutine") throw new Error("not an edit");
       const saved = await me.apply(parsed);
       const next = Date.UTC(2027, 2, 14, "tz" in change ? 13 : 9);
@@ -251,7 +296,7 @@ describe("routines on the engine", () => {
       });
       expect(writes(me).at(-1)).toMatchObject({
         kind: "checkin.update",
-        payload: { ifChange: skip.routine.change },
+        payload: { ifChange: skip.routine.change, clearSkipAt: nextRunAt },
       });
       expect(listed(me)[0]).not.toHaveProperty("skipAt");
     },

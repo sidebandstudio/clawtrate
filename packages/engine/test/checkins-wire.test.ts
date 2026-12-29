@@ -80,7 +80,7 @@ describe("check-ins on the wire", () => {
   });
 });
 
-it("a second device sees the next actual run and needs manage to skip or undo", async () => {
+it("#6513: a second device sees the next actual run and needs manage to skip or undo", async () => {
   const clock = manualClock();
   const { port } = await serve(testRecord(), { clock });
   const person = await owner(port);
@@ -113,7 +113,7 @@ it("a second device sees the next actual run and needs manage to skip or undo", 
   expect(await person.next()).toMatchObject({ ok: true });
 });
 
-it("a schedule edit on the wire cannot supply an exception", async () => {
+it("#6513: a schedule edit on the wire cannot supply an exception", async () => {
   const { port } = await serve(testRecord(), { clock: manualClock() });
   const person = await owner(port);
   person.send({ t: "command", id: "create", kind: "checkin.create", payload: CHECK_IN });

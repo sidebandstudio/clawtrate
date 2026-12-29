@@ -1375,7 +1375,7 @@ describe("a check-in's next run, its limits and its pages", () => {
     expect(messagesOf(e.record, id)).toEqual([]);
   });
 
-  it("after the clock goes back, resume offers the next undecided slot and never replays a run", async () => {
+  it("#6513: after the clock goes back, resume offers the next undecided slot and never replays a run", async () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
     e.clock.set(T0 + HOUR);
@@ -1856,7 +1856,7 @@ describe("skipping one run of a repeating routine", () => {
     deliver: { chat: true, phone: false },
   };
 
-  it("shows Sunday's local time across DST and keeps Saturday skipped through pruning, restart and Run now", async () => {
+  it("#6513: shows Sunday's local time across DST and keeps Saturday skipped through pruning, restart and Run now", async () => {
     const path = recordPath();
     const first = engine(path);
     const saturday = Date.UTC(2026, 2, 7, 14);
@@ -1897,7 +1897,7 @@ describe("skipping one run of a repeating routine", () => {
     expect(checkIn(record, checkInId)?.skipAt).toBeUndefined();
   });
 
-  it("keeps the skip through an unchanged save, pause, edit, resume and either restoration", () => {
+  it("#6513: keeps the skip through an unchanged save, pause, edit, resume and either restoration", () => {
     const e = engine();
     const checkInId = create(e, schedule);
     const id = { checkInId };
@@ -1931,7 +1931,7 @@ describe("skipping one run of a repeating routine", () => {
     expect(e.scheduler.tick()).toBe(1);
   });
 
-  it("saving the same schedule keeps a due run, including a time the spring clock skipped", () => {
+  it("#6513: saving the same schedule keeps a due run, including a time the spring clock skipped", () => {
     const spring = Date.UTC(2026, 2, 8, 7, 30);
     const gap = { kind: "cron", expression: "30 2 * * *", timeZone: "America/New_York" };
     for (const [when, skipped, due] of [
@@ -1950,7 +1950,7 @@ describe("skipping one run of a repeating routine", () => {
     }
   });
 
-  it("after a clock rollback Undo keeps the earlier run and catch-up respects a skip", () => {
+  it("#6513: after a clock rollback Undo keeps the earlier run and catch-up respects a skip", () => {
     for (const undo of [true, false]) {
       const e = engine();
       e.clock.set(slot - MINUTE);
@@ -1974,7 +1974,7 @@ describe("skipping one run of a repeating routine", () => {
   });
 
   it.each(["run", "replacement"] as const)(
-    "a clock rollback after a %s never starts or counts the elapsed skip as missed",
+    "#6513: a clock rollback after a %s never starts or counts the elapsed skip as missed",
     async (after) => {
       const e = engine();
       e.clock.set(slot - 1000);
@@ -2275,7 +2275,7 @@ describe("skipping one run of a repeating routine", () => {
   );
 
   it.each([0, 1, 2])(
-    "after undoing the next skip, a late tick passes %i earlier skips",
+    "#6513: after undoing the next skip, a late tick passes %i earlier skips",
     async (count) => {
       const e = engine();
       e.clock.set(slot - MINUTE);
@@ -2300,7 +2300,7 @@ describe("skipping one run of a repeating routine", () => {
     },
   );
 
-  it("cron catch-up after a rollback records only the earlier miss, never the replaced skip", async () => {
+  it("#6513: cron catch-up after a rollback records only the earlier miss, never the replaced skip", async () => {
     const e = engine();
     e.clock.set(slot - 1000);
     const checkInId = create(e, { kind: "cron", expression: "*/15 * * * *", timeZone: "UTC" });
@@ -2326,7 +2326,27 @@ describe("skipping one run of a repeating routine", () => {
     expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(slot + 30 * MINUTE);
   });
 
-  it("a fresh Undo while paused clears only the skip", () => {
+  it("#6513: asleep over the skipped time, the computer wakes without work or a missed run", async () => {
+    const e = engine();
+    const checkInId = create(e, schedule);
+    skipSlot(e, checkInId, slot);
+    e.clock.set(slot - MINUTE);
+    expect(e.scheduler.tick()).toBe(0);
+    e.clock.set(slot + 30 * MINUTE);
+    expect(e.scheduler.tick()).toBe(0);
+    await e.worker.drain();
+    expect(runs(e.record, checkInId)).toEqual([]);
+    expect(messagesOf(e.record, checkInId)).toEqual([]);
+    expect(e.agent.started).toHaveLength(0);
+    expect(checkIn(e.record, checkInId)).toMatchObject({ schedule, nextRunAt: slot + HOUR });
+    e.clock.set(slot + HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+    await e.worker.drain();
+    expect(e.agent.started).toHaveLength(1);
+    expect(runs(e.record, checkInId)).toMatchObject([{ slot: slot + HOUR, status: "sent" }]);
+  });
+
+  it("#6513: a fresh Undo while paused clears only the skip", () => {
     const e = engine();
     const checkInId = create(e, schedule);
     const [first] = e.command("checkin.skip", { checkInId, slot, ifChange: checkInId }).receipt
@@ -2340,7 +2360,7 @@ describe("skipping one run of a repeating routine", () => {
     expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(slot);
   });
 
-  it("a bot cannot clear a live skip by rewriting weekdays or choosing a new time", () => {
+  it("#6513: a bot cannot clear a live skip by rewriting weekdays or choosing a new time", () => {
     const e = engine();
     e.clock.set(T0 - MINUTE);
     const botId = "bot-1";
@@ -2371,7 +2391,7 @@ describe("skipping one run of a repeating routine", () => {
     ["after", T0 - MINUTE],
     ["before", T0],
   ] as const)(
-    "a folder check that finishes %s Undo at %i after a rollback leaves the run due once",
+    "#6513: a folder check that finishes %s Undo at %i after a rollback leaves the run due once",
     async (when, finishedAt) => {
       const e = engine();
       e.clock.set(T0 - MINUTE);
@@ -2401,7 +2421,7 @@ describe("skipping one run of a repeating routine", () => {
     },
   );
 
-  it("an older app can edit the words during a skip and the time once it passes", () => {
+  it("#6513: an older app can edit the words during a skip and the time once it passes", () => {
     const e = engine();
     const checkInId = create(e, schedule);
     e.command("checkin.skip", { checkInId, slot, ifChange: checkInId });
@@ -2415,7 +2435,7 @@ describe("skipping one run of a repeating routine", () => {
     expect(checkIn(e.record, checkInId)?.skipAt).toBeUndefined();
   });
 
-  it("a new schedule even while paused, or a change to a brief, retires the skip", () => {
+  it("#6513: a new schedule even while paused, or a change to a brief, retires the skip", () => {
     const e = engine();
     for (const pause of [true, false]) {
       const checkInId = create(e, schedule);
@@ -2426,17 +2446,19 @@ describe("skipping one run of a repeating routine", () => {
       const fields = pause ? { schedule: { ...schedule, ms: 2 * HOUR, anchor: slot } } : brief;
       const ifChange = checkIn(e.record, checkInId)!.changeId;
       expect(e.command("checkin.update", { ...id, ...fields }).receipt.status).toBe("refused");
-      const edit = (owner: boolean) =>
+      const edit = (owner: boolean, clearSkipAt?: number) =>
         e.record.commit({
           id: randomUUID(),
           kind: "checkin.update",
           from: { allowed: "manage", owner },
-          payload: { ...id, ...fields, ifChange },
+          payload: { ...id, ...fields, ifChange, clearSkipAt },
           at: e.clock.now(),
         }).receipt;
-      expect(edit(false).status).toBe("refused");
+      expect(edit(false, slot).status).toBe("refused");
+      expect(edit(true).status).toBe("refused");
+      expect(edit(true, slot + HOUR).status).toBe("refused");
       expect(checkIn(e.record, checkInId)).toMatchObject({ skipAt: slot, changeId: ifChange });
-      expect(edit(true).error).toBeNull();
+      expect(edit(true, slot).error).toBeNull();
       if (pause) e.command("checkin.enable", id);
       const changed = checkIn(e.record, checkInId)!;
       expect(changed.skipAt).toBeUndefined();
@@ -2444,7 +2466,7 @@ describe("skipping one run of a repeating routine", () => {
     }
   });
 
-  it("requires the current slot and change for skip and Undo, and holds only one exception", () => {
+  it("#6513: requires the current slot and change for skip and Undo, and holds only one exception", () => {
     const e = engine();
     const checkInId = create(e, schedule);
     const set = (skip: boolean, ifChange?: string, time = slot) =>
@@ -2463,7 +2485,7 @@ describe("skipping one run of a repeating routine", () => {
     expect(e.scheduler.tick()).toBe(1);
   });
 
-  it("refuses a one-time routine, a brief, a pause and a run already due", () => {
+  it("#6513: refuses a one-time routine, a brief, a pause and a run already due", () => {
     const e = engine();
     const refuse = (checkInId: string) => {
       const ifChange = checkIn(e.record, checkInId)?.changeId;

@@ -2522,6 +2522,8 @@ When the engine offers `routineSkip`, `checkin.skip` takes `{ checkInId, slot, i
 
 The list and detail reads offer \`skipAction\` (\`skip\` or \`undo\`) by the engine's clock. A device with a different time can still undo the skip. The engine checks the time again on each change.
 
+Only the owner can replace a pending skip while changing the schedule. The edit must name both the current revision in `ifChange` and the skipped time in `clearSkipAt` after showing that the skip will be cleared. A bot or an older app can still change the words.
+
 The routine keeps its schedule. The engine records the skipped time and calculates the following run without starting a turn or reporting a missed run. Pausing and restarting preserve the skip. An edit after the skipped time keeps that decision for a move to another computer when the new schedule's last time was one of the old schedule's. Otherwise the new schedule runs at its own times. One-time routines and briefs do not offer it.
 
 #### A deleted routine, and Undo
