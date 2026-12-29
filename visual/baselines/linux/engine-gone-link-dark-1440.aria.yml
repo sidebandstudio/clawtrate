@@ -127,7 +127,7 @@
     - listitem:
       - text: Weekly backup check · No longer there
       - button "Remove Weekly backup check"
-  - status: Remove the unavailable link “Weekly backup check” to send. To link another task, type @.
+  - status: Remove the unavailable link “Weekly backup check” to send. To link another chat, type @.
   - button "Attach files"
   - textbox "Message Otto": Compare it with this one
   - button "Send" [disabled]

@@ -84,9 +84,16 @@ const transcript = (run: Run, progress = false) => {
   } as unknown as Transcript;
 };
 
+const retryOn = { subscription: "work", worksOn: null };
 /** What keeps this person from writing: the chat, its bot, the connection or an unmarked device. */
 type Kept = "chat" | "bot" | "connection" | "device";
-async function mount(run: Run, engine: string | null = null, kept: Kept | null = null) {
+async function mount(
+  run: Run,
+  engine: string | null = null,
+  retryTargets = true,
+  hidden = false,
+  kept: Kept | null = null,
+) {
   const invoked: BridgeCommand[] = [];
   const connection = {
     ...initialState.connection,
@@ -94,6 +101,7 @@ async function mount(run: Run, engine: string | null = null, kept: Kept | null =
     engine: true as const,
     computer: "this Mac",
     connectedAt: NOW,
+    retryTargets,
     canOperate: kept !== "connection",
     ...(kept === "device" && { onlyReads: true as const }),
     ...(engine !== null && { gatewayId: engine }),
@@ -101,7 +109,15 @@ async function mount(run: Run, engine: string | null = null, kept: Kept | null =
   const bot = { ...OTTO, ...(kept === "bot" && { cantChat: true as const }) };
   const task = { key: KEY, title: "Notes", ...(kept === "chat" && { cantWrite: true as const }) };
   const tasksByBot = { [OTTO.id]: [task] } as unknown as typeof initialState.tasksByBot;
-  const state = { ...initialState, connection, bots: [bot], tasksByBot };
+  const bindings = [{ botId: OTTO.id, provider: "codex", account: "codex:work" }];
+  const state = {
+    ...initialState,
+    connection,
+    bots: [bot],
+    tasksByBot,
+    ...(!hidden && { workMachines: [] }),
+    accounts: { ...initialState.accounts, bindings },
+  };
   const bridge = {
     info: { kind: "desktop", version: "test", engine: true },
     getState: () => state,
@@ -153,12 +169,22 @@ describe("a run the engine stopped when it restarted", () => {
     expect(lines[0]!.findAllByType("button").map(words)).toEqual(["Try again"]);
   });
 
+  it("#7395: a stopped run has no Try again on an engine that can't check where it runs", async () => {
+    const { renderer } = await mount(stopped(true), null, false);
+    expect(renderer.root.findAllByType("button").map(words)).not.toContain("Try again");
+  });
+
+  it("#7395: a stopped run has no Try again when its computer isn't shown", async () => {
+    const { renderer } = await mount(stopped(true), null, true, true);
+    expect(renderer.root.findAllByType("button").map(words)).not.toContain("Try again");
+  });
+
   it("F-755: Try again sends the run's own message again, through the engine's send again", async () => {
     const { renderer, invoked } = await mount(stopped(true));
     const buttons = renderer.root.findAllByType("button");
     expect(buttons.map(words)).toEqual(["Try again"]);
     await act(() => (buttons[0]!.props.onClick as () => void)());
-    expect(invoked).toEqual([{ type: "sendAgain", key: KEY, messageId: "m1" }]);
+    expect(invoked).toEqual([{ type: "sendAgain", key: KEY, messageId: "m1", retryOn }]);
   });
 
   it("#6804: Try again first reads what a message was sent under, only in a chat with a private file", async () => {
@@ -173,7 +199,7 @@ describe("a run the engine stopped when it restarted", () => {
       removeItem: (name: string) => void kept.delete(name),
     });
     onTestFinished(() => void vi.unstubAllGlobals());
-    const again = { type: "sendAgain", key: KEY, messageId: "m1" };
+    const again = { type: "sendAgain", key: KEY, messageId: "m1", retryOn };
     const look = { ...{ type: "takeBackMessage", key: KEY, messageId: "m1" }, look: true };
     markPrivate(`engine:one|${KEY}`, `message-send:${"a".repeat(32)}`, [0]);
     for (const [engine, commands] of [
@@ -300,7 +326,7 @@ describe("a run a restart found at work", () => {
   for (const kept of ["chat", "bot", "connection", "device"] as const)
     it(`#7315: never says to send a message where this person can't (${kept})`, async () => {
       const run = recovered({ outcome: "unknown", action: true });
-      const { renderer } = await mount(run, null, kept);
+      const { renderer } = await mount(run, null, true, false, kept);
       expect(renderer.root.findAllByProps({ "data-testid": "restart-line" }).map(words)).toEqual([
         "Check whether the last action finished.",
       ]);

@@ -1,7 +1,9 @@
+import { dropEntry, extraEntries } from "./apps/entry-copy.ts";
+
 // Drafts are the person's unsent words: kept per gateway and task for this
 // viewer, in memory and, where the browser allows it, across reloads.
 const drafts = new Map<string, string>();
-type Kept = {
+export type Kept = {
   readonly length: number;
   key(at: number): string | null;
   getItem(key: string): string | null;
@@ -88,6 +90,8 @@ export function keepAnswers(key: string, answers: string | null): void {
  */
 function takeIn(key: string): void {
   if (storage().getItem(WORDS_ALONE + key) === null) return;
+  // Keep the hold before an edit leaves just one entry, even if the app ends between writes.
+  if (needsRecipient(key)) storage().setItem(partAt("-hand-to", key), "null");
   storage().setItem(ENTRY + key, entryValue(keptEntry(key).words, null));
   storage().removeItem(WORDS_ALONE + key);
 }
@@ -123,6 +127,8 @@ function removeEntry(key: string): void {
     // No room to put them in one: both go, first the one that can be an answer.
   }
   for (const name of [ENTRY, WORDS_ALONE]) storage().removeItem(name + key);
+  if (storage().getItem(partAt("-hand-to", key)) === "null")
+    storage().removeItem(partAt("-hand-to", key));
 }
 /** The keys that start with `start` of the drafts kept here and in the browser. */
 export function draftKeys(start: string): string[] {
@@ -150,6 +156,21 @@ export function writeDraft(key: string, text: string, secret = false, earlier = 
     if (kept) storage().setItem(WORDS_ALONE + key, kept);
     else storage().removeItem(WORDS_ALONE + key);
   });
+}
+/** Remove only the copy this save wrote. A newer draft can live in this window or another. */
+export function removeStoredDraft(key: string, expected: string): void {
+  const name = WORDS_ALONE + key;
+  try {
+    if (storage().getItem(name) !== expected) return;
+    storage().removeItem(name);
+  } catch {
+    // Where removal fails, leave an empty record if this is still our copy.
+    try {
+      if (storage().getItem(name) === expected) storage().setItem(name, "null");
+    } catch {
+      // Storage refused both changes.
+    }
+  }
 }
 /** The same of a message box's draft. What the browser keeps of it answers the question `answers`. */
 export function writeEntry(
@@ -193,6 +214,8 @@ function write(
  */
 const unkept = new Map<string, number>();
 export const unkeptDrafts = (): ReadonlyMap<string, number> => unkept;
+/** What is written for `key` next is for this page alone, until it is empty. */
+export const keepHere = (key: string): void => void unkept.set(key, Date.now());
 const unkeptReaders = new Set<() => void>();
 export function onUnkept(listener: () => void): () => void {
   unkeptReaders.add(listener);
@@ -210,8 +233,23 @@ const PARTS = [
   "-file-order",
   "-engine-files",
   "-held-files",
+  "-unread-files",
 ] as const;
 const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${part}.${key}`;
+
+/** Two versions left words for one box. Its one saved recipient can't speak for both.
+ * A stored null in place of the bot means the person still has to pick one with @. */
+export function needsRecipient(key: string): boolean {
+  try {
+    if (storage().getItem(partAt("-hand-to", key)) === "null") return true;
+    const older = storage().getItem(WORDS_ALONE + key);
+    if (!older) return false;
+    const newer = entryOf(storage().getItem(ENTRY + key) ?? "").words;
+    return !!newer && newer !== older;
+  } catch {
+    return false;
+  }
+}
 
 // An empty id keeps this draft untagged even beside an app. Only null inherits the app.
 const draftApps = new Map<string, string | null>();
@@ -287,6 +325,17 @@ export const holdsKept = (key: string): boolean =>
 export const isSecretDraft = (key: string): boolean => (unkept.get(key) ?? Infinity) < Infinity;
 /** Whether this window wrote the words of `key`: it reads any other from the browser each time. */
 export const typedHere = (key: string): boolean => drafts.has(key);
+/**
+ * What the message box on screen shows: another window that ends the chat ends what the browser keeps
+ * of its words too, also of a draft this window has only read (`unsent-message.ts`).
+ */
+let onScreen = { key: "", words: "" };
+export const showsWords = (key: string, words: string): void => void (onScreen = { key, words });
+/** The words of `key` now: another window's where it wrote them last, else those shown here. */
+export function wordsNow(key: string): string {
+  const kept = unkept.has(key) ? "" : keptDraft(key);
+  return kept || readDraft(key) || (onScreen.key === key ? onScreen.words : "");
+}
 /** The words of `key` that the browser refused are kept there after all, as another window wrote them. */
 export function keptAfterAll(key: string): void {
   if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
@@ -406,6 +455,7 @@ export function forgetWords(engineId: string | null, taskKey?: string): void {
 /** The entries waiting for that app, or for any app of an engine that was removed, go for good. */
 export function forgetAppWrites(engineId: string, appId?: string): void {
   const start = `clawtrate.app-writes.${engineId}.${appId === undefined ? "" : `${appId}:`}`;
+  for (const [name] of extraEntries()) if (name.startsWith(start)) dropEntry(name);
   try {
     const local = storage();
     const keys = Array.from({ length: local.length }, (_, i) => local.key(i));
