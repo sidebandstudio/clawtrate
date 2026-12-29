@@ -171,11 +171,11 @@ export function CreaturePicker({
           }),
         ]),
       )}
-      {group("Colour", [
+      {group("Color", [
         AVATAR_ALL_COLOR_NAMES.map((color) =>
           radio(
             color,
-            COLOR_WORDS[color]!,
+            color === "grey" ? "Gray" : COLOR_WORDS[color]!,
             color === choice.color,
             () => onChoose({ ...choice, color }),
             <View
