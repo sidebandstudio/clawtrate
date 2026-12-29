@@ -228,6 +228,7 @@ export function ModelPair({
   list,
   model,
   effort,
+  effortWaits = false,
   disabled,
   onModel,
   onEffort,
@@ -245,6 +246,8 @@ export function ModelPair({
   model: string | null;
   /** The effort as the screen resolved it from the model's row: what it shows and what it sends. */
   effort: string | null;
+  /** The model shown is still being saved: an effort chosen now could go to the one before it. */
+  effortWaits?: boolean;
   disabled: boolean;
   /** The model's row, when the agent lists it: its levels decide the effort. */
   onModel: (model: string, row: CatalogModel | undefined) => void;
@@ -405,7 +408,7 @@ export function ModelPair({
             value={levels.length > 0 && effort ? effort : "Not offered"}
             choices={levels.map((level) => ({ value: level, label: levelWord(level) }))}
             onChoose={onEffort}
-            disabled={disabled || levels.length === 0}
+            disabled={disabled || effortWaits || levels.length === 0}
             testId="effort-select"
           />
         )}

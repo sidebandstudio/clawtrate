@@ -106,6 +106,11 @@ type View =
   | "skill-add"
   | "knowledge";
 
+/** A model and an effort being saved for a bot; `savesModel` when the model is part of it. */
+type Choosing = { botId: string; model: string; effort: string | null; savesModel?: true };
+/** Why a choice wasn't saved, and what the bot had then. */
+type Unsaved = { text: string; model: string | null; effort: string | null };
+
 const [INSTRUCTIONS, MEMORY, PERMISSIONS, MODEL, NOTIFICATIONS, ROUTINES] = BOT_SETTINGS_SECTIONS;
 
 export function BotSettings({
@@ -173,7 +178,12 @@ export function BotSettings({
   const [pickTyped, setPickTyped] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [effortNote, setEffortNote] = useState<string | null>(null);
+  const [effortNote, setEffortNote] = useState<{ botId: string; text: string } | null>(null);
+  // The model and effort chosen last, shown while they are saved; then what the record has.
+  const [choosing, setChoosing] = useState<Choosing | null>(null);
+  // Why a bot's last choice wasn't saved, by the bot: said on its page alone, while it has what it
+  // had then.
+  const [unsaved, setUnsaved] = useState<Readonly<Record<string, Unsaved>>>({});
   // The sheet that moves the bot to another subscription.
   const [moving, setMoving] = useState(false);
   // The skill its page shows, and the one Remove archived last, which Undo puts back.
@@ -811,49 +821,72 @@ export function BotSettings({
   if (view === "main") {
     // One that doesn't count where the bot runs now isn't shown as chosen, so it can be chosen again.
     const needed = binding.modelChoice === "needed";
-    const model = needed ? null : binding.model;
+    const going = choosing?.botId === bot.id ? choosing : null;
+    const model = going ? going.model : needed ? null : binding.model;
+    const effort = going ? going.effort : binding.effort;
     // Where the page shown was read: a restored copy has the same bot ids.
     const shownOn = accounts.readOn ?? shownStamp(connection);
-    const saveModel = async (nextModel: string, nextEffort: string | null) => {
-      setError(null);
+    /** Shows `next` while `send` saves it, and says on this bot's page why it couldn't be. */
+    const choose = async (
+      next: Omit<Choosing, "botId">,
+      send: () => Promise<void>,
+      why: (failure: unknown) => string,
+    ) => {
+      const mine = { botId: bot.id, ...next };
+      setUnsaved(({ [bot.id]: _before, ...rest }) => rest);
+      setChoosing(mine);
       try {
-        await bridge.invoke({
-          type: "setBotModel",
-          botId: bot.id,
-          model: nextModel,
-          effort: nextEffort,
-          shownEffort: binding.effort,
-          stamp: await screenStamp(bridge, shownOn),
-        });
-        announce(nextModel !== model ? "Model saved" : EFFORT_SAVED);
+        await send();
       } catch (failure) {
-        setError(
+        const { model, effort } = binding;
+        setUnsaved((all) => ({ ...all, [bot.id]: { text: why(failure), model, effort } }));
+      } finally {
+        setChoosing((now) => (now === mine ? null : now));
+      }
+    };
+    const noted = effortNote?.botId === bot.id ? effortNote.text : null;
+    const kept = unsaved[bot.id];
+    const notSaved =
+      kept?.model === binding.model && kept.effort === binding.effort ? kept.text : null;
+    const saveModel = (nextModel: string, nextEffort: string | null) =>
+      choose(
+        { model: nextModel, effort: nextEffort, savesModel: true },
+        async () => {
+          await bridge.invoke({
+            type: "setBotModel",
+            botId: bot.id,
+            model: nextModel,
+            effort: nextEffort,
+            shownEffort: effort,
+            stamp: await screenStamp(bridge, shownOn),
+          });
+          announce(nextModel !== model ? "Model saved" : EFFORT_SAVED);
+        },
+        (failure) =>
           `Couldn't save the model: ${failure instanceof Error ? failure.message : String(failure)}`,
-        );
-      }
-    };
-    // The effort alone, for the model this menu was drawn for: the host writes nothing if the
-    // bot's model has moved since (#799).
-    const saveEffort = async (drawn: { provider: string; model: string }, nextEffort: string) => {
-      setError(null);
-      try {
-        await bridge.invoke({
-          type: "setBotEffort",
-          botId: bot.id,
-          ...drawn,
-          effort: nextEffort,
-          shownEffort: binding.effort,
-          stamp: await screenStamp(bridge, shownOn),
-        });
-        announce(EFFORT_SAVED);
-      } catch (failure) {
-        const said = failure instanceof Error ? failure.message : String(failure);
-        // Electron puts its own words before the host's: only the sentence is said.
-        setError(
-          `Couldn't save the effort: ${said.endsWith(EFFORT_CHANGED_ELSEWHERE) ? EFFORT_CHANGED_ELSEWHERE : said}`,
-        );
-      }
-    };
+      );
+    // The effort alone, for the model this menu was drawn for: it waits while that one is saved, as
+    // the host doesn't look at the model (#799).
+    const saveEffort = (drawn: { provider: string; model: string }, nextEffort: string) =>
+      choose(
+        { model: drawn.model, effort: nextEffort },
+        async () => {
+          await bridge.invoke({
+            type: "setBotEffort",
+            botId: bot.id,
+            ...drawn,
+            effort: nextEffort,
+            shownEffort: effort,
+            stamp: await screenStamp(bridge, shownOn),
+          });
+          announce(EFFORT_SAVED);
+        },
+        (failure) => {
+          const said = failure instanceof Error ? failure.message : String(failure);
+          // Electron puts its own words before the host's: only the sentence is said.
+          return `Couldn't save the effort: ${said.endsWith(EFFORT_CHANGED_ELSEWHERE) ? EFFORT_CHANGED_ELSEWHERE : said}`;
+        },
+      );
     // Its program's models on the machine it works on, once known; else its own subscription's.
     const there = modelsThere(workMachines, bot.worksOn, provider);
     const offered = withModelsOf(accounts, binding.account, there);
@@ -1043,21 +1076,20 @@ export function BotSettings({
                   model={model}
                   list={mainModels}
                   choiceOnly={binding.modelChoice !== undefined}
-                  effort={effortFor(row, binding.effort)}
+                  effort={effortFor(row, effort)}
+                  effortWaits={going?.savesModel === true}
                   disabled={!admin}
                   modelLabelShown={false}
                   held={bot.google?.choice}
                   onModel={(next, row) => {
                     const levels = row?.levels ?? [];
-                    const was = binding.effort;
-                    const effort = effortFor(row, was);
-                    if (was && levels.length > 0 && !levels.includes(was) && effort) {
-                      setEffortNote(
-                        `${EFFORT_LABEL} is now ${levelWord(effort)}: this model doesn't offer ${levelWord(was)}.`,
-                      );
+                    const kept = effortFor(row, effort);
+                    if (effort && levels.length > 0 && !levels.includes(effort) && kept) {
+                      const text = `${EFFORT_LABEL} is now ${levelWord(kept)}: this model doesn't offer ${levelWord(effort)}.`;
+                      setEffortNote({ botId: bot.id, text });
                       setTimeout(() => setEffortNote(null), 4000);
                     }
-                    void saveModel(next, effort);
+                    void saveModel(next, kept);
                   }}
                   onEffort={(effort) => model && void saveEffort({ provider, model }, effort)}
                 />
@@ -1065,9 +1097,9 @@ export function BotSettings({
               {machine && !there && (
                 <ModelsUnknown key={machine.id} machine={machine} connection={connection} />
               )}
-              {(error ?? effortNote) && (
+              {(notSaved ?? noted) && (
                 <p className="b-hint" id="b-model-line">
-                  {error ?? effortNote}
+                  {notSaved ?? noted}
                 </p>
               )}
             </>
