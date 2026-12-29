@@ -616,6 +616,22 @@ const sshHome = (id: string, name: string, connected = true): BotHome => ({
   bots: [],
   tasksByBot: {},
 });
+it("#7437: a temporary computer says when it will disappear and offers to save again", () => {
+  const home: BotHome = { ...sshHome("one", "Studio"), kind: "code" };
+  const machine: Machine = {
+    kind: "code",
+    name: home.name,
+    homeId: home.id,
+    current: false,
+    how: null,
+    state: "connected",
+  };
+  const temporary = page(base, machine, [{ ...home, unsavedPairing: true }]);
+  expect(temporary).toContain("until you quit");
+  expect(temporary).toContain(">Save again<");
+  expect(page(base, machine, [home])).not.toContain(">Save again<");
+});
+
 const hereHome: BotHome = { ...sshHome("here", "this Mac"), kind: "here", current: true };
 
 describe("#3973: several computers over SSH", () => {
@@ -1105,6 +1121,13 @@ describe("#4082: removing any computer", () => {
     );
     expect(old).toContain("Remove this old Mac from this app?");
     expect(old).toContain("this old Mac is still on it.");
+  });
+
+  it("#7436: an installation that could not be matched offers only local removal", () => {
+    const drawn = sheet({ state: "installation-unverified" });
+    expect(drawn).toContain("the same installation");
+    expect(drawn).toContain("Only remove it from this Mac");
+    expect(drawn).not.toContain(">Try again<");
   });
 
   it("#4082: a removal whose write here failed says the computer is still listed, with Try again only", () => {

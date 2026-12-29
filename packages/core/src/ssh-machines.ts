@@ -115,6 +115,7 @@ const AFTER_SERVICE: readonly unknown[] = ["root", "home", "link", "program"];
 export type RemovalStop = "list" | "unknown" | "reach" | "half" | "there";
 export function removalStop(result: MachineResult): RemovalStop {
   if (result.state === "save-failed") return "list";
+  if (result.state === "installation-unverified") return "unknown";
   const { at } = result as { at?: unknown };
   if (result.state === "unconfirmed" || at === "no-answer") return "unknown";
   if (at === "reach") return "reach";

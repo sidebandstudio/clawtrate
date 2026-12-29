@@ -234,7 +234,7 @@ import {
   type ReturnPlace,
   type WayBack,
 } from "./return-place.ts";
-import { draftHome, onComposerSent } from "./Composer.tsx";
+import { command, draftHome, onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
@@ -988,6 +988,8 @@ export function Shell({
     firstGateway !== null &&
     state.discovery.status === "ready" &&
     !state.discovery.partial &&
+    !state.removedAppsWithoutBot &&
+    !state.apps?.some((app) => app.saved) &&
     (state.bots.length === 0 ||
       (state.bots.length === 1 &&
         onlyBot?.id === "main" &&
@@ -1335,7 +1337,7 @@ export function Shell({
     if (!canOpenNewBot || inert || shellDialogOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (
-        (event.metaKey || event.ctrlKey) &&
+        command(event) &&
         !event.shiftKey &&
         !event.altKey &&
         event.key.toLowerCase() === "n" &&

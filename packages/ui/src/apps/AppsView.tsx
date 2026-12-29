@@ -251,7 +251,9 @@ export function AppsView({
           ]
         : []),
       ...(manages ? [item(`${APP_WORDS.rename}…`, <EditIcon />, show("look"))] : []),
-      ...(open ? [] : [item(APP_WORDS.openChat, <ChatIcon />, () => onChat(each, false))]),
+      ...(open || !each.botId
+        ? []
+        : [item(APP_WORDS.openChat, <ChatIcon />, () => onChat(each, false))]),
       ...(manages
         ? [
             ...(open ? [item(`${APP_WORDS.access}…`, <PeopleIcon />, show("access"))] : []),

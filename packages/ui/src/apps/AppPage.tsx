@@ -124,7 +124,7 @@ export function AppPage({
           {app.name}
         </h1>
         <span className="spacer" />
-        {interactive && (
+        {interactive && app.botId && (
           <button
             type="button"
             className={narrow ? "icon-button" : "button"}
@@ -165,6 +165,11 @@ export function AppPage({
         </button>
       </header>
       {notice}
+      {!app.botId && (
+        <p className="a-access-line" role="status">
+          {APP_WORDS.botDeleted}
+        </p>
+      )}
       {(preview || proposed !== null) && (
         <div className="a-offer" data-trial={trial !== undefined || undefined}>
           <p role="status">

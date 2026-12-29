@@ -3,6 +3,7 @@ import {
   type BridgeCommand,
   randomId,
   type ReplyQuote,
+  type RetryTarget,
   takenBackSend,
   unansweredSend,
   unsureSend,
@@ -60,6 +61,7 @@ function send(
   queue = false,
   past?: true,
   app?: string,
+  retryOn?: RetryTarget,
 ): Promise<string> {
   const reply = replyTo === undefined ? {} : { replyTo };
   const shown = {
@@ -83,6 +85,7 @@ function send(
       ...(quotes?.length && { quotes }),
       ...(queue && !outgoing.now && { queue: true as const }),
       ...(past && { pastWeekLimit: true as const }),
+      ...(retryOn && { retryOn }),
     };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
@@ -280,6 +283,8 @@ export const TASK_COMMANDS = {
         isMessageSendId(id) ? id : undefined,
         false,
         past,
+        undefined,
+        command.retryOn,
       ),
     });
     if (id === undefined) return go();

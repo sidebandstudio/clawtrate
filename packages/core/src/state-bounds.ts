@@ -787,6 +787,7 @@ export const RUN: Bound = flagged<Run>()({
   atReset: object<NonNullable<Run["atReset"]>>()({
     at: NUMBER,
     state: ENUM,
+    triedAt: NUMBER,
     week: object<NonNullable<NonNullable<Run["atReset"]>["week"]>>()({
       tokens: NUMBER,
       resetsAt: NUMBER,
@@ -1742,6 +1743,7 @@ const connection = object<ConnectionState>()({
   pushOffUntil: FLAG,
   pushBotCode: FLAG,
   apps: FLAG,
+  appsStay: FLAG,
   engineStartId: ID,
   botTeams: FLAG,
   botTeamProposals: FLAG,
@@ -1750,6 +1752,7 @@ const connection = object<ConnectionState>()({
   sendsAtReset: FLAG,
   routineGuards: FLAG,
   routineFiles: FLAG,
+  routineSkip: FLAG,
   checksBots: FLAG,
   macComputer: FLAG,
   macAccessOnly: FLAG,
@@ -1768,6 +1771,7 @@ const connection = object<ConnectionState>()({
   askFirst: json(2_048),
   queueSends: FLAG,
   sendsAsRun: FLAG,
+  retryTargets: FLAG,
   waitsAsSent: FLAG,
   handTo: FLAG,
   library: FLAG,
@@ -2181,6 +2185,11 @@ const task = flagged<Task>()({
   noMessages: FLAG,
   cutOff: FLAG,
   waitsForReset: FLAG,
+  notTriedAgain: object<NonNullable<Task["notTriedAgain"]>>()({
+    turnId: ID,
+    at: NUMBER,
+    moved: FLAG,
+  }),
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   activityAt: NUMBER,
@@ -2354,6 +2363,7 @@ const account = object<GatewayAccount>()({
   title: NAME,
   detail: NAME,
   plan: ID,
+  namesNoPaidPlan: FLAG,
   nameMax: NUMBER,
   startsHere: FLAG,
   homeChanged: FLAG,
@@ -2576,6 +2586,8 @@ const routine = object<Routine>()({
   delivery: ENUM,
   deliveryChannel: NAME,
   nextRunAt: NUMBER,
+  skipAt: NUMBER,
+  skipAction: ENUM,
   lastRunAt: NUMBER,
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
@@ -2932,6 +2944,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       ),
     }),
   ),
+  removedAppsWithoutBot: FLAG,
   apps: list(
     MAX_APPS,
     object<AppSummary>()({

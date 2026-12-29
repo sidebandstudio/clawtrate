@@ -47,7 +47,11 @@ const IMPORTED_FROM = /^(openclaw|hermes):/;
  * A check-in as a client sees it: no next run while it is off, and for one the import made, the
  * product it came from.
  */
-const listed = (checkIn: CheckIn): ShownCheckIn => {
+const listed = ({
+  skipThrough: _through,
+  movedThrough: _moved,
+  ...checkIn
+}: CheckIn): ShownCheckIn => {
   const from = checkIn.madeBy === "import" ? IMPORTED_FROM.exec(checkIn.sourceId ?? "") : null;
   return {
     ...checkIn,

@@ -23,6 +23,7 @@ export const APP_WORDS = {
   discard: "Discard",
   previewing: "Trying the new design on a copy. Nothing you do here is kept.",
   stopPreview: "Back to yours",
+  botDeleted: "The bot that made this app was deleted.",
   edit: "Edit with bot",
   openChat: "Open its chat",
   rename: "Rename",

@@ -407,7 +407,7 @@ export class EngineRecord {
           ),
         ),
         botTeams: shellBotTeams(this.#db, teamChats && state.team() ? teamChats : undefined),
-        ...(apps && { apps: shellApps(this.#db) }),
+        ...(apps && shellApps(this.#db)),
         ...shellImport(this.#db),
         connections: shellConnections(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),

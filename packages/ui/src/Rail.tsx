@@ -165,6 +165,7 @@ import { connectionDot } from "./connection-dot.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
+  APPS_CHANGED,
   archivedMenuItems,
   deleteQuestion,
   isActive,
@@ -1944,6 +1945,8 @@ export const Rail = memo(function Rail({
     // then says why.
     again?: readonly Task[],
     nth = (asking.current += 1),
+    /** The apps that go are others by now. */
+    appsChanged = false,
   ): Promise<void> => {
     const tasks = again ?? tasksByBot[bot.id] ?? [];
     const title = titleIn(bot.id, task, tasks);
@@ -1959,14 +1962,14 @@ export const Rail = memo(function Rail({
       : Promise.resolve({});
     // One that failed is said once Delete is pressed.
     opened.catch(() => {});
-    const apps = await unsavedApps(task.key, shown);
+    const reviewedApps = await unsavedApps(task.key, shown);
     const discardRecording = recordingIn(shown.gatewayId, task.key);
     const question = deleteQuestion(
       title,
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
       engineMachine(connection),
-      apps,
+      reviewedApps,
       task.cantWrite === true,
       !!discardRecording,
     );
@@ -1975,7 +1978,9 @@ export const Rail = memo(function Rail({
       {
         botId: bot.id,
         title: question.title,
-        body: question.body.map((line) => <p key={line}>{line}</p>),
+        body: [...(appsChanged ? [APPS_CHANGED] : []), ...question.body].map((line) => (
+          <p key={line}>{line}</p>
+        )),
         confirm: { label: question.confirm, tone: "danger" },
         onConfirm: async () => {
           const choice = selection.choice.current;
@@ -1983,6 +1988,7 @@ export const Rail = memo(function Rail({
           try {
             await bridge.invoke({
               type: "deleteTask",
+              ...(reviewedApps > 0 && { reviewedApps }),
               key: task.key,
               stamp: await screenStamp(bridge, shown),
               ...(await opened),
@@ -1995,6 +2001,14 @@ export const Rail = memo(function Rail({
               const now = its.find(({ key }) => key === task.key);
               const inList = listed || now !== undefined;
               await remove(bot, now ?? task, trigger, inList, shown, its, nth);
+            }
+            // One was made or saved while this stood: it is asked again, with those that go now.
+            else {
+              const apps = await unsavedApps(task.key, shown);
+              if (apps > 0 && apps !== reviewedApps) {
+                const its = bridge.getState().tasksByBot[bot.id] ?? [];
+                await remove(bot, task, trigger, listed, shown, its, nth, true);
+              }
             }
             throw failure;
           }

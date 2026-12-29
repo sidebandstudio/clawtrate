@@ -1203,6 +1203,8 @@ export function startNotifications(options: {
             focused: options.focused(),
             ...settingsNow(id),
             quiet: clockSaysQuiet(),
+            now: options.now(),
+            ...(options.clock && { clock: options.clock() }),
           };
         },
         settling: (key) => options.settling?.(key) ?? false,
