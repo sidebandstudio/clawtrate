@@ -17,6 +17,7 @@ import {
 } from "react";
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CloseIcon, SearchIcon } from "../icons.tsx";
 import { focusNextFrame } from "../chat-focus.ts";
+import { menuHasKeyboard } from "../window-keys.ts";
 import { useOutline } from "./MarkdownOutline.tsx";
 import { heldHeight, useHeldHead } from "./reader-head.ts";
 import {
@@ -133,7 +134,7 @@ export function useReaderTools({
   }, [bodyRef]);
 
   const onKeyDown = (event: KeyboardEvent): boolean => {
-    if (!scope || !isFindKey(event, isMac())) return false;
+    if (!scope || !isFindKey(event, isMac()) || menuHasKeyboard()) return false;
     // The reader's own: the conversation's Find, which takes the key elsewhere, never sees it.
     event.preventDefault();
     event.stopPropagation();

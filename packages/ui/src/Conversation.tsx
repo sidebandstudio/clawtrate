@@ -2896,7 +2896,7 @@ export function Conversation({
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       if (event.key.toLowerCase() !== "f" || inert || !findKey) return;
-      if (!sectionRef.current?.checkVisibility()) return;
+      if (!sectionRef.current || !reachable(sectionRef.current)) return;
       event.preventDefault();
       if (!finding) findOpener.current = document.activeElement as HTMLElement | null;
       setFindingIn(findKey);

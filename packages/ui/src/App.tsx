@@ -59,6 +59,7 @@ import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
 import { watchTypedWords } from "./typed-words.ts";
+import { listenForShortcuts } from "./window-keys.ts";
 import { useUndoShortcut } from "./undo-shortcut.ts";
 
 /**
@@ -271,8 +272,7 @@ export function App({
         openSettings();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [openSettings]);
   // A protocol mismatch stays on screen while Retry repeats the handshake, until
   // a handshake succeeds or the user chooses another gateway.

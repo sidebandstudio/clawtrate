@@ -109,6 +109,7 @@ import {
   TrashIcon,
   UnreadIcon,
 } from "./icons.tsx";
+import { listenForShortcuts } from "./window-keys.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import {
   ArchivedGroup,
@@ -2325,8 +2326,7 @@ export const Rail = memo(function Rail({
       event.preventDefault();
       open(target);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- newTask reads the latest render's state
   }, [inert, openSearch, onOpen, selection, ordered, interactive, routinesOpen, appsOpen]);
 

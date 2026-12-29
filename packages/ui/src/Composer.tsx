@@ -227,6 +227,7 @@ import {
   type OpenChatBox,
 } from "./team-chat/at-team.tsx";
 import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
+import { menuHasKeyboard } from "./window-keys.ts";
 import { Menu, menuInSight, type MenuEntry } from "./Menu.tsx";
 import {
   chipTag,
@@ -4934,10 +4935,10 @@ export function Composer({
 
 /**
  * Whether the window's shortcuts may act on this conversation: it is shown,
- * not inert behind a drawer, and no modal dialog is open over it.
+ * not inert behind a drawer, and neither a menu nor a dialog takes its keys.
  */
 export function reachable(element: Element | null): boolean {
-  if (!element || !element.isConnected) return false;
+  if (!element || !element.isConnected || menuHasKeyboard()) return false;
   if (element.closest("[inert]")) return false;
   if (!element.checkVisibility()) return false;
   const modal = document.querySelector('[aria-modal="true"]');
