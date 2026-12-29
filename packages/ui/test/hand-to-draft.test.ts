@@ -122,12 +122,16 @@ function composerOf(
     edit: () =>
       tree.root.findAll((node) => node.type === "button" && node.props.children === "Edit")[0],
     menu: () => tree.root.findAllByProps({ role: "menuitem" }),
-    async chooseBo() {
-      await this.type("@Bo");
-      const row = () => tree.root.findAllByProps({ "data-name": "Bo" })[0];
-      await waitUntil(() => row() !== undefined, "Bo in the @ list");
+    async choose(query: string) {
+      await this.type(query);
+      const row = () => tree.root.findAllByProps({ "data-name": query.slice(1) })[0];
+      await waitUntil(() => row() !== undefined, `${query} in the list`);
       await act(() => (row()!.props.onClick as () => void)());
     },
+    chooseBo() {
+      return this.choose("@Bo");
+    },
+    skill: () => tree.root.findAllByProps({ "data-testid": "token-chip" })[0]?.props["data-kind"],
     openSendMenu: () =>
       act(() => {
         const send = tree.root.findAllByProps({ "data-testid": "send" })[0]!;
@@ -264,7 +268,24 @@ describe("the bot a half-written message goes to (#4324)", () => {
     await box.leave();
   });
 
-  it.each(["task", "skill", "app", "open file", "spaces"])(
+  it("#7143: Up keeps the skill chosen from the bot's menu with no words in the box", async () => {
+    const world = await adaAndBo([
+      { type: "commands", commands: [{ kind: "skill", name: "plan" }] },
+      { type: "say", pieces: ["Hello."] },
+    ]);
+    const { me, key } = world;
+    await me.apply({ type: "sendMessage", key, mode: "auto", attachmentIds: [], text: WORDS });
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+    const box = composerOf(world);
+    await box.open();
+    await box.choose("/plan");
+    expect([box.skill(), box.text()]).toEqual(["skill", ""]);
+    await box.press("ArrowUp");
+    expect([box.skill(), box.text()]).toEqual(["skill", ""]);
+    await box.leave();
+  });
+
+  it.each(["task", "app", "open file", "spaces"])(
     "#7143: Up checks what is beside the words before recall with %s in the box",
     async (choice) => {
       const world = await adaAndBo();
@@ -273,11 +294,6 @@ describe("the bot a half-written message goes to (#4324)", () => {
       await until(me.client, (state) => state.transcripts[key]?.items[0]);
       const home = `engine:${key}|${key}`;
       if (choice === "task") storage.set(`clawtrate.draft-tasks.${home}`, '["another"]');
-      if (choice === "skill")
-        storage.set(
-          `clawtrate.draft-chips.${home}`,
-          '[{"kind":"skill","name":"Plan","insert":"/plan"}]',
-        );
       if (choice === "open file")
         setReadingAsk({
           gatewayId: me.client.state.connection.gatewayId,
