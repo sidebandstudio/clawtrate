@@ -45,6 +45,8 @@ export const WEEK_LIMIT_WORDS = {
   pausedAlready: "New work is paused.",
   dailyLimit: "daily run limit",
   changed: "Its limit was changed since.",
+  /** In place of Undo's work, once the week of a limit for this week only is over. */
+  weekOver: "That limit was for one week only, and that week is over.",
   /** Before a message goes again at its plan's reset, `at`, with the pause still on then. */
   outlasts: (bot: string, until: number, at: string): string =>
     `${bot} has reached its weekly limit ${WEEK_LIMIT_WORDS.across} and is paused until ${weekEnds(until)}, so it can't try again at ${at} unless that limit changes.`,
