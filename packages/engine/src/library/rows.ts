@@ -230,7 +230,7 @@ export interface LibraryRows {
   undoSwitch(skillId: string, botId: string, from: From | undefined, at: number): void;
   /** Undoes a share of a bot's own skill nothing was done with since: each bot has its own again. */
   undoShare(skillId: string, from: From | undefined, at: number): void;
-  remove(skillId: string, from: From | undefined, at: number): void;
+  remove(skillId: string, from: From | undefined, at: number, versionId?: string): void;
   restore(skillId: string, from: From | undefined, at: number): void;
   /** The current files of a skill that isn't deleted, with its name and version. */
   current(skillId: string): { name: string; versionId: string; files: LibraryFile[] };
@@ -637,9 +637,11 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
         db.prepare("UPDATE library_skills SET deleted = 1 WHERE id = ?").run(skillId);
       });
     },
-    remove(skillId, from, at) {
+    remove(skillId, from, at, versionId) {
       transaction(db, () => {
         const skill = live(skillId);
+        if (versionId !== undefined && skill.versionId !== versionId)
+          throw new LibraryRefusal(LIBRARY_STALE);
         const files = filesOf(skill.versionId);
         const bots = db
           .prepare("SELECT DISTINCT bot_id FROM library_switches WHERE skill_id = ?")

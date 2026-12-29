@@ -458,7 +458,7 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     ]);
   });
 
-  it("#7014: the card counts the apps saved from the bot and names none, and a yes covers only as many as it said", async () => {
+  it("#7785: the card says how many saved apps stay and names none, and a yes covers only as many as it said", async () => {
     const e = await bots();
     const save = (name: string) => {
       const made = e.ok("app.make", {
@@ -491,18 +491,14 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     e.meanwhile.push(keepBudget);
     e.answers.push(ALLOW, DECLINE);
     expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: CHANGED });
-    expect(goes()).toEqual([
-      without[0],
-      "- The app it made, with everything kept in it",
-      without[1],
-    ]);
+    expect(goes()).toEqual(without);
+    expect(e.cards.at(-1)?.prompt).toContain("Your saved app stays in Apps.");
+    expect(e.cards.at(-1)?.text).toContain("- Your saved app stays in Apps.");
     expect(e.bot("writer")?.status).toBe("ready");
     await e.call(deleteBot, { bot: "Writer" });
-    expect(goes()).toEqual([
-      without[0],
-      "- The 2 apps it made, with everything kept in them",
-      without[1],
-    ]);
+    expect(goes()).toEqual(without);
+    expect(e.cards.at(-1)?.prompt).toContain("Your 2 saved apps stay in Apps.");
+    expect(e.cards.at(-1)?.text).toContain("- Your 2 saved apps stay in Apps.");
     expect(e.cards.map((card) => `${card.prompt} ${card.text}`).join()).not.toMatch(/Lifts|Budget/);
   });
 
