@@ -53,5 +53,6 @@
   - button "Attach files"
   - textbox "Message Pip"
   - button "Send to Pip" [disabled]
+  - text: Runs on Claude Code
   - status
 - status

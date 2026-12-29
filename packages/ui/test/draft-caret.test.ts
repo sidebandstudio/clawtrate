@@ -74,13 +74,15 @@ class Box extends Part {
 }
 /** The chat's place in the window: the box drawn there now, and what in it has the keyboard. */
 let box: Box | null = null;
-const inChat = new Part();
+/** The chat's words, at their end. */
+const inChat = Object.assign(new Part(), { scrollHeight: 400, scrollTop: 0, clientHeight: 400 });
 const conversation = Object.assign(new Part(), {
   contains: (each: unknown) => each === box || each === inChat,
 });
 const main = Object.assign(new Part(), {
   querySelector: (selector: string) =>
-    selector === ".composer-input" ? box : selector === ".conversation" ? conversation : null,
+    ({ ".composer-input": box, ".conversation": conversation, ".transcript": inChat })[selector] ??
+    null,
 });
 const keys = new Set<(event: object) => void>();
 let dialog: Part | null = null;
@@ -188,6 +190,8 @@ async function plan() {
       {
         createNodeMock: ({ props }: { props: Record<string, unknown> }) => {
           if (props.className === "main-pane") return main;
+          // What the way back from a look is drawn over.
+          if (props.className === "transcript-wrap") return new Part();
           if (props["data-testid"] !== "composer-input") return null;
           return (box = new Box(props.value as string));
         },
@@ -196,7 +200,10 @@ async function plan() {
   });
   const field = () => tree.root.findAllByProps({ "data-testid": "composer-input" })[0]!;
   const button = (label: string) =>
-    tree.root.findAll(({ type, props }) => type === "button" && props["aria-label"] === label)[0]!;
+    tree.root.findAll(
+      ({ type, props }) =>
+        type === "button" && (props["aria-label"] === label || props.title === label),
+    )[0]!;
   /** The row of "Plan" in the sidebar. */
   const row = async () => {
     const [plan] = tree.root.findAll(
@@ -278,6 +285,27 @@ it("#6488: of a secret answer in the box nothing is kept for the way back, so it
   expect([box!.value, box!.selectionStart]).toEqual([WORDS, WORDS.length]);
   expect(document.activeElement).not.toBe(box);
 });
+
+it.each([
+  ["unchanged", WORDS, "Save Saturday for an early dinner."],
+  ["changed meanwhile", "Save Sunday for ", "Save Sunday for an early "],
+])(
+  "#6479 #6488: Back to the draft, pressed over the task it links, goes on typing in a draft %s",
+  async (_, words, typed) => {
+    const at = await plan();
+    box!.setSelectionRange(18, 18);
+    await at.press("Open Menu");
+    // The task opened has the keyboard, to be read.
+    expect(document.activeElement).toBe(inChat);
+    at.write("plan", words);
+    // The button is over the chat's words.
+    await at.press("Back to Plan", inChat);
+    expect(document.activeElement).toBe(box);
+    await at.type("an early ");
+    expect(at.draft("plan")).toBe(typed);
+    expect(at.sent).toEqual([]);
+  },
+);
 
 it("#6488: words changed meanwhile keep the end of the draft, where it opens", async () => {
   const at = await plan();

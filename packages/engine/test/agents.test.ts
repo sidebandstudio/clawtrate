@@ -57,6 +57,7 @@ import {
 } from "../src/agents/install.ts";
 import {
   createAgentWork,
+  INSTALL_SETTLE_MS,
   INSTALL_SLOW_MS,
   INSTALL_STEP_MS,
   setUpStarter,
@@ -1003,6 +1004,16 @@ describe("an install", () => {
     expect(records("claude").names()).toEqual([]);
   });
 
+  /** Claude Code's installer ends well, and the look after it has ended too. */
+  const endedWell = async (
+    { clock, entry }: Pick<ReturnType<typeof setUpWork>, "clock" | "entry">,
+    installer: { exit(code: number): void },
+  ) => {
+    clock.advance(1);
+    installer.exit(0);
+    await until(() => expect(entry("claude").lookedAt).toBe(clock.now()));
+  };
+
   /** An install whose looks answer what `looks.now` says, each once `looks.gate` settles. */
   const steered = () => {
     const looks = {
@@ -1113,6 +1124,73 @@ describe("an install", () => {
     expect(await before).toMatchObject({ value: { state: "not-found" } });
     expect(await installing).toEqual({ value: { result: "installed" } });
     expect(steps).toEqual(["look", "fetch", "look", "start", "look", "look"]);
+  });
+
+  it("#5785: a look after the installer's end that doesn't finish never says the program is missing", async () => {
+    for (const checkFailed of ["timed-out", "failed"] as const) {
+      const { looks, stand, clock, call, entry, work } = steered();
+      const installing = call("agent.install", { agent: "claude" });
+      await until(() => expect(stand.children).toHaveLength(1));
+      const gate = Promise.withResolvers<void>();
+      looks.now = { found: true, signedIn: true };
+      looks.gate = gate.promise;
+      stand.children[0]!.exit(0);
+      await until(() => expect(looks.begun).toBe(3));
+      if (checkFailed === "failed") gate.reject(new Error("The program could not be started."));
+      else clock.advance(LOOK_DEADLINE_MS);
+      expect(await installing).toEqual({ value: { result: "installed" } });
+      const unchecked = { state: "unchecked", checkFailed, canInstall: false };
+      expect(entry("claude")).toMatchObject(unchecked);
+      // Nor does the next one that doesn't finish.
+      looks.gate = Promise.reject(new Error("The program could not be started."));
+      looks.gate.catch(() => undefined);
+      await work.lookAll();
+      expect(entry("claude")).toMatchObject({ ...unchecked, checkFailed: "failed" });
+      looks.gate = undefined;
+      await work.lookAll();
+      expect(entry("claude").state).toBe("ready");
+    }
+  });
+
+  it("#5785: a program that shows up a moment after its installer's end is installed", async () => {
+    const { looks, stand, clock, call, entry } = steered();
+    // Two windows, one press each: both get the one install's answer.
+    const presses = [1, 2].map(() => call("agent.install", { agent: "claude" }));
+    await until(() => expect(stand.children).toHaveLength(1));
+    await endedWell({ clock, entry }, stand.children[0]!);
+    // Its row goes on saying that the engine looks.
+    expect(entry("claude")).toMatchObject({ state: "not-found", installStep: "check" });
+    looks.now = { found: true, signedIn: false };
+    clock.advance(INSTALL_SETTLE_MS);
+    for (const press of presses) expect(await press).toEqual({ value: { result: "installed" } });
+    expect(entry("claude").state).toBe("not-signed-in");
+    expect(stand.children).toHaveLength(1);
+  });
+
+  it("#5785: a program that never shows up is looked for once more, and then said to be missing", async () => {
+    const { looks, stand, clock, call, entry } = steered();
+    const installing = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    await endedWell({ clock, entry }, stand.children[0]!);
+    // A second end of the same installer changes nothing.
+    stand.children[0]!.exit(0);
+    clock.advance(INSTALL_SETTLE_MS);
+    expect(await installing).toEqual({
+      value: { result: "failed", reason: "still-not-found" },
+    });
+    clock.advance(INSTALL_LIMIT_MS);
+    expect(looks.begun).toBe(4);
+    expect(entry("claude")).toMatchObject({ state: "not-found", canInstall: true });
+  });
+
+  it("#5785: an engine that closes while it waits to look once more ends the wait", async () => {
+    const { looks, stand, clock, call, entry, work } = steered();
+    const installing = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    await endedWell({ clock, entry }, stand.children[0]!);
+    await work.close();
+    expect(await installing).toHaveProperty("refused");
+    expect(looks.begun).toBe(3);
   });
 
   it("gives Codex's installer its own address, lock and one variable", async () => {
@@ -1372,7 +1450,7 @@ describe("an install", () => {
   });
 
   it("says why it failed, with nothing the installer printed", async () => {
-    const { stand, clock, call, attempts } = setUpWork();
+    const { stand, clock, call, entry, attempts } = setUpWork();
     const errored = call("agent.install", { agent: "claude" });
     await until(() => expect(stand.children).toHaveLength(1));
     stand.children[0]!.exit(1);
@@ -1380,7 +1458,8 @@ describe("an install", () => {
 
     const missing = call("agent.install", { agent: "claude" });
     await until(() => expect(stand.children).toHaveLength(2));
-    stand.children[1]!.exit(0);
+    await endedWell({ clock, entry }, stand.children[1]!);
+    clock.advance(INSTALL_SETTLE_MS);
     expect(await missing).toEqual({ value: { result: "failed", reason: "still-not-found" } });
     expect(attempts()).toEqual([]);
 
@@ -1731,6 +1810,21 @@ describe("an install", () => {
       expect(e.work.isInstalling("claude")).toBe(false);
       expect(e.records("claude").names()).toEqual([]);
       expect(e.attempts()).toEqual([]);
+    });
+
+    it("#5785: once it has ended, a look that doesn't finish never says its program is missing", async () => {
+      const e = await startedAgain();
+      await e.work.lookAll();
+      expect(e.entry("claude").state).toBe("not-found");
+      placeProgram(e.folder, "claude");
+      e.claude.state.signed = "slow";
+      e.free();
+      e.stand.lock.waits[0]!.exit(0);
+      await until(() => expect(e.claude.state.calls).toHaveLength(2));
+      e.clock.advance(LOOK_DEADLINE_MS);
+      await until(() =>
+        expect(e.entry("claude")).toMatchObject({ state: "unchecked", checkFailed: "timed-out" }),
+      );
     });
 
     it("#5459: one that ends with no program there was cut off, as after a logout, and the next press installs it", async () => {

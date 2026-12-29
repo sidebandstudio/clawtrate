@@ -111,7 +111,11 @@ export function TeamSwitched({ chat, lead }: { chat: TeamChat; lead: Bot }) {
   const shown = changed !== null && !chat.atWork && team?.leadBotId !== null;
   // Settings opened meanwhile cancels the open: its answer would close Settings and lose its words.
   const covered = useContext(ChatCovered);
-  const { opening, open } = useOpenTeamChat(state, shown && !covered ? team : null, openTask);
+  const { opening, open } = useOpenTeamChat(
+    state,
+    shown && !covered ? team : null,
+    openTask && ((botId, key) => openTask(botId, key)),
+  );
   const [error, setError] = useState<string | null>(null);
   if (!shown || !team || openTask === null) return null;
   const { chatKey } = team;

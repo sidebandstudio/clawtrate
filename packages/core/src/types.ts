@@ -116,10 +116,13 @@ export type ConnectionState = {
    */
   canOperate: boolean;
   replyQuotes?: boolean;
+  /** A quote's place may count the tags its reply shows (its welcome's `quoteTags`). */
+  quoteTags?: boolean;
   /** An away sign-in can be stopped by the attempt its starter named. */
   signInAttempts?: boolean;
   /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
   pushKinds?: boolean;
+  pushOffUntil?: boolean;
   /** And `botCode`, a code for the bot in a notification (its welcome's `pushBotCode`). */
   pushBotCode?: boolean;
   /**
@@ -270,6 +273,8 @@ export type ConnectionState = {
    */
   canManage: boolean;
   deviceId: string | null;
+  /** Engine device id that keeps local drafts and app data separate by pairing, even offline. */
+  pairingId?: string;
   pairing: PairingRequest | null;
   error: ConnectionError | null;
   /** Epoch ms of the next reconnect attempt, when one is scheduled. */
@@ -628,6 +633,12 @@ export type Bot = {
   usedAt?: number;
   /** On the engine, where its running tasks run; absent while none runs on the engine's computer. */
   jobsOn?: JobsOn[];
+  /**
+   * On the engine, how many of its chats have a model or an effort of their own (`effort`: one of
+   * them an effort alone), which a move to another agent puts back to the bot's; absent when none,
+   * and from an engine that leaves them.
+   */
+  ownModels?: { chats: number; effort?: true };
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
   /**
@@ -825,6 +836,10 @@ export type Task = {
    * doesn't list them all: then a request it doesn't name may still be open.
    */
   openRequests?: string[];
+  /** One of the running turn's questions needs a hidden answer, which ends with the run. */
+  liveHiddenQuestion?: true;
+  /** The running turn needs approval, even when a question came first. */
+  liveApproval?: true;
   /**
    * On the engine, only for the person who linked the bot in Slack or Discord: what waits for them
    * there, or is going out for them, oldest first (#4187). Whatever the task's status is.
@@ -1141,6 +1156,8 @@ export type SentAttachment = {
   fileName: string;
   mimeType: string | null;
   sizeBytes: number | null;
+  /** Of a picture drawn from a smaller copy, on the engine: what its original is saved by. */
+  fileId?: string;
 };
 
 /**
@@ -1217,6 +1234,11 @@ export type TranscriptItem = {
   id: string;
   role: "user" | "assistant" | "system";
   timestamp: number | null;
+  /**
+   * When the bot was given a person's message, later than it was written (`timestamp`): it stands
+   * among the rows by this (`standsAt`). Absent when the engine doesn't say.
+   */
+  wentAt?: number;
   blocks: TranscriptBlock[];
   model: string | null;
   /** The pictures the bot's messages of this item hand over, in their order. Absent when none. */
@@ -1457,9 +1479,10 @@ export type HandedTo = {
   end?: "failed" | "stopped" | "no-reply";
   /**
    * The first answer that came back to this task: a message from that bot, an item of its own here
-   * (`interSession`), so an app that draws no card for the hand-off still shows it.
+   * (`interSession`), so an app that draws no card for the hand-off still shows it. `theirId`: the
+   * message it begins at in that bot's own task (`taskKey`), absent where the engine doesn't say.
    */
-  answer?: { messageId: string; at: number };
+  answer?: { messageId: string; at: number; theirId?: string };
 };
 
 /**
@@ -1802,6 +1825,11 @@ export type ImportCounts = Record<string, number>;
 export type ImportBotPreview = {
   source: string;
   name: string;
+  /**
+   * For one not here yet, while another bot here has its name: the label it comes over with, which
+   * tells them apart. Absent from an older engine, which gives it none.
+   */
+  namesakeLabel?: string;
   /** The model it ran on there, when the engine names it. */
   model?: string;
   skills: number;
@@ -2391,6 +2419,18 @@ export type Transcript = TaskActivity & {
    * `runs`; kept for views that only draw one streaming bubble.
    */
   live: { runId: string; text: string } | null;
+  /**
+   * On the engine, while a run of the task goes on: what that run began on, whatever its bot or task was
+   * changed to since. Its subscription by the engine's id for it (an account's `subscription`), the
+   * computer it runs on when that isn't the engine's own, by the engine's id for it (`Bot.worksOn`),
+   * and whether it runs fast. Each is not there where the engine doesn't say.
+   */
+  running?: {
+    runId: string;
+    subscription?: string;
+    worksOn?: string;
+    fast?: boolean;
+  };
   /** Recipient runs that this task's bot-to-bot sends name, where this connection saw them. */
   linkedRuns: Record<string, LinkedRun>;
   /** Messages from other sessions in this task's history (inter-session provenance). */

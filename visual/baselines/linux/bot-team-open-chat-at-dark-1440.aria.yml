@@ -105,12 +105,13 @@
       - button "Go to Otto's answer": Otto
       - button "Go to Marlow's answer": Marlow
     - status
-  - listbox "Mention a bot, routine or task":
+  - listbox "Mention a bot, routine or chat":
     - option "@Pip Leads, and answers when nobody is named" [selected]
     - option "@Otto Only Otto answers"
     - option "@Marlow Only Marlow answers"
   - button "Attach files"
   - textbox "Message Pip": How many bathrooms does it have? @
   - button "Send to Pip"
+  - text: Runs on Claude Code
   - status
 - status
