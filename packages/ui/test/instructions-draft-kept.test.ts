@@ -179,6 +179,119 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     expect(field().props.value).toBe("Waters the beds.");
   });
 
+  it("#7518: saving after storage recovers clears the quit warning and keeps the other window's Personality draft", async () => {
+    const key = "clawtrate.instructions-draft.engine-a\npip";
+    await open(10);
+    const { followUnsent } = await import("../src/unsent-here.ts");
+    let lost: readonly string[] = [];
+    const stop = followUnsent((_unsent, now) => void (lost = now), new EventTarget() as Document);
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    try {
+      await type("Plans my week.");
+      expect(lost).toEqual(["engine:engine-a|instructions:pip"]);
+      full.mockRestore();
+      const personality = { text: "Friendly.", base: read("SOUL.md", "Calm."), createdAt: 10 };
+      storage.set(key, JSON.stringify({ "SOUL.md": personality }));
+      await press("Save");
+      expect(writes).toEqual(["Plans my week."]);
+      expect(lost).toEqual([]);
+      expect(JSON.parse(storage.get(key) ?? "{}")).toEqual({ "SOUL.md": personality });
+    } finally {
+      full.mockRestore();
+      stop();
+    }
+  });
+
+  it.each(["Save", "Cancel"])(
+    "#7518: %s on How it works keeps another window's Personality draft",
+    async (action) => {
+      const name = "clawtrate.instructions-draft.engine-a\npip";
+      await open(10);
+      await type("Plans my week.");
+      const personality = { text: "Friendly.", base: read("SOUL.md", "Calm."), createdAt: 10 };
+      const elsewhere = (draft: typeof personality) =>
+        storage.set(name, JSON.stringify({ ...JSON.parse(storage.get(name)!), "SOUL.md": draft }));
+      elsewhere(personality);
+      await type("Plans my month.");
+      expect(JSON.parse(storage.get(name)!)["SOUL.md"]).toEqual(personality);
+      const latest = { ...personality, text: "Friendly and precise." };
+      elsewhere(latest);
+      await press(action);
+      const reopened = await open(10);
+      expect(reopened.hasUnsaved("engine-a", "pip", "AGENTS.md", 10)).toBe(false);
+      expect(reopened.hasUnsaved("engine-a", "pip", "SOUL.md", 10)).toBe(true);
+      expect(JSON.parse(storage.get(name)!)).toEqual({ "SOUL.md": latest });
+    },
+  );
+
+  it("#7518: typing in How it works never brings back Personality discarded in another window", async () => {
+    const name = "clawtrate.instructions-draft.engine-a\npip";
+    storage.set(
+      name,
+      JSON.stringify({
+        "SOUL.md": { text: "Friendly.", base: read("SOUL.md", "Calm."), createdAt: 10 },
+      }),
+    );
+    await open(10);
+    storage.delete(name);
+    await type("Plans my week.");
+    expect((await open(10)).hasUnsaved("engine-a", "pip", "SOUL.md", 10)).toBe(false);
+  });
+
+  it("#7518: a write that fails keeps only this window's edit over the other page's latest words", async () => {
+    const key = "clawtrate.instructions-draft.engine-a\npip";
+    const page = await open(10);
+    const personality = { text: "Friendly.", base: read("SOUL.md", "Calm."), createdAt: 10 };
+    storage.set(key, JSON.stringify({ "SOUL.md": personality }));
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    try {
+      await type("Plans my week.");
+      storage.delete(key);
+      expect(page.hasUnsaved("engine-a", "pip", "AGENTS.md", 10)).toBe(true);
+      expect(page.hasUnsaved("engine-a", "pip", "SOUL.md", 10)).toBe(false);
+    } finally {
+      full.mockRestore();
+    }
+    await type("Plans my month.");
+    expect(Object.keys(JSON.parse(storage.get(key)!))).toEqual(["AGENTS.md"]);
+  });
+
+  it.each([true, false])(
+    "#7518: failed adoption cannot cover a later Personality draft (already present: %s)",
+    async (both) => {
+      const key = "clawtrate.instructions-draft.engine-a\npip";
+      const old = { text: "Polite.", base: read("SOUL.md", "Calm.") };
+      storage.set(
+        key,
+        JSON.stringify({
+          "AGENTS.md": { text: "Plans my week.", base: read("AGENTS.md", "Waters the beds.") },
+          ...(both && { "SOUL.md": old }),
+        }),
+      );
+      const page = await open(10);
+      const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+        throw new Error("Full");
+      });
+      try {
+        await act(async () => page.adoptInstructions("engine-a", [{ id: "pip", createdAt: 10 }]));
+        expect(page.hasUnsaved("engine-a", "pip", "AGENTS.md", 20)).toBe(false);
+      } finally {
+        full.mockRestore();
+      }
+      const newer = { ...old, text: "Friendly.", createdAt: 10 };
+      storage.set(key, JSON.stringify({ ...JSON.parse(storage.get(key)!), "SOUL.md": newer }));
+      await type("Plans my month.");
+      const reopened = await open(10);
+      expect(reopened.hasUnsaved("engine-a", "pip", "SOUL.md", 10)).toBe(true);
+      expect(JSON.parse(storage.get(key)!)["SOUL.md"]).toEqual(newer);
+      expect(field().props.value).toBe("Plans my month.");
+    },
+  );
+
   it("#7413: a replacement bot with the same id and files never opens on the old draft", async () => {
     await open(10);
     await type("Plans my week.");
