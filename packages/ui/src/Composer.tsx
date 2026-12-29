@@ -69,6 +69,7 @@ import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
 import { useDraftsFull } from "./draft-copy.ts";
+import { NextRun } from "./NextRun.tsx";
 import {
   givenBack,
   HAND_TO_WORDS,
@@ -78,6 +79,7 @@ import {
   writeDraftHandTo,
   type HandTo,
 } from "./hand-to.ts";
+import { opened } from "./bots/on-top.ts";
 import { askedWhere, waitingComputer } from "./bots/works-on-words.ts";
 import { checkDictated, endWhy, moveWhy, onWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
 import { Glyph } from "./cards/parts.tsx";
@@ -2119,6 +2121,10 @@ export function Composer({
           };
   // Said with the way back, while the words could be the answer from here.
   const saysMessage = !!behind?.answers && handTo === null && holding === null;
+  // The run that words typed now go on in: they answer what it asked. Once it has ended, its question
+  // is answered by a message like any other.
+  const answered = handTo === null && view.mode === "hold" && live?.id === view.answers?.runId;
+  const running = transcript?.running?.runId === runId ? transcript?.running : undefined;
   const boxOf = useRef(draftKey);
   useLayoutEffect(() => {
     // As a stand-in's conversation arrives, the box is drawn once without the words kept there.
@@ -4857,6 +4863,17 @@ export function Composer({
               <ArrowUpIcon />
             </button>
           </div>
+          {(handTo === null || toBot) && (
+            <NextRun
+              bot={toBot ?? bot}
+              taskKey={handTo === null ? taskKey : null}
+              answered={answered}
+              running={handTo === null && live ? { ...running, runId: live.id } : undefined}
+              announce={onAnnounce}
+              onNotice={onNotice}
+              refocus={() => focusRef.current?.focus()}
+            />
+          )}
           {menu && !touch && (
             <Menu label="How to send" entries={menuEntries} onClose={closeMenu} trigger={trigger} />
           )}
@@ -4924,7 +4941,23 @@ export function reachable(element: Element | null): boolean {
   if (element.closest("[inert]")) return false;
   if (!element.checkVisibility()) return false;
   const modal = document.querySelector('[aria-modal="true"]');
-  return !modal || modal.contains(element);
+  if (modal && !modal.contains(element)) return false;
+  if (!document.querySelector("dialog:modal")) return true;
+  return dialogOnTop()?.contains(element) === true;
+}
+
+/**
+ * The dialog opened with `showModal()`, which has no `aria-modal`; of several the one on top: where the
+ * keyboard is, as the browser keeps it there, else the last opened.
+ */
+function dialogOnTop(): Element | undefined {
+  const modals = [...document.querySelectorAll<HTMLDialogElement>("dialog:modal")];
+  if (modals.length < 2) return modals[0];
+  return (
+    document.activeElement?.closest("dialog:modal") ??
+    opened.findLast((dialog) => modals.includes(dialog)) ??
+    modals.at(-1)
+  );
 }
 
 /**
@@ -4937,6 +4970,8 @@ function editField(field: HTMLTextAreaElement, start: number, end: number, words
   if (field.parentElement) field.parentElement.hidden = false;
   if (!reachable(field)) return;
   field.focus();
+  // The edit goes where the keyboard is: never into another field that kept it.
+  if (document.activeElement !== field) return;
   field.setSelectionRange(start, end);
   document.execCommand("insertText", false, words);
 }

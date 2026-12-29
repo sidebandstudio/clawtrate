@@ -256,20 +256,63 @@ describe("quitting while bots also run in the background on this Mac", () => {
   /** This engine, with each of these bots' first task waiting on what it asked. */
   const asking = (
     state: Engine,
-    asks: Record<string, "approval" | "question" | "ended">,
+    asks: Record<string, "approval" | "question" | "hidden" | "ended">,
   ): Engine => {
     for (const [id, kind] of Object.entries(asks))
       Object.assign(state.tasksByBot[id]![0]!, {
         asking: {
           requestId: "r",
-          kind: kind === "ended" ? "question" : kind,
+          kind: kind === "approval" ? "approval" : "question",
           prompt: "p",
           createdAt: 1,
           ...(kind !== "ended" && { live: true }),
         },
+        ...(kind === "hidden" && { liveHiddenQuestion: true }),
       });
     return state;
   };
+
+  it.each([
+    [
+      "one hidden answer",
+      asking(engine({ Otto: ["waiting"] }), { Otto: "hidden" }),
+      "Otto is waiting for a hidden answer. Quit and stop it?",
+    ],
+    [
+      "two hidden answers",
+      asking(engine({ Otto: ["waiting"], Ada: ["waiting"] }), { Otto: "hidden", Ada: "hidden" }),
+      "2 bots are waiting for you. Quit and stop them?",
+    ],
+    [
+      "a hidden answer and an approval",
+      asking(engine({ Otto: ["waiting"], Ada: ["waiting"] }), { Otto: "hidden", Ada: "approval" }),
+      "2 bots are waiting for you. Quit and stop them?",
+    ],
+    [
+      "a hidden answer and a bot at work",
+      asking(engine({ Otto: ["waiting"], Ada: ["running"] }), { Otto: "hidden" }),
+      "2 bots are still working or waiting for you. Quit and stop them?",
+    ],
+  ])("#7081: Quit and Restart to Update ask about %s", (_, own, message) => {
+    for (const update of [false, true])
+      expect(quitAsk(own, null, update)?.dialog).toEqual({ message, buttons: WORKING });
+  });
+
+  it("#7081: Quit checks again if another bot needs a hidden answer while the dialog is up", async () => {
+    const now = { own: engine({ Otto: ["running"] }), background: behind() };
+    const during = {
+      1: () => void (now.own = asking(engine({ Ada: ["waiting"] }), { Ada: "hidden" })),
+      2: () => void (now.own = asking(engine({ Ada: ["waiting"] }), { Ada: "question" })),
+    };
+    const { ask, log, shown } = quits(now, [1, 1], { during });
+    ask();
+    await decided();
+    expect(shown.map(({ message }) => message)).toEqual([
+      "Otto is still working. Quit and stop it?",
+      "Ada is waiting for a hidden answer. Quit and stop it?",
+    ]);
+    expect(log).toEqual(["quit: stop"]);
+  });
 
   it.each([
     [

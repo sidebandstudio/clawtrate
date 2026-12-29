@@ -1054,6 +1054,35 @@ button.status-line[data-tool]:hover > .status-meter {
   display: none;
 }
 
+/* What the next message runs on, under the field's own row (NextRun.tsx). */
+.next-run {
+  padding: 2px 9px 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  animation: rise var(--dur-base) var(--ease-out) both;
+}
+
+.next-run-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 30px;
+}
+
+.next-run b {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.next-run-on {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Dictate: the bar stands in for the row, and the pill's edge turns the colour of a microphone
    that is on. Only the level moves, by transform; under reduced motion it is still. */
 .composer-box:has(.dictation:not([data-phase="finishing"])) {

@@ -142,8 +142,27 @@ async function tools(e?: AppSetUp) {
       throw error;
     }
   };
+  const retry = (run: ReturnType<typeof asked>) => {
+    const { turnId } = run;
+    commit("turn.hand", { turnId });
+    const resetsAt = set.clock.now + 3_600_000;
+    commit("turn.end", {
+      turnId,
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "Limit",
+      resetsAt,
+    });
+    commit("turn.retry.schedule", { turnId });
+    set.clock.now = resetsAt;
+    commit("turn.retry", { turnId });
+    const next = record.view((state) => state.lastTurn(run.taskId))!;
+    expect(next.retryOf).toBe(turnId);
+    run.turnId = next.id;
+    commit("turn.begin", { turnId: run.turnId, subscriptionId: "codex" });
+  };
   const rows = (appId: string) => set.records(appId).records;
-  return { ...set, record, commit, asked, call, rows };
+  return { ...set, record, commit, asked, retry, call, rows };
 }
 
 /** Every tool that takes an app, with a call each would otherwise take. */
@@ -256,23 +275,7 @@ describe("#6634: a bot uses an app", () => {
     const run = e.asked();
     const other = bench({ weight: 200 });
     await e.call(run, changeAppRecords, { app, ops: [bench(), other] });
-    const { turnId } = run;
-    e.commit("turn.hand", { turnId });
-    const resetsAt = e.clock.now + 3_600_000;
-    e.commit("turn.end", {
-      turnId,
-      status: "failed",
-      failureKind: "usage-limit",
-      failureMessage: "No.",
-      resetsAt,
-    });
-    e.commit("turn.retry.schedule", { turnId });
-    e.clock.now = resetsAt;
-    e.commit("turn.retry", { turnId });
-    const retry = e.record.view((state) => state.lastTurn(run.taskId))!;
-    expect(retry.retryOf).toBe(turnId);
-    run.turnId = retry.id;
-    e.commit("turn.begin", { turnId: retry.id, subscriptionId: "codex" });
+    e.retry(run);
     const ops = [{ ...bench(), values: { reps: 6, weight: 185, exercise: "Bench press" } }, other];
     expect(await e.call(run, changeAppRecords, { app, ops })).toMatchObject({ existed: true });
     await e.call(run, changeAppRecords, { app, ops: ops.reverse() });
@@ -532,6 +535,113 @@ describe("#6634: which bot may", () => {
   });
 });
 
+describe("showing an existing app", () => {
+  it("#6999: a saved app outlives its chat and gets one card per request, including Try again", async () => {
+    const e = await tools();
+    const app = e.make();
+    e.ok("app.save", { appId: app });
+    e.ok("task.archive", { taskId: e.taskId });
+    e.ok("task.delete", { taskId: e.taskId });
+    const before = e.get(app);
+    const run = e.asked();
+    const { taskId } = run;
+    const files = () =>
+      e.record.view((state) => state.messages(taskId).flatMap((m) => m.file ?? []));
+    await e.call(run, readAppTool, { app });
+    expect(files()).toEqual([]);
+    const show = () => e.call(run, readAppTool, { app, show: true });
+    await Promise.all([show(), show()]);
+    expect(files()).toMatchObject([
+      { app, name: "Lifts.html", type: "application/vnd.clawtrate.page" },
+    ]);
+    const stop = () => {
+      e.commit("turn.hand", { turnId: run.turnId });
+      e.commit("turn.end", { turnId: run.turnId, status: "stopped" });
+    };
+    stop();
+    const original = e.record.view((state) => state.turn(run.turnId)!.messageId);
+    run.turnId = e.asked("pip", OWNERS, taskId, sendAgainId(original, 1)).turnId;
+    expect(await show()).toMatchObject({ existed: true });
+    expect(files()).toHaveLength(1);
+    stop();
+    run.turnId = e.asked("pip", OWNERS, taskId, newSendId()).turnId;
+    await show();
+    expect(files()).toHaveLength(2);
+    // Asked for again while the run goes on.
+    const asks = { turnId: run.turnId, requestId: "q1" };
+    e.commit("turn.request", {
+      ...asks,
+      kind: "question",
+      prompt: "Which?",
+      options: [],
+      status: "open",
+    });
+    e.commit("request.answer", { ...asks, answer: { text: "Show it again" } }, OWNERS);
+    await show();
+    expect(await show()).toMatchObject({ existed: true });
+    expect(files()).toHaveLength(3);
+    expect(e.shell().apps).toHaveLength(1);
+    expect(e.get(app)).toEqual(before);
+    e.ok("app.remove", { appId: app });
+    expect(e.shell().apps).toEqual([]);
+    expect(files().map((file) => file.app)).toEqual([app, app, app]);
+    expect((await show()).refused).toBe(NOT_THERE);
+  });
+
+  it("#6999: the original card counts even after a rename and a usage retry", async () => {
+    const e = await tools();
+    const run = e.asked();
+    await e.call(run, makeApp, WORKOUT);
+    const app = e.shell().apps![0]!.id;
+    e.ok("app.save", { appId: app });
+    e.ok("app.rename", { appId: app, name: "Training" });
+    e.retry(run);
+    expect(await e.call(run, readAppTool, { app, show: true })).toMatchObject({ existed: true });
+    expect(e.record.view((state) => state.filesHandedIn(run.taskId, run.turnId))).toEqual([]);
+  });
+
+  it("#6999: stopping a run while the page compiles prevents delivery", async () => {
+    const e = await tools();
+    const app = e.make();
+    const run = e.asked();
+    const pending = e.call(run, readAppTool, { app, show: true });
+    e.commit("turn.stop", { turnId: run.turnId });
+    expect((await pending).refused).toBe("Cancelled.");
+    expect(e.record.view((state) => state.filesHandedIn(run.taskId, run.turnId))).toEqual([]);
+  });
+
+  it("#6999: an unsaved app stays live in another chat without being saved", async () => {
+    const e = await tools();
+    const app = e.make();
+    const run = e.asked();
+    await e.call(run, readAppTool, { app, show: true });
+    expect(e.record.view((state) => state.filesHandedIn(run.taskId, run.turnId))).toMatchObject([
+      { app },
+    ]);
+    expect(e.shell().apps).toMatchObject([{ id: app, saved: false, version: 1 }]);
+  });
+
+  it("#6999: a team can open its bot's card but read and change grants cannot post another bot's app", async () => {
+    const e = await tools();
+    const app = e.make();
+    e.ok("app.save", { appId: app });
+    addPerson(e.db);
+    const run = e.asked("pip", SAMS);
+    const input = { app, show: true };
+    await e.call(run, readAppTool, input);
+    const [file] = e.record.view((state) => state.filesHandedIn(run.taskId, run.turnId));
+    expect(e.answer("app.get", { appId: file?.app }, OWNER)).toMatchObject({ value: { id: app } });
+    const other = e.asked("june", SAMS);
+    for (const level of ["read", "change"]) {
+      e.ok("app.access.set", { appId: app, botId: "june", level });
+      expect((await e.call(other, readAppTool, input)).refused).toBeDefined();
+    }
+    expect(e.record.view((state) => state.filesHandedIn(other.taskId, other.turnId))).toEqual([]);
+    e.commit("message.send", { taskId: other.taskId, text: "Show me too" }, OWNERS);
+    expect((await e.call(other, readAppTool, input)).refused).toBe(NOT_THEIR_WORDS);
+  });
+});
+
 describe("#6634: a bot makes an app", () => {
   it("#6634: make_app checks it, makes it and shows it once, as the app", async () => {
     const e = await tools();
@@ -598,21 +708,7 @@ describe("#6634: a bot makes an app", () => {
     const e = await tools();
     const run = e.asked();
     await e.call(run, makeApp, WORKOUT);
-    const { turnId } = run;
-    e.commit("turn.hand", { turnId });
-    const resetsAt = e.clock.now + 3600000;
-    e.commit("turn.end", {
-      turnId,
-      status: "failed",
-      failureKind: "usage-limit",
-      failureMessage: "Limit",
-      resetsAt,
-    });
-    e.commit("turn.retry.schedule", { turnId });
-    e.clock.now = resetsAt;
-    e.commit("turn.retry", { turnId });
-    run.turnId = e.record.view((state) => state.lastTurn(run.taskId)!.id);
-    e.commit("turn.begin", { turnId: run.turnId, subscriptionId: "codex" });
+    e.retry(run);
     await e.call(run, makeApp, { ...WORKOUT, tint: "blue" });
     const apps = e.record.view((state) => state.appsFor("pip").map((a) => a.id));
     expect(apps).toHaveLength(2);

@@ -599,6 +599,13 @@ export type Run = {
   model: string | null;
   /** An engine run's own effort. Null when the program gave none, absent on legacy runs. */
   reportedEffort?: string | null;
+  /**
+   * On the engine, the model this run asked its agent for as it began, never the bot's or task's
+   * now. Not there when it asked for the agent's own pick, nor when `model`, the one reported, is
+   * the same. `unrecorded`: it ended with no model on the record as the one used, which is not
+   * proof that the agent said none.
+   */
+  asked?: { model: string; unrecorded?: true };
   /** Reply text streaming right now. The durable transcript owns it after the run. */
   text: string;
   /** Which projection the text comes from. The map says a run's text arrives as one or the other. */

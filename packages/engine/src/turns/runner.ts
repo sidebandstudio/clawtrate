@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { folderHolds } from "./retry.ts";
 import { atStart, mayGoAgain, PROGRAM_ENDED_WAIT_MS, startsLater } from "./recovery.ts";
+import { runsFast } from "./runs-fast.ts";
 import { isAbsolute, join, sep } from "node:path";
 import {
   asksHeld,
@@ -768,7 +769,8 @@ function choiceFor(
   const asked = task.fast ?? bot.fast ?? false;
   const entry = entryFor(models, model);
   const listed = there === undefined || models !== null;
-  const fast = asked && (listed ? entry?.fast === true : there.hasSpeedOption);
+  const fast =
+    asked && runsFast({ listed, fast: entry?.fast, speedOption: there?.hasSpeedOption }) === true;
   return {
     choice: {
       ...(model === undefined ? {} : { model }),

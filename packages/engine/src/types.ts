@@ -703,8 +703,8 @@ export interface StateView
   taskFileBytes(taskId: string): number;
   /** The file last handed over in the task from this path with these bytes, by their hash. */
   handedFile(taskId: string, path: string, hash: string): string | undefined;
-  /** The files the task's bot handed over in the turn, in order, each with the hash of its bytes. */
-  filesHandedIn(taskId: string, turnId: string): (HandedFile & { hash: string })[];
+  /** The files the task's bot handed over in the turn, in order, each with its time and the hash of its bytes. */
+  filesHandedIn(taskId: string, turnId: string): (HandedFile & { hash: string; at: number })[];
   /** The delivery of the file at this path most recently handed or linked in the task. */
   handedAtPath(taskId: string, path: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */

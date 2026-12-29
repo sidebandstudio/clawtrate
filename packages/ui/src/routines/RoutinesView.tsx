@@ -70,6 +70,7 @@ import { Calendar } from "./Calendar.tsx";
 import { WaitingChat } from "./WaitingChat.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
 import { STARTED_BY_HAND, History } from "./History.tsx";
+import { RECOVERY } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
@@ -1450,6 +1451,17 @@ export function RoutinesView({
               {live && <SwitchNoteLine note={said?.note} />}
               {live && <RunNoteLine note={said?.run} paused={!live.enabled} />}
               {live && <RunAtLimit key={live.id} routine={live} actions={actions} />}
+              {team.failed !== null && (
+                <Retry
+                  text={RECOVERY.unread}
+                  error={team.failed}
+                  onRetry={() => {
+                    // Its button goes as the read starts.
+                    headingRef.current?.focus();
+                    team.again();
+                  }}
+                />
+              )}
               <Page
                 routine={shown.routine}
                 runs={runs}

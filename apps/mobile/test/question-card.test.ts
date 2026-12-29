@@ -19,6 +19,7 @@ import {
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { mount, waitForScreen, stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { clockTime } from "../../../packages/ui/src/format.ts";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { KEY } from "../../../packages/core/test/client-harness.ts";
 import { deferred, sleep, until } from "../../../packages/core/test/helpers.ts";
@@ -567,6 +568,78 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     expect(all(drawn, "question-folded")).toHaveLength(0);
     expect(all(drawn, "question-quote")).toHaveLength(0);
     expect(mine(drawn)).toEqual([PLAN]);
+  });
+
+  it("#6952: a private answer on another device stays in place with who and when, also for VoiceOver and after reopening", async () => {
+    const asking = await askedOnEngine([{ ...ASKING[0], secret: true }, ASKING[1]]);
+    const { key } = asking.chat;
+    const other = await another(asking.chat);
+    const drawn = await asking.draw();
+    await until(() => other.client.state.transcripts[key]?.questions[0]?.status === "pending");
+    asking.chat.clock.step(60_000);
+    const words = "stand-in-copper-river";
+    await act(() =>
+      other.apply({
+        type: "answerQuestion",
+        key,
+        questionId: asking.transcript().questions[0]!.id,
+        answers: { answer: [words] },
+      }),
+    );
+    await settle(() => asking.transcript().questions[0]?.delivery === "given");
+    await settle(() => all(drawn, "turn-bot").length === 1);
+    const time = asking.transcript().questions[0]!.answeredAt!;
+    expect(time).toEqual(expect.any(Number));
+    const check = (screen: Drawn) => {
+      const folded = one(screen, "question-folded");
+      expect(textOf(folded)).toBe(`${ROUTE_ASKED}You answered ${clockTime(time)}`);
+      expect(folded.props.accessibilityLabel).toBe(
+        `${ROUTE_ASKED} You answered ${clockTime(time)}.`,
+      );
+      expect(
+        screen.renderer.root
+          .findAll(
+            (node) =>
+              isHost(node) &&
+              ["turn-user", "turn-bot", "question-folded"].includes(node.props.testID),
+          )
+          .map((node) => node.props.testID),
+      ).toEqual(["turn-user", "question-folded", "turn-bot"]);
+      expect(JSON.stringify(screen.renderer.toJSON())).not.toContain(words);
+    };
+    check(drawn);
+    await act(async () => drawn.renderer.unmount());
+    const reopened = await asking.draw();
+    await settle(() => all(reopened, "turn-bot").length === 1);
+    check(reopened);
+    expect(asking.sent()).toEqual([]);
+    expect(JSON.stringify([asking.chat.me.client.state, native.announced])).not.toContain(words);
+  });
+
+  it("#6952: an undelivered private answer can be given again only while its run waits", async () => {
+    const asking = await askedOnEngine([{ ...ASKING[0], secret: true }]);
+    const { key } = asking.chat;
+    const drawn = await asking.draw({
+      state: (state) => {
+        const chat = state.transcripts[key]!;
+        const questions = chat.questions.map((card) => ({
+          ...card,
+          delivery: "not-given" as const,
+        }));
+        return { ...state, transcripts: { [key]: { ...chat, questions } } };
+      },
+    });
+    expect(textOf(one(drawn, "question-note"))).toBe("The answer didn't reach Otto. Answer again.");
+    expect(one(drawn, "question-own").props.disabled).toBeFalsy();
+    expect(one(drawn, "composer-field").props.placeholder).toBe("Your answer");
+    await press(one(drawn, "stop"));
+    await settle(() => asking.transcript().runs[0]?.state === "stopped");
+    expect(textOf(one(drawn, "question-note"))).toBe(
+      "The answer didn't reach Otto. Otto has to ask again before you can answer.",
+    );
+    expect(all(drawn, "question-own")).toHaveLength(0);
+    expect(all(drawn, "answer-resume")).toHaveLength(0);
+    expect(one(drawn, "composer-field").props.placeholder).toBe("Ask Otto");
   });
 
   it("a question answered on another device is answered here too: your message under the question", async () => {
