@@ -1362,7 +1362,7 @@ export function useSkillsSection({
                 <>
                   {[
                     W.stops(botsNamed(bots, users), users.length),
-                    W.canUndo,
+                    own ? W.canUndoOwn(botsNamed(bots, users)) : W.canUndo,
                     ...(changed.length > 0
                       ? [W.changesGo(botsNamed(bots, changed), changed.length)]
                       : []),
