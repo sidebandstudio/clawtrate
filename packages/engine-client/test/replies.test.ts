@@ -1,5 +1,6 @@
 // A reply in a thread, against a real engine in this process: it names the message it answers,
 // which the engine keeps and gives back with the reply, live and from a fresh read.
+import { ScriptedAgent } from "@clawtrate/agents";
 import { initialState } from "@clawtrate/core";
 import type { ServerFrame } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
@@ -217,6 +218,49 @@ describe("a reply in a thread, on the engine", () => {
     await other.apply({ type: "openSession", key });
     expect(await until(other.client, () => replyTo(other, key, messageId))).toEqual(quoted);
   });
+
+  it.each(["codex", "opencode"])(
+    "#7782: has the bot's answer in its thread and in the chat, on %s, live and after a fresh read",
+    async (kind) => {
+      const agent = new ScriptedAgent({
+        turns: ["First.", "In the thread.", "In the chat."].map((text) => [
+          { type: "say", pieces: [text] },
+        ]),
+      });
+      const { address } = await engine([], { agents: new Map([[kind, agent]]) });
+      const me = await peer(address);
+      const botId = await bot(me, "Ada", "Helps with the garden.", undefined, kind);
+      const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
+      await me.apply({ type: "openSession", key });
+      const answered = (client: Peer["client"], text: string) =>
+        until(client, (state) => {
+          const { items = [], runs = [] } = state.transcripts[key] ?? {};
+          const item = items.find(
+            ({ role, blocks: [block] }) =>
+              role === "assistant" && block?.kind === "text" && block.text === text,
+          );
+          return runs.every((run) => run.state === "completed") ? item : undefined;
+        });
+      await send(me, key, "Hi");
+      const first = await answered(me.client, "First.");
+      await send(me, key, "Why?", first.messageId);
+      await answered(me.client, "In the thread.");
+      await send(me, key, "And then?");
+      await answered(me.client, "In the chat.");
+
+      const other = await peer(address);
+      await other.apply({ type: "openSession", key });
+      for (const { client } of [me, other]) {
+        const threadOf = async (text: string) => {
+          const [block] = (await answered(client, text)).blocks;
+          return block?.kind === "text" ? block.replyToId : null;
+        };
+        expect(await threadOf("First.")).toBeUndefined();
+        expect(await threadOf("In the thread.")).toBe(first.messageId);
+        expect(await threadOf("In the chat.")).toBeUndefined();
+      }
+    },
+  );
 
   it("is refused in the engine's words for a message of another task, and the task holds nothing", async () => {
     const turns = [[{ type: "say" as const, pieces: ["Read it."] }]];

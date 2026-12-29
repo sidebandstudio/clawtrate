@@ -351,6 +351,7 @@ export async function bot(
   name = "Ada",
   job = "Helps with the garden.",
   permissions?: "full",
+  provider = "codex",
 ): Promise<string> {
   await connected(peer.client);
   const { botId } = await peer.apply({
@@ -358,7 +359,7 @@ export async function bot(
     name,
     avatar: null,
     account: null,
-    provider: "codex",
+    provider,
     model: "",
     effort: null,
     job,
