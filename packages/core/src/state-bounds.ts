@@ -1285,6 +1285,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     receipt: object<NonNullable<Extract<EngineLine, { kind: "bot-proposed" }>["receipt"]>>()({
       botId: BRIEF_ID,
       name: LINE_NAME,
+      createdAt: NUMBER,
     }),
   }),
   "runs-on-changed": object<Extract<EngineLine, { kind: "runs-on-changed" }>>()({
