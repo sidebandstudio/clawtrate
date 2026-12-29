@@ -175,7 +175,13 @@ function Running({
         />
       </div>
       {unsaved > 0 ? (
-        <div className="app-surface-bar" role="group" aria-label={line}>
+        <div
+          key={state.review?.id}
+          className="app-surface-bar"
+          data-review={details.length ? "" : undefined}
+          role="group"
+          aria-label={line}
+        >
           <p role="status">
             <b>{line}</b>
             {details.map((detail, index) => (
@@ -193,7 +199,9 @@ function Running({
             className="button"
             data-variant="quiet"
             data-size="sm"
-            onClick={() => session.discard(state)}
+            onClick={(event) => {
+              if (event.detail <= 1) session.discard(state);
+            }}
           >
             Discard
           </button>
@@ -203,7 +211,9 @@ function Running({
               className="button"
               data-variant="primary"
               data-size="sm"
-              onClick={() => session.retry(state)}
+              onClick={(event) => {
+                if (event.detail <= 1) session.retry(state);
+              }}
             >
               Try again
             </button>
