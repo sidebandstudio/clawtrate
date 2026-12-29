@@ -175,7 +175,7 @@ export function CreaturePicker({
         AVATAR_ALL_COLOR_NAMES.map((color) =>
           radio(
             color,
-            color === "grey" ? "Gray" : COLOR_WORDS[color]!,
+            COLOR_WORDS[color]!,
             color === choice.color,
             () => onChoose({ ...choice, color }),
             <View

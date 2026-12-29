@@ -473,7 +473,6 @@ describe("New bot on iPhone", () => {
     const ui = await sheet("openai/model");
     expect(ui.face()).toMatchObject({ size: 104, centred: true });
     await ui.press("new-bot-picture");
-    const colors: typeof COLOR_WORDS = { ...COLOR_WORDS, grey: "Gray" };
     const families = ["clawling", "shellfolk", "lantern"] as const;
     expect(AVATAR_ALL_COLOR_NAMES).toHaveLength(14);
     for (const family of families) {
@@ -502,7 +501,7 @@ describe("New bot on iPhone", () => {
         }
       }
       for (const color of AVATAR_ALL_COLOR_NAMES) {
-        expect(ui.host(`creature-${color}`).props.accessibilityLabel).toBe(colors[color]);
+        expect(ui.host(`creature-${color}`).props.accessibilityLabel).toBe(COLOR_WORDS[color]);
         await ui.press(`creature-${color}`);
         expected = { ...expected, color };
         expect(ui.picture()).toEqual(expected);
