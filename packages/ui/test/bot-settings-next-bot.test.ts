@@ -216,6 +216,26 @@ it("#6492: the line under Ask before changes says what the switch means now, tur
   expect(save.mock.calls).toEqual([["full"], ["full"], ["ask"], ["ask"]]);
 });
 
+it("#7412: Ask before changes says when it takes effect while this bot has a live run", async () => {
+  const task = (botId: string, status: Task["status"], live = false) =>
+    ({ key: `${botId}-1`, botId, status, asking: { live } }) as Task;
+  const line = () => text(one("bot-ask-first-line"));
+  const when = "This switch applies from the next run. To end a run, open its chat and press Stop.";
+  await act(async () => {
+    tree = create(page(ADA, [task("otto", "running")]));
+  });
+  expect(line()).not.toContain(when);
+  await act(async () => tree!.update(page(ADA, [task("ada", "running")])));
+  expect(line()).toContain(when);
+  const on = { ...ADA, permissions: "ask" as const };
+  await act(async () => tree!.update(page(on, [task("ada", "waiting", true)])));
+  expect(line()).toContain(when);
+  await act(async () => tree!.update(page(on, [task("ada", "waiting")])));
+  expect(line()).not.toContain(when);
+  await act(async () => tree!.update(page(on, [task("ada", "done")])));
+  expect(line()).not.toContain(when);
+});
+
 it("#4319: today's runs are read again when a task of the bot changes and on each connection", async () => {
   const limited: Bot = { ...OTTO, runsADay: 20 };
   const task = (botId: string, status: Task["status"]) =>

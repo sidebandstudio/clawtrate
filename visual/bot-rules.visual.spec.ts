@@ -658,10 +658,12 @@ test.describe("Changing a bot's rules", () => {
     const line = page.getByTestId("bot-ask-first-line");
     const does = "Otto asks you before it changes anything or runs a command.";
     await show(true);
-    await expect(line).toHaveText(`${does} ${asksWithout}`);
+    const when =
+      "This switch applies from the next run. To end a run, open its chat and press Stop.";
+    await expect(line).toHaveText(`${does} ${asksWithout} ${when}`);
     await show(false);
     await expect(line).toHaveText(
-      "Otto can change or delete files and run commands without checking with you.",
+      `Otto can change or delete files and run commands without checking with you. ${when}`,
     );
   });
 

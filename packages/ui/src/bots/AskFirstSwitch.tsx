@@ -11,10 +11,14 @@ import {
   ruleAsksLine,
 } from "./words.ts";
 
+const NEXT_RUN =
+  "This switch applies from the next run. To end a run, open its chat and press Stop.";
+
 export function BotAskFirst({
   name,
   agent,
   permissions,
+  running = false,
   admin,
   cant = null,
   notYet = null,
@@ -29,6 +33,7 @@ export function BotAskFirst({
   agent: string | null;
   /** As the bot's record has it; a bot whose record names none never asks. */
   permissions: "full" | "ask" | undefined;
+  running?: boolean;
   admin: boolean;
   /** Why this bot can't ask as its program is now, in place of what the switch does. */
   cant?: string | null;
@@ -66,6 +71,7 @@ export function BotAskFirst({
             ? []
             : [without]),
           ...(apps && on && (notYet ?? cant) === null ? [APPS_UNASKED] : []),
+          ...(running && (notYet ?? cant) === null ? [NEXT_RUN] : []),
           ...(changed === null ? [] : [`${changed}.`]),
         ].join(" ")
       }
