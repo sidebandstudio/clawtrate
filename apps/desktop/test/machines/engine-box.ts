@@ -17,13 +17,15 @@ import {
   LOOK_COMMAND,
   PAIR_SCRIPT,
   PHONE_PAIR_SCRIPT,
-  REMOVE_SCRIPT,
+  CHECKED_PAIR,
+  CHECKED_REMOVE,
+  REMOVAL_STATUS_SCRIPT,
   scriptCommand,
   SERVICE_INSTALL_SCRIPT,
-  SERVICE_UNINSTALL_SCRIPT,
+  CHECKED_UNINSTALL,
   STATUS_SCRIPT,
   TRUE_COMMAND,
-  TUNNEL_OFF_SCRIPT,
+  CHECKED_TUNNEL_OFF,
   TUNNEL_ON_SCRIPT,
   UPDATE_BEGUN,
   UPDATE_NOW_SCRIPT,
@@ -460,6 +462,8 @@ export type Say = {
   service?: Record<string, unknown>;
   /** The engine there doesn't run. */
   stopped?: boolean;
+  missingProgram?: boolean;
+  missingRecord?: boolean;
   /** Another engine's id, in place of its own, as `status` there says it. */
   engineId?: string;
   /** What the engine's own update there prints as it ends, or that it is cut off; it has begun. */
@@ -563,12 +567,17 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
     [scriptCommand(STATUS_SCRIPT, [])]: "status",
     [scriptCommand(PAIR_SCRIPT, [])]: "pair",
     [scriptCommand(PHONE_PAIR_SCRIPT, [])]: "phone",
-    [scriptCommand(TUNNEL_OFF_SCRIPT, [])]: "tunnel-off",
-    [scriptCommand(SERVICE_UNINSTALL_SCRIPT, [])]: "uninstall",
-    [scriptCommand(REMOVE_SCRIPT, [])]: "remove",
+    [scriptCommand(REMOVAL_STATUS_SCRIPT, [])]: "status",
+    [scriptCommand(CHECKED_PAIR, [box.engine.engineId, "running"])]: "pair",
+    [scriptCommand(CHECKED_REMOVE, [box.engine.engineId, "stopped"])]: "remove",
     [scriptCommand(UPDATE_NOW_SCRIPT, [])]: "update",
     [scriptCommand(UPDATE_SCRIPT, [])]: "update-waits",
   };
+  for (const state of ["running", "stopped"]) {
+    const args = [box.engine.engineId, state];
+    named[scriptCommand(CHECKED_TUNNEL_OFF, args)] = "tunnel-off";
+    named[scriptCommand(CHECKED_UNINSTALL, args)] = "uninstall";
+  }
   const installing = scriptCommand(INSTALL_SCRIPT, []);
   /** Each `onCheck` a call was given, as `ssh` could still call it late. */
   const onChecks: ((link: string) => void)[] = [];
@@ -623,9 +632,16 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
         case "tunnel-on":
           return answer({ code: 1 });
         case "status":
+          if (say.missingProgram) return answer({ code: 127 });
           return json(
             uninstalled || say.stopped
-              ? { running: false }
+              ? {
+                  running: false,
+                  ...(command === scriptCommand(REMOVAL_STATUS_SCRIPT, []) &&
+                    !say.missingRecord && {
+                      engineId: say.engineId ?? box.engine.engineId,
+                    }),
+                }
               : {
                   running: true,
                   port: say.port ?? box.engine.port,

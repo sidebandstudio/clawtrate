@@ -119,7 +119,7 @@ describe("the second half's commands and results", () => {
       await connect(transport, NAME),
       await update(transport, NAME, { now: true }),
       await update(transport, NAME, { now: false }),
-      await remove(transport, NAME),
+      await remove(transport, NAME, { engineId: fixtures.ENGINE_ID, running: true }),
     ];
     expect(JSON.stringify(results)).not.toContain(MARK);
     const allowed = Object.keys(table.run ?? {});
