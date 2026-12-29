@@ -540,23 +540,28 @@ export class ToolRefusal extends Error {
   readonly files: FilesRefused | undefined;
   /** As `ToolResult.placed`: a refused call that keeps what it did by its work item. */
   readonly placed: ((itemId: string) => void) | undefined;
+  /** What went wrong as the call's row says it, where the message also tells the bot what to do. */
+  readonly forPerson: string | undefined;
   constructor(
     message?: string,
     {
       title,
       files,
       placed,
+      forPerson,
       ...options
     }: ErrorOptions & {
       title?: string | undefined;
       files?: FilesRefused;
       placed?: (itemId: string) => void;
+      forPerson?: string;
     } = {},
   ) {
     super(message, options);
     this.title = title;
     this.files = files;
     this.placed = placed;
+    this.forPerson = forPerson;
   }
 }
 

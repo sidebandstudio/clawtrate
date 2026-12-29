@@ -1,0 +1,8 @@
+- region "Otto wants to read june.pdf. Needs approval.":
+  - heading "Otto wants to read june.pdf" [level=2]
+  - paragraph:
+    - code: ~/Documents/Taxes
+  - group: Details
+  - button "Allow once"
+  - button "Always allow any file"
+  - button "Don't allow"

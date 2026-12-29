@@ -826,6 +826,29 @@ describe("the owner's devices", () => {
     expect(await iphones((await hello(port, iphone.token)).peer)).toEqual([]);
   });
 
+  it("#7085: the owner is told of an iPhone also once it is marked as theirs and has another name, and no other device is", async () => {
+    const { port, me } = await setUp();
+    const pair = async (name: string) => paired(port, (await makeCode(me)).code, { name });
+    const phone = await pair("iPhone Air");
+    const mac = await pair("Studio");
+    const { peer } = await hello(port, phone.token);
+    await ask(peer, "call", "device.push.set", { address: "address-1" });
+    await ask(peer, "call", "connection.understands", { markCode: true });
+    const listed = async (from: Peer) =>
+      ((await ask(from, "read", "devices.list")) as { value: Frame[] }).value;
+    const code = await shownCode(peer);
+    expect(await markDevice(me, phone.id, true, code)).toEqual({ value: null });
+    await ask(me, "call", "device.rename", { deviceId: phone.id, name: "Kitchen" });
+    const told = async (from: Peer, id: string) =>
+      (await listed(from)).find((each) => each.id === id)!;
+    const kitchen = await told(me, phone.id);
+    expect(kitchen).toMatchObject({ name: "Kitchen", iphone: true, ownerDevice: true });
+    expect(kitchen).not.toHaveProperty("markCode");
+    expect(await told(me, mac.id)).not.toHaveProperty("iphone");
+    const other = (await hello(port, mac.token)).peer;
+    expect(await told(other, phone.id)).not.toHaveProperty("iphone");
+  });
+
   it("#4146: the owner is told whether an iPhone's app can show a code, as it last said since the engine started", async () => {
     const record = testRecord();
     const first = await serve(record);

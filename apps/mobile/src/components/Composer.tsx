@@ -54,7 +54,9 @@ import {
   sameStamp,
   takenBackSend,
   THREAD_LINK_WORDS,
+  TICK_MS,
   unansweredSend,
+  UNSURE_MS,
   unsureSend,
   withThreadLinks,
   type Bot,
@@ -278,6 +280,12 @@ const madeFor = new Map<string, string>();
 // back after it was handed over says so (`back`) to one still reading its files.
 type Ahead = { handed: Promise<boolean>; ended: Promise<void>; back?: true };
 const aheadIn = new WeakMap<Drafts, Map<string, readonly Ahead[]>>();
+// How long each Edit whose answer was lost has been asked for with a connection, by its id.
+const unanswered = new Map<string, number>();
+
+/** Under a message that came back: `plain`, or, set aside, that it isn't in the box yet. */
+const reasonBack = (drafts: Drafts, key: string, plain: string | null, unsure = false) =>
+  !drafts.setAside(key) ? plain : unsure ? `${W.mayHaveArrived} ${W.afterAnswer}` : W.afterAnswer;
 
 /** What the composer says above its field of a send or a Stop that didn't go as asked. */
 export type ComposerNotice = {
@@ -309,6 +317,7 @@ export function Composer({
   replyToId = null,
   quote = null,
   focusAt = 0,
+  asideAt = 0,
   outside,
   replyPreview,
   fieldLines,
@@ -378,6 +387,8 @@ export function Composer({
   onCreated?: (key: string) => void;
   /** Edit or Own answer asks for the focus, even if the draft did not change. */
   focusAt?: number;
+  /** Counts the messages Edit took back that were set aside for an answer (`Drafts.setAside`). */
+  asideAt?: number;
   /** Start as new task started one with the draft; the reply chosen as it was pressed. */
   onStarted?: (replied: string | null) => void;
   /** Taps on the screen outside the composer: an open "/" or "@" menu closes on one. */
@@ -448,6 +459,14 @@ export function Composer({
   const [focused, setFocused] = useState(false);
   const [notice, setNotice] = useState(kept);
   useEffect(() => onNotice?.(notice), [onNotice, notice]);
+  // Edit's too: the field takes the focus with nothing in it, so VoiceOver hears why.
+  const asideSaid = useRef(asideAt);
+  useEffect(() => {
+    if (asideAt === asideSaid.current) return;
+    asideSaid.current = asideAt;
+    setNotice({ title: W.takenBack, reason: W.afterAnswer, quiet: true });
+    say(`${W.takenBack} ${W.afterAnswer}`);
+  }, [asideAt]);
   // One send at a time: while one is handed over, another press does nothing. A task's message
   // lets go once its words leave the field, and the next waits behind it (`ahead`).
   const sending = useRef(false);
@@ -1187,12 +1206,12 @@ export function Composer({
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
           setNotice({
             title: backTitle(error, taskKey ? W.notSent : W.notStarted),
-            // Set aside, not in the box, while the box holds words typed for a secret.
-            reason: drafts.secret(where)
-              ? unsureSend(error)
-                ? `${W.mayHaveArrived} ${W.afterAnswer}`
-                : W.afterAnswer
-              : refusalWords(error, redact) || null,
+            reason: reasonBack(
+              drafts,
+              where,
+              refusalWords(error, redact) || null,
+              unsureSend(error),
+            ),
             ...(quiet && { quiet }),
           });
         }
@@ -1316,7 +1335,7 @@ export function Composer({
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
         setNotice({
           title: backTitle(error, M.notStarted),
-          reason: refusalWords(error, redact) || null,
+          reason: reasonBack(drafts, where, refusalWords(error, redact) || null, unsureSend(error)),
           ...(quiet && { quiet }),
         });
       } else {
@@ -1366,6 +1385,42 @@ export function Composer({
     settle();
     return client.store.subscribe(settle);
   }, [checking, client, send, redact, onStarted]);
+
+  // An Edit whose answer was lost, here or before iOS ended the app (#5884), is asked for under its
+  // own id once the chat may send: taken out, by then or by this asking, its words come back first
+  // in the box, once; one that began to run stays in the chat. Unanswered, it is asked for again on
+  // the next connection, and after `UNSURE_MS` of asking with a connection its words come back as
+  // one that may have arrived, as the Mac's do, and it is asked for no more.
+  const lostEdits = useSyncExternalStore(drafts.subscribe, () => drafts.lostEdits(draftKey).length);
+  useEffect(() => {
+    if (!taskKey || !connected || wait !== null || lostEdits === 0) return;
+    for (const { id, message } of drafts.lostEdits(draftKey))
+      void send({ type: "findSent", key: taskKey, sendId: id, edit: message }).then(
+        ({ found }) => {
+          // An answer after the wait ran out finds its words in the box already.
+          if (drafts.editEnded(id, found !== "sent") && found !== "sent")
+            setNotice({
+              title: W.takenBack,
+              reason: reasonBack(drafts, draftKey, null),
+              quiet: true,
+            });
+        },
+        () => {},
+      );
+    const clock = setInterval(() => {
+      for (const { id } of drafts.lostEdits(draftKey)) {
+        const waited = (unanswered.get(id) ?? 0) + TICK_MS;
+        unanswered.set(id, waited);
+        if (waited < UNSURE_MS) continue;
+        drafts.editEnded(id, true);
+        setNotice({
+          title: W.unsure,
+          reason: reasonBack(drafts, draftKey, W.mayHaveArrived, true),
+        });
+      }
+    }, TICK_MS);
+    return () => clearInterval(clock);
+  }, [taskKey, connected, wait, draftKey, lostEdits, drafts, send]);
 
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.

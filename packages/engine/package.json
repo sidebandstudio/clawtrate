@@ -18,6 +18,7 @@
     "./update-keys": "./src/update-keys.ts",
     "./mac": "./src/mac/index.ts",
     "./wire": "./src/wire/frames.ts",
+    "./runs-fast": "./src/turns/runs-fast.ts",
     "./subscription-name": "./src/wire/subscription-name.ts",
     "./key-check": "./src/key-check.ts",
     "./lan-addresses": "./src/lan/addresses.ts",

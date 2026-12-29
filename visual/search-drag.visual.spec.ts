@@ -4,6 +4,7 @@
 // and Search is back as it was. Only on the desktop layout, with a pointer. The browser's own drag
 // throughout: a press on the row, a move that starts the drag, a move over the composer, a release.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { sent } from "./apps-helpers.ts";
 import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -125,6 +126,28 @@ test.describe("on the desktop layout", () => {
     await dropOnComposer(page);
     await expect(chip(page)).toHaveText(TASK);
   });
+
+  for (const how of ["taken by the composer", "let go where nothing takes it"])
+    test(`#7075: Search stepped aside for a drag ${how}; once it has closed, ⌘Return sends once`, async ({
+      page,
+    }) => {
+      await search(page, "heat");
+      await startDrag(page, result(page, TASK));
+      if (how === "taken by the composer") await dropOnComposer(page);
+      else {
+        await page.mouse.move(700, 300, { steps: 6 });
+        await page.mouse.up();
+        await expect(palette(page)).not.toHaveAttribute("data-aside");
+        await expect(field(page)).toBeFocused();
+        await page.keyboard.press("Escape");
+      }
+      await expect(palette(page)).toHaveCount(0);
+      await composer(page).fill("Which one is cheaper?");
+      await page.getByTestId("transcript").focus();
+      await page.keyboard.press("ControlOrMeta+Enter");
+      await expect.poll(() => sent(page, "sendMessage")).toHaveLength(1);
+      await expect(composer(page)).toHaveValue("");
+    });
 
   test("cancelled with Esc mid-drag, over the composer, nothing is added and Search is back as it was", async ({
     page,

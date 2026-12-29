@@ -136,6 +136,8 @@ export const INSTALL_LIMIT_MS = 15 * 60_000;
 export const INSTALL_HOLD_MS = 10 * 60_000;
 /** How long an install goes on before its row says so (`installSlow`). */
 export const INSTALL_SLOW_MS = 30_000;
+/** How long after an installer's good end a program not found is looked for once more. */
+export const INSTALL_SETTLE_MS = 3_000;
 /** How often what an installer printed is looked at for the step it is at. */
 export const INSTALL_STEP_MS = 1_000;
 /** How long npm has to say what the person set (`CopyHost.ask`). */
@@ -1053,6 +1055,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const updatesRun = new Map<BotAgent, number>();
   /** The updates that wait for the bots at work to finish. */
   const waiting = new Set<BotAgent>();
+  /** The agents whose last finished look is from before an install that ended well. */
+  const outdated = new Set<BotAgent>();
   /** The agents whose program an update left so that no look at it could finish since. */
   const broken = new Set<BotAgent>();
   /**
@@ -1178,12 +1182,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       following.delete(agent);
       if (closed) return;
       if (code === 0) for (const folder of scripts) quietly(() => removeEnded(folder));
-      // One under way may have begun before the program was there. A wait that failed says nothing,
-      // and the next look a client asks for tries the lock again.
-      if (code === 0 || code === LOCK_BUSY) {
-        await looks.get(lookKey(defaultTarget(agent)));
-        await look(defaultTarget(agent));
-      }
+      // A wait that failed says nothing, and the next look a client asks for tries the lock again.
+      if (code === 0 || code === LOCK_BUSY) await lookAfterInstaller(agent, code === 0);
       changed();
     });
   };
@@ -1389,11 +1389,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (running !== undefined) return running;
     /**
      * What a look that did not finish answers: the state the last finished one gave, if any. Never
-     * `not-found` for one that could not be looked at: that program is there.
+     * `not-found` for one that could not be looked at, as that program is there, nor from before
+     * an install that ended well.
      */
     const unfinished = (checkFailed: CheckFailure): LookResult => {
       const kept = isDefault ? defaults.get(target.agent) : namedSeen(target.id);
-      if (kept === undefined || (checkFailed === "could-not-look" && kept.state === "not-found"))
+      const mayBeThere =
+        checkFailed === "could-not-look" || (isDefault && outdated.has(target.agent));
+      if (kept === undefined || (kept.state === "not-found" && mayBeThere))
         return { state: "unchecked", checkFailed, finished: false };
       return {
         state: kept.state,
@@ -1559,7 +1562,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         limitReads.forget(target.id);
       const installUnfinished = finished ? cutOff === true : (before?.installUnfinished ?? false);
       defaults.set(target.agent, { ...looked, lookedAt, installUnfinished, finished });
-      if (finished) broken.delete(target.agent);
+      if (finished) {
+        broken.delete(target.agent);
+        outdated.delete(target.agent);
+      }
       changed();
       if (askLimits === true) void look(target, false, false, true);
     });
@@ -1599,6 +1605,17 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   };
 
   const defaultTarget = (agent: BotAgent): Target => ({ id: agent, agent });
+
+  /**
+   * The look that says what an installer's end came to: one that began before that end may have
+   * missed the program, so it is waited for and never joined. `well`: the installer ended well, so
+   * what a look said before it no longer holds.
+   */
+  const lookAfterInstaller = async (agent: BotAgent, well: boolean): Promise<LookResult> => {
+    await looks.get(lookKey(defaultTarget(agent)));
+    if (well) outdated.add(agent);
+    return look(defaultTarget(agent));
+  };
 
   /** The subscription `id` names, ready to look at; a refusal when there is none to look at. */
   const targetOf = (id: unknown): Target | string => {
@@ -1875,11 +1892,6 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const steps = output === undefined ? undefined : followSteps(agent, spec, output);
     began();
     changed();
-    // Never the answer of a look that began before the installer's end.
-    const lookAfter = async (): Promise<LookResult> => {
-      await looks.get(lookKey(defaultTarget(agent)));
-      return look(defaultTarget(agent));
-    };
     try {
       // The engine waits for its end, its time limit or the engine's close, whichever is first.
       // Neither the limit nor the close ends the installer: ended partway, it could leave a
@@ -1897,12 +1909,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       atStep(agent, "check");
       if (ended === "late") {
         // It may still finish by itself: a look then says what came of it.
-        void child.exited.then(async () => {
+        void child.exited.then(async ({ code }) => {
           if (closed) return;
-          await lookAfter();
+          await lookAfterInstaller(agent, code === 0);
           changed();
         });
-        await lookAfter();
+        await lookAfterInstaller(agent, false);
         return { ...failed("timed-out"), ...during };
       }
       if (!ended.started) {
@@ -1913,7 +1925,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       if (ended.signal !== null || ended.code === null || lock.unsure.includes(ended.code)) {
         // An end the engine can't tell from the lock tool's own, or not normal: its writer may
         // still run.
-        await lookAfter();
+        await lookAfterInstaller(agent, false);
         return ended.code === LOCK_BUSY
           ? failed("busy")
           : { ...failed("installer-failed"), ...during };
@@ -1922,7 +1934,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       release();
       // The lock tool started nothing.
       if (lock.neverStarted.includes(ended.code)) return failed("cannot-start");
-      const after = await lookAfter();
+      const after = await lookAfterInstaller(agent, ended.code === 0);
       return ended.code === 0 ? after : { ...failed("installer-failed"), ...during };
     } finally {
       installersRunning.delete(agent);
@@ -1971,8 +1983,19 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return failed("cannot-start");
     }
     const launch = (scoped: boolean) => scriptLaunch(start, script, scoped);
-    const after = await runInstaller(start, clear, launch, clean, began, script);
+    let after = await runInstaller(start, clear, launch, clean, began, script);
     if ("result" in after) return after;
+    if (after.state === "not-found") {
+      // A program can be there only a moment after its installer's end: once more, then it's missing.
+      let cancel = (): void => {};
+      const settled = new Promise<void>((resolve) => {
+        cancel = clock.after(INSTALL_SETTLE_MS, resolve);
+      });
+      await Promise.race([settled, shut]);
+      cancel();
+      if (closed) return failed("cannot-start");
+      after = await lookAfterInstaller(agent, false);
+    }
     return after.state === "not-found" ? failed("still-not-found") : { result: "installed" };
   };
 
