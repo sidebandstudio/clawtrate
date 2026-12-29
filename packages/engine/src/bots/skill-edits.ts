@@ -5,7 +5,13 @@
 // programs look; nothing outside the bot's folder is opened.
 import { readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { addSkillFile, linkAfterSkillEdit, ownSkillFiles, readBotFile } from "./index.ts";
+import {
+  addSkillFile,
+  linkAfterSkillEdit,
+  ownSkillFiles,
+  readBotFile,
+  skillMade,
+} from "./index.ts";
 import { asMessage, BotError, entryAt, isNewPlainName, walk } from "./files.ts";
 import { undoLearned } from "./learned.ts";
 import { joinSkill } from "./skill-file.ts";
@@ -85,18 +91,44 @@ export function addSkill(
   linkAfterSkillEdit(root, id, noLinkAt);
 }
 
-/**
- * Archives the bot's skill `name` of its `skills/` at `at`, as Undo of a made skill does: its folder
- * to `archive/skills/<name>-<time>`, and the engine's links to it go. Answers the archived folder's
- * name, which `restoreSkill` takes.
- */
-export function removeSkill(root: string, id: string, name: string, at: number): string {
+/** The steps as the person saw them, with the folder's identity where the disk gives it. */
+export type ListedSkillRemoval = { hash: string; made?: string };
+
+export function skillToArchive(
+  root: string,
+  id: string,
+  name: string,
+  listed?: ListedSkillRemoval,
+) {
   const path = `skills/${name}/SKILL.md`;
   if (!isSkillName(name) || ownSkillFiles(root, id, [name])[0] !== path) {
     throw new BotError("not-found", "that bot has no such skill in its skills folder");
   }
   const { hash } = readBotFile(root, id, path);
   if (hash === null) throw new BotError("not-found", "that bot has no such skill");
+  if (
+    listed &&
+    (listed.hash !== hash ||
+      (listed.made !== undefined && listed.made !== skillMade(root, id, path)))
+  ) {
+    throw new BotError("changed", "the skill changed");
+  }
+  return { path, hash };
+}
+
+/**
+ * Archives the bot's skill `name` of its `skills/` at `at`, as Undo of a made skill does: its folder
+ * to `archive/skills/<name>-<time>`, and the engine's links to it go. Answers the archived folder's
+ * name, which `restoreSkill` takes.
+ */
+export function removeSkill(
+  root: string,
+  id: string,
+  name: string,
+  at: number,
+  listed?: ListedSkillRemoval,
+): string {
+  const { path, hash } = skillToArchive(root, id, name, listed);
   undoLearned(root, id, { name, path, change: "made", hash, before: null }, at);
   return `${name}-${Math.floor(at)}`;
 }

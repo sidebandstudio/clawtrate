@@ -24,11 +24,12 @@ export const lastRunFailed = (task: Pick<Task, "status" | "waitsForReset">): boo
  * stay open without their run.
  */
 export const endsWithEngine = (
-  task: Pick<Task, "status" | "asking" | "liveHiddenQuestion">,
+  task: Pick<Task, "status" | "asking" | "liveHiddenQuestion" | "liveApproval">,
 ): boolean =>
   task.status === "running" ||
   (task.status === "waiting" &&
     (task.liveHiddenQuestion === true ||
+      task.liveApproval === true ||
       (task.asking?.live === true && task.asking.kind === "approval")));
 
 /** Whether the task waits for the person: on a request of its run, or with one of these. */

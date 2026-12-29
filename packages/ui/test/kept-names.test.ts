@@ -24,8 +24,10 @@ const writes = sources.flatMap(({ file, code }) =>
 
 const COPIED = [
   "apps/open-apps.ts storage().setItem(key",
+  "apps/entry-copy.ts localStorage.setItem(name",
   "Composer.tsx localStorage.setItem(key",
   "bots/BotKnowledge.tsx usePageDraft(DRAFT",
+  "bots/BotSkills.tsx usePageDraft(EDIT_DRAFT",
   "bots/BotSkills.tsx usePageDraft(SKILL_DRAFT",
   "bots/Instructions.tsx localStorage.setItem(STORED + key",
   "bots/bot-forms.ts keepWords(LEGACY(on)",
@@ -40,6 +42,7 @@ const COPIED = [
   "cards/kept-answers.ts keepWords(at(key)",
   "draft-chips.ts localStorage.setItem(keptAt(key)",
   "kept-drafts.ts writeDraft(WORDS + key",
+  "routines/kept.ts writeDraft(at",
   "secret-draft.ts writeEntry(key",
   "Composer.tsx writeEntry(now",
   "Composer.tsx writeEntry(was",
@@ -52,10 +55,12 @@ const COPIED = [
   "draft-answers.ts keptAnswers(key",
   "draft-why.ts storage().setItem(keptAt(key)",
   "hand-to.ts localStorage.setItem(keptAt(key)",
+  "kept-drafts.ts storage().setItem(name",
   "kept-drafts.ts storage().setItem(ENTRY + key",
   "kept-drafts.ts storage().setItem(WORDS_ALONE + key",
   "kept-drafts.ts storage().setItem(arrivedMark(key)",
   'kept-drafts.ts storage().setItem(partAt("-app", key)',
+  'kept-drafts.ts storage().setItem(partAt("-hand-to", key)',
   "kept-drafts.ts store.setItem(arrivedMark(from)",
   "kept-drafts.ts store.setItem(partAt(part, from)",
   "kept-drafts.ts store.setItem(partAt(part, to)",
@@ -146,12 +151,13 @@ it("#6853: all that is kept on this device is named here, as in the copy or with
 const NAMES = {
   copied: [
     ...["", "-app", "-arrived", "-chips", "-engine-files", "-entry", "-file-order", "-files"],
-    ...["-hand-to", "-held-files", "-private-files", "-quotes", "-tasks", "-why"],
+    ...["-hand-to", "-held-files", "-private-files", "-quotes", "-tasks", "-unread-files", "-why"],
   ].map((part) => `clawtrate.draft${part}.engine:e1|t1`),
   "copied, of its own shape": [
     "clawtrate.draft-sending.engine:e1|t1|s1",
     'clawtrate.draft.["engine:e1","wren","t1","m1"]',
     "clawtrate.draft.engine:e1|knowledge:wren",
+    'clawtrate.draft.engine:e1|routine-form|["e1","wren","routine","r1"]',
     "clawtrate.draft.kept/engine:e1|new-app",
     "clawtrate.draft.kept/engine:e1|new-bot|f1",
     "clawtrate.draft.kept/engine:e1|t1|page-edits",
