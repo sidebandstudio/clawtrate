@@ -990,11 +990,13 @@ export class EngineRecord {
       .get(id);
     // No move: the original was already gone.
     if (!move) return answer(true);
+    const removed = (payload: Payload) =>
+      payload.status === "removed" || payload.alreadyRemoved === true;
     const report = reportCommandId(String(move.effect_id));
     if (move.status !== "pending" && move.status !== "running") {
       const settled = log.eventsOfCommand(this.#db, report);
       return answer(
-        settled.some((event) => event.kind === "bot.settled" && event.payload.status === "removed"),
+        settled.some((event) => event.kind === "bot.settled" && removed(event.payload)),
       );
     }
     const { botId, removalSequence } = JSON.parse(String(move.payload_json)) as Payload;
@@ -1005,7 +1007,7 @@ export class EngineRecord {
       if (!purged && (event.kind !== "bot.settled" || event.commandId !== report)) return;
       stop();
       signal.removeEventListener("abort", stop);
-      answer(purged || event.payload.status === "removed");
+      answer(purged || removed(event.payload));
     });
     signal.addEventListener("abort", stop, { once: true });
   }

@@ -14,7 +14,8 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import * as skills from "../../src/bots/skills.ts";
-import { claim, laneHeads, MAX_ATTEMPTS, recoverRunning } from "../../src/effects.ts";
+import { claim, laneHeads, MAX_ATTEMPTS, recoverRunning, settle } from "../../src/effects.ts";
+import { reportCommandId } from "../../src/worker.ts";
 import {
   botEffectHandlers,
   botReaders,
@@ -552,6 +553,46 @@ it.each([
     expect(record.shell().connections?.[0]?.grants).toEqual([]);
   },
 );
+
+it("#7246: Undo counts an ordinary removal that finished first, also on a repeated receipt", async () => {
+  const path = recordPath();
+  const botsRoot = tempDir("bots-");
+  const record = testRecord(path, { botsRoot });
+  putBack(botsRoot, true);
+  const db = new DatabaseSync(path);
+  try {
+    const botId = BOT_ID;
+    const sequence = record.view((s) => s.bot(botId)!.botSequence);
+    commit(record, "bot.remove", { botId }, "ordinary");
+    commit(record, "bot.remove", { botId }, "undo");
+    // Give the second move the generation checked by import.undo.bot.
+    db.prepare(
+      "UPDATE effects SET payload_json = json_set(payload_json, '$.removalSequence', ?) WHERE command_id = 'undo'",
+    ).run(sequence);
+    const answers: boolean[] = [];
+    const wait = () =>
+      record.afterImportRemoval("undo", new AbortController().signal, (removed) =>
+        answers.push(removed),
+      );
+    wait();
+    for (const queued of laneHeads(db)) {
+      const move = claim(db, queued.effectId, T0)!;
+      const report = await botEffectHandlers(record, botsRoot)["bot.remove"]!(move);
+      commit(record, "bot.settle", report!.payload, reportCommandId(move.effectId));
+      settle(db, move.effectId, "succeeded", T0);
+    }
+    wait();
+    expect(answers).toEqual([true, true]);
+    expect(record.view((s) => s.bot(botId))).toMatchObject({
+      status: "removed",
+      removedEntry: `${botId}-${T0}`,
+      pending: 0,
+      failure: null,
+    });
+  } finally {
+    db.close();
+  }
+});
 
 it("#7246: a delayed Undo neither moves nor settles a replacement after closing sessions", async () => {
   const path = recordPath();
