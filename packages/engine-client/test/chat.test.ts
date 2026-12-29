@@ -92,6 +92,47 @@ describe("chat on the engine", () => {
     requests.fail();
   });
 
+  it("#5718: a scoped yes echoes the displayed folder as one use on the wire, never a generic always", async () => {
+    const command = vi.fn();
+    const readScope = { kind: "read_folder", path: "/work/May" } as const;
+    const request = {
+      id: "read",
+      turnId: "run",
+      kind: "approval",
+      status: "open",
+      action: { kind: "tool", tool: "Read", readScope },
+      options: [
+        { id: "allow_once", label: "Allow once" },
+        { id: "decline", label: "Decline" },
+      ],
+    };
+    const viewer = {
+      client: { command, record: () => ({ requests: [request] }) },
+      mine: (key: string) => key,
+    } as unknown as Viewer;
+    const yes = {
+      type: "resolveApproval",
+      key: "task",
+      approvalId: "run:read",
+      decision: "allow-always",
+      expiresInDays: null,
+    } as const;
+    await expect(TASK_COMMANDS.resolveApproval(yes, viewer)).rejects.toThrow();
+    await expect(
+      TASK_COMMANDS.resolveApproval({ ...yes, readScope: { ...readScope, path: "/work" } }, viewer),
+    ).rejects.toThrow();
+    await TASK_COMMANDS.resolveApproval({ ...yes, readScope }, viewer);
+    expect(command).toHaveBeenCalledWith("request.answer", {
+      turnId: "run",
+      requestId: "read",
+      answer: { optionId: "allow_once", readScope },
+    });
+    Object.assign(request, { action: { kind: "tool", tool: "Read", exact: true } });
+    await expect(TASK_COMMANDS.resolveApproval({ ...yes, readScope }, viewer)).rejects.toThrow();
+    await expect(TASK_COMMANDS.resolveApproval(yes, viewer)).rejects.toThrow();
+    expect(command).toHaveBeenCalledTimes(1);
+  });
+
   it("#3348: the Allow button and the live card must agree about installing Clawtrate", async () => {
     const command = vi.fn();
     const action = {

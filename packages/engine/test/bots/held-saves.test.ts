@@ -307,7 +307,7 @@ it.each(["EBUSY", "EACCES", "ENOSPC"])(
     expect(e.read()).toBe(before);
     const reason =
       code === "ENOSPC"
-        ? "Bot bot-1: ENOSPC."
+        ? "The computer your bots live on is full. Make some room there, then try again."
         : "The memory didn't change, but its archive still has a copy. Close any program using either file and try again.";
     expect(await saved).toMatchObject({ ok: false, reason });
   },

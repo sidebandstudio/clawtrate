@@ -11,9 +11,11 @@ import { ENGINE_ID, MIGRATIONS, migrateTo, openDatabase } from "../src/schema.ts
 import type { Scope } from "../src/wire/frames.ts";
 
 const BEFORE_WIDGETS = "DROP TABLE widgets; ALTER TABLE devices DROP COLUMN shows_widgets;";
+const BEFORE_SKIP = `${BEFORE_WIDGETS} ALTER TABLE check_ins DROP COLUMN skip_at;
+  ALTER TABLE check_ins DROP COLUMN skip_through;
+  ALTER TABLE check_ins DROP COLUMN moved_through;`;
 /** Routines kept no files before `ROUTINE_FILES_MIGRATION`. */
-export const BEFORE_ROUTINE_FILES =
-  BEFORE_WIDGETS + " DROP TABLE check_in_files; ALTER TABLE files DROP COLUMN for_routine;";
+export const BEFORE_ROUTINE_FILES = `${BEFORE_SKIP} DROP TABLE check_in_files; ALTER TABLE files DROP COLUMN for_routine;`;
 /** No message named the app it was written from. */
 const BEFORE_APP_MESSAGES = `${BEFORE_ROUTINE_FILES} ALTER TABLE messages DROP COLUMN app_id;`;
 /** No app was kept before its migration (`APPS_MIGRATION`). */
