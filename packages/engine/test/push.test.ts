@@ -977,6 +977,318 @@ const parsed = (sender: StandInSender) =>
   sender.bodies.map((body) => JSON.parse(body) as Record<string, string>);
 
 describe("notifications to a closed device", () => {
+  async function activityPhone() {
+    const sender = await standInSender();
+    const clock = manualClock();
+    const record = testRecord();
+    const options = { clock, push: { url: sender.url } };
+    const server = await serve(record, options);
+    const me = await owner(server.port);
+    const phone = await closedDevice(server.port, me, ADDRESS, {
+      activityStart: "start",
+      offKinds: ["finished", "failed"],
+    });
+    const commit = (kind: string, payload: Frame) => {
+      const result = record.commit({ id: String(++ids), kind, payload, at: clock.now() });
+      expect(result.receipt.status, result.receipt.error ?? kind).toBe("accepted");
+      return result;
+    };
+    const begin = (taskId = commit("task.create", { botId: "bot-1" }).receipt.made[0]!) => {
+      const messageId = commit("message.send", { taskId, text: "Hi" }).receipt.made[0]!;
+      const turnId = record.view((state) => state.turnOfMessage(messageId))!.id;
+      const on = { turnId, subscriptionId: "codex", folder: "folder" };
+      commit("turn.begin", on);
+      clock.advance(30_000);
+      return { taskId, turnId, on };
+    };
+    const attach = async (turnId: string, address = "live", stay = false) => {
+      const peer = await connect(server.port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: phone.token });
+      expect(await peer.next()).toMatchObject({ t: "welcome" });
+      expect(await ask(peer, "call", "device.activity.set", { turnId, address })).toEqual({
+        value: null,
+      });
+      if (!stay) await closeDevice(me, { peer, id: phone.id });
+    };
+    return { begin, attach, sender, server, clock, record, commit, options };
+  }
+
+  it("#108: a resumed run keeps its activity and an end during recovery reaches it", async () => {
+    const { begin, attach, sender, server, clock, record, commit, options } = await activityPhone();
+    const first = begin();
+    await sender.received(1);
+    await attach(first.turnId);
+    const second = begin();
+    await sender.received(2);
+    await attach(second.turnId, "second");
+    commit("turn.hand", { turnId: second.turnId });
+    await server.close();
+    commit("turns.recover", {});
+    expect(record.view((state) => state.turn(second.turnId)?.status)).toBe("stopped");
+    await serve(record, options);
+    expect(commit("turn.resume", first.on).events[0]?.kind).toBe("turn.resumed");
+    await vi.waitFor(() =>
+      expect(parsed(sender)[2]).toMatchObject({
+        address: "second",
+        turnId: second.turnId,
+        event: "end",
+        state: "stopped",
+      }),
+    );
+    clock.advance(30_000);
+    commit("turn.end", { turnId: first.turnId, status: "finished" });
+    await vi.waitFor(() =>
+      expect(parsed(sender)[3]).toMatchObject({
+        address: "live",
+        turnId: first.turnId,
+        event: "end",
+        state: "done",
+      }),
+    );
+    expect(parsed(sender).filter((body) => body.event === "start")).toHaveLength(2);
+  });
+
+  it("#108: late tokens for successive runs in one chat attach to their own turns", async () => {
+    const { begin, attach, sender, commit } = await activityPhone();
+    const first = begin();
+    await sender.received(1);
+    commit("turn.end", { turnId: first.turnId, status: "finished" });
+    const second = begin(first.taskId);
+    await sender.received(2);
+    await attach(second.turnId, "second");
+    await attach(first.turnId, "first");
+    await vi.waitFor(() =>
+      expect(parsed(sender)[2]).toMatchObject({
+        turnId: first.turnId,
+        address: "first",
+        event: "end",
+      }),
+    );
+    commit("turn.end", { turnId: second.turnId, status: "finished" });
+    await vi.waitFor(() =>
+      expect(parsed(sender)[3]).toMatchObject({
+        turnId: second.turnId,
+        address: "second",
+        event: "end",
+      }),
+    );
+  });
+
+  it("#108: losing a start address leaves an earlier run's update address usable", async () => {
+    const { begin, attach, sender, record, commit } = await activityPhone();
+    const { turnId } = begin();
+    await sender.received(1);
+    await attach(turnId);
+    sender.answerNext(410);
+    begin();
+    await vi.waitFor(() =>
+      expect(record.deviceRows().all()[0]!.pushChoices?.activityStart).toBeUndefined(),
+    );
+    commit("turn.end", { turnId, status: "finished" });
+    await vi.waitFor(() =>
+      expect(parsed(sender)[2]).toMatchObject({ address: "live", event: "end", turnId }),
+    );
+  });
+
+  it("#108: a gone update address waits for a replacement without starting twice", async () => {
+    const { begin, attach, sender, record, commit } = await activityPhone();
+    const { turnId } = begin();
+    await sender.received(1);
+    await attach(turnId, "live", true);
+    sender.answerNext(410);
+    commit("turn.request", {
+      turnId,
+      requestId: "wait",
+      kind: "question",
+      status: "open",
+      prompt: "Which?",
+      options: [],
+    });
+    await vi.waitFor(() =>
+      expect(parsed(sender).some((body) => body.state === "needsYou")).toBe(true),
+    );
+    await vi.waitFor(() =>
+      expect(record.deviceRows().all()[0]!.pushChoices?.activities?.[0]).toEqual({
+        turnId,
+        since: 0,
+        sent: "working",
+      }),
+    );
+    await attach(turnId, "fresh", true);
+    await vi.waitFor(() =>
+      expect(parsed(sender).at(-1)).toMatchObject({ address: "fresh", state: "needsYou" }),
+    );
+  });
+
+  it("#108: the end supersedes a failed update and is retried after throttling", async () => {
+    const { begin, attach, sender, clock, commit } = await activityPhone();
+    const { turnId } = begin();
+    await sender.received(1);
+    await attach(turnId, "live", true);
+    sender.answerNext(503);
+    commit("turn.request", {
+      turnId,
+      requestId: "wait",
+      kind: "question",
+      status: "open",
+      prompt: "Which?",
+      options: [],
+    });
+    await settle();
+    expect(parsed(sender).some((body) => body.state === "needsYou")).toBe(true);
+    sender.answerNext(429);
+    commit("turn.end", { turnId, status: "finished" });
+    await settle();
+    clock.advance(60_000);
+    await settle();
+    expect(
+      parsed(sender)
+        .filter((body) => body.event)
+        .map((body) => body.state),
+    ).toEqual(["working", "needsYou", "done", "done"]);
+  });
+
+  it("#108: simultaneous ends that find the activity pool busy are delivered later", async () => {
+    const { begin, attach, sender, clock, commit } = await activityPhone();
+    const turns: string[] = [];
+    for (let n = 0; n < 5; n++) {
+      const { turnId } = begin();
+      turns.push(turnId);
+      await sender.received(n + 1);
+      await attach(turnId, "live-" + n);
+    }
+    for (const turnId of turns) commit("turn.end", { turnId, status: "finished" });
+    const ends = () =>
+      parsed(sender)
+        .filter((body) => body.event === "end")
+        .map((body) => body.turnId);
+    await vi.waitFor(() => expect(ends()).toHaveLength(4));
+    clock.advance(1000);
+    await vi.waitFor(() => expect(ends().sort()).toEqual([...turns].sort()));
+  });
+
+  it("#108: a lost start response never causes a second start, even after restart", async () => {
+    const { begin, sender, clock, server, record, commit, options } = await activityPhone();
+    sender.answerNext("lost");
+    const { on } = begin();
+    await sender.received(1);
+    await settle();
+    clock.advance(60_000);
+    await server.close();
+    commit("turns.recover", {});
+    await serve(record, options);
+    commit("turn.resume", on);
+    clock.advance(30_000);
+    await settle();
+    expect(sender.bodies).toHaveLength(1);
+  });
+
+  it("#108: a full pool of widget pushes leaves every alert slot free", async () => {
+    const bodies: Frame[] = [];
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((_, init) => {
+      bodies.push(JSON.parse(String(init?.body)) as Frame);
+      return new Promise<Response>(() => {});
+    });
+    onTestFinished(() => fetch.mockRestore());
+    const notifier = createPushNotifier({
+      url: "https://sender.invalid",
+      clock: manualClock(),
+      gone: () => {},
+      kept: () => undefined,
+    });
+    onTestFinished(() => notifier.close());
+    for (let i = 0; i < PUSH_MAX_IN_FLIGHT; i++) void notifier.post({ address: "widget" });
+    notifier.notify(
+      Array.from({ length: PUSH_MAX_IN_FLIGHT }, (_, i) => ({
+        id: String(i),
+        address: "alert",
+        key: null,
+      })),
+      { engineId: "engine", taskId: "task", botId: "bot", kind: "approval" },
+    );
+    expect(bodies.filter((body) => body.kind === "approval")).toHaveLength(PUSH_MAX_IN_FLIGHT);
+  });
+
+  it("#7457: retries only the newest widget snapshot after throttling, failure or a lost answer", async () => {
+    const sender = await standInSender();
+    const record = testRecord(undefined, {
+      deciders: {
+        change: () => ({ events: [{ kind: "widget.changed", payload: {} }], effects: [] }),
+      },
+      projectors: { "widget.changed": () => {} },
+    });
+    const clock = manualClock();
+    const key = phoneKey();
+    let name = "First";
+    const widgets = () => [
+      {
+        id: "one",
+        botId: "bot-1",
+        taskId: "task",
+        widget: {
+          name,
+          tint: "green" as const,
+          fill: "plain" as const,
+          asOf: 0,
+          moments: [],
+        },
+      },
+    ];
+    const { port } = await serve(record, { clock, push: { url: sender.url, widgets } });
+    const me = await owner(port);
+    await closedDevice(port, me, ADDRESS, { widgets: "widget", key: key.key });
+    const change = () =>
+      record.commit({ id: String(++ids), kind: "change", payload: {}, at: clock.now() });
+    for (const answer of [429, 503, "lost"] as const) {
+      const before = sender.bodies.length;
+      sender.answerNext(answer);
+      change();
+      await sender.received(before + 1);
+      await settle();
+      name = String(answer);
+      clock.advance(59_999);
+      expect(sender.bodies).toHaveLength(before + 1);
+      clock.advance(1);
+      await vi.waitFor(() => expect(sender.bodies).toHaveLength(before + 2));
+      expect(JSON.parse(key.open(parsed(sender).at(-1)!.sealed!))).toEqual({ widgets: widgets() });
+      await settle();
+      clock.advance(60_000);
+    }
+  });
+
+  it("#7457: clearing or revoking a phone cancels its pending widget timer", async () => {
+    const sender = await standInSender();
+    const record = testRecord(undefined, {
+      deciders: {
+        change: () => ({ events: [{ kind: "widget.changed", payload: {} }], effects: [] }),
+      },
+      projectors: { "widget.changed": () => {} },
+    });
+    const clock = manualClock();
+    const after = clock.after;
+    const cancellations: ReturnType<typeof vi.fn>[] = [];
+    clock.after = (ms, fn) => {
+      const cancel = vi.fn(after(ms, fn));
+      if (ms === 60_000) cancellations.push(cancel);
+      return cancel;
+    };
+    const { port } = await serve(record, { clock, push: { url: sender.url, widgets: () => [] } });
+    const me = await owner(port);
+    const phone = await pairDevice(port, me);
+    for (const clear of [true, false]) {
+      await ask(phone.peer, "call", "device.push.set", {
+        address: ADDRESS,
+        widgets: "widget",
+        key: phoneKey().key,
+      });
+      const before = cancellations.length;
+      record.commit({ id: String(++ids), kind: "change", payload: {}, at: clock.now() });
+      if (clear) await ask(phone.peer, "call", "device.push.clear");
+      else await ask(me, "call", "device.revoke", { deviceId: phone.id });
+      expect(cancellations[before]).toHaveBeenCalledOnce();
+    }
+  });
+
   it("#7457: an old sender pauses new pushes for this phone until it registers again", async () => {
     const sender = await standInSender();
     const record = testRecord(undefined, {
@@ -1056,7 +1368,12 @@ describe("notifications to a closed device", () => {
     const again = await connect(engine.port);
     again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: phone.token });
     expect(await again.next()).toMatchObject({ t: "welcome" });
-    expect(await ask(again, "call", "device.activity.set", { taskId, address: "live" })).toEqual({
+    expect(
+      await ask(again, "call", "device.activity.set", { taskId, address: "live" }),
+    ).toHaveProperty("refused");
+    expect(
+      await ask(again, "call", "device.activity.set", { turnId: payload.turnId, address: "live" }),
+    ).toEqual({
       value: null,
     });
     await sender.received(2);

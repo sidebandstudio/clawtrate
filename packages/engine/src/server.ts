@@ -927,7 +927,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     rows: record.deviceRows(),
     clock,
     ended: (ids, gone, removed) => {
-      for (const id of ids) marks.requests.end(id, "gone");
+      for (const id of ids) {
+        marks.requests.end(id, "gone");
+        screens?.forget(id);
+      }
       closeDevices((id) => ids.includes(id), removed);
       programs?.endSignInsBy(ids);
       sessionsChanged?.();
@@ -1109,6 +1112,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return screens?.set(caller.deviceId, payload)
         ? { value: null }
         : { refused: "That Live Activity can't be updated." };
+    },
+    "device.push.set"(payload, caller) {
+      const answered = ownDeviceCalls["device.push.set"]!(payload, caller);
+      if ("value" in answered && caller.deviceId && !payload.activityStart)
+        screens?.forgetActivities(caller.deviceId);
+      return answered;
     },
     "device.push.clear"(payload, caller) {
       const answered = ownDeviceCalls["device.push.clear"]!(payload, caller);
@@ -4809,6 +4818,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       queueClosed(event.taskId);
   });
 
+  screens?.restore();
   const unsubscribePrograms = programs?.subscribe(queueShell);
   const unsubscribeTunnel = tunnel?.subscribe(queueShell);
   const unsubscribeLan = lan?.subscribe(queueShell);

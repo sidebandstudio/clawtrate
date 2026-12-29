@@ -24,7 +24,7 @@ import { pushKeyFrom, type PushKey } from "./brief.ts";
 import { MARK_WORDS } from "./mark-words.ts";
 import type { PersonCode } from "./invites.ts";
 import type { MarkWays } from "./mark.ts";
-import { pushChoicesFrom, type PushChoices } from "./push.ts";
+import { pushChoicesFrom, type KeptActivity, type PushChoices } from "./push.ts";
 import type { Standing } from "./roles.ts";
 import type { DeviceRows, Joined } from "./rows.ts";
 
@@ -354,6 +354,7 @@ export interface Devices {
    * about its notifications and the key for its briefs; false for no such session.
    */
   setPush(id: string, address: string | null, choices?: PushChoices, key?: PushKey | null): boolean;
+  keepActivity(id: string, turnId: string, keep?: KeptActivity): void;
   /** The live sessions that keep a push address, with it, their choices, their key and scopes. */
   pushTargets(): {
     id: string;
@@ -905,6 +906,8 @@ export function createDevices(options: DevicesOptions): Devices {
       // An address alone keeps no choices and no key, as before the device could give them.
       const choices =
         address === null || given === undefined || Object.keys(given).length === 0 ? null : given;
+      if (choices?.activityStart && session.pushChoices?.activities)
+        choices.activities = session.pushChoices.activities;
       const key = address === null ? null : givenKey;
       // The same address, choices and key again write nothing.
       const same =
@@ -919,6 +922,16 @@ export function createDevices(options: DevicesOptions): Devices {
       session.pushKey = key;
       rows.setPush(id, address, choices, key);
       return true;
+    },
+    keepActivity(id, turnId, keep) {
+      const session = sessions.get(id);
+      const choices = session?.pushChoices;
+      if (!session || !choices) return;
+      const activities = (choices.activities ?? []).filter((each) => each.turnId !== turnId);
+      if (keep) activities.push(keep);
+      if (activities.length) choices.activities = activities;
+      else delete choices.activities;
+      rows.setPush(id, session.pushAddress, choices, session.pushKey);
     },
     pushTargets: () =>
       live().flatMap(({ id, pushAddress: address, pushChoices: choices, pushKey: key, scopes }) =>
