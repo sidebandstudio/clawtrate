@@ -1478,6 +1478,17 @@ export const Rail = memo(function Rail({
   // "All N bots": the bot list takes the rail. Not in the rail of pictures, Settings or the search.
   const allBots = useAllBots(pictures || settings || query !== null);
 
+  const draggable = !needle && !allBots.needle && roster.editable;
+  const { drag, onPointerDown: onDragDown } = useRowDrag({
+    enabled: draggable,
+    root: listRef,
+    onStart: () => {
+      setTip(null);
+      setMenu(null);
+    },
+    onDrop: (...args) => moveBot(...args),
+  });
+
   // One whose session ended isn't offline: no retry works, and its card or page connects it again.
   const offlineHomes = botHomes?.filter((home) => !home.connected && !home.ended) ?? [];
   const {
@@ -1488,6 +1499,7 @@ export const Rail = memo(function Rail({
   } = useAtList(
     offlineHomes.map((home) => home.id),
     !settings && query === null && !inert,
+    drag !== null,
   );
   const holding = atList || menu !== null;
   const recorded = useMemo(
@@ -2487,15 +2499,6 @@ export const Rail = memo(function Rail({
     const listed = arranged.list.findIndex((bot) => bot.id === id);
     return listed === -1 ? null : { group: "list", index: listed, count: arranged.list.length };
   };
-  const { drag, onPointerDown: onDragDown } = useRowDrag({
-    enabled: !matches && !allBots.needle && roster.editable,
-    root: listRef,
-    onStart: () => {
-      setTip(null);
-      setMenu(null);
-    },
-    onDrop: moveBot,
-  });
   const preview = useChatPreview(selection, settings || !!drag || inert);
   useRowMoves(listRef);
 
@@ -3224,8 +3227,6 @@ export const Rail = memo(function Rail({
     event.preventDefault();
     showBotMenu(bot, event.currentTarget, event.clientX, event.clientY);
   };
-
-  const draggable = !matches && !allBots.needle && roster.editable;
 
   /** A bot's tasks with its main conversation among them, listed or not yet. */
   const withMain = (bot: Bot) => {

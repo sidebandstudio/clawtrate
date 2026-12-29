@@ -20,6 +20,7 @@ import { LINK_WORDS } from "../src/chat-links.ts";
 import { onLinkWords, takeLinkWords } from "../src/link-words.ts";
 import { OtherComputerSheetProvider } from "../src/OtherComputer.tsx";
 import { Rail } from "../src/Rail.tsx";
+import * as rowDrag from "../src/row-drag.ts";
 import { useSelection } from "../src/selection.ts";
 import { IDENTITY_WAIT_MS } from "../src/stamp.ts";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
@@ -434,6 +435,21 @@ describe("A chat link taken while another computer connects", () => {
     expect(offlineRows(app.tree)).toHaveLength(0);
     await listEvent(app.tree, "onPointerLeave");
     expect(offlineRows(app.tree)).toHaveLength(2);
+  });
+
+  it("#7563: a resting drag holds the Retry row until the bot is put down", async () => {
+    const drag = vi.spyOn(rowDrag, "useRowDrag");
+    drag.mockReturnValue({ drag: { id: "otto", group: "list" }, onPointerDown() {} });
+    const app = await launch(windowOn("here", "connected"));
+    await listEvent(app.tree, "onPointerMove");
+    await app.step(windowOn("here", "connecting"));
+    await app.wait(2000);
+    expect(offlineRows(app.tree)).toHaveLength(0);
+    await listEvent(app.tree, "onPointerLeave");
+    expect(offlineRows(app.tree)).toHaveLength(0);
+    drag.mockReturnValue({ drag: null, onPointerDown() {} });
+    await app.step(windowOn("here", "connecting"));
+    expect(offlineRows(app.tree)).toHaveLength(1);
   });
 
   it("#7077: an offline row appears even under a resting mouse and further updates do not defer it", async () => {
