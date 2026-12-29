@@ -278,7 +278,7 @@ it("#6698: a copy is made with the files of the routine it copies, never quietly
   await view.press("Try again");
   await view.reads[1]!.answer(PLANS);
   // Once read, whether its bot can run with them is asked before a save.
-  await act(async () => vi.runAllTimers());
+  await act(async () => void vi.runAllTimers());
   await view.press("Create routine");
   expect(view.writes("createRoutine")).toMatchObject([
     { input: { name: "Stock copy", files: PLANS } },
@@ -322,19 +322,19 @@ it("#6698: a copied file its bot can't run with is asked about once it is read, 
   const target = { mode: "new", botId: "otto", from: copy, copyOf: from } as const;
   const why = "Otto may have seen your Gmail, so it can't run on Free One. Choose another model.";
   const view = await shown(stateOf([from]), {}, target, { why, files: ["p2"] });
-  await act(async () => vi.runAllTimers());
+  await act(async () => void vi.runAllTimers());
   // Nothing of the files is said, or asked, before which they are is known.
   expect(view.writes("readRoutineFiles").filter((each) => "files" in each)).toEqual([]);
   await view.reads[0]!.answer(PLANS);
-  await act(async () => vi.runAllTimers());
+  await act(async () => void vi.runAllTimers());
   expect(view.writes("readRoutineFiles").at(-1)).toMatchObject({ files: ["p1", "p2"] });
   expect(view.said("files")).toContain(why);
   await view.press("Create routine");
-  await act(async () => vi.runAllTimers());
+  await act(async () => void vi.runAllTimers());
   expect(view.writes("createRoutine")).toEqual([]);
   // The one it is about goes, by its id, and the other of that name stays.
   await view.press("Remove Plan.pdf (91 KB)");
-  await act(async () => vi.runAllTimers());
+  await act(async () => void vi.runAllTimers());
   await view.press("Create routine");
   expect(view.writes("createRoutine")).toMatchObject([{ input: { files: [PLANS[0]] } }]);
 });

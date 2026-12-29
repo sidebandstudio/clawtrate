@@ -169,7 +169,7 @@ test.describe("1440", () => {
     const row = view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" });
     await row.locator(".r-row-main").click();
     await expect(files(page)).toContainText(
-      "Couldn't read the files. The gateway didn't answer in time.",
+      "Couldn't read the files. The engine didn't confirm it.",
     );
     await expect(files(page).getByRole("button", { name: "Try again" })).toBeVisible();
     await editor(page).getByLabel("Name").fill("Daily digest");
