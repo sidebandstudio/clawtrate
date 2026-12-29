@@ -3797,11 +3797,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
-  /** The subscriptions whose own sign-in is ready on this engine's computer now. */
+  /** The subscriptions signed in on this engine's computer now, also one that needs a paid plan. */
   const readyHere = (): string[] =>
     record
       .shell(clock.now())
-      .subscriptions.filter((each) => programs?.signInOf(each)?.state === "ready")
+      .subscriptions.filter((each) => {
+        const state = programs?.signInOf(each)?.state;
+        return state === "ready" || state === "needs-plan";
+      })
       .map((each) => each.id);
   /**
    * What `bot.relocate` finds where it would move a bot, as the command comes: for a machine bots work

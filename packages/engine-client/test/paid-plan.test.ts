@@ -58,3 +58,26 @@ it("#7464: only apps that understand a missing paid plan get that state in Setup
     );
   expect(JSON.stringify(sent)).not.toContain("needs-plan");
 });
+
+it("#7464: a bot can be brought to a signed-in account that needs a paid plan", async () => {
+  const claude = Object.assign(new ScriptedAgent({ turns: [] }), {
+    look: async (): Promise<AgentLook> => ({ found: true, signedIn: true, noPlanNamed: true }),
+  });
+  const { address } = await engine([], { agents: new Map([["claude", claude]]) });
+  const { client } = await peer(address, { showsNeedsPlan: true });
+  await connected(client);
+  const created = await client.command("bot.create", {
+    ...{ name: "Wren", job: "", picture: null, agent: "claude", subscription: "claude" },
+  });
+  const work = await client.command("subscription.add", { agent: "claude", name: "Work" });
+  const [botId, subscription] = [created.made[0]!, work.made[0]!];
+  expect(await client.call("agents.look", { subscription, fresh: true })).toMatchObject({
+    state: "needs-plan",
+  });
+  await client.command("bot.relocate", { botId, worksOn: null, subscription });
+  await until(client, ({ accounts }) =>
+    accounts.bindings.some(
+      (row) => row.botId === botId && row.account === `claude:${subscription}`,
+    ),
+  );
+});
