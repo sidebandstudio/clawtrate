@@ -1857,6 +1857,39 @@ it("#7457: only the newest finished run shows the widget, small first, with the 
   await act(async () => drawn.renderer.unmount());
 });
 
+it("#7457: the card offers a size even when it first appears in a later moment", async () => {
+  const { client, drawn } = await widgetChat();
+  await act(async () =>
+    client.set((state) => {
+      const entry = state.widgets![0]!;
+      const first = entry.widget.moments[0]!;
+      const moments = [
+        { at: first.at, sizes: { medium: first.sizes.medium! } },
+        { at: first.at + 60_000, sizes: { small: first.sizes.small! } },
+      ];
+      return { ...state, widgets: [{ ...entry, widget: { ...entry.widget, moments } }] };
+    }),
+  );
+  expect(
+    one(drawn, "widget-card")
+      .findAll((node) => String(node.type) === "WidgetFace")
+      .map((node) => node.props.size),
+  ).toEqual(["small", "medium"]);
+  await act(async () => drawn.renderer.unmount());
+});
+
+it("#7457: removing this bot’s widget hides the card even when another bot has the same name for one", async () => {
+  const { client, drawn } = await widgetChat();
+  await act(async () =>
+    client.set((state) => ({
+      ...state,
+      widgets: [{ ...state.widgets![0]!, id: "other", botId: "other-bot" }],
+    })),
+  );
+  expect(all(drawn, "widget-card")).toHaveLength(0);
+  await act(async () => drawn.renderer.unmount());
+});
+
 it("#7457: a placed widget says so and Remove confirms before showing the engine’s refusal", async () => {
   native.placed = ["engine-test/next"];
   const { drawn } = await widgetChat();

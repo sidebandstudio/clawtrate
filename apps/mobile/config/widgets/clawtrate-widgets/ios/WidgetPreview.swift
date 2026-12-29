@@ -37,13 +37,13 @@ private struct PreviewFace: View {
 
   var body: some View {
     let ink = WidgetInk(tint: widget.tint, dark: dark, plain: place.locked, fill: widget.fill)
-    let dates = (widget.moments.map(\.at) + [widget.staleAt].compactMap { $0 })
-      .sorted().map { Date(timeIntervalSince1970: $0 / 1000) }
-    TimelineView(.explicit(dates)) { context in
+    let start = Date.now
+    let timeline = widget.timeline(for: place.rawValue, after: start)
+    TimelineView(.explicit([start] + timeline.dates)) { context in
       let now = max(context.date, Date.now)
       let at = now.timeIntervalSince1970 * 1000
-      let moment = widget.moments.last { $0.at <= at } ?? widget.moments.first
-      let face = WidgetFace(block: moment?.sizes[place.rawValue], widget: widget, place: place,
+      let block = widget.preview(for: place.rawValue, at: now)
+      let face = WidgetFace(block: block, widget: widget, place: place,
         ink: ink, stale: widget.staleAt.map { at >= $0 } ?? false)
       face
         .padding(.horizontal, place.locked ? 8 : 16)

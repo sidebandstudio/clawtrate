@@ -383,15 +383,6 @@ extension ShownBlock {
     return false
   }
 
-  /// The times its meters fill between: a timeline needs an entry at each step of them.
-  var spans: [MeterSpan] {
-    switch self {
-    case .meter(_, let span, _, _, _, _): return span.map { [$0] } ?? []
-    case .stack(_, let items, _, _, _, _, _), .grid(_, let items, _): return items.flatMap(\.spans)
-    default: return []
-    }
-  }
-
   /// Whether it takes a share of a row: a column, a grid or a chart, or anything with one inside.
   var fills: Bool {
     switch self {

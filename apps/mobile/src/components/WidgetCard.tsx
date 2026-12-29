@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, ScrollView, View } from "react-native";
 import { widgetPreview } from "../host/index.ts";
 import { refusalWords } from "../presentation/composer.ts";
-import { useClawtrateState, useRuntime } from "../runtime.ts";
+import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { useInFront } from "./motion.ts";
 import { Button, Txt } from "./ui.tsx";
@@ -23,37 +23,28 @@ const sizes = {
 } as const;
 
 export function WidgetCard({
-  name,
-  botId,
+  entry,
+  connection,
   readOnly,
 }: {
-  name: string;
-  botId: string;
+  entry: WidgetSummary | undefined;
+  connection: ConnectionState;
   readOnly: boolean;
 }) {
-  const { widgets, connection } = useClawtrateState();
-  if (!widgetPreview) return null;
-  // shortcut: same-name widgets of one bot show the newest until steps carry ids.
-  let found: WidgetSummary | undefined;
-  for (const entry of widgets ?? []) {
-    if (entry.botId !== botId || entry.widget.name !== name) continue;
-    if (!found || entry.madeAt >= found.madeAt) found = entry;
-  }
+  if (!widgetPreview || !entry) return null;
   return (
-    found && (
-      <Preview
-        key={found.id}
-        entry={found}
-        native={widgetPreview}
-        connection={connection}
-        readOnly={
-          readOnly ||
-          !connection.canManage ||
-          !connection.widgets ||
-          (connection.status === "connected" && !connection.canOperate)
-        }
-      />
-    )
+    <Preview
+      key={entry.id}
+      entry={entry}
+      native={widgetPreview}
+      connection={connection}
+      readOnly={
+        readOnly ||
+        !connection.canManage ||
+        !connection.widgets ||
+        (connection.status === "connected" && !connection.canOperate)
+      }
+    />
   );
 }
 
@@ -88,7 +79,7 @@ function Preview({
   }, [native, foreground, choice]);
   const { widget } = entry;
   const name = redact(widget.name);
-  const shown = WIDGET_SIZES.filter((size) => widget.moments[0]?.sizes[size]);
+  const shown = WIDGET_SIZES.filter((size) => widget.moments.some((moment) => moment.sizes[size]));
   const offsets = [0];
   for (const size of shown.slice(0, -1)) {
     offsets.push(offsets.at(-1)! + Math.min(width, sizes[size][1][0]) + S["space-3"]);
