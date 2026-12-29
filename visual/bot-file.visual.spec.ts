@@ -738,6 +738,16 @@ test.describe("half way", () => {
       await expect(button).toBeDisabled();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeVisible();
+    // The engine lists each bot with its creation event, which Open holds it to.
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { setState(next: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      w.clawtrateFixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => (bot.name === "Wren" ? { ...bot, botSequence: 5 } : bot)),
+      }));
+    });
     await goOn(page);
     await expect(dialog.getByTestId("import-not-added")).toContainText(NOTES.name);
     await expect(dialog.getByRole("button", { name: "Open" })).toBeEnabled();
