@@ -650,6 +650,10 @@ test("#103: a link to what waits that comes while a chat link waits opens what w
     (window as unknown as Window).clawtrateFixture.openLink("clawtrate://open"),
   );
   await expect(notice(page)).toHaveCount(0);
+  // Studio and Lab are still away. Only the person can choose this row (#6432).
+  const need = page.getByTestId("rail-need");
+  await expect(need).toBeFocused();
+  await page.keyboard.press("Enter");
   const card = page.getByTestId("transcript").getByTestId("service-card");
   await expect(card).toBeInViewport();
   await expect(card.locator(":focus")).toHaveCount(1);
@@ -698,6 +702,17 @@ test("#103: typing in a bot's page that had the keyboard before a link came keep
   await expect(openIt(page)).toBeVisible();
   await expect(title(page)).toHaveAccessibleName(/^Otto(?!.*Studio)/);
   await expect(budget(page)).toBeChecked();
+  await expect(budget(page)).toBeFocused();
+  expect(await asked(page)).toEqual([]);
+});
+
+test("#6432: a link to what waits leaves the keyboard in a bot's page", async ({ page }) => {
+  await cold(page, false, "&waits=reply", "page-budget");
+  await budget(page).focus();
+  await page.evaluate(() =>
+    (window as unknown as Window).clawtrateFixture.openLink("clawtrate://open"),
+  );
+  await settle(page);
   await expect(budget(page)).toBeFocused();
   expect(await asked(page)).toEqual([]);
 });

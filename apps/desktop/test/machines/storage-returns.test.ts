@@ -1750,8 +1750,10 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
 
   it("#4218: the app starts while secure storage waits for the person, and its computers appear once it answers", async () => {
     const { a, box, second, answer } = await waiting();
+    expect(second.runtime.homesRead).toBe(false);
     answer();
     const homes = await homesOnce(second.runtime, ["here", "ssh", "code"]);
+    expect(second.runtime.homesRead).toBe(true);
     // Nobody is moved: the app stays on the computer it opened on.
     expect(homes.find((home) => home.current)?.kind).toBe("here");
     // Each on the session it had, and usable as at any launch.

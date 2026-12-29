@@ -91,6 +91,7 @@ function windowOn(
             kind: "code",
             current: on === id,
             connected: machine === "connected",
+            ...(machine === "connected" && { tasksRead: true as const }),
             gatewayId: machine === "connected" ? engine : null,
             ...(machine === "ended" && { ended: true as const }),
             bots: machine === "connected" ? [ottoStudio] : [],
@@ -127,6 +128,7 @@ function windowOn(
         current: on === "here",
         connected: true,
         gatewayId: HERE,
+        tasksRead: true,
         bots: [ottoHere],
         tasksByBot: hereTasks,
       },
@@ -186,6 +188,10 @@ function scriptedHost(first: ClawtrateState) {
       act(async () => {
         giveLink!(deliverChatLink(id, raw));
       }),
+    summary: (summary: { homeId: string; gatewayId: string } | null) =>
+      act(async () => {
+        giveLink!({ id: 1, status: "waiting", summary });
+      }),
     /** Another computer's setup link, as the host hands it on. */
     pair: (id: number) =>
       act(async () => {
@@ -197,6 +203,7 @@ function scriptedHost(first: ClawtrateState) {
 /** The tasks a link to what waits for the person cleared the way to, or null for the list. */
 const waitingShown: (string | null)[] = [];
 /** The sidebar is inert, as under the Work drawer or a whole-window file. Read as Rail draws. */
+let editing = false;
 let railInert = false;
 /** The window shows one pane at a time, as on a phone. */
 let railOnePane = false;
@@ -220,6 +227,7 @@ function RailOnState() {
     onOpen: () => {},
     onShowList: () => {},
     onShowWaiting: (only: NeedsYouRow | null) => {
+      if (editing) return false;
       waitingShown.push(only?.taskKey ?? null);
       return true;
     },
@@ -346,6 +354,8 @@ describe("A chat link taken while another computer connects", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     page.clear();
     waitingShown.length = 0;
+    editing = false;
+    moved = (state) => state;
     railInert = false;
     railOnePane = false;
     vi.spyOn(window, "addEventListener").mockImplementation((type: string, listener: unknown) => {
@@ -673,6 +683,83 @@ describe("A chat link taken while another computer connects", () => {
     expect(only.notices()).toEqual([LINK_WORDS.offline("This computer")]);
   });
 
+  const onStudio = (state: ClawtrateState) => ({
+    ...state,
+    botHomes: state.botHomes!.map((home) =>
+      home.id === "studio" ? { ...home, tasksByBot: asking(state).tasksByBot } : home,
+    ),
+  });
+
+  const studioSummary = { homeId: "studio", gatewayId: STUDIO };
+
+  it("#6432: a press on Studio's summary opens its list even when one request remains", async () => {
+    moved = asking;
+    const app = await launch(onStudio(windowOn("here", "connected")));
+    await app.summary(studioSummary);
+    expect(app.state().botHomeId).toBe("studio");
+    expect(app.commands).toEqual([{ type: "useBotHome", homeId: "studio" }]);
+    expect(waitingShown).toEqual([null]);
+    expect(app.notices()).toEqual([]);
+  });
+
+  it("#6432: a summary leaves a draft in place and says how many wait on Studio", async () => {
+    editing = true;
+    const app = await launch(onStudio(asking(windowOn("here", "connected"))));
+    await app.summary(studioSummary);
+    expect(app.commands).toEqual([]);
+    expect(app.notices()).toEqual(["1 more on Studio"]);
+    expect(app.tree.root.findAllByProps({ "data-testid": "rail-needs-you" })).toHaveLength(1);
+  });
+
+  it("#6432: a summary for several computers stays here and counts what waits elsewhere", async () => {
+    const app = await launch(onStudio(asking(windowOn("here", "connected"))));
+    await app.summary(null);
+    expect(app.commands).toEqual([]);
+    expect(waitingShown).toEqual([null]);
+    expect(app.notices()).toEqual(["1 more on Studio"]);
+  });
+
+  it("#6432: a bare link never switches to a waiting computer, even if the other chat is quiet", async () => {
+    const app = await launch(onStudio(windowOn("here", "connected")));
+    await app.link(1, OPEN_LINK);
+    expect(app.commands).toEqual([]);
+    expect(app.state().botHomeId).toBe("here");
+    expect(waitingShown).toEqual([null]);
+  });
+
+  it("#6432: a computer that has not answered means the list, without a delayed jump", async () => {
+    const state = asking(windowOn("here", "connected"));
+    const app = await launch({
+      ...state,
+      botHomes: state.botHomes!.map((home) => {
+        const { tasksRead: _, ...unread } = home;
+        return home.current ? home : unread;
+      }),
+    });
+    await app.link(1, OPEN_LINK);
+    await app.step(state);
+    expect(waitingShown).toEqual([null]);
+    expect(app.commands).toEqual([]);
+  });
+
+  it("#6432: two requests in one task do not open the first as if it were alone", async () => {
+    const state = asking(windowOn("here", "connected"));
+    state.tasksByBot.otto![0]!.openRequests = ["q-1", "q-2"];
+    const app = await launch(state);
+    await app.link(1, OPEN_LINK);
+    expect(waitingShown).toEqual([null]);
+    expect(app.commands).toEqual([]);
+  });
+
+  it("#6432: nothing waiting or a link naming its own destination leaves the window alone", async () => {
+    const app = await launch(windowOn("here", "connected"));
+    await app.link(1, OPEN_LINK);
+    await app.step(onStudio(windowOn("here", "connected")));
+    await app.link(2, OPEN_LINK + "?request=7&computer=studio&account=work");
+    expect(waitingShown).toEqual([]);
+    expect(app.commands).toEqual([]);
+  });
+
   it("#103: a link to what waits replaces a chat link that waits or is offered: only what waits opens, and no notice stays", async () => {
     for (const offered of [false, true]) {
       const app = await launch(asking(windowOn("here", "connecting")));
@@ -688,7 +775,9 @@ describe("A chat link taken while another computer connects", () => {
       }
       await app.link(2, OPEN_LINK);
       await app.settle();
-      expect(waitingShown, "what waits opens").toEqual(["agent:otto:main"]);
+      expect(waitingShown, "the list while Studio is away, the task once it has answered").toEqual([
+        offered ? "agent:otto:main" : null,
+      ]);
       expect(app.notices(), "the chat link's notice goes with it").toEqual([]);
 
       await app.step(asking(windowOn("here", "connected")));

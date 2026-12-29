@@ -1868,10 +1868,10 @@ export function Shell({
   });
   useEffect(() => notifyHost?.onOpen((target) => openNotice.current(target)), [notifyHost]);
 
-  // "Open Clawtrate" in Slack or Discord: Settings, Routines and an open drawer give way to what
-  // waits, unless the person would lose something by it. The sidebar opens the rest (`openWaiting`).
+  // A link may bring the window forward, but never take it away from work in progress.
   const showWaiting = (only: NeedsYouRow | null): boolean => {
-    if (inert || shellDialogOpen || leavingLoses(document)) return false;
+    if (inert || settingsShown || shellDialogOpen || routineUnsaved || leavingLoses(document))
+      return false;
     // Of several, a folded sidebar unfolds for the list, and the main pane narrows with it.
     const unfolds = !only && railWidth === RAIL_PICTURES;
     const railNext = unfolds
@@ -1884,9 +1884,18 @@ export function Shell({
       keepFocus.current = true;
       setPanel(false);
     } else setWorkWide(false);
-    if (settingsShown) onCloseSettings?.();
     if (only) {
-      arriveAtCard(only.taskKey, only.asking.requestId);
+      const task = state.tasksByBot[only.botId]?.find((each) => each.key === only.taskKey);
+      if (!task) return false;
+      arriveAtCard(only.taskKey, only.asking.requestId, {
+        homeId: botHomeId,
+        gatewayId: state.connection.gatewayId,
+        botId: only.botId,
+        sessionId: task.sessionId,
+        kind: only.service ? "service" : only.asking.kind,
+        stands: only.service?.stands,
+      });
+      setNoticesChosen((count) => count + 1);
       return true;
     }
     setRoutines(null);

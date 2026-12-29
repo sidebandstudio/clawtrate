@@ -2,6 +2,7 @@ import type {
   ArchivedTask,
   Bot,
   BotHome,
+  WaitingSummary,
   ConnectionState,
   DiscoveryState,
   Routine,
@@ -2034,11 +2035,12 @@ export const Rail = memo(function Rail({
     bot: Bot;
     task?: Task;
     menu?: { trigger: HTMLElement; x: number; y: number };
-    action?: "create" | "rename" | "settle";
+    action?: "create" | "rename" | "settle" | "waiting";
     /** A chat link's words, added to the task's draft once it is open. */
     words?: string;
     focus: "row" | "composer" | null;
   };
+  const [needsAsked, setNeedsAsked] = useState<boolean | "quiet">(false);
   const [visit, setVisit] = useState<Visit | null>(null);
   const request = (bot: Bot, action: Pick<Visit, "task" | "menu" | "action" | "words"> = {}) => {
     const home = homes.get(bot);
@@ -3083,6 +3085,7 @@ export const Rail = memo(function Rail({
   };
 
   const finishVisit = useEffectEvent((visit: Visit, home: BotHome) => {
+    if (visit.action === "waiting") return setNeedsAsked("quiet");
     const bot = bots.find((each) => each.id === visit.bot.id);
     if (!bot)
       return runner.tell({
@@ -3240,15 +3243,41 @@ export const Rail = memo(function Rail({
   const { requests: joins } = useJoinQuestion();
   const { ask: computerAsk } = useComputerQuestion();
   const above = joins.length + (computerAsk === null ? 0 : 1);
-  const [needsAsked, setNeedsAsked] = useState(false);
-  const openWaiting = useEffectEvent(() => {
+  const openWaiting = useEffectEvent((summary?: WaitingSummary, listOnly?: true) => {
+    if (visit || bridge.getState().botHomeId !== botHomeId) return;
+    linkNotices.dismiss();
     const rows = needsYouRows(bots, tasksByBot, botTeams);
-    const only = rows.length === 1 && above === 0 ? rows[0]! : null;
-    if (rows.length + above === 0 || visit || !onShowWaiting(only)) return;
+    const others = botHomes?.filter((home) => !home.current) ?? [];
+    const unread = (home: BotHome) =>
+      !home.connected || !home.tasksRead || !home.gatewayId || home.connecting;
+    const away = others.flatMap((home) => {
+      if (unread(home)) return [];
+      const count = needsYouRows(listedBots(home), home.tasksByBot).length;
+      return count ? [{ home, line: `${count} more on ${homeLabel(home)}` }] : [];
+    });
+    if (rows.length + above + away.length === 0) return;
+    const extra = (task: Task) => task.openRequests?.some((id) => id !== task.asking?.requestId);
+    const more = [tasksByBot, ...others.map((home) => home.tasksByBot)].some((tasks) =>
+      Object.values(tasks).some((list) => list?.some(extra)),
+    );
+    const alone =
+      !above && !listOnly && summary === undefined && !away.length && !others.some(unread);
+    const only = alone && rows.length === 1 && !more ? rows[0]! : null;
+    const free = onShowWaiting(only);
+    const target =
+      free &&
+      summary &&
+      !listOnly &&
+      away.find(({ home }) => home.id === summary.homeId && home.gatewayId === summary.gatewayId);
+    if (!target && summary !== undefined && away.length)
+      linkNotices.tell({ text: away.map(({ line }) => line).join(" · "), tone: "info" });
+    if (!free) return summary !== undefined && setNeedsAsked("quiet");
     if (only) return openTask(only.botId, only.taskKey);
     setMenu(null);
     setQuery(null);
     if (allBots.open) allBots.close();
+    const bot = target && [...homes].find(([, home]) => home === target.home)?.[0];
+    if (bot && request(bot, { action: "waiting" })) return;
     setNeedsAsked(true);
   });
   // The list took it as it was drawn.
@@ -3262,7 +3291,7 @@ export const Rail = memo(function Rail({
     const delivery = heldLink.link;
     if (delivery?.status !== "waiting" || !waitsRead) return;
     heldLink.done(delivery.id);
-    openWaiting();
+    openWaiting(delivery.summary, delivery.listOnly);
   }, [heldLink, waitsRead]);
 
   // The state and the command reply can arrive in either order. A superseded press,
@@ -3701,7 +3730,10 @@ export const Rail = memo(function Rail({
               teams={botTeams}
               on={allowedOn(connection)}
               asked={needsAsked}
-              onOpen={openTask}
+              onOpen={(row) => {
+                onShowWaiting(row);
+                openTask(row.botId, row.taskKey);
+              }}
               onLeft={() => focusBot(selection.bot?.id ?? "")}
             />
           )}

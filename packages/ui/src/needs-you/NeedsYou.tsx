@@ -10,7 +10,7 @@ import { ComputerRow, useComputerQuestion } from "../joining/ComputerQuestion.ts
 import { useJoinQuestion } from "../joining/JoinQuestion.tsx";
 import { JoinRow } from "../joining/JoinRow.tsx";
 import { foldNeedsYou, needsYouRows } from "./fold.ts";
-import { moreLine, NEEDS_YOU, needsYouWords } from "./words.ts";
+import { moreLine, NEEDS_YOU, needsYouWords, type NeedsYouRow } from "./words.ts";
 import "./needs-you.css";
 
 export function NeedsYou({
@@ -28,8 +28,8 @@ export function NeedsYou({
   /** On a device that isn't the owner's, the computer the bots live on (`allowedOn`). */
   on: string | undefined;
   /** A link asks for the list: all of it shows, with the keyboard on a bot's first request. */
-  asked: boolean;
-  onOpen: (botId: string, key: string) => void;
+  asked: boolean | "quiet";
+  onOpen: (row: NeedsYouRow) => void;
   /** The last row went with the keyboard on it. */
   onLeft: () => void;
 }) {
@@ -38,7 +38,7 @@ export function NeedsYou({
   if (asked && !unfolded) setUnfolded(true);
   const listRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
-    if (!asked) return;
+    if (asked !== true) return;
     const list = listRef.current;
     // Not on a device that waits to be let in or a change to the computers, which stand above.
     const first =
@@ -85,7 +85,7 @@ export function NeedsYou({
             key={row.asking.requestId}
             words={needsYouWords(row, false, on, true)}
             kind={row.asking.kind}
-            onOpen={() => onOpen(row.botId, row.taskKey)}
+            onOpen={() => onOpen(row)}
             onGone={() => (gone.current = above + at)}
           />
         ))}

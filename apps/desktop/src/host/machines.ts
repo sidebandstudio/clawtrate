@@ -343,6 +343,8 @@ export type MachinesOptions = {
  * Each of these is the one function its button calls, for a later caller to make the same change.
  */
 export type MachinesRuntime = OtherComputerRuntime & {
+  /** Until both lists arrive, the window can see only some of the person's computers. */
+  readonly homesRead: boolean;
   found(): ReturnType<typeof foundMachines>;
   /**
    * Where `ssh` goes for a machine found, in one line: its host, with the user when it isn't this
@@ -3568,6 +3570,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     pairings: computers.pairings,
     removalHome: computers.removalHome,
     atLaunch: computers.atLaunch,
+    get homesRead() {
+      return computers.atLaunch.here && atLaunch.here;
+    },
     written: async () => {
       await Promise.all([computers.written(), written()]);
     },

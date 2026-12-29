@@ -33,7 +33,7 @@ async function list() {
     createElement(NeedsYou, {
       ...{ bots: BOTS, tasksByBot: { moss, lark }, teams: undefined },
       ...{ on: undefined, asked: false },
-      onOpen: (botId: string, key: string) => went.push(`${botId}/${key}`),
+      onOpen: ({ botId, taskKey }) => went.push(`${botId}/${taskKey}`),
       onLeft: () => void (left += 1),
     });
   let tree!: ReturnType<typeof create>;

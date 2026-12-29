@@ -165,6 +165,7 @@ import {
 import { endWhy, sayWhy } from "./draft-why.ts";
 import { useWaitingSends, WaitingSends } from "./WaitingSends.tsx";
 import { takeCardArrival, type CardArrival } from "./notify.ts";
+import { leavingLoses } from "./typed-words.ts";
 import {
   callsWithoutRow,
   composerFor,
@@ -3090,28 +3091,51 @@ export function Conversation({
   // task, or once the task is read and no longer waits on that card.
   const cardArrival = useRef<CardArrival | null>(null);
   const arrivalKey = task?.key ?? null;
+  const homeId = useClawtrateSelector((state) => state.botHomeId);
   const taskWaits = task !== null && waitsForPerson(task);
   const askingIds = [
     task?.asking?.requestId,
     ...(task ? openServiceWaits(task).map(({ seq }) => serviceWaitId(seq)) : []),
   ];
-  useEffect(() => {
+  useLayoutEffect(() => {
     const taken = arrivalKey === null ? null : takeCardArrival(arrivalKey);
     if (taken) cardArrival.current = taken;
     if (cardArrival.current === null) return;
-    if (cardArrival.current.taskKey !== arrivalKey) {
+    const { taskKey, requestId, destination: to } = cardArrival.current;
+    const service =
+      task && openServiceWaits(task).find((wait) => serviceWaitId(wait.seq) === requestId);
+    if (
+      !task ||
+      taskKey !== arrivalKey ||
+      (to &&
+        (to.homeId !== homeId ||
+          to.gatewayId !== connection.gatewayId ||
+          to.botId !== task.botId ||
+          to.sessionId !== task.sessionId ||
+          (service ? service.stands !== to.stands : task.asking?.requestId !== requestId)))
+    ) {
       cardArrival.current = null;
       return;
     }
-    const { requestId } = cardArrival.current;
     const pending = transcript
       ? pendingCards({ ...transcript, services }, { canApprove, canAnswer })
       : [];
     const card =
       requestId === undefined ? pending[0] : pending.find((each) => each.id === requestId);
     if (card) {
-      cardArrival.current = null;
-      requestAnimationFrame(() => focusPending(card));
+      // A late message and the approval to post its reply have the same id.
+      const drawn = serviceWaits.waits.find((wait) => serviceWaitId(wait.seq) === card.id);
+      if (to && (card.kind !== to.kind || drawn?.stands !== to.stands)) {
+        cardArrival.current = null;
+        return;
+      }
+      // A redraw checks the destination afresh. Leaving this chat cancels its frame.
+      const frame = requestAnimationFrame(() => {
+        cardArrival.current = null;
+        const chat = sectionRef.current;
+        if (chat && !(to && leavingLoses(document))) focusPending(card, chat);
+      });
+      return () => cancelAnimationFrame(frame);
     } else if (
       transcript?.status === "ready" &&
       (requestId === undefined ? !taskWaits : !askingIds.includes(requestId))

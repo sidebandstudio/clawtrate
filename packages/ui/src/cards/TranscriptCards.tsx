@@ -334,8 +334,9 @@ export function CardScope({
   );
 }
 
-export function focusPending(ref: CardRef): void {
-  const element = document.getElementById(cardDomId(ref));
+export function focusPending(ref: CardRef, chat?: HTMLElement): void {
+  const id = cardDomId(ref);
+  const element = chat ? chat.querySelector<HTMLElement>(`#${id}`) : document.getElementById(id);
   if (!element) return;
   scrollToMessage(element, "start");
   // An approval's first decision, Allow, once the whole request shows; while it is cut, the

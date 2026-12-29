@@ -7,6 +7,7 @@
 // (`move-to-applications.ts`). `clawtrate://open` has none: the renderer gets only
 // that it came.
 
+import type { WaitingSummary } from "@clawtrate/core";
 import { CHAT_LINK_SCHEME, deliverChatLink, type ChatLinkDelivery } from "@clawtrate/core";
 import { givenSetupLink } from "./other-computer-commands.ts";
 import type { ServiceBack, ServicePages } from "./service-pages.ts";
@@ -61,6 +62,12 @@ export class LinkInbox {
     this.arrived();
   }
 
+  summary(summary: WaitingSummary): void {
+    this.held = { id: this.next++, status: "waiting", summary };
+    this.raw = null;
+    this.arrived();
+  }
+
   /** The person is back from Slack or Discord: the window shows that service's page. */
   back({ engine, service }: ServiceBack): void {
     this.held = { id: this.next++, status: "connections", service, engine };
@@ -74,11 +81,11 @@ export class LinkInbox {
   }
 
   /** The waiting link, once. */
-  take(): ChatLinkDelivery | null {
+  take(homesRead = true): ChatLinkDelivery | null {
     const held = this.held;
     this.held = null;
     this.raw = null;
-    return held;
+    return held?.status === "waiting" && !homesRead ? { ...held, listOnly: true } : held;
   }
 }
 
