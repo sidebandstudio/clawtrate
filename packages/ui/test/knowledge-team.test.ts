@@ -14,7 +14,11 @@ import { act, create, drawnText, setUpRailWorld, textOf, type Renderer } from ".
 setUpRailWorld();
 
 /** A file the bot has when the page opens. After a failed read it may still be listed. */
-async function openFile(admin: boolean, gone: boolean, read?: () => Promise<string>) {
+async function openFile(
+  admin: boolean,
+  gone: boolean,
+  read?: (list: BotReferences) => Promise<string>,
+) {
   const connection: ConnectionState = {
     ...initialState.connection,
     status: "connected",
@@ -35,7 +39,7 @@ async function openFile(admin: boolean, gone: boolean, read?: () => Promise<stri
     invoke: async (command: BridgeCommand) => {
       if (command.type === "listBotReferences") return { ...listed };
       if (command.type === "readBotReference") {
-        if (read) return { name: command.name, text: await read() };
+        if (read) return { name: command.name, text: await read(listed) };
         if (gone) listed.files = [];
         throw new Error("Cannot read trip.txt");
       }
@@ -144,4 +148,19 @@ it("#7953: a late read cannot reopen a file after its row was replaced or went a
     await page.refresh([file]);
     expect(page.text()).not.toContain("Friday");
   }
+});
+
+it("#7953: View checks the row again before showing a replacement read by name", async () => {
+  const page = await openFile(true, false, async (list) => {
+    list.files = [{ name: "trip.txt", size: 6, addedAt: 2 }];
+    return "Monday";
+  });
+  expect(page.text()).not.toContain("Monday");
+  await page.press("Options for trip.txt");
+  await page.press("Remove");
+  expect(page.text()).toContain("Remove file");
+  expect(page.text()).not.toContain("Monday");
+  await page.press("Cancel");
+  await page.press("View file");
+  expect(page.text()).toContain("Monday");
 });

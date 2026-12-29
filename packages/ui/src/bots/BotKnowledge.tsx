@@ -519,12 +519,16 @@ export function KnowledgePage({
     // Only this press can finish this read. Closing, replacing or opening again retires it.
     const pending: Open = { name: fileShown, listed, reading: true };
     setOpen(pending);
-    const finish = (answer: Open) => setOpen((was) => (was === pending ? answer : was));
+    const finish = (answer: Open | null) => setOpen((was) => (was === pending ? answer : was));
     // The button pressed goes as the file opens: the keyboard stays on the file's row.
     focusRow(`file:${fileShown}`);
     try {
       const answer = await bridge.invoke({ type: "readBotReference", botId, name: fileShown });
-      finish({ name: fileShown, listed, text: answer.text });
+      // The read is by name. Its words may already belong to a replacement.
+      const refreshed = await list().catch(() => null);
+      if (!refreshed) return finish({ name: fileShown, listed, failed: "other" });
+      const now = refreshed.files.find((each) => each.name === fileShown);
+      finish(sameFile(now, listed) ? { name: fileShown, listed, text: answer.text } : null);
     } catch {
       // The list replaces a vanished file with its explanation before this fallback.
       await list().catch(() => null);
