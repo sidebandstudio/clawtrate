@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { BotMessagesRow } from "../src/bots/BotMessages.tsx";
 import { BotFastMode } from "../src/bots/FastModeSwitch.tsx";
+import { MAC_CHANGE_WORDS } from "../src/bots/mac-change.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
@@ -93,15 +94,14 @@ describe("#7047: a refused switch is read to a screen reader, once", () => {
   it.each([
     ["Uses your profile", "bot-uses-profile", WHY],
     ["Ask before changes", "bot-ask-first", WHY],
-    ["Can use this Mac", "bot-computer", "Couldn't change Mac access."],
+    ["Can use this Mac", "bot-computer", MAC_CHANGE_WORDS.failed],
   ])("#7047: %s", async (_, testId, why) => {
     const page = await settings();
     expect(page.alerts()).toEqual([]);
     await page.toggle(testId);
-    expect(page.alerts()).toEqual([why]);
+    // From its own line, or, of the Mac, where the settings announce its changes: never both.
+    expect([...page.alerts(), ...page.said]).toEqual([why]);
     expect(page.line(testId)).toEqual([why]);
-    // Only there: the settings announce no change, and don't say it a second time.
-    expect(page.said).toEqual([]);
   });
 
   it("#7047: fast mode", async () => {
