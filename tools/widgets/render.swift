@@ -30,7 +30,7 @@ struct Render {
         for (place, size) in sizes {
           guard let block = request.widget.moments.first?.sizes[place.rawValue] else { continue }
           let ink = WidgetInk(tint: request.widget.tint, dark: dark || place.locked, plain: place.locked,
-            filled: request.widget.fill == "tint" && !place.locked)
+            fill: request.widget.fill)
           let face = WidgetFace(
             block: block, widget: request.widget, place: place, ink: ink, stale: false
           )
@@ -38,6 +38,7 @@ struct Render {
           .background { if place.locked { Color(white: 0.18) } else { ink.surface } }
           .clipShape(RoundedRectangle(cornerRadius: place.locked ? (place == .circular ? 38 : 8) : 26))
           .environment(\.colorScheme, dark || place.locked ? .dark : .light)
+          .environment(\.widgetMoment, Date(timeIntervalSince1970: request.widget.asOf / 1000))
           if dark, !place.locked {
             let inside = CGSize(width: size.width - 32, height: size.height - 32)
             let free = ImageRenderer(

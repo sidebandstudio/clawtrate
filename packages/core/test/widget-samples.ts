@@ -294,13 +294,13 @@ export const SAMPLES: Record<string, { design: WidgetDesign; data: WidgetData }>
               ],
             },
             { type: "space" },
-            { type: "text", text: "{days}", style: "hero" },
+            { type: "time", at: "{leaves}", show: "days", style: "hero" },
             { type: "text", text: "days to go", style: "label" },
           ],
         },
       },
     },
-    data: { values: { days: 17, todo: "Still to do: book the tram" } },
+    data: { values: { leaves: "2027-01-22T18:40:00-05:00" } },
   },
   spending: {
     design: {

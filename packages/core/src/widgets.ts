@@ -35,24 +35,36 @@ export const WIDGET_ICONS = {
   arrowDown: "arrow.down",
   arrowUp: "arrow.up",
   bag: "bag.fill",
+  bank: "building.columns.fill",
+  basketball: "basketball.fill",
   battery: "battery.75percent",
+  bed: "bed.double.fill",
   bell: "bell.fill",
+  bike: "bicycle",
   bolt: "bolt.fill",
   book: "book.fill",
   box: "shippingbox.fill",
+  brain: "brain.head.profile",
+  briefcase: "briefcase.fill",
   bug: "ladybug.fill",
+  building: "building.2.fill",
+  bus: "bus.fill",
   calendar: "calendar",
+  camera: "camera.fill",
   car: "car.fill",
   cart: "cart.fill",
+  cap: "graduationcap.fill",
   chart: "chart.bar.fill",
   check: "checkmark",
   checkCircle: "checkmark.circle.fill",
+  child: "figure.child",
   circle: "circle",
   clock: "clock.fill",
   cloud: "cloud.fill",
   code: "chevron.left.forwardslash.chevron.right",
   cup: "cup.and.saucer.fill",
   document: "doc.text.fill",
+  dollar: "dollarsign.circle.fill",
   drop: "drop.fill",
   dumbbell: "dumbbell.fill",
   envelope: "envelope.fill",
@@ -61,10 +73,15 @@ export const WIDGET_ICONS = {
   flame: "flame.fill",
   folder: "folder.fill",
   fork: "fork.knife",
+  game: "gamecontroller.fill",
   gift: "gift.fill",
   globe: "globe",
+  headphones: "headphones",
   heart: "heart.fill",
+  hourglass: "hourglass",
   house: "house.fill",
+  key: "key.fill",
+  laptop: "laptopcomputer",
   leaf: "leaf.fill",
   lightbulb: "lightbulb.fill",
   lock: "lock.fill",
@@ -72,6 +89,8 @@ export const WIDGET_ICONS = {
   message: "message.fill",
   moon: "moon.fill",
   music: "music.note",
+  news: "newspaper.fill",
+  paint: "paintbrush.fill",
   paw: "pawprint.fill",
   person: "person.fill",
   people: "person.2.fill",
@@ -84,13 +103,19 @@ export const WIDGET_ICONS = {
   run: "figure.run",
   server: "server.rack",
   snow: "snowflake",
+  soccer: "soccerball",
   sparkle: "sparkles",
   star: "star.fill",
   sun: "sun.max.fill",
   tag: "tag.fill",
   terminal: "terminal.fill",
+  thermometer: "thermometer.medium",
+  tool: "wrench.and.screwdriver.fill",
   train: "tram.fill",
+  tree: "tree.fill",
+  trend: "chart.line.uptrend.xyaxis",
   trophy: "trophy.fill",
+  umbrella: "umbrella.fill",
   wallet: "creditcard.fill",
   warning: "exclamationmark.triangle.fill",
   wifi: "wifi",
@@ -108,8 +133,8 @@ export type WidgetTone = (typeof WIDGET_TONES)[number];
 export const WIDGET_TEXT_STYLES = ["hero", "figure", "title", "body", "note", "label"] as const;
 export type WidgetTextStyle = (typeof WIDGET_TEXT_STYLES)[number];
 
-/** What is behind it: the Home Screen's light or dark, or the widget's own colour. */
-export const WIDGET_FILLS = ["plain", "tint"] as const;
+/** What is behind it: light or dark with a breath of the widget's colour, with none, or the colour itself. */
+export const WIDGET_FILLS = ["soft", "plain", "tint"] as const;
 export type WidgetFill = (typeof WIDGET_FILLS)[number];
 
 export const WIDGET_GAPS = ["none", "small", "medium", "large"] as const;
@@ -119,9 +144,10 @@ export type WidgetAlign = (typeof WIDGET_ALIGNS)[number];
 
 /**
  * How a time is drawn. iOS keeps `left`, `ago` and `timer` right by itself between updates.
- * `left`: "in 2 hr". `ago`: "3 min ago". `timer`: 1:59:58. `clock`: 9:30 AM. `day`: Tue, Jan 5.
+ * `left`: "in 2 hours". `ago`: "3 minutes ago". `timer`: 1:59:58. `days`: 18, the midnights until
+ * then. `clock`: 9:30 AM. `day`: Today, Tomorrow, then Tue, Jan 5. `weekday`: Tue.
  */
-export const WIDGET_TIMES = ["left", "ago", "timer", "clock", "day"] as const;
+export const WIDGET_TIMES = ["left", "ago", "timer", "days", "clock", "day", "weekday"] as const;
 export type WidgetTime = (typeof WIDGET_TIMES)[number];
 
 export type WidgetValue = string | number | boolean | null | WidgetValue[] | WidgetValues;
@@ -224,6 +250,8 @@ export type ShownBlock =
       gap: WidgetGap;
       align: WidgetAlign;
       card?: true;
+      /** The rows of a list: they take more room when there is some. */
+      list?: true;
     }
   | { type: "grid"; columns: number; items: ShownBlock[]; gap: WidgetGap }
   | { type: "space" }
@@ -504,7 +532,7 @@ function show(
               tone: "quiet",
               lines: 2,
             };
-      return { type: "column", items: shown, gap: gap("small"), align: "start" };
+      return { type: "column", items: shown, gap: gap("small"), align: "start", list: true };
     }
     case "time":
       return {
@@ -588,7 +616,7 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
   return {
     name,
     tint: oneOf<WidgetTint>(design.tint, WIDGET_TINTS, "green", "tint"),
-    fill: oneOf(design.fill, WIDGET_FILLS, "plain", "fill"),
+    fill: oneOf(design.fill, WIDGET_FILLS, "soft", "fill"),
     asOf,
     ...(design.freshMinutes !== undefined && {
       staleAt: asOf + Math.max(5, numberOf(design.freshMinutes, "freshMinutes")) * 60_000,

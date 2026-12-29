@@ -21,7 +21,7 @@ struct ShownPoint: Codable, Hashable {
 }
 
 indirect enum ShownBlock: Codable {
-  case stack(row: Bool, items: [ShownBlock], gap: String, align: String, card: Bool)
+  case stack(row: Bool, items: [ShownBlock], gap: String, align: String, card: Bool, list: Bool)
   case grid(columns: Int, items: [ShownBlock], gap: String)
   case space
   case line
@@ -33,7 +33,7 @@ indirect enum ShownBlock: Codable {
   case unknown
 
   private enum Key: String, CodingKey {
-    case type, items, gap, align, card, columns, text, style, tone, lines, symbol, large, part
+    case type, items, gap, align, card, list, columns, text, style, tone, lines, symbol, large, part
     case shape, steps, kind, points, ends, at, show
   }
 
@@ -48,7 +48,7 @@ indirect enum ShownBlock: Codable {
     case "column", "row":
       self = .stack(
         row: word(.type) == "row", items: items, gap: word(.gap, "small"),
-        align: word(.align, "start"), card: yes(.card))
+        align: word(.align, "start"), card: yes(.card), list: yes(.list))
     case "grid":
       self = .grid(
         columns: (try? box.decode(Int.self, forKey: .columns)) ?? 2, items: items,

@@ -5,7 +5,7 @@ import { NOW, SAMPLES } from "./widget-samples.ts";
 const small = (block: WidgetBlock, values: WidgetValues = {}) =>
   showWidget({ name: "Test", sizes: { small: block } }, { values }, NOW).moments[0]!.sizes.small;
 
-describe("a widget a bot designed", () => {
+describe("#7457: a widget a bot designed", () => {
   it.each(Object.keys(SAMPLES))("draws the sample %s with no path left in it", (name) => {
     const { design, data } = SAMPLES[name]!;
     const shown = showWidget(design, data, NOW);
@@ -88,6 +88,22 @@ describe("a widget a bot designed", () => {
     expect(() => small(block, values)).toThrow(WidgetProblem);
     expect(() => small(block, values)).toThrow(says);
     expect(() => small(block, values)).toThrow("sizes.small");
+  });
+
+  it("draws a stage of several as a bar in parts, and marks a list's rows as its rows", () => {
+    expect(
+      small({ type: "meter", value: "{at}", max: 4, shape: "steps" }, { at: 3 }),
+    ).toMatchObject({
+      shape: "bar",
+      steps: 4,
+      part: 0.75,
+    });
+    expect(
+      small({ type: "list", each: "rows", row: { type: "line" } }, { rows: ["a"] }),
+    ).toMatchObject({
+      type: "column",
+      list: true,
+    });
   });
 
   it("refuses more blocks than a widget can draw", () => {
