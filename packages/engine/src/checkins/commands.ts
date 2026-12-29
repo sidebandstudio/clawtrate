@@ -57,6 +57,7 @@ import {
   nextRun,
   parseSchedule,
   sameSchedule,
+  shortestGap,
   slotToFire,
   wallMinute,
   type Schedule,
@@ -979,8 +980,24 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
         if (checkIn.enabled) fields.nextRunAt = next;
       }
     }
-    // A bot's own change of it says whose it is instead (`checkin.bot.change`).
-    if (fieldsGiven.schedule !== undefined) fields.askedFor = true;
+    if (fieldsGiven.schedule !== undefined) {
+      // A routine the bot made keeps its ten-minute minimum even when a person changes the time.
+      if (checkIn.madeBy === "bot") {
+        const next = nextRun(fieldsGiven.schedule, command.at);
+        const last = state.lastPlannedRun(checkIn.id);
+        const gap = shortestGap(fieldsGiven.schedule);
+        if (
+          (gap !== undefined && gap < BOT_MIN_EVERY_MS) ||
+          (next !== null && last && isTooSoonAfter(next, last.firedAt))
+        ) {
+          return {
+            refused: `A bot made this routine. Leave at least ${BOT_MIN_EVERY_MS / 60_000} minutes between scheduled runs.`,
+          };
+        }
+      }
+      // A bot's own change of it says whose it is instead (`checkin.bot.change`).
+      fields.askedFor = true;
+    }
     // Saved from a proposal's card: its receipt, of the routine as this write leaves it.
     const after = { ...checkIn, schedule };
     const receipt = proposalReceipt(state, command, "changed", after);

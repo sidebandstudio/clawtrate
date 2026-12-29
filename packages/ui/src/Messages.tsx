@@ -22,6 +22,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
+import { readReplyTags } from "@clawtrate/engine/reply-tags";
 import {
   createContext,
   memo,
@@ -46,6 +47,7 @@ import { pressPlace } from "./press-place.ts";
 import { rowAtEdge } from "./reading-line.ts";
 import { copyText } from "./clipboard.ts";
 import { wordsShown } from "./cards/question-draft.ts";
+import { typedMarkup } from "./reply-markup.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { messageOfWords, namedAfter, quotedAs, type Sent } from "./whose.ts";
@@ -990,7 +992,12 @@ export function MessageActions({
   // A message drawn in part is read whole first; one that can't be is said, and nothing is copied.
   const copyWhole = (of: MessageRef) =>
     wholeMessageText(of, reads).then(
-      (text) => copy(text, "text", htmlOfMarkdown(text, of.role === "user")),
+      (text) =>
+        copy(
+          text,
+          "text",
+          htmlOfMarkdown(text, of.role === "user" ? typedMarkup() : readReplyTags),
+        ),
       (error: unknown) =>
         env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
     );

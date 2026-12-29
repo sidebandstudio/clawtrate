@@ -82,7 +82,7 @@ import {
   writeDraftHandTo,
   type HandTo,
 } from "./hand-to.ts";
-import { opened } from "./bots/on-top.ts";
+import { modalOver } from "./bots/on-top.ts";
 import { askedWhere, waitingComputer } from "./bots/works-on-words.ts";
 import { checkDictated, endWhy, moveWhy, onWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
 import { Glyph } from "./cards/parts.tsx";
@@ -1069,6 +1069,7 @@ export function Composer({
   gateway,
   gatewayId,
   quoteWrap,
+  quoteTags = false,
   taskKey,
   transcript,
   connected,
@@ -1098,6 +1099,8 @@ export function Composer({
   /** The gateway's identity: passages quoted with "Ask about this" are kept per gateway and task. */
   gatewayId: string | null;
   quoteWrap?: HTMLElement | null;
+  /** The engine takes a quote whose place counts the reply's tags. */
+  quoteTags?: boolean;
   taskKey: string;
   transcript: Transcript | undefined;
   connected: boolean;
@@ -4410,6 +4413,7 @@ export function Composer({
           bot={bot.name}
           empty={ready && !hasContent && !text && !missingFiles.length && !taskKeys.length}
           full={quotes.length >= MAX_QUOTES}
+          tags={quoteTags}
           send={() => (listening ? finishDictation() : void sendAs(view.mode, true))}
         />
       )}
@@ -5113,24 +5117,7 @@ export function reachable(element: Element | null): boolean {
   if (!element || !element.isConnected) return false;
   if (element.closest("[inert]")) return false;
   if (!element.checkVisibility()) return false;
-  const modal = document.querySelector('[aria-modal="true"]');
-  if (modal && !modal.contains(element)) return false;
-  if (!document.querySelector("dialog:modal")) return true;
-  return dialogOnTop()?.contains(element) === true;
-}
-
-/**
- * The dialog opened with `showModal()`, which has no `aria-modal`; of several the one on top: where the
- * keyboard is, as the browser keeps it there, else the last opened.
- */
-function dialogOnTop(): Element | undefined {
-  const modals = [...document.querySelectorAll<HTMLDialogElement>("dialog:modal")];
-  if (modals.length < 2) return modals[0];
-  return (
-    document.activeElement?.closest("dialog:modal") ??
-    opened.findLast((dialog) => modals.includes(dialog)) ??
-    modals.at(-1)
-  );
+  return !modalOver(element);
 }
 
 /**

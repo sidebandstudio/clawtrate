@@ -385,6 +385,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.
   "packages/engine/src/bots/skill-file.ts",
+  // The chat reads tags in replies as the engine does for Search and quotes.
+  "packages/engine/src/reply-tags.ts",
   // A question's card and its words elsewhere read its Markdown with the engine's own code.
   "packages/engine/src/question-words.ts",
   // The brief fixture works out a routine's next run as the engine does.
