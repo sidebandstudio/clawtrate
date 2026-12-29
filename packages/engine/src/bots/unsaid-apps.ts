@@ -18,10 +18,9 @@ export function unsaidApps(
 ): string | undefined {
   if (from === undefined || apps === 0 || payload.reviewedApps === apps) return undefined;
   if (payload.reviewedApps !== undefined) return APPS_CHANGED;
-  const has =
-    what === "bot"
-      ? "This bot has apps with entries."
-      : `This chat has ${apps === 1 ? "an app" : "apps"} that would be deleted with it.`;
+  const loss =
+    apps === 1 ? "1 unsaved app and its entries" : `${apps} unsaved apps and their entries`;
+  const has = `This would delete ${loss}. Saved apps stay in Apps.`;
   // Of somebody else on a shared engine nobody knows that they have a Mac.
   const isTheirMac = process.platform === "darwin" && (from.owner || !state.team());
   const there = `the ${what} in Clawtrate on ${isTheirMac ? "your Mac" : "a computer"}.`;

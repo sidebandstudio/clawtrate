@@ -86,10 +86,11 @@ export type BotDeleteRead = BotDeleteReview & {
    */
   waiting?: { bot: string; by: "bot" | "chat"; team: string | null }[];
   /**
-   * On an engine with apps, how many the bot made and the names of the first few, which
-   * go with it. Absent when it has none.
+   * The saved apps this bot made. Older engines take them with the bot.
    */
-  apps?: { count: number; names: string[] };
+  apps?: { count: number; names: string[]; stay?: boolean };
+  /** The engine counts unsaved apps separately, including ones outside the list. */
+  unsavedApps?: number;
   /** The bot's own routines, on an engine. Shown only, as `leads` is. */
   routines?: BotRoutinesNow;
   /** Deleted with its folder kept, `restoreBot` can put the bot back. Absent when it can't. */
@@ -277,7 +278,7 @@ export const confirmMatches = (typed: string, target: ConfirmTarget): boolean =>
 
 /** What of a read the dialog showed, to send back with the delete. */
 export const reviewOf = (read: BotDeleteRead): BotDeleteReview => ({
-  ...(read.apps && { reviewedApps: read.apps.count }),
+  ...(read.unsavedApps && { reviewedApps: read.unsavedApps }),
   nameDigest: read.nameDigest,
   createdAt: read.createdAt,
   workspace: read.workspace,

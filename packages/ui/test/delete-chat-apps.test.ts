@@ -23,8 +23,10 @@ vi.mock("react-dom", async (original) => ({
 }));
 setUpRailWorld();
 
-const ONE = "An app made here that you haven't saved goes too, with everything kept in it.";
-const SEVERAL = "Apps made here that you haven't saved go too, with everything kept in them.";
+const ONE =
+  "1 app made here that you haven't saved goes too, with everything kept in it. Saved apps stay in Apps.";
+const SEVERAL =
+  "2 apps made here that you haven't saved go too, with everything kept in them. Saved apps stay in Apps.";
 
 it("#6634: the question before a delete says one or several unsaved apps go too, and nothing for none", () => {
   const body = (apps?: number) => deleteQuestion("Lifts", "Otto", true, "this Mac", apps).body;
@@ -33,7 +35,7 @@ it("#6634: the question before a delete says one or several unsaved apps go too,
   for (const none of [undefined, 0]) expect(body(none)).toHaveLength(2);
   // In someone else's chat the app was theirs to save.
   expect(deleteQuestion("Lifts", "Otto", false, "this Mac", 2, true).body[1]).toBe(
-    "Apps made here that haven't been saved go too, with everything kept in them.",
+    "2 apps made here that haven't been saved go too, with everything kept in them. Saved apps stay in Apps.",
   );
 });
 
@@ -171,7 +173,7 @@ it("#6634: Delete on a chat names the apps nobody saved, which then go with it, 
 it("#6634: Delete on another person's chat says that its app hasn't been saved, not that you haven't", async () => {
   const s = await chats(true);
   expect((await s.question(s.one)).slice(1)).toEqual([
-    "An app made here that hasn't been saved goes too, with everything kept in it.",
+    "1 app made here that hasn't been saved goes too, with everything kept in it. Saved apps stay in Apps.",
   ]);
   await s.close();
 });

@@ -341,7 +341,10 @@ it.each([
       invoke: async ({ type }: BridgeCommand) => {
         if (type !== "deleteBot") return facts();
         if (left) now = { ...now, bots: [] };
-        return { kind: "not-sent", message: "This bot has apps with entries." };
+        return {
+          kind: "not-sent",
+          message: "This would delete 1 unsaved app and its entries. Saved apps stay in Apps.",
+        };
       },
     } as unknown as ClawtrateBridge;
     let tree!: Renderer;

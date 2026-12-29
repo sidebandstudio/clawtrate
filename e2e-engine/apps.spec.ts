@@ -262,7 +262,7 @@ test("#7342: a device that doesn't say apps will go deletes none: the chat and t
     }));
     expect(outcome).toMatchObject({
       ...{ kind: "changed", reason: "apps" },
-      read: { listed: true, apps: { count: 1 } },
+      read: { listed: true, unsavedApps: 1 },
     });
     await openTask(page, url, "Pip", "Exercises");
     await expect(entry).toBeVisible();
@@ -277,7 +277,7 @@ test("#7342: a device that doesn't say apps will go deletes none: the chat and t
     await page.getByRole("menuitem", { name: "Delete…" }).click();
     const dialog = page.getByRole("dialog", { name: "Delete “Exercises”?" });
     await expect(dialog).toContainText(
-      "An app made here that you haven't saved goes too, with everything kept in it.",
+      "1 app made here that you haven't saved goes too, with everything kept in it. Saved apps stay in Apps.",
     );
     await expect(entry).toBeVisible();
     await dialog.getByRole("button", { name: "Delete" }).click();

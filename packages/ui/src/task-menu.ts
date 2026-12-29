@@ -164,13 +164,13 @@ export function deleteQuestion(
 ): TaskQuestion {
   const apps =
     unsavedApps === 1
-      ? `An app made here that ${theirs ? "hasn't been saved" : "you haven't saved"} goes too, with everything kept in it.`
-      : `Apps made here that ${theirs ? "haven't been saved" : "you haven't saved"} go too, with everything kept in them.`;
+      ? `1 app made here that ${theirs ? "hasn't been saved" : "you haven't saved"} goes too, with everything kept in it.`
+      : `${unsavedApps} apps made here that ${theirs ? "haven't been saved" : "you haven't saved"} go too, with everything kept in them.`;
   return {
     title: `Delete “${title}”?`,
     body: [
       `This removes the task and its conversation from ${on ?? "the gateway"}. It can't be undone. What ${botName} saved to memory during it stays.`,
-      ...(unsavedApps > 0 ? [apps] : []),
+      ...(unsavedApps > 0 ? [`${apps} Saved apps stay in Apps.`] : []),
       ...(recording ? ["Your Dictate recording in this task goes too."] : []),
       ...(active ? ["Its run is stopped first."] : []),
     ],

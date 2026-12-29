@@ -175,7 +175,7 @@ export const BOT_TEAM_CHAT_READERS: Record<string, Reader> = {
     const value = {
       teams,
       waiting: waitingFor(db, botId),
-      // A purge includes apps outside the list, even ones still in Recently removed.
+      // Count unsaved apps even when hidden from the list.
       ...(deleting === true && { appCount: botAppCount(db, botId) }),
     };
     return { value };

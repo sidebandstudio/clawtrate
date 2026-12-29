@@ -91,7 +91,11 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
     ...(listed && bot.arriving === true && { arriving: true }),
     ...(listed &&
       apps.length > 0 && {
-        apps: { count: apps.length, names: apps.slice(0, APPS_NAMED).map((app) => app.name) },
+        apps: {
+          count: apps.length,
+          names: apps.slice(0, APPS_NAMED).map((app) => app.name),
+          stay: client.state.connection.appsStay === true,
+        },
       }),
     // One that failed may have no folder to put back.
     ...(listed &&
@@ -114,9 +118,7 @@ async function withTeams(client: EngineClient, read: BotDeleteRead): Promise<Bot
   const leads = teams.filter((team) => team.leads);
   return {
     ...read,
-    ...(appCount && {
-      apps: { count: appCount, names: read.apps?.names.slice(0, appCount) ?? [] },
-    }),
+    ...(appCount && { unsavedApps: appCount }),
     leads: leads.map(({ name, chats }) => ({ team: name, chats })),
     ...(waiting && {
       waiting: waiting.flatMap(({ botId, by, team }) => {
@@ -249,7 +251,7 @@ export const BOT_ADMIN_COMMANDS = {
     if (removed !== "done") {
       if (!deleteFiles || removed.kind !== "not-sent") return removed;
       const now = await changed(client, "apps", read);
-      return now.kind === "changed" && (now.read.apps?.count ?? 0) !== apps ? now : removed;
+      return now.kind === "changed" && (now.read.unsavedApps ?? 0) !== apps ? now : removed;
     }
     const left = await untilBot(
       client,
