@@ -298,3 +298,39 @@ describe("the work item a Codex request waits on", () => {
     });
   });
 });
+
+it("#7444: distinct questions keep their original wording even with headings", () => {
+  const questions = [
+    { header: "Day", question: "Which day?" },
+    { header: "Time", question: "Which time?" },
+  ];
+  const ask = describeAsk("item/tool/requestUserInput", { questions })!;
+  expect(ask.parts.map(({ prompt }) => prompt)).toEqual(["Which day?", "Which time?"]);
+});
+
+it("#7444: a repeated question gives the whole group headings and keeps each answer", () => {
+  const questions = ["Outbound", "Return", "Seat"].map((header) => ({
+    id: header.toLowerCase(),
+    header,
+    question: header === "Seat" ? "Which row?" : "Which time?",
+    isOther: true,
+    options: null,
+  }));
+  const ask = describeAsk("item/tool/requestUserInput", { questions })!;
+  const asks = new OpenAsks();
+  const events = asks.add(1, ask, { id: "u" } as never);
+  expect(events.map(({ prompt }) => prompt)).toEqual([
+    "Outbound — Which time?",
+    "Return — Which time?",
+    "Seat — Which row?",
+  ]);
+  asks.answer("1/3", { text: "Front" });
+  asks.answer("1/2", { text: "Evening" });
+  expect(asks.answer("1/1", { text: "Morning" }).reply?.result).toEqual({
+    answers: {
+      outbound: { answers: ["Morning"] },
+      return: { answers: ["Evening"] },
+      seat: { answers: ["Front"] },
+    },
+  });
+});

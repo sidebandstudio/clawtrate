@@ -2036,3 +2036,30 @@ describe("#5833: the one place a call reads or searches, on its card", () => {
     expect(events).toEqual([]);
   });
 });
+
+it("#7444: both of Claude Code's questions reach it even when their words repeat", async () => {
+  for (const sameHeading of [false, true]) {
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), true);
+    const questions = ["Outbound", sameHeading ? "Outbound" : "Return"].map((header) => ({
+      header,
+      question: "Which time?",
+      options: [{ label: "Morning" }, { label: "Evening" }],
+      multiSelect: false,
+    }));
+    const reply = asks.decide("turn-1", "AskUserQuestion", { questions }, options(1));
+    const prompts = sameHeading
+      ? ["1 of 2 · Outbound — Which time?", "2 of 2 · Outbound — Which time?"]
+      : ["Outbound — Which time?", "Return — Which time?"];
+    expect(events).toMatchObject(prompts.map((prompt) => ({ prompt })));
+    asks.answer("tool-1/2", { optionId: "2" });
+    asks.answer("tool-1/1", { optionId: "1" });
+    expect(await reply).toMatchObject({
+      behavior: "allow",
+      updatedInput: {
+        questions: questions.map((item, index) => ({ ...item, question: prompts[index] })),
+        answers: { [prompts[0]!]: "Morning", [prompts[1]!]: "Evening" },
+      },
+    });
+  }
+});

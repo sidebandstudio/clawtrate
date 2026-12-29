@@ -16,7 +16,7 @@ import {
 import { isPathInside } from "../paths.ts";
 import { ACCESS_BLOCKED, otherComputerWords, PLACES_MAX } from "../other-computers.ts";
 import type { Blocked } from "../rules.ts";
-import { ONE_SPACED, oneLine, plainly, shownPath, startsIn } from "../text.ts";
+import { ONE_SPACED, oneLine, plainly, questionPrompts, shownPath, startsIn } from "../text.ts";
 import type { ApplyPatchApprovalParams } from "./protocol/ApplyPatchApprovalParams.ts";
 import type { ExecCommandApprovalParams } from "./protocol/ExecCommandApprovalParams.ts";
 import type { CommandExecutionRequestApprovalParams } from "./protocol/v2/CommandExecutionRequestApprovalParams.ts";
@@ -536,12 +536,13 @@ export function describeAsk(
     }
     case "item/tool/requestUserInput": {
       const p = params as ToolRequestUserInputParams;
+      const prompts = questionPrompts(p.questions);
       return {
         codexTurnId: p.turnId,
         itemId: p.itemId,
-        parts: p.questions.map((question) => ({
+        parts: p.questions.map((question, index) => ({
           kind: "question",
-          prompt: question.question,
+          prompt: prompts[index]!,
           options: [
             ...(question.options ?? []).map(({ label }) => ({ id: label, label })),
             { id: DECLINE, label: "Skip" },
