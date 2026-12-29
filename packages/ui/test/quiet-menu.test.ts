@@ -373,7 +373,9 @@ it("#7234: a quiet bot on another computer has its bell too, until its end", asy
   const snapshot = await host.get();
   const listeners = new Set<(next: NotificationsSnapshot) => void>();
   const until = NOW.getTime() + 3_600_000;
-  let elsewhere: NotificationsSnapshot["elsewhere"] = [{ homeId: "studio", id: "otto", until }];
+  let elsewhere: NonNullable<NotificationsSnapshot["elsewhere"]> = [
+    { homeId: "studio", id: "otto", until },
+  ];
   host.get = async () => ({ ...snapshot, elsewhere });
   host.subscribe = (listener) => {
     listeners.add(listener);
