@@ -59,10 +59,10 @@ function Sizes({ widget }: { widget: ShownWidget }) {
   );
 }
 
-export function WidgetCard({ name, readOnly }: { name: string; readOnly: boolean }) {
+export function WidgetCard({ id, readOnly }: { id: string; readOnly: boolean }) {
   const { bot } = useCardEnv();
   const widgets = useClawtrateSelector((state) => state.widgets);
-  const found = widgets?.find((each) => each.botId === bot?.id && each.widget.name === name);
+  const found = widgets?.find((each) => each.botId === bot?.id && each.id === id);
   return found && <Preview key={found.id} entry={found} readOnly={readOnly} />;
 }
 

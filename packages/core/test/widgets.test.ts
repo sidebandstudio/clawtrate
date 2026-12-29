@@ -172,6 +172,10 @@ describe("#7457: a widget a bot designed", () => {
       symbol: "arrow.trianglehead.2.clockwise",
     });
     expect(() => shown("small")).toThrow("is for medium and large");
+    for (const control of ["\u202e", "\u2066"]) {
+      expect(() => shown("medium", { ...button, say: "Swap" + control })).toThrow("control");
+      expect(() => shown("medium", { ...button, text: "Swap" + control })).toThrow("control");
+    }
     expect(() => shown("medium", { ...button, say: " " })).toThrow("needs words on it");
     expect(() => shown("medium", { ...button, say: "{dish} ".repeat(50) })).toThrow("over 200");
   });

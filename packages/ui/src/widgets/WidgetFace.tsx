@@ -25,6 +25,7 @@ function shrink(line: HTMLElement | null): void {
 
 /** The words iOS gives the same time (`time` in apps/mobile/config/widgets/WidgetBlocks.swift). */
 export function widgetTime(at: number, show: WidgetTime, now: number): string {
+  if (Number.isNaN(new Date(at).getTime())) return "–";
   const days = daysAway(at, now);
   const format = (options: Intl.DateTimeFormatOptions) =>
     new Intl.DateTimeFormat("en-US", options).format(at).replaceAll("\u202f", " ");
@@ -90,7 +91,10 @@ const grows = (block: ShownBlock): boolean =>
   (block.type === "row" && block.items.some((item) => item.type !== "space" && grows(item)));
 
 function Chart({ block }: { block: Extract<ShownBlock, { type: "chart" }> }) {
-  const values = block.points.map(({ value }) => value);
+  // Older saved charts can overflow when subtracting opposite extremes.
+  const extent = Math.max(...block.points.map(({ value }) => Math.abs(value)));
+  const scale = extent > Number.MAX_SAFE_INTEGER ? extent : 1;
+  const values = block.points.map(({ value }) => value / scale);
   const high = Math.max(...values, 0.001);
   if (block.kind === "dots") {
     const rows = values.length > 14 ? 7 : 1;
@@ -201,7 +205,7 @@ function Block({ block, now }: { block: ShownBlock; now: number }): ReactNode {
           data-style={block.style}
           data-tone={block.tone}
           data-show={block.show}
-          dateTime={new Date(block.at).toISOString()}
+          dateTime={new Date(block.at).toJSON() ?? undefined}
         >
           {widgetTime(block.at, block.show, now)}
         </time>
@@ -227,9 +231,15 @@ function Block({ block, now }: { block: ShownBlock; now: number }): ReactNode {
       );
     case "meter": {
       const part = widgetPart(block, now);
+      const percent = `${Math.round(part * 100)}%`;
       if (block.shape === "ring")
         return (
-          <span className="widget-ring" data-tone={block.tone}>
+          <span
+            className="widget-ring"
+            data-tone={block.tone}
+            role="img"
+            aria-label={block.text ? `${block.text}, ${percent}` : percent}
+          >
             <svg viewBox="0 0 100 100" aria-hidden="true">
               <circle cx="50" cy="50" r="46" />
               <circle cx="50" cy="50" r="46" pathLength={1} strokeDasharray={`${part} 1`} />
@@ -244,7 +254,7 @@ function Block({ block, now }: { block: ShownBlock; now: number }): ReactNode {
           data-fills
           data-tone={block.tone}
           role="img"
-          aria-label={`${Math.round(part * 100)}%`}
+          aria-label={percent}
         >
           {Array.from({ length: steps }, (_, step) => (
             <i key={step}>

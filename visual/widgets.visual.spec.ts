@@ -50,6 +50,18 @@ test.describe("Widgets in chat", () => {
       await expect(order.last()).toHaveAccessibleName("Widget: Squat");
     });
 
+  test("#7457: an old card cannot remove a same-name replacement in another chat", async ({
+    page,
+  }) => {
+    await openFixture(page, chat + "replaced");
+    await expect(
+      page.getByText("Here’s your best lift and how it’s changed over eight weeks.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(card(page)).toHaveCount(0);
+  });
+
   test("#7457: removing a widget asks once and can be cancelled", async ({ page }) => {
     await openFixture(page, chat + "chat");
     const remove = card(page).getByRole("button", { name: "Remove" });

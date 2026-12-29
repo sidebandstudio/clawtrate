@@ -4,6 +4,7 @@
 // docs/research/grok-bot-flows.md §5.6. Every function here is pure apart from
 // the raw table, which keeps the exact gateway payloads off the state snapshots.
 
+import { widgetCall } from "./widgets.ts";
 import type {
   ApprovalAccess,
   ApprovalCard,
@@ -96,9 +97,11 @@ export function widgetsByRun(runs: Run[]): Map<string, string[]> {
     if (!isTerminal(run.state)) continue;
     for (const { engineTool, engineTitle, status } of run.steps) {
       if (engineTool !== "make_widget" && engineTool !== "update_widget") continue;
-      if (status !== "done" || !engineTitle || placed.has(engineTitle)) continue;
-      placed.add(engineTitle);
-      byRun.set(run.id, [...(byRun.get(run.id) ?? []), engineTitle]);
+      if (status !== "done" || !engineTitle) continue;
+      const { id } = widgetCall(engineTitle);
+      if (!id || placed.has(id)) continue;
+      placed.add(id);
+      byRun.set(run.id, [...(byRun.get(run.id) ?? []), id]);
     }
   }
   return byRun;

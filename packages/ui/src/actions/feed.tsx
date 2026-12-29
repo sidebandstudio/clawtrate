@@ -1510,8 +1510,8 @@ export function RunLine({
       {notes.length > 0 && <SkillNoteLine notes={notes} taskKey={taskKey} botName={botName} />}
       {ctx?.quiet && isTerminal(run.state) && <ChangeLines run={run} />}
       <MemoryReceipts run={run} />
-      {feeds?.widgets.get(run.id)?.map((name) => (
-        <WidgetCard key={name} name={name} readOnly={env?.readOnly ?? true} />
+      {feeds?.widgets.get(run.id)?.map((id) => (
+        <WidgetCard key={id} id={id} readOnly={env?.readOnly ?? true} />
       ))}
     </>
   );

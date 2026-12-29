@@ -17,6 +17,7 @@ export type WidgetSize = (typeof WIDGET_SIZES)[number];
 
 export const WIDGET_NAME_MAX_CHARS = 40;
 export const WIDGET_TEXT_MAX_CHARS = 200;
+export const WIDGET_BUTTON_CONTROLS = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u;
 export const MAX_WIDGET_DESIGN_BYTES = 16 * 1024;
 export const MAX_WIDGET_DATA_BYTES = 8 * 1024;
 /** The most blocks one size may have once its lists are filled in. */
@@ -604,6 +605,8 @@ function show(
       const text = fill(block.text, scopes, `${at}.text`);
       const say = fill(block.say, scopes, `${at}.say`);
       if (text === "" || say === "") return fail(at, "needs words on it and words to say.");
+      if (WIDGET_BUTTON_CONTROLS.test(text) || WIDGET_BUTTON_CONTROLS.test(say))
+        return fail(at, "needs button words without control characters.");
       // Cut short it would ask for something else.
       if (Array.from(filled(String(block.say), scopes)).length > WIDGET_TEXT_MAX_CHARS)
         return fail(`${at}.say`, `is over ${WIDGET_TEXT_MAX_CHARS} letters with its values in it.`);

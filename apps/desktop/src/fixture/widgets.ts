@@ -69,6 +69,7 @@ export function widgetsScene(scene: string, state: ClawtrateState, now: number):
       reply: "Tap a button on it to change the dinner or ask for the shopping list.",
     },
     updated: training,
+    replaced: training,
   };
   if (!Object.hasOwn(samples, scene)) return state;
   const { design, data, ask, reply } = samples[scene as keyof typeof samples];
@@ -80,7 +81,7 @@ export function widgetsScene(scene: string, state: ClawtrateState, now: number):
       kind: "tool_call",
       title: engineTool,
       engineTool,
-      engineTitle: widget.name,
+      engineTitle: `[${scene}] ${widget.name}`,
     },
   ];
   const exchanges: Exchange[] = [
@@ -105,7 +106,15 @@ export function widgetsScene(scene: string, state: ClawtrateState, now: number):
   return {
     ...state,
     connection: { ...state.connection, engine: true, computer: "Devbox", widgets: true },
-    widgets: [{ id: scene, botId: OPEN_BOT, taskId: OPEN_TASK, madeAt, widget }],
+    widgets: [
+      {
+        id: scene === "replaced" ? "new" : scene,
+        botId: OPEN_BOT,
+        taskId: scene === "replaced" ? "another" : OPEN_TASK,
+        madeAt,
+        widget,
+      },
+    ],
     tasksByBot: {
       ...state.tasksByBot,
       [OPEN_BOT]: state.tasksByBot[OPEN_BOT]!.map((task) =>
