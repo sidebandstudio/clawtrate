@@ -40,9 +40,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Creature } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { CloseIcon, ChevronIcon } from "../icons.tsx";
-import { copyOffer, refusedLine } from "./copy-words.ts";
+import { copyOffer, elsewhereLine, keptForLine, refusedLine } from "./copy-words.ts";
 import { copyResultView, CopyResultFoot } from "./CopyResult.tsx";
 import { pictureAgain } from "./AvatarPicker.tsx";
+import { keptSheet, sheetKey, useKeptSheet } from "../kept-sheets.ts";
 import { Dialog } from "./Dialog.tsx";
 import { HalfWay, pressedOn, type Press } from "./HalfWay.tsx";
 import { leftAt, leftBy, madeWords, onNow, readStampOf, type HalfWayAt } from "./half-way-words.ts";
@@ -54,6 +55,7 @@ import {
   labelCut,
   DROP_LINE,
   fileRows,
+  importAgentLine,
   HIDE,
   IMPORT_FROM,
   IMPORT_INTRO,
@@ -94,6 +96,8 @@ type Added = Press & {
   runsOn: ImportModelCheck["runsOn"];
   permissions?: "full";
 };
+/** A review with changes that wasn't sent, as something else closed it (`kept-sheets.ts`). */
+type Left = { chosen: Chosen; name: string; job: string; free: string | null };
 type Phase =
   | { at: "choose"; refused: string | null }
   | { at: "reading"; fileName: string }
@@ -150,29 +154,58 @@ export function ImportBot({
   onClose: (open: string | null, said?: string) => void;
 }) {
   const bridge = useBridge();
-  const [phase, setPhase] = useState<Phase>({ at: "choose", refused: null });
-  const [name, setName] = useState("");
+  const [keptAs] = useState(() =>
+    connection.gatewayId === null ? null : sheetKey(connection.gatewayId, null, "import-bot"),
+  );
+  const [left] = useState(() => (keptAs === null ? null : keptSheet<Left>(keptAs)));
+  const [phase, setPhase] = useState<Phase>(() =>
+    left
+      ? { at: "review", chosen: left.chosen, check: null, note: null }
+      : { at: "choose", refused: null },
+  );
+  const [name, setName] = useState(left?.name ?? "");
   // What the new bot is for: the file's, or empty for a file without one; the person can change it.
-  const [job, setJob] = useState("");
+  const [job, setJob] = useState(left?.job ?? "");
   // Full access, chosen by the person where the file's agent can't ask before changes yet.
-  const [free, setFree] = useState(false);
+  const [freeOn, setFreeOn] = useState<string | null>(left?.free ?? null);
+  const reviewing = phase.at === "review" ? phase.chosen : null;
+  const changed =
+    reviewing !== null &&
+    (name !== reviewing.file.name || job !== (reviewing.file.job ?? "") || freeOn !== null);
+  const over = useKeptSheet(
+    keptAs,
+    changed ? ({ chosen: reviewing, name, job, free: freeOn } satisfies Left) : null,
+  );
+  /** Made, or cancelled. */
+  const end = (open: string | null, said?: string) => {
+    over();
+    onClose(open, said);
+  };
   const [said, setSaid] = useState("");
-  const [over, setOver] = useState(false);
+  const [dragged, setDragged] = useState(false);
   // The instruction texts the person opened with Show.
   const [shown, setShown] = useState<Set<string>>(() => new Set());
   const input = useRef<HTMLInputElement>(null);
   // The review's model check, kept for a review shown again after Add Bot was refused.
   const checked = useRef<ImportModelCheck | null>(null);
-  // Where the dialog opened: the gateway, the target and the connection's start then. Another of
-  // any of them, a reconnect to the same gateway included, ends the dialog, but for an Add Bot under
-  // way: refused after a reconnect, its review goes on from there.
+  // The connection the dialog is on: the engine, the target and the connection's start. The same
+  // engine on a new one takes its place. On another engine a review waits as it is (#7150), and
+  // where the first connection named none, nobody can say that this is it: it ends.
   const [origin, setOrigin] = useState<ReadStamp>(() => readStampOf(connection));
-  const elsewhere =
-    (origin.gatewayId !== null &&
-      connection.gatewayId !== null &&
-      connection.gatewayId !== origin.gatewayId) ||
-    connection.target !== origin.target ||
-    connection.connectedAt !== origin.connectedAt;
+  const moved =
+    connection.target !== origin.target || connection.connectedAt !== origin.connectedAt;
+  if (
+    moved &&
+    origin.gatewayId !== null &&
+    connection.gatewayId === origin.gatewayId &&
+    connection.status === "connected"
+  )
+    setOrigin(readStampOf(connection));
+  const onAnother =
+    origin.gatewayId !== null &&
+    connection.gatewayId !== null &&
+    connection.gatewayId !== origin.gatewayId;
+  const elsewhere = onAnother || (moved && origin.gatewayId === null);
   // The stamp a write carries: the one opened on, or, when that gateway hadn't named itself, the
   // name it gave since on the same target.
   const stamp: ReadStamp =
@@ -189,6 +222,7 @@ export function ImportBot({
   const offer = copyOffer(connection);
   const engine = connection.engine === true;
   const on = engineMachine(connection);
+  const [from] = useState(() => on ?? "that computer");
   // As now, for what ends after a wait.
   const latest = useRef(connection);
   useEffect(() => {
@@ -230,7 +264,7 @@ export function ImportBot({
     const chosen = { fileName: picked.name, bytes, file, lost };
     setName(file.name);
     setJob(file.job ?? "");
-    setFree(false);
+    setFreeOn(null);
     setShown(new Set());
     setSaid("Showing what the file would create");
     checked.current = null;
@@ -239,7 +273,7 @@ export function ImportBot({
 
   // The review's model check, asked again whenever the models, the accounts or the connection
   // change: the line follows by itself. Shown as reading until its first answer.
-  const reviewed = phase.at === "review" ? phase.chosen : null;
+  const reviewed = elsewhere ? null : reviewing;
   useEffect(() => {
     if (reviewed === null) return;
     let current = true;
@@ -287,7 +321,7 @@ export function ImportBot({
       setSaid("The gateway didn't make the bot");
     } else if (engine) {
       const { plan, notAdded, unsure } = outcome;
-      if (notAdded === undefined) return onClose(plan.botId);
+      if (notAdded === undefined) return end(plan.botId);
       without(plan.botId, (unsure ? mayBeWithout : madeWithout)(plan.name, notAdded));
     } else {
       setPhase({ at: "result", chosen, plan: outcome.plan });
@@ -364,7 +398,7 @@ export function ImportBot({
   const found = async (added: Added, botId: string) => {
     const { chosen, name: named } = added;
     const files = chosen.file.references;
-    if (files === undefined) return onClose(botId, madeWords(named));
+    if (files === undefined) return end(botId, madeWords(named));
     setPhase({ at: "adding", chosen });
     setSaid("");
     const gave = await attach(chosen)
@@ -380,7 +414,7 @@ export function ImportBot({
       })
       .catch(() => ({ notAdded: files.map((file) => file.name), unsure: true as const }));
     if (!live.current) return;
-    if (gave.notAdded.length === 0) return onClose(botId, madeWords(named));
+    if (gave.notAdded.length === 0) return end(botId, madeWords(named));
     without(botId, (gave.unsure ? mayBeWithout : madeWithout)(named, gave.notAdded));
   };
 
@@ -397,7 +431,7 @@ export function ImportBot({
 
   const busy = phase.at === "adding" || (phase.at === "result" && phase.working !== undefined);
   const close = (open: string | null = null) => {
-    if (!busy) onClose(open);
+    if (!busy) end(open);
   };
   const closeButton = (label = "Close"): ReactNode => (
     <button type="button" className="button" disabled={busy} onClick={() => close()}>
@@ -421,7 +455,12 @@ export function ImportBot({
   let foot: ReactNode;
   if (phase.at === "half-way") {
     // Its own, below.
-  } else if (elsewhere && phase.at !== "adding" && phase.at !== "not-added") {
+  } else if (
+    elsewhere &&
+    phase.at !== "adding" &&
+    phase.at !== "not-added" &&
+    phase.at !== "review"
+  ) {
     body = (
       <Note tone="warn" testId="import-elsewhere">
         <p>
@@ -444,16 +483,16 @@ export function ImportBot({
         )}
         <div
           className="b-drop"
-          data-over={over || undefined}
+          data-over={dragged || undefined}
           data-testid="import-drop"
           onDragOver={(event) => {
             event.preventDefault();
-            setOver(true);
+            setDragged(true);
           }}
-          onDragLeave={() => setOver(false)}
+          onDragLeave={() => setDragged(false)}
           onDrop={(event) => {
             event.preventDefault();
-            setOver(false);
+            setDragged(false);
             const picked = event.dataTransfer.files[0];
             if (picked && phase.at === "choose") void take(picked);
           }}
@@ -547,17 +586,25 @@ export function ImportBot({
     const avatar = file.picture === null ? null : avatarFor({ id: "", avatarUrl: file.picture });
     // The agent it would run on, where its bots can't ask before changes yet: the person chooses.
     const notYet = engine ? notYetOn({ accounts: { accounts } }, check?.runsOn?.agent, null) : null;
+    const free = notYet !== null && freeOn === notYet;
     const canAdd =
       !adding &&
+      !elsewhere &&
       (notYet === null || free) &&
       offer === "ready" &&
       named !== null &&
       (soul !== null || jobGiven(job)) &&
       check !== null &&
+      (!engine || check.runsOn !== undefined) &&
       sameStamp(gatewayStamp(connection), stamp);
     title = reviewTitle(file.name);
     body = (
       <>
+        {!adding && elsewhere && (
+          <Note tone="warn" testId="import-elsewhere">
+            <p>{onAnother ? keptForLine(from) : elsewhereLine("connection")}</p>
+          </Note>
+        )}
         {avatar?.kind === "image" && <img className="b-import-picture" src={avatar.url} alt="" />}
         {avatar?.kind === "creature" && (
           <span className="b-import-picture">
@@ -585,13 +632,14 @@ export function ImportBot({
             <FileText text={soul} bot={bot} />
           </div>
         )}
+        {engine && check && <p className="b-hint">{importAgentLine(check, file.model)}</p>}
         {notYet !== null && (
           <AskFirstChoice
             value={free ? "full" : undefined}
             notYet
             why={free ? asksNotYetFact(notYet) : addNotYetLine(notYet, named ?? undefined)}
             disabled={adding}
-            onChoose={(value) => setFree(value === "full")}
+            onChoose={(value) => setFreeOn(value === "full" ? notYet : null)}
           />
         )}
         {phase.at === "review" && phase.note && (

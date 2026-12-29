@@ -2,7 +2,7 @@ import type * as ChildProcess from "node:child_process";
 import type { Writable } from "node:stream";
 import { beforeEach, expect, it, vi } from "vitest";
 import { pageRuntime } from "../pages/build.ts";
-import { previewInChrome } from "../src/tools/page-preview.ts";
+import { PAGE_WITHOUT_BROWSER, previewInChrome } from "../src/tools/page-preview.ts";
 import { compilePage } from "../src/tools/page.ts";
 import type { ToolResult } from "../src/tools/tool.ts";
 
@@ -334,7 +334,8 @@ it.skipIf(process.platform === "win32")(
       );
     };
     const ROOT =
-      "Preview needs the engine to run as an ordinary user. As root, the browser refuses to start with its sandbox on. No page was sent.";
+      "Preview needs the engine to run as an ordinary user. As root, the browser refuses to start with its sandbox on. No page was sent. " +
+      PAGE_WITHOUT_BROWSER;
     expect(await as("linux", 0)).toBe(ROOT);
     expect(browsers.all).toHaveLength(0);
     // Root is known only from the engine's own user id on Linux.

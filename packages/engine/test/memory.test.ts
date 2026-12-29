@@ -160,6 +160,24 @@ describe("memory provenance", () => {
     expect(forget(place, id, TASK, "bot", "Never said.", PLANNER, 9500)).toBeUndefined();
   });
 
+  it("#7258: listing a bot's memory looks the bot up once, however many notes it has", () => {
+    const { place, botsRoot, id } = setUp();
+    const listed = (count: number) => {
+      const notes = Array.from({ length: count }, (_, n) => `- Note ${n}.\n`);
+      writeFileSync(join(botsRoot, id, "MEMORY.md"), notes.join(""));
+      const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+      const found = listMemory(place, id).items;
+      // What was brought over is read once too, and its query names the bot's own time.
+      const looks = prepare.mock.calls.filter(
+        ([sql]) => /created_at.* FROM bots WHERE id/s.test(sql) && !/ FROM imports/.test(sql),
+      );
+      prepare.mockRestore();
+      return { notes: found.length, looks: looks.length };
+    };
+    expect(listed(3)).toEqual({ notes: 3, looks: 1 });
+    expect(listed(300)).toEqual({ notes: 300, looks: 1 });
+  });
+
   it("#3546: an edit or a removal from the app is the person's, and refused once the item changed", () => {
     const { place, botsRoot, id } = setUp();
     remember(place, id, TASK, "personal", "Lives in Lisbon.", PLANNER, 1000);

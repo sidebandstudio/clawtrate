@@ -1,0 +1,21 @@
+- dialog "Limit Marlow":
+  - heading "Limit Marlow" [level=2]
+  - button "Close" [disabled]
+  - text: Marlow Claude Code · Claude Max
+  - paragraph:
+    - text: Marlow can use up to
+    - strong: 4,000,000 tokens
+    - text: across all its subscriptions.
+  - text: 562K used 4M
+  - paragraph: 3,438,000 tokens left this week.
+  - text: Tokens a week
+  - textbox "Tokens a week": 4,000,000
+  - paragraph: "Used last week: at least 1,803,442"
+  - text: At the limit
+  - 'button "At the limit: Pause new work" [disabled]': Pause new work
+  - text: Duration
+  - 'button "Duration: This week only" [disabled]': This week only
+  - paragraph: Ends Mon, Nov 23, 12:00 AM. Runs that have already started, or are waiting, still finish.
+  - button "Remove limit" [disabled]
+  - button "Cancel" [disabled]
+  - button "Save changes" [disabled]

@@ -71,7 +71,10 @@ test("#3612 #5255 #6501: after restart, a missed routine shows when it was due a
     const machine = computer ?? "this computer";
     const line = chat.getByTestId("engine-line");
     await expect(line).toHaveCount(1);
-    const notice = `“${name}” didn't run yesterday: ${machine} was asleep or Clawtrate was closed at 7:30 AM.`;
+    // The routine keeps New York's time, named where the browser is in another zone.
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const zone = here === "America/New_York" ? "" : " New York time";
+    const notice = `“${name}” didn't run yesterday: ${machine} was asleep or Clawtrate was closed at 7:30 AM${zone}.`;
     await expect(line).toHaveText(notice);
     await expect(chat).not.toContainText("was missed at");
     // Paused since, it runs once from its line, in a chat of its own as each of its runs does.

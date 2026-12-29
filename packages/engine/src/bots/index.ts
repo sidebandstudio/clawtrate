@@ -54,6 +54,7 @@ import {
   idAt,
   inTurns,
   isDeviceName,
+  isUnavailable,
   isSampleEnv,
   isOwnName,
   confirmFolders,
@@ -94,16 +95,19 @@ import {
   FILE_GONE,
   FILE_NOT_ALLOWED,
   FILE_UNREADABLE,
+  fullDiskLine,
   hasForbiddenControlCharacter,
   INSTRUCTIONS_CONTROL_REFUSED,
   INSTRUCTIONS_MAX_BYTES,
   KNOWN_AGENTS,
+  ROOM_THEN_AGAIN,
   SOUL_CONTROL_REFUSED,
   SOUL_MAX_BYTES,
   type ContextPart,
   type FolderEntry,
   type MemoryScope,
 } from "../wire/frames.ts";
+import { isFull } from "../record-copy.ts";
 import { readSkills, skillMarks, skillsChanged, type SkillMarks } from "./learned.ts";
 import { trashFolder, type FolderGone, type TrashPlace } from "./trash.ts";
 import {
@@ -253,6 +257,8 @@ function guard<T>(what: string, run: () => T): T {
     return run();
   } catch (error) {
     if (error instanceof BotError) throw error;
+    if (isFull(error))
+      throw new BotError("disk-full", asMessage(`${fullDiskLine(false)} ${ROOM_THEN_AGAIN}`));
     const code = codeOf(error);
     throw new BotError("unavailable", `${what}: ${typeof code === "string" ? code : "failed"}`);
   }
@@ -981,7 +987,7 @@ export function folderIdentity(
     const { folders } = botFolder(root, folder, whole);
     return guard(label(bot.id), () => ownBotJson(folders, bot)) ? "own" : "unverified";
   } catch (error) {
-    return error instanceof BotError && error.code === "unavailable" ? "unverified" : "missing";
+    return isUnavailable(error) ? "unverified" : "missing";
   }
 }
 
@@ -1167,6 +1173,35 @@ export function isBotFileWrite(root: string, id: string, name: string, write: st
   });
 }
 
+function checkSkillFile(parts: string[]) {
+  const plain = parts.every(
+    (part, index) =>
+      (SEGMENT.test(part) || (index === parts.length - 1 && isSampleEnv(part))) &&
+      !isDeviceName(part),
+  );
+  if (parts.length < 3 || parts[0] !== "skills" || !plain) {
+    throw new BotError("invalid", "not a file of a skill");
+  }
+}
+
+/** A retry can fill gaps in a skill, but must not combine two different skills. */
+export function skillFileFits(
+  root: string,
+  id: string,
+  parts: string[],
+  bytes: Uint8Array,
+  own: OwnFolder,
+): boolean {
+  return guard(label(id), () => {
+    checkSkillFile(parts);
+    const { folder } = openOwn(root, id, "read", own);
+    const folders = walk(folder, parts.slice(0, -1), false, own.seen);
+    if (!folders) return true;
+    const existing = readSteadyBytes(folders, parts.at(-1) as string, SKILL_MAX_BYTES);
+    return existing === undefined || Buffer.compare(existing, bytes) === 0;
+  });
+}
+
 /**
  * Adds a file under the bot's `skills/` folder, making the folders on the way. Every part is a
  * plain name, the last one an `.env` file's sample too. A file already there is left as it is: returns false then.
@@ -1180,14 +1215,7 @@ export function addSkillFile(
 ): boolean {
   return guard(label(id), () => {
     const { folder } = openOwn(root, id, "write", own);
-    const plain = parts.every(
-      (part, index) =>
-        (SEGMENT.test(part) || (index === parts.length - 1 && isSampleEnv(part))) &&
-        !isDeviceName(part),
-    );
-    if (parts.length < 3 || parts[0] !== "skills" || !plain) {
-      throw new BotError("invalid", "not a file of a skill");
-    }
+    checkSkillFile(parts);
     const folders = walk(folder, parts.slice(0, -1), true, own?.seen) as Folder[];
     if (entryAt(join(folders.at(-1)?.path ?? folder, parts.at(-1) as string)) !== undefined) {
       return false;

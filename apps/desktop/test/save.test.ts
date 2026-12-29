@@ -31,6 +31,7 @@ import {
   MARK_TIMEOUT_MS,
   MAX_REMEMBERED_BYTES,
   safeFileName,
+  saveFailure,
   untilStopped,
   writeExactly,
   writeNew,
@@ -159,7 +160,11 @@ vi.mock("electron", () => {
       createFromBitmap: () => ({}),
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
-    Menu: { buildFromTemplate: () => ({}), setApplicationMenu() {} },
+    Menu: {
+      buildFromTemplate: () => ({}),
+      setApplicationMenu() {},
+      getApplicationMenu: () => null,
+    },
     Tray: class {
       setTitle() {}
       setContextMenu() {}
@@ -594,6 +599,38 @@ describe("saving a file the Work pane holds", () => {
       target: "unchanged",
     });
     expect(readFileSync(target, "utf8")).toBe("earlier");
+  });
+
+  it("#7070: a save the system refused says why and what to do, never in the system's own words", async () => {
+    const dir = folder();
+    const coded = (code: string) =>
+      Object.assign(new Error(`${code}: as the system says it, open '${dir}/a.md'`), { code });
+    const said = async (code: string) => {
+      const failing: SaveFs = { ...real, writeFile: async () => Promise.reject(coded(code)) };
+      const result = await writeExactly(failing, join(dir, "a.md"), bytes, noMark);
+      expect(result).toMatchObject({ status: "failed", target: "absent" });
+      return (result as { message: string }).message;
+    };
+    expect(await said("ENOSPC")).toBe(
+      "There isn't enough room on the disk. Free some space, then save it again.",
+    );
+    expect(await said("EDQUOT")).toBe(
+      "You've used up your space on that disk. Free some of it, then save it again.",
+    );
+    for (const code of ["EROFS", "ENOENT", "ENAMETOOLONG", "EBUSY", "EIO", "EFBIG"])
+      expect(await said(code)).not.toMatch(new RegExp(`${code}|as the system|a\\.md`));
+    expect(saveFailure(coded("EACCES"), "darwin")).toBe(
+      "Clawtrate isn't allowed to write there. Choose where to save it again.",
+    );
+    // Windows says the same of a file another program holds open.
+    expect(saveFailure(coded("EPERM"), "win32")).toBe(
+      "Another program may have this file open. Close it there and try again.",
+    );
+    // What the app or the engine said is said as it is.
+    expect(saveFailure(new Error(HANDED_SAVE_STALLED))).toBe(HANDED_SAVE_STALLED);
+    // The system's words without their code, as the engine passes them on, are left out too.
+    for (const words of ["gone from /private", "gone from C:\\Users", "Bot moss: EACCES."])
+      expect(saveFailure(new Error(words))).toBe("The file didn't load.");
   });
 
   it("F-319: a write that failed and left something else says it may be incomplete", async () => {
@@ -1644,23 +1681,37 @@ describe("the main process's save handler", () => {
           part: {
             name: "part.bin",
             size: 9,
+            pieces: [
+              piece(5, 1),
+              Object.assign(new Error("ENOSPC: no space left on device, write '/private/x'"), {
+                code: "ENOSPC",
+              }),
+            ],
+          },
+          lost: {
+            name: "lost.bin",
+            size: 9,
             pieces: [piece(5, 1), new Error("gone from /private")],
           },
           huge: { name: "huge.bin", size: MAX_SENT_FILE_BYTES + 1, pieces: [piece(5, 1)] },
           z: { name: "z.bin", pieces: [piece(5, 2)] },
         });
         const dir = folder();
-        const pending = saveAll(await opened(), ["a", "part", "huge", "missing", "z"]);
+        const pending = saveAll(await opened(), ["a", "part", "lost", "huge", "missing", "z"]);
         await pickerOpened();
         choose(dir);
-        // Why one failed stays here: a file system's own words name the folder.
+        // Each says why, never in a file system's own words, which name the folder.
         expect(await pending).toEqual({
           status: "done",
           files: [
             { status: "saved", name: "a.bin" },
-            { status: "failed" },
-            { status: "failed" },
-            { status: "failed" },
+            {
+              status: "failed",
+              message: "There isn't enough room on the disk. Free some space, then save it again.",
+            },
+            { status: "failed", message: "The file didn't load." },
+            { status: "failed", message: fileTooLarge("huge.bin") },
+            { status: "failed", message: "The file didn't load." },
             { status: "saved", name: "z.bin" },
           ],
         });
@@ -1672,7 +1723,10 @@ describe("the main process's save handler", () => {
         servingAll({});
         expect(await saveAll(await opened(), ["a", "b"])).toEqual({
           status: "done",
-          files: [{ status: "failed" }, { status: "failed" }],
+          files: [
+            { status: "failed", message: "The file didn't load." },
+            { status: "failed", message: "The file didn't load." },
+          ],
         });
         expect(electron.pickers).toHaveLength(0);
       });

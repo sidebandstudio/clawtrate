@@ -22,6 +22,7 @@ function setUp(
   const calls: { kind: string; payload: Record<string, unknown> }[] = [];
   const store = createStore({
     connection: { gatewayId: "engine-1", pushKinds },
+    tasksByBot: { "bot-pip": [{ key: "task" }] },
     bots: [
       { id: "bot-otto", name: "Otto" },
       { id: "bot-pip", name: "Pip" },
@@ -52,6 +53,35 @@ function setUp(
   const shell = () => shells.forEach((listener) => listener());
   return { push, store, sets, shell };
 }
+
+it("#7632: local approval notes follow the kept ends, including a coded bot, and resume without a write", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const settings = new Map<string, string>();
+    const first = setUp(settings).push;
+    const end = Date.now() + 60_000;
+    first.setDevice(end);
+    first.setBot("bot-pip", end + 1);
+    const { push } = setUp(settings);
+    const note = { engineId: "engine-1", botId: "code", taskId: "task" };
+    const other = { ...note, taskId: "other" };
+    expect(await push.allowsApprovalNote(other)).toBe(false);
+    vi.setSystemTime(end);
+    expect(await push.allowsApprovalNote(other)).toBe(true);
+    expect(await push.allowsApprovalNote(note)).toBe(false);
+    vi.setSystemTime(end + 1);
+    expect(await push.allowsApprovalNote(note)).toBe(true);
+    push.setBot("bot-pip", end + 100);
+    push.setBot("bot-pip", true);
+    expect(await push.allowsApprovalNote(note)).toBe(true);
+    push.setDevice(end + 100);
+    push.setDevice(false);
+    vi.setSystemTime(end + 100);
+    expect(await setUp(settings).push.allowsApprovalNote(note)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 describe("F-789: notifications by kind on iPhone", () => {
   it("are all on until switched, and a switch sends every choice with the address at once", async () => {

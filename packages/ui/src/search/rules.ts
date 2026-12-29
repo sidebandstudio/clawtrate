@@ -3,14 +3,15 @@
 // result can't open, the status lines and the live region's words. The desktop's palette and the
 // iPhone's search screen both read them from here.
 
-import type {
-  Bot,
-  ClawtrateState,
-  MessageHit,
-  MessageSearch,
-  SearchedTo,
-  Transcript,
-  TranscriptItem,
+import {
+  standsAt,
+  type Bot,
+  type ClawtrateState,
+  type MessageHit,
+  type MessageSearch,
+  type SearchedTo,
+  type Transcript,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import { machineName } from "../format.ts";
 import { messageOf } from "../message-words.ts";
@@ -64,6 +65,8 @@ export const SEARCH_WORDS = {
   /** On the engine, offline: the machine by its name, never its address. */
   notConnectedOn: (on: string) =>
     `Messages and files weren't searched. Clawtrate isn't connected to ${on}.`,
+  /** With several computers, whose bots and chats are found by name everywhere (#7325). */
+  onlyOn: (on: string) => `Only messages and files on ${on} were searched.`,
   placeholder: "Search bots, tasks, messages, files, links, routines and settings",
   /** On the engine, which can't search routines yet (`asksRoutines`). */
   placeholderOnEngine: "Search bots, tasks, messages, files, links and settings",
@@ -639,7 +642,8 @@ function notInPlace(
   transcript: Transcript,
   timestamp: number | null,
 ): { status: "earlier" | "missing"; line: string } {
-  const oldest = transcript.items.find((item) => item.timestamp !== null)?.timestamp ?? null;
+  const first = transcript.items.find((item) => item.timestamp !== null);
+  const oldest = first ? standsAt(first) : null;
   const earlier = transcript.hasMore && timestamp !== null && oldest !== null && timestamp < oldest;
   return {
     status: earlier ? "earlier" : "missing",
@@ -715,6 +719,8 @@ export function searchStatus(at: {
   gatewayName: string;
   /** On the engine, the machine searched. */
   where?: string | undefined;
+  /** There are other computers, whose messages and files this search asks nobody for. */
+  others?: boolean;
 }): string[] {
   if (!at.query) return [];
   const found = at.groups.reduce((sum, group) => sum + group.count, 0);
@@ -749,6 +755,10 @@ export function searchStatus(at: {
         : "",
     ...(at.pending ? [] : unshown),
     ...stale,
+    // Offline, the line below says that nothing was searched here either.
+    at.others && at.where !== undefined && at.connected && !at.pending
+      ? SEARCH_WORDS.onlyOn(at.where)
+      : "",
     at.connected || at.notSearched === null
       ? ""
       : at.where === undefined
