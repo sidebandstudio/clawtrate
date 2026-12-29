@@ -150,6 +150,15 @@ describe("a bot's added subscription's line", () => {
   };
   const unused = { ownSignIn: "not-signed-in" } as const;
 
+  it("#7464: an added account that needs a paid plan has finished signing in", () => {
+    expect(
+      addedLineShows(added, null, { ownSignIn: "needs-plan" }, true, 0, true, true),
+    ).toMatchObject({
+      undo: false,
+      signIn: false,
+    });
+  });
+
   it("#4119: offers Undo until Settings' list says it is signed in, a bot is on it or it is gone", () => {
     expect(addedLineShows(added, null, unused, true, 0, true, false).undo).toBe(true);
     expect(addedLineShows(added, null, { ownSignIn: "unchecked" }, true, 0, true, false).undo).toBe(

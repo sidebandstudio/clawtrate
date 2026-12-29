@@ -46,6 +46,7 @@ import {
   addRefusedWords,
   botNames,
   botsOn,
+  endsTriesLine,
   isAgentsOwn,
   jobsThere,
   movesTo,
@@ -613,7 +614,14 @@ export function useProvidersSection({
     const waits =
       isOut &&
       W.waitsForSignIn(providerName(to, accounts.accounts), running.length > 0 || on.length === 1);
-    const becomes = [...running, ...(moves ? [moves] : []), ...(waits ? [waits] : [])];
+    // With nowhere to move they stay as they are, their messages waiting.
+    const ends = to && endsTriesLine(tasksByBot, botsOn(account, accounts.bindings));
+    const becomes = [
+      ...running,
+      ...(moves ? [moves] : []),
+      ...(waits ? [waits] : []),
+      ...(ends ? [ends] : []),
+    ];
     const remove = async () => {
       const shownOn = accounts.readOn ?? shownStamp(connection);
       const mine = (removals.current += 1);
@@ -801,7 +809,10 @@ export function useProvidersSection({
               (each) => each.provider === account.provider && each.id !== account.id,
             ) && (
               <div className="b-row">
-                <dt id="b-starts-here-label">{W.startsHere}</dt>
+                <dt className="b-row-main">
+                  <span id="b-starts-here-label">{W.startsHere}</span>
+                  {account.startsHere && <small id="b-starts-here-line">{W.startsElsewhere}</small>}
+                </dt>
                 <dd>
                   <button
                     type="button"
@@ -809,6 +820,7 @@ export function useProvidersSection({
                     role="switch"
                     aria-checked={account.startsHere === true}
                     aria-labelledby="b-starts-here-label"
+                    aria-describedby={account.startsHere ? "b-starts-here-line" : undefined}
                     data-bs="starts-here"
                     disabled={!admin || busy || account.startsHere === true}
                     onClick={() => void startHere()}
