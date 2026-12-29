@@ -8,6 +8,7 @@ import { filled, fitting, whole } from "../apps/shape.ts";
 import type { AppCollection, AppValues } from "../wire/frames.ts";
 import { inTab, pageBrowser, previewsRunning, type Tab } from "./page-preview.ts";
 import { runtime } from "./page.ts";
+import { refuseApp } from "./app-not-made.ts";
 import { refuse } from "./tool.ts";
 
 export type AppSample = Record<string, AppValues[]>;
@@ -64,11 +65,12 @@ export function sampleRecords(collections: readonly AppCollection[], sample: App
   const now = Date.now();
   for (const [key, entries] of Object.entries(sample)) {
     const collection = collections.find((each) => each.key === key);
-    if (collection === undefined) return refuse(`sample: the app has no collection ${key}.`);
+    if (collection === undefined)
+      return refuseApp(`sample: the app has no collection ${key}.`, "sample");
     for (const [at, entry] of entries.entries()) {
       const fits = fitting(collection, entry, "add");
       const made = "refused" in fits ? fits : whole(collection, fits.values);
-      if ("refused" in made) return refuse(`sample: ${key}[${at}]: ${made.refused}`);
+      if ("refused" in made) return refuseApp(`sample: ${key}[${at}]: ${made.refused}`, "sample");
       const { values } = made;
       const day = Object.values(values).find((value) => /^\d{4}-\d\d-\d\d$/.test(String(value)));
       const time = day ? Date.parse(`${day}T12:00:00Z`) : now - (entries.length - at) * DAY_MS;

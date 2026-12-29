@@ -44,7 +44,8 @@ const NAMED = "Remove the unavailable link “Order” to send. To link another 
 const WORDS = "Check this count";
 const gone = (taskId: string) => Object.assign(new Error(GONE), { taskId, linkState: "gone" });
 
-type Row = { key: string; title: string };
+/** `botId`: another bot's; Ada's without. */
+type Row = { key: string; title: string; botId?: string };
 const PLAN: Row = { key: "t1", title: "Dispatch" };
 const BEDS: Row = { key: "t9", title: "Beds" };
 const ORDER: Row = { key: "old", title: "Order" };
@@ -101,7 +102,10 @@ async function box(links: string[], tasks: Row[], limits: SendLimits | null = nu
     createElement(ThreadLinksContext, {
       value: {
         ...{ engine: true, gatewayId: engine, bot: none },
-        tasks: useClawtrateState().tasksByBot.ada,
+        tasks: useClawtrateState().tasksByBot.ada!.map((task) => ({
+          ...task,
+          botId: task.botId ?? "ada",
+        })),
       } as never,
       children: createElement(Composer, {
         ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}`, gatewayId: engine },
@@ -227,6 +231,23 @@ it("#6482: a task removed while its message is sent is named on the link to repl
   expect(at.host.sent.slice(1).map(({ linkKeys }) => linkKeys)).toEqual([["t9", "count"]]);
   expect(at.host.asked).not.toContain("new");
   await at.close();
+});
+
+it("#6479 #6482: beside a link that is gone, only one the message can go with is said to be shared", async () => {
+  const shares =
+    "Sending this link may let Ada read another bot's task, including later messages. You can unlink it.";
+  const two = await box(["old", "t9"], [PLAN, { ...BEDS, botId: "otto" }]);
+  expect(two.notes()).toEqual([shares, NOTE]);
+  await two.takeOff("Task");
+  expect(two.notes()).toEqual([shares]);
+  await two.close();
+  // Refused while the list still holds it.
+  const one = await box(["old"], [PLAN, { ...ORDER, botId: "otto" }]);
+  expect(one.notes()).toEqual([shares]);
+  one.host.answer = () => Promise.reject(gone("old"));
+  await one.press();
+  expect(one.notes()).toEqual([NAMED]);
+  await one.close();
 });
 
 it("#6482: while the list is still arriving no link is called gone, and the same send works after it", async () => {

@@ -136,6 +136,7 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
+  - text: Runs on Claude Code
   - status
 - complementary "Work":
   - separator "Work pane width"

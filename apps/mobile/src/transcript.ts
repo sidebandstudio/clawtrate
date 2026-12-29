@@ -820,6 +820,14 @@ export function chatRows(
     // A failed run's row that only repeats its error: its card says it, once.
     if (places.echoes.has(item.id)) continue;
     if (places.resent.items.has(item.id)) continue;
+    // Older engines can send the words of a private answer as a message.
+    if (
+      item.answers &&
+      transcript.questions.some(
+        (card) => card.id === item.answers?.id && card.questions.some((each) => each.secret),
+      )
+    )
+      continue;
     const at = item.timestamp;
     if (at !== null) changesBefore(at);
     if (stampBefore(previous, at))

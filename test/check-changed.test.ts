@@ -429,6 +429,14 @@ test("#312: editing the held start's child checks both tests that start it", asy
   expect(vitest).toContain("./packages/engine/test/stale-switch-start.test.ts");
 });
 
+test("#5634: editing the made-up OpenCode checks both tests of its free models' limit", async () => {
+  const { put, run } = repository();
+  put("packages/agents/test/acp/fake-opencode.mjs");
+  const { vitest } = await run();
+  expect(vitest).toContain("./packages/agents/test/acp/free-limit.test.ts");
+  expect(vitest).toContain("./packages/engine/test/free-limit.test.ts");
+});
+
 test("#4022: packaged scripts keep their readers and share one sandbox check", async () => {
   const { put, run } = repository();
   put("e2e-packaged/launch.spec.ts");

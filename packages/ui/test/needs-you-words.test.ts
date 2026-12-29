@@ -697,4 +697,59 @@ describe("#3783: a plan's limit, apart from the runs counted", () => {
       expect(groupRuns(rows, by, names).reduce((sum, each) => sum + each.runs, 0)).toBe(7);
     expect(RUNS_NOTE).toContain("never how much of a plan a bot used");
   });
+
+  it("#5833: a read leads the Mac's row with its file and where it is, so two of one name read apart", () => {
+    const words = (action: Partial<ApprovalAction>, settled = false) =>
+      needsYouWords(
+        row(asking("a", "approval", "Read: /x/june.pdf", { action: { kind: "tool", ...action } })),
+        settled,
+      );
+    const reads = (folder: string) => ({ tool: "Read", place: { name: "june.pdf", folder } });
+    expect(words(reads("~/Documents")).place).toEqual({
+      ...{ whole: true, decision: "Read june.pdf" },
+      change: "In ~/Documents. Allowing lets Fern read it.",
+      label:
+        "Approval: Read june.pdf In ~/Documents. Allowing lets Fern read it. From Fern · Water the beds. Opens the task to answer.",
+    });
+    expect(words(reads("~/Desktop")).place?.label).not.toBe(
+      words(reads("~/Documents")).place?.label,
+    );
+    const place = { name: "Invoices", folder: "~", search: true } as const;
+    expect(words({ tool: "Grep", place }).place).toMatchObject({
+      decision: "Search in Invoices",
+      change: "In ~. Allowing lets Fern search it.",
+    });
+    expect(words(reads("~/Desktop"), true)).not.toHaveProperty("place");
+  });
+
+  it("#5833: the shared words, which the iPhone's row shows, are those without the place, which has its own", () => {
+    // A search, and a read whose path is a link to another file.
+    for (const [tool, prompt, place, named] of [
+      [
+        ...(["Grep", "Grep"] as const),
+        { name: "Invoices", folder: "~/Documents", search: true },
+        "Search in Invoices",
+      ],
+      [
+        ...(["Read", "Read: /x/june.pdf"] as const),
+        { name: "secret.txt", folder: "~/keys" },
+        "Read secret.txt",
+      ],
+    ] as const) {
+      const words = (more: Pick<ApprovalAction, "place">, settled: boolean) =>
+        needsYouWords(
+          row(asking("a", "approval", prompt, { action: { kind: "tool", tool, ...more } })),
+          settled,
+        );
+      const change = `Allowing lets Fern use ${tool}.`;
+      const { place: own, ...shared } = words({ place }, false);
+      expect(shared).toEqual({
+        ...{ kind: "Approval", decision: prompt, change, from: "Fern · Water the beds" },
+        label: `Approval: ${prompt} ${change} From Fern · Water the beds. Opens the task to answer.`,
+      });
+      expect(shared).toEqual(words({}, false));
+      expect(own?.decision).toBe(named);
+      expect(words({ place }, true)).toEqual(words({}, true));
+    }
+  });
 });

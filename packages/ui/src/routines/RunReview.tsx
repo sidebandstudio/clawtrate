@@ -10,6 +10,7 @@ import {
 } from "@clawtrate/core";
 import { type FocusEvent, type ReactNode, useLayoutEffect, useRef } from "react";
 import { useBridge } from "../bridge.tsx";
+import { machineName } from "../format.ts";
 import { useKeyedRead } from "./read.ts";
 import { fileLabel, ROUTINE_FILES, RUN_REVIEW as W } from "./words.ts";
 
@@ -64,7 +65,9 @@ export function useRunReview(
   if (!offered(routine)) return blocked(W.notNow);
   if (routine.files?.some((file) => file.lost)) return blocked(ROUTINE_FILES.lost(routine.files));
   if (routine.textCut) return blocked(W.tooLong);
-  if (!isRoutineRunGuard(routine.runGuard)) return blocked(W.noGuard);
+  // An engine that keeps routines' files gives guards too: both came in one release.
+  if (!isRoutineRunGuard(routine.runGuard))
+    return blocked(connection.routineFiles ? W.noGuard : W.older(machineName(connection)));
   return [{ status: "ready", routine, runGuard: routine.runGuard }, again];
 }
 
