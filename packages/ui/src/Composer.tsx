@@ -3526,10 +3526,10 @@ export function Composer({
       !event.altKey &&
       !command(event) &&
       !event.nativeEvent.isComposing &&
-      text === "" &&
-      tokens.length === 0 &&
-      files.length === 0 &&
-      quotes.length === 0
+      boxEmpty &&
+      handTo === null &&
+      !app &&
+      readingFile === null
     ) {
       // A sent message not in history yet is the newest; one on the shelf keeps its own Edit.
       const shelf = shelfMessages(transcript);
