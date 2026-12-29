@@ -3,7 +3,13 @@
 // named), the bound it is collected to, cell text that is only ever text, and that the passage
 // stays with the task, the gateway and the session it was made in. The table is made up.
 
-import { MAX_QUOTE_CHARS, quotedMessage, splitQuotes, type Quote } from "@clawtrate/core";
+import {
+  MAX_QUOTE_CHARS,
+  quoteCell,
+  quotedMessage,
+  splitQuotes,
+  type Quote,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -122,6 +128,26 @@ describe("a passage of a table's cells", () => {
     expect(splitQuotes(sent).quotes).toEqual([quote]);
   });
 
+  it("#1593: one large cell stops at the remaining space plus a whole code point", () => {
+    const tail = "x".repeat(100_000);
+    expect(quoteCell("a\r\n\tb\u0007💡" + tail, 3)).toBe("a b💡");
+    const prefix = "x".repeat(MAX_QUOTE_CHARS - 5);
+    const select = (value: string) =>
+      cellsQuote({
+        title: LOG,
+        head: ["A", "B"],
+        rows: [[value, ""]],
+        range: range(0, 0, 0, 1),
+        ...asShown,
+      });
+    expect(select(prefix)).toMatchObject({ text: "A\tB\n" + prefix + "\t", cut: false });
+    expect(select(prefix + "e\u0301" + tail)).toMatchObject({ text: "A\tB\n" + prefix, cut: true });
+    expect(select(prefix + "\t\r\n" + tail)).toMatchObject({
+      text: "A\tB\n" + prefix + " ",
+      cut: true,
+    });
+  });
+
   it("#1593: stops reading a wide row at the first cell that overflows the passage", () => {
     let read = 0;
     const row = Array.from({ length: 50 }, () => "x".repeat(32_767));
@@ -208,6 +234,26 @@ describe("a passage of a table's cells", () => {
       `<b>trail-log.xlsx</b><span title="sheet Week 2, 3 rows">sheet Week 2, 3 rows</span>`,
     );
     expect(splitQuotes(quotedMessage([quote], "")).quotes).toEqual([quote]);
+  });
+
+  it("#1593: the chip, Remove and sent quote name the same sheet, including commas and breaks", () => {
+    for (const sheet of ["Jan, Feb", "Jan Feb", ",", "Jan\nFeb", "\\n", "Jan， Feb"]) {
+      const quote = cellsQuote({
+        title: "book.xlsx",
+        sheet,
+        head: HEAD,
+        rows: ROWS,
+        range: range(0, 0, 0, 0),
+        ...asShown,
+      })!;
+      const place = "sheet " + sheet.replace("\n", "↵") + ", 1 row";
+      expect(chip(quote)).toContain(">" + place + "</span>");
+      expect(chip(quote)).toContain("Remove the quote of " + place + " from book.xlsx");
+      const text = composedText([], [quote], "Why?");
+      expect(recalled(text).quotes).toEqual([quote]);
+      const html = renderToStaticMarkup(createElement(QuotedText, { text, words: (rest) => rest }));
+      expect(html).toContain("book.xlsx · " + place);
+    }
   });
 
   it("collects no more than one passage carries, and is cut with the sentence that says so", () => {

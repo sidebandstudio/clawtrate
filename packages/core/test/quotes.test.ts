@@ -195,15 +195,48 @@ describe("where a table's cells are", () => {
     );
   });
 
-  it("names a sheet first, on one line, without what would end the place, and bounded", () => {
+  it("#1593: a sheet keeps punctuation and spaces within the name limit", () => {
     const rows = { count: 2, filtered: false, sorted: false };
     expect(cellsWhere({ sheet: "Q3 totals", rows })).toBe("sheet Q3 totals, 2 rows");
     expect(cellsWhere({ sheet: ' Trail, "north":\nline\u0007 ', rows })).toBe(
-      "sheet Trail north line, 2 rows",
+      'sheet  Trail, "north":\nline , 2 rows',
     );
     expect(cellsWhere({ sheet: "x".repeat(40), rows })).toBe(`sheet ${"x".repeat(31)}, 2 rows`);
-    // A name of nothing but what is taken out names no sheet.
-    expect(cellsWhere({ sheet: ' ,:" ', rows })).toBe("2 rows");
+    expect(cellsWhere({ sheet: ' ,:" ', rows })).toBe('sheet  ,:" , 2 rows');
+  });
+
+  it("#1593: a sheet name round-trips in a single header that older readers can still split", () => {
+    const rows = { count: 2, filtered: true, sorted: true };
+    for (const sheet of [
+      "Jan, Feb",
+      "Jan Feb",
+      ",",
+      "Jan\nFeb",
+      "Jan， Feb",
+      "↵",
+      "\\n",
+      "a\\，,\r\n↵",
+      ' "north":\t',
+      "A, 3 rows",
+    ]) {
+      for (const cut of [false, true]) {
+        const where = cellsWhere({ sheet, rows });
+        expect(where).toBe("sheet " + sheet + ", 2 rows as shown, filtered and sorted");
+        const quote = { title: "book.xlsx", where, text: "Day", cut };
+        const sent = quotedMessage([quote], "Why?");
+        expect(sent.split("\n")[0]).toMatch(
+          /^> Quoting "book\.xlsx", sheet [^,:"\r\n]+, 2 rows as shown, filtered and sorted(?:, cut to its first 1,000 characters)?:$/,
+        );
+        expect(splitQuotes(sent)).toEqual({ command: "", quotes: [quote], words: "Why?" });
+      }
+    }
+  });
+
+  it("#1593: old sheet names keep literal marks and a malformed escape stays ordinary text", () => {
+    const old = '> Quoting "book.xlsx", sheet Jan， Feb↵\\n, 2 rows:\n> Day';
+    expect(splitQuotes(old).quotes[0]?.where).toBe("sheet Jan， Feb↵\\n, 2 rows");
+    const broken = '> Quoting "book.xlsx", sheet  Jan\\x， Feb, 2 rows:\n> Day';
+    expect(splitQuotes(broken)).toEqual({ command: "", quotes: [], words: broken });
   });
 
   it("is read back from the message in every form it takes", () => {
