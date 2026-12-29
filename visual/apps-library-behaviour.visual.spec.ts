@@ -580,6 +580,29 @@ test.describe("apps, desktop", () => {
     ]);
   });
 
+  test("#7430: choosing between bots of one name changes only the one picked", async ({ page }) => {
+    await openFixture(page, "scene=main&apps=some");
+    await setState(page, (state) => ({
+      ...state,
+      bots: state.bots.map((bot) => {
+        if (bot.id === "pip") return { ...bot, name: "Reed", theme: "Fitness" };
+        if (bot.id === "marlow") return { ...bot, name: "Reed", theme: "Invoices" };
+        if (bot.id === "otto") return { ...bot, name: "Reed", theme: "Travel" };
+        return bot;
+      }),
+    }));
+    await row(page, "Workouts").click();
+    await more(page, "Workouts", "Who can use it…");
+    const sheet = page.getByTestId("app-access");
+    await expect(sheet.getByText("Reed · Fitness", { exact: true })).toBeVisible();
+    await expect(sheet.getByText("Reed · Travel", { exact: true })).toBeVisible();
+    await pickFrom(sheet.getByRole("button", { name: "Reed · Travel: Off" }), "Can change");
+    await expect(sheet.getByRole("button", { name: "Reed · Invoices: Off" })).toBeVisible();
+    expect(await sent(page, "setAppAccess")).toMatchObject([
+      { appId: "app-workouts", botId: "otto", level: "change" },
+    ]);
+  });
+
   test("#6634: switching access back to Off while the grant is being read revokes it", async ({
     page,
   }) => {
