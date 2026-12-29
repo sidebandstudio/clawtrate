@@ -169,6 +169,10 @@ async function box(
     tree.root.findAll(
       (node) => typeof node.type === "string" && node.props["data-testid"] === testId,
     )[0];
+  const answerButton = () =>
+    found("as-message")?.findAll(
+      (node) => node.type === "button" && textOf(node).trim() === BUTTON,
+    )[0];
   const field = () => found("composer-input")!.props as unknown as Field;
   const change = (value: string, inputType = "insertText") =>
     act(() =>
@@ -206,11 +210,9 @@ async function box(
       await act(() => void (tree = create(draw(now))));
       await settle();
     },
+    answerButton,
     async asAnswer() {
-      const [button] = found("as-message")!.findAll(
-        (node) => node.type === "button" && textOf(node).trim() === BUTTON,
-      );
-      await act(() => (button!.props.onClick as () => void)());
+      await act(() => (answerButton()!.props.onClick as () => void)());
       await settle();
     },
     async press(testId: string) {
@@ -482,6 +484,25 @@ it("#6328: with the question closed elsewhere the line goes, and the words are a
   expect([on.value(), on.says()]).toEqual([BEGUN, null]);
   await on.enter();
   expect(on.sent()).toMatchObject([{ type: "sendMessage", text: BEGUN }]);
+  await on.end();
+});
+
+it("#7349: releasing Send as the answer over the next question sends nothing", async () => {
+  const on = await box(working);
+  await on.type(BEGUN);
+  await on.show(asked);
+  const held = on.answerButton();
+  expect(held).toBeDefined();
+  await on.show(asked);
+  expect(on.answerButton()).toBe(held);
+  // Another device answers and the bot asks again in one update. A press ends in a click
+  // only if it ends on the very button it began on.
+  await on.show(askedAgain);
+  if (held === on.answerButton()) await on.asAnswer();
+  expect(on.sent()).toEqual([]);
+  expect([on.value(), on.says()]).toEqual([BEGUN, LINE]);
+  await on.asAnswer();
+  expect(on.sent()).toMatchObject(ANSWER("u1:q2"));
   await on.end();
 });
 

@@ -343,8 +343,8 @@ export function useSkillsSection({
   const [uncompared, setUncompared] = useState<{ of: string; text: string } | null>(null);
   /** The bots asked about, one after another: each has its own skill of the name turned on for it. */
   const [asked, setAsked] = useState<readonly Asked[]>([]);
-  /** The page whose skill is asked about before it is deleted. */
-  const [deleting, setDeleting] = useState<string | null>(null);
+  /** The skill as the person saw it when the question opened. */
+  const [deleting, setDeleting] = useState<{ place: string; read: Read } | null>(null);
   const [textUnread, setTextUnread] = useState<{ of: string; text: string } | null>(null);
   /** The presses still on their way, one after another. */
   const [busy, setBusy] = useState<readonly string[]>([]);
@@ -556,6 +556,11 @@ export function useSkillsSection({
   const besideId = comparing === null ? undefined : beside!.id;
   const leftName = now?.kind === "own" ? W.whose(botsNamed(bots, [now.skill.botId])) : W.theShared;
   const rightName = beside ? W.whose(beside.name) : "";
+  useEffect(() => {
+    if (!deleting || deleting.place !== place || !read) return;
+    if (deleting.read.revision !== read.revision || deleting.read.made !== read.made)
+      setDeleting(null);
+  }, [deleting, place, read]);
   const [lookAgain, setLookAgain] = useState(0);
   /** The engine gives a skill's files to a device that may open a bot's files, and to no other. */
   const opensFiles = canOperate(connection);
@@ -855,20 +860,39 @@ export function useSkillsSection({
     const of = placeOf("list");
     setAsked((was) => [...was, ...asks.map((bot) => ({ of, key: sharedKey(id), bot }))]);
   };
-  const remove = (of: SkillRow) =>
+  const remove = (of: SkillRow, seen: Read) =>
     press(`${place} delete`, "ask", async () => {
       let undoIt: () => Promise<void>;
       let gone: DeletedSkill | undefined;
+      const refused = async (failure: unknown): Promise<never> => {
+        await load();
+        await readText(of).catch(() => null);
+        throw failure;
+      };
       if (of.kind === "shared") {
         const { id: skillId, name } = of.skill;
         gone = { id: skillId, name, wasOn: onIds(of.skill) };
-        await bridge.invoke({ type: "deleteSharedSkill", skillId, stamp: await stamp() });
+        await bridge
+          .invoke({
+            type: "deleteSharedSkill",
+            skillId,
+            versionId: seen.revision,
+            stamp: await stamp(),
+          })
+          .catch(refused);
         undoIt = async () =>
           bridge.invoke({ type: "restoreSharedSkill", skillId, stamp: await stamp() });
       } else {
         const { botId, name } = of.skill;
         const to = { botId, name, stamp: await stamp() };
-        const { archived } = await bridge.invoke({ type: "removeBotSkill", ...to });
+        const { archived } = await bridge
+          .invoke({
+            type: "removeBotSkill",
+            ...to,
+            hash: seen.revision,
+            ...(seen.made !== undefined && { made: seen.made }),
+          })
+          .catch(refused);
         undoIt = async () =>
           bridge.invoke({ type: "restoreBotSkill", botId, archived, stamp: await stamp() });
       }
@@ -1294,7 +1318,7 @@ export function useSkillsSection({
   if (row) {
     const { skill } = row;
     const ask = asked.find((each) => each.of === place);
-    const confirming = deleting === place;
+    const confirming = deleting?.place === place;
     const sharedNow = row.kind === "shared" ? row.skill : null;
     const own = row.kind === "own" ? row.skill : null;
     const editable = canManage && (own === null || own.editable);
@@ -1326,7 +1350,7 @@ export function useSkillsSection({
               }
               action={W.deleteIt}
               busy={busy.includes(`${place} delete`)}
-              onAction={() => remove(row)}
+              onAction={() => remove(row, deleting.read)}
               onCancel={() => setDeleting(null)}
             />
           )}
@@ -1516,11 +1540,11 @@ export function useSkillsSection({
               className="button sk-delete"
               data-variant="quiet"
               data-tone="danger"
-              aria-disabled={waits}
+              aria-disabled={waits || !read || textUnread?.of === place}
               onClick={() => {
-                if (waits) return;
+                if (waits || !read || textUnread?.of === place) return;
                 hush();
-                setDeleting(place);
+                setDeleting({ place, read });
               }}
             >
               {W.delete}

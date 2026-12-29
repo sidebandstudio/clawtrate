@@ -319,3 +319,29 @@ it("#7457: a widget asks at most twelve questions and answers identical ones onc
   expect(records).toHaveBeenCalledOnce();
   expect(() => widgetApp(input(13))).toThrow("12");
 });
+
+it("#7457: a saved app still updates a reader's widget after its own bot is deleted", async () => {
+  const s = await appSetUp();
+  vi.useFakeTimers({ now });
+  const appId = s.make();
+  s.ok("app.save", { appId });
+  s.ok("app.access.set", { appId, botId: "june", level: "read" });
+  for (const botId of ["pip", "june"])
+    s.ok("widget.make", {
+      botId,
+      taskId: botId === "pip" ? s.taskId : s.task(botId),
+      design,
+      data: { values: { unit: "sets" } },
+      app: { id: appId, values: { n: count } },
+    });
+  vi.advanceTimersByTime(1000);
+  await s.settled("bot.remove", { botId: "pip" });
+  await s.settled("bot.purge", { botId: "pip" });
+  expect(s.get(appId).botId).toBe("");
+  s.add(appId, "first");
+  s.add(appId, "second");
+  vi.advanceTimersByTime(1000);
+  expect(s.record().view((state) => state.shellWidgets())).toMatchObject([
+    { botId: "june", appId, widget: { moments: [{ sizes: { small: { text: "2 sets" } } }] } },
+  ]);
+});
