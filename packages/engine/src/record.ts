@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { RequestAnswer } from "@clawtrate/agents";
 import { DECIDERS } from "./commands.ts";
-import { enqueueEffect, settle } from "./effects.ts";
+import { enqueueEffect, RUNNING_EFFECT, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
 import { shellApps } from "./apps/apps.ts";
@@ -58,7 +58,13 @@ import { readSettings } from "./settings.ts";
 import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
-import { afterValues, paging, shellTasks, withArchivedTasks } from "./tasks/state.ts";
+import {
+  afterValues,
+  paging,
+  shellTasks,
+  withArchivedTasks,
+  withOwnModels,
+} from "./tasks/state.ts";
 import { settingsChanged } from "./bots/changes.ts";
 import { botsDeleted, deletedSaid } from "./bots/deleted.ts";
 import {
@@ -148,6 +154,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   // Only a kind this engine knows: anything else in the column answers with no kind.
   refusedKind:
     row.refused_kind === "active-run" ||
+    row.refused_kind === "new-messages" ||
     row.refused_kind === "undo-blocked" ||
     row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
@@ -383,8 +390,9 @@ export class EngineRecord {
               this.#db,
               withAsksWithout(
                 this.#db,
-                listBotRows(this.#db, this.#botsRoot).map((bot) => ({
+                withOwnModels(this.#db, listBotRows(this.#db, this.#botsRoot)).map((bot) => ({
                   ...toShellBot(bot),
+                  ...(bot.ownModels && { ownModels: bot.ownModels }),
                   ...(computer &&
                     bot.worksOn === null && {
                       canUseMac: bot.canUseMac,
@@ -988,7 +996,7 @@ export class EngineRecord {
     if (this.#worker) return;
     const running = this.#db
       .prepare(
-        "SELECT effect_id, payload_json FROM effects WHERE kind = 'bot.remove' AND status = 'running'",
+        `SELECT effect_id, payload_json FROM effects WHERE kind = 'bot.remove' AND ${RUNNING_EFFECT}`,
       )
       .all();
     for (const effect of running) {

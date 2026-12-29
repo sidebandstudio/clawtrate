@@ -4,6 +4,7 @@
 // thing. Kept until the app quits, by engine, bot and what the sheet is about. A restart would lose
 // it, so an update that installs by itself waits for it as for other words typed here.
 import { MAX_BOTS, type ClawtrateState } from "@clawtrate/core";
+import { useEffect, useRef } from "react";
 import { holdWords } from "./unsent-here.ts";
 
 /** The question before a sheet closes with changes that aren't saved, as a routine's asks it. */
@@ -26,6 +27,21 @@ export function keepSheet(key: string, held: unknown): void {
   if (held === null) kept.delete(key);
   else kept.set(key, held);
   holdWords(`sheet ${key}`, held !== null);
+}
+
+/**
+ * Keeps a drawn sheet as it is, `held`, until what this gives is called: it was sent or cancelled.
+ * After that it can still be drawn before it goes. With no engine's id there is no key.
+ */
+export function useKeptSheet(key: string | null, held: unknown): () => void {
+  const isOver = useRef(false);
+  useEffect(() => {
+    if (key !== null && !isOver.current) keepSheet(key, held);
+  });
+  return () => {
+    isOver.current = true;
+    if (key !== null) keepSheet(key, null);
+  };
 }
 
 type Key = [engineId: string, botId: string | null, kind: string, id: string];
