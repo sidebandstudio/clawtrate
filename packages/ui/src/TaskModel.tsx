@@ -24,7 +24,7 @@ import {
   type TaskModels,
   type Transcript,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { screenStamp, shownStamp } from "./stamp.ts";
 import { refusalWords } from "./live.ts";
@@ -206,13 +206,21 @@ export function TaskModel({
   }, [scope, visible]);
   // The catalog is the bot's agent's, subscription's and machine's as well: a move of the bot, or
   // other models there, reads it again.
-  const readKey = JSON.stringify([
-    scope,
-    runsOn?.provider ?? null,
-    runsOn?.account ?? null,
-    bot.worksOn ?? null,
-    there ?? null,
-  ]);
+  // A refresh can change the same plan’s models or their effort levels on another device.
+  // Key the read by this program’s list so an unchanged refresh keeps the open choices.
+  const provider = runsOn?.provider ?? ref?.provider;
+  const readKey = useMemo(
+    () =>
+      JSON.stringify([
+        scope,
+        task.inheritedModel,
+        provider,
+        runsOn?.account,
+        bot.worksOn,
+        engine && provider ? modelsOf(catalog, provider) : null,
+      ]),
+    [scope, task.inheritedModel, provider, runsOn?.account, bot.worksOn, engine, catalog],
+  );
   const models = held?.key === readKey ? held.answer : { status: "loading" as const };
   // Only the newest read's answer is taken, and none after the task, connection or bot's
   // subscription changed.

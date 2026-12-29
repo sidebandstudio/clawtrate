@@ -92,7 +92,8 @@ async function detailsOpen(agent: string, account: string) {
       if (command.type !== "listTaskModels") return new Promise(() => {});
       const on = state.accounts.bindings[0]!.account!;
       reads.push(on);
-      return Promise.resolve({ status: "ready", models: LISTS[on] });
+      const models = state.accounts.models.length ? state.accounts.models : LISTS[on];
+      return Promise.resolve({ status: "ready", models });
     },
   } as unknown as ClawtrateBridge;
   const details = (shown: Task) =>
@@ -114,8 +115,8 @@ async function detailsOpen(agent: string, account: string) {
   });
   onTestFinished(() => act(() => view.unmount()));
   /** The models the select offers now. */
-  const offered = () => {
-    const [select] = view.root.findAllByProps({ testId: "task-model-select" });
+  const offered = (testId = "task-model-select") => {
+    const [select] = view.root.findAllByProps({ testId });
     return (select!.props.choices as { value: string }[]).map((choice) => choice.value);
   };
   /** The bot moves to `on`'s subscription `to`, as the engine's shell says it. */
@@ -126,8 +127,31 @@ async function detailsOpen(agent: string, account: string) {
       view.update(details(task(on, LISTS[to]![0]!.id)));
     });
   };
-  return { offered, move, reads };
+  const refresh = async (models: ReturnType<typeof model>[]) => {
+    await act(async () => {
+      state = { ...state, accounts: { ...state.accounts, models } };
+      for (const listener of [...listeners]) listener();
+    });
+  };
+  return { offered, move, reads, refresh };
 }
+
+it("#7555: open Details follows the same plan’s models and effort levels as they change", async () => {
+  const d = await detailsOpen("codex", "codex");
+  expect(d.offered()).toEqual(["gpt-a", "gpt-b"]);
+  await d.refresh([model("codex", "gpt-a"), model("codex", "gpt-c")]);
+  expect(d.offered()).toEqual(["gpt-a", "gpt-c"]);
+  expect(d.offered("task-effort-select")).toEqual(["low", "high"]);
+  const changed = [
+    { ...model("codex", "gpt-a"), levels: ["low", "medium"] },
+    model("codex", "gpt-c"),
+  ];
+  await d.refresh(changed);
+  expect(d.offered("task-effort-select")).toEqual(["low", "medium"]);
+  const count = d.reads.length;
+  await d.refresh([...structuredClone(changed), model("claude", "opus")]);
+  expect(d.reads).toHaveLength(count);
+});
 
 describe("#4093: a task's Details follows its bot's move", () => {
   it("#4093: a move to another agent while Details is open shows that agent's models", async () => {
