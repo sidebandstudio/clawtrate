@@ -139,6 +139,21 @@ describe("whose limits a chat warns about", () => {
 });
 
 describe("the time in a limit note", () => {
+  it("#7185: the chat drops only the limit that resets without a new reading", async () => {
+    const home = plan("home", 100);
+    const first = { ...home.limits!.windows[0]!, resetsAt: new Date(NOW + 10_000).toISOString() };
+    const weekly = { id: "secondary", usedPercent: 95, windowMinutes: 10_080, recordedAt: NOW };
+    const ada = await chat(
+      [{ ...home, limits: { seenAt: NOW, windows: [first, weekly] } }],
+      "home",
+    );
+    expect(ada.words()).toHaveLength(2);
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(ada.words()).toEqual([expect.stringContaining("95% of its weekly limit used")]);
+  });
+
   const at = (day: number, hour: number, minute: number) =>
     new Date(2026, 11, day, hour, minute).getTime();
   const reached = (when: string) => [
