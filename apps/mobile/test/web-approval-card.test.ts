@@ -54,7 +54,7 @@ afterEach(async () => {
 
 /** The card for a request of a tool or for another action, and the text of a part by its test id. */
 async function drawn(
-  asks: string | RequestAction,
+  asks: string | RequestAction | null,
   prompt: string,
   answered = false,
   redact = (text: string) => text,
@@ -66,7 +66,9 @@ async function drawn(
     taskId: "t1",
     kind: "approval",
     prompt,
-    action: typeof asks === "string" ? { kind: "tool", tool: asks, exact: true } : asks,
+    ...(asks && {
+      action: typeof asks === "string" ? { kind: "tool", tool: asks, exact: true } : asks,
+    }),
     options: [
       { id: "allow_once", label: "Allow" },
       { id: "decline", label: "Decline" },
@@ -87,6 +89,7 @@ async function drawn(
     client: { store: { get: () => ({ ...initialState, connection }) } },
     send: async () => {},
     redact,
+    redactExcerpt: (text: string) => redact(text).replace(/made-up-\w*$/u, "[hidden]"),
   });
   await act(async () => {
     view = create(
@@ -127,6 +130,89 @@ async function drawn(
       act(async () => named("approval-details")[0]!.props.onPress({ nativeEvent: {} })),
   };
 }
+
+describe("#7166: what a bot asks to send on iPhone", () => {
+  const prompt = "Start a new task of its own: Garden";
+
+  it("#7166: a request with only text shows the whole first message before Allow", async () => {
+    const text = "Garden\n\nCount the ferns by the pond.";
+    const card = await drawn(null, prompt, false, undefined, { text });
+    expect(card.text("approval-detail")).toBe(text);
+    expect(card.most("approval-detail")).toBeUndefined();
+    expect(
+      card.order("approval-title", "approval-detail", "approval-details", "approval-approve"),
+    ).toEqual(["approval-title", "approval-detail", "approval-approve"]);
+  });
+
+  it("#7166: a message sent with files appears once with its original line breaks", async () => {
+    const text = "Count the ferns.\nThen the reeds.";
+    const card = await drawn(
+      null,
+      "Message Fern with 1 file: Count the ferns. Then the reeds.",
+      false,
+      undefined,
+      {
+        text,
+        toBot: {},
+        files: [{ name: "notes.txt", size: 12 }],
+      },
+    );
+    expect(card.text("approval-title")).toBe("Message Fern with 1 file");
+    expect(card.text("approval-detail")).toBe(text);
+    expect(card.order("file-name", "approval-detail")).toEqual(["file-name", "approval-detail"]);
+  });
+
+  it("#7166: a long message opens with Details and warns about hidden and cut text before Allow", async () => {
+    const hide = (text: string) => text.replaceAll("made-up-key", "[hidden]");
+    const text = "Count \u202Eall made-up-key " + "ferns ".repeat(100) + "made-up-key.";
+    const card = await drawn(null, prompt, false, hide, {
+      text,
+      textCut: true,
+    });
+    expect(card.text("approval-detail")).toMatch(
+      /^Count \[U\+202E\]all \[hidden\] (ferns )*\w*…$/u,
+    );
+    expect(card.text("approval-hidden")).toContain("such as [U+202E]");
+    expect(card.text("approval-cut")).toBe("Only its first 20,000 characters are shown.");
+    const parts = [
+      "approval-detail",
+      "approval-hidden",
+      "approval-cut",
+      "approval-details",
+      "approval-approve",
+    ];
+    expect(card.order(...parts)).toEqual(parts);
+    await card.details();
+    expect(card.text("approval-detail")).toBe(hide(text).replace("\u202E", "[U+202E]"));
+    expect(card.most("approval-detail")).toBeUndefined();
+    expect(card.order("approval-details", "approval-detail", "approval-approve")).toEqual([
+      "approval-details",
+      "approval-detail",
+      "approval-approve",
+    ]);
+  });
+
+  it("#7166: a text cut inside a secret doesn't show the secret's first part", async () => {
+    const text = `${"ferns ".repeat(50)}made-up-k`;
+    const card = await drawn(null, prompt, false, undefined, { text, textCut: true });
+    await card.details();
+    expect(card.text("approval-detail")).toBe(`${"ferns ".repeat(50)}[hidden]`);
+  });
+
+  it("#7166: a text of only spaces and line breaks says that it is blank", async () => {
+    const card = await drawn(null, prompt, false, undefined, { text: " \t\n" });
+    expect(card.text("approval-detail")).toBe("The text is blank.");
+  });
+
+  it("#7166: the same Details button opens both the call and the message", async () => {
+    const text = "Check the beds. ".repeat(100);
+    const card = await drawn("Skill", "Skill: water", false, undefined, { text });
+    await card.details();
+    expect(card.text("approval-detail")).toBe(text);
+    expect(card.text("approval-call")).toBe("Skill: water");
+    expect(card.order("approval-details")).toEqual(["approval-details"]);
+  });
+});
 
 describe("#4904: a web request on iPhone", () => {
   const LONG = `https://example.com/${"a".repeat(400)}/end`;

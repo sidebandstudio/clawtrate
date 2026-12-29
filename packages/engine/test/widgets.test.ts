@@ -50,7 +50,12 @@ it("#7457: a bad update keeps the old widget, a complete update replaces it and 
   const next = { design: { ...design, name: "New" }, data: { values: { read: 50 } } };
   s.ok("widget.change", { ...change, ...next });
   expect(read()).toEqual({ ...before, ...next, asOf: s.clock.now });
-  for (let i = 1; i < 12; i++) s.ok("widget.make", create);
+  const named = (name: string) => ({ ...create, design: { ...design, name } });
+  expect(s.send("widget.make", named(" New ")).error).toContain("already have a widget named New");
+  for (let i = 1; i < 12; i++) s.ok("widget.make", named(`Pages ${i}`));
+  expect(s.send("widget.change", { ...change, design: named("Pages 1").design }).error).toContain(
+    "already have a widget named Pages 1",
+  );
   expect(s.send("widget.make", create).error).toContain("12 widgets");
   s.ok("widget.remove", { widgetId });
   s.ok("widget.make", create);
@@ -85,8 +90,8 @@ it("#7457: a long widget guide lists every id and returns a whole design by id o
   const own = { botId: "pip", taskId: s.taskId };
   const context = { ...own, record: s.record() } as ToolContext;
   const values = { read: 7, details: "x".repeat(7000) };
-  const ids = Array.from({ length: 10 }, () =>
-    s.ok("widget.make", { ...own, design, data: { values } }),
+  const ids = Array.from({ length: 10 }, (_, n) =>
+    s.ok("widget.make", { ...own, design: { ...design, name: `Pages ${n}` }, data: { values } }),
   );
   const list = widgetGuide.run({}, context);
   for (const id of ids) expect(list).toContain(id);
