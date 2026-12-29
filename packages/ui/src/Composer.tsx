@@ -3600,8 +3600,9 @@ export function Composer({
     // focus comes here with words in the field: sending them takes a new press.
     if (event.repeat) return;
     if (event.shiftKey && command(event)) void sendAs("new-task");
-    // Where the engine steers, Option-Enter can't queue: it sends as Enter does.
-    else if (event.altKey && decided !== "steer") void sendAs(view.asMessage ? "send" : "queue");
+    // At rest or where the engine only steers, Option-Enter sends as Enter does.
+    else if (event.altKey && view.menu !== "idle" && decided !== "steer")
+      void sendAs(view.asMessage ? "send" : "queue");
     else void sendAs(view.mode);
   };
 
