@@ -272,6 +272,27 @@ export function quitAsker(app: {
   };
 }
 
+/**
+ * The engine's pause can lapse while the question is open. Ask again at handoff only
+ * for bots whose work the person hasn't already agreed to stop.
+ */
+export function restartQuestion(
+  own: () => Engine,
+  ask: () => "keep" | "stop" | "cancel" | undefined,
+) {
+  let named: string[] | undefined;
+  return () => {
+    const engine = own();
+    const stops = engine ? stoppedBotIds(engine) : [];
+    if (named && stops.every((id) => named?.includes(id))) return;
+    const choice = ask();
+    if (choice === "keep" || choice === "cancel") return choice;
+    named = stops;
+    // An empty answer lets the installer check once more before it quits.
+    return undefined;
+  };
+}
+
 /** The menu's last line: what a quit does. */
 const quitLine = (own: Engine, background: Background): string =>
   !background || (own && stoppedBotIds(own).length > 0)

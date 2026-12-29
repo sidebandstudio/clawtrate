@@ -105,6 +105,7 @@ export class DesktopUpdateService {
   private pendingInstall: DesktopUpdateSnapshot["install"] | null = null;
   private fileWatch: ReturnType<typeof watchUpdateFile> | null = null;
   private switching = false;
+  private pausing = false;
   private closed = false;
   private nativeSubmitted = false;
   /** The download under way was started by the app itself (background downloads). */
@@ -384,6 +385,7 @@ export class DesktopUpdateService {
 
   private get restarting() {
     return (
+      this.pausing ||
       this.snapshot.state.kind === "preparing" ||
       this.snapshot.state.kind === "handing-off" ||
       this.snapshot.state.kind === "handed-to-system" ||
@@ -1133,9 +1135,25 @@ export class DesktopUpdateService {
       install.offerId !== id
     )
       return this.reply("invalid");
+    // For a manual restart, stop new runs before asking which ones may end. Keep the
+    // verified offer intact for Cancel, and renew the pause after a long question.
+    if (confirmQuit && !ready && installer.completesOnQuit && this.options.pauseRuns) {
+      this.pausing = true;
+      runs.paused = true;
+      try {
+        await this.options.pauseRuns(true);
+      } finally {
+        this.pausing = false;
+      }
+      if (this.closed || this.snapshot.state !== state) return this.reply("superseded");
+    }
     // Once macOS has the archive, Cancel can no longer prevent an install on quit.
     const choice = confirmQuit?.();
     if (choice === "cancel") return this.reply("accepted");
+    if (choice === "keep" && runs.paused) {
+      runs.paused = false;
+      void this.options.pauseRuns!(false);
+    }
     const version = state.version;
     const fail = (
       reason:
@@ -1156,7 +1174,7 @@ export class DesktopUpdateService {
     if (this.closed) return this.reply("superseded");
     if (refused) return fail(refused);
     if (!this.fileWatch?.current()) return fail("artifact-changed");
-    if (this.options.pauseRuns) {
+    if (this.options.pauseRuns && choice !== "keep") {
       runs.paused = true;
       await this.options.pauseRuns(true);
       if (this.closed) return this.reply("superseded");

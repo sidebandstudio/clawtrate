@@ -670,6 +670,29 @@ describe("#4317: the update service", () => {
       return { installer, steps, pauseRuns, looks };
     }
 
+    it.each(["cancel", "keep", "stop"] as const)(
+      "#7165: a manual restart pauses starts before asking, and %s leaves only a real quit paused",
+      async (choice) => {
+        const { installer, steps, pauseRuns } = noted();
+        const service = await waiting(installer, "darwin", { pauseRuns });
+        const { state, revision } = service.get();
+        if (state.kind !== "verified") throw new Error(state.kind);
+        await service.askRestart(state.offerId, revision, () => {
+          steps.push("asked");
+          return choice;
+        });
+        expect(steps.slice(0, 2)).toEqual(["paused", "asked"]);
+        if (choice === "cancel") {
+          expect(steps).toEqual(["paused", "asked", "let go"]);
+          expect(service.get().install.kind).toBe("restart-available");
+        } else if (choice === "keep") {
+          expect(steps).toEqual(["paused", "asked", "let go", "installer"]);
+        } else {
+          expect(steps).toEqual(["paused", "asked", "paused", "installer"]);
+        }
+      },
+    );
+
     it("#6079: the runs are paused before the last look, and stay so as the app quits for the update", async () => {
       const { installer, steps, pauseRuns, looks } = noted();
       const service = await waiting(installer, "darwin", { pauseRuns });

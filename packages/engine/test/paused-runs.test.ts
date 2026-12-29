@@ -152,6 +152,7 @@ describe("#6079: the engine's runs paused for an update", () => {
       const first = await withBot();
       first.engine.pauseRuns!(true);
       await first.say(first.two, "Hello");
+      await first.routine();
       await rounds(first.peer);
       let { home } = first;
       if (end === "closes") await first.engine.close();
@@ -165,9 +166,9 @@ describe("#6079: the engine's runs paused for an update", () => {
       }
       expect(first.given).toEqual([]);
       const next = await start(home);
-      await vi.waitFor(() => expect(next.given).toEqual(["Hello"]));
+      await vi.waitFor(() => expect(next.given.toSorted()).toEqual(["Hello", "Look around"]));
       await rounds(next.peer);
-      expect(next.given).toEqual(["Hello"]);
+      expect(next.given.toSorted()).toEqual(["Hello", "Look around"]);
     },
   );
 });
