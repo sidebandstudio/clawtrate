@@ -20,6 +20,11 @@ export function firstAnswer(
       ? usable[0]
       : undefined;
   if (!row || (row.state !== "ready" && row.freeModels !== "chosen")) return null;
+  // Before the models arrive a single ready program can stand in for the choice.
+  const unpaid = choice
+    ? choice.account.namesNoPaidPlan
+    : accounts?.accounts.some((each) => each.provider === row.agent && each.namesNoPaidPlan);
+  if (unpaid) return null;
   const name =
     choice && accounts
       ? providerName(choice.account, accounts.accounts)
