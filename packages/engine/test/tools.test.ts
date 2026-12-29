@@ -3811,7 +3811,7 @@ if (process.argv[2] === "serve") {
       taskId,
       nextRunAt: 3_610_000,
     });
-    expect(once.first).toBe("1970-01-01T01:00:10.000Z");
+    expect(once.first).toBe("1970-01-01 01:00 (UTC)");
     const every = await scheduled({
       text: "Check the inbox.",
       name: "Inbox",
@@ -3826,6 +3826,7 @@ if (process.argv[2] === "serve") {
       taskId: null,
       nextRunAt: 1_810_000,
     });
+    expect(every.first).toBe("1970-01-01 00:30 (UTC)");
     // 1 January 1970 was a Thursday: 08:00 in Berlin is 07:00 UTC.
     const cron = await scheduled({
       text: "Morning brief.",
@@ -3839,6 +3840,8 @@ if (process.argv[2] === "serve") {
       taskId,
       nextRunAt: 25_200_000,
     });
+    // #7339: in the zone it keeps, as the chat's line says it.
+    expect(cron.first).toBe("1970-01-01 08:00 (Europe/Berlin)");
     expect(
       e.record
         .snapshot(taskId)
