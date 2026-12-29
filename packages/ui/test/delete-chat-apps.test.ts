@@ -34,6 +34,9 @@ it("#6634: the question before a delete says one or several unsaved apps go too,
   expect(body(2).slice(1)).toEqual([SEVERAL, "Its run is stopped first."]);
   for (const none of [undefined, 0]) expect(body(none)).toHaveLength(2);
   // In someone else's chat the app was theirs to save.
+  expect(deleteQuestion("Lifts", "Otto", false, "this Mac", null, true).body[1]).toBe(
+    "Apps made here that haven't been saved may go too. Saved apps stay in Apps.",
+  );
   expect(deleteQuestion("Lifts", "Otto", false, "this Mac", 2, true).body[1]).toBe(
     "2 apps made here that haven't been saved go too, with everything kept in them. Saved apps stay in Apps.",
   );
@@ -178,14 +181,26 @@ it("#6634: Delete on another person's chat says that its app hasn't been saved, 
   await s.close();
 });
 
-it("#6634: an engine that says nothing of apps leaves the question as it was", async () => {
+it.each([
+  ["can't be read", () => Promise.reject(new Error("unknown read"))],
+  ["come too late", () => new Promise(() => {})],
+  ["are unknown to an older engine", async () => ({ count: 0, last: null, older: true })],
+])("#7342: the question says unsaved apps may go when they %s", async (_, answer) => {
   const s = await chats();
   const apply = s.me.apply.bind(s.me);
-  s.me.apply = ((command: Parameters<typeof apply>[0]) =>
-    command.type === "waitingToSettle"
-      ? Promise.reject(new Error("unknown read"))
-      : apply(command)) as typeof apply;
-  expect(await s.question(s.one)).toHaveLength(1);
+  const sent: object[] = [];
+  s.me.apply = ((command: Parameters<typeof apply>[0]) => {
+    if (command.type === "deleteTask") sent.push(command);
+    return command.type === "waitingToSettle" ? answer() : apply(command);
+  }) as typeof apply;
+  expect((await s.question(s.one)).slice(1)).toEqual([
+    "Apps made here that you haven't saved may go too. Saved apps stay in Apps.",
+  ]);
+  // No number was shown, so none is sent: this engine keeps the chat and its app.
+  await s.press("Delete");
+  await waitUntil(() => textOf(s.dialog()[0]!).includes("1 unsaved app"), "the refusal");
+  expect(sent).toEqual([expect.not.objectContaining({ reviewedApps: expect.anything() })]);
+  expect(s.me.client.state.apps!.some((app) => app.id === s.lone)).toBe(true);
   await s.close();
 });
 

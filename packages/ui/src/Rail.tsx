@@ -1920,11 +1920,13 @@ export const Rail = memo(function Rail({
   };
 
   /**
-   * The apps that go with the task because nobody saved them. The engine alone knows; none are named
-   * when it doesn't say: an older one, a dropped connection, or no answer soon.
+   * The apps that go with the task because nobody saved them. The engine alone knows: null when it
+   * keeps apps and doesn't say, as an older one, on a dropped connection, or with no answer soon.
    */
-  const unsavedApps = async (key: string, shown: ShownStamp): Promise<UnsavedApps> => {
-    if (!connection.engine || connection.status !== "connected") return {};
+  const unsavedApps = async (key: string, shown: ShownStamp): Promise<UnsavedApps | null> => {
+    if (!connection.engine) return {};
+    const unknown = connection.apps ? null : {};
+    if (connection.status !== "connected") return unknown;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>((done) => {
       timer = setTimeout(() => done(null), APPS_WAIT_MS);
@@ -1934,7 +1936,7 @@ export const Rail = memo(function Rail({
       .catch(() => null);
     const said = await Promise.race([asked, late]);
     clearTimeout(timer);
-    return said ?? {};
+    return said && !said.older ? said : unknown;
   };
 
   const remove = async (
@@ -1975,7 +1977,7 @@ export const Rail = memo(function Rail({
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
       engineMachine(connection),
-      reviewed.unsavedApps,
+      reviewed && (reviewed.unsavedApps ?? 0),
       task.cantWrite === true,
       !!discardRecording,
     );
@@ -1994,7 +1996,7 @@ export const Rail = memo(function Rail({
           try {
             await bridge.invoke({
               type: "deleteTask",
-              ...reviewedAppsOf(reviewed),
+              ...(reviewed && reviewedAppsOf(reviewed)),
               key: task.key,
               stamp: await screenStamp(bridge, shown),
               ...(await opened),
@@ -2011,7 +2013,7 @@ export const Rail = memo(function Rail({
             // One was made or saved while this stood: it is asked again, with those that go now.
             else {
               const apps = await unsavedApps(task.key, shown);
-              if (apps.unsavedApps && !sameApps(reviewed, apps)) {
+              if (apps?.unsavedApps && !sameApps(reviewed ?? {}, apps)) {
                 const its = bridge.getState().tasksByBot[bot.id] ?? [];
                 await remove(bot, task, trigger, listed, shown, its, nth, true);
                 throw new Error(CHECK_APPS, { cause: failure });
