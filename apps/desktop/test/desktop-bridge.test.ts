@@ -84,6 +84,8 @@ describe("the window's bridge to the app", () => {
   it("#7251: a refusal by the app's main process reads in its own words, whatever the page asked", async () => {
     let thrown: Error;
     const { bridge } = await windowOn("darwin", (channel) => {
+      // The preload reads speech settings before the page asks for anything.
+      if (channel === "clawtrate:speech-services") return null;
       // As Electron hands it to the page.
       throw new Error(`Error invoking remote method '${channel}': ${String(thrown)}`);
     });
