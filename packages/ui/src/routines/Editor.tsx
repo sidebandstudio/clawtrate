@@ -21,7 +21,7 @@ import { focusUnmoved } from "../chat-focus.ts";
 import { DISCARD_WORDS, keepSheet, keptSheet, sheetKey } from "../kept-sheets.ts";
 import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
-import { Dialog } from "../bots/Dialog.tsx";
+import { Dialog, focusInside } from "../bots/Dialog.tsx";
 import { Note, Select } from "../bots/parts.tsx";
 import {
   draftOf,
@@ -486,6 +486,43 @@ export function Editor({
     setSave({ status: "idle" });
   };
 
+  // What was typed is never dropped by a stray Escape: a changed draft asks first, also while its
+  // computer is away.
+  const [opening] = useState(left?.opening ?? draft);
+  // Where the editor goes once the person discards: closed, or the routine's page.
+  const [asking, setAsking] = useState<(() => void) | null>(null);
+  /** The field the keyboard was in as the question came. */
+  const cameFrom = useRef("");
+  const dirty = mine !== null || JSON.stringify(draft) !== JSON.stringify(opening);
+  // Of a routine that was deleted, only what can be saved as a new one is.
+  const unsaved = dirty && (!deleted || accepted?.canRecreate === true);
+  // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
+  const leave = (then: () => void) => {
+    if (saving) return;
+    if (asking) setAsking(null);
+    else if (unsaved) {
+      cameFrom.current = document.activeElement?.id ?? "";
+      setAsking(() => then);
+    } else {
+      over();
+      then();
+    }
+  };
+  const close = () => leave(onClose);
+  // The question takes the form's place in one dialog, so the keyboard is moved here: to Keep
+  // editing, and from there back to the field it was in.
+  const sheet = useRef<HTMLDivElement>(null);
+  const asks = asking !== null;
+  const asked = useRef(asks);
+  useLayoutEffect(() => {
+    const dialog = sheet.current?.closest("dialog");
+    if (!dialog || asked.current === asks) return;
+    asked.current = asks;
+    const field = asks ? null : document.getElementById(cameFrom.current);
+    if (field && dialog.contains(field)) field.focus();
+    else focusInside(dialog);
+  }, [asks]);
+
   const notes: ReactNode[] = [];
   if (save.status === "refused")
     notes.push(
@@ -899,14 +936,6 @@ export function Editor({
     if (noteKeys) bodyRef.current?.scrollTo({ top: 0 });
   }, [noteKeys]);
 
-  // What was typed is never dropped by a stray Escape: a changed draft asks first, also while its
-  // computer is away.
-  const [opening] = useState(left?.opening ?? draft);
-  // Where the editor goes once the person discards: closed, or the routine's page.
-  const [asking, setAsking] = useState<(() => void) | null>(null);
-  const dirty = mine !== null || JSON.stringify(draft) !== JSON.stringify(opening);
-  // Of a routine that was deleted, only what can be saved as a new one is.
-  const unsaved = dirty && (!deleted || accepted?.canRecreate === true);
   useEffect(() => {
     if (!unsaved) return;
     onUnsaved?.(true);
@@ -931,22 +960,11 @@ export function Editor({
     };
     keepSheet(keptAs(gateway, target), (dirty || inDoubt) && !deleted ? left : null);
   });
-  // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
-  const leave = (then: () => void) => {
-    if (saving) return;
-    if (asking) setAsking(null);
-    else if (unsaved) setAsking(() => then);
-    else {
-      over();
-      then();
-    }
-  };
-  const close = () => leave(onClose);
   const title = mode.mode === "new" ? "New routine" : readOnly ? "Routine" : "Edit routine";
   if (asking)
     return (
       <Dialog kind="confirm" labelledBy="r-discard-title" onClose={close} testId="routine-editor">
-        <div className="b-sheet r-dialog r-discard">
+        <div className="b-sheet r-dialog r-discard" ref={sheet}>
           <header className="b-head">
             <h2 id="r-discard-title" tabIndex={-1}>
               {DISCARD_WORDS.title}
@@ -983,7 +1001,7 @@ export function Editor({
     );
   return (
     <Dialog kind="create" labelledBy="r-edit-title" onClose={close} testId="routine-editor">
-      <div className="b-sheet r-dialog">
+      <div className="b-sheet r-dialog" ref={sheet}>
         <header className="b-head">
           <h2 id="r-edit-title" tabIndex={-1}>
             {title}

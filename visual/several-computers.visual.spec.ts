@@ -2060,8 +2060,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(field).toBeFocused();
       await expect(card(page)).toHaveCount(0);
 
+      // The words aren't saved: it asks first, also with the computer gone, starting on the answer
+      // that keeps them, which goes back to where the person was.
+      await page.keyboard.press("Escape");
+      await expect(editor.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("Water the plants");
       await editor.getByRole("button", { name: "Close", exact: true }).click();
-      // The words aren't saved: it asks first, also with the computer gone.
       await expect(editor.getByRole("button", { name: "Keep editing" })).toBeFocused();
       await editor.getByRole("button", { name: "Discard" }).click();
       await expect(editor).toHaveCount(0);
