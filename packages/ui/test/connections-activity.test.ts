@@ -531,3 +531,40 @@ it("#6358: Google's page without an account says why", () => {
   ] as const)
     expect(named(change, homes && [...homes])).toBe("Google accounts are only shown on Desk.");
 });
+
+it("#7192: a bot's Google activity excludes its predecessor with the same id, while All bots keeps both", async () => {
+  const page = await open(() => [
+    { ...TRY, id: 1, at: Date.now(), botName: null, outcome: "blocked" },
+    { ...TRY, id: 2, at: Date.now(), outcome: "ok" },
+  ]);
+  await page.change({ filter: PIP.id });
+  expect(page.shown()).toContain("Allowed");
+  expect(page.shown()).not.toContain(W.removedBot);
+  await page.change({ filter: null });
+  expect(page.shown()).toContain("Allowed");
+  expect(page.shown()).toContain(W.removedBot);
+});
+
+it("#7192: replacing a bot while Activity is open keeps its previous attempts out of the new bot's list even if the read fails", async () => {
+  const old = {
+    ...TRY,
+    id: 1,
+    at: new Date(2026, 11, 26, 14, 35).getTime(),
+    outcome: "ok" as const,
+  };
+  let replaced = false;
+  const page = await open(() => {
+    if (replaced) throw new Error("Offline");
+    return [old];
+  });
+  await page.change({ filter: PIP.id });
+  expect(page.shown()).toContain("Allowed");
+  replaced = true;
+  const bots = [{ ...PIP, createdAt: Date.now() }];
+  await page.change({ bots, filter: PIP.id });
+  expect(page.shown()).not.toContain("Allowed");
+  expect(page.shown()).toContain(W.tryAgain);
+  await page.change({ bots, filter: null });
+  expect(page.shown()).toContain("Allowed");
+  expect(page.shown()).toContain(W.removedBot);
+});
