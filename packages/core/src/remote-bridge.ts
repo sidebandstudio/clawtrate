@@ -28,6 +28,8 @@ export const MAX_BRIDGE_FRAME_BYTES = 64 * 1024;
 /** Preview images and saved page values have their own limits. */
 export const MAX_IMAGE_FRAME_BYTES = MAX_BRIDGE_FRAME_BYTES + ASK_IMAGE_CHARS;
 export function bridgeFrameLimit(command: BridgeCommand): number {
+  if (command.type === "savePageAsApp")
+    return MAX_BRIDGE_FRAME_BYTES + utf8Length(JSON.stringify(command.values));
   if (command.type === "setAppValues")
     return MAX_BRIDGE_FRAME_BYTES + utf8Length(JSON.stringify([command.was, command.set]));
   if (command.type !== "askAgent" || !command.images) return MAX_BRIDGE_FRAME_BYTES;

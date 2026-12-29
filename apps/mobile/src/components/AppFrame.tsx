@@ -25,6 +25,7 @@ import {
 import {
   AccessibilityInfo,
   ActivityIndicator,
+  Alert,
   ScrollView,
   useWindowDimensions,
   View,
@@ -121,7 +122,7 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
     </Line>
   );
   return source && opened ? (
-    <Page {...props} app={opened} source={source} warning={warning} />
+    <Page {...props} app={opened} source={source} version={version} warning={warning} />
   ) : (
     <Display show={show}>{warning || <Loading />}</Display>
   );
@@ -174,19 +175,22 @@ function sameDraft(draft: Map<string, string>, values: PageValues) {
 
 function Page({
   app,
-  source,
+  source: latest,
+  version: requested,
   title,
   inline = false,
   onScreen = true,
   show,
   onLost,
   warning,
-}: Pick<Props, "title" | "inline" | "onScreen" | "show" | "onLost"> & {
+}: Pick<Props, "version" | "title" | "inline" | "onScreen" | "show" | "onLost"> & {
   warning: ReactNode;
   app: OpenApp;
   source: AppSource;
 }) {
   const { session } = app;
+  const [edited, setEdited] = useState<AppSource | null>(null);
+  const source = edited ?? latest;
   const { redact } = useRuntime();
   const theme = useTheme();
   const { fontScale } = useWindowDimensions();
@@ -222,6 +226,7 @@ function Page({
 
   useEffect(() => {
     if (!ready) return;
+    setEdited(null);
     setStarted(false);
     setDrawn(false);
     setTrouble(null);
@@ -231,7 +236,14 @@ function Page({
     pending.current = {};
     const input = {
       ...{ source: toBase64(utf8Bytes(source.source)), title, version, fills: !inline },
-      ...{ app: { connected: session.state.connected, synced: valuesVersion > 0 }, kept },
+      ...{
+        app: {
+          connected: session.state.connected,
+          keepsValues: session.keepsValues,
+          synced: valuesVersion > 0,
+        },
+        kept,
+      },
     };
     run(`open(${JSON.stringify(input)})`);
     return () => {
@@ -291,8 +303,10 @@ function Page({
         run(`tell(${JSON.stringify(told)}, ${JSON.stringify(version)})`),
       );
     } else if (typeof data.editing === "boolean") frame.current?.receive({ editing: data.editing });
-    else if (typeof data.edited === "boolean") frame.current?.receive({ edited: data.edited });
-    else if (data.appWrite !== undefined) frame.current?.receive({ appWrite: data.appWrite });
+    else if (typeof data.edited === "boolean") {
+      setEdited(data.edited ? source : null);
+      frame.current?.receive({ edited: data.edited });
+    } else if (data.appWrite !== undefined) frame.current?.receive({ appWrite: data.appWrite });
     else if (kept) {
       if (pending.current) pending.current.kept = kept;
       else keep(kept);
@@ -407,6 +421,26 @@ function Page({
       {show !== undefined && <View style={size ?? { flex: 1 }}>{view}</View>}
       <Display show={show}>
         {warning}
+        {source.n !== latest.n && latest.n === requested && (
+          <Line text={W.newDesign}>
+            <Button
+              small
+              label={W.switchDesign}
+              testID="app-switch-design"
+              onPress={() =>
+                Alert.alert(
+                  W.switchQuestion,
+                  W.switchWarning,
+                  [
+                    { text: W.keepEditing, style: "cancel" },
+                    { text: W.switchDesign, style: "destructive", onPress: () => setEdited(null) },
+                  ],
+                  { userInterfaceStyle: theme.scheme },
+                )
+              }
+            />
+          </Line>
+        )}
         <View style={inline ? undefined : { flex: 1 }}>
           {trouble !== null && (
             <Line text={trouble}>

@@ -5,6 +5,12 @@ const conflict = { refused: PAGE_CHANGED };
 
 it("#7032: JSON merges only edits with an unambiguous common base", () => {
   const cases = [
+    [
+      [null, false, true],
+      [true, false, true],
+      [null, true, true],
+      [true, true, true],
+    ],
     [{ a: 1, b: 2 }, { a: 3 }, { a: 1, b: 2, c: null }, { a: 3, c: null }],
     [
       [false, false],
@@ -86,4 +92,26 @@ it("#7032: a lone surrogate counts as a replacement character in a saved page", 
   expect(mergePageValues([], [], [["k", text]])).toEqual({
     refused: "A page keeps at most 32 KB of text.",
   });
+});
+
+it.each([
+  ["reordered duplicates", '["A","B","A"]', '["B","A","A"]', '["A","A","B"]'],
+  ["overlapping additions", "[]", '[{"id":1},{"id":2}]', '[{"id":2}]'],
+  ["different number spellings", "1", "1.0", "1.00"],
+  ["underflow", '{"n":1e-400}', '{"n":1e-400,"a":1}', '{"n":1e-400,"b":1}'],
+  ["duplicate keys", '{"a":1,"a":2}', '{"a":2,"b":1}', '{"a":2,"c":1}'],
+])("#7032: both save orders require review for %s", (_, base, a, b) => {
+  const value = (text: string): [string, string][] => [["k", text]];
+  expect.soft(mergePageValues(value(a), value(base), value(b))).toEqual(conflict);
+  expect.soft(mergePageValues(value(b), value(base), value(a))).toEqual(conflict);
+});
+
+it("#7032: a page keeps __proto__ as an ordinary JSON property", () => {
+  expect(
+    mergePageValues(
+      [["k", '{"__proto__":2}']],
+      [["k", '{"__proto__":1}']],
+      [["k", '{"__proto__":1,"b":3}']],
+    ),
+  ).toEqual([["k", '{"__proto__":2,"b":3}']]);
 });

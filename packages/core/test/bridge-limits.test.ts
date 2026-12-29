@@ -129,3 +129,18 @@ it("#7032: a saved page edit can send both the original and replacement at the s
   });
   expect(frame.length).toBeGreaterThan(MAX_BRIDGE_FRAME_BYTES);
 });
+
+it("#7032: Save as app can send a full page of quotation marks on the web", () => {
+  const frame = encodeBridgeFrame({
+    type: "command",
+    id: "1",
+    command: {
+      type: "savePageAsApp",
+      key: KEY,
+      artifactId: "v1",
+      stamp: { gatewayId: "eng", target: 1 },
+      values: [["k", '"'.repeat(MAX_PAGE_VALUE_BYTES - 1)]],
+    },
+  });
+  expect(frame.length).toBeGreaterThan(MAX_BRIDGE_FRAME_BYTES);
+});

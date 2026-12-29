@@ -286,7 +286,11 @@ export function PageSurface({
                 runtime: runtime!.worker,
                 kept,
                 ...(app && {
-                  app: { connected: app.state.connected, synced: app.state.valuesVersion > 0 },
+                  app: {
+                    connected: app.state.connected,
+                    keepsValues: app.keepsValues,
+                    synced: app.state.valuesVersion > 0,
+                  },
                   fills,
                   resting: atRest.current,
                 }),

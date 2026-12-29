@@ -17,6 +17,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { createElement } from "react";
+import { Alert } from "react-native";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { AppPages, AppSlot } from "../src/components/AppPages.tsx";
@@ -140,6 +141,7 @@ vi.mock("../src/components/ScreenFrame.tsx", () => ({
 vi.mock("../src/components/ui.tsx", () => ({ Button: "Button", Txt: "Txt", SHEET_TURNS: [] }));
 const memory = vi.hoisted(() => ({ warn: null as (() => void) | null }));
 vi.mock("react-native", () => ({
+  Alert: { alert: vi.fn() },
   AppState: {
     addEventListener: (_: string, warn: () => void) => {
       memory.warn = warn;
@@ -769,6 +771,19 @@ it("#7032: the phone offers Refresh before replacing a field the person edited",
   expect(JSON.stringify(drawn.toJSON())).not.toContain("Another device changed this page.");
 });
 
+it("#7032: Discard on the phone leaves another field alone until Refresh", async () => {
+  const { say, button } = await mountApp("saved");
+  send.mockImplementationOnce(async () => ({ outcome: "refused", why: PAGE_CHANGED }));
+  await say({ kept: [["name", "Pearl"]] });
+  await say({ edited: true });
+  const before = opens().length;
+  await act(async () => button("app-unsaved-discard").props.onPress({ nativeEvent: {} }));
+  expect(opens()).toHaveLength(before);
+  await act(async () => button("app-refresh").props.onPress({ nativeEvent: {} }));
+  expect(opens()).toHaveLength(before + 1);
+  expect(opens().at(-1)).toContain('"kept":[["name","Pear"]]');
+});
+
 it("#7032: a phone retry applies only to the saved values on screen", async () => {
   const { say, drawn, button } = await mountApp("saved");
   send.mockImplementationOnce(async () => ({ outcome: "refused", why: PAGE_CHANGED }));
@@ -783,12 +798,12 @@ it("#7032: a phone retry applies only to the saved values on screen", async () =
   await act(async () =>
     store.set({ ...state, apps: state.apps!.map((app) => ({ ...app, updatedAt: 2 })) }),
   );
-  await act(async () => retry());
+  await act(async () => retry({ nativeEvent: {} }));
   expect(screen()).toContain("name · Plum → Pearl");
   const writes = () => send.mock.calls.filter(([cmd]) => cmd.type === "setAppValues");
   expect(writes()).toHaveLength(1);
   send.mockImplementationOnce(async () => ({ outcome: "taken" }));
-  await act(async () => button("app-unsaved-retry").props.onPress());
+  await act(async () => button("app-unsaved-retry").props.onPress({ nativeEvent: {} }));
   expect(writes()[1]?.[0]).toMatchObject({ was: [["name", "Plum"]], set: [["name", "Pearl"]] });
   await act(async () => store.set(state));
 });
@@ -819,7 +834,7 @@ it("#7032: a parked page keeps a refused edit until the person discards it", asy
   await act(async () => memory.warn?.());
   await open("saved");
   expect(JSON.stringify(drawn.toJSON())).toContain(PAGE_CHANGED);
-  await act(async () => button("app-unsaved-discard").props.onPress());
+  await act(async () => button("app-unsaved-discard").props.onPress({ nativeEvent: {} }));
   expect(JSON.stringify(drawn.toJSON())).not.toContain(PAGE_CHANGED);
 });
 
@@ -1093,6 +1108,34 @@ it("#6634: two open frames keep each other's edits and deliberate removals", asy
     hold.release();
   }
 });
+
+it.each(["counter", "saved"])(
+  "#7032: the phone keeps an unfinished field in %s until a design switch is confirmed",
+  async (appId) => {
+    const { say, drawn, button } = await mountApp(appId);
+    await say({ edited: true });
+    if (appId === "saved") {
+      const state = store.get();
+      onTestFinished(() => store.set(state));
+      send.mockImplementationOnce(async () => ({ values: [["name", "Plum"]] }));
+      await act(async () =>
+        store.set({ ...state, apps: state.apps!.map((app) => ({ ...app, updatedAt: 2 })) }),
+      );
+    } else await say({ kept: [["weight", "87,5"]] });
+    await act(async () =>
+      drawn.update(createElement(AppFrame, { appId, version: 3, title: "Counter" })),
+    );
+    expect(lastOpened()).toBe("2.0");
+    if (appId === "saved") expect(button("app-refresh")).toBeDefined();
+    await act(async () => button("app-switch-design").props.onPress({ nativeEvent: {} }));
+    const [, body, choices] = vi.mocked(Alert.alert).mock.lastCall!;
+    expect(body).toBe("Switching will discard your unsaved changes.");
+    expect(choices![0]!.text).toBe("Keep editing");
+    expect(lastOpened()).toBe("2.0");
+    await act(async () => choices![1]!.onPress!());
+    expect(lastOpened()).toMatch(/^3[.]/);
+  },
+);
 
 it("#6634: a failed version read leaves the old page running and offers another try", async () => {
   const { drawn, button } = await mountApp();

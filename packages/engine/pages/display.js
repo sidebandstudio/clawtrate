@@ -1082,7 +1082,8 @@
         if (kept) {
           tell({ kept });
           const field = nodes.get(msg.field);
-          if (field && edits.get(field) === msg.edit) checkFields(field);
+          // In a records app, local storage holds a draft until the entry itself is saved.
+          if (data.app?.keepsValues && field && edits.get(field) === msg.edit) checkFields(field);
         }
       }
       if (asApp && Number.isSafeInteger(msg.appWrite?.n)) {

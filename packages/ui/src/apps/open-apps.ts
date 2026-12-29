@@ -20,8 +20,6 @@ export interface OpenApp {
   /** Another one once its session is: a frame belongs to one session. */
   readonly key: string;
   readonly session: AppSession;
-  /** The page it was made from keeps what is set on it in the engine (`AppDetail.values`). */
-  readonly keepsValues: boolean;
   readonly sources: Map<number, AppSource>;
   places: number;
   atRisk(): number;
@@ -150,7 +148,7 @@ export function openAlready(gatewayId: string, appId: string, n: number): OpenAp
   const app = open.get(nameOf(gatewayId, appId));
   // One that keeps values starts with the newest, which another device may have set.
   if (!app || app.session.state.status === "closed" || !app.sources.has(n)) return null;
-  return app.keepsValues && app.places === 0 ? null : app;
+  return app.session.keepsValues && app.places === 0 ? null : app;
 }
 
 const opening = new Map<string, Promise<OpenApp>>();
@@ -209,7 +207,9 @@ async function readApp(
   session.follow(bridge.getState());
   const unfollow = bridge.subscribe((state) => session.follow(state));
   const app: OpenApp = {
-    ...{ key: String(++made), session, keepsValues: values !== undefined, places: 0 },
+    key: String(++made),
+    session,
+    places: 0,
     sources: new Map([[n, source]]),
     atRisk: () => (trial ? 0 : atRisk(`clawtrate.app-writes.${id}:`)),
     stop() {

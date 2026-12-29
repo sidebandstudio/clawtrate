@@ -857,7 +857,7 @@ for (const control of ["checkbox", "radio", "switch"]) {
         localStorage.setItem("packed", String(field.checked || field.getAttribute("aria-checked")));
       };
     </script>`;
-    const app = await mount(page, { html }, [], { app: { connected: true } });
+    const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
     const host = page.locator("body");
     await (control === "switch" ? app.locator("span") : app.locator("input")).click();
     await expect(host).toHaveAttribute("data-kept", '[["packed","true"]]');
@@ -875,7 +875,7 @@ for (const control of ["textarea", "select"]) {
         const note = document.querySelector("input");
         note.oninput = () => localStorage.setItem("note", note.value);
       </script>`;
-    const app = await mount(page, { html }, [], { app: { connected: true } });
+    const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
     const field = app.locator(control);
     if (control === "select") {
       await field.press("b");
@@ -895,7 +895,7 @@ test("#7032: choosing the original radio option clears the edit", async ({ page 
   const html = `<input type="radio" name="choice" checked><input type="radio" name="choice">
     <output></output><script>document.querySelectorAll("input")[1].onchange = () =>
       document.querySelector("output").textContent = "Changed"</script>`;
-  const app = await mount(page, { html }, [], { app: { connected: true } });
+  const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
   const host = page.locator("body");
   await app.getByRole("radio").last().check();
   await expect(app.locator("output")).toHaveText("Changed");
@@ -913,7 +913,7 @@ test("#7032: a field that saves trimmed text is clean, a write after an await le
     const later = document.querySelector("textarea");
     later.oninput = async () => { await Promise.resolve(); localStorage.setItem("later", later.value); };
   </script>`;
-  const app = await mount(page, { html }, [], { app: { connected: true } });
+  const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
   const host = page.locator("body");
   await app.locator("input").fill(" a ");
   await expect(host).toHaveAttribute("data-kept", '[["note","a"]]');

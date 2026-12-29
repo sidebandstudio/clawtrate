@@ -1297,6 +1297,20 @@ describe("an app that was a page", () => {
     expect(session.values()).toEqual([["note", "later"]]);
   });
 
+  it("#7032: discarding a refused save waits for Refresh when another field has a draft", async () => {
+    const { session, engine, page: here } = await opened({}, { values: [] });
+    engine.values = [["note", "away"]];
+    here.frame.receive({ kept: [["note", "here"]] });
+    await settled();
+    expect(session.state.why).toBe(PAGE_CHANGED);
+    here.frame.receive({ edited: true });
+    session.discard();
+    expect(session.state).toMatchObject({ unsaved: 0, valuesVersion: 0, canRefresh: true });
+    session.refreshPage();
+    expect(session.state).toMatchObject({ valuesVersion: 1, canRefresh: false });
+    expect(session.values()).toEqual(engine.values);
+  });
+
   it("#6634: discarding returns the page to the last values the engine took", async () => {
     const { page: here, session, follow } = await opened({}, { values: [["a", "1"]] });
     here.frame.receive({ kept: [["a", "2"]] });

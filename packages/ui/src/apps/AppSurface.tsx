@@ -141,7 +141,7 @@ function Surface({
             })}
           onUnsaved={onUnsaved}
           {...(trial === undefined &&
-            !running.keepsValues && { result: pageResult("app", app.id) })}
+            !running.session.keepsValues && { result: pageResult("app", app.id) })}
           {...(height !== undefined && { height })}
           {...(onHeight && { onHeight })}
         />

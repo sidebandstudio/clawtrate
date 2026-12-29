@@ -87,6 +87,8 @@ export interface AppSessionState {
 }
 
 export interface AppSession {
+  /** The page it was made from keeps what is set on it in the engine (`AppDetail.values`). */
+  readonly keepsValues: boolean;
   readonly state: AppSessionState;
   subscribe(listener: () => void): () => void;
   follow(state: ClawtrateState): void;
@@ -264,7 +266,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       kept.push({ id, order, change, refused, seen, ...(write.fresh && { fresh: true }) });
     }
     store?.write(kept.length > 0 ? JSON.stringify(kept) : null);
-    tell();
+    showSaved();
   };
 
   async function load(): Promise<void> {
@@ -373,11 +375,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   const settle = (write: Write, error?: string) => {
     const last = writes.at(-1) === write;
     writes = writes.filter((each) => each !== write);
-    if (error && "values" in write.change && last) {
-      values = savedValues;
-      changedElsewhere = false;
-      valuesVersion++;
-    }
+    if (error && "values" in write.change && last) changedElsewhere = true;
     keepWrites();
     write.reply(error);
   };
@@ -594,6 +592,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   }
 
   return {
+    keepsValues: options.values !== undefined,
     get state() {
       return state;
     },

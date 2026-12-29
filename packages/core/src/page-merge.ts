@@ -76,16 +76,11 @@ export function mergePageValues(
   return pageValuesOf([...result]) ?? { refused: APP_VALUES_BAD };
 }
 
-// A round trip through JSON must not round an identifier or turn an overflow into null.
+// Treat JSON as plain text if writing it back would change even an untouched value.
 function parse(text: string): unknown {
-  return JSON.parse(text, (_, value: unknown) => {
-    if (
-      typeof value === "number" &&
-      (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))
-    )
-      throw new Error(PAGE_CHANGED);
-    return value;
-  });
+  const value: unknown = JSON.parse(text);
+  if (JSON.stringify(value) !== text) throw new Error(PAGE_CHANGED);
+  return value;
 }
 
 const startsWith = (ids: unknown[], prefix: unknown[]) => prefix.every((id, i) => ids[i] === id);
@@ -127,6 +122,7 @@ function merge(base: unknown, mine: unknown, theirs: unknown, depth = 0): unknow
       const right = byId(theirs);
       const merged = new Map<unknown, unknown>();
       for (const id of new Set([...left.keys(), ...right.keys()])) {
+        if (!old.has(id) && left.has(id) && right.has(id)) throw new Error(PAGE_CHANGED);
         const value = merge(old.get(id), left.get(id), right.get(id), depth + 1);
         if (value !== undefined) merged.set(id, value);
       }
@@ -136,24 +132,27 @@ function merge(base: unknown, mine: unknown, theirs: unknown, depth = 0): unknow
       // Keep a single reorder or insertion in place. Concurrent appends keep saved items first.
       if (same(b, kept)) return a.map((id) => merged.get(id));
       if (same(a, kept) || same(a, b)) return b.map((id) => merged.get(id));
-      if (
-        !startsWith(a, kept) ||
-        !startsWith(b, kept) ||
-        !same(
-          a.filter((id) => right.has(id)),
-          b.filter((id) => left.has(id)),
-        )
-      )
-        throw new Error(PAGE_CHANGED);
-      return [...new Set([...b, ...a])].map((id) => merged.get(id));
+      if (!startsWith(a, kept) || !startsWith(b, kept)) throw new Error(PAGE_CHANGED);
+      return [...b, ...a.slice(kept.length)].map((id) => merged.get(id));
     }
-    if (base.length === mine.length && base.length === theirs.length)
+    if (base.length === mine.length && base.length === theirs.length) {
+      // A tick belongs to its position. Any other repeated value could be a moved item.
+      const ticks = [base, mine, theirs].every((list) =>
+        list.every((item) => item === null || typeof item === "boolean"),
+      );
+      if (!ticks) {
+        const original = new Set(base.map((item) => JSON.stringify(item)));
+        for (const list of [mine, theirs])
+          if (list.some((item, i) => !same(item, base[i]) && original.has(JSON.stringify(item))))
+            throw new Error(PAGE_CHANGED);
+      }
       return base.map((item, i) => {
         // Without an id, merging fields could put a tick on a different item after a swap.
         if (same(item, mine[i]) || same(mine[i], theirs[i])) return theirs[i];
         if (same(item, theirs[i])) return mine[i];
         throw new Error(PAGE_CHANGED);
       });
+    }
   }
   throw new Error(PAGE_CHANGED);
 }
