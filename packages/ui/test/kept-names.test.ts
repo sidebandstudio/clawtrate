@@ -56,6 +56,7 @@ const COPIED = [
   "kept-drafts.ts storage().setItem(WORDS_ALONE + key",
   "kept-drafts.ts storage().setItem(arrivedMark(key)",
   'kept-drafts.ts storage().setItem(partAt("-app", key)',
+  'kept-drafts.ts storage().setItem(partAt("-hand-to", key)',
   "kept-drafts.ts store.setItem(arrivedMark(from)",
   "kept-drafts.ts store.setItem(partAt(part, from)",
   "kept-drafts.ts store.setItem(partAt(part, to)",
