@@ -1162,21 +1162,25 @@ function RunEndingCard({
   );
   // The try promised for the reset that the engine gave up, and why: then the press is Try now.
   const gaveUp = ["missed", "not-sent", "moved"].includes(run.atReset?.state ?? "");
+  // The record doesn't keep when: with that time still to come, it can't have been then.
+  const early = run.atReset?.state === "not-sent" && now < run.atReset.at;
   const notTried =
     !gaveUp || (stoppedAt && weekHolds)
       ? null
       : run.atReset?.state === "moved"
-        ? RUNS_ON_WORDS.tryCancelled(resetTime!, bot.name)
-        : RUNS_ON_WORDS.notTriedAt(
-            resetTime!,
-            run.atReset?.state === "missed"
-              ? `${computer} ${awayWords(connection)}`
-              : withoutApp
-                ? "the app was removed"
-                : run.atReset?.week
-                  ? WEEK_LIMIT_WORDS.hadReached(bot.name)
-                  : `${bot.name} couldn't run`,
-          );
+        ? RUNS_ON_WORDS.tryCancelled(resetTime!, `${bot.name} moved`)
+        : early
+          ? RUNS_ON_WORDS.tryCancelled(resetTime!, `${bot.name} couldn't run`)
+          : RUNS_ON_WORDS.notTriedAt(
+              resetTime!,
+              run.atReset?.state === "missed"
+                ? `${computer} ${awayWords(connection)}`
+                : withoutApp
+                  ? "the app was removed"
+                  : run.atReset?.week
+                    ? WEEK_LIMIT_WORDS.hadReached(bot.name)
+                    : `${bot.name} couldn't run`,
+            );
   const againWord = gaveUp ? RUNS_ON_WORDS.tryNow : "Try again";
   // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
   // like, and how the gateway ended this run, with the same repairs.

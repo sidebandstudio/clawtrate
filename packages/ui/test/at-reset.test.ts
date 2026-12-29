@@ -302,6 +302,19 @@ describe("a message sent again at its plan's reset", () => {
     expect(not.sent).toMatchObject([{ key: "chat-1" }]);
   });
 
+  it("#7387: one given up before its time says that it was cancelled, on both cards, and never that it was then", async () => {
+    const run = { atReset: { at: RESET, state: "not-sent" as const } };
+    const said = "The try at 7:20 PM was cancelled because Ada couldn't run.";
+    for (const back of [false, true]) {
+      const card = await drawn({ run, back });
+      expect(card.words()).toContain(said);
+      expect(card.words().join(" ")).not.toContain("Not tried again");
+    }
+    const past = await drawn({ run, now: RESET });
+    expect(past.words()).toContain("Not tried again: Ada couldn't run at 7:20 PM.");
+    expect(past.words()).not.toContain(said);
+  });
+
   it("#7387: one that went late says when, and that the computer was away at its time", async () => {
     const triedAt = new Date(2026, 11, 15, 8, 12).getTime();
     for (const [on, why] of [

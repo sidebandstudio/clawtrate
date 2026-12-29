@@ -124,9 +124,8 @@ export const RUNS_ON_WORDS = {
   notTriedAt: (time: string, why: string) => `Not tried again: ${why} at ${time}.`,
   /** Before the sentence that says why, while that still holds the bot. */
   notTried: (time: string) => `Not tried again at ${time}.`,
-  /** Its bot moved, before that time or by it. */
-  tryCancelled: (time: string, bot: string) =>
-    `The try at ${time} was cancelled because ${bot} moved.`,
+  /** Given up before that time, or by a move whenever it was. */
+  tryCancelled: (time: string, why: string) => `The try at ${time} was cancelled because ${why}.`,
   /** On the card of a promised try that didn't happen, in Try again's place. */
   tryNow: "Try now",
   /** On the used-up card: that subscription's own page under Providers. */
