@@ -47,7 +47,7 @@ public final class ClawtrateWidgetsModule: Module {
 
     AsyncFunction("forget") { (engineId: String?) async in
       for account in BriefKeychain.accounts() {
-        if ["widgets", "working", "widgetPush"].contains(where: { key in
+        if ["widgets", "working", "widgetPush", "widgetSeen"].contains(where: { key in
           engineId.map { account == "\(key).\($0)" } ?? account.hasPrefix("\(key).")
         }) || account.hasPrefix(engineId.map { "face.\($0)." } ?? "face.") {
           BriefKeychain.delete(account)

@@ -173,3 +173,27 @@ it("#108: a second turn in the same task gets its own Live Activity", async () =
   );
   expect(JSON.parse(phone.working.mock.calls[0]![1]).tasks).toEqual({ garden: "Garden" });
 });
+
+it("#7457: the phone dates a changed board without redating it on unrelated events", async () => {
+  const { phone, update } = setup();
+  vi.setSystemTime(NOW);
+  await update("running");
+  await update("running");
+  expect(phone.working).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(phone.working.mock.calls[0]![1]).asOf).toBe(NOW + 250);
+  await update("waiting");
+  expect(JSON.parse(phone.working.mock.calls[1]![1]).asOf).toBe(NOW + 850);
+});
+
+it("#108: a run ending during a slow widget write stays ended", async () => {
+  const { phone, update } = setup();
+  const first = Promise.withResolvers<void>();
+  phone.working.mockReturnValueOnce(first.promise);
+  await update("running");
+  await update("done");
+  expect(phone.working).toHaveBeenCalledTimes(1);
+  first.resolve();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(phone.activity.mock.calls.map((call) => call[4])).toEqual(["working", "done"]);
+  expect(JSON.parse(phone.working.mock.calls[1]![1]).items).toEqual([]);
+});

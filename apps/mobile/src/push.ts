@@ -186,9 +186,8 @@ export function createPush(
   const tell = async (answer: Permission) => {
     const connection = engine.store.get().connection;
     const { pushKinds: kinds, pushBotCode, gatewayId } = connection;
-    const screens = widgets && "pushWidgets" in connection && connection.pushWidgets === true;
-    const activities =
-      widgets && "pushActivities" in connection && connection.pushActivities === true;
+    const screens = widgets && connection.pushWidgets;
+    const activities = widgets && connection.pushActivities;
     const address = answer === "granted" ? await addressNow() : undefined;
     const key = briefs && words.get() && (address || screens) ? await briefs.key() : null;
     const token = screens && key ? await widgets.widgetToken().catch(() => null) : null;
@@ -249,10 +248,7 @@ export function createPush(
   let forgotten = false;
   const observer = widgets?.addListener("activityTokens", (event) => {
     const connection = engine.store.get().connection;
-    const enabled =
-      "pushActivities" in connection &&
-      connection.pushActivities === true &&
-      connection.status === "connected";
+    const enabled = connection.pushActivities && connection.status === "connected";
     if (event.engineId) {
       if (event.engineId !== (engineId ?? connection.gatewayId) || !event.turnId) return;
       updates.set(event.turnId, event.apnsToken);
@@ -348,7 +344,12 @@ export function createPush(
       const moved = zoneSent !== null && zoneSent !== viewerZone();
       quietly(
         now().then((answer) =>
-          open && before !== null && (answer !== before || moved || missed)
+          open &&
+          before !== null &&
+          (answer !== before ||
+            moved ||
+            missed ||
+            (widgets && engine.store.get().connection.pushWidgets))
             ? told(answer)
             : undefined,
         ),

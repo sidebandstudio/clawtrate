@@ -92,3 +92,42 @@ indirect enum ShownBlock: Codable {
 
   func encode(to encoder: Encoder) throws {}
 }
+
+struct Kept: Decodable {
+  struct List: Decodable {
+    let engineId: String?
+    let widgets: [Kept]
+    let working: [Working.Item]?
+
+    func updatedBoard(_ data: Data?, at date: Date) -> Data? {
+      guard let working, let data,
+        var board = try? JSONDecoder().decode(Working.self, from: data)
+      else { return nil }
+      board.items = working
+      board.asOf = date.timeIntervalSince1970 * 1000
+      return try? JSONEncoder().encode(board)
+    }
+  }
+  let id, botId, taskId: String
+  let widget: ShownWidget
+}
+
+struct Working: Codable {
+  struct Item: Codable {
+    enum State: String, Codable { case working, needsYou }
+    let botId, taskId, turnId: String
+    let state: State
+    let since: Double
+  }
+
+  var asOf: Double?
+  var names: [String: String] = [:]
+  var tasks: [String: String] = [:]
+  var owners: [String: String] = [:]
+  var idle: String?
+  var items: [Item] = []
+
+  var confirmed: Date? {
+    asOf.map { Date(timeIntervalSince1970: $0 / 1000) }
+  }
+}

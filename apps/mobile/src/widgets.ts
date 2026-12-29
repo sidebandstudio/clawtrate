@@ -5,14 +5,11 @@ import {
   WIDGET_COLORS,
   type AvatarChoice,
   type AvatarState,
-  type ClawtrateState,
-  type ShownWidget,
   type Task,
 } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
 import { tapOf, type Tap } from "./host/push.ts";
 
-type KeptWidget = Omit<Tap, "engineId"> & { id: string; widget: ShownWidget };
 type Working = Omit<Tap, "engineId"> & {
   turnId: string;
   state: "working" | "needsYou";
@@ -88,8 +85,7 @@ export function followWidgets(
   let active: Map<string, Working> | undefined;
 
   const write = async () => {
-    timer = undefined;
-    const state: ClawtrateState & { widgets?: KeptWidget[] } = engine.store.get();
+    const state = engine.store.get();
     const { connection, bots, tasksByBot, transcripts } = state;
     const engineId = connection.gatewayId;
     const read = state.discovery.tasksRead;
@@ -166,7 +162,7 @@ export function followWidgets(
       kept = json;
     } else if (!changed && !facesChanged) return;
     if (changed) {
-      await phone.working(engineId, record);
+      await phone.working(engineId, JSON.stringify({ ...board, asOf: now }));
       if (ended()) return;
       working = record;
       const activity = (item: Working, status: Status) =>
@@ -174,24 +170,31 @@ export function followWidgets(
           .activity(engineId, item.botId, item.taskId, item.turnId, status, item.since)
           .catch(() => {});
       for (const item of items) {
+        if (ended()) return;
         if (
           active.get(item.taskId)?.state !== item.state ||
           active.get(item.taskId)?.turnId !== item.turnId
         )
-          void activity(item, item.state);
+          await activity(item, item.state);
       }
       for (const item of active.values()) {
+        if (ended()) return;
         if (next.get(item.taskId)?.turnId === item.turnId) continue;
         const status = tasks.find((task) => task.key === item.taskId)?.status;
-        void activity(item, status === "done" || status === "failed" ? status : "stopped");
+        await activity(item, status === "done" || status === "failed" ? status : "stopped");
       }
       active = next;
     }
     await phone.reload();
   };
 
+  let writing = Promise.resolve();
   // A stream of replies mustn't keep pushing the write further away.
   engine.store.subscribe(() => {
-    if (!timer) timer = setTimeout(() => void write().catch(() => {}), 250);
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      writing = writing.then(write).catch(() => {});
+    }, 250);
   });
 }
