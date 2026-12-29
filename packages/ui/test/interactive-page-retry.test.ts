@@ -440,7 +440,7 @@ function pageFields(...fields: object[]) {
   const writes: number[] = [];
   const edits = new WeakMap<object, number>();
   // Run the worker's event dispatch and records API, then the display's write and reply paths.
-  const { input, save, reply, checkFields, redraw } = runInNewContext(
+  const { input, save, reply, checkFields, redraw, click } = runInNewContext(
     [
       part(display, "  const MAX_APP_OPS", "  const body ="),
       part(display, "  const originalFields =", "  function draw("),
@@ -468,7 +468,20 @@ function pageFields(...fields: object[]) {
       "}",
       part(display, "    if (sheet.textContent !== styles)", "    looked = false;"),
       "}",
-      "({ input, save, reply, checkFields, redraw })",
+      // The worker receives a click after the browser has sent input for a native toggle.
+      "function click(control, child = control) {",
+      " const type = 'click', event = {type, target: child, isTrusted:true};",
+      " const identity = new WeakMap(Array.from(nodes, ([id, field]) => [field, id]));",
+      " if (child !== control) identity.set(child, 99);",
+      " const worker = { postMessage(data) { if (control.localName === 'input') input(control); save(data); } };",
+      " editField(event);",
+      part(
+        display,
+        "        const target = event.target;",
+        "\n      },\n      // The conversation scrolls",
+      ),
+      "}",
+      "({ input, save, reply, checkFields, redraw, click })",
     ].join("\n"),
     {
       asApp: true,
@@ -486,13 +499,14 @@ function pageFields(...fields: object[]) {
       },
     },
   ) as {
+    click(control: object, child?: object): void;
     redraw(...fields: object[]): void;
     input(target: object): void;
     save(data: object): void;
     reply(data: object): void;
     checkFields(): void;
   };
-  return { input, save, reply, checkFields, redraw, flags, writes };
+  return { input, save, reply, checkFields, redraw, flags, writes, click };
 }
 
 const redrawBeforeReply = [
@@ -661,3 +675,62 @@ it.each(["new edit", "changed value"])(
     expect(flags.at(-1)).toBe(true);
   },
 );
+
+it.each(["checkbox", "radio", "switch"])(
+  "#7011: clicking a %s releases its edit only once its own write succeeds",
+  (type) => {
+    let on = "false";
+    const custom = type === "switch";
+    const control = {
+      ...textField("toggle"),
+      type,
+      checked: false,
+      localName: custom ? "button" : "input",
+      matches: () => custom,
+      getAttribute: () => on,
+    };
+    const child = { closest: () => control };
+    const { click, reply, checkFields, flags, writes } = pageFields(control);
+    control.checked = true;
+    click(control, custom ? child : control);
+    on = "true";
+    checkFields();
+    expect(writes).toEqual([1]);
+    expect(flags.at(-1)).toBe(true);
+    reply({ appReply: { n: 1, ids: ["row"] } });
+    expect(flags.at(-1)).toBe(false);
+  },
+);
+
+it("#7011: a separate button and a failed click save leave the tick unfinished", () => {
+  const tick = { ...textField("tick"), type: "checkbox", checked: false };
+  const button = { localName: "button", getAttribute: () => null };
+  const { click, reply, flags } = pageFields(tick, button);
+  tick.checked = true;
+  click(tick);
+  reply({ appReply: { n: 1, error: "Failed" } });
+  click(button);
+  reply({ appReply: { n: 2, ids: ["row"] } });
+  expect(flags.at(-1)).toBe(true);
+});
+
+it("#7011: an older reply cannot clear a later click on the same switch", () => {
+  let on = "false";
+  const control = {
+    isConnected: true,
+    localName: "button",
+    matches: () => true,
+    getAttribute: () => on,
+  };
+  const child = { closest: () => control };
+  const { click, reply, checkFields, flags } = pageFields(control);
+  for (const value of ["true", "false", "true"]) {
+    click(control, child);
+    on = value;
+    checkFields();
+  }
+  reply({ appReply: { n: 1, ids: ["row"] } });
+  expect(flags.at(-1)).toBe(true);
+  reply({ appReply: { n: 3, ids: ["row"] } });
+  expect(flags.at(-1)).toBe(false);
+});

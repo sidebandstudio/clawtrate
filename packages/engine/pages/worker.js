@@ -1126,6 +1126,7 @@ env.addEventListener("message", ({ data }) => {
   // A write after an await or from another control does not belong to this edit.
   if (data.type === "input" || data.type === "change")
     savingField = { field: data.id, edit: data.edit };
+  else if (data.type === "click") savingField = data.toggle;
   try {
     node.dispatchEvent(event);
     if (bubbles && !event.cancelBubble)

@@ -718,10 +718,22 @@
             for (const other of body.querySelectorAll('input[type="radio"]'))
               if (other.name === target.name) edits.set(other, edit);
         }
+        let toggle;
+        if (type === "click" && event.isTrusted) {
+          const native = target.localName === "input" && /^(checkbox|radio)$/.test(target.type);
+          const field = native ? target : target.closest?.('[role="switch"]:not(input)');
+          if (originalFields.has(field)) {
+            // A native click is followed by input, which advances the edit. A switch has only click.
+            const edit = (edits.get(field) ?? 0) + 1;
+            if (!native) edits.set(field, edit);
+            toggle = { field: identity.get(field), edit };
+          }
+        }
         worker.postMessage({
           type,
           id,
           props,
+          ...(toggle && { toggle }),
           ...(/^(input|select|textarea)$/.test(target.localName)
             ? { value: target.value, checked: target.checked, edit: edits.get(target) }
             : {}),
