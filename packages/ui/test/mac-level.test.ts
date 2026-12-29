@@ -11,7 +11,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NO_SUCH_DECISION, TASK_COMMANDS } from "../../engine-client/src/commands/tasks.ts";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
@@ -69,7 +69,7 @@ const textOf = (node: Instance | string): string =>
 /** `page` over an engine that keeps what it is sent, and refuses it or never answers where told. */
 async function show(
   bots: Bot[],
-  page: (state: ClawtrateState, said: string[]) => unknown,
+  page: (state: ClawtrateState, said: string[]) => ReactNode,
   { scopes = OWNER, refuses = false, loses = false, holds = false, stops = true } = {},
 ) {
   let state = {
@@ -112,9 +112,16 @@ async function show(
       return refuses ? Promise.reject(new Error("refused")) : Promise.resolve(stops);
     },
   } as unknown as ClawtrateBridge;
-  const drawn = () =>
-    createElement(BridgeProvider, { bridge, children: page(state, said) as never });
-  await act(() => void (tree = create(drawn())));
+  // As in the work panel, the bot passed to Settings comes from the same read as the connection.
+  function Page() {
+    return page(useClawtrateState(), said);
+  }
+  await act(
+    () =>
+      void (tree = create(
+        createElement(BridgeProvider, { bridge, children: createElement(Page) }),
+      )),
+  );
   const find = (test: (node: Instance) => boolean) => tree!.root.findAll(test);
   /** The buttons of `name`'s choice; none where it isn't offered. */
   const choice = (name: string) =>
@@ -489,6 +496,11 @@ describe("#4657: the choice in a bot's own settings", () => {
     expect(count(shown.text(), UNSURE)).toBe(1);
     expect(shown.text()).not.toContain(W.failed);
     await shown.now([{ ...PIP, canUseMac: false }], back());
+    expect(
+      shown.find((node) => node.props["data-testid"] === "bot-computer-switch")[0]!.props[
+        "aria-checked"
+      ],
+    ).toBe(false);
     expect(shown.text()).not.toContain(UNSURE);
     expect(shown.said).toEqual([UNSURE, UNSURE, "Mac access off"]);
   });
