@@ -7,6 +7,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { botHome } from "../src/host/other-computer.ts";
 import { dockCount } from "../src/main/dock-count.ts";
 
 const chat = (key: string, more: Partial<Task> = {}): Task => ({
@@ -108,6 +109,78 @@ describe("#7266: the Dock's number with no window", () => {
     // Lost again, the number stays.
     for (const state of untold) becomes(state);
     expect(set).toEqual([1]);
+  });
+
+  it("#7266: the last count survives a reconnect but goes when the session ends or the computer is removed", () => {
+    const live = connected(waits("a"));
+    const only = home("studio", true, waits("a"));
+    const away = { ...only, connected: false };
+    const { set, becomes } = counted({ ...live, botHomes: [only] });
+    const lost: ClawtrateState = {
+      ...live,
+      connection: { ...live.connection, status: "reconnecting" },
+      botHomes: [away],
+    };
+    becomes(lost);
+    expect(set).toEqual([1]);
+    becomes({ ...lost, botHomes: [{ ...away, ended: true }] });
+    expect(set).toEqual([1, 0]);
+    becomes({ ...live, botHomes: [only] });
+    becomes(lost);
+    // Another computer still trying to connect cannot inherit Studio's count.
+    becomes({ ...lost, botHomes: [{ ...away, id: "here" }] });
+    expect(set).toEqual([1, 0, 1, 0]);
+  });
+
+  it("#7266: only the reconnecting computer keeps its part of the count when another is removed", () => {
+    const live = connected(waits("a"));
+    const here = home("here", true, waits("a"));
+    const studio = home("studio", false, waits("b"), unread("c"));
+    const { set, becomes } = counted({ ...live, botHomeId: here.id, botHomes: [here, studio] });
+    const lost: ClawtrateState = {
+      ...live,
+      botHomeId: here.id,
+      connection: { ...live.connection, status: "reconnecting" },
+    };
+    becomes({ ...lost, botHomes: [here, studio].map((each) => ({ ...each, connected: false })) });
+    expect(set).toEqual([3]);
+    // The host omits botHomes when only this Mac remains.
+    becomes(lost);
+    expect(set).toEqual([3, 1]);
+  });
+
+  it("#7266: ending a single session clears the badge even without a list of computers", () => {
+    const live = connected(waits("a"));
+    const { set, becomes } = counted(live);
+    const error = { code: "DEVICE_SESSION_ENDED", message: "Session ended.", hint: null };
+    becomes({ ...live, connection: { ...live.connection, status: "reconnecting" } });
+    becomes({ ...live, connection: { ...live.connection, status: "error", error } });
+    expect(set).toEqual([1, 0]);
+  });
+
+  it("#7266: a reply read on a read-only computer stays quiet after switching away, with or without a window", () => {
+    const live = connected(unread("a"));
+    const readOnly = { ...live, connection: { ...live.connection, canOperate: false } };
+    const studio = botHome("studio", "Studio", "code", true, readOnly);
+    const here = home("here", false);
+    const before = { ...readOnly, botHomes: [studio, here] };
+    expect(inWindow(before, null)).toBe(1);
+    const seen = { kept: null, seen: { a: 1 }, onScreenKey: null, atHide: null, calling: null };
+    expect(appBadge(before, seen)).toBe(0);
+    const { set, dock, becomes } = counted(before, true);
+    dock.page(0);
+    const away = { ...studio, current: false };
+    const after = { ...connected(), botHomes: [away, { ...here, current: true }] };
+    expect(inWindow(after, null)).toBe(0);
+    becomes(after);
+    dock.windowGone();
+    expect(set).toEqual([0]);
+    // A request still counts, even though its unread mark cannot be checked.
+    becomes({
+      ...after,
+      botHomes: [{ ...away, tasksByBot: { ada: [unread("a"), waits("b")] } }, after.botHomes[1]!],
+    });
+    expect(set).toEqual([0, 1]);
   });
 
   it("#7266: it counts on every connected computer whose list is read, as a window does", () => {

@@ -1,6 +1,6 @@
 // The number on the Dock icon while Clawtrate has no window (#7266): after an update that brings it
 // back closed, and once a window has gone. A window's page counts for itself, by the same rule.
-import { countedFrom, countWithoutWindow, type ClawtrateState } from "@clawtrate/core";
+import { countedFrom, countsWithoutWindow, type ClawtrateState } from "@clawtrate/core";
 
 export interface DockCount {
   /** The state has changed. */
@@ -20,6 +20,7 @@ export function dockCount(
   let counting = !hasWindow;
   // The icon starts with none.
   let shown = 0;
+  let counts = new Map<string, number>();
   /** What the last count was made of: most changes are a chat's words, and count for nothing. */
   let from: unknown[] | null = null;
   const look = () => {
@@ -28,8 +29,10 @@ export function dockCount(
     const made = countedFrom(now);
     if (from?.length === made.length && made.every((each, at) => each === from![at])) return;
     from = made;
-    const count = countWithoutWindow(now);
-    if (count === null || count === shown) return;
+    counts = countsWithoutWindow(now, counts);
+    let count = 0;
+    for (const n of counts.values()) count += n;
+    if (count === shown) return;
     shown = count;
     set(count);
   };
@@ -38,6 +41,12 @@ export function dockCount(
     look,
     page(count) {
       counting = false;
+      // The page sends a total. Only carry it across a reconnect if it names one source.
+      counts.clear();
+      const { botHomes, botHomeId } = state();
+      const connected = botHomes?.filter((home) => home.connected && !home.ended);
+      if (!connected || connected.length === 1)
+        counts.set(connected?.[0]?.id ?? botHomeId ?? "", count);
       shown = count;
       set(count);
     },

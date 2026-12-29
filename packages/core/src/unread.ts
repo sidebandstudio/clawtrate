@@ -5,6 +5,7 @@ import {
   seenThroughSkillNote,
   seenThroughUpdateNotice,
 } from "./mapping.ts";
+import { connectionEnded } from "./other-computer.ts";
 import { historyHoldsRow } from "./quiet-lines.ts";
 import { lastRunFailed, waitsForPerson } from "./service-waits.ts";
 import type { ClawtrateState, Task } from "./types.ts";
@@ -54,7 +55,8 @@ export type HiddenTask = Pick<Task, "key" | "updatedAt"> & { onCall?: boolean };
  */
 export function badgeCount(
   tasksByBot: Record<string, Task[]>,
-  seen: SeenMap,
+  /** Null when only another window knows what was read. Requests still count. */
+  seen: SeenMap | null,
   onScreenKey: string | null,
   atHide: HiddenTask | null = null,
   /** The task this window has a call on: its replies are heard, hidden or not. */
@@ -70,7 +72,7 @@ export function badgeCount(
           ? (task.updatedAt ?? 0) > (atHide.updatedAt ?? 0) ||
             // A failure can leave the person's spoken message as the last message.
             (atHide.onCall === true && lastRunFailed(task))
-          : isUnread(task, seen);
+          : seen !== null && isUnread(task, seen);
       if (waitsForPerson(task) || (unread && !quietOnCall(task, calling))) count += 1;
     }
   }
@@ -89,9 +91,9 @@ export type WindowSees = {
   atHide: HiddenTask | null;
   calling: string | null;
 };
-const NO_WINDOW: WindowSees = {
-  ...{ kept: null, seen: NOTHING_SEEN, onScreenKey: null, atHide: null, calling: null },
-};
+
+const ended = ({ connection }: ClawtrateState) =>
+  connection.error?.code === "DEVICE_SESSION_ENDED" || connectionEnded(connection);
 
 /** Whether the list of the computer in use is its own, read since it connected. */
 const listRead = ({ connection, discovery: { tasksRead } }: ClawtrateState): boolean =>
@@ -107,7 +109,8 @@ const listRead = ({ connection, discovery: { tasksRead } }: ClawtrateState): boo
  */
 const told = (state: ClawtrateState) =>
   state.botHomes?.filter(
-    (home) => home.connected && (home.current ? listRead(state) : home.tasksRead === true),
+    (home) =>
+      !home.ended && home.connected && (home.current ? listRead(state) : home.tasksRead === true),
   );
 
 /**
@@ -121,35 +124,64 @@ export function appBadge(
 ): number {
   const here = () => badgeCount(listedTasks(state, kept), seen, onScreenKey, atHide, calling);
   const homes = told(state);
-  if (!homes) return here();
+  if (!homes) return ended(state) ? 0 : here();
   // Bot and chat keys can be the same on two computers. Only this one has the window's read marks.
   let count = 0;
   for (const home of homes) {
-    count += home.current ? here() : badgeCount(listedTasks(home), NOTHING_SEEN, null);
+    count += home.current
+      ? here()
+      : badgeCount(listedTasks(home), home.canOperate === false ? null : NOTHING_SEEN, null);
   }
   return count;
 }
 
-/**
- * The same with no window: no chat is on screen and no call is on. Null while no computer's can be
- * told: none is connected, its list is still being read or is one kept from before, or what is read
- * there only a window keeps.
- */
-export function countWithoutWindow(state: ClawtrateState): number | null {
-  // What a device that may only read has read, a window alone keeps.
-  const mayTell = state.connection.canOperate;
-  if (!state.botHomes) return mayTell && listRead(state) ? appBadge(state, NO_WINDOW) : null;
-  const botHomes = told(state)!.filter((home) => !home.current || mayTell);
-  return botHomes.length === 0 ? null : appBadge({ ...state, botHomes }, NO_WINDOW);
+/** While no list is ready, keep only counts from computers that can still return. */
+export function countsWithoutWindow(
+  state: ClawtrateState,
+  previous: ReadonlyMap<string, number>,
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  const homes = told(state);
+  if (!homes) {
+    const id = state.botHomeId ?? "";
+    if (ended(state)) return counts;
+    if (listRead(state) && state.connection.canOperate)
+      counts.set(id, badgeCount(listedTasks(state), NOTHING_SEEN, null));
+    else if (previous.has(id)) counts.set(id, previous.get(id)!);
+    return counts;
+  }
+  for (const home of homes) {
+    const canOperate = home.current ? state.connection.canOperate : home.canOperate;
+    const tasks = listedTasks(home.current ? state : home);
+    counts.set(home.id, badgeCount(tasks, canOperate === false ? null : NOTHING_SEEN, null));
+  }
+  if (!counts.size) {
+    for (const home of state.botHomes!) {
+      if (!home.ended && previous.has(home.id)) counts.set(home.id, previous.get(home.id)!);
+    }
+  }
+  return counts;
 }
 
 /** What that count is made of, each by its identity: nothing of a chat's own words is in it. */
 export const countedFrom = (state: ClawtrateState): unknown[] => [
-  ...[listRead(state), state.connection.canOperate, !!state.botHomes],
+  ...[
+    listRead(state),
+    state.connection.canOperate,
+    state.botHomeId,
+    ended(state),
+    !!state.botHomes,
+  ],
   ...[state.bots, state.tasksByBot, state.showGatewayBot],
-  ...(told(state)?.flatMap(({ id, current, bots, tasksByBot }) =>
-    current ? [id] : [id, bots, tasksByBot],
-  ) ?? []),
+  ...(state.botHomes?.flatMap((home) => [
+    home.id,
+    home.current,
+    home.connected,
+    home.ended,
+    home.tasksRead,
+    home.canOperate,
+    ...(!home.current && home.connected && home.tasksRead ? [home.bots, home.tasksByBot] : []),
+  ]) ?? []),
 ];
 
 /**

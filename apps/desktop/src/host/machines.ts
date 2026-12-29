@@ -1219,6 +1219,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.gatewayId !== last.gatewayId ||
           home.engineId !== last.engineId ||
           home.tasksRead !== last.tasksRead ||
+          home.canOperate !== last.canOperate ||
           home.engineVersion !== last.engineVersion ||
           home.engineUpdate !== last.engineUpdate ||
           home.ended !== last.ended ||
