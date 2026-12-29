@@ -596,6 +596,7 @@ const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
     },
     engine: true,
     drafts: createDrafts(memoryStorage()),
+    openApps: { waitingEntries: async () => 0 },
     work,
     send: native.send,
     redact: (s: string) => s,
