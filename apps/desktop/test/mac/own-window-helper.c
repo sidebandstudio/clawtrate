@@ -37,6 +37,15 @@ int main(int argc, char *argv[]) {
         double x = -1, y = -1;
         if (command == 'p' && scanf("%lf %lf%*c", &x, &y) != 2) return 1;
         if (command == 'u') puts("0 0 0 0 0 60.000");
+        // Always the same windows here: the tests of a change have a Mac in memory.
+        else if (command == 'w') {
+            int points;
+            if (scanf("%d", &points) != 1) return 1;
+            for (int i = 0; i < points; i++)
+                if (scanf("%lf %lf", &x, &y) != 2) return 1;
+            getchar();
+            printf("501 1 1 0;1 0 0 9999 9999 1|%s|0 0 0 0 0 0 60.000 0\n", points == 2 ? "1 1" : points ? "1" : "");
+        }
         else if (command != 'p' && command != 'k') puts("ready");
         else {
             look(argv[0], x, y);
