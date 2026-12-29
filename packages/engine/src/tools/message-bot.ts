@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { engineToolPrompt } from "@clawtrate/agents";
+import { denyingRule, engineToolPrompt, TOOL_SERVER_NAME } from "@clawtrate/agents";
 import { botCanReceive } from "../bots/index.ts";
 import { sameName, whyNotReady } from "../bots/record.ts";
 import { cantPassOn, keptFromCall } from "../connections/google-models.ts";
@@ -320,12 +320,20 @@ export const messageBot = defineTool({
     if (reply.trim() !== "") context.commit("handoff.replied", { taskId });
     const preview = cutAtWord(reply, MAX_REPLY_CHARS);
     const first = messages[0];
-    if (caller && first && (preview !== reply || reply.length > MAX_TOOL_RESULT_CHARS)) {
+    const cut = preview !== reply || reply.length > MAX_TOOL_RESULT_CHARS;
+    if (caller && first && cut) {
       // A waited reply never lands in the sender's history. Keep just that reply for this turn.
       (caller.replies ??= new Map()).set(first.id, { ...first, text: reply, fromBot: target.id });
       return naming(
         `For the full reply, call read_task with message_id "${first.id}" and no task_id this turn.\n${preview}`,
       );
+    }
+    if (cut && !context.elsewhere) {
+      const deny = context.record.view((state) => state.bot(context.botId)?.rules?.deny) ?? [];
+      const read =
+        !context.work && denyingRule(deny, `mcp__${TOOL_SERVER_NAME}__read_task`) === undefined;
+      const more = read ? ` For the full reply, call read_task with task_id "${taskId}".` : "";
+      return naming(`Only the beginning of the reply is shown.${more}\n${preview}`);
     }
     return naming(preview);
   },
