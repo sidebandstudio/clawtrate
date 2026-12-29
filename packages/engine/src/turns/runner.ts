@@ -707,8 +707,8 @@ export interface TurnRunner {
    */
   reopen(botId: string): void;
   /**
-   * Has the bot's running turns take its skill `name`, which was moved out of its skills or back into
-   * them, as it is now: none of them made or changed what the move did.
+   * Have each running turn compare this skill with what the app just left, so only a later
+   * change belongs to the turn and Undo goes back to the person's save.
    */
   skillMoved(botId: string, name: string): void;
   /**
@@ -1698,8 +1698,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   /**
    * Tells the turn's task of each skill of its bot's own the turn made or changed, by any tool.
-   * shortcut: a person's edit of a skill while the turn runs, or another task's of the same bot, is
-   * taken as this turn's; upgrade to a look before each write the app makes if that shows up.
+   * The app's changes reset the comparison for that skill. A write outside the app, including
+   * another task's, can still count as this turn's.
    */
   const sayLearned = (turn: Running): void => {
     const before = turn.skillsBefore;

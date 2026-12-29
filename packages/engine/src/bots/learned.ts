@@ -1,7 +1,7 @@
 // Skills a bot learns as it works. Its own skills (`listBotFiles`: `skills/<name>/SKILL.md`, or one
 // its agent wrote as a folder of its own where its program looks) are read whole, every file
-// (`skill-files.ts`), as a turn begins and again as it ends; one made or changed between is that
-// turn's, whatever wrote it, and gets a line in the task (`skill-learned`) with Undo. What the
+// (`skill-files.ts`), as a turn begins and again as it ends. The app's changes reset that skill's
+// starting point. A later change gets a line in the task (`skill-learned`) with Undo. What the
 // changed files of a changed skill were before is kept in the record (`skill_changes`), never sent.
 // A skill's folder that lost its `SKILL.md` and still has files is read too, so a turn that takes the
 // file away, or puts it back, changed the skill and made none. When both places the agents' programs
