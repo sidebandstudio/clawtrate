@@ -106,8 +106,7 @@ type Save =
   | { status: "conflict"; current: Routine };
 
 /**
- * What a save asked for, and how: a create, whose key only tells it from an edit here, or an edit
- * from `original` held to `expected`.
+ * A create and its command id, or an edit from `original` held to `expected`.
  */
 type Sent = { sent: RoutineFields; asked: Asked };
 
@@ -117,6 +116,7 @@ export type Left = {
   written?: string | undefined;
   missingFiles?: boolean;
   pending?: boolean;
+  commandId?: string;
   restored?: boolean;
   mode: EditorTarget;
   original: RoutineFields | null;
@@ -130,7 +130,9 @@ export type Left = {
 };
 type Mine = { draft: Draft; base: RoutineFields };
 
-type Asked = { key: string } | { id: string; original: RoutineFields; expected: RoutineFields };
+type Asked =
+  | { key: string; botId: string }
+  | { id: string; original: RoutineFields; expected: RoutineFields };
 
 /** What the editor is kept under on the engine: its routine, or what a new one started from. */
 const keptAs = (engineId: string, target: EditorTarget, pairing: string): string => {
@@ -293,9 +295,8 @@ export function Editor({
   );
   // And always the bot the draft is for, whichever way the editor was opened.
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
-  // The engine keeps no draft's key: a create sent twice makes two routines, whatever its key. One
-  // in doubt is found by its fields. Another try is still another create, with a key of its own.
-  const key = useRef(randomId());
+  // A create found changed becomes an edit here. Its disk copy must never reopen as New.
+  const [createdBy, setCreatedBy] = useState(left?.commandId);
   const [save, setSave] = useState<Save>(left?.save ?? { status: "idle" });
   /** The gateway said it has no such routine. */
   const [gone, setGone] = useState(false);
@@ -337,6 +338,14 @@ export function Editor({
   useEffect(() => {
     if (replaced) onClose();
   }, [replaced, onClose]);
+
+  // A restart keeps only enough to check the receipt. It never resends a stripped draft.
+  const [receipt] = useKeyedRead(
+    left?.pending && left.commandId && !replaced && admin && connection.routineGuards
+      ? JSON.stringify([gateway, stamp.target, connection.hello, left.commandId])
+      : null,
+    () => bridge.invoke({ type: "readRoutineCreate", commandId: left!.commandId!, stamp }),
+  );
 
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = bot?.name ?? draft.botId;
@@ -468,8 +477,16 @@ export function Editor({
   const [missingFiles, setMissingFiles] = useState(left?.missingFiles ?? false);
   const [opening] = useState(left?.opening ?? draft);
   const form = useMemo(
-    () => ({ mode, original, accepted, opening, draft, mine }),
-    [mode, original, accepted, opening, draft, mine],
+    () => ({
+      mode,
+      original,
+      accepted,
+      opening,
+      draft,
+      mine,
+      ...(createdBy && { commandId: createdBy }),
+    }),
+    [mode, original, accepted, opening, draft, mine, createdBy],
   );
   const needsFiles = missingFiles || adding || !named.settled || named.found.uses.length > 0;
   const submit = (against = accepted, asNew = mode.mode === "new") => {
@@ -477,15 +494,26 @@ export function Editor({
     const submittedAt = Date.now();
     setCheckedAt(submittedAt);
     setPressed(null);
-    const found = problemsAt(submittedAt, asNew);
-    if (Object.keys(found).length > 0) {
-      focusError(found);
-      return;
+    // A retry sends the original choices, even if the clock, machine zone or chat files moved.
+    const retry = save.status === "unknown" && "key" in save.asked;
+    let fields: RoutineFields;
+    if (retry) fields = save.sent;
+    else {
+      const found = problemsAt(submittedAt, asNew);
+      if (Object.keys(found).length > 0) {
+        focusError(found);
+        return;
+      }
+      fields = fieldsOfDraft(draft);
+      if (files.files.length > 0) fields.files = files.files;
+      if (original && against && (against.payload !== "agentTurn" || against.textCut))
+        fields.text = original.text;
+      const schedule = fields.schedule;
+      if (asNew && schedule.kind === "every" && schedule.anchorMs == null)
+        fields.schedule = { ...schedule, anchorMs: submittedAt };
+      if (asNew && schedule.kind === "cron" && schedule.tz === null)
+        fields.schedule = { ...schedule, tz: viewerZone() };
     }
-    const fields = fieldsOfDraft(draft);
-    if (files.files.length > 0) fields.files = files.files;
-    if (original && against && (against.payload !== "agentTurn" || against.textCut))
-      fields.text = original.text;
     setAccepted(against);
     if (asNew && mode.mode === "edit") {
       setMode({ mode: "new", botId: draft.botId });
@@ -495,13 +523,20 @@ export function Editor({
     const asked: Asked =
       !asNew && mode.mode === "edit" && original && against
         ? { id: mode.routine.id, original, expected: fieldsOf(against) }
-        : { key: key.current };
+        : retry
+          ? save.asked
+          : { key: randomId(), botId: draft.botId };
     const id = (attempt.current += 1);
     const sentOn = connection.gatewayId;
     // Mark the draft before Create leaves. If storage refuses, leave no draft to retry.
-    if (asNew && gateway && sheetId) {
-      const held: Left = { ...form, missingFiles: needsFiles, save: { status: "idle" } };
-      held.written = storeRoutine(gateway, sheetId, held, true);
+    if ("key" in asked && !retry && gateway && sheetId) {
+      const held: Left = {
+        ...form,
+        commandId: asked.key,
+        missingFiles: needsFiles,
+        save: { status: "idle" },
+      };
+      held.written = storeRoutine(gateway, sheetId, held);
       if (!held.written && !endRoutineDraft(gateway, sheetId))
         return setSave({ status: "refused", error: "Clawtrate couldn’t clear the saved draft." });
       owned.current = held;
@@ -512,6 +547,12 @@ export function Editor({
       // Also once something else closed the editor: what it kept is saved.
       if (result.status === "saved") over(submitted);
       if (id !== attempt.current || sentOn !== state.connection.gatewayId) return;
+      // A retry that never left or was refused before reaching the record proves nothing.
+      if (retry && (result.status === "not-sent" || result.status === "refused")) {
+        const error = result.status === "refused" ? result.error : save.error;
+        setSave({ ...save, error, check: { status: "idle" } });
+        return;
+      }
       if (result.status === "saved") onSaved(result.routine, asNew);
       else if (result.status === "deleted") {
         setSave({ status: "idle" });
@@ -549,21 +590,22 @@ export function Editor({
         );
     }, ANSWER_MS);
     const request =
-      !asNew && mode.mode === "edit" && original && against
+      "id" in asked
         ? bridge.invoke({
             type: "updateRoutine",
-            id: mode.routine.id,
-            original,
+            id: asked.id,
+            original: asked.original,
             edit: fields,
-            expected: { ...fieldsOf(against), updatedAt: against.updatedAt },
+            expected: { ...asked.expected, updatedAt: against!.updatedAt },
             stamp,
           })
         : // Let the desktop copy's queued change go to the host first.
           Promise.resolve().then(() =>
             bridge.invoke({
               type: "createRoutine",
-              input: { ...fields, botId: draft.botId },
-              key: key.current,
+              input: { ...fields, botId: asked.botId },
+              key: asked.key,
+              reuseKey: true,
               stamp,
             }),
           );
@@ -612,6 +654,7 @@ export function Editor({
           ? await bridge.invoke({
               type: "checkRoutineCreate",
               key: asked.key,
+              reuseKey: true,
               input: sent,
               stamp,
             })
@@ -633,6 +676,7 @@ export function Editor({
       if ("key" in asked) {
         // It landed, then changed: the editor now edits it, from what this save
         // sent, so the other change is kept unless the person changes it too.
+        setCreatedBy(asked.key);
         setMode({ mode: "edit", routine: found.routine });
         setOriginal(sent);
       }
@@ -761,8 +805,8 @@ export function Editor({
             </>
           ) : c.status === "missing" ? (
             <>
-              <strong>{who} has no routine from this form yet.</strong> The save may still arrive.
-              Saving again makes a new routine, so if the first save arrives too, there will be two.
+              <strong>{who} hasn’t confirmed this save yet.</strong> Saving again won’t make a
+              second routine.
             </>
           ) : (
             <>
@@ -808,10 +852,7 @@ export function Editor({
               className="button"
               data-size="sm"
               data-variant="quiet"
-              onClick={() => {
-                key.current = randomId();
-                submit();
-              }}
+              onClick={() => submit()}
             >
               Save again
             </button>
@@ -1169,8 +1210,9 @@ export function Editor({
             {left?.pending ? (
               <>
                 <p>
-                  Clawtrate closed while this was being saved. Look in Routines before you create it
-                  again.
+                  {receipt.status === "ready" && receipt.value
+                    ? "This routine was created. Look in Routines for any later changes."
+                    : "Clawtrate closed while this was being saved. Look in Routines before you create it again."}
                 </p>
                 <input className="input" aria-label="Routine name" readOnly value={draft.name} />
                 <textarea
