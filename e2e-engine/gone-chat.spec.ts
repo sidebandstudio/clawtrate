@@ -35,11 +35,11 @@ async function typingIn(page: Page, bot: string) {
 test("#7283: the open chat settled elsewhere stays with what is being typed, Send waits, and Reopen lets it go", async ({
   page,
 }) => {
-  const { key } = await typingIn(page, "Tansy");
+  const { key } = await typingIn(page, "Sea Kale");
   await seedArchive(SHARED, key);
   const line = page.getByTestId("settled-elsewhere");
   await expect(line).toContainText("This chat was settled on another device.");
-  await expect(taskRow(page, "Tansy", "Beds")).toHaveCount(0);
+  await expect(taskRow(page, "Sea Kale", "Beds")).toHaveCount(0);
   // Typed on, it is the same sentence in the same box, and Enter sends nothing.
   await expect(field(page)).toBeFocused();
   await page.keyboard.type(", then the peas");
@@ -47,7 +47,7 @@ test("#7283: the open chat settled elsewhere stays with what is being typed, Sen
   await expect(field(page)).toHaveValue("Water the beans, then the peas");
   await line.getByRole("button", { name: "Reopen" }).click();
   await expect(line).toHaveCount(0);
-  await expect(taskRow(page, "Tansy", "Beds")).toHaveCount(1);
+  await expect(taskRow(page, "Sea Kale", "Beds")).toHaveCount(1);
   await expect(field(page)).toBeFocused();
   await expect(field(page)).toHaveValue("Water the beans, then the peas");
   await page.keyboard.press("Enter");
@@ -59,7 +59,7 @@ test("#7283: the open chat settled elsewhere stays with what is being typed, Sen
 test("#7283: with the open chat deleted elsewhere its unsent words stand in its place, typing on goes nowhere, and Copy leaves them there", async ({
   page,
 }) => {
-  const { key } = await typingIn(page, "Betony");
+  const { key } = await typingIn(page, "Red Campion");
   await seedDelete(SHARED, key);
   await expect(deleted(page)).toContainText("This chat was deleted on another device.");
   await expect(deleted(page).getByTestId("unsent-words")).toHaveText("Water the beans");
@@ -76,7 +76,7 @@ test("#7283: with the open chat deleted elsewhere its unsent words stand in its 
   await expect(deleted(page).getByTestId("unsent-words")).toHaveCount(0);
   await expect(deleted(page)).toContainText("This chat was deleted on another device.");
   // Another chat has none of it.
-  await taskRow(page, "Betony", "Stays listed").click();
+  await taskRow(page, "Red Campion", "Stays listed").click();
   await expect(field(page)).toHaveValue("");
 });
 
@@ -84,17 +84,17 @@ test("#7283: a draft that was only opened here is still there to copy once anoth
   page,
   context,
 }) => {
-  await typingIn(page, "Sanicle");
+  await typingIn(page, "Wood Sorrel");
   // Opened again, its words are read from what the browser keeps.
   await page.reload();
   await expect(field(page)).toHaveValue("Water the beans");
   const other = await context.newPage();
   await other.goto(SHARED);
-  await taskRow(other, "Sanicle", "Beds").focus();
+  await taskRow(other, "Wood Sorrel", "Beds").focus();
   await other.keyboard.press("Shift+F10");
   await other.getByRole("menuitem", { name: "Delete…" }).click();
   await other.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
-  await expect(taskRow(other, "Sanicle", "Beds")).toHaveCount(0);
+  await expect(taskRow(other, "Wood Sorrel", "Beds")).toHaveCount(0);
   await expect(deleted(page).getByTestId("unsent-words")).toHaveText("Water the beans");
   await other.close();
 });
@@ -102,7 +102,7 @@ test("#7283: a draft that was only opened here is still there to copy once anoth
 test("#7283: a chat settled elsewhere and then deleted there says each as it is, and is itself again once it is reopened there", async ({
   page,
 }) => {
-  const { key } = await typingIn(page, "Speedwell");
+  const { key } = await typingIn(page, "Water Mint");
   const settled = page.getByTestId("settled-elsewhere");
   await seedArchive(SHARED, key);
   await expect(settled).toBeVisible();
@@ -121,8 +121,8 @@ test("#7283: a chat settled elsewhere and then deleted there says each as it is,
 test("#7283: with the bot of the open chat deleted elsewhere no other bot takes its place, nor its Work pane", async ({
   page,
 }) => {
-  await seedBot(SHARED, "Agrimony");
-  const { botId } = await typingIn(page, "Bistort");
+  await seedBot(SHARED, "Sea Holly");
+  const { botId } = await typingIn(page, "Wild Teasel");
   await page.getByRole("button", { name: "Show work panel" }).click();
   await field(page).click();
   const read = await seedCommand<{ confirm: { text: string } } & Record<string, unknown>>(
@@ -133,20 +133,20 @@ test("#7283: with the bot of the open chat deleted elsewhere no other bot takes 
     ...{ type: "deleteBot", botId, stamp, deleteFiles: false },
     ...{ reviewed: read, typed: read.confirm.text },
   }));
-  await expect(deleted(page)).toContainText("Bistort was deleted on another device");
+  await expect(deleted(page)).toContainText("Wild Teasel was deleted on another device");
   await expect(deleted(page).getByTestId("unsent-words")).toHaveText("Water the beans");
   await expect(field(page)).toHaveCount(0);
   await expect(page.locator(".work-panel")).toHaveCount(0);
-  await botRow(page, "Agrimony").click();
+  await botRow(page, "Sea Holly").click();
   await expect(field(page)).toHaveValue("");
 });
 
 test("#7283: a chat settled here opens the next one, as ever", async ({ page }) => {
-  await typingIn(page, "Yarrow");
-  await taskRow(page, "Yarrow", "Beds").focus();
+  await typingIn(page, "Wood Sage");
+  await taskRow(page, "Wood Sage", "Beds").focus();
   await page.keyboard.press("Shift+F10");
   await page.getByRole("menuitem", { name: "Settle" }).click();
-  await expect(taskRow(page, "Yarrow", "Beds")).toHaveCount(0);
-  await expect(taskRow(page, "Yarrow", "Stays listed")).toHaveAttribute("aria-current", "true");
+  await expect(taskRow(page, "Wood Sage", "Beds")).toHaveCount(0);
+  await expect(taskRow(page, "Wood Sage", "Stays listed")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("settled-elsewhere")).toHaveCount(0);
 });
