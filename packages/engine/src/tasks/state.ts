@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { commandTitle, pastFolder } from "@clawtrate/core";
+import { commandTitle, jsonTextLength, MAX_BOT_TOOL_CHARS, pastFolder } from "@clawtrate/core";
 import { cutMiddle, shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { leaveTaskApps } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
@@ -214,7 +214,7 @@ const asksInLines = (
 function askedPrompt(prompt: string, action: RequestAction | undefined): string {
   const name = `${WEB_PAGE_TOOL}: `;
   const address =
-    action?.tool === WEB_PAGE_TOOL && prompt.startsWith(name)
+    action?.tool === WEB_PAGE_TOOL && action.server === undefined && prompt.startsWith(name)
       ? webAddress(prompt.slice(name.length))
       : null;
   if (address !== null) {
@@ -234,6 +234,12 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
   // Kept there with no action: the whole text an engine tool's card cuts, `ownerOnly`,
   // `byOwner` and `stopAsking`. A draft's words are for its card alone.
   if (action?.kind === undefined || action.draft !== undefined) return undefined;
+  // A partial name can point to a different tool. Leave both names to the card if either won't fit.
+  const { tool, server } = action;
+  const named =
+    tool !== undefined &&
+    jsonTextLength(tool) <= MAX_BOT_TOOL_CHARS &&
+    (server === undefined || jsonTextLength(server) <= MAX_BOT_TOOL_CHARS);
   const paths = action.paths ?? [];
   return {
     kind: action.kind,
@@ -247,7 +253,8 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
     ...(paths.length === 0 || paths.length > ASKING_MAX_PATHS
       ? {}
       : { paths: paths.map((path) => cutLine(path, ASKING_CALL_MAX_CHARS)) }),
-    ...(action.tool === undefined ? {} : { tool: cutLine(action.tool, ASKING_CALL_MAX_CHARS) }),
+    ...(named && { tool }),
+    ...(named && server !== undefined && { server }),
     ...(action.place === undefined
       ? {}
       : {

@@ -1790,7 +1790,14 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   /** On the engine: one of the bot's own skills archived; `restoreBotSkill` puts it back. */
-  | { type: "removeBotSkill"; botId: string; name: string; stamp: GatewayStamp }
+  | {
+      type: "removeBotSkill";
+      botId: string;
+      name: string;
+      hash?: string;
+      made?: string;
+      stamp: GatewayStamp;
+    }
   | { type: "restoreBotSkill"; botId: string; archived: string; stamp: GatewayStamp }
   /** On an engine with shared skills (`connection.library`): those, and each bot's own. */
   | { type: "listSharedSkills" }
@@ -1855,7 +1862,7 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   /** Takes a shared skill off every bot; `restoreSharedSkill` brings it back on for them. */
-  | { type: "deleteSharedSkill"; skillId: string; stamp: GatewayStamp }
+  | { type: "deleteSharedSkill"; skillId: string; versionId?: string; stamp: GatewayStamp }
   | { type: "restoreSharedSkill"; skillId: string; stamp: GatewayStamp }
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
   /**
@@ -5489,10 +5496,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "removeBotSkill":
+      if (command.made !== undefined && command.hash === undefined)
+        throw new Error("missing skill revision");
+      if (
+        command.hash !== undefined &&
+        (typeof command.hash !== "string" || !/^[a-f0-9]{64}$/i.test(command.hash))
+      )
+        throw new Error("invalid skill revision");
       return {
         type: command.type,
         botId: botId(command.botId),
         name: ownSkillName(command.name),
+        ...(command.hash !== undefined && { hash: command.hash }),
+        ...(command.made !== undefined && { made: id(command.made, "skill folder") }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "restoreBotSkill":
@@ -5550,6 +5566,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "deleteSharedSkill":
+      return {
+        type: command.type,
+        skillId: id(command.skillId, "skill"),
+        ...(command.versionId !== undefined && { versionId: id(command.versionId, "version") }),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "restoreSharedSkill":
       return {
         type: command.type,

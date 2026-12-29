@@ -774,6 +774,8 @@ export type TaskAskingAction = {
   command?: string;
   paths?: string[];
   tool?: string;
+  /** The server when the agent supplies it separately from the tool. */
+  server?: string;
   /** With `tool`: the one place it reads or searches (`ApprovalAction.place`). */
   place?: Omit<NonNullable<ApprovalAction["place"]>, "asGiven">;
 };
@@ -2230,7 +2232,8 @@ export type EngineLine =
   /**
    * `bot-proposed`: the task's bot suggested a new bot, its `name` and the whole of its `job`. No bot
    * was made; a person makes it in New bot, opened from its card. `receipt`: the bot that Create
-   * made, kept by the engine in the same write; null until then.
+   * made, kept by the engine in the same write; null until then. Its creation time distinguishes
+   * it from a later bot with the same id. Older clients kept only the name and id.
    */
   | {
       kind: "bot-proposed";
@@ -2238,7 +2241,7 @@ export type EngineLine =
       proposalId: string;
       name: string;
       job: string;
-      receipt: { botId: string; name: string } | null;
+      receipt: { botId: string; name: string; createdAt?: number } | null;
     }
   /**
    * `runs-on-changed`: the task's bot moved the bot `botId` (named `bot` then) from `from` to `to`

@@ -2758,6 +2758,20 @@ export class RecordTooNewError extends Error {
   }
 }
 
+/** SQLite's own codes for a database that can't be written now: busy, locked, out of memory,
+ * read-only, a failed read or write, a full disk, a file that can't be opened. */
+const NOT_NOW: ReadonlySet<number> = new Set([5, 6, 7, 8, 10, 13, 14]);
+
+/**
+ * Whether `error` is SQLite refusing a write that may go through later, as on a full disk. An error
+ * of the write itself, or of a closed database, is none: it would only come again.
+ */
+export const isRefusedWrite = (error: unknown): boolean => {
+  const { errcode } = (error ?? {}) as { errcode?: unknown };
+  // The low byte is the code; the rest of it says more.
+  return typeof errcode === "number" && NOT_NOW.has(errcode & 0xff);
+};
+
 /** Runs `fn` in one transaction, a write one unless told; anything it throws rolls the whole of it back. */
 export function transaction<T>(
   db: DatabaseSync,

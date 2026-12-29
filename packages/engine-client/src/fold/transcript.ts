@@ -279,7 +279,9 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return {
         ...{ kind, botId, proposalId, name, job },
         receipt:
-          receipt === null || receipt.failed ? null : { botId: receipt.botId, name: receipt.name },
+          receipt === null || receipt.failed
+            ? null
+            : { botId: receipt.botId, name: receipt.name, createdAt: receipt.createdAt },
       };
     }
     case "runs-on-changed": {

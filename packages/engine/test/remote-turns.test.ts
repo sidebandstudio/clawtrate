@@ -5252,6 +5252,24 @@ describe("the home's remote adapter", () => {
     { type: "session", status: "closed" },
   ];
 
+  it("#5794: a remote approval carries the server and tool even when together they exceed one name", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const action = { kind: "tool", server: "s".repeat(190), tool: "t".repeat(75) };
+    const options = [{ id: "allow_once", label: "Allow" }];
+    at.event({
+      type: "request",
+      turnId: "t1",
+      id: "r1",
+      kind: "approval",
+      status: "open",
+      prompt: "Go?",
+      options,
+      action,
+    });
+    expect(at.seen.find((each) => each.type === "request")).toHaveProperty("action", action);
+  });
+
   it("#5080: reading what tool servers offer on another computer can't be allowed for good", async () => {
     const at = await opened();
     await at.start("t1");

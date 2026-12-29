@@ -451,14 +451,13 @@ export function Shell({
     setConversationFailed(failed);
   }, []);
   const windowShown = useWindowShown() || info.kind === "web";
-  const conversationVisible = windowShown && !paneCovered && !conversationFailed;
   const opened = useRef<{
     key: string;
     marker: number | null;
     through: number;
     hello: number | null;
   } | null>(null);
-  const selection = useSelection(state, interactive, conversationVisible, opened, covered);
+  const selection = useSelection(state, interactive, opened, covered);
   const { bot, task, held } = selection;
   const gone = useGoneChat(held, state, bridge);
   /** What stands in place of a chat that is no more. */
@@ -1397,11 +1396,25 @@ export function Shell({
     return listenForShortcuts(onKey);
   }, [togglePanel, drawerKeys, wideShown, setPanel, deletingOpen]);
 
-  // The engine doesn't mark replies unread while we follow the task. Keep its row as it
-  // was when the window hid, until the window returns or another task takes its place.
+  // A selected chat may be behind Settings or a dialog. Reading, the Dock and notifications
+  // all go by the conversation the person can actually see.
+  const chatCovered = useChatCovered() || dialogShown || drawerOpen || wideShown;
+  const paneVisible = windowShown && !inert && !settingsShown && !chatCovered;
+  const showingBot = botOnScreen({
+    botId: bot?.id ?? null,
+    conversationVisible: !paneCovered && !conversationFailed,
+    covered: !paneVisible,
+    listShown: onePane && view === "list",
+  });
+  const conversationVisible = showingBot !== null;
+
+  // Older hosts can keep following a hidden chat as read. Remember its last visible activity
+  // for the badge, without losing an unread reply that arrived before the window hid.
   const [calling, setCalling] = useState<string | null>(null);
-  const hiddenTask = windowShown ? null : task;
-  const [atHide, setAtHide] = useState<HiddenTask | null>(hiddenTask);
+  const [atHide, setAtHide] = useState<HiddenTask | null>(null);
+  // Only a reply unread as the window hides counts by itself. One that turns unread later is
+  // measured against what was there, and stays quiet when it was heard on a call.
+  const hiddenTask = windowShown || (task?.unread && atHide?.key !== task.key) ? null : task;
   // Keep words exchanged on this call quiet even after hang-up.
   if (hiddenTask?.key !== atHide?.key) setAtHide(hiddenTask);
   else if (
@@ -1456,6 +1469,13 @@ export function Shell({
     composer?.focus();
     if (composer && document.activeElement === composer) focusCreatedComposer.current = null;
   }, [newBot, taskKey, bot?.id, interactive, firstTarget, view, composerAsks]);
+  // If the page starts covered, tell the host before opening the transcript. Announce a
+  // visible chat only after opening it, so the host can report presence there (#5276).
+  const { chatOnScreen } = bridge;
+  const shownKey = conversationVisible ? taskKey : null;
+  useLayoutEffect(() => {
+    if (shownKey === null) chatOnScreen?.(null);
+  }, [chatOnScreen, shownKey]);
   useEffect(() => {
     if (!taskKey) return;
     shown.current = taskKey;
@@ -1465,6 +1485,10 @@ export function Shell({
       if (bridge.getState().botHomeId === botHomeId) doneWith(taskKey);
     };
   }, [taskKey, doneWith, open, bridge, botHomeId]);
+  useEffect(() => {
+    if (shownKey !== null) chatOnScreen?.(shownKey);
+  }, [chatOnScreen, shownKey]);
+  useEffect(() => () => chatOnScreen?.(null), [chatOnScreen]);
   // File cards can read only an open task. Preview keeps the run's task open
   // without replacing the chat this window remembers.
   const runKey = routines?.run && "sessionKey" in routines.run ? routines.run.sessionKey : null;
@@ -1629,10 +1653,17 @@ export function Shell({
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
   const through = task?.readThrough ?? 0;
+  const visitBehind = useRef<typeof opened.current>(null);
   const { hello } = state.connection;
   useEffect(() => {
-    // Covered by Routines or an app, it is not open: coming back opens it again.
-    if (!conversationVisible) opened.current = null;
+    // Coming back to a chat that was out of sight opens it again. Settings or a dialog over it
+    // with nothing new behind them leaves the visit as it was.
+    if (!conversationVisible) {
+      const onlyCovered = windowShown && !paneCovered && !conversationFailed;
+      visitBehind.current = onlyCovered ? (opened.current ?? visitBehind.current) : null;
+      opened.current = null;
+    }
+    if (!connectedNow) visitBehind.current = null;
     // The preview host can reconnect to the same engine hello. Keep the mark we opened.
     if (!connectedNow && opened.current) opened.current.hello = null;
     if (
@@ -1643,6 +1674,15 @@ export function Shell({
       conversationFailedRef.current
     )
       return;
+    const before = visitBehind.current;
+    visitBehind.current = null;
+    if (
+      before?.key === taskKey &&
+      !taskUnread &&
+      through <= before.through &&
+      before.hello === hello
+    )
+      opened.current = before;
     // An intervening reply can leave the opening mark in place. A different mark stays unread.
     const last = opened.current;
     if (
@@ -1662,6 +1702,9 @@ export function Shell({
     savedView,
     readTask,
     conversationVisible,
+    windowShown,
+    paneCovered,
+    conversationFailed,
   ]);
   // The engine marks a reply in the chat left for Search unread. Repeating that mark here
   // would look like a person's choice and survive Back. Only older engines need this fallback.
@@ -2985,26 +3028,10 @@ export function Shell({
     },
     [drawerBack, setPanel],
   );
-  // The host is told which bot is on screen, so a focused window silences that bot alone, and which
-  // chat, so it can say whether somebody is at it (#5276). None is behind the Work pane as a drawer,
-  // a file in the whole window, or a dialog, also one a message opened.
-  const chatCovered = useChatCovered() || dialogShown || drawerOpen || wideShown;
-  const showingBot = botOnScreen({
-    botId: bot?.id ?? null,
-    conversationVisible,
-    covered: inert || settingsShown || chatCovered,
-    listShown: onePane && view === "list",
-  });
   useEffect(() => {
     notifyHost?.showing(showingBot);
   }, [notifyHost, showingBot]);
   useEffect(() => () => notifyHost?.showing(null), [notifyHost]);
-  const { chatOnScreen } = useBridge();
-  const shownKey = showingBot === null ? null : taskKey;
-  useEffect(() => {
-    chatOnScreen?.(shownKey);
-    return () => chatOnScreen?.(null);
-  }, [chatOnScreen, shownKey]);
   const reading = readerOpen && workTab === "files";
   // CSS fits a kept width to the available space. A reader without one follows half
   // of the main pane as it changes. Only the separator needs the exact pixels.
@@ -3205,6 +3232,7 @@ export function Shell({
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
           routinesOpen={routinesOpen}
+          chatVisible={conversationVisible}
           // None to show, nor a place for them, until its owner marked this device.
           {...(!waitsForMark(state.connection) && {
             onOpenRoutines: () => openRoutines(ROUTINES_HOME),
@@ -3327,7 +3355,7 @@ export function Shell({
                 phone={onePane}
                 openBot={bot?.id ?? null}
                 openChat={task}
-                reading={{ shown: windowShown, kept: selection.keptUnread, read: readNow }}
+                reading={{ shown: paneVisible, kept: selection.keptUnread, read: readNow }}
                 onUnsaved={setRoutineUnsaved}
               />
             </PanelBoundary>

@@ -51,6 +51,7 @@ import {
   CHOSEN_LINK,
   CHOSEN_MISSING,
   CHOSEN_REFUSED,
+  importBotKey,
   importCommandId,
   isChosenPath,
   labelBesideNamesake,
@@ -1149,7 +1150,7 @@ export function importEffectHandlers(options: {
         // A bot still being removed or put back is waited for: one that left has freed its source.
         if (botId !== undefined && (await settled(botId))?.status !== "ready") botId = holder();
         if (botId === undefined) {
-          const made = commit("import.bot", `bot:${hash(source)}`, {
+          const made = commit("import.bot", importBotKey(source), {
             source,
             name: nameOf(bot),
             label: labelOf(bot.theme),

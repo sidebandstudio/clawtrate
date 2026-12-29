@@ -62,6 +62,8 @@ import {
   REMOVE_MEMORY,
   REMOVE_STEPS,
   REMOVE_THIS_MEMORY,
+  STEPS_NOT_REMOVED,
+  STEPS_UNCHECKED,
   removedLine,
   removeFileLine,
   removeMemoryLine,
@@ -221,7 +223,7 @@ type Open =
   | { name: string; text: string }
   | { name: string; failed: "gone" | "other" }
   | { name: string; reading: true };
-/** A Remove card keeps the file or the memory as it was listed when the card opened. */
+/** A Remove card keeps the file, memory or steps as it was listed when the card opened. */
 type Confirm =
   | { kind: "file"; name: string; addedAt: number; missing: boolean }
   | {
@@ -232,7 +234,7 @@ type Confirm =
       entryId: string | undefined;
       from: ReferenceOrigin;
     }
-  | { kind: "steps"; name: string };
+  | { kind: "steps"; name: string; hash: string; made?: string };
 
 /** Whether the file listed now is the one a Remove card was opened for. */
 const sameFile = (
@@ -241,15 +243,18 @@ const sameFile = (
 ) => now !== undefined && now.addedAt === then.addedAt && (now.missing === true) === then.missing;
 
 /** Whether what a Remove card was opened for is listed as it was then. */
-const listedStill = (list: BotReferences, then: Exclude<Confirm, { kind: "steps" }>) =>
+const listedStill = (list: BotReferences, then: Confirm) =>
   then.kind === "file"
     ? sameFile(
         list.files.find((each) => each.name === then.name),
         then,
       )
-    : list.memory.some((each) => each.id === then.id && each.revision === then.revision);
-const rowOf = (what: Exclude<Confirm, { kind: "steps" }>) =>
-  what.kind === "file" ? `file:${what.name}` : what.row;
+    : then.kind === "steps"
+      ? list.steps.some(
+          (each) => each.name === then.name && each.hash === then.hash && each.made === then.made,
+        )
+      : list.memory.some((each) => each.id === then.id && each.revision === then.revision);
+const rowOf = (what: Confirm) => (what.kind === "memory" ? what.row : `${what.kind}:${what.name}`);
 
 export function KnowledgePage({
   botId,
@@ -363,16 +368,17 @@ export function KnowledgePage({
   /** Why the Remove card of `row` closed by itself, for a file from how it is listed now. */
   const notRemovedWords = (row: string) => {
     if (row.startsWith("memory:")) return MEMORY_NOT_REMOVED;
+    if (row.startsWith("steps:")) return STEPS_NOT_REMOVED;
     const shown = row.slice("file:".length);
     const now = read?.files.find((each) => each.name === shown);
     return now === undefined
       ? fileGoneTitle(shown, name)
       : notRemovedLine(shown, name, now.missing === true);
   };
-  // A Remove card for a file or a memory closes once the list shows it changed or gone, and the page
+  // A Remove card closes once the list shows it changed or gone, and the page
   // says why. Its own removal, while it is out, is no such change.
   useEffect(() => {
-    if (confirm === null || confirm.kind === "steps" || read === null || busy) return;
+    if (confirm === null || read === null || busy) return;
     if (listedStill(read, confirm)) return;
     const row = rowOf(confirm);
     // The keyboard was on the card, or on a row that went with it.
@@ -586,6 +592,8 @@ export function KnowledgePage({
           type: "removeBotSkill",
           botId,
           name: what.name,
+          hash: what.hash,
+          ...(what.made !== undefined && { made: what.made }),
           stamp: await stamp(),
         });
         forgetSkillEdit(connection.gatewayId, botId, what.name);
@@ -595,11 +603,9 @@ export function KnowledgePage({
       setOptions(null);
       listHead.current?.focus();
     } catch (failure) {
-      if (what.kind !== "steps") {
-        // Refused because it changed since: the list, read again, closes the card and says so.
-        const now = await list().catch(() => null);
-        if (now !== null && !listedStill(now, what)) return;
-      }
+      // Refused because it changed since: the list, read again, closes the card and says so.
+      const now = await list().catch(() => null);
+      if (now !== null && !listedStill(now, what)) return;
       setError(message(failure));
     } finally {
       // Refused or not, the list is what the engine has now.
@@ -956,6 +962,7 @@ export function KnowledgePage({
         )}
         {notRemoved !== null &&
           !files.some((each) => `file:${each.name}` === notRemoved) &&
+          !steps.some((each) => `steps:${each.name}` === notRemoved) &&
           !memory.some((each) => memoryRow(each) === notRemoved) && (
             <p className="b-hint">{notRemovedWords(notRemoved)}</p>
           )}
@@ -1139,6 +1146,11 @@ export function KnowledgePage({
                     <span className="kn-words">
                       <b>{each.name}</b>
                       <span className="kn-line">{rowLine(STEPS_KIND, name, each.from)}</span>
+                      {notRemoved === key && (
+                        <span className="kn-line" data-tone="warn">
+                          {notRemovedWords(key)}
+                        </span>
+                      )}
                     </span>
                     {admin && optionsButton(key, each.name)}
                   </div>
@@ -1148,7 +1160,16 @@ export function KnowledgePage({
                         type="button"
                         className="button"
                         data-size="sm"
-                        onClick={() => askRemove({ kind: "steps", name: each.name })}
+                        onClick={() => {
+                          const { name, hash, made } = each;
+                          if (hash === undefined) return setError(STEPS_UNCHECKED);
+                          askRemove({
+                            kind: "steps",
+                            name,
+                            hash,
+                            ...(made !== undefined && { made }),
+                          });
+                        }}
                       >
                         <TrashIcon aria-hidden="true" />
                         {REMOVE}

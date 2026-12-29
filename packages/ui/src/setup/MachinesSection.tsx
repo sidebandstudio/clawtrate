@@ -146,6 +146,10 @@ export type Machine = {
 export const titleOf = (machine: Machine) =>
   machine.kind === "here" ? atStart(machine.name) : machine.name;
 
+/** How `ssh` reaches the computer it knows by `name`. */
+const sshWay = (name: string, found: readonly FoundMachine[]) =>
+  tailscaleName(name, found) ? "tailscale" : "ssh";
+
 /**
  * The focused machine comes first.
  * `platform`: the host's, which names this computer when the connection gives no name.
@@ -172,7 +176,7 @@ export function machinesOf(
       name: each.name,
       target: each.target,
       current: each.current,
-      how: tailscaleName(each.target, found) ? "tailscale" : "ssh",
+      how: sshWay(each.target, found),
       state:
         each.current && live === "connected"
           ? "connected"
@@ -211,7 +215,7 @@ export function machinesOf(
         ...(home.called === undefined || home.called === own ? {} : { called: home.called }),
         ...(target ? { target } : {}),
         current: home.current,
-        how: kind === "code" ? "code" : (existing?.how ?? null),
+        how: kind === "code" ? "code" : target ? sshWay(target, found) : null,
         // One whose session ended reads as such by its own record, in use or not.
         state: home.connected
           ? "connected"
@@ -402,7 +406,7 @@ export const phonesLineOf = (living: Machine, here: string) =>
 
 /**
  * This computer's row's line while the bots shown are another's: beside this Mac's background
- * engine, until when its own work (#4124). Also another computer's, where the list says no way to
+ * engine, until when its own work (#4124). Also another computer's, where nothing says the way to
  * reach it: its bots don't stop with this app.
  */
 export const hereOffOf = (machine: Machine, connection: ConnectionState) =>
@@ -1064,7 +1068,7 @@ export function MachinePage({
             <span className="settings-card-title">{`${W.keepsWorking}.`}</span>
           </span>
         )}
-        {/* One listed past what the window is told of says nothing of how it connects. */}
+        {/* One whose own name isn't known says nothing of how it connects. */}
         <State tone="ok">
           {machine.how && !machine.thisMac ? W.connected(W.how[machine.how]) : W.connectedWord}
         </State>

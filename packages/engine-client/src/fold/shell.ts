@@ -243,6 +243,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
             action.paths.every(words)
               ? { paths: [...action.paths] }
               : {}),
+            ...(kind === "tool" && words(action.server) && { server: action.server }),
             ...(kind === "tool" && words(action.tool) ? { tool: action.tool } : {}),
             ...(kind === "tool" && words(action.place?.name) && words(action.place.folder)
               ? {

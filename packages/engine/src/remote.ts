@@ -591,6 +591,7 @@ function actionOf(value: unknown): RequestAction | undefined {
     ...(command !== undefined && { command: command as string }),
     ...(paths !== undefined && { paths: [...(paths as string[])] }),
     ...(tool !== undefined && { tool: tool as string }),
+    ...(value.kind === "tool" && isLine(value.server) && { server: value.server }),
     ...(reason !== undefined && { reason: shortened(reason as string) }),
     ...(reason !== undefined && botReason === true && { botReason }),
     ...(folder !== undefined && { folder: folder as string }),

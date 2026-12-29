@@ -4,6 +4,7 @@
 import {
   enforceState,
   initialState,
+  MAX_KEPT_MACHINES,
   type BotHome,
   type ClawtrateState,
   type ClawtrateBridge,
@@ -1001,38 +1002,53 @@ describe("#3973: several computers over SSH", () => {
     expect(page(base, shown)).not.toContain("undefined");
   });
 
-  it("#3991: 66 machines over SSH are all listed; the two the window's list leaves out say no way", () => {
-    const names = Array.from({ length: 66 }, (_, i) => `box-${String(i + 1).padStart(2, "0")}`);
-    const list = names.map((name) => ({
+  /** What the window gets with `count` computers kept over SSH, the second's session ended there. */
+  const manyOver = (count: number) => {
+    const names = Array.from({ length: count }, (_, i) => `box-${String(i + 1).padStart(3, "0")}`);
+    const list = names.map((name, i) => ({
       id: name,
       target: name,
       name,
       current: false,
-      revoked: false,
+      revoked: i === 1,
       removal: null,
     }));
-    const homes = [hereHome, ...names.map((name, i) => sshHome(name, name, i !== 1))];
-    // As the window gets it: the newest 64 of the machines' list, every home.
+    const homes = names.map((name, i) => ({
+      ...sshHome(name, name, i !== 1),
+      ownName: name,
+      ...(i === 1 && { ended: true as const }),
+    }));
     const state = enforceState({
       ...initialState,
       connection: { ...base, machine: { kept: list[0]!, list, run: null } },
-      botHomes: homes,
+      botHomes: [hereHome, ...homes],
     });
-    expect(state.connection.machine?.list).toHaveLength(64);
-    const rows = machinesOf(state.connection, [], "darwin", state.botHomes);
-    const ssh = rows.filter((row) => row.kind === "ssh");
+    const first = { name: names[0]!, names: [names[0]!], from: ["tailscale" as const] };
+    const found: FoundMachine[] = [{ ...first, windows: false, online: true }];
+    const rows = machinesOf(state.connection, found, "darwin", state.botHomes);
+    return { names, state, ssh: rows.filter((row) => row.kind === "ssh") };
+  };
+  const saysAll = ({ names, ssh }: ReturnType<typeof manyOver>) => {
     expect(ssh.map((row) => row.name)).toEqual(names);
-    // The earliest two have no list entry: no name `ssh` reaches them by, so no way is said.
-    expect(ssh.slice(0, 2).map(({ target, how }) => [target, how])).toEqual([
-      [undefined, null],
-      [undefined, null],
-    ]);
-    // Their bots don't stop with this app, as this computer's do.
-    expect(hereOffOf(ssh[0]!, state.connection)).toBe("Bots here work while box-01 is awake");
-    expect(ssh.slice(2).every((row) => row.target !== undefined && row.how === "ssh")).toBe(true);
-    // The second's session there ended: it reads Offline.
+    expect(ssh.map((row) => row.how)).toEqual(names.map((_, i) => (i === 0 ? "tailscale" : "ssh")));
     expect(ssh.map((row) => row.state)).toEqual(
-      names.map((_, i) => (i === 1 ? "offline" : "connected")),
+      names.map((_, i) => (i === 1 ? "ended" : "connected")),
+    );
+    expect(stateOf(ssh[1]!, null)?.word).toBe("Not connected");
+  };
+
+  it("#3991: with 66 computers over SSH each says how it is reached, an ended session says Not connected, and none loses its details", () => {
+    const many = manyOver(66);
+    saysAll(many);
+    expect(many.state.connection.machine?.list?.map((each) => each.id)).toEqual(many.names);
+  });
+
+  it("#3991: past the most the window's list holds, each still says how it is reached and that its session ended", () => {
+    const many = manyOver(MAX_KEPT_MACHINES + 2);
+    saysAll(many);
+    // Their bots don't stop with this app, as this computer's do.
+    expect(hereOffOf(many.ssh[0]!, many.state.connection)).toBe(
+      "Bots here work while box-001 is awake",
     );
   });
 });

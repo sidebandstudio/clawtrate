@@ -2130,6 +2130,14 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /** The report of a bot's file work. Never refused, so the work is never run again. */
   "bot.settle"(state, command, newId) {
+    const { removalSequence, botId } = command.payload;
+    if (removalSequence !== undefined) {
+      const original = state.bot(String(botId));
+      if (original?.botSequence !== removalSequence) return NOTHING;
+      // Another device moved this same bot first. Keep its restore entry and
+      // record the outcome of Undo without announcing a second removal.
+      if (original.status === "removed") return settled({ botId, done: 1, alreadyRemoved: true });
+    }
     const decided = catchUp(state, command, settle(state, command, newId));
     if ("refused" in decided) return decided;
     return { ...decided, events: [...decided.events, ...deletionLines(state, command, newId)] };

@@ -459,10 +459,11 @@ const WRITES_NOT = [
   ...["bot.skill.add", "bot.skill.remove", "bot.skill.undo", "botTeam.create", "botTeam.update"],
   ...["botTeam.remove", "botTeam.restore", "library.share", "library.edit", "library.rename"],
   ...["library.switch", "library.delete", "library.restore", "library.undo"],
+  ...["bot.skill.remove-checked", "library.delete-checked"],
   ...["profile.memory.item", "profile.memory.edit", "profile.memory.add"],
   ...["profile.memory.write", "profile.memory.remove", "profile.memory.put-back"],
   // Bringing bots over is the original owner's alone.
-  ...["import.start", "import.stop", "import.settle", "import.undo.task"],
+  ...["import.start", "import.stop", "import.settle", "import.undo.bot", "import.undo.task"],
   // Agent programs, subscriptions and the question a bot's page asks one.
   ...["agent.ask", "agent.ask.stop", "agent.ask.subscriptions", "agents.look", "agent.install"],
   ...[
