@@ -35,6 +35,7 @@ import { PlanLimits } from "../src/settings/UsagePage.tsx";
 import { ShortcutList } from "../src/Shortcuts.tsx";
 import { settingEntries } from "../src/search/SearchPalette.tsx";
 import { archivedMenuItems } from "../src/task-menu.ts";
+import { showLinkBox } from "../src/thread-links.ts";
 import { CANT_ASK_WORDS, makesBotsSomewhere, runsBots } from "../src/whose.ts";
 import { useAskAboutThis } from "../src/work/ask-about-this.tsx";
 import {
@@ -109,6 +110,42 @@ const EVERY = [
   "Settle",
   "Delete…",
 ];
+
+describe("Link in this chat, in a chat's menu", () => {
+  it("#7263: links that chat in the message box beside the list, and is offered only where the box takes it", async () => {
+    const { me, botId, key } = await alone();
+    storage.clear();
+    const tree = await drawRail(me);
+    await pressBot(tree, botId);
+    await waitUntil(() => taskBlock(tree) !== undefined, "the chats");
+    const linked: string[] = [];
+    let takes = true;
+    let shown = true;
+    const end = showLinkBox({
+      ...{ bot: "Otto", shown: () => shown, takes: (each) => takes && each === key },
+      link: (markdown) => void linked.push(markdown),
+    });
+    const label = "Link in this chat";
+    const labels = await menuOf(tree, "Plan");
+    expect(labels.indexOf(label)).toBe(labels.indexOf("Copy link") + 1);
+    await press(tree.root.findAllByProps({ "aria-label": "More for Plan", type: "button" })[0]!);
+    const menu = tree.root.findAll((node) => node.type === Menu)[0]!;
+    const item = (menu.props.entries as MenuEntry[]).find(
+      (each) => "label" in each && each.label === label,
+    );
+    await act(async () => (item as { onSelect(): void }).onSelect());
+    expect(linked).toEqual([expect.stringContaining(`/${key})`)]);
+    // This chat itself, one linked already, a box behind another page, and none at all.
+    takes = false;
+    expect(await menuOf(tree, "Plan")).not.toContain(label);
+    [takes, shown] = [true, false];
+    expect(await menuOf(tree, "Plan")).not.toContain(label);
+    shown = true;
+    end();
+    expect(await menuOf(tree, "Plan")).not.toContain(label);
+    await act(async () => tree.unmount());
+  });
+});
 
 /** What the rail offers `who` on two chats, `Plan` and `Mine`, and on their bot. */
 async function offered(who: Peer, botId: string, chats: Record<string, string>) {

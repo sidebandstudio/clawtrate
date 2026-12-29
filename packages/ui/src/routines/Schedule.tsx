@@ -13,6 +13,7 @@ import { RoutineSwitch, RunAtLimit, TimeZoneLine, type RoutineActions } from "./
 import { runNoteWords } from "./refusals.ts";
 import { AT_A_TIME, draftOf } from "./draft.ts";
 import {
+  daysFromToday,
   ENGINE_RUN,
   lastCutOff,
   lastFailed,
@@ -32,22 +33,15 @@ import {
   TEAM_HOLD,
   teamHold,
   waitingSince,
-  zoneOf,
 } from "./words.ts";
 
-const DAY = 86_400_000;
-
-/** "2026-12-15" in `tz`: the day a time falls on there. */
-const dayKey = (ms: number, tz: string) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: tz, dateStyle: "short" }).format(ms);
-
-/** "Today", "Tomorrow", else "Wed, Dec 16", in the viewer's zone. */
+/** "Today", "Tomorrow", "Yesterday", else "Wed, Dec 16", in the viewer's zone. */
 export function dayHeading(ms: number, now: number): string {
   const tz = viewerZone();
-  const key = dayKey(ms, tz);
-  if (key === dayKey(now, tz)) return "Today";
-  if (key === dayKey(now + DAY, tz)) return "Tomorrow";
-  if (key === dayKey(now - DAY, tz)) return "Yesterday";
+  const days = daysFromToday(ms, now, tz);
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+  if (days === -1) return "Yesterday";
   return new Intl.DateTimeFormat("en-US", {
     timeZone: tz,
     weekday: "short",
@@ -141,10 +135,10 @@ function doneToday(routine: Routine, now: number): string | null {
   return routine.lastEndedAt == null ? "Done today" : `Done ${day}`;
 }
 
-/** Its last run, for a screen reader: "Last today, done", "No runs yet". */
+/** Its last run, for a screen reader, on the viewer's day: "Last today, done", "No runs yet". */
 function lastWords(routine: Routine, now: number, wait?: string): string {
   if (routine.lastRunAt === null) return "No runs yet";
-  const day = when(routine.lastRunAt, now, zoneOf(routine)).replace(/ \d+:\d+\s[AP]M$/u, "");
+  const day = when(routine.lastRunAt, now, viewerZone()).replace(/ \d+:\d+\s[AP]M$/u, "");
   if (routine.waitingSessionKey && routine.lastStatus === "ok") return `Last ${day}`;
   const outcome =
     routine.lastStatus === "error"
@@ -192,8 +186,7 @@ function RowLine({
   if (routine.runningAt !== null)
     return (
       <span className="r-row-line">
-        {who} · Running since{" "}
-        {when(routine.runningAt, now, zoneOf(routine)).replace(/^today /u, "")}
+        {who} · Running since {when(routine.runningAt, now, viewerZone()).replace(/^today /u, "")}
       </span>
     );
   // The engine's own reason, which names the plan. A chat says it only where its runs have one.

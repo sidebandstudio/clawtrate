@@ -764,6 +764,18 @@ const stateOf = (look: Exclude<AgentLook, { couldNotLook: true }>): Looked =>
         : { state: "unknown", ...(look.onlyFree === true ? { onlyFree: true } : {}) };
 
 /**
+ * Whether a finished look found OpenCode signed in, or a model of another provider in its list. Its
+ * used-up mark is only ever of its free models. One that couldn't tell says neither.
+ */
+const hasAnother = (
+  agent: BotAgent,
+  { state }: Looked,
+  models: readonly KeptModel[] | null | undefined,
+): boolean =>
+  agent === "opencode" &&
+  (state === "ready" || models?.some(({ id }) => !id.startsWith("opencode/")) === true);
+
+/**
  * Whether a finished look says another account may be signed in than at the look before (`was`, or
  * `kept` from before this engine started): none is, one is again, or its plan is another.
  */
@@ -1353,6 +1365,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     for (const listener of [...listeners]) listener();
   };
 
+  /** Whether the subscription is marked as used up. */
+  const isMarkedOut = (subscription: string): boolean =>
+    record.view((view) => view.subscriptionState(subscription)?.outAt != null);
+
   /** What was kept of the last read of a subscription's models. */
   const keptRead = (subscription: string): KeptRead | undefined => {
     const state = record.view((view) => view.subscriptionState(subscription));
@@ -1558,7 +1574,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       // A look that did not finish keeps the last finished one's state, and changes nothing else.
       const before = defaults.get(target.agent);
       // It has more than its free models now: their limit is no longer all of it.
-      if (finished && before?.onlyFree === true && looked.onlyFree !== true)
+      if (finished && hasAnother(target.agent, looked, models) && isMarkedOut(target.id))
         limitReads.forget(target.id);
       const installUnfinished = finished ? cutOff === true : (before?.installUnfinished ?? false);
       defaults.set(target.agent, { ...looked, lookedAt, installUnfinished, finished });

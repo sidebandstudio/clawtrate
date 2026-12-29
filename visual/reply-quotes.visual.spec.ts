@@ -106,6 +106,42 @@ const sends = (page: Page) => page.evaluate(() => Number(document.body.dataset.s
 test.describe("reply quotes, with a key held", () => {
   test.use(contextFor(SIZES.find((size) => size.name === "1440")!));
 
+  test("#7440: a quote can only join the draft when another bot is chosen", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const { clawtrateFixture: host } = window as unknown as {
+        clawtrateFixture: Fixture & { invoke: (command: BridgeCommand) => Promise<unknown> };
+      };
+      const invoke = host.invoke.bind(host);
+      const marlow = { kind: "bot", name: "Marlow", description: null, insert: "@Marlow" };
+      host.invoke = (command) =>
+        command.type === "readComposerMenu" && command.trigger === "@"
+          ? Promise.resolve([{ ...marlow, botId: "marlow" }])
+          : invoke(command);
+      host.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, handTo: true },
+      }));
+    });
+    const input = page.getByTestId("composer-input");
+    await input.fill("@Mar");
+    await page.getByTestId("composer-menu-row").filter({ hasText: "Marlow" }).click();
+    await expect(input).toHaveValue("");
+    await expect(page.getByTestId("hand-to-chip")).toContainText("Marlow");
+    await select(page);
+    await quote(page).click();
+    await comment(page).fill("Keep this part");
+    const box = page.getByRole("group", { name: "Quote", exact: true });
+    await expect(box.getByRole("button", { name: "Send" })).toHaveCount(0);
+    await expect(box).toContainText("A message to another bot can carry only words and links.");
+    await comment(page).press("ControlOrMeta+Enter");
+    await expect(comment(page)).toHaveValue("Keep this part");
+    await box.getByRole("button", { name: "Add to draft" }).click();
+    await expect(draft(page)).toContainText("Keep this part");
+    await expect(page.getByTestId("send")).toBeDisabled();
+    expect(await sends(page)).toBe(0);
+  });
+
   test("#5912: an unfinished comment survives Escape, a chat switch and a disconnect, then adds once", async ({
     page,
   }) => {
