@@ -125,7 +125,9 @@ export function useProvidersSection({
   // The name the edit box opened on: a rename is refused once it isn't the name any more.
   const [was, setWas] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [pendingAdd, setPendingAdd] = useState<typeof adding>(null);
+  const [saving, setBusy] = useState(false);
+  const busy = saving || pendingAdd !== null;
   const [asking, setAsking] = useState(false);
   // What became of a removed subscription's folder, said on the list whatever it was, with the
   // engine it was removed from and that machine's name then: shown only while that engine is.
@@ -167,6 +169,7 @@ export function useProvidersSection({
     if (samePlace(placeSeen.current, connection)) return;
     placeSeen.current = connection;
     removals.current += 1;
+    setPendingAdd(null);
     setBusy(false);
     setRemoval(null);
   }, [connection]);
@@ -315,8 +318,7 @@ export function useProvidersSection({
       each.state !== "not-found",
   );
   const canAdd = admin && connection.engine === true && addable.length > 0;
-  if (adding !== null && canAdd)
-    return addPage(addable.find((each) => each.agent === adding.agent)?.agent ?? addable[0]!.agent);
+  if (adding !== null && admin && connection.engine === true) return addPage(adding.agent);
 
   const computer = connection.computer ?? "this computer";
   const missing = (agent: AddAgent) =>
@@ -435,17 +437,20 @@ export function useProvidersSection({
   }
 
   /**
-   * The page that adds a named subscription: its agent, when both can be added, and its name. One
+   * The page that adds a named subscription: the chosen program and its name. One
    * press, one write; the engine makes its folder. Added, its own page opens, where it is signed in.
    */
   function addPage(agent: AddAgent): SectionView {
     // As its rename checks it: a name typed and then cleared says why Add is off.
     const max = accounts.accounts.find((each) => each.nameMax !== undefined)?.nameMax;
     const problem = name === "" ? null : nameProblem(name, max);
-    const off = busy || name.trim() === "" || problem !== null;
+    // Losing a program while typing must never give the name to a different one.
+    const available = addable.some((each) => each.agent === agent);
+    const choices = available ? addable : [...addable, { agent }];
+    const off = !available || busy || name.trim() === "" || problem !== null;
     const add = async () => {
       if (off) return;
-      setBusy(true);
+      setPendingAdd(adding);
       setError(null);
       try {
         const stamp = await screenStamp(bridge, accounts.readOn ?? shownStamp(connection));
@@ -456,16 +461,16 @@ export function useProvidersSection({
           stamp,
         });
         // Its page, while the person is still on this one; wherever they went since, they stay.
-        if (openNow.current && addingNow.current !== null) go(profileId);
+        if (openNow.current && addingNow.current === adding) go(profileId);
       } catch (failure) {
-        if (!openNow.current || addingNow.current === null) return;
+        if (!openNow.current || addingNow.current !== adding) return;
         const said = failure instanceof Error ? failure.message : String(failure);
         const listed = accounts.accounts.flatMap((each) =>
           each.provider === agent && each.label ? [each.label] : [],
         );
         failed(addRefusedWords(said, ENGINE_AGENT_NAMES[agent]!, name, listed));
       } finally {
-        setBusy(false);
+        setPendingAdd((pending) => (pending === adding ? null : pending));
       }
     };
     const body = (
@@ -475,38 +480,36 @@ export function useProvidersSection({
         role="group"
         aria-labelledby="b-section-title"
       >
-        {addable.length > 1 && (
-          <ul className="b-choices settings-card" role="radiogroup" aria-label="Agent">
-            {addable.map((each) => {
-              const logo = engineAgentLogo(each.agent);
-              return (
-                <li key={each.agent}>
-                  <button
-                    type="button"
-                    className="b-choice"
-                    role="radio"
-                    aria-checked={each.agent === agent}
-                    data-agent={each.agent}
-                    disabled={busy}
-                    onClick={() => {
-                      setAdding({ agent: each.agent });
-                      setError(null);
-                    }}
-                  >
-                    {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
-                    <span className="b-choice-text">
-                      <span className="b-choice-title">
-                        <span className="b-choice-name">{ENGINE_AGENT_NAMES[each.agent]}</span>
-                      </span>
-                      <span className="b-choice-sub">{servicePlan(each.agent)}</span>
+        <ul className="b-choices settings-card" role="radiogroup" aria-label="Agent">
+          {choices.map((each) => {
+            const logo = engineAgentLogo(each.agent);
+            return (
+              <li key={each.agent}>
+                <button
+                  type="button"
+                  className="b-choice"
+                  role="radio"
+                  aria-checked={each.agent === agent}
+                  data-agent={each.agent}
+                  disabled={busy || (!available && each.agent === agent)}
+                  onClick={() => {
+                    setAdding({ agent: each.agent });
+                    setError(null);
+                  }}
+                >
+                  {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
+                  <span className="b-choice-text">
+                    <span className="b-choice-title">
+                      <span className="b-choice-name">{ENGINE_AGENT_NAMES[each.agent]}</span>
                     </span>
-                    <CheckIcon className="b-tick" />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+                    <span className="b-choice-sub">{servicePlan(each.agent)}</span>
+                  </span>
+                  <CheckIcon className="b-tick" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
         <dl className="facts settings-card">
           <div className="b-row b-edit-row">
             <dt>{W.name}</dt>
@@ -514,6 +517,7 @@ export function useProvidersSection({
               <input
                 className="input"
                 value={name}
+                readOnly={pendingAdd === adding}
                 maxLength={max}
                 placeholder={W.namePlaceholder}
                 aria-label={W.name}
@@ -538,7 +542,11 @@ export function useProvidersSection({
             )}
           </div>
         </dl>
-        {error ? (
+        {!available ? (
+          <p className="b-hint" data-tone="warn" id="b-add-line" role="status">
+            {ENGINE_AGENT_NAMES[agent]} isn’t available right now.
+          </p>
+        ) : error ? (
           // Refused, in the grey line's place, until the name or the agent changes.
           <p className="b-hint" data-tone="danger" id="b-add-line" role="alert">
             {error}
@@ -587,7 +595,7 @@ export function useProvidersSection({
     // Why the name typed can't be kept, in our own words; Done is off while it shows.
     const problem = editing ? nameProblem(name, account.nameMax) : null;
     const rename = async () => {
-      if (problem !== null) return;
+      if (busy || problem !== null) return;
       setBusy(true);
       setError(null);
       try {
@@ -596,6 +604,7 @@ export function useProvidersSection({
         await bridge.invoke({ type: "setAccountLabel", profileId: account.id, label, stamp, was });
         setEditing(false);
       } catch (failure) {
+        if (!openNow.current || shownNow.current !== account.id) return;
         // The field stays open with what was typed; Done again renames over the name it has now.
         const now = bridge.getState().accounts.accounts.find((each) => each.id === account.id);
         setWas(now?.label ?? was);
@@ -687,6 +696,7 @@ export function useProvidersSection({
             <input
               className="input"
               value={name}
+              readOnly={busy}
               maxLength={account.nameMax}
               aria-label={W.name}
               aria-invalid={problem ? true : undefined}
@@ -730,7 +740,7 @@ export function useProvidersSection({
             type="button"
             className="b-open"
             data-bs="rename"
-            disabled={!admin}
+            disabled={!admin || busy}
             onClick={() => {
               setName(account.label ?? "");
               setWas(account.label ?? "");

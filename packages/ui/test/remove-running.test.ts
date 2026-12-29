@@ -118,7 +118,7 @@ afterEach(async () => {
   shown = null;
 });
 
-async function mount(first: Facts) {
+async function mount(first: Facts, rename?: () => Promise<void>) {
   let facts = first;
   let now = stateOf(facts);
   const listeners = new Set<() => void>();
@@ -133,6 +133,7 @@ async function mount(first: Facts) {
     send: () => new Promise(() => {}),
     invoke: (command: BridgeCommand) => {
       asked.push(command);
+      if (command.type === "setAccountLabel" && rename) return rename();
       return Promise.resolve({ folder: { outcome: "deleted" } });
     },
   } as unknown as ClawtrateBridge;
@@ -188,6 +189,40 @@ const DESK = { id: "desk" };
 const GONE = { id: "desk", removed: { agent: "codex", name: "Desk" } };
 const FOLDERS =
   "Clawtrate keeps folders that may contain your files. Sign-in data may stay on studio.";
+
+it("#8029: Enter saves a subscription name once and a refusal leaves it ready to correct", async () => {
+  const first = Promise.withResolvers<void>();
+  const save = vi
+    .fn<() => Promise<void>>()
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValue(undefined);
+  const at = await mount({ moss: "desk", listed: ["codex", "desk"] }, save);
+  await act(() =>
+    (all((node) => node.props["data-bs"] === "rename")[0]!.props.onClick as () => void)(),
+  );
+  const name = () =>
+    all((node) => node.type === "input" && node.props["aria-label"] === "Name")[0]!.props;
+  const type = (value: string) =>
+    act(() => (name().onChange as (event: unknown) => void)({ target: { value } }));
+  const enter = () =>
+    act(async () => {
+      (name().onKeyDown as (event: unknown) => void)({ key: "Enter" });
+    });
+  await type("Studio");
+  await enter();
+  await enter();
+  expect(at.asked).toHaveLength(1);
+  expect(name().readOnly).toBe(true);
+  await act(async () => first.reject(new Error("That name is taken.")));
+  expect(name()).toMatchObject({ value: "Studio", readOnly: false });
+  await type("Garden");
+  await enter();
+  expect(at.asked).toMatchObject([
+    { type: "setAccountLabel", profileId: "codex:desk", label: "Studio", was: "Desk" },
+    { type: "setAccountLabel", profileId: "codex:desk", label: "Garden", was: "Desk" },
+  ]);
+  expect(all((node) => node.props["data-bs"] === "rename")).toHaveLength(1);
+});
 
 it("#6725: before a removal, the job still running, its subscription and where new work goes; Cancel changes nothing", async () => {
   const at = await mount({ moss: "desk", listed: ["codex", "desk"], main: DESK });
