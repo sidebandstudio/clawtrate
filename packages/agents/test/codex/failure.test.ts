@@ -58,6 +58,31 @@ describe("a Codex turn that failed on a usage limit", () => {
   });
 });
 
+describe("#7384: a Codex turn refused for too many requests at once", () => {
+  const roomy = {
+    primary: { usedPercent: 40, windowDurationMins: 300, resetsAt: 1790310000 },
+    secondary: null,
+  } as RateLimitSnapshot;
+  it.each([
+    ["its own code", "rateLimitExceeded"],
+    ["status 429", { responseTooManyFailedAttempts: { httpStatusCode: 429 } }],
+  ] as const)("#7384: by %s, is busy while the plan has room", (_, codexErrorInfo) => {
+    const message = "Too many requests.";
+    const refused: TurnError = { ...limit, message, codexErrorInfo };
+    expect(turnFailure(refused, [roomy])).toEqual({ kind: "busy", message });
+    // A full limit, or none known, leaves it as careful as a plan's own limit.
+    expect(turnFailure(refused, [roomy, exhausted(1790310000)])).toMatchObject({
+      kind: "usage_limit",
+      resetsAt: new Date(1790310000 * 1000).toISOString(),
+    });
+    expect(turnFailure(refused, [])).toEqual({ kind: "usage_limit", message });
+  });
+
+  it("#7384: the plan's own limit stays one, whatever was last read", () => {
+    expect(turnFailure(limit, [roomy]).kind).toBe("usage_limit");
+  });
+});
+
 describe("a Codex turn that failed because Codex is signed out", () => {
   it("stays not signed in, the program's own state, with no model named", () => {
     const unauthorized: TurnError = {

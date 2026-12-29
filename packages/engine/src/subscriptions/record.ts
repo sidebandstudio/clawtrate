@@ -631,6 +631,14 @@ export function planOutUntil(
   return out ? kept.outUntil : undefined;
 }
 
+/**
+ * Whether `limits`, read at `at`, say that a plan has room (#7384): a window of its own was read then,
+ * not only kept from before, and none is full, one model's or another quota's included.
+ */
+const hasRoom = ({ windows }: StoredLimits, at: number): boolean =>
+  windows.some(({ id, recordedAt }) => WHOLE_PLAN.includes(id) && recordedAt === at) &&
+  windows.every(({ usedPercent }) => (usedPercent ?? 0) < 100);
+
 /** Whether windows were kept at all, those that have reset since included. */
 const hadWindows = (json: string): boolean => {
   const { windows } = JSON.parse(json) as Payload;
@@ -1040,8 +1048,9 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
     /**
      * What the turn runner reports: the limits a session on it said, merged into those stored;
      * nothing when the merge changes nothing. `asked`: its program's answer to the engine's own ask
-     * (`limit-reads.ts`), always kept, with its time. `forget`: another account may be signed in,
-     * so what was kept goes, and with it a usage limit it was marked with.
+     * (`limit-reads.ts`), always kept, with its time; one with room in it ends a usage limit it was
+     * marked with. `forget`: another account may be signed in, so what was kept goes, and with it
+     * that mark.
      */
     "subscription.limits"(state, command) {
       const { subscriptionId, limits: reported, asked, forget } = command.payload;
@@ -1066,7 +1075,10 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           : mergeLimits(before, reported as Payload, command.at);
       if (limits === null) return NOTHING;
       const payload = { subscriptionId, limits };
-      return { events: [{ kind: "subscription.limits.seen", payload }], effects: [] };
+      const events: NewEvent[] = [{ kind: "subscription.limits.seen", payload }];
+      if (asked === true && kept?.outAt != null && hasRoom(limits, command.at))
+        events.push({ kind: "subscription.back", payload: { subscriptionId } });
+      return { events, effects: [] };
     },
 
     /** A turn on it stopped on a usage limit; `until` when it resets, if the agent said. */
@@ -1133,7 +1145,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       return { events: [{ kind: "subscription.home.kept", payload }], effects: [] };
     },
 
-    /** A turn on it got an answer: a usage limit it was marked with is over. */
+    /** A turn on it got an answer: a usage limit it was marked with is over, as after a reading with room. */
     "subscription.back"(state, command) {
       const { subscriptionId } = command.payload;
       if (typeof subscriptionId !== "string") return NOTHING;

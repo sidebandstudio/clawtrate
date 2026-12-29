@@ -23,7 +23,11 @@ export function turnFailure(
   if (info === "serverOverloaded") return { kind: "busy", ...said };
   if (info === "unauthorized") return { kind: "not_signed_in", ...said };
   if (info === "modelNotFound") return { kind: "model_refused", ...said };
-  if (info === "usageLimitExceeded" || info === "rateLimitExceeded" || httpStatus(info) === 429) {
+  // Too many requests at once is no plan used up, unless one of its limits is full or none is known.
+  const tooMany = info === "rateLimitExceeded" || httpStatus(info) === 429;
+  const known = quotas.some((quota) => (quota.primary ?? quota.secondary) != null);
+  if (tooMany && known && fullWindows(quotas).length === 0) return { kind: "busy", ...said };
+  if (info === "usageLimitExceeded" || tooMany) {
     const resetsAt = limitResetsAt(quotas);
     return { kind: "usage_limit", ...(resetsAt ? { resetsAt } : {}), ...said };
   }
@@ -91,14 +95,17 @@ export function codexLimits(limits: RateLimitSnapshot): AgentLimits | undefined 
   return { windows, ...(limits.planType == null ? {} : { plan: limits.planType }) };
 }
 
+const fullWindows = (quotas: readonly RateLimitSnapshot[]) =>
+  quotas
+    .flatMap((quota) => [quota.primary, quota.secondary])
+    .filter((window) => window != null && window.usedPercent >= 100);
+
 /**
  * When every exhausted window of every quota resets, the latest of them; unknown if one gives no
  * time.
  */
 function limitResetsAt(quotas: readonly RateLimitSnapshot[]): string | undefined {
-  const windows = quotas
-    .flatMap((quota) => [quota.primary, quota.secondary])
-    .filter((window) => window != null && window.usedPercent >= 100);
+  const windows = fullWindows(quotas);
   if (windows.length === 0 || windows.some((window) => window?.resetsAt == null)) return undefined;
   const latest = Math.max(...windows.map((window) => window!.resetsAt!));
   return isoFromSeconds(latest);
