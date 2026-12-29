@@ -521,6 +521,15 @@ test.describe("a proposed bot team, one size", () => {
     }
     await sheet.getByLabel("Team name").fill("Homes");
     await page.keyboard.press("Escape");
+    // Something is changed: it asks first, starting on the answer that keeps it.
+    const question = page.getByRole("alertdialog", { name: "Discard changes?" });
+    await expect(question.getByRole("button", { name: "Keep editing" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(question).toHaveCount(0);
+    await expect(sheet.getByLabel("Team name")).toBeFocused();
+    await expect(sheet.getByLabel("Team name")).toHaveValue("Homes");
+    await page.keyboard.press("Escape");
+    await question.getByRole("button", { name: "Discard" }).click();
     await expect(sheet).toHaveCount(0);
     const button = cardOf(page).getByRole("button", { name: "Review" });
     await expect(button).toBeFocused();

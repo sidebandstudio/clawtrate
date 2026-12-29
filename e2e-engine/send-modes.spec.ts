@@ -508,6 +508,43 @@ test("F-282: Start as new task runs the message in a new task under the same bot
   ]);
 });
 
+test("#5888: a new task opened before Start as new task is answered stays open, and takes the next message", async ({
+  page,
+}) => {
+  // The host's answer to the new task waits; everything else it says to the page comes.
+  let asked: string | undefined;
+  let release: (() => void) | undefined;
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const request = JSON.parse(String(message)) as { id: string; command?: { type: string } };
+      if (request.command?.type === "createTask") asked = request.id;
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const { id } = JSON.parse(String(message)) as { id?: string };
+      if (asked !== undefined && id === asked) release = () => ws.send(message);
+      else ws.send(message);
+    });
+  });
+  await newBot(page, "Dittander");
+  await field(page).fill("Check the greenhouse door.");
+  await field(page).press("ControlOrMeta+Shift+Enter");
+  const made = tasksOf(page, "Dittander").getByTestId("task");
+  await expect(made).toHaveCount(1);
+  await made.click();
+  await expect(made).toHaveAttribute("aria-current", "true");
+  const mine = transcript(page).locator('.msg[data-role="user"]');
+  await expect(mine).toHaveText(["Check the greenhouse door."]);
+  await expect.poll(() => release !== undefined).toBe(true);
+  release!();
+  await expect(page.getByTestId("announcer")).toHaveText("Started as a new task");
+  // A chat this window no longer holds would refuse it.
+  await send(page, "And the window.");
+  await expect(mine).toHaveText(["Check the greenhouse door.", "And the window."]);
+  await expect(said(page, HELLO)).toHaveCount(2);
+});
+
 test("F-058: two tasks of one bot run at the same time", async ({ page }) => {
   await newBot(page, "Sedum");
   await send(page, "Please wait");

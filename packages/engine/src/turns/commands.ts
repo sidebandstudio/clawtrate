@@ -15,6 +15,7 @@ import {
   sameAllowed,
 } from "@clawtrate/agents";
 import { APP_GONE } from "../apps/apps.ts";
+import { APPS_OFF } from "../apps/on.ts";
 import { runsCommand } from "../bots/agent-commands.ts";
 import { doesByItself } from "../bots/ask-words.ts";
 import { ownerTold } from "../bots/changes.ts";
@@ -363,6 +364,8 @@ export function sendToTask(
     /** A bot's reply that came back: the task it was written in. */
     fromTask?: string;
     files?: NamedFile[];
+    /** The routine that keeps the `files` it copies; without it, they are the task's own. */
+    copiedFromRoutine?: string;
     links?: TaskLink[];
     byClient?: true;
     replyTo?: MessageReply;
@@ -1695,7 +1698,8 @@ const PERSON: Record<string, Decider> = {
       };
     const replyTo = repliedTo(state, task, command.payload.replyTo);
     if (replyTo === null) return { refused: NOT_IN_TASK };
-    const { app } = command.payload;
+    // With apps off the words go all the same, about none.
+    const app = APPS_OFF === undefined ? command.payload.app : undefined;
     const about = app === undefined ? undefined : state.app(app);
     if (app !== undefined && (!about || state.appLevel(about, task.botId) === "none"))
       return { refused: APP_GONE };
@@ -2647,7 +2651,7 @@ const RUNNER: Record<string, Decider> = {
     const { itemId, kind, status, title, detail, input, inputCut, startedTaskId } = command.payload;
     // A call of the engine's own tool, as the runner proved it: the tool's name, and the record's
     // title it gave, cut to the limit.
-    const { engineTool, engineTitle, engineExisted, engineRefused, refusedFiles, filesRead } =
+    const { engineTool, engineTitle, engineExisted, engineRefused, refusedFiles, filesRead, told } =
       command.payload;
     const onlyReads = command.payload.onlyReads === true;
     const engine =
@@ -2710,7 +2714,10 @@ const RUNNER: Record<string, Decider> = {
       ...(filesRead === undefined ? {} : { filesRead }),
       ...(onlyReads && { onlyReads }),
     };
-    const item: NewEvent = { kind: "item.changed", taskId: turn.taskId, payload };
+    const item: NewEvent = {
+      ...{ kind: "item.changed", taskId: turn.taskId, payload },
+      ...(typeof told === "string" && "engineTool" in engine && { beside: { told } }),
+    };
     // The rest of a completed item's changes go to its task's list in events of the same size.
     const rest: NewEvent[] = [];
     for (
@@ -2985,6 +2992,7 @@ const RUNNER: Record<string, Decider> = {
         agent: String(command.payload.agent),
         rules: bot.rules,
         askFirst: bot.askFirst,
+        kept: true,
       }),
       status: "whole",
       ordinal: nextOrdinal(state, taskId),

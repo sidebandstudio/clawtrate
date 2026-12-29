@@ -7,7 +7,8 @@ import {
 } from "../connections/google-models.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import type { Payload, Projector, StoredEvent } from "../types.ts";
-import type { BotCheckIns, PersonShown } from "../wire/frames.ts";
+import type { BotCheckIns, PersonShown, RoutineFile } from "../wire/frames.ts";
+import { filesOf, forgetFiles, keepFiles, routineFileView, type RoutineFileView } from "./files.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
 import { countFrom, forgetCount } from "./unread.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
@@ -96,6 +97,8 @@ export interface CheckIn {
   reads?: BriefRead[];
   /** A brief's: where it goes. */
   deliver?: BriefDelivery;
+  /** The files each run is given, in order; absent for none. */
+  files?: RoutineFile[];
 }
 
 export interface CheckInRun {
@@ -168,8 +171,12 @@ export type ShownCheckIn = CheckIn & {
   runGuard?: string;
 };
 
-/** A check-in as `checkins.list` gives it: its text cut to a preview; `checkin.get` has it whole. */
-export type ListedCheckIn = Omit<ShownCheckIn, "text" | "runGuard"> & { preview: string };
+/** A check-in as `checkins.list` gives it: its text cut to a preview, its files left out; `checkin.get` has it whole. */
+export type ListedCheckIn = Omit<ShownCheckIn, "text" | "files" | "runGuard"> & {
+  preview: string;
+  /** A file it keeps is gone, so it waits for that to be chosen again. */
+  lostFile?: true;
+};
 
 export type { BotCheckIns };
 
@@ -186,6 +193,7 @@ const notRunOf = (row: Row): Pick<CheckIn, "notRun"> => {
   return { notRun: row.skipped_daily === 1 ? "run-limit" : "week-limit" };
 };
 
+/** A check-in from its row, without its files (`wholeCheckIn`). */
 export const toCheckIn = (row: Row): CheckIn => ({
   id: String(row.id),
   ...(typeof row.change_id === "string" ? { changeId: row.change_id } : {}),
@@ -220,17 +228,23 @@ export const toCheckIn = (row: Row): CheckIn => ({
     : {}),
 });
 
+/** A check-in from its row, with the files it keeps. */
+export const wholeCheckIn =
+  (db: DatabaseSync) =>
+  (row: Row): CheckIn => ({ ...toCheckIn(row), ...filesOf(db, String(row.id)) });
+
 /**
  * What the owner says yes to when they take a routine as theirs (`checkin.claim`), as one hash:
  * all of it that a run goes by.
  */
 export const routineMark = (routine: CheckIn): string => {
   const { botId, name, text, schedule, target, taskId, enabled } = routine;
-  const { purpose = null, reads = null, deliver = null } = routine;
+  const { purpose = null, reads = null, deliver = null, files } = routine;
   return hashText(
     JSON.stringify([
       ...[botId, name, text, schedule, target, taskId, enabled],
       ...[purpose, reads, deliver],
+      ...(files === undefined ? [] : [files.map((file) => file.id)]),
     ]),
   );
 };
@@ -246,7 +260,7 @@ export const toRun = (row: Row): CheckInRun => ({
   reason: orNull(row.reason, String),
 });
 
-export interface CheckInView {
+export interface CheckInView extends RoutineFileView {
   /** Engine-only. Undefined for an ordinary chat, null for one detached from its team. */
   teamDestination(taskId: string): string | null | undefined;
   /** The chat's team as it is, also where it no longer matches the chat. Engine-only too. */
@@ -400,6 +414,7 @@ export const BY_HAND = `(check_in_runs.slot = check_in_runs.fired_at AND coalesc
   ORDER BY command_id DESC LIMIT 1), 1))`;
 
 export function checkInView(db: DatabaseSync): CheckInView {
+  const whole = wholeCheckIn(db);
   const one = <T>(as: (row: Row) => T, sql: string, value: string): T | undefined => {
     const row = db.prepare(sql).get(value);
     return row === undefined ? undefined : as(row);
@@ -424,6 +439,7 @@ export function checkInView(db: DatabaseSync): CheckInView {
       : said;
   };
   return {
+    ...routineFileView(db),
     teamDestination: (taskId) =>
       one(
         (row) => (row.removed_at === null && row.matches === 1 ? String(row.destination) : null),
@@ -478,10 +494,9 @@ export function checkInView(db: DatabaseSync): CheckInView {
         )
         .all(person)
         .map((row) => String(row.id)),
-    checkIn: (id) =>
-      one(toCheckIn, "SELECT * FROM check_ins WHERE id = ? AND removed_at IS NULL", id),
+    checkIn: (id) => one(whole, "SELECT * FROM check_ins WHERE id = ? AND removed_at IS NULL", id),
     removedCheckIn: (id) =>
-      one(toCheckIn, "SELECT * FROM check_ins WHERE id = ? AND removed_at IS NOT NULL", id),
+      one(whole, "SELECT * FROM check_ins WHERE id = ? AND removed_at IS NOT NULL", id),
     removedAt: (id) =>
       one(
         (row) => Number(row.removed_at),
@@ -495,11 +510,7 @@ export function checkInView(db: DatabaseSync): CheckInView {
         id,
       ),
     checkInOfSource: (sourceId) =>
-      one(
-        toCheckIn,
-        "SELECT * FROM check_ins WHERE source_id = ? AND removed_at IS NULL",
-        sourceId,
-      ),
+      one(whole, "SELECT * FROM check_ins WHERE source_id = ? AND removed_at IS NULL", sourceId),
     lastSentRun: latest("status = 'sent'"),
     lastPlannedRun: latest(`status = 'sent' AND NOT ${BY_HAND}`),
     lastRunWithTask: latest("task_id IS NOT NULL"),
@@ -514,7 +525,7 @@ export function checkInView(db: DatabaseSync): CheckInView {
       db.prepare("SELECT 1 FROM check_ins WHERE id = ? AND asked_for = 1").get(id) !== undefined,
     briefOfTask: (taskId) =>
       one(
-        toCheckIn,
+        whole,
         `SELECT * FROM check_ins
          WHERE task_id = ? AND purpose = 'brief' AND target = 'one-task' AND removed_at IS NULL
          ORDER BY rowid LIMIT 1`,
@@ -606,6 +617,7 @@ export function botChanged(
   } else {
     for (const { id } of db.prepare("SELECT id FROM check_ins WHERE bot_id = ?").all(botId)) {
       forgetCount(db, String(id));
+      forgetFiles(db, String(id));
       forgetGoogleReadIn(db, String(id));
     }
     db.prepare(
@@ -707,6 +719,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       made.askedFor === false ? 0 : 1,
       keptFor(event.payload.speaker),
     );
+    keepFiles(db, made.id, event.payload, event.occurredAt);
     if (made.target === "one-task" && made.taskId != null) {
       db.prepare(
         `UPDATE check_ins SET team_target = (
@@ -726,6 +739,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       ) WHERE id = ?`).run(idOf(event));
     }
     setFields(db, idOf(event), fields);
+    keepFiles(db, idOf(event), event.payload, event.occurredAt);
     // Turned on again, or with something else to do or another time, it is to be judged anew.
     if (fields.enabled === true || "text" in fields || "schedule" in fields)
       countFrom(db, idOf(event), event.occurredAt);
@@ -815,6 +829,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     db.prepare("DELETE FROM check_in_runs WHERE check_in_id = ?").run(id);
     db.prepare("DELETE FROM check_ins WHERE id = ? AND removed_at IS NOT NULL").run(id);
     forgetCount(db, id);
+    forgetFiles(db, id);
     forgetGoogleReadIn(db, id);
   },
   "checkin.ran"(db, event) {
@@ -832,6 +847,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       run.status,
       run.reason,
     );
+    keepFiles(db, run.checkInId, event.payload, event.occurredAt);
     const last = { lastRunAt: event.occurredAt, lastStatus: run.status, lastError: run.reason };
     const fields = event.payload.fields as Payload;
     // A bot can schedule fresh tasks from a team chat. If the person later switches to

@@ -561,7 +561,7 @@ const ACTION_KINDS = new Set(["command", "file_change", "tool", "access"]);
  */
 function actionOf(value: unknown): RequestAction | undefined {
   if (!isObject(value) || !ACTION_KINDS.has(value.kind as string)) return undefined;
-  const { command, paths, tool, reason, botReason, folder, exact } = value;
+  const { command, paths, tool, reason, botReason, folder, place, exact } = value;
   const fits =
     maybe(command, (text) => isText(text) && text.length <= APPROVAL_CHARS) &&
     maybe(
@@ -572,6 +572,15 @@ function actionOf(value: unknown): RequestAction | undefined {
     maybe(reason, isText) &&
     maybe(botReason, (flag) => flag === true) &&
     maybe(folder, (path) => isText(path) && path.length <= APPROVAL_CHARS) &&
+    maybe(
+      place,
+      (at) =>
+        isObject(at) &&
+        isLine(at.name) &&
+        isLine(at.folder) &&
+        maybe(at.search, (flag) => flag === true) &&
+        maybe(at.asGiven, (flag) => flag === true),
+    ) &&
     maybe(exact, (flag) => flag === true);
   if (!fits) return undefined;
   return {
@@ -582,6 +591,11 @@ function actionOf(value: unknown): RequestAction | undefined {
     ...(reason !== undefined && { reason: shortened(reason as string) }),
     ...(reason !== undefined && botReason === true && { botReason }),
     ...(folder !== undefined && { folder: folder as string }),
+    ...(place !== undefined && {
+      place: only(place, ["name", "folder", "search", "asGiven"]) as unknown as NonNullable<
+        RequestAction["place"]
+      >,
+    }),
     // Reading what a tool server offers is never exact: its tool's name says nothing of the server.
     ...(exact === true && !(isText(tool) && isAboutOffers(tool)) && { exact: true }),
   };

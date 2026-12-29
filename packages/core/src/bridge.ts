@@ -187,6 +187,7 @@ import {
   type ArchiveResult,
 } from "./task-actions.ts";
 import {
+  MAX_FILE_NAME_CHARS,
   MAX_FILES_READ_PER_RUN,
   MAX_ID_CHARS,
   MAX_MESSAGE_LINE_CHARS,
@@ -248,6 +249,7 @@ import {
   BRIEF_READS,
   isRoutineRunGuard,
   MAX_DRAFT_KEY_CHARS,
+  MAX_ROUTINE_FILES,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   type BotRoutines,
   type BriefDelivery,
@@ -261,6 +263,8 @@ import {
   type NewRoutine,
   type RoutineDetail,
   type RoutineFields,
+  type RoutineFile,
+  type RoutineFilesNamed,
   type RoutineRevision,
   type RoutineRemove,
   type RoutineKeep,
@@ -761,12 +765,16 @@ export type BridgeCommand =
       /** "Turn it back on": a new write of `true` when the card has no Put back. */
       turnOn?: boolean;
     }
-  /** A new task under a bot with its first message. The viewer then has it open. */
+  /**
+   * A new task under a bot with its first message. The viewer then has it open; with `aside`, it
+   * runs on its own, open here only if the viewer opens it, which it may before this is answered.
+   */
   | {
       type: "createTask";
       botId: string;
       text: string;
       label: string | null;
+      aside?: true;
       /** As for `sendMessage`. */
       kept?: true;
       linkKeys?: string[];
@@ -1108,6 +1116,21 @@ export type BridgeCommand =
    * by the draft's key, against `input`. Refused when any other gateway answers.
    */
   | { type: "checkRoutineCreate"; key: string; input: RoutineFields; stamp: GatewayStamp }
+  /**
+   * The files of the chat `key` that a routine's instruction names, before it is saved; reads only.
+   * `files`: the ids chosen for it so far, to be told if its bot can't run with one; `routineId`: the
+   * routine they are for, when it is already made.
+   */
+  | {
+      type: "readRoutineFiles";
+      key: string;
+      text: string;
+      files?: string[];
+      routineId?: string;
+      stamp: GatewayStamp;
+    }
+  /** A file the host holds, sent up for a routine: the save that names it keeps it. */
+  | { type: "addRoutineFile"; key: string; attachmentId: string; stamp: GatewayStamp }
   /** After an edit whose answer never came, as `updateRoutine` was sent it. */
   | {
       type: "checkRoutineUpdate";
@@ -1915,6 +1938,7 @@ export type BridgeCommand =
    * listed the task: a restored copy has the same keys, so nothing goes anywhere else.
    */
   | { type: "archiveTask"; key: string; stop: boolean; stamp: GatewayStamp }
+  /** What the question before a settle or a delete says of the task. */
   | { type: "waitingToSettle"; key: string; stamp: GatewayStamp }
   /** Restore an archived task; with `stamp` (where the list was read), as for archiving. */
   | { type: "restoreTask"; key: string; stamp?: GatewayStamp }
@@ -2524,6 +2548,8 @@ export type BridgeResultByType = {
   readRoutineCreate: string | null;
   updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
+  readRoutineFiles: RoutineFilesNamed;
+  addRoutineFile: RoutineFile;
   checkRoutineUpdate: RoutineSaveCheck;
   readRoutine: RoutineDetail | null;
   updateRoutine: RoutineWrite;
@@ -2701,7 +2727,13 @@ export type BridgeResultByType = {
   pinTask: void;
   markTask: void;
   archiveTask: ArchiveResult;
-  waitingToSettle: { count: number; last: string | null; older?: true };
+  waitingToSettle: {
+    count: number;
+    last: string | null;
+    older?: true;
+    /** The apps made in it that nobody saved, which a delete takes. Absent for none, or not known. */
+    unsavedApps?: number;
+  };
   restoreTask: void;
   archiveTasks: ArchivedMany;
   restoreTasks: string[];
@@ -4471,7 +4503,32 @@ function routineFields(value: Record<string, unknown>): RoutineFields {
     schedule: routineSchedule(value.schedule),
     target: oneOf(value.target, ["isolated", "main", "other"] as const, "target"),
     delivery: oneOf(value.delivery, ["none", "announce", "webhook", "other"] as const, "delivery"),
+    ...(value.files === undefined ? {} : { files: routineFiles(value.files) }),
   };
+}
+
+function routineFileIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_ROUTINE_FILES)
+    throw new Error("invalid routine files");
+  return value.map((each) => id(each, "file id"));
+}
+
+function routineFiles(value: unknown): RoutineFile[] {
+  if (!Array.isArray(value) || value.length > MAX_ROUTINE_FILES)
+    throw new Error("invalid routine files");
+  return value.map((each) => {
+    const file = record(each, "routine file");
+    if (typeof file.size !== "number" || !Number.isFinite(file.size) || file.size < 0)
+      throw new Error("invalid file size");
+    return {
+      id: id(file.id, "file id"),
+      name: shortText(file.name, MAX_FILE_NAME_CHARS, "file name"),
+      type: shortText(file.type, MAX_FILE_NAME_CHARS, "file type"),
+      size: file.size,
+      ...(file.lost === true ? { lost: true as const } : {}),
+      ...(file.from === undefined ? {} : { from: id(file.from, "file id") }),
+    };
+  });
 }
 
 function shortText(value: unknown, max: number, what: string): string {
@@ -4662,6 +4719,24 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "checkRoutineCreate",
         key: shortText(command.key, MAX_DRAFT_KEY_CHARS, "draft key"),
         input: routineFields(record(command.input, "routine")),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "readRoutineFiles":
+      return {
+        type: "readRoutineFiles",
+        key: sessionKey(command.key),
+        text: shortText(command.text, MAX_ENGINE_ROUTINE_TEXT_BYTES, "instruction"),
+        ...(command.files === undefined ? {} : { files: routineFileIds(command.files) }),
+        ...(command.routineId === undefined
+          ? {}
+          : { routineId: id(command.routineId, "routine id") }),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "addRoutineFile":
+      return {
+        type: "addRoutineFile",
+        key: sessionKey(command.key),
+        attachmentId: id(command.attachmentId, "attachment id"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "checkRoutineUpdate":
@@ -6200,6 +6275,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: command.botId,
         text: messageText(command.text),
         label: label ?? null,
+        ...(command.aside === true && { aside: true as const }),
         ...(command.kept === true && { kept: true as const }),
         ...linkKeysOf(command.linkKeys),
         ...pastWeekLimitOf(command.pastWeekLimit),

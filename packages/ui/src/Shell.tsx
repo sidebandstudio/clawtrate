@@ -182,7 +182,7 @@ import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { OpenAppContext } from "./apps/AppCard.tsx";
 import { AppChatEdge } from "./apps/AppChat.tsx";
 import { AppsView } from "./apps/AppsView.tsx";
-import type { AppRequest } from "./apps/NewApp.tsx";
+import { useAppRequest } from "./apps/app-request.ts";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
 import { BriefShellContext, type BriefShell } from "./brief/BriefReply.tsx";
@@ -247,6 +247,7 @@ import { isSecretDraft, wordKeys } from "./kept-drafts.ts";
 import { availableScreen, engineMachine, hereOf } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
+import { forgetRemovedSheets } from "./kept-sheets.ts";
 import { addedInUse, onSavedMachine, useHeldChatLink, useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { openFoldsAround } from "./folds.ts";
@@ -325,8 +326,6 @@ export function Shell({
 }) {
   const [routines, setRoutinesAlone] = useState<RoutinesNav | null>(null);
   const [apps, setApps] = useAppsNav(read);
-  // A notification can open a chat while the person is describing a new app.
-  const [appRequest, setAppRequest] = useState<AppRequest | null>(null);
   // One page has the main pane: opening Routines, or the chat by closing it, leaves Apps.
   const setRoutines = useCallback(
     (next: RoutinesNav | null) => {
@@ -400,12 +399,13 @@ export function Shell({
   const verifiedId = state.connection.status === "connected" ? state.connection.gatewayId : null;
   if (verifiedId !== null && verifiedId !== lastVerified) {
     if (lastVerified !== null) {
-      setAppRequest(null);
       setRoutinesMount((n) => n + 1);
       if (routines !== null) setRoutines(ROUTINES_HOME);
     }
     setLastVerified(verifiedId);
   }
+  // A notification can open a chat while the person is describing a new app.
+  const [appRequest, setAppRequest] = useAppRequest(lastVerified);
   // Closing Routines lets the view's late replies go as well: one opened again is a new mount.
   const [routinesWasOpen, setRoutinesWasOpen] = useState(false);
   if ((routines !== null) !== routinesWasOpen) {
@@ -922,6 +922,12 @@ export function Shell({
       endGone(allRead, read.bots);
     if (allRead && allRead === gatewayId) endRequests(allRead, read.bots);
   }, [allRead, gatewayId, read.bots]);
+  const { botTeams: teamsRead, routines: routinesRead } = read;
+  useEffect(
+    () => forgetRemovedSheets(read),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Only as what it reads changes.
+    [read.connection.gatewayId, allRead, read.bots, teamsRead, routinesRead.removed],
+  );
   const offersOn = offerScope(state.connection);
   useEffect(() => {
     if (offersOn) dropTakenOffers(offersOn, state.transcripts);
@@ -1023,6 +1029,16 @@ export function Shell({
     !hereChosen &&
     info.kind === "desktop" &&
     state.connection.scopes.includes("owner");
+  // Skip for now closes the page, not a sign-in on this computer that waits: FirstRun stays, out of
+  // sight, with what it started, and home shows the wait. One by code ends with its step.
+  const skipped =
+    interactive &&
+    engineAgents.length > 0 &&
+    firstRunOn &&
+    agentsPage === false &&
+    state.connection.scopes.includes("owner");
+  const [signInSlot, setSignInSlot] = useState<HTMLElement | null>(null);
+  const [signInWaits, setSignInWaits] = useState(false);
   const ranOnMachine = addedMachine?.results.keepRunning;
   const lingerCommand = (ranOnMachine as { lingerCommand?: unknown } | undefined)?.lingerCommand;
   const deletingOpen = deleting !== null;
@@ -3085,6 +3101,7 @@ export function Shell({
                 narrow={onePane || layout === "narrow"}
                 phone={onePane}
                 openBot={bot?.id ?? null}
+                openChat={task}
                 reading={{ shown: windowShown, kept: selection.keptUnread, read: readNow }}
                 onUnsaved={setRoutineUnsaved}
               />
@@ -3200,9 +3217,15 @@ export function Shell({
                                   !firstRunOn
                                     ? null
                                     : engineAgents.length > 0
-                                      ? () => setAgentsPage({ open: null, first: true })
+                                      ? () => {
+                                          // One waits: its bots live here, so the page opens on it.
+                                          if (skipped && signInWaits) setHereChosen(true);
+                                          setAgentsPage({ open: null, first: true });
+                                        }
                                       : openNewBot
                                 }
+                                signInSlot={skipped ? setSignInSlot : undefined}
+                                signInWaits={skipped && signInWaits}
                                 firstConversation={
                                   firstConversation?.botId === bot?.id &&
                                   firstConversation?.target === firstTarget
@@ -3425,10 +3448,12 @@ export function Shell({
               }}
             />
           )}
-          {agentsPageOpen && !whereFirst && (
+          {((agentsPageOpen && !whereFirst) || skipped) && (
             <FirstRun
-              // What the page pressed for one computer says nothing of the next.
-              key={`${state.connection.target}:${agentsPage ? `open:${agentsPage.open}` : "first"}`}
+              // What the page pressed for one computer says nothing of the next. The first run is
+              // one page through Skip for now and Resume.
+              key={`${state.connection.target}:${agentsPage && !agentsPage.first ? `open:${agentsPage.open}` : "first"}`}
+              home={skipped ? { slot: signInSlot, onWaiting: setSignInWaits } : undefined}
               agents={engineAgents}
               accounts={state.accounts.accounts}
               computer={state.connection.computer ?? "this computer"}

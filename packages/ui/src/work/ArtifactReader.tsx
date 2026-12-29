@@ -115,10 +115,10 @@ import type { ArtifactRequest } from "./artifact-request.ts";
 export { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
 
 /** The pane's scroll, as the reading place keeps it (`useReadPlace.ts`). */
-const paneScroller = (body: HTMLElement) => body.closest<HTMLElement>(".work-sections");
+export const paneScroller = (body: HTMLElement) => body.closest<HTMLElement>(".work-sections");
 
 /** The pane scrolled back to where the file was read, and focus on its text. */
-function readBack(body: HTMLElement | null, top: number) {
+export function readBack(body: HTMLElement | null, top: number) {
   const scroller = body && paneScroller(body);
   if (scroller) scroller.scrollTop = top;
   body?.focus({ preventScroll: true });

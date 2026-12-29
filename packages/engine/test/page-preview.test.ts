@@ -12,8 +12,6 @@ const ANSWERS: Record<string, object> = {
   "Target.setDiscoverTargets": {},
   "Target.createTarget": { targetId: "tab" },
   "Target.attachToTarget": { sessionId: "session" },
-  // A tab whose blank page has committed.
-  "Page.getFrameTree": { frameTree: { frame: { url: "data:text/html," } } },
   "Inspector.enable": {},
   "Emulation.setDeviceMetricsOverride": {},
   "Emulation.setEmulatedMedia": {},

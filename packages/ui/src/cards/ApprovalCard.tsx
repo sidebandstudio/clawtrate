@@ -5,7 +5,6 @@
 
 import {
   allowedActionOf,
-  ALWAYS_ANY_SITE,
   decisionRefusal,
   type AllowedAction,
   type ApprovalCard as Approval,
@@ -1029,7 +1028,7 @@ function PendingApproval({
       aria-disabled={sending || undefined}
       onClick={() => !sending && (view.engine ? decide("allow-always") : openForm())}
     >
-      {view.asked?.address ? ALWAYS_ANY_SITE : view.engine ? "Always allow" : "Always allow…"}
+      {view.alwaysAny ?? (view.engine ? "Always allow" : "Always allow…")}
     </button>
   );
 

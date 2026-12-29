@@ -341,8 +341,8 @@ it("#6641: a bot's chat says once what it does by itself on OpenCode while it as
   const line = {
     ...{ role: "system", line: null },
     text:
-      "Otto can answer by itself and read most files on the computer it runs on. " +
-      "It asks before it changes files or runs a command.",
+      "With Ask before changes on, Otto can answer by itself and read most files on the computer " +
+      "it runs on, and asks before it changes files or runs a command.",
   };
   for (const [permissions, lines] of [
     ["full", []],

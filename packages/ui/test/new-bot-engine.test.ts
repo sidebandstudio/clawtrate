@@ -426,6 +426,15 @@ describe("New bot on the engine", () => {
       expect(draw({ ...look, engine: false })).not.toContain('data-testid="permission-line"');
     });
 
+    it("#6994: on OpenCode the job says that every command is asked about", () => {
+      const list = [account("opencode:opencode", { title: "OpenCode", status: "ok" })];
+      const more = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+      const asks = { ...look, chosen: "opencode:opencode", permissions: "ask" } as const;
+      expect(besideJob(draw(asks, list, more))).toBe(
+        "Ada asks you before it changes anything or runs a command.",
+      );
+    });
+
     it("#6765: the job names the computer and explains when an agent decides or needs an update", () => {
       const remote = draw(look, [CODEX], { connection: { computer: "Studio" } });
       expect(besideJob(remote)).toBe(free.replace("this Mac", "Studio"));

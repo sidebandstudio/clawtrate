@@ -37,6 +37,8 @@ import {
 } from "../wire/frames.ts";
 import { checkApp, type AppSample } from "./app-check.ts";
 import { MAKING, REVISING } from "./app-guide.ts";
+import { APP_NOT_CHANGED, APP_NOT_MADE, refuseApp, unchanged } from "./app-not-made.ts";
+import { NotLookedAt } from "./page-preview.ts";
 import { compileSource } from "./page.ts";
 import { deliver } from "./send-file.ts";
 import {
@@ -46,6 +48,7 @@ import {
   nextAskId,
   refuse,
   retriedTurns,
+  ToolRefusal,
   type Tool,
   type ToolContext,
   type ToolResult,
@@ -100,7 +103,7 @@ function reach(
   if (app === undefined || level === "none") return refuse(NOT_THERE);
   if (need === "change" && level === "read") return refuse(APP_READ_ONLY);
   if (need === "own" && app.botId !== botId) return refuse(APP_NOT_ITS_BOT);
-  if (kept) return refuse(KEPT_FROM_APP);
+  if (kept) return refuseApp(KEPT_FROM_APP, "google");
   record.passGoogleRead([app.id], taskId);
   return { app, person };
 }
@@ -156,7 +159,7 @@ function repeated(context: ToolContext, tool: string, same: unknown) {
 }
 
 const done = ({ receipt }: CommitResult) =>
-  receipt.status === "refused" ? refuse(receipt.error ?? "Refused.") : receipt;
+  receipt.status === "refused" ? refuseApp(receipt.error ?? "Refused.") : receipt;
 
 const VALUE = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 const VALUES = z.record(z.string(), VALUE);
@@ -238,7 +241,7 @@ export const listApps = defineTool({
         context.taskId,
       );
     const text = apps.length === 0 ? "There is no app you can use yet." : JSON.stringify(apps);
-    return making ? `${text}\n\n${MAKING}` : text;
+    return making ? { text: `${text}\n\n${MAKING}`, title: "App guide" } : text;
   },
 });
 
@@ -532,26 +535,29 @@ function sourceOf(
   const { jsx, html, path, edits } = given;
   const ways = [jsx, html, path, edits].filter((each) => each !== undefined).length;
   if (ways === 0 && draft !== undefined) return { kind: draft.kind, source: draft.source };
-  if (ways !== 1) return refuse("Give exactly one of jsx, html, path or edits.");
+  if (ways !== 1) return refuseApp("Give exactly one of jsx, html, path or edits.", "given");
   let made: Source;
   if (edits) {
-    if (last === undefined) return refuse("There is no source here to edit yet. Give all of it.");
+    if (last === undefined)
+      return refuseApp("There is no source here to edit yet. Give all of it.", "given");
     let { source } = last;
     for (const { find, replace } of edits) {
       const times = source.split(find).length - 1;
       if (times !== 1)
-        return refuse(
+        return refuseApp(
           `edits: ${JSON.stringify(find.slice(0, 80))} is in the source ${times === 0 ? "nowhere" : `${times} times`}. Nothing was changed.`,
+          "edit",
         );
       source = source.replace(find, () => replace);
     }
     made = { kind: last.kind, source };
   } else if (path !== undefined) {
-    if (!/\.(?:html?|[jt]sx)$/i.test(path)) return refuse("Use a .jsx, .tsx or .html file.");
+    if (!/\.(?:html?|[jt]sx)$/i.test(path))
+      return refuseApp("Use a .jsx, .tsx or .html file.", "given");
     const source = new TextDecoder().decode(botFile(context, path, MAX_APP_SOURCE_BYTES));
     made = { kind: /\.html?$/i.test(path) ? "html" : "jsx", source };
   } else made = jsx === undefined ? { kind: "html", source: html! } : { kind: "jsx", source: jsx };
-  return Buffer.byteLength(made.source) > MAX_APP_SOURCE_BYTES ? refuse(APP_SOURCE_BAD) : made;
+  return Buffer.byteLength(made.source) > MAX_APP_SOURCE_BYTES ? refuseApp(APP_SOURCE_BAD) : made;
 }
 
 /** Entries to look at an app with, for a collection its bot gave none for. */
@@ -568,27 +574,40 @@ const standIns = ({ fields }: AppCollection): AppValues[] =>
     return Object.fromEntries(fields.map((field) => [field.key, value(field)]));
   });
 
-/** Looks at the version before it is made: its document and pictures, or a refusal with all to put right. */
+/**
+ * Looks at the version before it is made: its document and pictures, or a refusal with all to put
+ * right. `next`: what its bot is told to do when no browser could look at it.
+ */
 async function looked(
   context: ToolContext,
   { kind, source }: Source,
   collections: AppCollection[],
   { sample = {}, check }: { sample: AppSample | undefined; check: string | undefined },
+  next: string,
 ) {
-  const page = await compileSource(kind, source, true);
+  const page = await compileSource(kind, source, true).catch((error: unknown) => {
+    if (!(error instanceof ToolRefusal)) throw error;
+    return refuseApp(error.message, "code");
+  });
   const filled = Object.fromEntries(
     collections.map((each) => [each.key, sample[each.key] ?? standIns(each)]),
   );
   const given = { page, collections, sample: { ...sample, ...filled }, ...(check && { check }) };
-  const { problems, png, unchecked } = await checkApp(given, context.signal);
+  const look = checkApp(given, context.signal, context.log).catch((error: unknown) => {
+    if (!(error instanceof NotLookedAt) || context.signal.aborted) throw error;
+    const { message, cause } = error;
+    throw new ToolRefusal(`${message} ${next}`, { cause, forPerson: message });
+  });
+  const { problems, png, unchecked } = await look;
   if (context.signal.aborted) return refuse("Cancelled.");
   if (problems.length > 0)
-    return refuse(
+    return refuseApp(
       `Nothing was made yet. Put these right, then call this again with only edits and what else changes; the rest of the call is kept.\n- ${problems.join("\n- ")}`,
+      "look",
     );
-  const told = unchecked
-    ? `It was not checked: ${unchecked} Say so, and ask the person to tell you what looks wrong.`
-    : "It passed the check. The picture shows it at 360 px, at 728 px in dark, and at 360 px empty: if something looks wrong, put it right with revise_app and edits.";
+  const told =
+    unchecked ??
+    "It passed the check. The picture shows it at 360 px, at 728 px in dark, and at 360 px empty: if something looks wrong, put it right with revise_app and edits.";
   return { page, told, ...(png !== undefined && { png }) };
 }
 
@@ -654,14 +673,15 @@ export const makeApp = defineTool({
       }
       return made(previous);
     }
-    const refused = context.refusal("app.make", payload);
-    if (refused !== undefined) return refuse(refused);
     const shape = grown([], payload.collections);
-    if ("refused" in shape) return refuse(shape.refused);
-    const { page, told, png } = await looked(context, version, shape.collections, {
-      sample,
-      check,
-    });
+    const why = "refused" in shape ? shape.refused : undefined;
+    const refused = context.refusal("app.make", payload);
+    // The record refuses the same shape in the same words.
+    if (refused !== undefined && refused !== why) return refuseApp(refused);
+    if ("refused" in shape) return refuseApp(shape.refused, "fields");
+    const seen = { sample, check };
+    const fields = shape.collections;
+    const { page, told, png } = await looked(context, version, fields, seen, APP_NOT_MADE);
     // Words can have joined the turn while it was looked at.
     askerOf(context);
     const other = already();
@@ -683,7 +703,7 @@ export const makeApp = defineTool({
   },
 });
 
-export const reviseApp = defineTool({
+const revised = defineTool({
   name: "revise_app",
   description:
     "Change your app with edits and a note. Entries stay. Saved apps wait for acceptance.",
@@ -720,21 +740,23 @@ export const reviseApp = defineTool({
     try {
       // It takes the place of one that waits, and so brings what that one would add.
       const waiting = app.proposed === null ? undefined : grown(app.collections, base.adds);
-      if (waiting && "refused" in waiting) return refuse(waiting.refused);
+      if (waiting && "refused" in waiting) return refuseApp(waiting.refused, "fields");
       const there = waiting?.collections ?? app.collections;
       const shape = grown(there, labelled(adds, there));
-      if ("refused" in shape) return refuse(shape.refused);
+      if ("refused" in shape) return refuseApp(shape.refused, "fields");
       const all = waiting ? shape.collections : labelled(adds, there);
       const payload = { botId, appId: app.id, adds: all, ...version, note };
-      if (!note?.trim()) return refuse("Give note: what changes for the person.");
+      if (!note?.trim()) return refuseApp("Give note: what changes for the person.", "given");
       const refused = context.refusal("app.revise", payload);
-      if (refused !== undefined) return refuse(refused);
-      const { told, png } = await looked(context, version, shape.collections, { sample, check });
+      if (refused !== undefined) return refuseApp(refused);
+      const seen = { sample, check };
+      const fields = shape.collections;
+      const { told, png } = await looked(context, version, fields, seen, APP_NOT_CHANGED);
       // The bot's hold on the app, or whose words these are, can have changed meanwhile.
       const current = reach(context, app.id, "own").app;
       if (repeated(context, "revise_app", same)) return made();
       if (newest(current) !== base.n)
-        return refuse("The app changed. Use read_app again before revising it.");
+        return refuseApp("The app changed. Use read_app again before revising it.", "changed");
       record.passGoogleRead([taskId], app.id);
       done(context.commit("app.revise", payload, nextAskId(context, "revise_app", same)));
       drafts.delete(key);
@@ -750,6 +772,17 @@ export const reviseApp = defineTool({
     }
   },
 });
+/** `revised`, whose refusals also tell the person that the app stays as it was. */
+export const reviseApp: Tool = {
+  ...revised,
+  run: async (input, context) => {
+    try {
+      return await revised.run(input, context);
+    } catch (error) {
+      return unchanged(error);
+    }
+  },
+};
 
 export const APP_TOOLS: readonly Tool[] = [
   listApps,

@@ -227,6 +227,7 @@ export type RunningLine = {
 export type Link = {
   connected: boolean;
   closed: boolean;
+  engine?: boolean;
   current?: boolean;
   canApprove?: boolean;
   quick?: ReadonlySet<string>;
@@ -346,6 +347,7 @@ export function runningWords(
   if (run && transcript) {
     const view = statusLineFor(run, transcript, {
       connected: link.connected,
+      engine: link.engine === true,
       current,
       interactive: answersHere(transcript, run, link.canApprove),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),

@@ -154,6 +154,8 @@ export interface AppView {
   expiringPages(before: number): PageApp[];
   /** A move would leave even a recently removed app behind. */
   hasApps(botId: string): boolean;
+  /** How many apps made in the task nobody saved: they go with it (`leaveTaskApps`), removed ones too. */
+  unsavedApps(taskId: string): number;
   pageKept(fileId: string): boolean;
   appVersion(id: string, n: unknown): KeptAppVersion | undefined;
   /** The version made last, whatever became of it. */
@@ -277,6 +279,8 @@ export const appView = (db: DatabaseSync): AppView => {
         .all(before)
         .map(pageApp),
     hasApps: (botId) => one("SELECT 1 FROM apps WHERE bot_id = ? LIMIT 1", botId) !== undefined,
+    unsavedApps: (taskId) =>
+      Number(one("SELECT COUNT(*) AS n FROM apps WHERE task_id = ? AND saved = 0", taskId)?.n),
     pageKept: (fileId) => one(`SELECT 1 ${IN_USE} AND apps.file_id = ?`, fileId) !== undefined,
     appVersion(id, n) {
       if (!Number.isSafeInteger(n)) return undefined;

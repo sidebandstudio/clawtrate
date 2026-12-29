@@ -6400,6 +6400,45 @@ describe("proof that a call is the engine's own", () => {
     );
   });
 
+  it("#6966: a refused app's row says its words for the person, by its ticket or its receipt, and only its own read has what the bot was told", async () => {
+    for (const receipts of [false, true]) {
+      const e = await engine({ receipts });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { mcp } = await e.client(token);
+      const title = "clawtrate: make_app";
+      report({ id: "make", status: "running", title });
+      const ticket = receipts ? undefined : input.toolServer!.ticket!(turnId, "make");
+      const result = await mcp.callTool({
+        name: "make_app",
+        arguments: { name: "Water", ...(ticket && { [ENGINE_TICKET_ARGUMENT]: ticket }) },
+      });
+      const told = "Give exactly one of jsx, html, path or edits.";
+      expect(result).toMatchObject({ isError: true, content: [{ type: "text", text: told }] });
+      const receipt = (result._meta as Record<string, unknown> | undefined)?.[ENGINE_RECEIPT];
+      const proof = receipts ? { engineReceipt: String(receipt) } : {};
+      const changed = until(
+        e.record,
+        ({ kind, payload }) => kind === "item.changed" && payload.status === "failed",
+      );
+      report({ id: "make", status: "failed", title, detail: told, ...proof });
+      const row = {
+        ...{ engineTool: "make_app", status: "failed" },
+        detail: "The bot left out something the app needs, or gave something that doesn't fit.",
+      };
+      const event = await changed;
+      expect(event.payload).toMatchObject(row);
+      expect(JSON.stringify(event)).not.toContain(told);
+      const { items } = e.record.snapshot(taskId);
+      expect(items).toMatchObject([row]);
+      expect(JSON.stringify(items)).not.toContain(told);
+      expect(e.record.readers()["task.item"]!({ taskId, turnId, itemId: "make" })).toMatchObject({
+        value: { item: { ...row, detail: told }, cut: false },
+      });
+    }
+  });
+
   it("#3736: tells a correction its call's work item, by its ticket or as its receipt is taken, and its receipt finds it by that alone", async () => {
     for (const receipts of [false, true]) {
       const e = await engine({ receipts });

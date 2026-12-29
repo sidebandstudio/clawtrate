@@ -96,12 +96,17 @@ function records(
   app: KeptApp,
   { after = "", limit = APP_RECORDS_PAGE }: Payload,
   who: AppReadFor,
+  order: "id" | "created_at" = "id",
 ): { value: AppRecordsPage } | { refused: string } {
   if (typeof after !== "string" || !count(limit) || limit === 0) return BAD_READ;
   const most = Math.min(limit, APP_RECORDS_PAGE);
   const rows = stmt(
     db,
-    "SELECT * FROM app_records WHERE app_id = ? AND id > ? ORDER BY id LIMIT ?",
+    order === "id"
+      ? "SELECT * FROM app_records WHERE app_id = ? AND id > ? ORDER BY id LIMIT ?"
+      : `SELECT * FROM app_records WHERE app_id = ?1 AND (?2 = '' OR (created_at, id) >
+           (SELECT created_at, id FROM app_records WHERE app_id = ?1 AND id = ?2))
+         ORDER BY created_at, id LIMIT ?3`,
   ).all(app.id, after, most + 1);
   const page: AppRecord[] = [];
   let bytes = 0;
@@ -234,6 +239,7 @@ const READS: Record<string, AppReader> = {
       const entry = {
         ...{ change, at, by: actorShown(state, by, who), op, fields },
         ...{ recordId: record.id, collection: record.collection, title: String(row.title) },
+        ...(op === "add" && record.revision > 1 && { restored: true as const }),
         undoable: row.last === 1 && (op !== "remove" || app.recordCount < MAX_APP_RECORDS),
       };
       bytes += Buffer.byteLength(JSON.stringify(entry));
@@ -246,7 +252,7 @@ const READS: Record<string, AppReader> = {
 
   /** `{ appId, after? }`: all of it, a page at a time. */
   "app.export"(db, state, app, payload, who) {
-    const page = records(db, state, app, payload, who);
+    const page = records(db, state, app, payload, who, "created_at");
     if ("refused" in page || payload.after !== undefined) return page;
     const { name, icon, tint, version, collections } = app;
     const { source, kind } = state.appVersion(app.id, version)!;

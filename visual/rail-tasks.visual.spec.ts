@@ -255,6 +255,34 @@ for (const size of SIZES) {
           await expect(dialog).toHaveScreenshot(`rail-settle-beside-draft-dark-${size.name}.png`);
         });
 
+      if (theme === "dark" && (size.name === "1440" || size.phone))
+        test("#6634: the question before a delete says that an app nobody saved goes with the chat", async ({
+          page,
+        }) => {
+          await openFixture(page, `scene=rail-synced&${OTTO}`, theme);
+          await railOnEngine(page);
+          await settle(page);
+          await showList(page);
+          await page.evaluate(() => {
+            type Call = { type: string };
+            const { clawtrateFixture: fixture } = window as unknown as {
+              clawtrateFixture: { invoke(command: Call): Promise<unknown> };
+            };
+            const invoke = fixture.invoke.bind(fixture);
+            fixture.invoke = async (command) =>
+              command.type === "waitingToSettle"
+                ? { count: 0, last: null, unsavedApps: 1 }
+                : invoke(command);
+          });
+          await taskMenu(page, "Certificate renewal");
+          await page.getByRole("menuitem", { name: "Delete…" }).click();
+          const dialog = page.getByRole("dialog", { name: /^Delete/ });
+          await expect(dialog).toContainText(
+            "An app made here that you haven't saved goes too, with everything kept in it.",
+          );
+          await expect(dialog).toHaveScreenshot(`rail-delete-app-dark-${size.name}.png`);
+        });
+
       for (const scene of RAIL_TASK_SCENES) {
         if (scene.darkOnly && theme !== "dark") continue;
         test(`${scene.rows}: ${scene.name}`, async ({ page }) => {
