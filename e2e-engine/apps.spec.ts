@@ -1,3 +1,4 @@
+import { startRecordingEngine } from "./recording-engine.ts";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import type { AppActivity } from "../packages/core/src/index.ts";
@@ -216,6 +217,101 @@ test("#6634: seven entries survive trying and restoring both designs, undoing a 
     await view.getByRole("button", { name: /^Workouts,/ }).click();
     await expect(entries).toHaveCount(7);
   } finally {
+    await engine.stop();
+  }
+});
+
+test("#7032: a tick on the old packing list keeps all ten ticks from the other device", async ({
+  page,
+  browser,
+}) => {
+  const html = `<input aria-label="Note"><button>Save note</button><div></div><script>
+    const field = document.querySelector("input");
+    field.value = localStorage.getItem("note") || "";
+    document.querySelector("button").onclick = () => localStorage.setItem("note",field.value);
+    const items = JSON.parse(localStorage.getItem("items") || "null") || Array(11).fill(false);
+    localStorage.setItem("items", JSON.stringify(items));
+    items.forEach((packed, i) => {
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = packed;
+      box.setAttribute("aria-label", "Item " + i);
+      box.addEventListener("change", () => {
+        items[i] = box.checked;
+        localStorage.setItem("items", JSON.stringify(items));
+      });
+      document.querySelector("div").appendChild(box);
+    });
+  </script>`;
+  const engine = await startRecordingEngine({
+    answer: () => [
+      { type: "tool", id: "pack", tool: "render_page", input: { html, title: "Packing list" } },
+      { type: "say", pieces: ["Here."] },
+    ],
+  });
+  const other = await browser.newPage();
+  try {
+    const { url } = engine;
+    const bot = await seedBot(url, "Pip", "full");
+    await seedTask(url, bot, "Trip");
+    await openTask(page, url, "Pip", "Trip");
+    const field = page.getByTestId("composer-input");
+    await field.fill("Make a packing list");
+    await field.press("Enter");
+    const sheet = page.getByTestId("interactive-page");
+    await expect(sheet.frameLocator("iframe").getByRole("checkbox")).toHaveCount(11);
+    await sheet.getByRole("button", { name: "Save as app" }).click();
+    await openTask(other, url, "Pip", "Trip");
+    const first = page.getByTestId("app-card").frameLocator("iframe");
+    const second = other.getByTestId("app-card").frameLocator("iframe");
+    const note = first.getByRole("textbox");
+    await note.fill("Still typing");
+    for (let i = 0; i < 10; i++) await second.getByRole("checkbox").nth(i).check();
+    const saved = () =>
+      seedCommand<{ values: [string, string][] }>(url, (stamp, state) => ({
+        type: "readApp",
+        appId: state.apps![0]!.id,
+        stamp,
+      })).then(({ values }) => new Map(values));
+    const items = async () => JSON.parse((await saved()).get("items")!);
+    await expect.poll(items).toEqual([...Array(10).fill(true), false]);
+    await expect(note).toHaveValue("Still typing");
+    await expect(first.locator("input:checked")).toHaveCount(0);
+    await first.getByRole("checkbox").last().check();
+    await expect.poll(items).toEqual(Array(11).fill(true));
+    await expect(second.locator("input:checked")).toHaveCount(11);
+    await expect(note).toHaveValue("Still typing");
+    await first.getByText("Save note").click();
+    await expect(first.locator("input:checked")).toHaveCount(11);
+    await expect(note).toHaveValue("Still typing");
+
+    await expect(second.getByRole("textbox")).toHaveValue("Still typing");
+    await note.fill("Mine");
+    await second.getByRole("textbox").fill("Theirs");
+    await second.getByText("Save note").click();
+    await expect.poll(async () => (await saved()).get("note")).toBe("Theirs");
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await first.getByText("Save note").click();
+    await expect(page.getByText(/last change wasn’t saved/)).toBeVisible();
+    const warned = () =>
+      page.evaluate(() =>
+        Object.keys(localStorage).some(
+          (key) =>
+            key.startsWith("clawtrate.app-writes.") &&
+            JSON.parse(localStorage.getItem(key)!).conflict,
+        ),
+      );
+    await expect.poll(warned).toBe(true);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect.poll(warned).toBe(false);
+  } finally {
+    await other.close();
     await engine.stop();
   }
 });
