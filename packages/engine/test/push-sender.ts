@@ -5,7 +5,7 @@ import { onTestFinished } from "vitest";
 
 export async function standInSender() {
   const bodies: string[] = [];
-  const told: (number | "lost")[] = [];
+  const told: (number | "lost" | Promise<void>)[] = [];
   const waiting: { count: number; resolve: () => void }[] = [];
   const server = createServer((request, response) => {
     const pieces: Buffer[] = [];
@@ -14,6 +14,7 @@ export async function standInSender() {
       bodies.push(Buffer.concat(pieces).toString("utf8"));
       const status = told.shift();
       if (status === "lost") response.destroy();
+      else if (status instanceof Promise) void status.then(() => response.end());
       else response.writeHead(status ?? 200).end();
       for (const waiter of waiting.filter(({ count }) => bodies.length >= count)) {
         waiting.splice(waiting.indexOf(waiter), 1);
@@ -36,7 +37,8 @@ export async function standInSender() {
     /** Each body as it came, in order. */
     bodies,
     /** The next request is answered `status`. */
-    answerNext: (status: 400 | 404 | 410 | 429 | 503 | "lost") => void told.push(status),
+    answerNext: (status: 400 | 404 | 410 | 429 | 503 | "lost" | Promise<void>) =>
+      void told.push(status),
     /** Resolves once `count` bodies have come. */
     received: (count: number): Promise<void> =>
       bodies.length >= count

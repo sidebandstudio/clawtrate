@@ -47,10 +47,9 @@ private struct NowProvider: TimelineProvider {
         let task = BotActivity(engineId: engine, botId: item.botId, taskId: item.taskId, turnId: item.turnId)
         let state: RunState = item.state == .working ? .working : .needsYou
         var run = working.run(task, state, since: item.since)
-        if state == .working {
-          run.asOf = working.confirmed
-          run.stale = run.expires.map { $0 <= runs.date } ?? true
-        }
+        run.asOf = working.confirmed
+        run.expires = working.expires
+        run.stale = run.expires.map { $0 <= runs.date } ?? true
         runs.rows.append(run)
       }
       if runs.rows.isEmpty, runs.idle == nil, let bot = working.idle,

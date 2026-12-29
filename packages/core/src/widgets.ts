@@ -17,6 +17,7 @@ export type WidgetSize = (typeof WIDGET_SIZES)[number];
 
 export const WIDGET_NAME_MAX_CHARS = 40;
 export const WIDGET_TEXT_MAX_CHARS = 200;
+export const WIDGET_BUTTON_CONTROLS = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u;
 export const MAX_WIDGET_DESIGN_BYTES = 16 * 1024;
 export const MAX_WIDGET_DATA_BYTES = 8 * 1024;
 /** The most blocks one size may have once its lists are filled in. */
@@ -403,6 +404,8 @@ function oneOf<T extends string>(
 function numberOf(value: unknown, where: string): number {
   const number =
     typeof value === "string" && value.trim() !== "" ? Number(value) : (value as number);
+  if (typeof number === "number" && Math.abs(number) > Number.MAX_SAFE_INTEGER)
+    fail(where, "is too large. Use a smaller number.");
   return typeof number === "number" && Number.isFinite(number)
     ? number
     : fail(where, `needs a number, and has ${JSON.stringify(value) ?? "nothing"}.`);
@@ -410,7 +413,7 @@ function numberOf(value: unknown, where: string): number {
 
 /** A moment: milliseconds since 1970, or an ISO 8601 time that says its zone. */
 export function widgetMoment(value: unknown, where: string): number {
-  if (typeof value === "number" && Number.isFinite(value) && value > 1e11) return value;
+  if (typeof value === "number" && value > 1e11 && value <= 8.64e15) return value;
   if (typeof value === "string" && /T.*(Z|[+-]\d\d:?\d\d)$/.test(value)) {
     const at = Date.parse(value);
     if (Number.isFinite(at)) return at;
@@ -602,6 +605,8 @@ function show(
       const text = fill(block.text, scopes, `${at}.text`);
       const say = fill(block.say, scopes, `${at}.say`);
       if (text === "" || say === "") return fail(at, "needs words on it and words to say.");
+      if (WIDGET_BUTTON_CONTROLS.test(text) || WIDGET_BUTTON_CONTROLS.test(say))
+        return fail(at, "needs button words without control characters.");
       // Cut short it would ask for something else.
       if (Array.from(filled(String(block.say), scopes)).length > WIDGET_TEXT_MAX_CHARS)
         return fail(`${at}.say`, `is over ${WIDGET_TEXT_MAX_CHARS} letters with its values in it.`);
@@ -675,6 +680,12 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
   if (later.length > MAX_WIDGET_MOMENTS)
     fail("later", `has more than ${MAX_WIDGET_MOMENTS} moments.`);
   let values = data.values;
+  const staleAt =
+    design.freshMinutes === undefined
+      ? undefined
+      : asOf + Math.max(5, numberOf(design.freshMinutes, "freshMinutes")) * 60_000;
+  if (staleAt !== undefined && staleAt > 8.64e15)
+    fail("freshMinutes", "is too long. Use fewer minutes.");
   const moment = (at: number): ShownMoment => ({
     at,
     sizes: Object.fromEntries(
@@ -699,9 +710,7 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
     tint: oneOf<WidgetTint>(design.tint, WIDGET_TINTS, "green", "tint"),
     fill: oneOf(design.fill, WIDGET_FILLS, "soft", "fill"),
     asOf,
-    ...(design.freshMinutes !== undefined && {
-      staleAt: asOf + Math.max(5, numberOf(design.freshMinutes, "freshMinutes")) * 60_000,
-    }),
+    ...(staleAt !== undefined && { staleAt }),
     moments,
   };
 }
@@ -723,4 +732,10 @@ function smaller(block: ShownBlock): ShownBlock {
   return "style" in block && ["hero", "figure", "headline"].includes(block.style)
     ? { ...block, style: "title" }
     : block;
+}
+
+/** Widget calls keep the id before the name in the recorded title so replacing a widget can't redirect its card. */
+export function widgetCall(title: string) {
+  const match = /^\[([^\]]+)\] (.+)$/s.exec(title);
+  return { id: match?.[1], name: match?.[2] ?? title };
 }

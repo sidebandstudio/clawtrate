@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { AppRecordsPage } from "../packages/core/src/index.ts";
-import { openTask } from "./handed.ts";
-import { startScriptEngine } from "./script-engine.ts";
+import { openSavedApp, seedApp } from "./seed-app.ts";
+import { startScriptEngine, workouts } from "./script-engine.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 
 test("#7301: a full device warns before an offline entry can be lost and keeps every entry once space returns", async ({
@@ -11,15 +11,9 @@ test("#7301: a full device warns before an offline entry can be lost and keeps e
   try {
     const { url } = engine;
     const bot = await seedBot(url, "Pip", "full");
-    await seedTask(url, bot, "Exercises");
-    await openTask(page, url, "Pip", "Exercises");
-    const field = page.getByTestId("composer-input");
-    await field.fill("Make a workout tracker");
-    await field.press("Enter");
-    const card = page.getByTestId("app-card");
-    await card.getByRole("button", { name: "Save to Apps" }).click({ timeout: 15_000 });
-    await card.getByRole("button", { name: "Open in Apps" }).click();
-    const view = page.getByTestId("apps-view");
+    const task = await seedTask(url, bot, "Exercises");
+    await seedApp(engine, bot, task, workouts(), "saved");
+    const view = await openSavedApp(page, url, "Workouts");
     const inside = view.frameLocator("iframe");
     const log = inside.getByRole("button", { name: "Log set" });
     const reps = inside.getByLabel("Reps", { exact: true });

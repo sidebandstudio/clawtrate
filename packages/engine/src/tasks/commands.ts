@@ -352,8 +352,16 @@ export const TASK_DECIDERS: Record<string, Decider> = {
       payload: { botId: task.botId },
     };
     const gone = goneHandoffs(state, [state.handoffOf(task.id)]);
+    const moved = state.widgetsFor(task.botId).some((widget) => widget.taskId === task.id)
+      ? [
+          {
+            kind: "widget.moved",
+            payload: { from: task.id, taskId: state.mainTask(task.botId)!.id },
+          },
+        ]
+      : [];
     return {
-      events: [...events, ...gone, deleted, ...notifySender(state, task.id, "gone")],
+      events: [...events, ...gone, ...moved, deleted, ...notifySender(state, task.id, "gone")],
       effects,
     };
   },

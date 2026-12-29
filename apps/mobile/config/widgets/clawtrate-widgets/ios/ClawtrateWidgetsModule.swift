@@ -68,6 +68,16 @@ public final class ClawtrateWidgetsModule: Module {
       else { BriefKeychain.delete(account) }
     }
 
+    Function("storedEngines") { () -> [String] in
+      let ids = BriefKeychain.accounts().compactMap { account -> String? in
+        let parts = account.split(separator: ".", maxSplits: 1)
+        guard parts.count == 2, ["widgets", "working", "widgetPush", "widgetSeen"].contains(String(parts[0]))
+        else { return nil }
+        return String(parts[1])
+      }
+      return Array(Set(ids))
+    }
+
     AsyncFunction("forget") { (engineId: String?) async in
       for account in BriefKeychain.accounts() {
         if ["widgets", "working", "widgetPush", "widgetSeen"].contains(where: { key in

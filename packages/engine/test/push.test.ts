@@ -65,13 +65,13 @@ const BAD_CHOICES = "Those notification choices can't be used.";
 const BAD_KEY = "That notification key can't be used.";
 
 /** A phone's key pair for its briefs, made for the test: the key it gives, and what opens a brief. */
-function phoneKey(): { key: PushKey; open(sealed: string): string } {
+function phoneKey(): { key: PushKey; open(sealed: string, compressed?: boolean): string } {
   const own = createECDH("prime256v1");
   own.generateKeys();
   const auth = randomBytes(16);
   return {
     key: { p256dh: own.getPublicKey().toString("base64url"), auth: auth.toString("base64url") },
-    open: (sealed) => openBrief(sealed, own.getPrivateKey(), auth),
+    open: (sealed, compressed) => openBrief(sealed, own.getPrivateKey(), auth, compressed),
   };
 }
 
@@ -1035,7 +1035,7 @@ describe("notifications to a closed device", () => {
         engineId: expect.any(String),
         sealed: expect.any(String),
       });
-      return JSON.parse(own.open(body.sealed!)).widgets;
+      return JSON.parse(own.open(body.sealed!, true)).widgets;
     };
     update.widget = open(0)[0].id;
     await message(me, taskId);
@@ -1049,11 +1049,15 @@ describe("notifications to a closed device", () => {
         widget: { name: "Next", moments: [{ sizes: { small: { text: "Water" } } }] },
       },
     ]);
+    await command(me, "task.delete", { taskId });
+    clock.advance(60_000);
+    await vi.waitFor(() => expect(sender.bodies).toHaveLength(3));
+    expect(open(2)[0].taskId).not.toBe(taskId);
     await command(me, "widget.remove", { widgetId: update.widget });
     await markOwn(me, mine.peer, mine.id, false);
     clock.advance(60_000);
     await settle();
-    expect(sender.bodies).toHaveLength(2);
+    expect(sender.bodies).toHaveLength(3);
     expect(sender.bodies.join("")).not.toContain("Water");
   });
 
@@ -1095,9 +1099,58 @@ describe("notifications to a closed device", () => {
         value: null,
       });
       if (!stay) await closeDevice(me, { peer, id: phone.id });
+      return peer;
     };
     return { begin, attach, sender, server, clock, record, commit, options };
   }
+
+  it("#7457: a restart waits out the phone's remaining minute before posting a change", async () => {
+    const { sender, server, clock, record, commit, options } = await activityPhone({
+      widgets: "widget",
+      key: phoneKey().key,
+    });
+    // Hold the reply past the refresh timer even if the request timeout would normally run first.
+    const after = clock.after;
+    clock.after = (ms, fn) => after(ms === 10_000 ? 90_000 : ms, fn);
+    const pending = Promise.withResolvers<void>();
+    sender.answerNext(pending.promise);
+    commit("change", {});
+    await sender.received(1);
+    commit("change", {});
+    clock.advance(60_000);
+    await settle();
+    expect(sender.bodies).toHaveLength(1);
+    pending.resolve();
+    await sender.received(2);
+    await settle();
+    await server.close();
+    await serve(record, options);
+    commit("change", {});
+    clock.advance(59_999);
+    await settle();
+    expect(sender.bodies).toHaveLength(2);
+    clock.advance(1);
+    await vi.waitFor(() => expect(sender.bodies).toHaveLength(3));
+  });
+
+  it.each(["device.push.clear", "device.push.set"])(
+    "#108: %s without a start address still ends a running activity",
+    async (command) => {
+      const { begin, attach, sender, commit } = await activityPhone();
+      const { turnId } = begin();
+      await sender.received(1);
+      const peer = await attach(turnId, "live", true);
+      const choices =
+        command === "device.push.clear" ? {} : { widgets: "widget", key: phoneKey().key };
+      expect(await ask(peer, "call", command, choices)).toEqual({ value: null });
+      commit("turn.end", { turnId, status: "finished" });
+      await vi.waitFor(() =>
+        expect(parsed(sender)).toContainEqual(
+          expect.objectContaining({ event: "end", address: "live", turnId }),
+        ),
+      );
+    },
+  );
 
   it("#108: a resumed run keeps its activity and an end during recovery reaches it", async () => {
     const { begin, attach, sender, server, clock, record, commit, options } = await activityPhone();
@@ -1205,6 +1258,8 @@ describe("notifications to a closed device", () => {
     await serve(record, options);
     commit("change", {});
     commit("turn.end", { turnId, status: "finished" });
+    await settle();
+    options.clock.advance(60_000);
     await vi.waitFor(() => expect(sender.bodies).toHaveLength(5));
     const bodies = parsed(sender);
     expect(bodies.filter((body) => body.address === ADDRESS)).toHaveLength(1);
@@ -1212,7 +1267,7 @@ describe("notifications to a closed device", () => {
       expect.objectContaining({ address: "live", event: "end", turnId }),
     );
     expect(
-      JSON.parse(key.open(bodies.find((body) => body.address === "widget")!.sealed!)),
+      JSON.parse(key.open(bodies.find((body) => body.address === "widget")!.sealed!, true)),
     ).toMatchObject({
       engineId: record.engineId,
       widgets: [],
@@ -1428,15 +1483,52 @@ describe("notifications to a closed device", () => {
       expect(sender.bodies).toHaveLength(before + 1);
       clock.advance(1);
       await vi.waitFor(() => expect(sender.bodies).toHaveLength(before + 2));
-      expect(JSON.parse(key.open(parsed(sender).at(-1)!.sealed!))).toEqual({
+      expect(JSON.parse(key.open(parsed(sender).at(-1)!.sealed!, true))).toEqual({
         engineId: record.engineId,
         sequence: record.sequence(),
+        startedAt: 0,
         widgets: widgets(),
         working: [],
       });
       await settle();
       clock.advance(60_000);
     }
+  });
+
+  it("#7457: a long chart fits and an oversized set still sends current widgets", async () => {
+    const sender = await standInSender();
+    const clock = manualClock();
+    const key = phoneKey();
+    const record = testRecord();
+    const { port } = await serve(record, { clock, push: { url: sender.url } });
+    const me = await owner(port);
+    await closedDevice(port, me, ADDRESS, { widgets: "widget", key: key.key });
+    const botId = "bot-1";
+    const taskId = await newTask(me, botId);
+    const make = (name: string, labels: string[]) => {
+      const design = { name, sizes: { small: { type: "chart", points: "{points}" } } };
+      const values = { points: labels.map((label, i) => [label, i]) };
+      const later = Array.from({ length: 16 }, (_, i) => ({ at: 2e12 + i, values: {} }));
+      const payload = { botId, taskId, design, data: { values, later } };
+      expect(
+        record.commit({ id: String(++ids), kind: "widget.make", payload, at: clock.now() }).receipt
+          .error,
+      ).toBeNull();
+    };
+    make("First", Array(120).fill("Monday morning"));
+    await vi.waitFor(() => expect(sender.bodies).toHaveLength(1));
+    const read = () => JSON.parse(key.open(parsed(sender).at(-1)!.sealed!, true)).widgets;
+    expect(read()[0].widget.moments).toHaveLength(17);
+    for (let i = 0; i < 11; i++)
+      make(
+        String(i),
+        Array.from({ length: 120 }, () => randomBytes(40).toString("base64url")),
+      );
+    clock.advance(60_000);
+    await vi.waitFor(() => expect(sender.bodies).toHaveLength(2));
+    expect(read()[0].widget.name).toBe("First");
+    expect(read()[0].widget.moments).toHaveLength(1);
+    expect(read().length).toBeLessThan(12);
   });
 
   it("#7457: clearing or revoking a phone cancels its pending widget timer", async () => {
@@ -1540,7 +1632,8 @@ describe("notifications to a closed device", () => {
     };
     const working = async (count: number) => {
       await sender.received(count);
-      return JSON.parse(open(parsed(sender)[count - 1]!.sealed!)).working;
+      await settle();
+      return JSON.parse(open(parsed(sender)[count - 1]!.sealed!, true)).working;
     };
 
     // It ends on a phone that showed it, however short it was.
