@@ -429,7 +429,8 @@ describe("#7366: a notification chosen while its computer reconnects", () => {
     });
     const there = (next: NoticeState) => {
       clients.get("there")!.state = next;
-      app.notifications.update({ ...next, botHomeId: "there" }, false);
+      const current = { ...next, botHomeId: "there" };
+      app.notifications.update(current, false);
     };
     there(state([task(A), task(B)], "other"));
     there(state([task(A, { status: "failed" }), task(B, { status: "failed" })], "other"));
