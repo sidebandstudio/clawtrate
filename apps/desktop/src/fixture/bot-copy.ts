@@ -309,6 +309,15 @@ export function botCopyCommands(params: BotCopyParams) {
               ? "offered"
               : "refused",
         defaultModel: "openai/gpt-5.5",
+        // The engine names the agent an imported bot would run on.
+        ...(get().connection.engine === true && {
+          runsOn: {
+            agent: "codex",
+            ...(command.model?.startsWith("openai/")
+              ? { model: command.model.slice("openai/".length), effort: command.effort }
+              : { model: null, effort: null }),
+          },
+        }),
       });
     if (command.type === "importBot") {
       const state = get();
