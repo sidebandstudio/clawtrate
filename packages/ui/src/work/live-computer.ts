@@ -1,4 +1,4 @@
-// What the chat's row says of a bot that uses the Mac (#7267): one word, from what the engine says
+// What the chat's row says of a bot that uses the Mac (#7267): a short status, from what the engine says
 // of the session and of each picture. Nothing here is read from a message or a call's words.
 
 import type { MacView, Run, Step, Task } from "@clawtrate/core";
@@ -6,12 +6,24 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { StatusLineView } from "../live.ts";
 import { readIdSet, readPreference, writePreference } from "../preferences.ts";
 
-export type ComputerWord = "Looking" | "Working" | "Waiting" | "Paused" | "Stopped";
+type SessionWord =
+  | "Waiting"
+  | "Paused"
+  | "Mac in use"
+  | "Needs Accessibility"
+  | "Needs Screen Recording";
+export type ComputerWord =
+  | SessionWord
+  | "Looking"
+  | "Working"
+  | "Stopped"
+  | "Mac is locked"
+  | "No display";
 
 /** What the record and the engine's row of the task say. */
 export type ComputerSession = {
   /** Known without a picture; otherwise the picture's answer says what the bot does. */
-  word: "Waiting" | "Paused" | null;
+  word: SessionWord | null;
   /** It waits for the person: amber. While they use that Mac themselves it is not. */
   needsYou: boolean;
   /** The bot's first call of other work since it last used the Mac. */
@@ -38,11 +50,15 @@ export function computerSession(
   // The person answers a question where the bot is: asking one is no other work.
   const next =
     last < 0 ? undefined : tools.slice(last + 1).find((step) => step.engineTool !== "ask_question");
-  const needsYou = status.state === "waiting" || task.macNeeds !== undefined;
-  const waits = needsYou || status.waitsForAnother === true;
+  let word: SessionWord | null = null;
+  if (status.state === "waiting" || status.waitsForAnother) word = "Waiting";
+  else if (task.macNeeds === "recording") word = "Needs Screen Recording";
+  else if (task.macNeeds === "accessibility") word = "Needs Accessibility";
+  else if (task.macPaused) word = "Paused";
+  else if (task.personAtMac) word = "Mac in use";
   return {
-    word: waits ? "Waiting" : task.macPaused ? "Paused" : task.personAtMac ? "Waiting" : null,
-    needsYou,
+    word,
+    needsYou: status.state === "waiting" || (word !== "Waiting" && task.macNeeds !== undefined),
     other: next ? (next.toolCallId ?? next.id) : null,
   };
 }
@@ -56,9 +72,11 @@ export function computerWord(
   session: ComputerSession,
   view: MacView | null,
 ): { word: ComputerWord; needsYou: boolean } {
-  if (session.word === "Waiting") return { word: "Waiting", needsYou: session.needsYou };
-  if (session.word === "Paused" || view?.control) return { word: "Paused", needsYou: false };
-  if (showsNothing(view)) return { word: "Waiting", needsYou: true };
+  if (view?.status === "locked") return { word: "Mac is locked", needsYou: true };
+  if (view?.status === "display") return { word: "No display", needsYou: true };
+  if (view?.status === "recording") return { word: "Needs Screen Recording", needsYou: true };
+  if (view?.control && session.word !== "Waiting") return { word: "Paused", needsYou: false };
+  if (session.word) return { word: session.word, needsYou: session.needsYou };
   // Only what the engine says is a look. All else the bot does, writing too, is work.
   return { word: view?.looks ? "Looking" : "Working", needsYou: false };
 }
@@ -68,7 +86,6 @@ export const LIVE_COMPUTER_WORDS = {
   hide: "Hide the picture in this chat",
   show: "Show the picture",
   using: (bot: string, mac: string) => `${bot} is using ${mac}.`,
-  waits: (bot: string) => `${bot} is waiting for you.`,
   yours: "Paused. You have control.",
   others: (bot: string, mac: string) => `${bot} is paused on ${mac}.`,
   back: (bot: string) => `${bot} has control again.`,

@@ -80,14 +80,18 @@ describe("#7267: the bot's session on the Mac in its chat", () => {
       expect(session(USES, running(undefined, state))).toBeNull();
   });
 
-  it("#7267: Waiting needs the person for a card or a permission, and not while they use that Mac themselves", () => {
+  it("#7267: Waiting is for a question or approval, and Mac in use needs no answer", () => {
     expect(session(USES, running(), { state: "waiting" })).toMatchObject({
       word: "Waiting",
       needsYou: true,
     });
-    expect(session({ ...USES, macNeeds: "recording" })).toMatchObject({ needsYou: true });
+    expect(session({ ...USES, macNeeds: "recording" })).toMatchObject({
+      word: "Needs Screen Recording",
+      needsYou: true,
+    });
+    expect(session({ ...USES, macNeeds: "accessibility" })?.word).toBe("Needs Accessibility");
     expect(session({ ...USES, personAtMac: true })).toMatchObject({
-      word: "Waiting",
+      word: "Mac in use",
       needsYou: false,
     });
     // Another person's to answer.
@@ -113,8 +117,11 @@ describe("#7267: the bot's session on the Mac in its chat", () => {
     expect(word(frame({ looks: true })).word).toBe("Looking");
     expect(word(frame()).word).toBe("Working");
     expect(word(frame({ control: true, looks: true })).word).toBe("Paused");
-    for (const status of ["locked", "display", "recording"] as const)
-      expect(word(none(status))).toEqual({ word: "Waiting", needsYou: true });
+    expect(word(none("display"))).toEqual({ word: "No display", needsYou: true });
+    expect(word(none("recording"))).toEqual({ word: "Needs Screen Recording", needsYou: true });
+    const busy = session({ ...USES, personAtMac: true })!;
+    expect(word(frame(), busy)).toEqual({ word: "Mac in use", needsYou: false });
+    expect(word(none("locked"), busy)).toEqual({ word: "Mac is locked", needsYou: true });
   });
 });
 
@@ -313,12 +320,12 @@ describe("#7267: the row", () => {
     expect(r.word()).toBe("Waiting");
   });
 
-  it("#7267: with a locked screen only the word is left", () => {
+  it("#7267: a lock removes the picture and announces the reason", () => {
     const r = row();
     r.sees(frame());
     r.sees(none("locked"));
-    expect([r.pictures(), r.word(), r.line()]).toEqual([0, "Waiting", false]);
-    expect(said.at(-1)).toBe(W.waits("Otto"));
+    expect([r.pictures(), r.word(), r.line()]).toEqual([0, "Mac is locked", false]);
+    expect(said.at(-1)).toContain("Mac is locked");
   });
 
   it("#7267: hidden in this chat it asks for no picture, and one press brings it back", () => {

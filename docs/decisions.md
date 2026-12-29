@@ -577,7 +577,7 @@ A picture drawn in the conversation, a bot's or one a person sent, has a menu on
 
 ## The live picture in the chat
 
-While a bot uses the Mac, its chat shows a small live picture and one word in the running line's place (#7267; `packages/ui/src/work/LiveComputer.tsx`).
+While a bot uses the Mac, its chat shows a small live picture and a short status in the running line's place (#7267; `packages/ui/src/work/LiveComputer.tsx`).
 
 - **A person sees what their bot sees, while it sees it.** The picture comes only once the bot itself was given one in this run (`sawMac`), and goes with Stop, a locked screen, ten seconds of other work and the end of the run. Opening a chat is no reason to look. Each picture belongs to one connection and one chat, and to the run it was asked for in, and none is asked for while nobody can see it.
 - **It shows by itself on the owner's paired Mac too.** A bot often works on a Mac without a screen, and there the picture is the only way to see it. Who may ask for it is the engine's rule for `computer.view`, unchanged.

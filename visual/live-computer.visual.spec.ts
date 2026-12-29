@@ -39,6 +39,35 @@ const countAsks = (page: Page) =>
 const asks = (page: Page) =>
   page.evaluate(() => (window as unknown as { asks: { full: boolean; out: number }[] }).asks);
 
+test.describe("The live picture in a narrow chat", () => {
+  test.use(contextFor({ name: "phone", width: 320, height: 844, phone: true }));
+  test("#7267: below 360 pixels the state sits under the picture and clears Hide", async ({
+    page,
+  }) => {
+    for (const [mac, word] of [
+      ["waiting", "Waiting"],
+      ["person", "Mac in use"],
+    ] as const) {
+      await open(page, mac);
+      const button = row(page, word);
+      await expect(button).toBeVisible();
+      for (const width of [320, 359, 360]) {
+        await page.setViewportSize({ width, height: 844 });
+        const thumbnail = await button.locator(".mac-thumbnail").boundingBox();
+        const state = await button.locator(".live-mac-state").boundingBox();
+        const hide = await page
+          .getByRole("button", { name: "Hide the picture in this chat" })
+          .boundingBox();
+        expect(state!.x + state!.width).toBeLessThan(hide!.x);
+        if (width === 320)
+          await picture(page.getByTestId("live-mac"), `live-computer-${mac}-dark-320.png`);
+        if (width < 360) expect(state!.y).toBeGreaterThanOrEqual(thumbnail!.y + thumbnail!.height);
+        else expect(state!.x).toBeGreaterThanOrEqual(thumbnail!.x + thumbnail!.width);
+      }
+    }
+  });
+});
+
 for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
   for (const theme of THEMES)
     test.describe(`The live picture in the chat at ${size.name}, ${theme}`, () => {
@@ -48,9 +77,9 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
         ["working", "Working"],
         ["writing", "Working"],
         ["waiting", "Waiting"],
-        ["person", "Waiting"],
+        ["person", "Mac in use"],
         ["paused", "Paused"],
-        ["locked", "Waiting"],
+        ["locked", "Mac is locked"],
       ] as const)
         test(`#7267: ${mac}: the row says ${word}, in the running line's place`, async ({
           page,
@@ -58,6 +87,9 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
           await open(page, mac, "", theme);
           await expect(row(page, word)).toBeVisible();
           await expect(row(page, word).locator("img")).toHaveCount(mac === "locked" ? 0 : 1);
+          if (mac === "locked") await expect(row(page, word)).toHaveAttribute("data-tone", "warn");
+          if (mac === "person")
+            await expect(page.getByTestId("live-mac")).toHaveAttribute("data-tone", "muted");
           await expect(page.getByTestId("status-line")).toHaveCount(0);
           if (mac === "writing")
             await expect(
@@ -134,8 +166,10 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
         page.evaluate(
           async ({ what, at }) => {
             document.querySelector<HTMLElement>(what)!.click();
-            await new Promise((resolve) => setTimeout(resolve, 0));
+            await Promise.resolve();
             const [way] = document.querySelector(".mac-picture")!.getAnimations();
+            // reverse() applies its pending playback rate when the animation is ready.
+            await way!.ready;
             const was = Number(way!.currentTime);
             way!.pause();
             if (at !== null) way!.currentTime = at;
@@ -192,7 +226,7 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
       await expect(panel.locator(".mac-display")).toBeFocused();
       for (const key of ["b", "Space", "c", "Enter"]) await page.keyboard.press(key);
       await expect(panel).toBeVisible();
-      await expect(page.getByLabel("Message Otto", { exact: true })).toHaveValue("");
+      await expect(page.getByTestId("composer-input")).toHaveValue("");
       await page.keyboard.press("Escape");
       await expect(panel).toHaveCount(0);
     });
@@ -217,10 +251,10 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
       // A space presses no button, and a Return sends nothing.
       for (const key of ["b", "Space", "c", "Enter"]) await page.keyboard.press(key);
       await expect(panel).toBeVisible();
-      await expect(page.getByLabel("Message Otto", { exact: true })).toHaveValue("");
+      await expect(page.getByTestId("composer-input")).toHaveValue("");
       await page.keyboard.press("Escape");
       await expect(panel).toHaveCount(0);
-      await expect(page.getByLabel("Message Otto", { exact: true })).toHaveValue("");
+      await expect(page.getByTestId("composer-input")).toHaveValue("");
     });
 
     test("#7267: under reduced motion the view opens and closes at once", async ({ page }) => {
@@ -229,8 +263,17 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
       const moving = () =>
         page.evaluate(() => document.querySelector(".mac-picture")?.getAnimations().length ?? null);
       expect(await moving()).toBe(0);
-      await full(page).getByRole("button", { name: "Back" }).click();
-      expect(await moving()).toBeNull();
+      // The dialog closes immediately. Its close event removes the picture on a later turn.
+      const openAfterBack = await full(page)
+        .getByRole("button", { name: "Back" })
+        .evaluate((back) => {
+          if (!(back instanceof HTMLButtonElement)) throw new Error("Back must be a button");
+          const dialog = back.closest("dialog")!;
+          back.click();
+          return dialog.open;
+        });
+      expect(openAfterBack).toBe(false);
+      await expect.poll(moving).toBeNull();
       await expect(full(page)).toBeHidden();
     });
 

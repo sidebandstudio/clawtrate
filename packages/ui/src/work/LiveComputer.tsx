@@ -1,4 +1,4 @@
-// The chat's row while its bot uses the Mac (#7267): a small live picture and one word, in the
+// The chat's row while its bot uses the Mac (#7267): a small live picture and its status, in the
 // running line's place. A press opens the full view. There is no frame without a picture.
 
 import type { Bot, Run } from "@clawtrate/core";
@@ -164,7 +164,12 @@ export function LiveComputer({
 
   // What a screen reader hears. Looking and Working are only in the row's name.
   const yours = !!view?.control && !view.occupied;
-  const saying = useRef({ using: false, paused: false, waits: false });
+  const saying = useRef<{ using: boolean; paused: boolean; reason: ComputerWord | null }>({
+    using: false,
+    paused: false,
+    reason: null,
+  });
+  const status = said?.word;
   useEffect(() => {
     // How the run ends is said by the run itself.
     if (!announce || ended || stopping) return;
@@ -172,20 +177,21 @@ export function LiveComputer({
     if (!session) {
       if (!was.using) return;
       announce(W.done(bot.name, mac));
-      saying.current = { using: false, paused: false, waits: false };
+      saying.current = { using: false, paused: false, reason: null };
       return;
     }
     // Nothing new is said of a Mac this row doesn't see now.
     const sees = drawn && seen !== null;
-    const paused = sees && said?.word === "Paused";
+    const paused = sees && status === "Paused";
     // The run's own words already say that it waits for an answer.
-    const waits = nothing && said?.word === "Waiting" && session.word === null;
+    const reason =
+      sees && status && !isQuick(status) && !paused && status !== "Waiting" ? status : null;
     if (sees && !was.using) announce(W.using(bot.name, mac));
     if (paused && !was.paused) announce(yours ? W.yours : W.others(bot.name, mac));
+    else if (reason && reason !== was.reason) announce(`${reason}.`);
     else if (!paused && was.paused && sees) announce(W.back(bot.name));
-    else if (waits && !was.waits) announce(W.waits(bot.name));
-    saying.current = { using: was.using || sees, paused: sees ? paused : was.paused, waits };
-  }, [announce, ended, stopping, drawn, said?.word, nothing, seen, session, yours, bot.name, mac]);
+    saying.current = { using: was.using || sees, paused: sees ? paused : was.paused, reason };
+  }, [announce, ended, stopping, drawn, status, seen, session, yours, bot.name, mac]);
 
   // Hide and Show the picture take each other's place: focus goes along.
   useEffect(() => {
@@ -231,7 +237,13 @@ export function LiveComputer({
     "aria-label": W.row(bot.name, mac, word),
     onClick: (event: { currentTarget: HTMLElement }) => press(event.currentTarget, "chat"),
   };
-  const tone = said?.needsYou ? "warn" : isQuick(word) ? "live" : undefined;
+  const tone = said?.needsYou
+    ? "warn"
+    : isQuick(word)
+      ? "live"
+      : word === "Mac in use"
+        ? "muted"
+        : undefined;
   return (
     <>
       <div ref={root}>
