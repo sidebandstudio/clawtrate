@@ -7,6 +7,7 @@ import {
   RecordTooNewError,
   SCHEMA_VERSION,
 } from "../src/index.ts";
+import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { startReplyCleanup } from "../src/log.ts";
 import { manualClock } from "./socket.ts";
 import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
@@ -89,20 +90,31 @@ describe("old partial replies", () => {
     commit("message.send", { taskId, text: "Hello", call: { id: callId } });
     const turnId = record.snapshot(taskId).turns[0]!.id;
     commit("turn.begin", { turnId });
-    const piece = (messageId: string, whole = false, at = 3100) =>
-      commit("turn.message", { turnId, messageId, text: `word ${n}`, whole }, at);
+    const piece = (messageId: string, whole = false, at = 3100, text = "a".repeat(n)) =>
+      commit("turn.message", { turnId, messageId, text, whole }, at);
     const idle = () => db.exec("UPDATE effects SET status = 'succeeded'");
-    return { record, db, taskId, turnId, clock, commit, piece, idle };
+    return { path, record, db, taskId, turnId, callId, clock, commit, piece, idle };
   }
 
   it("#7209: keeps a day's pieces, incomplete answers and the only copy of an interrupted reply", () => {
     const { record, db, taskId, turnId, clock, commit, piece, idle } = reply();
+    piece("saved", false, 3098);
     const old = piece("saved", false, 3099);
     piece("saved");
     piece("saved", true);
     piece("interrupted", false, 3000);
+    piece("interrupted", false, 3000);
+    piece("cut", false, 3000, "A");
+    piece("cut", false, 3000, "A longer answer");
+    piece("cut", false, 3000, "A draft");
+    piece("cut", true, 3000, "A reply");
+    piece("edited", false, 3000, "A");
+    piece("edited", false, 3000, "A\0draft");
+    piece("edited", true, 3000, "A\0reply");
+    piece("missing", false, 3000);
     piece("missing", false, 3000);
     piece("missing", true);
+    piece("different", false, 3000);
     piece("different", false, 3000);
     piece("different", true);
     commit("turn.end", { turnId, status: "stopped" });
@@ -111,7 +123,7 @@ describe("old partial replies", () => {
       "whole",
     );
     db.exec("UPDATE messages SET status = 'streaming' WHERE id = 'missing'");
-    db.exec("UPDATE messages SET text = 'changed' WHERE id = 'different'");
+    db.exec("UPDATE messages SET text = text || '!' WHERE id = 'different'");
     idle();
     const before = record.eventsAfter(0);
     const stop = startReplyCleanup(db, { ...clock, now: () => EVENT_RETENTION_MS + 3100 });
@@ -123,12 +135,71 @@ describe("old partial replies", () => {
     expect(record.follow({ taskId, after: old.events[0]!.sequence }).mode).toBe("events");
   });
 
+  it("#7209: reopening with the previous engine's cursor keeps the reply time and playback mark", () => {
+    const { path, record, db, taskId, callId, clock, commit, piece, idle } = reply();
+    const before = record.snapshot(taskId);
+    const held = fromSnapshot({ ...before, task: before.task!, t: "task.snapshot", taskId });
+    piece("reply", false, 3100, "First");
+    piece("reply", false, 3200, "First words");
+    commit("call.heard", { callId, messageId: "reply", upTo: 8 }, 3250);
+    piece("reply", true, 3300, "First words here.");
+    idle();
+    const heard = applyEvents(held, record.eventsAfter(held.sequence, { taskId }));
+    expect(heard.messages.at(-1)).toMatchObject({ createdAt: 3100, heardUpTo: 8 });
+    const stop = startReplyCleanup(db, clock);
+    for (let i = 0; i < 20; i++) clock.advance(2 * EVENT_RETENTION_MS);
+    stop();
+    record.close();
+    // The parent engine's follow reads only the global mark. Reopen without the new metadata.
+    db.exec("DELETE FROM meta WHERE key LIKE 'reply_pieces_through:%'");
+    const back = testRecord(path);
+    const result = back.follow({ taskId, after: held.sequence });
+    if (result.mode !== "events") throw new Error("Expected a short catch-up");
+    expect(result.events.filter((e) => e.kind === "bot.message")).toHaveLength(2);
+    expect(applyEvents(held, result.events)).toEqual(heard);
+  });
+
+  it("#7209: a restart resumes a long scan without taking a shortcut through new replies", () => {
+    const { db, clock, piece, idle } = reply();
+    piece("older");
+    piece("older");
+    piece("older", true);
+    idle();
+    db.exec(`WITH RECURSIVE more(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM more WHERE n < 1100)
+      INSERT INTO events (event_id, command_id, kind, occurred_at, payload_json)
+      SELECT 'extra-' || n, 'command-1', 'unrelated', 0, '{}' FROM more`);
+    const checkpoint = () =>
+      db.prepare("SELECT value FROM meta WHERE key = 'reply_cleanup_before'").get();
+    const stop = startReplyCleanup(db, clock);
+    clock.advance(2 * EVENT_RETENTION_MS);
+    for (let n = 0; n < 1100 && !checkpoint(); n++) clock.advance(250);
+    expect(checkpoint()).toBeDefined();
+    stop();
+    piece("newer");
+    piece("newer");
+    piece("newer", true);
+    const restart = startReplyCleanup(db, clock);
+    clock.advance(60_000);
+    for (let n = 0; n < 100 && checkpoint(); n++) clock.advance(250);
+    expect(checkpoint()).toBeUndefined();
+    restart();
+    const kept = db
+      .prepare(`SELECT json_extract(payload_json, '$.messageId') AS id FROM events
+      WHERE kind = 'bot.message' AND json_extract(payload_json, '$.status') = 'streaming'
+      ORDER BY sequence`)
+      .all();
+    expect(kept.map((row) => row.id)).toEqual(["older", "newer", "newer"]);
+  });
+
   it("#7209: pauses between batches and during work, and loses no receipt or cursor on interruption", () => {
     const { record, db, taskId, clock, piece, idle } = reply();
     const pieces = Array.from({ length: 72 }, () => piece("reply"));
     const other = taskIdOf(createTask(record, "other"));
     piece("reply", true);
     const last = pieces.at(-1)!.events[0]!.sequence;
+    const mark = () =>
+      db.prepare("SELECT value FROM meta WHERE key = ?").get(`reply_pieces_through:${taskId}`)
+        ?.value;
     const before = record.snapshot(taskId);
     expect(before.messages[1]?.call?.id).toBe(before.calls[0]!.id);
     const receipts = () => db.prepare("SELECT * FROM receipts ORDER BY command_id").all();
@@ -148,30 +219,32 @@ describe("old partial replies", () => {
     for (let i = 0; i < 10 && !interrupted; i++) clock.advance(60_000);
     expect(interrupted).toBe(1);
     expect(kept()).toBe(pieces.length);
-    expect(record.follow({ taskId, after: 0 }).mode).toBe("events");
+    expect(mark()).toBeUndefined();
     db.exec("DROP TRIGGER full");
+    // A retry scheduled for next week leaves the worker free today.
+    db.exec("UPDATE effects SET status = 'pending', available_at = 604800000");
     for (let i = 0; i < 100 && kept() === pieces.length; i++) clock.advance(60_000);
     const left = kept();
     expect(pieces.length - left).toBeGreaterThan(0);
     expect(pieces.length - left).toBeLessThanOrEqual(8);
-    db.exec("UPDATE effects SET status = 'pending'");
+    db.exec("UPDATE effects SET status = 'pending', available_at = 0");
     clock.advance(60_000);
     expect(kept()).toBe(left);
     stop();
     idle();
     clock.advance(EVENT_RETENTION_MS);
     expect(kept()).toBe(left);
-    expect(record.follow({ taskId, after: last - 1 }).mode).toBe("snapshot");
+    expect(mark()).toBe(String(last));
     const restart = startReplyCleanup(db, clock);
     for (let i = 0; i < 100; i++) clock.advance(60_000);
     restart();
-    expect(kept()).toBe(0);
-    expect(record.follow({ taskId, after: last - 1 }).mode).toBe("snapshot");
+    expect(kept()).toBe(1);
+    expect(mark()).toBe(String(last));
     expect(record.follow({ taskId, after: last }).mode).toBe("events");
     expect(record.follow({ taskId: other, after: 0 }).mode).toBe("events");
     expect(record.snapshot(taskId)).toEqual(before);
     expect(record.view((state) => state.newsAfter(taskId, last))).toBe(true);
-    const receipt = pieces[0]!.receipt;
+    const receipt = pieces[1]!.receipt;
     expect(
       record.commit({ id: receipt.commandId, kind: "turn.message", payload: {}, at: clock.now() }),
     ).toEqual({ committed: false, receipt, events: [] });

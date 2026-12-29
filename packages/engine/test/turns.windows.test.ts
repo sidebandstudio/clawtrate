@@ -320,30 +320,15 @@ describe("turns", () => {
       const peer = await owner(started.port, null);
       peer.send({ t: "follow", stream: "task", taskId, after, limit: 1 });
       const latest = await peer.next();
-      expect(latest.t).toBe("task.snapshot");
-      expect(latest).toMatchObject({
-        earlier: true,
-        messages: [
-          { text: pieces.join(""), status: "whole", createdAt: before.messages[1]!.createdAt },
-        ],
-      });
-      peer.send({
-        t: "read",
-        id: "older",
-        kind: "task.history",
-        payload: { taskId, before: before.messages[1]!.id },
-      });
-      const older = await peer.next();
-      expect(older.value).toMatchObject({
-        messages: [{ text: "Hello", role: "person" }],
-        earlier: false,
-      });
+      expect(latest.t).toBe("task.events");
+      const replies = (frame: typeof latest) =>
+        (frame.events as StoredEvent[])
+          .filter((e) => e.kind === "bot.message")
+          .map((e) => e.payload.text);
+      expect(replies(latest)).toEqual([pieces.join("")]);
       const phone = await owner(started.port);
       phone.send({ t: "follow", stream: "task", taskId, after: 0 });
-      expect(await phone.next()).toMatchObject({
-        t: "task.snapshot",
-        messages: [{ text: "Hello" }, { text: pieces.join(""), status: "whole" }],
-      });
+      expect(replies(await phone.next())).toEqual([partials[0]!.payload.text, pieces.join("")]);
     } finally {
       await started.close();
     }
@@ -355,9 +340,9 @@ describe("turns", () => {
     expect(reopened.eventsAfter(0, { taskId })).toEqual(
       original
         .eventsAfter(0, { taskId })
-        .filter((event) => !partials.some((p) => p.sequence === event.sequence)),
+        .filter((event) => !partials.slice(1).some((p) => p.sequence === event.sequence)),
     );
-    expect(reopened.follow({ taskId, after }).mode).toBe("snapshot");
+    expect(reopened.follow({ taskId, after }).mode).toBe("events");
     expect(reopened.follow({ taskId, after: partials.at(-1)!.sequence }).mode).toBe("events");
     expect(
       reopened.commit({

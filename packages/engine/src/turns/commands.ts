@@ -2607,6 +2607,7 @@ const RUNNER: Record<string, Decider> = {
       turnId: turn.id,
       text: String(command.payload.text ?? ""),
       status: command.payload.whole === true ? "whole" : "streaming",
+      ...(command.payload.unfinished === true && { unfinished: true }),
       ordinal: known?.ordinal ?? nextOrdinal(state, turn.taskId),
       ...(callsBefore === undefined ? {} : { callsBefore }),
       ...(call === undefined ? {} : { call: { id: call } }),

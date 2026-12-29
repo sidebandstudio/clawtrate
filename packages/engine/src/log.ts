@@ -1,6 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
 import { pageCalls } from "./calls/record.ts";
-import { hasUnsettled } from "./effects.ts";
 import { readMeta, transaction, writeMeta } from "./schema.ts";
 import { stmt } from "./statements.ts";
 import { stateView, toMessages } from "./state.ts";
@@ -246,12 +245,7 @@ export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snap
  */
 export function follow(db: DatabaseSync, cursor: FollowCursor): FollowResult {
   const gone = db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(cursor.taskId) === undefined;
-  if (
-    gone ||
-    cursor.after < prunedThrough(db) ||
-    cursor.after < partialRepliesThrough(db, cursor.taskId) ||
-    cursor.after > headSequence(db)
-  ) {
+  if (gone || cursor.after < prunedThrough(db) || cursor.after > headSequence(db)) {
     return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId, cursor.limit) };
   }
   const gap = db
@@ -288,38 +282,60 @@ export function prune(db: DatabaseSync, now: number): number {
 }
 
 /**
- * Walk backwards so a piece never needs a search for its final event. Keep only the ids and
- * sequences for turns whose beginning we haven't reached yet. A stopped turn can make the row
- * whole without a final event, so require both, in the transaction that saves the follow cursor.
+ * Walk backwards from each final reply. Leave a piece in place until we see an earlier one.
+ * The first creates the message, with its time and call, before any playback marks. Keeping it
+ * lets even an older engine replay the remaining events without replacing a window's older pages.
+ * A stopped turn can make the row whole without a final event, so require both.
  */
 export function startReplyCleanup(db: DatabaseSync, clock: TurnClock): () => void {
-  const whole = new Map<string, Map<string, number>>();
-  let before = Number.MAX_SAFE_INTEGER;
+  type Reply = { task: string; final: number; piece?: number };
+  const whole = new Map<string, Map<string, Reply>>();
+  const progress = "reply_cleanup_before";
+  let before: number | undefined;
+  let scanned = 0;
   const step = () => {
     // Check the budget between single rows, including events unrelated to replies.
     const until = performance.now() + 3;
     const cutoff = clock.now() - EVENT_RETENTION_MS;
+    before ??= Number(readMeta(db, progress) ?? Number.MAX_SAFE_INTEGER);
     const previous = stmt(
       db,
-      `SELECT sequence, task_id, kind, occurred_at,
+      `SELECT sequence, task_id, kind,
       CASE WHEN kind IN ('bot.message', 'turn.began') AND json_valid(payload_json)
         THEN json_extract(payload_json, '$.turnId', '$.messageId', '$.status') END AS ids
       FROM events WHERE sequence < ? ORDER BY sequence DESC LIMIT 1`,
     );
-    const remove = db.prepare(`DELETE FROM events WHERE sequence = ? AND EXISTS (
-      SELECT 1 FROM messages m JOIN events e ON e.task_id = m.task_id
-      WHERE m.task_id = ? AND m.turn_id = ? AND m.id = ? AND m.role = 'bot' AND m.status = 'whole'
-        AND e.sequence = ? AND e.kind = 'bot.message'
-        AND json_extract(e.payload_json, '$.turnId') = m.turn_id
-        AND json_extract(e.payload_json, '$.messageId') = m.id
-        AND json_extract(e.payload_json, '$.status') = 'whole'
-        AND json_extract(e.payload_json, '$.text') = m.text)`);
+    // Compare bytes, including embedded zeros. A remote computer may have cut its last frame
+    // shorter than an earlier piece even on records made before it could say so.
+    const remove = db.prepare(`DELETE FROM events WHERE sequence = ? AND occurred_at < ?
+      AND kind = 'bot.message' AND json_extract(payload_json, '$.status') = 'streaming'
+      AND json_type(payload_json, '$.text') = 'text'
+      AND EXISTS (
+        SELECT 1 FROM messages m JOIN events e ON e.task_id = m.task_id
+        WHERE m.task_id = events.task_id AND m.turn_id = json_extract(events.payload_json, '$.turnId')
+          AND m.id = json_extract(events.payload_json, '$.messageId') AND m.role = 'bot' AND m.status = 'whole'
+          AND e.sequence = ? AND e.kind = 'bot.message'
+          AND json_extract(e.payload_json, '$.turnId') = m.turn_id
+          AND json_extract(e.payload_json, '$.messageId') = m.id
+          AND json_extract(e.payload_json, '$.status') = 'whole'
+          AND json_type(e.payload_json, '$.unfinished') IS NULL
+          AND json_extract(e.payload_json, '$.text') = m.text
+          AND substr(CAST(m.text AS BLOB), 1, length(CAST(json_extract(events.payload_json, '$.text') AS BLOB)))
+            = CAST(json_extract(events.payload_json, '$.text') AS BLOB))`);
     let removed = 0;
     for (let n = 0; n < 64 && removed < 8; n++) {
       if (n > 0 && performance.now() >= until) break;
       const row = previous.get(before);
-      if (!row) return false;
+      if (!row) {
+        db.prepare("DELETE FROM meta WHERE key = ?").run(progress);
+        return false;
+      }
       before = Number(row.sequence);
+      // Resume with no remembered replies. Any one straddling a restart waits for another pass.
+      if (++scanned === 1024) {
+        writeMeta(db, progress, before);
+        scanned = 0;
+      }
       if (typeof row.ids !== "string" || typeof row.task_id !== "string") continue;
       const [turn, message, status] = JSON.parse(row.ids) as unknown[];
       if (typeof turn !== "string") continue;
@@ -328,16 +344,19 @@ export function startReplyCleanup(db: DatabaseSync, clock: TurnClock): () => voi
         continue;
       }
       if (typeof message !== "string") continue;
+      const task = row.task_id;
       if (status === "whole") {
-        const replies = whole.get(turn) ?? new Map<string, number>();
-        replies.set(message, before);
+        const replies = whole.get(turn) ?? new Map<string, Reply>();
+        replies.set(message, { task, final: before });
         whole.set(turn, replies);
-      } else if (status === "streaming" && Number(row.occurred_at) < cutoff) {
-        const final = whole.get(turn)?.get(message);
-        const task = row.task_id;
-        if (final === undefined || final <= before) continue;
-        if (!remove.run(before, task, turn, message, final).changes) continue;
-        if (before > partialRepliesThrough(db, task)) writeMeta(db, partialReplyKey(task), before);
+      } else if (status === "streaming") {
+        const reply = whole.get(turn)?.get(message);
+        if (!reply || reply.task !== task) continue;
+        const piece = reply.piece;
+        reply.piece = before;
+        if (piece === undefined || piece <= before || piece >= reply.final) continue;
+        if (!remove.run(piece, cutoff, reply.final).changes) continue;
+        if (piece > partialRepliesThrough(db, task)) writeMeta(db, partialReplyKey(task), piece);
         removed++;
       }
     }
@@ -348,7 +367,12 @@ export function startReplyCleanup(db: DatabaseSync, clock: TurnClock): () => voi
   const look = () => {
     let delay = minute;
     try {
-      if (hasUnsettled(db)) {
+      const busy = stmt(
+        db,
+        `SELECT 1 FROM effects WHERE status IN ('pending', 'running')
+        AND (status = 'running' OR available_at <= ?) LIMIT 1`,
+      );
+      if (busy.get(clock.now())) {
         cancel = clock.after(minute, look);
         return;
       }
@@ -358,9 +382,10 @@ export function startReplyCleanup(db: DatabaseSync, clock: TurnClock): () => voi
       }
       delay = 6 * 60 * minute;
     } catch {
-      // A failed write rolls the batch back. Start again from the newest event after a pause.
+      // A failed write rolls the batch back. Resume from the last committed position.
     }
-    before = Number.MAX_SAFE_INTEGER;
+    before = undefined;
+    scanned = 0;
     whole.clear();
     cancel = clock.after(delay, look);
   };

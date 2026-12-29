@@ -1,8 +1,19 @@
 // A followed task after the engine connection comes back (#2569): it is in sync again only once its
 // follow on the new connection is answered, an answer that changes nothing included, and never
 // before that answer, however soon after the welcome it is read. A socket and clock made here.
+import { DatabaseSync } from "node:sqlite";
 import type { ClawtrateState } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { EVENT_RETENTION_MS, startReplyCleanup } from "../../engine/src/log.ts";
+import {
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "../../engine/test/helpers.ts";
+import { manualClock, SECRET, serve } from "../../engine/test/socket.ts";
+import { connected, peer, until } from "./engine.ts";
 import { transcriptInSync } from "../../ui/src/live-flags.ts";
 import { createEngineClient, type EngineSocket } from "../src/index.ts";
 
@@ -433,4 +444,52 @@ describe("a followed task after the engine connection comes back", () => {
     expect(it.client.state.transcripts.t1?.status).toBe("loading");
     expect(it.lastFollow()).toEqual({ t: "follow", stream: "task", taskId: "t1" });
   });
+});
+
+it("#7209: an open chat keeps all 200 loaded messages after two days away and a short reply", async () => {
+  const path = recordPath();
+  const record = testRecord(path);
+  const taskId = taskIdOf(createTask(record));
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  const insert =
+    db.prepare(`INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+    VALUES (?, ?, 'person', ?, 'sent', ?, ?)`);
+  db.exec("BEGIN");
+  for (let n = 1; n <= 200; n++) insert.run(`m-${n}`, taskId, `Line ${n}`, n, n);
+  db.exec("COMMIT");
+  const { port } = await serve(record, { host: "localhost" });
+  const url = `ws://localhost:${port}/ws`;
+  const { client, sockets } = await peer(url, { credential: SECRET, reconnect: false });
+  await connected(client);
+  client.follow(taskId);
+  await until(client, (state) => state.transcripts[taskId]?.hasMore);
+  await client.loadEarlier(taskId);
+  const ids = () => client.state.transcripts[taskId]!.items.map((item) => item.id);
+  const held = ids();
+  expect(held).toHaveLength(200);
+  client.suspend();
+  await sockets[0]!.closed;
+
+  sendMessage(record, taskId, "send");
+  const turnId = record.snapshot(taskId).turns[0]!.id;
+  let at = 3000;
+  const commit = (kind: string, payload: Record<string, unknown>) =>
+    record.commit({ id: `step-${++at}`, kind, payload: { turnId, ...payload }, at });
+  commit("turn.begin", {});
+  for (const text of ["O", "OK", "OK."])
+    commit("turn.message", { messageId: "answer", text, whole: text === "OK." });
+  commit("turn.end", { status: "finished" });
+  db.exec("UPDATE effects SET status = 'succeeded'");
+  const clock = manualClock();
+  const stop = startReplyCleanup(db, clock);
+  clock.advance(2 * EVENT_RETENTION_MS);
+  for (let i = 0; i < 20; i++) clock.advance(60_000);
+  stop();
+  expect(record.eventsAfter(0).filter((e) => e.kind === "bot.message")).toHaveLength(2);
+  await client.connect({ url });
+  await until(client, (state) =>
+    state.transcripts[taskId]?.items.some((item) => item.id === "answer"),
+  );
+  expect(ids().slice(0, 200)).toEqual(held);
 });

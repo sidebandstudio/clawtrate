@@ -2322,6 +2322,56 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await settle(() => expect(closed).toBe(true));
   });
 
+  it("#7209: keeps every piece when the remote computer cuts the last frame of a reply", async () => {
+    const cut = MAX_CLIENT_FRAME_BYTES / 8;
+    const say = { type: "say", id: "answer" } as const;
+    const ask = { type: "ask", kind: "question", prompt: "Go on?" } as const;
+    const at = await machineAndHome(
+      scripted([
+        { ...say, pieces: ["!"], unfinished: true },
+        { ...ask, id: "q1" },
+        { ...say, pieces: ["!!"], unfinished: true },
+        { ...ask, id: "q2" },
+        { ...say, pieces: ["!".repeat(cut + 10)], unfinished: true },
+        { ...ask, id: "q3" },
+        { ...say, pieces: ["!".repeat(MAX_CLIENT_FRAME_BYTES)] },
+      ]),
+    );
+    await at.send("Write it all out.");
+    for (const requestId of ["q1", "q2", "q3"]) {
+      await settle(async () =>
+        expect((await snapshot(at.me, at.taskId)).requests).toContainEqual(
+          expect.objectContaining({ id: requestId, status: "open" }),
+        ),
+      );
+      const turnId = (await at.turns())[0]!.id;
+      at.clock.advance(3000);
+      expect(
+        await command(at.me, "request.answer", { turnId, requestId, answer: { text: "Yes" } }),
+      ).toMatchObject({ ok: true });
+    }
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const db = new DatabaseSync(join(at.engineHome, "record.sqlite"), { readOnly: true });
+    onTestFinished(() => db.close());
+    const lengths = () =>
+      db
+        .prepare(`SELECT length(json_extract(payload_json, '$.text')) AS n
+      FROM events WHERE task_id = ? AND kind = 'bot.message' ORDER BY sequence`)
+        .all(at.taskId)
+        .map((row) => row.n);
+    // Even "!!", a prefix of the cut text, belongs to an explicitly unfinished message.
+    expect(lengths()).toEqual([1, 2, cut + 10, cut]);
+    expect(
+      db
+        .prepare(`SELECT json_extract(payload_json, '$.unfinished') AS cut
+      FROM events WHERE task_id = ? AND kind = 'bot.message' ORDER BY sequence DESC LIMIT 1`)
+        .get(at.taskId)?.cut,
+    ).toBe(1);
+    at.clock.advance(2 * 24 * 60 * 60 * 1000);
+    for (let i = 0; i < 20; i++) at.clock.advance(60_000);
+    expect(lengths()).toEqual([1, 2, cut + 10, cut]);
+  });
+
   it.each([false, true])(
     "#6368: the home links only a complete reply from a machine (unfinished %s)",
     async (unfinished) => {

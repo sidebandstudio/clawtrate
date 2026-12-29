@@ -2612,7 +2612,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (!event.streaming) {
       turn.whole.add(messageId);
     }
-    report(turn, "turn.message", { messageId, text, whole: !event.streaming });
+    report(turn, "turn.message", {
+      messageId,
+      text,
+      whole: !event.streaming,
+      ...(event.unfinished && { unfinished: true }),
+    });
     if (!event.streaming && turn.answer.add(messageId, event))
       markProgress(turn, [messageId], true);
   };
