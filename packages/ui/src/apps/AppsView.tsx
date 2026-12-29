@@ -576,8 +576,8 @@ function AppPages({
   // A preview must not reopen the hidden app after its access was reduced.
   if (current && (!preview || recent.some(({ id }) => id === current.id)))
     candidates.unshift(current);
-  let unedited = 0;
-  const pages = candidates.filter(({ id }) => edited.includes(id) || ++unedited <= 2);
+  const unedited = candidates.filter(({ id }) => !edited.includes(id)).slice(0, 2);
+  const pages = candidates.filter((app) => edited.includes(app.id) || unedited.includes(app));
   if (pages.length !== recent.length || pages.some((app, i) => app !== recent[i])) setRecent(pages);
   return pages
     .toSorted((a, b) => a.id.localeCompare(b.id))
