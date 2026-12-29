@@ -50,6 +50,11 @@ export function enqueueEffect(
   );
 }
 
+// SQLite needs the exact predicate of effects_unsettled even when only one status is wanted.
+const UNSETTLED = "effects.status IN ('pending', 'running')";
+export const PENDING_EFFECT = `${UNSETTLED} AND effects.status = 'pending'`;
+export const RUNNING_EFFECT = `${UNSETTLED} AND effects.status = 'running'`;
+
 /** An effect's lane: its task's, or one of its own when it has no task. */
 export const laneOf = (effect: Effect): string => effect.taskId ?? `effect:${effect.effectId}`;
 
@@ -60,7 +65,7 @@ export const laneOf = (effect: Effect): string => effect.taskId ?? `effect:${eff
 export function laneHeads(db: DatabaseSync): Effect[] {
   const heads = new Map<string, Effect>();
   for (const row of db
-    .prepare("SELECT * FROM effects WHERE status = 'pending' ORDER BY rowid")
+    .prepare(`SELECT * FROM effects WHERE ${PENDING_EFFECT} ORDER BY rowid`)
     .all()) {
     const effect = toEffect(row);
     const lane = laneOf(effect);
@@ -157,22 +162,22 @@ export function recoverRunning(db: DatabaseSync, now: number): void {
   db.prepare(
     `UPDATE effects SET status = 'cancelled', completed_at = ?, updated_at = ?,
        last_error = 'The agent process ended before it finished.', payload_json = '{}'
-     WHERE status = 'running' AND dies_with_agent = 1`,
+     WHERE ${RUNNING_EFFECT} AND dies_with_agent = 1`,
   ).run(now, now);
   db.prepare(
     `UPDATE effects SET status = 'failed', completed_at = ?, updated_at = ?,
        last_error = COALESCE(last_error, 'The process ended during each of its attempts.'),
        payload_json = '{}'
-     WHERE status = 'running' AND attempt_count >= ?
+     WHERE ${RUNNING_EFFECT} AND attempt_count >= ?
        AND kind NOT IN (${GIVES_WORDS.map(() => "?").join()})`,
   ).run(now, now, MAX_ATTEMPTS, ...GIVES_WORDS);
   db.prepare(
     `UPDATE effects SET status = 'pending', available_at = ?, updated_at = ?
-     WHERE status = 'running'`,
+     WHERE ${RUNNING_EFFECT}`,
   ).run(now, now);
   // What waited after an agent program's end (`PROGRAM_ENDED_WAIT_MS`) waited for this start.
   db.prepare(
     `UPDATE effects SET available_at = ?, updated_at = ?
-     WHERE kind = 'turn.start' AND status = 'pending' AND available_at > ?`,
+     WHERE kind = 'turn.start' AND ${PENDING_EFFECT} AND available_at > ?`,
   ).run(now, now, now);
 }

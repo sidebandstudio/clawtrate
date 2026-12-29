@@ -26,7 +26,7 @@ import {
 import { onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { saysWhere } from "../../../test/says-where.ts";
-import { tempDir } from "../../../test/temp-dir.ts";
+import { OWN_HOME, tempDir } from "../../../test/temp-dir.ts";
 import {
   createEngineClient,
   createEngineSession,
@@ -116,7 +116,7 @@ export async function engine(
     home,
     ownerSecret: SECRET,
     agents: options.agents ?? new Map([["codex", agent]]),
-    env: options.env ?? {},
+    env: options.env ?? OWN_HOME,
     calls: true,
     ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
     ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),

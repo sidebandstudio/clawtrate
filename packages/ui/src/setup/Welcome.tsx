@@ -12,10 +12,13 @@ const HERO = firstChoice("clawling", "blue");
 export function Welcome({
   title,
   lead,
+  answer,
   gateway = false,
 }: {
   title: string;
   lead: string;
+  /** Once the first bot has a starting agent, it takes the place of the introduction. */
+  answer?: string | null;
   /** The install connected to an OpenClaw gateway: the move takes the welcome's place. */
   gateway?: boolean;
 }) {
@@ -44,6 +47,8 @@ export function Welcome({
             </a>
           </InfoCard>
         </>
+      ) : answer ? (
+        <p className="fr-answer">{answer}</p>
       ) : (
         <p>{lead}</p>
       )}

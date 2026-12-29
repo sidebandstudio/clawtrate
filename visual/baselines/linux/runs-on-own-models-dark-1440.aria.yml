@@ -1,0 +1,21 @@
+- dialog "Otto runs on":
+  - heading "Otto runs on" [level=2]
+  - button "Close"
+  - radiogroup "Claude Code":
+    - heading "Claude Code" [level=4]
+    - list:
+      - listitem:
+        - radio "Claude Code" [checked]
+  - radiogroup "Codex · Uses its default model":
+    - heading "Codex · Uses its default model" [level=4]
+    - paragraph: 2 chats have their own model. They go back to Otto's.
+    - list:
+      - listitem:
+        - 'radio "Codex Model: GPT-5.6"'
+  - radiogroup "Kiro":
+    - heading "Kiro" [level=4]
+    - paragraph: 2 chats have their own model. They go back to Otto's.
+    - list:
+      - listitem:
+        - radio "Kiro"
+  - paragraph: Otto moves from your next message. Messages you already sent finish where they started.

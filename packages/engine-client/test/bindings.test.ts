@@ -144,7 +144,7 @@ describe("bots' account bindings on the engine", () => {
     expect(homes).toEqual([undefined, expect.any(String)]);
   });
 
-  it("#5230: a bot moved to an agent that needs a model chosen starts on the subscription's own, or needs one while none is known", async () => {
+  it("#5230: a bot moved to an agent that needs a model chosen starts on the subscription's own, and stays where it is while none is known (#5968)", async () => {
     const own = {
       id: "bravo/large",
       name: "Bravo Large",
@@ -170,7 +170,7 @@ describe("bots' account bindings on the engine", () => {
         state.engineAgents?.some((each) => each.agent === "opencode" && each.state === "ready") &&
         (models === undefined || state.accounts.models.some((each) => each.id === own.id));
       await until(me.client, ready);
-      await me.apply({
+      const move = me.apply({
         type: "changeBotAccount",
         botId,
         account: "opencode:opencode",
@@ -179,10 +179,16 @@ describe("bots' account bindings on the engine", () => {
         effort: null,
         stamp: stamp(me.client),
       });
-      return bindingWhen(me, botId, (binding) => binding.provider === "opencode");
+      if (models === undefined)
+        await expect(move).rejects.toThrow(
+          "OpenCode needs a model before Ada can switch. Try again once its models have loaded.",
+        );
+      else await move;
+      const on = models === undefined ? "codex" : "opencode";
+      return bindingWhen(me, botId, (binding) => binding.provider === on);
     };
     expect(await moved([own])).toMatchObject({ model: own.id, modelChoice: "made" });
-    expect(await moved(undefined)).toMatchObject({ model: DEFAULT_MODEL, modelChoice: "needed" });
+    expect(await moved(undefined)).toMatchObject({ account: "codex:codex", model: DEFAULT_MODEL });
   });
 
   it("gives the binding the model set for the bot", async () => {
@@ -349,10 +355,14 @@ describe("where new bots start, and a removal that moves its bots", () => {
   });
 
   it("#2990: sends the person's yes with a move to Kiro, and passes on the refusal of one without it", async () => {
-    const kiro = new ScriptedAgent({
-      turns: [],
-      capabilities: { ownPermissions: true, permissionModes: [] },
-    });
+    const models = [{ id: "auto", name: "Auto", isDefault: true, efforts: [], fast: false }];
+    const kiro = Object.assign(
+      new ScriptedAgent({
+        turns: [],
+        capabilities: { ownPermissions: true, permissionModes: [] },
+      }),
+      { look: async (): Promise<AgentLook> => ({ found: true, signedIn: true, models }) },
+    );
     const { address } = await engine([], {
       agents: new Map([
         ["codex", new ScriptedAgent({ turns: [] })],
@@ -361,6 +371,7 @@ describe("where new bots start, and a removal that moves its bots", () => {
     });
     const me = await peer(address);
     const botId = await bot(me);
+    await until(me.client, (state) => state.accounts.models.some((each) => each.id === "auto"));
     const move = (more: { withoutAsking?: string } = {}) =>
       me.apply({
         type: "changeBotAccount",
