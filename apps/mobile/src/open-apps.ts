@@ -251,6 +251,7 @@ export function createOpenApps(
       for (const session of [...sessions]) end(session);
       await saving;
       await store.delete(item);
+      reading = Promise.resolve({});
     },
     async waitingEntries() {
       const kept = await read().catch(() => null);
@@ -259,8 +260,8 @@ export function createOpenApps(
       for (const { writes } of Object.values(kept)) {
         if (writes === undefined) continue;
         const entries = countStoredAppWrites(writes);
-        // The last entry going deletes writes. A present but unreadable list isn't an all-clear.
-        if (!entries) return null;
+        // Restoring skips damaged entries. Forget needs the whole count.
+        if (!entries || entries !== JSON.parse(writes).length) return null;
         count += entries;
       }
       return count;

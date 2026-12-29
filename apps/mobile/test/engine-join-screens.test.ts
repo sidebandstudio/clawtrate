@@ -900,10 +900,35 @@ describe("the engine's connection screens", () => {
     },
   );
 
-  it.each(["locked", "damaged"])(
+  it("#7835: Forget on an ended session omits entries already removed from this iPhone", async () => {
+    const writes = JSON.stringify([{ id: "one", change: { values: [] } }]);
+    const keychain = memoryStorage({ "engine.apps.": JSON.stringify({ sets: { writes } }) });
+    const openApps = createOpenApps(
+      keychain,
+      { store: createStore(at("disconnected")) },
+      send as Runtime["send"],
+    );
+    expect(await openApps.waitingEntries()).toBe(1);
+    await openApps.forget();
+    expect(keychain.data.size).toBe(0);
+    const renderer = await draw(createElement(ForgetComputer, { computer: "Garden Mac" }), {
+      ...engine,
+      openApps,
+    });
+    await press(renderer, "forget-computer");
+    expect(sheets.shown[0]!.options.message).toBe(
+      "This iPhone will need a new setup code to connect again.",
+    );
+  });
+
+  it.each(["locked", "damaged", "partly damaged"])(
     "#7835: Forget warns when the count cannot be read (%s)",
     async (why) => {
-      const keychain = memoryStorage({ "engine.apps.": JSON.stringify({ sets: { writes: "[" } }) });
+      const writes =
+        why === "partly damaged"
+          ? JSON.stringify([{ id: "one", change: { values: [] } }, {}])
+          : "[";
+      const keychain = memoryStorage({ "engine.apps.": JSON.stringify({ sets: { writes } }) });
       if (why === "locked") vi.spyOn(keychain, "get").mockRejectedValue(new Error("locked"));
       const openApps = createOpenApps(
         keychain,
