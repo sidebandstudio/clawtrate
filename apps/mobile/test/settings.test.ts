@@ -1526,6 +1526,7 @@ it("#4743: on the open iPhone Duo, the row whose page is open beside Settings' l
 
 it("#4743: on the open iPhone Duo, a page with nothing for the computer chosen in Settings for closes its pane instead of leaving it blank", () => {
   const push = {
+    device: createStore<boolean | number>(true),
     permission: createStore<Permission | null>("granted"),
     choices: createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT }),
     showWords: null,
@@ -3298,6 +3299,7 @@ describe("F-206: Notifications in iPhone Settings", () => {
     ...initialState.connection,
     status: "connected" as const,
     pushKinds: true,
+    pushOffUntil: true,
   };
   /** Settings on an engine, with what iOS last said about notifications. */
   function open(
@@ -3318,7 +3320,10 @@ describe("F-206: Notifications in iPhone Settings", () => {
     const setQuiet = vi.fn((quiet: PushChoices["quiet"]) =>
       choices.set({ ...choices.get(), quiet }),
     );
+    const device = createStore<boolean | number>(true);
     const push = {
+      device,
+      setDevice: device.set,
       permission,
       ask,
       choices,
@@ -3349,6 +3354,41 @@ describe("F-206: Notifications in iPhone Settings", () => {
       .map((node) => node.props.testID as string);
   const host = (renderer: ReactTestRenderer, id: string) =>
     renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+
+  it("#7632: Settings offers only the switch on an older engine and updates an open row at expiry", () => {
+    const older = open("granted", undefined, { ...connected, pushOffUntil: false }).renderer;
+    press(older, "notifications");
+    expect(ids(older)).toContain("device-notifications");
+    expect(ids(older)).not.toContain("device-notifications-pause");
+    act(() => older.unmount());
+
+    vi.useFakeTimers({ now: new Date(2026, 0, 1, 23, 30) });
+    onTestFinished(() => void vi.useRealTimers());
+    const { renderer } = open("granted");
+    press(renderer, "notifications");
+    const row = "device-notifications";
+    const toggle = () => host(renderer, row)[0]!.props.isOn;
+    const line = () => textOf(host(renderer, row + "-line")[0]!);
+    press(renderer, row + "-hour");
+    expect(toggle()).toBe(false);
+    expect(line()).toMatch(/^Off until tomorrow, /);
+    act(() => void vi.advanceTimersByTime(1_800_000));
+    expect(line()).not.toContain("tomorrow");
+    act(() => void vi.advanceTimersByTime(1_800_000));
+    expect(toggle()).toBe(true);
+    expect(ids(renderer)).not.toContain(row + "-on");
+    press(renderer, row + "-morning");
+    expect(line()).toMatch(/^Off until /);
+    press(renderer, row + "-until");
+    const at = new Date();
+    at.setHours(14, 25);
+    act(() => host(renderer, row + "-time")[0]!.props.onDateChange(at));
+    expect(line()).toContain("25");
+    press(renderer, row + "-on");
+    expect(toggle()).toBe(true);
+    expect(ids(renderer)).not.toContain(row + "-time");
+    act(() => renderer.unmount());
+  });
 
   it("allowed: says they are on after Appearance, in a row that opens their page", () => {
     const { renderer } = open("granted");
@@ -4107,6 +4147,7 @@ describe("#3453: Settings as a system grouped list", () => {
     const on = createStore(false);
     const choices = createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT });
     return {
+      device: createStore<boolean | number>(true),
       permission: createStore<Permission | null>("granted"),
       ask: vi.fn(),
       choices,

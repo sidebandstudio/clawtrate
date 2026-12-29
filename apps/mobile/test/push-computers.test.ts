@@ -39,12 +39,13 @@ function phone(briefs: Briefs | null = null) {
     set: settings.set.bind(settings),
   };
   /** A computer this phone is paired with, as each machine's runtime makes its push. */
-  const computer = (engineId: string) => {
+  const computer = (engineId: string, pushOffUntil = true) => {
     const taken: Record<string, unknown>[] = [];
     const asked: Record<string, unknown>[] = [];
     let refusals = 0;
     const store = createStore({
-      connection: { gatewayId: engineId, pushKinds: true },
+      connection: { gatewayId: engineId, pushKinds: true, pushOffUntil },
+      tasksByBot: {},
       bots: [{ id: "bot-otto", name: "Otto" }],
     } as unknown as ClawtrateState);
     const call = async (kind: string, payload: Record<string, unknown>) => {
@@ -62,6 +63,32 @@ function phone(briefs: Briefs | null = null) {
   };
   return { sender, computer };
 }
+
+it("#7632: every computer gets this phone’s end, each gets only its bots and older engines get neither", async () => {
+  const { computer, sender } = phone();
+  const one = computer("one");
+  const two = computer("two");
+  const old = computer("old", false);
+  for (const each of [one, two, old]) each.push.connected();
+  await vi.waitFor(() => expect(old.taken).toHaveLength(1));
+  const device = Date.now() + 60_000;
+  const until = device + 60_000;
+  one.push.setBot("bot-otto", until);
+  one.push.setDevice(device);
+  old.push.setKind("failed", false);
+  await vi.waitFor(() => {
+    expect(one.taken.at(-1)?.offUntil).toEqual({ device, bots: [{ id: "bot-otto", until }] });
+    expect(two.taken.at(-1)?.offUntil).toEqual({ device, bots: [] });
+    expect(old.taken.at(-1)).toEqual({ address: sender.live, offKinds: ["failed"] });
+  });
+  expect(old.asked.every((set) => !("offUntil" in set))).toBe(true);
+  two.push.setDevice(true);
+  one.push.setBot("bot-otto", false);
+  await vi.waitFor(() => {
+    expect(one.taken.at(-1)).toEqual({ address: sender.live, off: ["bot-otto"] });
+    expect(two.taken.at(-1)).toEqual({ address: sender.live });
+  });
+});
 
 describe("#5925: notifications on an iPhone paired with two computers", () => {
   it("#5925: every computer is given the one address the sender keeps for this phone", async () => {

@@ -2250,7 +2250,8 @@ export function App() {
         .then(async (words) => {
           // Woken for the answer alone: the socket goes again, so the engine notifies the phone.
           if (AppState.currentState !== "active") machine.away?.(true);
-          if (words !== null) await answers.couldNot(notice, words);
+          if (words !== null && (!machine.push || (await machine.push.allowsApprovalNote(notice))))
+            await answers.couldNot(notice, words);
         })
         .catch(() => {});
     };
