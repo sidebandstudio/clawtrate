@@ -99,7 +99,8 @@ async function open(start: ClawtrateState, canSetUp = true) {
     subscribe: () => () => {},
     send: () => Promise.resolve(),
     invoke: (command: BridgeCommand) => {
-      sent.push(command);
+      // New bot's own look at the subscriptions, which nobody presses (#7012).
+      if (command.type !== "refreshAccounts") sent.push(command);
       return new Promise(() => {});
     },
   } as unknown as ClawtrateBridge;

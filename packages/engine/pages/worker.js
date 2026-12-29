@@ -563,6 +563,7 @@ Object.assign(env, {
 // changes of them, each a promise settled by the host's answer. Which app it is, the page is never
 // told; the host knows.
 let told = () => {};
+let savingField;
 if (asApp) {
   const listeners = new Set();
   const collections = new Map();
@@ -586,7 +587,7 @@ if (asApp) {
     const n = ++asked;
     const answer = new Promise((resolve, reject) => waiting.set(n, { resolve, reject }));
     try {
-      send({ appWrite: { n, ops: [op] } });
+      send({ appWrite: { n, ops: [op] }, ...savingField });
     } catch {
       waiting.delete(n);
       return Promise.reject(
@@ -1122,11 +1123,16 @@ env.addEventListener("message", ({ data }) => {
     cancelable: true,
     ...data.props,
   });
+  // A write after an await or from another control does not belong to this edit.
+  if (data.type === "input" || data.type === "change")
+    savingField = { field: data.id, edit: data.edit };
+  else if (data.type === "click") savingField = data.toggle;
   try {
     node.dispatchEvent(event);
     if (bubbles && !event.cancelBubble)
       env.dispatchEvent(Object.assign(new HostEvent(data.type, { cancelable: true }), data.props));
   } finally {
+    savingField = undefined;
     lift();
     // Mouse movement can be frequent even on a static page. Mutations already
     // schedule a paint. A control edit may change a property without a mutation.

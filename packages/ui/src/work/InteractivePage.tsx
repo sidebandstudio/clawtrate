@@ -26,6 +26,7 @@ import { HandedNote, handedNote, useHandedText, type HandedRead } from "../Hande
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
 import { pressedIn } from "../reading-line.ts";
+import { pageEditsHere } from "../unsent-here.ts";
 import { useLiveFrame } from "./live-frame.ts";
 import { useOnScreen } from "./PageFrame.tsx";
 import {
@@ -246,6 +247,7 @@ export function PageSurface({
     const frame = element.current;
     if (!frame || !runtime) return;
     let started = false;
+    const edited = pageEditsHere();
     let records: AppFrame | null = null;
     const root = document.documentElement;
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
@@ -297,7 +299,12 @@ export function PageSurface({
         pressedIn(frame, data.pressed);
         return;
       }
+      if (typeof data.edited === "boolean") {
+        if (started) edited(data.edited);
+        return;
+      }
       if (data.listening) {
+        edited(false);
         started = false;
         // What was pressed in the page before is gone.
         pressedIn(frame, false);
@@ -381,6 +388,7 @@ export function PageSurface({
     scheme.addEventListener("change", update);
     window.addEventListener("message", receive);
     return () => {
+      edited(false);
       records?.close();
       clearTimeout(timeout);
       theme.disconnect();
@@ -687,6 +695,7 @@ function PageSheet({
   // A pick puts the person in the note field, also when it changes nothing: what they type next
   // goes on in the note they were writing.
   const field = useRef<HTMLTextAreaElement>(null);
+  const markButton = useRef<HTMLButtonElement>(null);
   const [picks, setPicks] = useState(0);
   useEffect(() => {
     if (picks > 0) field.current?.focus({ preventScroll: true });
@@ -835,6 +844,7 @@ function PageSheet({
               )}
               {editable && revises && live && drawn !== null && (
                 <button
+                  ref={markButton}
                   type="button"
                   className="icon-button"
                   aria-pressed={marking}
@@ -842,6 +852,13 @@ function PageSheet({
                   title={marking ? PAGE_EDIT_WORDS.done : PAGE_EDIT_WORDS.mark}
                   disabled={run !== null}
                   onClick={() => (marking ? markOff() : setMarking(true))}
+                  onKeyDown={(event) => {
+                    if (!marking || event.key !== "Escape") return;
+                    // Only marking ends: an expanded page stays open.
+                    event.preventDefault();
+                    event.stopPropagation();
+                    markOff();
+                  }}
                 >
                   <EditIcon aria-hidden="true" />
                 </button>
@@ -924,9 +941,10 @@ function PageSheet({
                             part.at ? [{ key: id, id: part.id, ...part.at }] : [],
                           )}
                         onClose={() => {
-                          // While marking, Escape closes the note first, as it does in its field.
+                          // While marking, Escape closes an empty note first, as it does in its field.
                           if (!marking) setExpanded(false);
-                          else if (note && version !== null) dropDraft(version);
+                          else if (note && version !== null && note.text.trim() === "")
+                            dropDraft(version);
                           else markOff();
                         }}
                         onHeight={setHeight}
@@ -985,6 +1003,12 @@ function PageSheet({
                   onWrite={(text) => writeDraft(version, text)}
                   onAdd={() => addDraft(version)}
                   onCancel={() => dropDraft(version)}
+                  onEscape={() => {
+                    // Onto the button that ends marking, where the next Escape does that.
+                    field.current?.blur();
+                    dropEmptyDraft(version);
+                    markButton.current?.focus({ preventScroll: true });
+                  }}
                 />
               )}
             </div>

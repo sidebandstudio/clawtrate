@@ -43,6 +43,7 @@ import {
 } from "./bots/references.ts";
 import { FOLDER_UNCHECKED, recheckFolder } from "./bots/work.ts";
 import type { CheckIn } from "./checkins/state.ts";
+import { isOfTeam } from "./checkins/team-target.ts";
 import { isGoogleReads, markGoogleReadIn, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
 import { staysAside } from "./library/rows.ts";
@@ -323,7 +324,10 @@ export interface MovingRoutine {
   text: string;
   schedule: unknown;
   target: string;
-  /** On here: on, or paused only because this engine dropped its bot in an earlier try. */
+  /**
+   * On here: on, or paused only because this engine dropped its bot in an earlier try. Never one of a
+   * bot team's chat: the team stays here, so it lands off until a person there turns it on.
+   */
   on: boolean;
   /** The task its runs go to, for one whose runs stay in one task. */
   task?: string;
@@ -491,13 +495,13 @@ function tasksOf(record: EngineRecord, botId: string, at: number): MovingTask[] 
   ];
 }
 
-const routineOf = (each: CheckIn, googleRead: GoogleRead[]): MovingRoutine => ({
+const routineOf = (each: CheckIn, googleRead: GoogleRead[], ofTeam: boolean): MovingRoutine => ({
   from: each.id,
   name: each.name,
   text: each.text,
   schedule: each.schedule,
   target: each.target,
-  on: each.enabled || each.pausedReason === "bot-removed",
+  on: !ofTeam && (each.enabled || each.pausedReason === "bot-removed"),
   ...(each.taskId !== null && { task: each.taskId }),
   ...(each.purpose === "brief" && {
     purpose: each.purpose,
@@ -717,7 +721,8 @@ export function ownBots(options: {
     const routines = listed.flatMap(({ id }) =>
       record.view((state) => {
         const each = state.checkIn(id);
-        return each === undefined ? [] : [routineOf(each, state.googleReadIn(id))];
+        if (each === undefined) return [];
+        return [routineOf(each, state.googleReadIn(id), isOfTeam(state, each))];
       }),
     );
     const digest = createHash("sha256");
@@ -952,6 +957,7 @@ export async function leavingFor(
   limits: readonly unknown[] = [],
   names?: DiskNames,
   signal?: AbortSignal,
+  routineFiles = false,
 ): Promise<Leaving> {
   signal?.throwIfAborted();
   await own.bringBack(from, parent, signal);
@@ -964,6 +970,11 @@ export async function leavingFor(
   // Refused before anything goes: the person updates that engine. Only one whose weekly limit
   // alone keeps it here is told that removing the limit helps too.
   if (!leaving.dropped) {
+    // An older home ignores the file names and starts the routine without them.
+    if (!routineFiles && leaving.routines.some((routine) => routine.files?.length))
+      throw new MoveRefused(
+        `A routine needs a file. Update Clawtrate on ${HOME} before moving this bot.`,
+      );
     const missing = MOVED_LIMITS.filter(
       (limit) => isLimited(leaving, limit) && !limits.includes(limit),
     );
@@ -999,6 +1010,7 @@ export async function moveOut(
   limits: readonly unknown[] = [],
   names?: DiskNames,
   signal?: AbortSignal,
+  routineFiles = false,
 ): Promise<Moved[]> {
   const older =
     homeVersion !== undefined &&
@@ -1015,6 +1027,7 @@ export async function moveOut(
       limits,
       names,
       signal,
+      routineFiles,
     );
     signal?.throwIfAborted();
     const key = { from, born: leaving.born };

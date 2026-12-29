@@ -60,10 +60,16 @@ The checks that unfold also need `CLAWTRATE_IOS_SIM_USE`, the absolute path of [
 
 A maintainer can make a build of `main` for the team's own testers: Actions → [TestFlight build](../../.github/workflows/testflight.yml) → Run workflow, or `gh workflow run testflight.yml`. Its version is the newest desktop beta's, and its build number rises with every run. The build is marked for internal testing only, so it can't be given to the public beta or the App Store. It has the notification extension above, so its notifications can show a bot's own words.
 
-Signing needs an App Store Connect team key with Admin access, which lets Xcode sign with a certificate Apple keeps. Both bundle ids, the app's and the extension's, are already registered. An individual key can't sign. The account holder or an admin makes it in App Store Connect under Users and Access → Integrations, then adds three secrets to the repository's `testflight` environment, which only `main` can use:
+The archive is signed with the team's distribution certificate and one App Store profile for each of the app and its notification extension, then uploaded with an App Store Connect team key. The key needs no Admin access. An admin of the Apple team adds these secrets to the repository's `testflight` environment, which only `main` can use:
 
-- `ASC_KEY_P8`: the text of the downloaded `.p8` file
+- `ASC_KEY_P8`: the text of the key's `.p8` file
 - `ASC_KEY_ID`: the key's ID
-- `ASC_ISSUER_ID`: the issuer ID shown above the keys
+- `ASC_ISSUER_ID`: the issuer ID shown above the keys in App Store Connect
+- `DIST_CERT_P12`: the certificate with its private key, exported as a `.p12` file, in base64
+- `DIST_CERT_PASSWORD`: the password of that file
+- `APP_PROFILE`: the App Store profile of `dev.clawtrate.mobile`, in base64
+- `NOTIFICATIONS_PROFILE`: the App Store profile of `dev.clawtrate.mobile.notifications`, in base64
+
+The certificate and the profiles last a year. A new certificate needs new profiles too. `base64 -i <file> | gh secret set <NAME> --env testflight` adds a file without showing it.
 
 One job builds the app and holds no secret. A second one signs and uploads it, and runs no code from the repository or its packages.

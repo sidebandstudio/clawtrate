@@ -61,6 +61,18 @@ export const needsModel = (
 ): boolean =>
   CHOICE_REQUIRED[bot.agent] && (bot.model === null || bot.modelSubscription !== bot.subscription);
 
+/** The list in Rules, including reads a previous app cannot describe. */
+export function allowedActions(bot: ShellBot): Bot["allowed"] {
+  if (bot.allowed === undefined && bot.allowedReads === undefined) return undefined;
+  return [
+    ...(bot.allowed ?? []).map((each, at) => {
+      const on = bot.allowedOn?.[at];
+      return { ...each, ...(typeof on === "string" && { on }) };
+    }),
+    ...(bot.allowedReads ?? []).map(({ at: _, ...read }) => read),
+  ];
+}
+
 /** A bot as the screens draw it; `avatarUrl` its picture file as last read, null for none. */
 export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | null = null): Bot {
   return {
@@ -104,19 +116,22 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
       },
     }),
     ...(bot.google !== undefined && { google: { ...bot.google } }),
-    ...(bot.allowed !== undefined && {
-      allowed: bot.allowed.map((each, at) => {
-        const on = bot.allowedOn?.[at];
-        return { ...each, ...(typeof on === "string" && { on }) };
-      }),
+    ...((bot.allowed !== undefined || bot.allowedReads !== undefined) && {
+      allowed: allowedActions(bot)!,
     }),
-    ...(bot.allowedAt !== undefined && { allowedAt: [...bot.allowedAt] }),
+    ...((bot.allowedAt !== undefined || bot.allowedReads !== undefined) && {
+      allowedAt: [
+        ...(bot.allowedAt ?? bot.allowed?.map(() => null) ?? []),
+        ...(bot.allowedReads ?? []).map(({ at }) => at),
+      ],
+    }),
     ...(bot.keptAlways !== undefined && { keptAlways: [...bot.keptAlways] }),
     ...(bot.tools !== undefined && { tools: [...bot.tools] }),
     ...(bot.runsADay !== undefined && { runsADay: bot.runsADay }),
     ...(bot.weekLimit !== undefined && { weekLimit: bot.weekLimit && { ...bot.weekLimit } }),
     ...(bot.usedAt !== undefined && { usedAt: bot.usedAt }),
     ...(bot.checkIns ? { routinesOn: bot.checkIns } : {}),
+    ...(bot.ownModels !== undefined && { ownModels: { ...bot.ownModels } }),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     ...(bot.settledMac !== undefined && {
       settledMac: bot.settledMac.map(({ id, title, createdAt }) => ({
@@ -327,6 +342,9 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
     ...(asking === undefined ? {} : { asking }),
     ...openRequestsOf(task),
+    ...(task.status === "waiting" &&
+      task.liveHiddenQuestion === true && { liveHiddenQuestion: true }),
+    ...(task.status === "waiting" && task.liveApproval === true && { liveApproval: true }),
     ...starterOf(task),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
