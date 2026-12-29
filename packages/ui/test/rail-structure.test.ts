@@ -144,6 +144,39 @@ describe("the rail's structure", () => {
     await act(async () => tree.unmount());
   });
 
+  it("#7160: filtering shows matching hidden bots and clearing restores the fold", async () => {
+    storage.clear();
+    const me = await peer((await engine([])).address);
+    await bot(me, "Ada");
+    await bot(me, "Cleo");
+    const otto = await bot(me, "Otto");
+    const pip = await bot(me, "Pip");
+    await until(me.client, (state) => state.bots.length === 4);
+    const tree = await drawRail(me, {
+      sidebar: { status: "ok", prefs: { pins: [], hidden: [otto, pip], order: [], sections: [] } },
+    });
+    await press(byClass(tree.root, "rail-all-bots")[0]!);
+    const filter = tree.root.findAllByProps({ "aria-label": "Filter bots" })[0]!;
+    const type = (value: string) =>
+      act(async () => {
+        (filter.props.onChange as (event: unknown) => void)({ currentTarget: { value } });
+      });
+    expect(botRow(tree, otto)).toBeUndefined();
+    await type("ott");
+    expect(botRow(tree, otto)).toBeDefined();
+    expect(botRow(tree, pip)).toBeUndefined();
+    expect(byClass(tree.root, "rail-empty")).toHaveLength(0);
+    await type("missing");
+    expect(textOf(byClass(tree.root, "rail-empty")[0]!)).toBe("No bots match");
+    await type("");
+    expect(botRow(tree, otto)).toBeUndefined();
+    await press(byClass(tree.root, "hidden-toggle")[0]!);
+    await type("ott");
+    await type("");
+    expect(botRow(tree, pip)).toBeDefined();
+    await act(async () => tree.unmount());
+  });
+
   it("F-767: opens a bot where it was left: the task it had open, else its main conversation", async () => {
     storage.clear();
     const { address } = await engine([[{ type: "say", pieces: ["Checked."] }]]);

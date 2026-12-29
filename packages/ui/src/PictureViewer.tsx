@@ -7,8 +7,9 @@
 // Its menu (#1385; work-pane.md, "The card's menu", F-305, F-306): on the picture and in the
 // view, by right-click, Shift+F10 or the Menu key, or the More button that shows on hover or
 // focus (always on touch). Open; Copy image; Save image…; Open in default app, each only where
-// it can act. All of them use the bytes the picture was drawn from, its `data:` address, so
-// nothing is fetched again. What an item couldn't do is said on screen, where its menu was.
+// it can act. They use the bytes the picture was drawn from, its `data:` address, so nothing is
+// fetched again, except that Save image… on a smaller copy reads the original at the press
+// (`original-picture.ts`). What an item couldn't do is said on screen, where its menu was.
 //
 // Zoom and pan (F-117; ZoomView.tsx): the view opens with the picture fitted to the window, and
 // in the Work pane the picture's body zooms in place, fitted to the pane's width at first.
@@ -39,7 +40,8 @@ import { useAnnouncer } from "./bots/parts.tsx";
 import { takesText } from "./history.ts";
 import { CloseIcon, MoreIcon } from "./icons.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
-import { downloadBytes } from "./work/download.ts";
+import { hasOriginal, saveOriginal, type OriginalPicture } from "./original-picture.ts";
+import { downloadBytes, type DownloadOutcome } from "./work/download.ts";
 import { useZoom } from "./ZoomView.tsx";
 import type { View } from "./zoom.ts";
 
@@ -116,7 +118,10 @@ async function pngAt(image: HTMLImageElement, scale: number): Promise<Blob> {
   );
 }
 
-/** The menu's items for a picture drawn from `url` into `image`, each only where it can act. */
+/**
+ * The menu's items for a picture drawn from `url` into `image`, each only where it can act. With
+ * `original`, `url` is a smaller copy of it; `failed`, a save of the original failed before.
+ */
 function pictureEntries(
   bridge: ClawtrateBridge | null,
   url: string,
@@ -127,6 +132,7 @@ function pictureEntries(
   saved: (copy: SavedPicture, error?: string) => void,
   done: () => void,
   open: (() => void) | null,
+  original: (OriginalPicture & { failed: boolean; onFailed: () => void }) | undefined,
 ): MenuEntry[] {
   const entries: MenuEntry[] = [];
   if (open) entries.push({ kind: "item", label: "Open", onSelect: open });
@@ -148,17 +154,25 @@ function pictureEntries(
       },
     });
   if (!bridge) return entries;
-  entries.push({
-    kind: "item",
-    label: "Save image…",
-    onSelect: () => {
-      done();
-      void downloadBytes(bridge, fileName, bytes).then((outcome) => {
-        if (outcome?.ok) announce(outcome.announcement);
-        else if (outcome) fail(`${outcome.announcement} ${outcome.detail ?? ""}`.trim());
-      });
-    },
-  });
+  const save = (label: string, run: () => Promise<DownloadOutcome | null>, onFailed?: () => void) =>
+    entries.push({
+      kind: "item",
+      label,
+      onSelect: () => {
+        done();
+        void run().then((outcome) => {
+          if (outcome?.ok) return announce(outcome.announcement);
+          if (!outcome) return;
+          fail(`${outcome.announcement} ${outcome.detail ?? ""}`.trim());
+          if (!outcome.busy) onFailed?.();
+        });
+      },
+    });
+  const held = () => downloadBytes(bridge, fileName, bytes);
+  const there = !original || hasOriginal(bridge, original);
+  if (!original) save("Save image…", held);
+  else if (there) save("Save image…", () => saveOriginal(bridge, original), original.onFailed);
+  if (original && (!there || original.failed)) save("Save smaller preview…", held);
   if (bridge.openPicture && image) {
     const openPicture = bridge.openPicture.bind(bridge);
     const pngName = pictureFileName(name, "image/png");
@@ -543,13 +557,15 @@ export type PicturePlace = { initial: View | null; onView: (chosen: View | null)
 
 /**
  * A drawn picture that opens larger: its name is its text alternative. `name` is the file's own
- * name, which Save image… and Open in default app use; null for a picture a bot made. `inPane`,
+ * name, which Save image… and Open in default app use; null for one with none, as in a document.
+ * `original` is what `url` is a smaller copy of, absent where it is the picture itself. `inPane`,
  * the Work pane's body, zooms and pans in place too, from `place`; the large view opens at fit.
  */
 export function OpenablePicture({
   url,
   alt,
   name = null,
+  original,
   onError,
   inPane = false,
   place,
@@ -558,6 +574,7 @@ export function OpenablePicture({
   url: string;
   alt: string;
   name?: string | null;
+  original?: OriginalPicture | undefined;
   onError?: (() => void) | undefined;
   inPane?: boolean;
   place?: PicturePlace | undefined;
@@ -574,6 +591,8 @@ export function OpenablePicture({
   const [announcer, announce] = useAnnouncer();
   const [notice, setNotice] = useState<PictureNotice | null>(null);
   const forget = useCallback(() => setNotice(null), []);
+  /** A save of the original failed: the smaller copy is offered beside it from then on. */
+  const notSaved = useRef(false);
   const button = useRef<HTMLButtonElement>(null);
   const stop = useRef<HTMLDivElement>(null);
   /** What opened the large view, for focus to go back to: the picture, or its Open larger. */
@@ -646,6 +665,11 @@ export function OpenablePicture({
               setMenu(null);
               setOpen(true);
             },
+        original && {
+          ...original,
+          failed: notSaved.current,
+          onFailed: () => (notSaved.current = true),
+        },
       ),
     });
   };
