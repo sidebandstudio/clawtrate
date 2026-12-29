@@ -168,6 +168,12 @@ export type ApprovalAction = {
   botReason?: true;
   /** The bot's folder, which its command starts in: its path where the command names it, else ".". */
   folder?: string;
+  /**
+   * The one file a tool reads, or with `search` the one folder or file it searches: its name, and
+   * the folder it is in. `asGiven` when the path in the request's own words is that place's own.
+   * None where the engine doesn't say.
+   */
+  place?: { name: string; folder: string; search?: true; asGiven?: true };
   /** It can be answered with "Always allow": the engine keeps this one exact action for the bot. */
   exact?: true;
   /** Answered with "Always allow" on another computer than the engine's own: that one's id. */

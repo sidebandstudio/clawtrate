@@ -15,6 +15,7 @@ import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as AvatarParts from "../src/Avatar.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { forgetSheets } from "../src/kept-sheets.ts";
 import { Editor } from "../src/routines/Editor.tsx";
 import { newDraft, nextRuns, problems, type Draft } from "../src/routines/draft.ts";
 
@@ -57,6 +58,8 @@ beforeEach(() => {
   });
   vi.stubGlobal("window", { ...listens, matchMedia: () => ({ matches: false, ...listens }) });
 });
+// An unfinished sheet is kept until the app quits.
+afterEach(() => forgetSheets("engine-1"));
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();

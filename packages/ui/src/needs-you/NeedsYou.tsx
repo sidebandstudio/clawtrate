@@ -102,7 +102,7 @@ export function NeedsYou({
 
 /** A request that waits. `onGone`: it leaves the list with the keyboard on it. */
 function NeedRow({
-  words,
+  words: { place, ...usual },
   kind,
   onOpen,
   onGone,
@@ -112,6 +112,7 @@ function NeedRow({
   onOpen: () => void;
   onGone: () => void;
 }) {
+  const words = { ...usual, ...place };
   const button = useRef<HTMLButtonElement>(null);
   const latest = useRef(onGone);
   useLayoutEffect(() => {

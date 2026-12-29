@@ -16,6 +16,7 @@ import {
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { forgetSheets } from "../src/kept-sheets.ts";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
 
@@ -27,6 +28,8 @@ vi.mock("react-dom", async (actual) => ({
 setUpRailWorld();
 beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
 afterEach(() => void vi.useRealTimers());
+// An unfinished sheet is kept until the app quits.
+afterEach(() => forgetSheets("engine-1"));
 
 const CHANGED =
   "The team or its chat changed. Check the original team chat before running this routine again.";
@@ -94,6 +97,7 @@ async function shown(first: ClawtrateState, at: Partial<RoutinesNav> = {}) {
   const createNodeMock = () => ({
     ...{ focus: () => {}, contains: () => false, style: {}, dataset: {}, click: () => {} },
     ...{ querySelector: () => null, querySelectorAll: () => [], getClientRects: () => [] },
+    closest: () => null,
     ...{ addEventListener: () => {}, removeEventListener: () => {}, hasAttribute: () => false },
     ...{ showModal: () => {}, close: () => {} },
   });

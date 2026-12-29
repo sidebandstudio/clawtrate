@@ -19,6 +19,7 @@ import { namedFiles } from "../src/checkins/files.ts";
 import type { ListedRun } from "../src/checkins/state.ts";
 import { startEngine, type CheckIn } from "../src/index.ts";
 import { ROUTINE_FILES_MIGRATION } from "../src/schema.ts";
+import { CHANGED } from "../src/tools/asking.ts";
 import type { FilesForRoutine } from "../src/wire/frames.ts";
 import { BEFORE_ROUTINE_FILES, recordPath, testRecord as open } from "./helpers.ts";
 import { keepFolderHelper, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -86,7 +87,7 @@ function agent(hold = false) {
 }
 
 /** Nova with two chats that each hold a different file of one name, and Fern, on one engine. */
-async function twoChats() {
+async function twoChats(permissions: "ask" | "full" = "full") {
   const root = realpathSync.native(tempDir("engine-routine-files-"));
   const home = join(root, "home");
   // A folder of the person's no bot was given, with a file of that name too.
@@ -125,7 +126,7 @@ async function twoChats() {
   const { peer, nova } = first;
   const bot = async (name: string, kind: string) => {
     const made = await done(peer, "command", "bot.create", {
-      ...{ name, job: "", agent: kind, permissions: "full" },
+      ...{ name, job: "", agent: kind, permissions },
     });
     return (made.made as string[])[0]!;
   };
@@ -531,6 +532,67 @@ describe("a routine's own files", () => {
     const second = (await all()).find(({ id }) => id !== made!.id)!;
     expect((await routine(peer, second.id)).files).toMatchObject([{ from: newer }]);
   });
+
+  it.each(["replaced", "added", "unchanged"])(
+    "#7080: Allow covers just the files present when the bot asked to schedule a routine (queued file %s)",
+    async (change) => {
+      const e = await twoChats("ask");
+      await e.first.started.close();
+      const { peer, nova } = await e.start(true);
+      const made = await done(peer, "command", "task.create", { botId: e.novaId });
+      const taskId = (made.made as string[])[0]!;
+      await done(peer, "command", "message.send", { taskId, text: "Do that every day." });
+      await vi.waitFor(() => expect(nova.turns).toHaveLength(1));
+      const mcp = await toolsOf(nova.opened[0]!);
+      const queue = async (bytes: string) => {
+        const fileId = await e.put(taskId, bytes, peer);
+        const sent = await done(peer, "command", "message.send", {
+          taskId,
+          text: "For later.",
+          files: [fileId],
+        });
+        return { fileId, messageId: (sent.made as string[])[0]! };
+      };
+      const back = (messageId: string) => done(peer, "command", "queued.take-back", { messageId });
+      const first = change === "added" ? undefined : await queue(FIRST);
+      const result = mcp.callTool({
+        name: "schedule_check_in",
+        arguments: { text: TEXT, every_minutes: 60, new_task_each_time: true },
+      });
+      peer.send({ t: "follow", stream: "shell" });
+      let request: Frame | undefined;
+      while (!request) {
+        const frame = await peer.next();
+        if (frame.t !== "shell") continue;
+        const task = (frame.tasks as Frame[]).find(({ id }) => id === taskId);
+        request = (task?.openRequests as Frame[] | undefined)?.[0];
+      }
+      peer.send({ t: "unfollow", stream: "shell" });
+
+      if (change === "replaced") await back(first!.messageId);
+      const waiting = change === "unchanged" ? first! : await queue(SECOND);
+      await done(peer, "command", "request.answer", {
+        ...request,
+        answer: { optionId: "allow_once" },
+      });
+      const answer = await result;
+      const { checkIns } = await read<{ checkIns: { id: string }[] }>(peer, "checkins.list", {});
+      // Its file is still on the waiting message, which the person can take back.
+      const found = await read<FilesForRoutine>(peer, "checkin.files", { taskId, text: TEXT });
+      expect(found.uses).toMatchObject([{ id: waiting.fileId }]);
+      await back(waiting.messageId);
+      if (change === "unchanged") {
+        expect(answer.isError).not.toBe(true);
+        expect(checkIns).toHaveLength(1);
+        expect((await routine(peer, checkIns[0]!.id)).files).toMatchObject([
+          { from: first!.fileId },
+        ]);
+      } else {
+        expect(checkIns).toEqual([]);
+        expect(answer).toMatchObject({ isError: true, content: [{ text: CHANGED }] });
+      }
+    },
+  );
 
   it("#6571: a copy of a routine, also one just deleted, keeps the same bytes", async () => {
     const e = await twoChats();

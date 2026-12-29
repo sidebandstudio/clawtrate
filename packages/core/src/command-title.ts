@@ -252,7 +252,7 @@ function pathOf({ text, plain }: Word): string | undefined {
 }
 
 /** A name or a path as a title says it, cut to `max` characters, in quotes unless it is a plain one. */
-function inWords(path: string, max: number): string {
+export function inWords(path: string, max: number): string {
   const shown = cutMiddle(shownExactly(path).replace(/\s+/gu, " "), max);
   return /^[\p{L}\p{M}\p{N}_.@+~/-]+$/u.test(shown) ? shown : `\u201c${shown}\u201d`;
 }
@@ -534,12 +534,13 @@ const placeOf = (path: string, from: string): string =>
   (from === "" || /^(?:[/~\\]|[a-z]:)/iu.test(path)
     ? path
     : // "D:" and "drafts" are "D:drafts", which starts from wherever that drive was left.
-      `${from}${/^[a-z]:(?:.*\\)?$/iu.test(from) ? "" : "/"}${path}`
+      `${from}${/^[a-z]:(?:.*\\)?$|\/$/iu.test(from) ? "" : "/"}${path}`
   )
-    .replace(/(?<=.)\/(?:\.?\/)+/gu, "/")
+    // Two slashes at its start stay: they are a computer on the network.
+    .replace(/(?<=.)\/(?:\.?\/)+|^\/(?:\.\/+)+/gu, "/")
     .replace(/^\.\/(?=.)/u, "")
     // "D:/" keeps its "/": without it, it would be wherever that drive was left.
-    .replace(/(?<=^[a-z]:\/)\.$|(?<=.)(?<!^[a-z]:)\/\.?$/iu, "");
+    .replace(/(?<=^(?:[a-z]:)?\/)\.$|(?<=.)(?<!^[a-z]:)\/\.?$/iu, "");
 
 /** The folder a text goes to from `start` before the rest of it; null where that isn't written out. */
 function folderFor(text: string, start: string): string | null {

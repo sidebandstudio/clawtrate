@@ -1526,7 +1526,7 @@ export type BridgeCommand =
     }
   /**
    * On the engine: the bot works on the machine `worksOn` (null: the engine's own computer), on the
-   * account `account` signed in there, from its next task. The engine refuses it when that machine
+   * account `account` signed in there, from its next message on. The engine refuses it when that machine
    * or sign-in is no longer there, and nothing changes.
    */
   | {
@@ -1938,6 +1938,7 @@ export type BridgeCommand =
    * listed the task: a restored copy has the same keys, so nothing goes anywhere else.
    */
   | { type: "archiveTask"; key: string; stop: boolean; stamp: GatewayStamp }
+  /** What the question before a settle or a delete says of the task. */
   | { type: "waitingToSettle"; key: string; stamp: GatewayStamp }
   /** Restore an archived task; with `stamp` (where the list was read), as for archiving. */
   | { type: "restoreTask"; key: string; stamp?: GatewayStamp }
@@ -1948,8 +1949,13 @@ export type BridgeCommand =
    */
   | { type: "archiveTasks"; keys: string[]; stamp: GatewayStamp }
   | { type: "restoreTasks"; archived: ArchivedTogether[]; stamp: GatewayStamp }
-  /** Delete a task and its transcript, stopping an active run first. `stamp` as for archiving. */
-  | { type: "deleteTask"; key: string; stamp: GatewayStamp }
+  /** On an engine, as the question before a delete opens: how far in its record the person has seen. */
+  | { type: "readTaskDelete"; key: string; stamp: GatewayStamp }
+  /**
+   * Delete a task and its transcript, stopping an active run first. `stamp` as for archiving.
+   * `seen`: what `readTaskDelete` said. A message after it refuses the delete (`refusedNewMessages`).
+   */
+  | { type: "deleteTask"; key: string; stamp: GatewayStamp; seen?: number }
   /** A bot's archived tasks, read now, the newest first; with `after`, those archived before it. */
   | { type: "listArchived"; botId: string; after?: ArchivedPlace; stamp?: HelloStamp }
   /**
@@ -2278,7 +2284,7 @@ export type BridgeCommand =
   | { type: "readBotDelete"; botId: string }
   /**
    * `stamp` is where the dialog read, `reviewed` what it showed of the bot, and `typed` what the
-   * person typed to confirm.
+   * person typed to confirm. `seen` is the read's own: a message after it sends nothing away.
    */
   | {
       type: "deleteBot";
@@ -2287,6 +2293,7 @@ export type BridgeCommand =
       deleteFiles: boolean;
       reviewed: BotDeleteReview;
       typed: string;
+      seen?: number;
     }
   /** Finish removing a bot whose cleanup the gateway left unfinished, on the gateway of `stamp`. */
   | { type: "finishBotDelete"; botId: string; stamp: GatewayStamp }
@@ -2726,10 +2733,17 @@ export type BridgeResultByType = {
   pinTask: void;
   markTask: void;
   archiveTask: ArchiveResult;
-  waitingToSettle: { count: number; last: string | null; older?: true };
+  waitingToSettle: {
+    count: number;
+    last: string | null;
+    older?: true;
+    /** The apps made in it that nobody saved, which a delete takes. Absent for none, or not known. */
+    unsavedApps?: number;
+  };
   restoreTask: void;
   archiveTasks: ArchivedMany;
   restoreTasks: string[];
+  readTaskDelete: { seen: number };
   deleteTask: void;
   listArchived: ArchivedList;
   changeSidebar: void;
@@ -2902,8 +2916,8 @@ export type ClawtrateBridge = {
    */
   gatewayWelcomeSeen?(): Promise<void>;
   /**
-   * Save a file a bot handed over on the engine to a file the person chooses: named by the task's
-   * and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
+   * Save a file a bot handed over on the engine, or a picture a person sent, to a file the person
+   * chooses: named by the task's and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
    * which the host reads from the engine itself. Absent where the host has none.
    */
   saveHanded?(file: {
@@ -3070,14 +3084,14 @@ export type HandedSaveResult = SaveResult | { status: "busy"; message: string };
  * How a save of several handed files into one folder ended: the folder picker closed, nothing
  * written; `busy` when one of them is still being saved from an earlier press, nothing written;
  * or each file's own end, in the order asked, saved under the name it took in the folder. A failed
- * one carries no reason: a file system's own names the folder.
+ * one says why and what to do, never in a file system's own words, which name the folder.
  */
 export type HandedFilesSaveResult =
   | { status: "cancelled" }
   | { status: "busy"; message: string }
   | {
       status: "done";
-      files: Array<{ status: "saved"; name: string } | { status: "failed" }>;
+      files: Array<{ status: "saved"; name: string } | { status: "failed"; message: string }>;
     };
 
 /** How opening a picture in the default app ended: opened, or refused with the reason. */
@@ -3117,7 +3131,8 @@ export type BridgeServerMessage =
       taskId?: string;
       linkState?: RefusedLinkState;
       /**
-       * An archive refused because its task is working (`refusedActiveRun`), an Undo on a bot's
+       * An archive refused because its task is working (`refusedActiveRun`), a delete refused for
+       * messages that came since (`refusedNewMessages`), an Undo on a bot's
        * routine line that something made since is in the way of (`refusedUndoBlocked`), or an Undo
        * of a bot's own setting or skill that failed and may work next time (`refusedUndoUnfinished`).
        */
@@ -3163,6 +3178,18 @@ export function refusedActiveRun(error: unknown): boolean {
     typeof error === "object" &&
     error !== null &&
     (error as { kind?: unknown }).kind === "active-run"
+  );
+}
+
+/**
+ * A delete refused because someone wrote there after its question was opened (`seen`): nothing was
+ * deleted, and the question comes again. Said by the error's own field, never by its words.
+ */
+export function refusedNewMessages(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "new-messages"
   );
 }
 
@@ -3225,6 +3252,14 @@ export function unsureSend(error: unknown): boolean {
   return (error as { kind?: unknown } | null | undefined)?.kind === "send-unsure";
 }
 
+/**
+ * A message whose engine hasn't said what became of it (`findSent`) after this long with a
+ * connection isn't waited for any more: it comes back as one that may have arrived.
+ */
+export const UNSURE_MS = 120_000;
+/** That time is counted by ticks, as the clock on the wall runs on while the device sleeps. */
+export const TICK_MS = 1_000;
+
 /** A message the person took back while its answer was out. Said by the error's own field. */
 export function takenBackSend(error: unknown): boolean {
   return (error as { kind?: unknown } | null | undefined)?.kind === "send-taken-back";
@@ -3253,6 +3288,7 @@ export function refusedWeekLimit(error: unknown): WeekLimitRefused | null {
 /** What a refusal is about, as a field that crosses a host with it. */
 export type RefusedKind =
   | "active-run"
+  | "new-messages"
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"
@@ -3338,19 +3374,21 @@ export function refusalFields(error: unknown): {
       : { unanswered: true as const };
   const kind: RefusedKind | null = refusedActiveRun(error)
     ? "active-run"
-    : refusedUndoBlocked(error)
-      ? "undo-blocked"
-      : refusedUndoUnknown(error)
-        ? "undo-unknown"
-        : refusedUndoUnfinished(error)
-          ? "undo-unfinished"
-          : refusedOwnSkill(error)
-            ? "own-skill"
-            : unsureSend(error)
-              ? "send-unsure"
-              : takenBackSend(error)
-                ? "send-taken-back"
-                : null;
+    : refusedNewMessages(error)
+      ? "new-messages"
+      : refusedUndoBlocked(error)
+        ? "undo-blocked"
+        : refusedUndoUnknown(error)
+          ? "undo-unknown"
+          : refusedUndoUnfinished(error)
+            ? "undo-unfinished"
+            : refusedOwnSkill(error)
+              ? "own-skill"
+              : unsureSend(error)
+                ? "send-unsure"
+                : takenBackSend(error)
+                  ? "send-taken-back"
+                  : null;
   const files = refusedFiles(error);
   const weekLimit = refusedWeekLimit(error);
   const others = {
@@ -3947,6 +3985,10 @@ function flag(value: unknown): boolean {
   if (typeof value !== "boolean") throw new Error("invalid flag");
   return value;
 }
+
+/** How far in the engine's record the question before a delete went; absent when none was read. */
+const seenOf = (value: unknown): { seen?: number } =>
+  value === undefined ? {} : { seen: count(value, Number.MAX_SAFE_INTEGER, "place") };
 
 /** What a delete dialog showed of a bot, field by field. */
 function deleteReview(value: unknown): BotDeleteReview {
@@ -6741,11 +6783,18 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "waitingToSettle":
-    case "deleteTask":
+    case "readTaskDelete":
       return {
         type: command.type,
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
+      };
+    case "deleteTask":
+      return {
+        type: "deleteTask",
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+        ...seenOf(command.seen),
       };
     case "archiveTasks":
       return {
@@ -7292,6 +7341,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         deleteFiles: flag(command.deleteFiles),
         reviewed: deleteReview(command.reviewed),
         typed: shortText(command.typed, MAX_SHOWN_NAME_CHARS, "typed text"),
+        ...seenOf(command.seen),
       };
     case "finishBotDelete":
     case "restoreBot":

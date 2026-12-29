@@ -361,6 +361,7 @@ vi.mock("electron", () => {
             "clawtrate:storage-written",
             "clawtrate:drafts-changed",
             "clawtrate:drafts-are",
+            "clawtrate:unsent",
           ].includes(channel)
         )
           recorded.handlers.set(channel, handler);
@@ -2854,6 +2855,61 @@ describe("quitting with bots on this Mac", () => {
       expect(recorded.ask).not.toHaveBeenCalled();
     },
   );
+
+  /** The page says that the words of Otto's main task can't be kept. */
+  const loses = ({ webContents }: FakeWindow, lost: unknown = ["engine:none|agent:a:main"]) =>
+    recorded.handlers.get("clawtrate:unsent")!(
+      { sender: webContents, senderFrame: webContents.mainFrame },
+      true,
+      lost,
+    );
+  const LOSES = "Some of your words can't be kept. Quit and lose them?";
+
+  it("#6988: Quit asks about words that can't be kept, and Cancel, its default, leaves the app as it is", async () => {
+    recorded.tasks = { a: [{ ...open, status: "done" }] };
+    const window = await startWith("darwin", []);
+    loses(window);
+    expect(quit()).toBe(true);
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        ...{ message: LOSES, detail: expect.stringMatching(/^They're in /) },
+        ...{ buttons: ["Cancel", "Quit anyway"], defaultId: 0, cancelId: 0 },
+      }),
+    );
+    expect([window.closed, recorded.quits]).toEqual([false, 0]);
+    expect(recorded.calls).not.toContain("hide");
+    // Kept by now, or anything but a list: nothing to ask.
+    for (const none of [[], "engine:none|t1"]) {
+      loses(window, none);
+      quit();
+    }
+    expect(recorded.ask).toHaveBeenCalledOnce();
+  });
+
+  it("#6988: Quit anyway quits, asked once", async () => {
+    recorded.ask.mockReturnValue(1);
+    loses(await startWith("darwin", []));
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    await gone();
+    expect(recorded.ask).toHaveBeenCalledOnce();
+  });
+
+  it.each<[string, (window: FakeWindow) => void]>([
+    ["crashed", (win) => win.webContents.emit("render-process-gone", {}, { reason: "crashed" })],
+    ["loads again", (win) => void commit(win, PAGE)],
+    ["is still to load", (win) => void commit(win, "data:text/html,")],
+    ["goes as the Mac shuts down", () => emit("shutdown")],
+  ])("#6988: a quit asks and waits for nothing once the page %s", async (_, goes) => {
+    const window = await startWith("darwin", []);
+    loses(window);
+    goes(window);
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    await gone();
+    expect(recorded.ask).not.toHaveBeenCalled();
+    expect(recorded.sheet).not.toHaveBeenCalled();
+  });
 
   it.each([
     ["put away", (window: FakeWindow) => window.close()],

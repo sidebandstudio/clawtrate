@@ -567,6 +567,27 @@ describe("#3617: what each role may ask for", () => {
     }
   });
 
+  it("#6634: a Manager is told of the unsaved app that goes with someone else's chat, and of nothing that waits there", async () => {
+    const e = engine();
+    const kits = deviceOf(e, "kit", DEVICES);
+    addPerson(e.db);
+    addPerson(e.db, "kit", "manager");
+    const { port } = await serve(e.record, { readers: e.record.readers() });
+    const { peer } = await welcomed(port, { credential: kits });
+    const taskId = e.chat(e.ada, MEMBERS);
+    const read = () => request(peer, "read", "task.waiting", { taskId });
+    expect(await read()).toMatchObject({ ok: true, value: { count: 0, last: null } });
+    const { receipt } = e.record.commit({
+      ...{ id: "make-lifts", kind: "app.make", at: 5_000 },
+      payload: {
+        ...{ botId: e.ada, taskId, name: "Lifts", icon: "dumbbell", tint: "green" },
+        ...{ collections: [], kind: "html", source: "<p>Lifts</p>" },
+      },
+    });
+    expect(receipt.error).toBeNull();
+    expect((await read()).value).toEqual({ count: 0, last: null, unsavedApps: 1 });
+  });
+
   /** Sam, a Member, Kit, a Manager, and the owner, each on their app, once there is a team. */
   async function apps(e: ReturnType<typeof engine>, team = true, callers = {}, readers = {}) {
     const [sams, kits, nobodys] = ["sam", "kit", null].map((each) => deviceOf(e, each, DEVICES));

@@ -250,6 +250,28 @@ describe("a step's raw output, on the engine", () => {
     },
   );
 
+  it("#6966: a refused app's step says what went wrong, and only Raw what the bot was told to do", async () => {
+    const told = "Give exactly one of jsx, html, path or edits.";
+    const input = { name: "Water" };
+    const { me, key } = await task([{ type: "tool", id: "make", tool: "make_app", input }, ...SAY]);
+    const step = await until(me.client, (state) =>
+      state.transcripts[key]?.runs
+        .flatMap((run) => run.steps)
+        .find(({ status }) => status === "failed"),
+    );
+    expect(step).toMatchObject({
+      engineTool: "make_app",
+      result: {
+        text: "The bot left out something the app needs, or gave something that doesn't fit.",
+      },
+    });
+    expect(JSON.stringify([me.client.record(key), me.client.state])).not.toContain(told);
+    const read = await me.apply({ type: "readStepRaw", key, stepId: step.id });
+    expect(read).toMatchObject({
+      ...{ status: "available", raw: { call: { input }, result: told } },
+    });
+  });
+
   it("#5760: reads the call of the run named, when two runs use one id; without a run, the first", async () => {
     const long = (word: string) => `${word} `.repeat(5_000).trim();
     const turn = (word: string): ScriptStep[] => [

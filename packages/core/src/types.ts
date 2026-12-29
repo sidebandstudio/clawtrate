@@ -628,6 +628,12 @@ export type Bot = {
   usedAt?: number;
   /** On the engine, where its running tasks run; absent while none runs on the engine's computer. */
   jobsOn?: JobsOn[];
+  /**
+   * On the engine, how many of its chats have a model or an effort of their own (`effort`: one of
+   * them an effort alone), which a move to another agent puts back to the bot's; absent when none,
+   * and from an engine that leaves them.
+   */
+  ownModels?: { chats: number; effort?: true };
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
   /**
@@ -755,6 +761,8 @@ export type TaskAskingAction = {
   command?: string;
   paths?: string[];
   tool?: string;
+  /** With `tool`: the one place it reads or searches (`ApprovalAction.place`). */
+  place?: Omit<NonNullable<ApprovalAction["place"]>, "asGiven">;
 };
 
 /** The request a waiting task waits on: a question or an approval, its words, and when it came. */
@@ -823,6 +831,8 @@ export type Task = {
    * doesn't list them all: then a request it doesn't name may still be open.
    */
   openRequests?: string[];
+  /** One of the running turn's questions needs a hidden answer, which ends with the run. */
+  liveHiddenQuestion?: true;
   /**
    * On the engine, only for the person who linked the bot in Slack or Discord: what waits for them
    * there, or is going out for them, oldest first (#4187). Whatever the task's status is.
@@ -1139,6 +1149,8 @@ export type SentAttachment = {
   fileName: string;
   mimeType: string | null;
   sizeBytes: number | null;
+  /** Of a picture drawn from a smaller copy, on the engine: what its original is saved by. */
+  fileId?: string;
 };
 
 /**
@@ -1800,6 +1812,11 @@ export type ImportCounts = Record<string, number>;
 export type ImportBotPreview = {
   source: string;
   name: string;
+  /**
+   * For one not here yet, while another bot here has its name: the label it comes over with, which
+   * tells them apart. Absent from an older engine, which gives it none.
+   */
+  namesakeLabel?: string;
   /** The model it ran on there, when the engine names it. */
   model?: string;
   skills: number;
@@ -2389,6 +2406,18 @@ export type Transcript = TaskActivity & {
    * `runs`; kept for views that only draw one streaming bubble.
    */
   live: { runId: string; text: string } | null;
+  /**
+   * On the engine, while a run of the task goes on: what that run began on, whatever its bot or task was
+   * changed to since. Its subscription by the engine's id for it (an account's `subscription`), the
+   * computer it runs on when that isn't the engine's own, by the engine's id for it (`Bot.worksOn`),
+   * and whether it runs fast. Each is not there where the engine doesn't say.
+   */
+  running?: {
+    runId: string;
+    subscription?: string;
+    worksOn?: string;
+    fast?: boolean;
+  };
   /** Recipient runs that this task's bot-to-bot sends name, where this connection saw them. */
   linkedRuns: Record<string, LinkedRun>;
   /** Messages from other sessions in this task's history (inter-session provenance). */

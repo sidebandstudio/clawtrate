@@ -169,13 +169,6 @@ export function Files({
   const replaces = useRef<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
   const { files, choose, held } = draftFiles(draft, found);
   const described = [held && "e-files-held", error && "e-files-error"].filter(Boolean).join(" ");
 
@@ -199,7 +192,7 @@ export function Files({
         attachmentId: held.id,
         stamp,
       });
-      if (!live.current) return;
+      // Also while the editor asks whether to discard, in this form's place: Keep editing has it.
       onDraft((each) => {
         // Moved to another bot meanwhile: the file is in this one's chat.
         if (each.botId !== draft.botId) return each;
@@ -212,12 +205,10 @@ export function Files({
         };
       });
     } catch (cause) {
-      if (live.current) setProblem(cause instanceof Error ? cause.message : String(cause));
+      setProblem(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      if (live.current) {
-        setAdding(null);
-        onAdding(false);
-      }
+      setAdding(null);
+      onAdding(false);
     }
   };
   const remove = (file: RoutineFile) =>

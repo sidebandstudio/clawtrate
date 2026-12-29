@@ -9,8 +9,7 @@ import { editWaiting } from "./edit-waiting.ts";
 import { readDraftHandTo } from "./hand-to.ts";
 import { editsKept, lookAgain, settleOver } from "./kept-sends.ts";
 
-export const NO_ROOM_TO_SETTLE =
-  "Clawtrate has no room left to keep a copy of your waiting messages. Send or delete some unsent messages to make room.";
+export { NO_ROOM_TO_SETTLE } from "./edit-waiting.ts";
 
 /** Whether the draft of the chat `key` goes to another bot: what waits there can't go in with it. */
 export const draftGoesElsewhere = ({ gatewayId }: GatewayStamp, key: string): boolean =>
@@ -64,14 +63,11 @@ export async function takeBackBeforeSettling(
         written = back.at ?? same?.at ?? Math.min(written, byPlace(left, others));
         // With the same time, what waits still is the earlier.
         while (others.some(({ at }) => at === written)) written -= 1;
-        const kept = keepEdit(scope, key, { ...back, id: messageId }, back, null, {
+        return keepEdit(scope, key, { ...back, id: messageId }, back, null, {
           ...(same && { id: same.id }),
           at: written,
           ...(back.at === undefined && { left }),
         });
-        if (kept?.kept()) return kept;
-        kept?.settled();
-        throw new Error(NO_ROOM_TO_SETTLE);
       },
       (back, kept) => {
         const behind = editsKept(home()).some(({ at, unsure }) => unsure && at > written);
