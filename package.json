@@ -37,6 +37,7 @@
     "brand:icons": "node tools/brand/src/make-icons.ts",
     "brand:strip": "node tools/brand/src/strip-logo.ts",
     "brand:creatures": "node tools/brand/src/make-creatures.ts",
+    "brand:cursors": "node tools/brand/src/make-cursors.ts",
     "brand:cards": "node tools/brand/src/make-cards.ts",
     "credits:build": "node tools/credits/src/generate.ts"
   },

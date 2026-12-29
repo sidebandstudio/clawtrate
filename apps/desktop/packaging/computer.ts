@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -58,6 +59,12 @@ function stageDriver(helpers: string) {
 
 export function stageComputer(helpers: string, team: string | null, proof?: ComputerProof) {
   stageDriver(helpers);
+  // The bots' pointers (`tools/brand/src/make-cursors.ts`), which the driver reads from the app.
+  cpSync(
+    join(import.meta.dirname, "..", "resources", "cursors"),
+    join(helpers, "..", "Resources", "cursors"),
+    { recursive: true },
+  );
   execFileSync("/usr/bin/xcrun", [
     "clang",
     "-fobjc-arc",
