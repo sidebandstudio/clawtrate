@@ -1258,6 +1258,26 @@ describe("an app that was a page", () => {
     ]);
   });
 
+  it.each(["add", "remove"])("#7032: undoing a shared %s keeps both writes", async (action) => {
+    const fruit: PageValues = [["name", "Pear"]];
+    const initial = action === "add" ? [] : fruit;
+    const next = action === "add" ? fruit : [];
+    let kept: string | null = null;
+    const store = {
+      read: () => kept,
+      write: (value: string | null) => void (kept = value),
+      current: () => true,
+    };
+    const { page: here, follow } = await opened({}, { values: initial, store });
+    follow(false);
+    here.frame.receive({ kept: next });
+    here.frame.receive({ kept: initial });
+    expect(JSON.parse(kept!)).toMatchObject([
+      { change: { before: initial, values: next } },
+      { change: { before: next, values: initial } },
+    ]);
+  });
+
   it("#7032: restarting offline preserves every restored write before a later undo", async () => {
     let kept: string | null = null;
     const store = { read: () => kept, write: (next: string | null) => void (kept = next) };

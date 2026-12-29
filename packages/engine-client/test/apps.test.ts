@@ -714,13 +714,27 @@ describe("apps, against an engine", () => {
     expect((await again.apply({ type: "readApp", ...on(again, appId) })).values).toEqual(values);
   });
 
-  it.each(["before", "after"])(
-    "#7032: a reply in another tab %s reconnect cannot erase the newer edit",
-    async (order) => {
-      const name = (text: string): PageValues => [["name", text]];
-      const { me, address, appId } = await savedPage(name("Pear"));
-      const other = await peer(address);
-      await until(other.client, () => app(other, appId));
+  it.each([
+    ["edit", "before"],
+    ["edit", "after"],
+    ["undo", "before"],
+    ["undo", "after"],
+    ["partial undo", "before"],
+    ["partial undo", "after"],
+    ["undo", "no other tab"],
+  ])(
+    "#7032: an offline %s survives reconnect (reply from another tab: %s)",
+    async (action, order) => {
+      const name = (text: string, count: string): PageValues =>
+        action === "partial undo"
+          ? [
+              ["name", text],
+              ["count", count],
+            ]
+          : [["name", text]];
+      const { me, address, appId } = await savedPage(name("Pear", "1"));
+      const changed = name("Plum", "2");
+      const next = name(action === "edit" ? "Apple" : "Pear", "2");
       const kept = new Map<string, string>();
       vi.stubGlobal("localStorage", {
         get length() {
@@ -749,25 +763,35 @@ describe("apps, against an engine", () => {
       const frame = first.open(() => {});
       me.sockets.at(-1)!.socket.close();
       await vi.waitFor(() => expect(first.state.connected).toBe(false));
-      frame.receive({ kept: name("Plum") });
-      const plum = first.state.review!.id;
-      other.hold.when = ({ t, id }) => t === "result" && id === plum;
-      const second = await tab(other);
-      await vi.waitFor(() => expect(other.hold.frames).toHaveLength(1));
-      frame.receive({ kept: name("Apple") });
-      const answer = async () => {
-        other.hold.frames.shift()!.deliver();
-        await vi.waitFor(() => expect(second.state.pending).toBe(0));
-      };
-      if (order === "before") await answer();
+      frame.receive({ kept: changed });
+      let answer: () => Promise<void>;
+      if (order !== "no other tab") {
+        const other = await peer(address);
+        await until(other.client, () => app(other, appId));
+        const plum = first.state.review!.id;
+        other.hold.when = ({ t, id }) => t === "result" && id === plum;
+        const second = await tab(other);
+        await vi.waitFor(() => expect(other.hold.frames).toHaveLength(1));
+        answer = async () => {
+          other.hold.frames.shift()!.deliver();
+          await vi.waitFor(() => expect(second.state.pending).toBe(0));
+        };
+      }
+      frame.receive({ kept: next });
+      if (order === "before") await answer!();
       me.clock.advance(RETRY_FIRST_MS);
-      await vi.waitFor(() => expect(first.state.review?.canRetry).toBe(true));
-      if (order === "after") await answer();
-      expect(first.values()).toEqual(name("Apple"));
-      expect(first.state.review?.page).toEqual({ before: name("Plum"), values: name("Apple") });
-      expect([...kept.values()].map((raw) => JSON.parse(raw).change.values)).toEqual([
-        name("Apple"),
-      ]);
+      if (action === "edit")
+        await vi.waitFor(() => expect(first.state.review?.canRetry).toBe(true));
+      else await vi.waitFor(() => expect(first.state.pending).toBe(0));
+      if (order === "after") await answer!();
+      expect(first.values()).toEqual(next);
+      if (action === "edit") {
+        expect(first.state.review?.page).toEqual({ before: changed, values: next });
+        expect([...kept.values()].map((raw) => JSON.parse(raw).change.values)).toEqual([next]);
+      } else {
+        expect((await me.apply({ type: "readApp", ...on(me, appId) })).values).toEqual(next);
+        expect(kept.size).toBe(0);
+      }
     },
   );
 

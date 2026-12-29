@@ -26,6 +26,16 @@ export type AppWriteChange = { ops: AppOp[] } | PageWrite;
 type PageChange = { values: PageValues; before?: PageValues };
 type StoredChange = { ops: AppOp[] } | PageChange;
 
+// Combining away an undo would omit its key even if another tab sent the first write.
+function undoes(change: PageChange, values: PageValues) {
+  const before = new Map(change.before);
+  const changed = new Map(change.values);
+  const next = new Map(values);
+  for (const key of new Set([...before.keys(), ...changed.keys()]))
+    if (before.get(key) !== changed.get(key) && before.get(key) === next.get(key)) return true;
+  return false;
+}
+
 function outgoing(change: StoredChange): AppWriteChange | null {
   if ("ops" in change) return change;
   if (!change.before) return null;
@@ -687,7 +697,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
               last.stands !== "held" &&
               "values" in last.change &&
               JSON.stringify(last.change.values) === JSON.stringify(before) &&
-              (store?.current?.(last.id) ?? true) === true
+              (!store?.current || (store.current(last.id) === true && !undoes(last.change, values)))
             ) {
               // A private queue needs the same receipt if an undo outpaces its storage.
               if (store?.current) last.id = randomId();
