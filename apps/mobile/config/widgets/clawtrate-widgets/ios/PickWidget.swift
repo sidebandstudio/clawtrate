@@ -4,14 +4,7 @@ import WidgetKit
 import ClawtrateBriefs
 #endif
 
-struct Kept: Decodable {
-  struct List: Decodable {
-    let engineId: String?
-    let widgets: [Kept]
-  }
-  let id, botId, taskId: String
-  let widget: ShownWidget
-
+extension Kept {
   static func all() -> [Choice] {
     BriefKeychain.accounts().filter { $0.hasPrefix("widgets.") }.flatMap { account -> [Choice] in
       guard let data = BriefKeychain.read(account),

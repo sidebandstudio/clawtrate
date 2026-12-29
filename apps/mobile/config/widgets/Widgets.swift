@@ -5,16 +5,16 @@ import WidgetKit
 @main
 struct ClawtrateWidgets: WidgetBundle {
   // WidgetBundleBuilder has no else branch for systems without widget pushes.
-  private var botWidget: some Widget {
+  private func refreshing<W: Widget>(_ widget: W.Type) -> some Widget {
     if #available(iOS 26, *) {
-      return WidgetBundleBuilder.buildOptional(WidgetBundleBuilder.buildLimitedAvailability(PushWidget()))
+      return WidgetBundleBuilder.buildOptional(WidgetBundleBuilder.buildLimitedAvailability(PushWidget<W>()))
     }
-    return WidgetBundleBuilder.buildOptional(WidgetBundleBuilder.buildLimitedAvailability(BotsWidget()))
+    return WidgetBundleBuilder.buildOptional(WidgetBundleBuilder.buildLimitedAvailability(widget.init()))
   }
 
   var body: some Widget {
-    botWidget
-    WorkingWidget()
+    refreshing(BotsWidget.self)
+    refreshing(WorkingWidget.self)
     LiveRun()
   }
 }
@@ -121,6 +121,6 @@ private struct BotsWidget: Widget {
 }
 
 @available(iOS 26, *)
-private struct PushWidget: Widget {
-  var body: some WidgetConfiguration { BotsWidget().body.pushHandler(WidgetPush.self) }
+private struct PushWidget<W: Widget>: Widget {
+  var body: some WidgetConfiguration { W().body.pushHandler(WidgetPush.self) }
 }

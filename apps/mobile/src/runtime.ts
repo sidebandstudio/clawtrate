@@ -307,7 +307,7 @@ function createRuntime(
   // are kept by the engine's id. They go only after the session itself, and a saved value too
   // damaged to read never holds that up.
   const forgetKept = (engineId: string | null) => {
-    if (engineId === null) return;
+    if (engineId === null) return push?.stop();
     push?.forget(engineId);
     void ios.widgets?.forget(engineId).catch(() => {});
     try {
@@ -536,7 +536,10 @@ function createRuntime(
                 : ios.engineSessions.forget(joined),
             );
             keepMachine(READS_STORE, scope!, null);
-            if (replacement) return addMachine(ios, replacement, shown);
+            if (replacement) {
+              push?.stop();
+              return addMachine(ios, replacement, shown);
+            }
             forgetKept(engineId);
             documentThumbnails.clear();
             removeMachine(ios, shown);
