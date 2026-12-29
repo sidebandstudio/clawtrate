@@ -18,8 +18,9 @@ import { createDesktopBridge } from "../src/renderer/bridge-desktop.ts";
 const KEY = "chat";
 const OPEN = { type: "openSession", key: KEY } as const;
 const CLOSE = { type: "closeSession", key: KEY } as const;
-const NOT_YET =
-  "Error invoking remote method 'clawtrate:command': NotAvailable: This isn't available yet.";
+/** What Electron puts before a refusal on its way to the window, which takes it off (#7251). */
+const OVER_IPC = "Error invoking remote method 'clawtrate:command': ";
+const NOT_YET = "This isn't available yet.";
 
 /** The view kept of another computer, with the chat's kept words, while its engine is dialled. */
 const kept: ClawtrateState = {
@@ -55,7 +56,7 @@ async function appWindow() {
     },
     send: async (command: BridgeCommand) => {
       asked.push(command);
-      if (originOf(told) !== originOf(now)) throw new Error(NOT_YET);
+      if (originOf(told) !== originOf(now)) throw new Error(`${OVER_IPC}NotAvailable: ${NOT_YET}`);
       if (refusal !== null) throw new Error(refusal);
     },
   };
@@ -172,7 +173,7 @@ it("#6121: an open never follows to another computer or another engine", async (
 
 it("#6121: an open refused with no new connection to come says so after a while", async () => {
   const { bridge, asked, refuses } = await appWindow();
-  refuses(NOT_YET);
+  refuses(`${OVER_IPC}NotAvailable: ${NOT_YET}`);
   const opened = end(bridge.send(OPEN));
   await vi.runAllTimersAsync();
   expect(await opened).toBe(NOT_YET);
