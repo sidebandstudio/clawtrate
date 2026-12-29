@@ -504,7 +504,8 @@ export interface StateView
   /**
    * The subscription a turn may run on, never another: that of the failed turn its message was sent
    * again as (`message.send`'s `asRun`). It starts only while its bot still works on that turn's
-   * computer too. One that ended before its agent had its message keeps it. Undefined for any other.
+   * computer too. One that ended before its agent had its message keeps it, as does a message
+   * Claude Code may have acted on before it ended. Undefined for any other.
    */
   heldTo(turnId: string): string | undefined;
   /** What a person's message was sent for, on a turn that waits or runs (`SentFor`). */

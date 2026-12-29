@@ -4698,6 +4698,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
                 : record.view((state) => withRepliedPage(state, message, quoted)),
             );
             const input = {
+              // Keep the effect recoverable if the engine dies between receipt and the first step.
+              ...(held.machine === undefined && held.agent === "claude" && { waitForWork: true }),
               // A steer that answers an earlier run, or said on a call, carries its turn's notes.
               text: [lateNote(message, turn.id), message.call && SPOKEN_NOTE, words]
                 .filter((part) => part)

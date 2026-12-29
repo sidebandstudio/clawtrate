@@ -1737,9 +1737,12 @@ const PERSON: Record<string, Decider> = {
     if (unsendable !== undefined) return { refused: unsendable };
     // Tried again only as that run ran: a client can press before it hears its bot moved. A retry
     // that was refused as it started is still held when it is itself sent again, whoever asks.
-    const as = [command.payload.asRun, state.heldRun(taskId, command.id)].filter(
-      (each) => each !== undefined,
-    );
+    const original = again === undefined ? undefined : state.turnOfMessage(again);
+    const as = [
+      command.payload.asRun,
+      state.heldRun(taskId, command.id),
+      original && state.heldTo(original.id) !== undefined ? original.id : undefined,
+    ].filter((each) => each !== undefined);
     // A retry names the plan and computer shown for its bot, and runs there or not at all.
     const target = command.payload.retryOn;
     if (target !== undefined) {

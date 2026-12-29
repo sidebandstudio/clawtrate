@@ -1492,8 +1492,17 @@ const projectors: Record<string, Projector> = {
            AND EXISTS (SELECT 1 FROM turns WHERE id = ? AND started_at IS NOT NULL)`,
       ).run(event.occurredAt + PROGRAM_ENDED_WAIT_MS, event.occurredAt, event.taskId, turnId);
     // One whose agent never had its message stays held for when that is sent again (`heldRun`).
-    const had = db.prepare(`SELECT 1 FROM turns WHERE id = ? AND ${HANDED}`).get(turnId);
-    if (event.payload.status === "finished" || had) dropHeld(db, turnId);
+    const had = db
+      .prepare(`SELECT message_id, started_at FROM turns WHERE id = ? AND ${HANDED}`)
+      .get(turnId);
+    // A message Claude Code may have acted on gets a failed turn without a start. Keep its
+    // original destination for Try again, even if the bot moved before the program ended.
+    const steer =
+      had?.started_at === null && event.payload.status === "failed"
+        ? steerSentFor(db, String(had.message_id))
+        : undefined;
+    if (steer?.agent === "claude") writeMeta(db, HELD_TURN + turnId, steer.subscription);
+    else if (event.payload.status === "finished" || had) dropHeld(db, turnId);
     dropSentFor(db, turnId);
     const { replyId, answeredRequest } = event.payload;
     if (typeof replyId === "string" && typeof answeredRequest === "string") {

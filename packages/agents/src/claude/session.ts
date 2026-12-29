@@ -31,7 +31,7 @@ import type {
   TurnFile,
   TurnInput,
 } from "../adapter.ts";
-import { refusalNow, STOP_TASKS_WAIT_MS, UNHEARD_NOTICES } from "../adapter.ts";
+import { refusalNow, STOP_TASKS_WAIT_MS, UNHEARD_NOTICES, UnansweredError } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
 import { forConversation, turnText } from "../context.ts";
@@ -163,6 +163,8 @@ interface Turn {
   outstanding: string[];
   /** The steers Claude Code hasn't said it took, by their messages' uuids. */
   readonly untaken: Untaken;
+  /** A receipt alone doesn't say whether the bot did anything before its program ended. */
+  readonly awaitingWork: Map<string, { started: boolean; work: PromiseWithResolvers<boolean> }>;
   /** What the Stop left queued in Claude Code, by its receipt; undefined with none. */
   leftQueued: Set<string> | undefined;
   /** Claude Code reported a prompt of this turn as queued and has not started it yet. */
@@ -417,6 +419,7 @@ export class ClaudeSession implements AgentSession {
       messages: [],
       outstanding: [],
       untaken: new Untaken(),
+      awaitingWork: new Map(),
       leftQueued: undefined,
       queued: false,
       begun: false,
@@ -761,11 +764,15 @@ export class ClaudeSession implements AgentSession {
     // Sent now, it could run after the Stop.
     if (turn.stopping) throw new Error("the turn is being stopped");
     this.#input.beforeActing?.();
+    const work = input.waitForWork ? Promise.withResolvers<boolean>() : undefined;
     const message = { ...this.#message(input), priority: "next" as const };
     const taken = turn.untaken.wait(message.uuid!);
     this.#push(turn, message);
+    if (work) turn.awaitingWork.set(message.uuid!, { started: false, work });
     input.written?.();
-    return taken;
+    await taken;
+    if (work && !(await work.promise))
+      throw new UnansweredError("Claude Code ended after taking this.");
   }
 
   /**
@@ -992,7 +999,11 @@ export class ClaudeSession implements AgentSession {
     if (stamp.length > 0) this.#answering = this.#owner(stamp);
     const turn = this.#turn;
     this.#saysTaken ||= saysTaken(message);
-    for (const uuid of stamp) turn?.untaken.took(uuid);
+    for (const uuid of stamp) {
+      turn?.untaken.took(uuid);
+      const waiting = turn?.awaitingWork.get(uuid);
+      if (waiting) waiting.started = true;
+    }
     if (turn && !turn.begun && this.#queued(turn, message)) turn.queued = true;
     if (turn && !turn.begun && this.#took(turn, message)) {
       turn.begun = true;
@@ -1043,7 +1054,10 @@ export class ClaudeSession implements AgentSession {
       this.#learnLimits(message.rate_limit_info);
       return;
     }
-    if (message.type === "result") return this.#result(message, stamp);
+    if (message.type === "result") {
+      if (turn && stamp.length) this.#worked(turn, stamp);
+      return this.#result(message, stamp);
+    }
     if (turn && this.#answering !== "ended" && !turn.queued) {
       if (message.type === "assistant") this.#answeredBy(message, turn);
       if (message.type === "system" && message.subtype === "model_refusal_fallback") {
@@ -1054,7 +1068,28 @@ export class ClaudeSession implements AgentSession {
           model === message.fallback_model || (replaces && model !== message.original_model);
         if (message.scope !== "local" && !named) this.#turnModel(turn, undefined);
       }
-      for (const event of this.#translator.events(message, turn.id)) this.#emit(event);
+      for (const event of this.#translator.events(message, turn.id)) {
+        if (
+          (message.type === "assistant" || message.type === "stream_event") &&
+          message.parent_tool_use_id === null &&
+          (event.type === "message" || event.type === "work_item")
+        )
+          this.#worked(turn, stamp);
+        this.#emit(event);
+      }
+    }
+  }
+
+  /** An unstamped step cannot distinguish two messages taken together. Wait for their result. */
+  #worked(turn: Turn, stamp: readonly string[]) {
+    if (turn.awaitingWork.size === 0) return;
+    const taken = stamp.length
+      ? stamp
+      : [...turn.awaitingWork].filter(([, w]) => w.started).map(([id]) => id);
+    if (!stamp.length && taken.length !== 1) return;
+    for (const uuid of taken) {
+      turn.awaitingWork.get(uuid)?.work.resolve(true);
+      turn.awaitingWork.delete(uuid);
     }
   }
 
@@ -1692,6 +1727,10 @@ export class ClaudeSession implements AgentSession {
   #endTurn(turn: Turn, ending: Ending, gone = false) {
     if (this.#turn !== turn) return;
     this.#turn = null;
+    // A person's Stop still stops everything taken. A program or engine that disappears cannot
+    // tell us what happened after the receipt. The original wait decides for one never taken.
+    for (const { work } of turn.awaitingWork.values())
+      work.resolve(turn.stopping || ending.outcome === "finished");
     turn.untaken.over(ending.outcome === "finished", (uuid) => {
       // The SDK hasn't read it yet.
       if (turn.messages.some((each) => each.uuid === uuid && this.#prompts.holds(each)))
@@ -1716,6 +1755,15 @@ export class ClaudeSession implements AgentSession {
   /** Every string a person reads has the secrets taken out. Nothing follows the closed event. */
   #emit(raw: AgentEvent) {
     if (this.#state.status === "closed") return;
+    const turn = this.#turn;
+    if (
+      turn &&
+      raw.type === "request" &&
+      raw.turnId === turn.id &&
+      raw.status === "open" &&
+      !raw.within
+    )
+      this.#worked(turn, []);
     const event = this.#secrets.value(raw);
     this.#open.track(event);
     if (event.type === "session") this.#state = event;

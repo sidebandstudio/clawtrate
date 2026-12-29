@@ -503,6 +503,8 @@ export interface TurnLink {
 
 /** What a person sends into a running turn. */
 export interface SteerInput {
+  /** Keep a Claude Code steer open after its receipt until the program shows work or ends. */
+  readonly waitForWork?: boolean;
   readonly text: string;
   readonly files?: readonly TurnFile[];
   readonly links?: readonly TurnLink[];
@@ -574,7 +576,8 @@ export interface AgentSession {
   startTurn(input: TurnInput): Promise<void>;
   /**
    * Resolves once the agent took the input, which can be long after it was `written`: a program takes
-   * it as it next asks its model. One that never says so took it when its turn finishes. Rejects
+   * it as it next asks its model. With `waitForWork`, Claude Code must also show work or finish.
+   * One that never says so took it when its turn finishes. Rejects
    * when the adapter's capabilities say it cannot steer. An `UnansweredError` says that the agent may
    * have the input all the same; any other rejection, that it hasn't taken it and won't.
    */

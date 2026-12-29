@@ -1,12 +1,12 @@
 // A message sent into a Claude Code run just before its program ends (#6093), through the engine's
 // runner and the Claude Code adapter, on a stand-in for the program. Claude Code says when it takes
-// one (#6228): one it took isn't given again, and one it surely never took goes in a run of its own,
-// as does one its program was no longer there for. A program that says neither leaves it open. And a
-// message whose Claude Code ends before it shows that it started was never given to it, so it waits
-// and goes again (#6186).
+// one (#6228). One it took but showed no work on is for the person to try again (#6185).
+// One it surely never took goes in a run of its own. A message whose Claude Code ends before
+// it shows that it started was never given to it, so it waits and goes again (#6186).
 import { randomUUID } from "node:crypto";
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   ClaudeAdapter,
   type ClaudeAdapterOptions,
@@ -16,7 +16,7 @@ import {
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createTurnRunner, Live } from "../src/index.ts";
-import { stoppedUnsaidLine } from "../src/turns/commands.ts";
+import { NOT_AS_IT_RAN, stoppedUnsaidLine } from "../src/turns/commands.ts";
 import { PROGRAM_ENDED_WAIT_MS, PROGRAM_STARTS_WITHIN_MS } from "../src/turns/recovery.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
@@ -102,7 +102,11 @@ async function firstRuns() {
   const version = Promise.withResolvers<{ code: number; stdout: string; stderr: string }>();
   const startProgram: StartProgram = () => ({ ended: version.promise, stop() {} });
   const clock = manualClock();
-  const record = testRecord(recordPath(), { newId: randomUUID });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
+  const db = new DatabaseSync(path);
+  db.exec("UPDATE bots SET agent = 'claude', subscription = 'claude'");
+  db.close();
   const runner = createTurnRunner({
     record,
     agents: new Map([
@@ -138,10 +142,10 @@ async function firstRuns() {
     record.close();
   });
   const taskId = taskIdOf(createTask(record));
-  const send = (text: string, queue = false) => {
-    const payload = { taskId, text, ...(queue && { queue }) };
-    record.commit({ id: randomUUID(), kind: "message.send", payload, at: clock.now() });
-  };
+  const commit = (kind: string, more: Record<string, unknown>) =>
+    record.commit({ id: randomUUID(), kind, payload: { taskId, ...more }, at: clock.now() });
+  const send = (text: string, queue = false) =>
+    commit("message.send", { text, ...(queue && { queue }) });
   send("First");
   await vi.waitFor(() => expect(programs[0]?.got).toHaveLength(1));
   /** How often any program got a message with `text`, the history ahead of it left out. */
@@ -165,6 +169,9 @@ async function firstRuns() {
     ...{
       at,
       programs,
+      path,
+      taskId,
+      commit,
       clock,
       send,
       sendNow,
@@ -210,23 +217,31 @@ async function threeWait(texts = ["Second", "Third", "Fourth"]) {
   return { ...e, passes, opens, given };
 }
 
-/** "Extra" is with the program, which says so and then `says` more of it, and ends. */
-async function endsWithExtra(says: readonly string[]) {
+/** The program can report each message as queued, then taken, and stop between any two frames. */
+async function withExtra(started = true) {
   const e = await firstRuns();
-  const [program] = e.programs;
-  program!.says({ type: "system", subtype: "init", tools: [], mcp_servers: [] });
+  const program = e.programs[0]!;
+  program.says({ type: "system", subtype: "init", tools: [], mcp_servers: [] });
+  const take = async (text: string, starts = true) => {
+    await vi.waitFor(() => expect(e.times(text)).toBe(1));
+    const uuid = program.uuids.at(-1);
+    program.says({ type: "command_lifecycle", state: "queued", command_uuid: uuid });
+    if (starts) program.says({ type: "command_lifecycle", state: "started", command_uuid: uuid });
+    await settled();
+  };
   e.send("Extra");
-  await vi.waitFor(() => expect(e.times("Extra")).toBe(1));
-  const uuid = program!.uuids.at(-1);
-  for (const state of says) program!.says({ type: "command_lifecycle", state, command_uuid: uuid });
-  program!.ends();
-  await vi.waitFor(() => expect(e.statuses()[0]).toBe("process-ended"));
-  await settled();
-  return e;
+  await take("Extra", started);
+  const end = async () => {
+    program.ends();
+    await vi.waitFor(() => expect(e.statuses()[0]).toBe("process-ended"));
+    await settled();
+  };
+  return { ...e, program, take, end };
 }
 
 it("#6228: a message Claude Code had and never took before it ended goes in a run of its own, once", async () => {
-  const e = await endsWithExtra(["queued"]);
+  const e = await withExtra(false);
+  await e.end();
   expect(e.statuses()).toEqual(["process-ended", "queued"]);
   e.clock.advance(PROGRAM_ENDED_WAIT_MS);
   await vi.waitFor(() => expect(e.programs).toHaveLength(2));
@@ -237,11 +252,154 @@ it("#6228: a message Claude Code had and never took before it ended goes in a ru
   expect(e.times("Extra")).toBe(2);
 });
 
-it("#6228: a message Claude Code took before it ended stays in that run and isn't given again", async () => {
-  const e = await endsWithExtra(["queued", "started"]);
+it("#6185: when Claude Code took a message and ended at once, only the person can try that message again", async () => {
+  const e = await withExtra();
+  await e.end();
   e.clock.advance(PROGRAM_ENDED_WAIT_MS);
   await settled();
-  expect(e.statuses()).toEqual(["process-ended"]);
+  expect(e.times("Extra")).toBe(1);
+  expect(e.turns()).toMatchObject([
+    { failureKind: "process-ended" },
+    {
+      messageId: e.sent()[1]!.id,
+      status: "failed",
+      handed: true,
+      failureMessage: stoppedUnsaidLine("Claude Code", "Bot"),
+    },
+  ]);
+});
+
+it.each([
+  { type: "thinking", thinking: "Starting" },
+  { type: "text", text: "On it" },
+  { type: "tool_use", id: "call", name: "Read", input: { file_path: "note" } },
+])(
+  "#6228: after Claude Code starts a $type step the message stays in the run and isn't given again",
+  async (block) => {
+    const e = await withExtra();
+    e.program.says({
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: { id: "answer", role: "assistant", content: [block] },
+    });
+    await e.end();
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await settled();
+    expect(e.statuses()).toEqual(["process-ended"]);
+    expect(e.times("Extra")).toBe(1);
+  },
+);
+
+it("#6185: a reply stamped for the earlier message leaves the later one unanswered", async () => {
+  const e = await withExtra();
+  const first = e.program.uuids.at(-1);
+  e.send("Third");
+  await e.take("Third");
+  e.program.says({
+    type: "assistant",
+    parent_tool_use_id: null,
+    user_message_uuid: first,
+    message: { id: "answer", role: "assistant", content: [{ type: "text", text: "On it" }] },
+  });
+  await e.end();
+  expect(e.statuses()).toEqual(["process-ended", "other"]);
+  expect(e.turns()[1]!.messageId).toBe(e.sent().find((m) => m.text === "Third")!.id);
+  expect(e.programs).toHaveLength(1);
+});
+
+it.each([false, true])(
+  "#6185: two messages taken before the program ends each get their own choice (unstamped step: %s)",
+  async (step) => {
+    const e = await withExtra();
+    e.send("Third");
+    await e.take("Third");
+    if (step)
+      e.program.says({
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: { id: "answer", role: "assistant", content: [{ type: "text", text: "On it" }] },
+      });
+    await e.end();
+    expect(e.statuses()).toEqual(["process-ended", "other", "other"]);
+    expect(e.turns().map((t) => t.messageId)).toEqual(
+      e
+        .sent()
+        .filter((m) => m.role === "person")
+        .map((m) => m.id),
+    );
+    expect(e.programs).toHaveLength(1);
+  },
+);
+
+it("#6185: a restart between taking a message and working on it leaves it for the person", async () => {
+  const e = await withExtra();
+  // The next engine sees just what was on disk at the interruption.
+  const path = recordPath();
+  const db = new DatabaseSync(e.path);
+  db.prepare("VACUUM INTO ?").run(path);
+  db.close();
+  const next = testRecord(path, { newId: randomUUID });
+  next.commit({ id: randomUUID(), kind: "turns.recover", payload: {}, at: e.clock.now() });
+  expect(next.snapshot(e.taskId).turns).toMatchObject([
+    { status: "stopped" },
+    {
+      status: "failed",
+      handed: true,
+      messageId: e.sent()[1]!.id,
+      failureMessage: expect.stringContaining("Clawtrate restarted"),
+    },
+  ]);
+});
+
+it("#6185: a reply taken just before the program ends can go again once with its file in the same thread", async () => {
+  const e = await withExtra();
+  e.program.says({
+    type: "assistant",
+    parent_tool_use_id: null,
+    message: { id: "answer", role: "assistant", content: [{ type: "text", text: "Ready" }] },
+  });
+  await vi.waitFor(() => expect(e.messages()).toContain("Ready"));
+  const replyTo = e.sent().find((m) => m.text === "Ready")!.id;
+  const file = e.commit("file.put", {
+    name: "note.txt",
+    type: "text/plain",
+    size: 4,
+    hash: "a".repeat(64),
+  });
+  const files = [(file.events[0]!.payload.file as { id: string }).id];
+  const reply = { text: "Third", replyTo, files };
+  const again = e.commit("message.send", reply).receipt.made[0]!;
+  await e.take("Third");
+  await e.end();
+  expect(e.turns().at(-1)).toMatchObject({ messageId: again, status: "failed" });
+  const retryOn: { subscription: string; worksOn: string | null } = {
+    subscription: "claude",
+    worksOn: null,
+  };
+  const retry = (target = retryOn) =>
+    e.commit("message.send", { ...reply, again, retryOn: target }).receipt;
+  const db = new DatabaseSync(e.path);
+  try {
+    // The app has caught up with a move. Even the new, correctly named destination is wrong.
+    db.exec("UPDATE bots SET subscription = 'codex'");
+    expect(retry({ ...retryOn, subscription: "codex" }).error).toBe(NOT_AS_IT_RAN);
+    db.exec("UPDATE bots SET subscription = 'claude', works_on = 'away'");
+    expect(retry({ ...retryOn, worksOn: "away" }).error).toBe(NOT_AS_IT_RAN);
+    db.exec("UPDATE bots SET works_on = NULL");
+  } finally {
+    db.close();
+  }
+  const sent = retry();
+  expect(sent.error).toBeNull();
+  expect(retry().made[0]).toBe(sent.made[0]);
+  expect(e.sent().at(-1)).toMatchObject({
+    id: sent.made[0],
+    replyTo: { messageId: replyTo },
+    files: [{ name: "note.txt", size: 4 }],
+  });
+  expect(e.messages().filter((text) => text === "Third")).toHaveLength(2);
+  e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+  await vi.waitFor(() => expect(e.times("Third")).toBe(2));
   expect(e.times("Extra")).toBe(1);
 });
 
