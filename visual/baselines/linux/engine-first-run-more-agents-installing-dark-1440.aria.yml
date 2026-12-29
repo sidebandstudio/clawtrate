@@ -31,13 +31,13 @@
     - listitem:
       - paragraph: Codex
       - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
-      - button "Set up"
+      - button "Set up Codex": Set up
     - listitem:
       - button "More agents" [expanded]
     - listitem:
       - paragraph: OpenCode
       - paragraph: Free models, no account needed, or your own provider. Not on this Mac.
-      - button "Set up"
+      - button "Set up OpenCode": Set up
     - listitem:
       - paragraph: Kiro
       - paragraph: Step 1 of 2
@@ -52,7 +52,7 @@
     - listitem:
       - paragraph: GitHub Copilot
       - paragraph: Needs a GitHub account with Copilot, free or paid. Not on this Mac.
-      - button "Set up"
+      - button "Set up GitHub Copilot": Set up
   - paragraph: You're set.
   - button "Set up your first bot"
 - status
