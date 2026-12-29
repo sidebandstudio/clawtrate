@@ -553,7 +553,7 @@ export interface AgentWork {
   /** Looks at that one subscription, as no app asked for; settles once that look is over. */
   lookAt(id: string): Promise<void>;
   /**
-   * Whether the last finished look at the agent's own program found only its own free models;
+   * Whether the last finished look at the agent's own program found only its own models without a sign-in,
    * undefined while none has finished since the engine started. Read while a write decides, as
    * `foundSignedIn` is.
    */
@@ -634,7 +634,7 @@ interface Looked {
   state: Exclude<AgentState, "looking">;
   plan?: string;
   signedOutBecause?: "unreachable";
-  /** With `unknown`: not signed in, and all it can run are its own free models. */
+  /** With `unknown`: not signed in, and all it can run are its own models. Their prices are separate. */
   onlyFree?: true;
   /** The program's version, cleaned, when the look learned it. */
   version?: string;
@@ -1224,7 +1224,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** The models a look last kept for a subscription, and when it read them. */
   const storedModels = (subscription: string, agent: BotAgent) => {
     const state = record.view((view) => view.subscriptionState(subscription));
-    return shownList(state?.models, state?.modelsAt, agent);
+    return shownList(state?.models, state?.modelsAt, agent, state?.modelsSeen);
   };
 
   const list = (away = false): ShellAgent[] => {

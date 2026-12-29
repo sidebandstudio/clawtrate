@@ -49,6 +49,7 @@ import {
   DEVICE_START,
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
+  openCodePrice,
   SIGN_IN_ACCOUNTS,
   toSetUp,
 } from "./first-run-words.ts";
@@ -89,7 +90,7 @@ interface Done {
     | { press: number; id: string | undefined; before: EngineAgent["lastSignInId"] }
     | undefined;
   command?: boolean;
-  /** Use free models was pressed and not answered yet, or why it was refused. */
+  /** The choice of OpenCode's models is pending, or why it was refused. */
   freeModels?: "pending" | { line: string | undefined } | undefined;
   /** Presses of Sign in on another computer: each starts the sign-in by code. */
   awayPress?: number;
@@ -299,12 +300,12 @@ const isOff = (row: EngineAgent): boolean =>
   row.state !== "not-found" &&
   row.state !== "looking";
 
-/** An agent that needs nothing more here: signed in, or its free models are chosen. */
+/** An agent that needs nothing more here: signed in, or its own models are chosen. */
 const isReady = (row: EngineAgent | undefined): boolean =>
   row !== undefined && !isOff(row) && (row.state === "ready" || row.freeModels === "chosen");
 
-/** The engine found free models or offers a way to install OpenCode. */
-const canOfferFree = (row: EngineAgent): boolean =>
+/** The engine found models that need no account or offers a way to install OpenCode. */
+const canOfferOwnModels = (row: EngineAgent): boolean =>
   row.agent === "opencode" &&
   (row.state === "not-found"
     ? row.canInstall || row.installCommand !== null
@@ -1361,7 +1362,7 @@ export function FirstRun({
   repair,
   agents: given,
   accounts,
-  firstAccounts = null,
+  setupAccounts = null,
   computer,
   away = false,
   hello = 0,
@@ -1382,8 +1383,8 @@ export function FirstRun({
   repair?: RunRepair;
   agents: readonly EngineAgent[];
   accounts: readonly GatewayAccount[];
-  /** The accounts and model list read on this connection, before opening New bot. */
-  firstAccounts?: AccountsState | null;
+  /** The accounts and model list read on this connection, for setup and its prices. */
+  setupAccounts?: AccountsState | null;
   /** Where the bots run, as the app says it: "this Mac", "this PC", or the computer's name. */
   computer: string;
   /** The bots run on another computer (a paired app): sign-ins go by code. */
@@ -1424,13 +1425,13 @@ export function FirstRun({
   const bridge = useBridge();
   const [open, setOpen] = useState<EngineAgentKind | null>(opened);
   // Offer account-free models first, then installed agents, then the rest. Keep a row in
-  // its first group so installing it or enabling free models doesn't move it under the pointer.
+  // its first group so installing it or enabling its own models doesn't move it under the pointer.
   const [placed, setPlaced] = useState<Partial<Record<EngineAgentKind, number>>>({});
   const seen = given.filter((each) => each.state !== "looking" && placed[each.agent] === undefined);
   const groups = { ...placed };
   for (const each of seen) {
     if (each.state === "not-found") groups[each.agent] = 1;
-    else if (open === null && each.freeModels === "offered" && canOfferFree(each))
+    else if (open === null && each.freeModels === "offered" && canOfferOwnModels(each))
       groups[each.agent] = -1;
     else groups[each.agent] = 0;
   }
@@ -1451,10 +1452,15 @@ export function FirstRun({
   const [settingUp, setSettingUp] = useState(false);
   if (none && !settingUp) setSettingUp(true);
   // Keep the last answer during a recheck, but never advertise a missing or unusable option.
-  const [offersFree, setOffersFree] = useState(false);
+  const [offersOwnModels, setOffersOwnModels] = useState(false);
   const openCode = given.find((each) => each.agent === "opencode");
-  const freeNow = openCode?.state === "looking" ? offersFree : given.some(canOfferFree);
-  if (freeNow !== offersFree) setOffersFree(freeNow);
+  const price = openCodePrice(setupAccounts?.models ?? []);
+  const free = price === "free";
+  const ownLine = free ? W.freeNoAccount : price === "paid" ? W.priced : W.priceUnknown;
+  const useModels = free ? W.useFreeModels : W.useOwnModels;
+  const offersOpenCode =
+    openCode?.state === "looking" ? offersOwnModels : given.some(canOfferOwnModels);
+  if (offersOpenCode !== offersOwnModels) setOffersOwnModels(offersOpenCode);
   // Opened at the row of an agent that isn't there: unfolded.
   const [more, setMore] = useState(() => opened !== null && folded.includes(opened));
   /** While the folded rows go, after More agents closed. */
@@ -1670,7 +1676,7 @@ export function FirstRun({
   };
 
   // One that can run a bot: ready, or one set up by hand that is there with nothing said of its
-  // sign-in, which its row shows as Installed. One with only free models needs them chosen first.
+  // sign-in, which its row shows as Installed. OpenCode with only its own models needs them chosen first.
   const usable = agents.filter(
     (each) =>
       isReady(each) ||
@@ -1865,7 +1871,7 @@ export function FirstRun({
           <Step
             n={2}
             at="later"
-            title={agent === "opencode" ? W.useFreeModels : W.signIn}
+            title={agent === "opencode" ? W.useOwnModels : W.signIn}
             line={installing && startsSignIn(row) ? W.signInLater(facts.account) : undefined}
           />
         </>
@@ -1881,11 +1887,12 @@ export function FirstRun({
     if (row.freeModels !== undefined) {
       const refused = typeof mine.freeModels === "object" && mine.freeModels.line;
       second = (
-        <Step n={2} at="now" title={W.useFreeModels} line={W.freeModelsLine}>
+        <Step n={2} at="now" title={useModels} line={free ? undefined : ownLine}>
+          <p className="fr-line">{W.freeModelsLine}</p>
           {fromNewBot && (
             <p className="fr-line">
-              Free models will be available to all bots on {computer}. To use one for this bot,
-              choose OpenCode when you return to Runs on.
+              {free ? "Free models" : "These models"} will be available to all bots on {computer}.
+              To use one for this bot, choose OpenCode when you return to Runs on.
             </p>
           )}
           {refused && (
@@ -1899,7 +1906,7 @@ export function FirstRun({
               disabled={mine.freeModels === "pending"}
               onClick={() => chooseFreeModels(agent)}
             >
-              {fromNewBot ? "Enable free models" : W.useFreeModels}
+              {fromNewBot ? (free ? "Enable free models" : "Enable these models") : useModels}
             </Button>
           </div>
           {ownSignIn(
@@ -2123,7 +2130,8 @@ export function FirstRun({
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
     else if (isOpen) line = W.step(step);
     else if (isReady(row)) {
-      line = row.freeModels === "chosen" ? W.usesFreeModels : plan(agent);
+      line =
+        row.freeModels === "chosen" ? (free ? W.usesFreeModels : W.usesOwnModels) : plan(agent);
       end = (
         <span className="fr-state fr-ready" role="status">
           <i className="fr-dot" data-tone="ok" />
@@ -2154,8 +2162,8 @@ export function FirstRun({
           {W.signIn}
         </Button>
       );
-    } else if (row.freeModels === "offered" && canOfferFree(row)) {
-      line = W.freeNoAccount;
+    } else if (row.freeModels === "offered" && canOfferOwnModels(row)) {
+      line = ownLine;
       end = (
         <Button primary={lead === agent} onClick={() => setOpen(agent)}>
           {W.setUp}
@@ -2326,14 +2334,14 @@ export function FirstRun({
             title={W.welcome}
             lead={
               none || (settingUp && !ready)
-                ? W.leadNone(freeNow, folded)
-                : freeNow
-                  ? W.leadFree
+                ? W.leadNone(offersOpenCode, folded)
+                : offersOpenCode
+                  ? W.leadOpenCode
                   : W.lead
             }
             answer={
               first && !fromNewBot && !agents.some((row) => row.state === "looking")
-                ? firstAnswer(usable, computer, firstAccounts, now)
+                ? firstAnswer(usable, computer, setupAccounts, now)
                 : null
             }
             gateway={gateway}

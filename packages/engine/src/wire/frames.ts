@@ -3672,6 +3672,8 @@ export interface ShellModel {
   note?: string;
   /** The same beside the agent's own pick while that is this model: which one it picks can change. */
   pickNote?: string;
+  /** OpenCode's reported price on this list. An older engine leaves it out. */
+  price?: "free" | "paid" | "unknown";
   /** A bot on it can't use a Google account (`ShellBot.google`). */
   noGoogle?: true;
 }
@@ -3734,7 +3736,7 @@ export interface ShellAgent {
    */
   signedOutBecause?: "unreachable";
   /**
-   * With `unknown` only: the program isn't signed in, and all it can run are its own free models.
+   * With `unknown` only: the program isn't signed in, and all it can run are its own models.
    * `chosen` once the person said to use them (`settings.freeModels`); until then `offered`.
    */
   freeModels?: "offered" | "chosen";
@@ -3883,7 +3885,7 @@ export interface EngineSettings {
    */
   t3Code?: true;
   /**
-   * The person said to use OpenCode's free models on this computer, once told what may happen to
+   * The person agreed to use OpenCode's own models on this computer, once told what may happen to
    * their chats there. Absent until then.
    */
   freeModels?: true;

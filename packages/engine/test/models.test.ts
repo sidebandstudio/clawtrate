@@ -9,7 +9,13 @@ import {
   type ScriptStep,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { shellModels, shownModels, type KeptModel } from "../src/agents/models.ts";
+import {
+  shellModels,
+  shownList,
+  shownModels,
+  withKnownPrices,
+  type KeptModel,
+} from "../src/agents/models.ts";
 import {
   createTurnRunner,
   FAILURE_TEXT_MAX_CHARS,
@@ -446,6 +452,32 @@ describe("the models the engine keeps of a look", () => {
   it("is null when the program gave no list, and empty when it gave an empty one", () => {
     expect(shellModels(undefined)).toBeNull();
     expect(shellModels([])).toEqual([]);
+  });
+
+  it("#7125: an older record with a failed price check cannot prove that all models are free", () => {
+    const list = JSON.stringify(shellModels([given("opencode/demo", { free: true })]));
+    const seen = JSON.stringify({ unpriced: true });
+    expect(shownList(list, 1, "opencode", seen).models[0]?.price).toBe("unknown");
+    expect(shownList(list, 1, "opencode", null).models[0]?.price).toBe("free");
+  });
+
+  it("#7125: setup prices use the latest look, even when a model kept its earlier Free line", () => {
+    const kept = shellModels([
+      given("opencode/new-one", { free: true }),
+      given("opencode/paid", { free: false }),
+      given("opencode/demo-free"),
+    ])!;
+    expect(shownModels(kept, "opencode").map((model) => model.price)).toEqual([
+      "free",
+      "paid",
+      "unknown",
+    ]);
+    const before = [kept[0]!];
+    const again = withKnownPrices(shellModels([given("opencode/new-one")])!, before);
+    expect(shownModels(again, "opencode")[0]).toMatchObject({
+      price: "unknown",
+      note: "Free. Its maker may use your chats.",
+    });
   });
 
   it("#5402: shows what to know of a free model before it is chosen, and keeps only that it is free", () => {

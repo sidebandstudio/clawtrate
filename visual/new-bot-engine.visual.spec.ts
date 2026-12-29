@@ -743,7 +743,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await choices.getByRole("button", { name: "Set up OpenCode" }).click();
       const firstRun = page.getByTestId("first-run");
       await expect(newBot(page)).toHaveCount(0);
-      await expect(firstRun.getByRole("button", { name: "Enable free models" })).toBeVisible();
+      await expect(firstRun.getByRole("button", { name: "Enable these models" })).toBeVisible();
       await expect(firstRun).toContainText(
         "To use one for this bot, choose OpenCode when you return to Runs on.",
       );

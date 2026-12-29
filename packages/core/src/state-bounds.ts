@@ -2314,6 +2314,7 @@ const listedModel = {
   supportsFast: FLAG,
   today: NAME,
   note: NAME,
+  price: ENUM,
   noGoogle: FLAG,
 };
 // Only an agent's own pick names the model it starts on, and that row's id is `DEFAULT_MODEL`: no
