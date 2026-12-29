@@ -50,10 +50,12 @@ import type {
 } from "../types.ts";
 import {
   BOT_MIN_EVERY_MS,
+  clockParts,
   isTooSoonAfter,
   nextRun,
   parseSchedule,
   slotToFire,
+  wallMinute,
   type Schedule,
 } from "./schedule.ts";
 import {
@@ -169,22 +171,6 @@ const changed = (checkIn: CheckIn, fields: Payload): NewEvent => ({
 export const lineZone = (schedule: Schedule): string =>
   schedule.kind === "cron" ? schedule.timeZone : "UTC";
 
-function clockParts(at: number, timeZone: string) {
-  return Object.fromEntries(
-    new Intl.DateTimeFormat("en-GB", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    })
-      .formatToParts(new Date(at))
-      .map((part) => [part.type, part.value]),
-  );
-}
-
 /** `at` as a line gives it: `2026-12-24 09:00 (UTC)`. */
 export function clockTime(at: number, timeZone: string): string {
   if (Number.isNaN(new Date(at).getTime())) return "a time past what a date holds";
@@ -200,20 +186,12 @@ export function missedLine(checkIn: CheckIn, slot: number): string {
 
 function missedFields(checkIn: CheckIn, dueAt: number) {
   const timeZone = lineZone(checkIn.schedule);
-  const parts = clockParts(dueAt, timeZone);
-  const wallAt = Date.UTC(
-    Number(parts.year),
-    Number(parts.month) - 1,
-    Number(parts.day),
-    Number(parts.hour),
-    Number(parts.minute),
-  );
   return {
     kind: "routine-missed",
     name: checkIn.name,
     dueAt,
     timeZone,
-    wallAt,
+    wallAt: wallMinute(dueAt, timeZone),
   } satisfies Message["missedRun"];
 }
 
@@ -643,7 +621,7 @@ export function restoreBlocked(
 
 /** The next run of a check-in that has just fired at `due`: none left for a `once`. */
 const afterFiring = (checkIn: CheckIn, at: number): number | null =>
-  checkIn.schedule.kind === "once" ? null : nextRun(checkIn.schedule, at);
+  checkIn.schedule.kind === "once" ? null : nextRun(checkIn.schedule, at, checkIn.nextRunAt);
 
 /** Why a client's command that names who made a check-in is refused. */
 const MADE_BY_REFUSED = "Who made a routine is not given: the engine sets it.";

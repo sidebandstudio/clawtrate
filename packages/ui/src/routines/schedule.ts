@@ -288,18 +288,11 @@ function scheduled(
   const tz = schedule.tz!;
   if (engine) {
     const out: number[] = [];
-    let at: number | null = from - 1;
-    // A search started just after a forward jump misses the run the engine moved
-    // across it. Replay at most the gap, and never go behind the recorded run.
-    if (at > next) {
-      const offset = offsetAt(at, tz);
-      const gap = offset - offsetAt(at - DAY, tz);
-      if (gap > 0 && offsetAt(at - gap, tz) < offset) at = Math.max(next, at - gap);
-    }
-    while (out.length < limit) {
-      at = nextRun({ kind: "cron", expression: schedule.expr!, timeZone: tz }, at);
-      if (at === null || at >= to) break;
-      if (at >= from) out.push(at);
+    const timed = { kind: "cron", expression: schedule.expr!, timeZone: tz } as const;
+    let at = nextRun(timed, from - 1, next);
+    while (at !== null && at < to && out.length < limit) {
+      out.push(at);
+      if (out.length < limit) at = nextRun(timed, at);
     }
     return out;
   }
