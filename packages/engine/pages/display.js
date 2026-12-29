@@ -95,6 +95,7 @@
   let writes = 0;
   // The host gives the page a place of one size, which it fills and scrolls in.
   let fills = false;
+  let resting = false;
   let errors = 0;
   let painted;
   const identity = new WeakMap();
@@ -139,6 +140,55 @@
       if (!keep.has(attr.name)) node.removeAttribute(attr.name);
     for (const [name, value] of keep)
       if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+  }
+  // Only the display sees browser edits. A worker's redraw can clear a field or remove it,
+  // but cannot report an edit. Keep comparisons here and send only the flag.
+  const originalFields = new WeakMap();
+  // An empty value can be the person's edit, or the page clearing a field after Save.
+  const editedFields = new Map();
+  const savingFields = new Map();
+  function fieldState(field) {
+    if (field.type === "checkbox" || field.type === "radio") return field.checked;
+    if (field.localName === "select" && field.multiple)
+      return Array.from(field.selectedOptions, (option) => option.index).join(",");
+    if (/^(input|textarea|select)$/.test(field.localName)) return field.value;
+    return field.getAttribute("aria-checked");
+  }
+  function fieldKey(field) {
+    const kind = field.matches('[role="switch"]:not(input)') ? "switch" : field.type;
+    return kind + ":" + fieldState(field);
+  }
+  function observeField(field) {
+    if (!editedFields.has(field)) originalFields.set(field, fieldState(field));
+  }
+  function checkFields(saved, resetForm) {
+    if (!editedFields.size) return;
+    for (const [field, cleared] of editedFields) {
+      // A partial number such as "-" still shows in the field, but its value is empty.
+      if (field.isConnected && field.type === "number" && field.validity.badInput) continue;
+      const now = fieldState(field);
+      if (
+        field === saved ||
+        !field.isConnected ||
+        (resetForm && field.form === resetForm) ||
+        (now === "" && !cleared) ||
+        now === originalFields.get(field)
+      ) {
+        editedFields.delete(field);
+        observeField(field);
+      } else if (cleared && now !== "") editedFields.set(field, false);
+    }
+    if (!editedFields.size) tell({ edited: false });
+  }
+  function editField(event) {
+    if (!event.isTrusted) return;
+    const toggle = event.type === "click";
+    const field = toggle ? event.target.closest?.('[role="switch"]:not(input)') : event.target;
+    if (!originalFields.has(field)) return;
+    editedFields.set(field, fieldState(field) === "");
+    // A custom switch changes on the worker's next draw. Native fields have changed already.
+    if (!toggle) checkFields();
+    if (editedFields.has(field)) tell({ edited: true });
   }
   function draw(json) {
     const [styles, root] = JSON.parse(json);
@@ -193,11 +243,77 @@
         else if (typeof fields[0] === "string" && el.value !== fields[0]) el.value = fields[0];
         if (tag === "input" && /^(checkbox|radio)$/.test(el.type)) el.checked = !!fields[1];
       }
+      if (fields || el.getAttribute("role") === "switch") observeField(el);
       return el;
     }
     if (sheet.textContent !== styles) sheet.textContent = styles;
+    // A pending write can follow a replacement only if the field was unique on both draws.
+    // Count clean controls too. A clean row can have exactly the same text as the edited one.
+    const previous = nodes;
+    const counts = new Map();
+    if (savingFields.size) {
+      for (const field of nodes.values()) {
+        if (!originalFields.has(field)) continue;
+        const key = fieldKey(field);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    }
     visit(root, 0, false);
     nodes = next;
+    // Redrawing a list can change both the position and the id of a field.
+    const removed = new Map();
+    for (const field of editedFields.keys()) {
+      if (field.isConnected) continue;
+      const key = fieldKey(field);
+      const group = removed.get(key);
+      const original = originalFields.get(field);
+      if (!group) removed.set(key, { field, original, matches: [] });
+      else if (group.original !== original) group.original = undefined;
+    }
+    if (removed.size) {
+      for (const field of nodes.values()) {
+        if (originalFields.has(field)) removed.get(fieldKey(field))?.matches.push(field);
+      }
+      const replacements = new Map();
+      for (const [key, { field, original, matches }] of removed) {
+        if (
+          matches.length === 1 &&
+          counts.get(key) === 1 &&
+          !previous.has(identity.get(matches[0]))
+        )
+          replacements.set(field, matches[0]);
+        // A control whose value changed under the same id can still be unfinished.
+        // It never inherits the answer to a write for the old value.
+        if (!matches.length && field.id) {
+          const changed = document.getElementById(field.id);
+          // A reused id must not take a different row's exact match.
+          if (
+            originalFields.has(changed) &&
+            changed.type === field.type &&
+            !removed.has(fieldKey(changed))
+          )
+            matches.push(changed);
+        }
+        // When the rows look alike, keep every possible match marked as edited.
+        for (const match of matches) {
+          if (editedFields.has(match)) continue;
+          originalFields.set(match, original);
+          editedFields.set(match, editedFields.get(field));
+        }
+      }
+      for (const saved of savingFields.values()) {
+        const replacement = replacements.get(saved.field);
+        if (
+          !replacement ||
+          saved.edit !== edits.get(saved.field) ||
+          saved.key !== fieldKey(replacement)
+        )
+          continue;
+        saved.field = replacement;
+        saved.edit = edits.get(replacement);
+      }
+    }
+    checkFields();
     looked = false;
     rewatch();
     cancelAnimationFrame(painted);
@@ -211,7 +327,7 @@
   let moving;
   let wasMoving = false;
   const measure = () => {
-    if (!worker || !nodes.size) return;
+    if (resting || !worker || !nodes.size) return;
     const rect = body.getBoundingClientRect();
     const full = Math.ceil(rect.bottom + parseFloat(getComputedStyle(body).marginBottom || "0"));
     // The frame is made as tall as its page, so it scrolls only past the limit. A scrollbar
@@ -540,6 +656,16 @@
     markSheet.textContent = on ? "*{cursor:crosshair!important}" : "";
     if (!on) tell({ hover: null });
   }
+  document.addEventListener("input", editField, true);
+  document.addEventListener("click", editField, true);
+  document.addEventListener(
+    "reset",
+    (event) =>
+      queueMicrotask(() => {
+        if (!event.defaultPrevented) checkFields(undefined, event.target);
+      }),
+    true,
+  );
   document.addEventListener("submit", (event) => event.preventDefault());
   for (const type of [
     "click",
@@ -608,10 +734,22 @@
             for (const other of body.querySelectorAll('input[type="radio"]'))
               if (other.name === target.name) edits.set(other, edit);
         }
+        let toggle;
+        if (type === "click" && event.isTrusted) {
+          const native = target.localName === "input" && /^(checkbox|radio)$/.test(target.type);
+          const field = native ? target : target.closest?.('[role="switch"]:not(input)');
+          if (originalFields.has(field)) {
+            // A native click is followed by input, which advances the edit. A switch has only click.
+            const edit = (edits.get(field) ?? 0) + 1;
+            if (!native) edits.set(field, edit);
+            toggle = { field: identity.get(field), edit };
+          }
+        }
         worker.postMessage({
           type,
           id,
           props,
+          ...(toggle && { toggle }),
           ...(/^(input|select|textarea)$/.test(target.localName)
             ? { value: target.value, checked: target.checked, edit: edits.get(target) }
             : {}),
@@ -772,6 +910,7 @@
   function start(data) {
     asApp = typeof data.app === "object" && data.app !== null;
     fills = data.fills === true;
+    resting = asApp && data.resting === true;
     // The page, and what a component draws it in, reach every edge of the place, however little
     // they have to show. A rule of the page's own wins. Its end scrolls clear of what a phone draws
     // over the foot of the place (`--inset-bottom`, from the host).
@@ -797,7 +936,7 @@
       dark: data.dark,
       reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
       kept: pageValuesOf(data.kept) ?? [],
-      ...(asApp && { app: { connected: data.app.connected === true } }),
+      ...(asApp && { app: { connected: data.app.connected === true, resting: data.resting } }),
     };
     if (
       template.content.querySelector('script[src],script[type="module"],link[rel="stylesheet"]')
@@ -896,12 +1035,16 @@
           ++writes > 50
             ? "This app writes too often."
             : "An entry has only text up to 4000 characters, numbers, true, false and null.";
-        if (appWrite && writes <= 50) tell({ appWrite });
-        else worker.postMessage({ appReply: { n, error } });
+        if (appWrite && writes <= 50) {
+          const field = nodes.get(msg.field);
+          if (field && editedFields.has(field) && edits.get(field) === msg.edit)
+            savingFields.set(n, { field, edit: msg.edit, key: fieldKey(field) });
+          tell({ appWrite });
+        } else worker.postMessage({ appReply: { n, error } });
       }
-      if (msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
+      if (!resting && msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
       if (msg.blur) nodes.get(msg.blur)?.blur();
-      if (asApp && fills && Number.isSafeInteger(msg.scrollIntoView)) {
+      if (!resting && asApp && fills && Number.isSafeInteger(msg.scrollIntoView)) {
         nodes.get(msg.scrollIntoView)?.scrollIntoView();
         measure();
       }
@@ -952,10 +1095,22 @@
       stop();
       return;
     }
+    if (asApp && typeof data.resting === "boolean" && resting !== data.resting) {
+      resting = data.resting;
+      worker?.postMessage({ resting });
+      if (!resting) requestAnimationFrame(measure);
+    }
     if (typeof data.mark === "boolean") mark(data.mark);
     if (Array.isArray(data.pins)) {
       pins = data.pins.slice(0, 50);
       lookAgain();
+    }
+    if (asApp && data.appReply) {
+      const { n, ids } = data.appReply;
+      const saved = savingFields.get(n);
+      savingFields.delete(n);
+      if (saved && Array.isArray(ids) && edits.get(saved.field) === saved.edit)
+        checkFields(saved.field);
     }
     if (asApp)
       for (const key of ["appConnected", "appRecords", "appReply"])

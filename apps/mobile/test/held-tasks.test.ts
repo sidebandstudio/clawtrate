@@ -740,6 +740,38 @@ describe("the line after a settle, floating over the bot's list (#4820)", () => 
 });
 
 describe("Delete (F-278)", () => {
+  it("#7842: a message from another device keeps the chat until a second Delete", async () => {
+    const made = await phone({ reply: "Done." });
+    const other = await another(made);
+    const drawn = await draw(made);
+    const { chat, disk } = made;
+    const seen = chat.me.client.seen();
+    await choose((await hold(drawn, disk))!, "Delete…");
+    await act(async () => {
+      await working(made, disk, other);
+      await made.pace.next();
+      await other.apply({
+        type: "renameTask",
+        key: disk,
+        label: "Storage",
+        stamp: stamp(other.client),
+      });
+    });
+    await settle(() => chat.task().status === "done" && chat.task().title === "Storage");
+    const now = chat.me.client.seen();
+    await answer("Delete");
+    await settle(() => native.alerts.length === 2);
+    expect(native.alerts[1]).toMatchObject({
+      title: "Delete “Storage”?",
+      message: expect.stringContaining("This chat has new messages."),
+    });
+    expect(chat.sent("task.delete")).toEqual([{ taskId: disk, seen }]);
+    expect(chat.task().preview).toBe("Done.");
+    await answer("Delete");
+    await settle(() => all(drawn, `task-${disk}`).length === 0);
+    expect(chat.sent("task.delete")[1]).toEqual({ taskId: disk, seen: now });
+  });
+
   it("F-278: asks first in the desktop's words; Cancel sends nothing; Delete deletes, and takes the task's draft and held words with it", async () => {
     const made = await phone();
     const drawn = await draw(made);
@@ -768,10 +800,11 @@ describe("Delete (F-278)", () => {
     await act(() => sleep(50));
     expect(writes(made)).toEqual([]);
     expect(drawn.drafts.get(disk)).toBe("Unsent words about the disk");
+    const seen = made.chat.me.client.seen();
     await choose((await hold(drawn, made.disk))!, "Delete…");
     await answer("Delete");
     await settle(() => all(drawn, `task-${made.disk}`).length === 0 && native.announced.length > 0);
-    expect(writes(made)).toEqual([{ kind: "task.delete", payload: { taskId: made.disk } }]);
+    expect(writes(made)).toEqual([{ kind: "task.delete", payload: { taskId: made.disk, seen } }]);
     expect(native.announced).toContain("Deleted Disk space.");
     expect(drawn.drafts.get(disk)).toBe("");
     expect(drawn.drafts.get(backups)).toBe("A draft for the backups");
@@ -885,6 +918,7 @@ describe("what a removal leaves, and what it says (#1282)", () => {
     await working(made, made.disk, other);
     await choose((await hold(drawn, made.disk))!, "Settle");
     await settle(() => made.chat.sent("task.archive").length === 1);
+    const seen = made.chat.me.client.seen();
     await choose((await hold(drawn, made.backups))!, "Delete…");
     expect(native.alerts).toHaveLength(1);
     await act(() => made.chat.held.release());
@@ -894,7 +928,7 @@ describe("what a removal leaves, and what it says (#1282)", () => {
     // The newer question still acts.
     await answer("Delete");
     await settle(() => made.chat.sent("task.delete").length === 1);
-    expect(made.chat.sent("task.delete")).toEqual([{ taskId: made.backups }]);
+    expect(made.chat.sent("task.delete")).toEqual([{ taskId: made.backups, seen }]);
   });
 
   it("F-278: a Delete the engine refuses says Couldn't delete with why, and the task stays listed", async () => {

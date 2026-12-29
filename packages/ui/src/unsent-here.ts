@@ -20,6 +20,8 @@ const onlyHere = new Map<string, number>();
 const words = new Map<string, number>();
 /** Those of them that the disk has too, as a routine's. */
 const onDisk = new Set<string>();
+const HOUR_MS = 60 * 60_000;
+const pages = new Map<symbol, number>();
 /** The recording: under way or waiting on screen, or the key of the draft it waits for. */
 let recording: string | boolean = false;
 const listeners = new Set<() => void>();
@@ -60,6 +62,26 @@ export function holdSend(id: string, key: string | null): void {
   if (key === null) sends.delete(id);
   else sends.set(id, key);
   tellAll();
+}
+
+/** One frame, even when two show the same page. Main waits 24 hours from the reported hour.
+ * Bound that wait to 72 hours from the first uncleared edit, even for a noisy frame. */
+export function pageEditsHere() {
+  const key = Symbol();
+  let first: number | null = null;
+  return (edited: boolean) => {
+    if (edited) {
+      const now = Date.now();
+      first ??= now;
+      const at = Math.min(now, first + 48 * HOUR_MS);
+      if (pages.get(key) === at) return;
+      pages.set(key, at);
+    } else {
+      first = null;
+      if (!pages.delete(key)) return;
+    }
+    tellAll();
+  };
 }
 
 /** A dictation under way, or a recording that waits: on screen, or for a draft that isn't. */
@@ -171,12 +193,15 @@ export function useWaitingRecording() {
   return useSyncExternalStore(subscribe, waiting, waiting);
 }
 
-const read = () => `${[...onlyHere.values()].reduce((a, b) => a + b, 0)}|${heldQuoteCount()}`;
+const read = () =>
+  `${[...onlyHere.values()].reduce((a, b) => a + b, 0)}|${heldQuoteCount()}|${pages.size}`;
 
-/** How many files and passages a restart would discard, drawn again as they change. */
-export function useUnsentHere(): { files: number; passages: number } {
-  const [count, passages] = useSyncExternalStore(subscribe, read, read).split("|").map(Number);
-  return { files: count!, passages: passages! };
+/** Which files, passages and page edits a restart would discard, drawn again as they change. */
+export function useUnsentHere(): { files: number; passages: number; page: boolean } {
+  const [count, passages, edited] = useSyncExternalStore(subscribe, read, read)
+    .split("|")
+    .map(Number);
+  return { files: count!, passages: passages!, page: Boolean(edited) };
 }
 
 /** Of `words`: a sheet's, until they are saved or discarded, and a bot's instructions with no room. */
@@ -196,7 +221,6 @@ const lostHere = (): string[] => {
   ].filter(reachable);
 };
 
-const HOUR_MS = 60 * 60_000;
 /**
  * Tells what a restart would lose now, then each change: `true` while files, passages, a recording
  * or words the browser's storage didn't take wait to be sent; else the hour words were last typed
@@ -214,7 +238,7 @@ export function followUnsent(
   const typed = doc && followTyped(doc, () => look());
   const look = () => {
     const unkept = [...unkeptDrafts()].flatMap(([key, at]) => (reachable(key) ? [at] : []));
-    const since = Math.max(typed?.since() ?? 0, ...words.values(), ...unkept);
+    const since = Math.max(typed?.since() ?? 0, ...words.values(), ...pages.values(), ...unkept);
     const lost = lostHere();
     const entries = atRisk();
     const unsent =

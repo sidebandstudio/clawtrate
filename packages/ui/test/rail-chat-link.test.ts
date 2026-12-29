@@ -153,6 +153,7 @@ function scriptedHost(first: ClawtrateState) {
   };
   const run = async (command: BridgeCommand) => {
     commands.push(command);
+    if (command.type === "newTask") return { key: "new-chat" };
     if (command.type === "useBotHome" && command.homeId === "studio") {
       const studio = state.botHomes?.find((home) => home.id === "studio");
       if (!studio?.connected) return false;
@@ -251,8 +252,9 @@ const touch = (type = "pointerdown", key?: string) =>
 /** The words the window hands out, listened to only for the app launched last. */
 let stopListening = () => {};
 
-async function launch(first: ClawtrateState, options?: unknown) {
+async function launch(first: ClawtrateState, options?: unknown, info?: ClawtrateBridge["info"]) {
   const host = scriptedHost(first);
+  if (info) host.bridge.info = info;
   const handed: { gatewayId: string; taskKey: string; text: string }[] = [];
   stopListening();
   stopListening = onLinkWords(() => {
@@ -443,6 +445,55 @@ describe("A chat link taken while another computer connects", () => {
     await app.step(windowOn("here", "connecting", "connecting"));
     await app.wait(500);
     expect(offlineRows(app.tree)).toHaveLength(2);
+  });
+
+  it("#7181: New task uses the desktop's command key and leaves Option to text editors", async () => {
+    const field = { closest: (selector: string) => (selector.includes("textarea") ? {} : null) };
+    const editor = { isContentEditable: true };
+    const press = async (modifier: string, target: object | null, code = "KeyT") => {
+      const event = Object.assign(new Event("keydown", { cancelable: true }), {
+        code,
+        key: code === "KeyT" ? (modifier === "altKey" ? "†" : "t") : code,
+        [modifier]: true,
+      });
+      Object.defineProperty(event, "target", { value: target });
+      await act(async () => {
+        window.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+    const start = (platform: string | null) =>
+      launch(windowOn("here", "connected"), undefined, {
+        version: "test",
+        ...(platform === null ? { kind: "web" } : { kind: "desktop", setup: { platform } }),
+      });
+    const mac = await start("darwin");
+    expect(await press("altKey", field)).toBe(false);
+    expect(await press("altKey", null)).toBe(false);
+    expect(await press("ctrlKey", field)).toBe(false);
+    expect(await press("altKey", editor, "ArrowDown")).toBe(false);
+    expect(await press("altKey", editor, "ArrowUp")).toBe(false);
+    expect(mac.commands).toEqual([]);
+    expect(await press("metaKey", field)).toBe(true);
+    expect(mac.commands).toMatchObject([{ type: "newTask" }]);
+    await act(async () => mac.tree.unmount());
+
+    const web = await start(null);
+    expect(await press("metaKey", null)).toBe(false);
+    expect(await press("ctrlKey", null)).toBe(false);
+    expect(await press("altKey", field)).toBe(false);
+    expect(await press("altKey", editor)).toBe(false);
+    expect(web.commands).toEqual([]);
+    expect(await press("altKey", null)).toBe(true);
+    expect(web.commands).toMatchObject([{ type: "newTask" }]);
+    await act(async () => web.tree.unmount());
+
+    const pc = await start("win32");
+    expect(await press("altKey", null)).toBe(false);
+    expect(await press("ctrlKey", field)).toBe(true);
+    expect(pc.commands).toMatchObject([{ type: "newTask" }]);
+    expect(await press("altKey", null, "ArrowDown")).toBe(true);
+    await act(async () => pc.tree.unmount());
   });
 
   it("#103: a link for a computer still connecting at launch opens on it once it connects, once and unsent", async () => {

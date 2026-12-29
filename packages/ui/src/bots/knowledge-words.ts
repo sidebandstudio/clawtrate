@@ -102,6 +102,9 @@ export const CANCEL = "Cancel";
 export const removeTitle = (name: string) => `Remove ${name}?`;
 export const REMOVE_FILE = "Remove file";
 export const REMOVE_MEMORY = "Remove memory";
+export const STEPS_NOT_REMOVED = "Those steps changed, so they weren't removed.";
+export const STEPS_UNCHECKED =
+  "Update Clawtrate on your bots' machine to check these steps before removing them.";
 export const REMOVE_STEPS = "Remove steps";
 export const REMOVE_THIS_MEMORY = "Remove this memory?";
 

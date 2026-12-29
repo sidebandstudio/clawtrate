@@ -20,6 +20,7 @@ import {
   CONNECTION_CHANGED_AFTER_SEND,
   createStore,
   gatewayStamp,
+  refusedNewMessages,
   sameStamp,
   type ArchivedList,
   type ArchivedTask,
@@ -781,18 +782,39 @@ export function useTaskActions({
     task: { key: string; title: string; archivedAt?: number | null },
     held: HeldTask,
     at: GatewayStamp,
-    listed: boolean,
-  ) =>
+    note?: string,
+  ) => {
+    const opened = engine ? send({ type: "readTaskDelete", key: task.key, stamp: at }) : null;
+    // Report a failed read only if the person presses Delete.
+    opened?.catch(() => {});
+    const question = deleteQuestion(
+      task.title,
+      bot.name,
+      held.active,
+      engineMachine(state.connection),
+    );
+    if (note) question.body.unshift(note);
     ask(
-      deleteQuestion(task.title, bot.name, held.active, engineMachine(state.connection)),
+      question,
       at,
       held,
       "danger",
       () =>
         void run(W.deleteFailed(task.title), async () => {
+          const ticket = asked.current;
+          const read = await opened;
+          if (ticket !== asked.current || changed(at, held, { active: true })) return;
           marked(task.key, true);
           try {
-            await send({ type: "deleteTask", key: task.key, stamp: at });
+            await send({ type: "deleteTask", key: task.key, stamp: at, ...read });
+          } catch (failure) {
+            if (!refusedNewMessages(failure) || ticket !== asked.current) throw failure;
+            if (changed(at, held)) return;
+            const now = listedNow().find((each) => each.key === task.key);
+            const archived = archivedRead.current?.find((each) => each.key === task.key);
+            if (now) remove(now, heldListed(now), at, refusalWords(failure, redact));
+            else if (archived) remove(archived, held, at, refusalWords(failure, redact));
+            return;
           } finally {
             marked(task.key, false);
           }
@@ -835,10 +857,12 @@ export function useTaskActions({
             cleared = await clear();
             if (!cleared) tell(keptAgain);
           }
-          if (listed) await afterRemoval(held, at, cleared ? TASK_SAID.deleted(task.title) : null);
+          if (!held.archived)
+            await afterRemoval(held, at, cleared ? TASK_SAID.deleted(task.title) : null);
           else goneFromArchive(task);
         }),
     );
+  };
 
   const copy = async (held: HeldTask, at: GatewayStamp) => {
     const { copyTaskLink } = await import("../screens/SelectText.tsx");
@@ -882,7 +906,7 @@ export function useTaskActions({
       case "archive":
         return archive(task, at);
       case "delete":
-        return remove(task, heldListed(task), at, true);
+        return remove(task, heldListed(task), at);
     }
   };
 
@@ -960,7 +984,7 @@ export function useTaskActions({
     const why = changed(at, held);
     if (why) return tell({ text: why, tone: "danger" });
     if (action === "restore") restore(task, held, at, false, open);
-    else remove(task, held, at, false);
+    else remove(task, held, at);
   };
 
   /** A listed task's circle, or none where it can't be settled from this list. */

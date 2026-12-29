@@ -2,7 +2,7 @@
 // the line keeps Undo, and a refusal that won't is thrown without. Over a stand-in client, and the
 // kind as an engine's answer gives it.
 import { gatewayStamp, refusalFields } from "@clawtrate/core";
-import { SETTING_UNDO_UNFINISHED } from "@clawtrate/engine/wire";
+import { FAULT_UNKNOWN, SETTING_UNDO_UNFINISHED } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { LINE_COMMANDS } from "../src/commands/lines.ts";
 import { NotAvailable, OutcomeUnknownError } from "../src/errors.ts";
@@ -29,8 +29,8 @@ describe("#4239: Undo of a bot's own setting, as the app hears it", () => {
     expect(await undo(() => Promise.resolve({}))).toBeUndefined();
     const kind = "undo-unfinished";
     const said = new EngineRefusal(SETTING_UNDO_UNFINISHED, undefined, undefined, kind);
-    // "failed": an engine from before the kind.
-    for (const error of [said, new EngineRefusal("failed")]) {
+    // An engine from before the kind says only that it failed (`createRequests` words it).
+    for (const error of [said, new EngineRefusal(FAULT_UNKNOWN)]) {
       expect(await failing(error)).toEqual({ words: SETTING_UNDO_UNFINISHED, kind });
     }
     for (const error of [new OutcomeUnknownError(), new Error(NOT_CONNECTED)]) {
@@ -65,8 +65,8 @@ describe("#4239: Undo of a bot's own setting, as the app hears it", () => {
 it("#4491: a skill's Undo that failed is thrown as one that may work next time, and a refusal is not", async () => {
   const failed = (error: Error) => failing(error, "undoLearnedSkill");
   const kind = "undo-unfinished";
-  // "failed" is all the engine says when a file could not be written, as on a full disk.
-  expect(await failed(new EngineRefusal("failed"))).toEqual({
+  // An engine from before says only that it failed when a file could not be written.
+  expect(await failed(new EngineRefusal(FAULT_UNKNOWN))).toEqual({
     words: SETTING_UNDO_UNFINISHED,
     kind,
   });
@@ -80,7 +80,7 @@ it("#4657: Undo of a bot's own change to View only names the bot and the change,
   const call = (...frame: unknown[]) => Promise.resolve(void sent.push(frame));
   await undo(call, "undoMacLevel");
   expect(sent).toEqual([["computer.level.undo", { botId: "ada", changeId: "c1" }]]);
-  expect(await failing(new EngineRefusal("failed"), "undoMacLevel")).toEqual({
+  expect(await failing(new EngineRefusal(FAULT_UNKNOWN), "undoMacLevel")).toEqual({
     words: SETTING_UNDO_UNFINISHED,
     kind: "undo-unfinished",
   });
