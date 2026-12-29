@@ -270,6 +270,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.s-second:has(.s-computer) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .s-clamp {
   white-space: normal;
   display: -webkit-box;
