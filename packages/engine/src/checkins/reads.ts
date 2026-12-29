@@ -21,6 +21,7 @@ import { chatFiles, heldFiles, namedFiles, type KnownFile } from "./files.ts";
 import {
   BY_HAND,
   REMOVED_KEEP_MS,
+  toCheckIn,
   toRun,
   wholeCheckIn,
   type CheckIn,
@@ -58,10 +59,15 @@ const listed = (checkIn: CheckIn): ShownCheckIn => {
 
 const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
 
+// Both lists need only the warning. The files themselves go with checkin.get.
+const LIST_COLUMNS = `check_ins.*, EXISTS (
+  SELECT 1 FROM check_in_files WHERE check_in_id = check_ins.id AND lost_at IS NOT NULL
+) AS lost_file`;
+
 /** A check-in's row as a list gives it, its text cut to a preview. */
-const inList = (db: DatabaseSync, row: Record<string, unknown>): ListedCheckIn => {
-  const { text: whole, files, ...rest } = listed(wholeCheckIn(db)(row));
-  const lost = files?.some((file) => file.lost) ? { lostFile: true as const } : {};
+const inList = (row: Record<string, unknown>): ListedCheckIn => {
+  const { text: whole, ...rest } = listed(toCheckIn(row));
+  const lost = row.lost_file === 1 ? { lostFile: true as const } : {};
   return { ...rest, ...lost, preview: cutAtWord(oneLine(whole), PREVIEW_MAX_CHARS) };
 };
 
@@ -277,7 +283,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const deleting = botId !== null && payload.forDelete === true;
     const rows = db
       .prepare(
-        `SELECT * FROM check_ins WHERE removed_at IS NULL AND (:bot IS NULL OR bot_id = :bot${deleting ? ` OR (${HELPER_ROUTINES})` : ""})
+        `SELECT ${LIST_COLUMNS} FROM check_ins WHERE removed_at IS NULL AND (:bot IS NULL OR bot_id = :bot${deleting ? ` OR (${HELPER_ROUTINES})` : ""})
            AND (? IS NULL OR created_at > ? OR (created_at = ? AND id > ?))
          ORDER BY created_at, id LIMIT ?`,
       )
@@ -285,8 +291,8 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     // Page over candidates even when every team on this page was already blocked.
     const page = rows.slice(0, pages.limit);
     const checkIns = page
-      .filter((row) => !deleting || row.bot_id === botId || !teamHold(state, wholeCheckIn(db)(row)))
-      .map((row) => inList(db, row));
+      .filter((row) => !deleting || row.bot_id === botId || !teamHold(state, toCheckIn(row)))
+      .map(inList);
     const last = page.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
     return { value: { checkIns, next: more ? { at: last.created_at, id: last.id } : null } };
@@ -311,7 +317,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     if ((since as number) < prunedThrough(db)) return { refused: "That is no longer kept." };
     const rows = db
       .prepare(
-        `SELECT check_ins.*, came.sequence AS came_at FROM (
+        `SELECT ${LIST_COLUMNS}, came.sequence AS came_at FROM (
            SELECT MAX(sequence) AS sequence, CASE kind
                WHEN 'checkin.created' THEN json_extract(payload_json, '$.checkIn.id')
                ELSE json_extract(payload_json, '$.checkInId') END AS id
@@ -323,7 +329,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
          ORDER BY came.sequence`,
       )
       .all(since as number, botId, after.at, after.at, after.id);
-    const joined = rows.map((row) => ({ at: Number(row.came_at), checkIn: inList(db, row) }));
+    const joined = rows.map((row) => ({ at: Number(row.came_at), checkIn: inList(row) }));
     return { value: { head, joined } };
   },
 
@@ -342,6 +348,8 @@ export const CHECKIN_READERS: Record<string, Reader> = {
    * A page of one check-in's runs, newest first; `next` is the cursor of the page after, or null.
    * A cursor that is not one of this check-in's runs is refused. Each run has its turn as the
    * turn's row says now, all read at once, or null when it started none or the turn is gone.
+   * Runs are recorded as they fire, so their rowids are in that order, and a page reads its own
+   * runs only, not all the routine ever had (#7460).
    * `toCome`, while any of its runs is under way, is what `turnsToCome` says of all of them.
    */
   "checkin.runs"(db, payload) {
@@ -354,25 +362,26 @@ export const CHECKIN_READERS: Record<string, Reader> = {
       db
         .prepare("SELECT 1 FROM check_ins WHERE id = ? AND removed_at IS NOT NULL")
         .get(checkInId) !== undefined;
+    let before = Number.MAX_SAFE_INTEGER;
     if (after !== null) {
       const known = removed
         ? undefined
         : db
             .prepare(
-              "SELECT 1 FROM check_in_runs WHERE id = ? AND check_in_id = ? AND fired_at = ?",
+              "SELECT rowid FROM check_in_runs WHERE id = ? AND check_in_id = ? AND fired_at = ?",
             )
             .get(after.id, checkInId, after.at);
       if (known === undefined) return { refused: "That run is not in the routine." };
+      before = Number(known.rowid);
     }
     if (removed) return { value: { runs: [], next: null } };
     const rows = db
       .prepare(
         `SELECT *, ${BY_HAND} AS by_hand FROM check_in_runs WHERE check_in_id = ?
-           AND (? = 0 OR status = 'sent')
-           AND (? IS NULL OR fired_at < ? OR (fired_at = ? AND id < ?))
-         ORDER BY fired_at DESC, id DESC LIMIT ?`,
+           AND (? = 0 OR status = 'sent') AND rowid < ?
+         ORDER BY rowid DESC LIMIT ?`,
       )
-      .all(checkInId, payload.sentOnly === true ? 1 : 0, ...afterValues(after), pages.limit + 1);
+      .all(checkInId, payload.sentOnly === true ? 1 : 0, before, pages.limit + 1);
     const runs: ListedRun[] = withTurns(db, rows.slice(0, pages.limit).map(runIn));
     const last = runs.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
@@ -409,24 +418,34 @@ export const CHECKIN_READERS: Record<string, Reader> = {
   /**
    * A page of every check-in's runs, or one bot's, newest first, each with its check-in's name and
    * bot and its turn as `checkin.runs` gives it; `next` is the cursor of the page after, or null.
-   * A check-in whose bot was removed is not listed, and neither are its runs.
+   * A check-in whose bot was removed is not listed, and neither are its runs. The runs are walked
+   * back from the newest recorded, as `checkin.runs` does, until the page is full.
    */
   "checkins.runs"(db, payload) {
     const botId = payload.botId === undefined ? null : text(payload, "botId");
     const pages = paging(payload);
     if (botId === undefined || pages === undefined) return { refused: "Bad read." };
+    const { after } = pages;
+    // The cursor's run may be gone with its routine since: then from the last one fired by its time.
+    const place =
+      after === null
+        ? undefined
+        : db
+            .prepare(
+              `SELECT coalesce((SELECT rowid FROM check_in_runs WHERE id = ?),
+                 (SELECT MAX(rowid) + 1 FROM check_in_runs WHERE fired_at <= ?), 0) AS before`,
+            )
+            .get(after.id, after.at);
     const rows = db
       .prepare(
         `SELECT check_in_runs.*, check_ins.bot_id, check_ins.name, ${BY_HAND} AS by_hand
          FROM check_in_runs
-           JOIN check_ins ON check_ins.id = check_in_runs.check_in_id
+           CROSS JOIN check_ins ON check_ins.id = check_in_runs.check_in_id
          WHERE check_ins.paused_reason IS NOT 'bot-removed' AND check_ins.removed_at IS NULL
-           AND (? IS NULL OR check_ins.bot_id = ?)
-           AND (? IS NULL OR check_in_runs.fired_at < ?
-             OR (check_in_runs.fired_at = ? AND check_in_runs.id < ?))
-         ORDER BY check_in_runs.fired_at DESC, check_in_runs.id DESC LIMIT ?`,
+           AND (? IS NULL OR check_ins.bot_id = ?) AND check_in_runs.rowid < ?
+         ORDER BY check_in_runs.rowid DESC LIMIT ?`,
       )
-      .all(botId, botId, ...afterValues(pages.after), pages.limit + 1);
+      .all(botId, botId, Number(place?.before ?? Number.MAX_SAFE_INTEGER), pages.limit + 1);
     const page = rows.slice(0, pages.limit).map((row) => ({
       ...runIn(row),
       botId: String(row.bot_id),

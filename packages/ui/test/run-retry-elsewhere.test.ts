@@ -259,7 +259,26 @@ for (const [why, place, run, moves] of RUNS) {
     },
   );
 
-  it.each(moves)(
+  const changedPlan = (to: Move) =>
+    why === "not_found" &&
+    (to === "another plan on the engine's computer" || to === "OpenCode on the engine's computer");
+  const named = moves.filter(changedPlan);
+  if (named.length)
+    it.each(named)(
+      `#7395: moving a bot after a missing program leaves the question and file in place (${place} to %s)`,
+      async (to) => {
+        const { app, given, move } = await failed(why, place);
+        await move(to);
+        expect(app.offered()).toBe(false);
+        expect(app.text()).toContain("was missing on");
+        expect(app.text()).toContain("Your next message uses");
+        expect(app.sends()).toHaveLength(1);
+        expect(app.counts()).toEqual([1, 1]);
+        expect(given()).toEqual(NOTHING);
+      },
+    );
+
+  it.each(moves.filter((to) => !changedPlan(to)))(
     `#6697: Try again on ${run} gives nothing to any agent once its bot moved to %s, and says why`,
     async (to) => {
       const { app, given, move } = await failed(why, place);
@@ -285,10 +304,17 @@ for (const [why, place, run, moves] of RUNS) {
   );
 
   it.each([undefined, moves[0]!])(
-    `#6697: Try again on ${run} sends nothing to an engine that can't hold it there, and asks for an update (moved to: %s)`,
+    `#6697: ${run} sends nothing to an older engine and asks for an update if Try again is offered (moved to: %s)`,
     async (to) => {
       const { app, given, move } = await failed(why, place, { older: true });
       if (to) await move(to);
+      if (to && changedPlan(to)) {
+        expect(app.offered()).toBe(false);
+        expect(app.sends()).toHaveLength(1);
+        expect(app.counts()).toEqual([1, 1]);
+        expect(given()).toEqual(NOTHING);
+        return;
+      }
       await app.press();
       expect(given()).toEqual(NOTHING);
       expect(app.counts()).toEqual([1, 1]);

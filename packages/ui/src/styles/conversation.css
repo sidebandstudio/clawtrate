@@ -1595,6 +1595,33 @@ button.status-line[data-tool]:hover > .status-meter {
   color: var(--danger);
 }
 
+/* One that couldn't be read: its name over the reason, which wraps where the box is narrow, beside
+   Choose again and Remove. */
+.chip[data-unread] {
+  height: auto;
+  padding-block: var(--space-1);
+  border-radius: var(--radius-md);
+}
+
+.chip[data-unread] > :not(.chip-unread) {
+  flex: none;
+}
+
+.chip-unread {
+  display: grid;
+  min-width: 0;
+}
+
+.chip[data-twin] .chip-unread b {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.chip-unread span {
+  white-space: normal;
+}
+
 .chip-remove {
   display: grid;
   place-items: center;
@@ -1623,14 +1650,14 @@ button.status-line[data-tool]:hover > .status-meter {
   flex: none;
 }
 
-/* A thread's row held over the field: the field shows it takes it. */
+/* Another chat held over the conversation: the field shows it takes it. */
 .composer-box[data-drop="thread"] {
   box-shadow:
     inset 0 0 0 2px var(--accent-line),
     0 0 0 3px var(--accent-soft);
 }
 
-/* A file held over the conversation: one target over all of it, ringed as the field is (Conversation.tsx). */
+/* A file or another chat held over the conversation: one target over all of it, ringed as the field is (Conversation.tsx). */
 .file-drop {
   position: absolute;
   inset: 8px;

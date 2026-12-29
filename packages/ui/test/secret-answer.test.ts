@@ -1038,7 +1038,7 @@ it("#4124: a secret answer typed over a message whose linked chats can't be read
     await settle();
     expect(on.sent()).toEqual([]);
     expect(on.notices()).toEqual([
-      "Couldn't send this message. Its tasks couldn't be read. Send it again.",
+      "Couldn't send this message. Its linked chats couldn't be read. Send it again.",
     ]);
     expect([on.value(), draft(), sends(), tasks()]).toEqual([secret, message, "", '["t2"]']);
     await on.clear();
