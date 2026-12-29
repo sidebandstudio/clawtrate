@@ -21,7 +21,7 @@
   const tell = (data) => parent.postMessage({ clawtratePage: true, ...data }, "*");
   // The check of a page's values (#3918): at most 1,000 keys and 32 KiB of UTF-8, keys and values
   // together, each entry exactly a key and a value of text. Anything else is null. It is written the
-  // same in worker.js, display.js and packages/core/src/apps.ts, and
+  // same in worker.js, display.js and packages/core/src/page-merge.ts, and
   // packages/ui/test/page-values.test.ts holds the three to one table of cases.
   // The worker holds no more than it allows, so what it sends passes; anything that doesn't is
   // passed on as nothing, never as an empty set.
@@ -97,6 +97,20 @@
   let editing = false;
   let pointerDown = false;
   const typed = new Set();
+  let stored;
+
+  function savedText(value) {
+    const text = new Set([value]);
+    try {
+      JSON.parse(value, (_, item) => {
+        if (typeof item === "string") text.add(item);
+        return item;
+      });
+    } catch {
+      // Storage can hold plain text too.
+    }
+    return text;
+  }
 
   // Blur can be the start of a click. Wait for the worker to handle that click and flush storage.
   function edit(type, target) {
@@ -105,7 +119,17 @@
       (target.localName === "textarea" || /^(text|number|search)$/.test(target.type))
     )
       typed.add(target);
-    if (type === "kept") typed.clear();
+    if (type === "kept") {
+      for (const [key, value] of target) {
+        if (!typed.size) break;
+        const before = stored.get(key);
+        if (before === value) continue;
+        const prior = before === undefined ? new Set() : savedText(before);
+        const now = savedText(value);
+        for (const field of typed)
+          if (now.has(field.value) && !prior.has(field.value)) typed.delete(field);
+      }
+    }
     if (type === "pointerdown") pointerDown = true;
     if (type === "pointerup" || type === "pointercancel") pointerDown = false;
     if (!editing) tell({ editing: true });
@@ -843,6 +867,7 @@
       kept: pageValuesOf(data.kept) ?? [],
       ...(asApp && { app: { connected: data.app.connected === true } }),
     };
+    stored = new Map(input.kept);
     if (
       template.content.querySelector('script[src],script[type="module"],link[rel="stylesheet"]')
     ) {
@@ -937,7 +962,8 @@
         const kept = pageValuesOf(msg.kept);
         if (kept) {
           tell({ kept });
-          if (typed.size) edit("kept");
+          if (typed.size) edit("kept", kept);
+          stored = new Map(kept);
         }
       }
       if (asApp && Number.isSafeInteger(msg.appWrite?.n)) {

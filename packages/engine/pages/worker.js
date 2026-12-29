@@ -18,7 +18,7 @@ const soon = env.queueMicrotask.bind(env);
 const { source, width, height, reduced, app: asApp } = env.pageInput;
 // The check of a page's values (#3918): at most 1,000 keys and 32 KiB of UTF-8, keys and values
 // together, each entry exactly a key and a value of text. Anything else is null. It is written the
-// same in worker.js, display.js and packages/core/src/apps.ts, and
+// same in worker.js, display.js and packages/core/src/page-merge.ts, and
 // packages/ui/test/page-values.test.ts holds the three to one table of cases.
 const pageValuesOf = (pairs) => {
   if (!Array.isArray(pairs) || pairs.length > 1000) return null;
