@@ -268,7 +268,7 @@ export function App({
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key === ",") {
-        // First setup and Add a computer can step aside for Settings and return as they were.
+        // A dialog can step aside only if it knows how to return after Settings closes.
         const modal = modalOver();
         if (modal && !modal.hasAttribute("data-waits-for-settings")) return;
         event.preventDefault();
