@@ -31,9 +31,33 @@ describe("F-721: an engine approval in plain words, with its call under them", (
 
   it("#3705: names a tool server's tool in words, not by its call name", () => {
     expect(approvalHeadline({ kind: "tool", tool: "mcp__mail__send_draft" }, "x")).toEqual({
-      words: "Use mail's send draft",
-      call: "x",
+      words: "Use mail: send draft",
+      call: "x\nmcp__mail__send_draft",
     });
+  });
+
+  it("#5794: an approval keeps the server and action distinct, including their original spellings", () => {
+    const ask = (server: string, tool: string) =>
+      approvalHeadline({ kind: "tool", server, tool }, "Go ahead?");
+    expect(ask("notes", "add_note")).toEqual({
+      words: "Use notes: add note",
+      call: "Go ahead?\nnotes: add_note",
+    });
+    expect(ask("notes", "add-note").words).toBe("Use notes: add-note");
+    expect(ask("claude_ai_Linear", "create_issue").words).toBe(
+      "Use claude_ai_Linear: create issue",
+    );
+    expect(ask("shelf__two", "say").words).toBe("Use shelf__two: say");
+    expect(ask("shelf", "two__say").words).toBe("Use shelf: two__say");
+    const ambiguous = "mcp__shelf__two__say";
+    expect(approvalHeadline({ kind: "tool", tool: ambiguous }, "Go?").words).toBe(
+      "Use " + ambiguous,
+    );
+    const server = "a".repeat(190);
+    expect(ask(server, "WebFetch").words).toBe("Use " + server + ": WebFetch");
+    expect(ask("Gm\u0430il", "send").call).toContain("Gm[U+0430]il");
+    expect(ask("Gm[U+0430]il", "send").call).toContain("Gm[U+005B]U+0430]il");
+    expect(ask("Gm\u200bil", "send")).not.toEqual(ask("Gm[U+200B]il", "send"));
   });
 
   it("#5080: says what is read from a connected service, or that what it offers is listed", () => {

@@ -5,18 +5,19 @@
 // and files sent while the question is open go with their message, which the engine keeps queued
 // behind the turn until the card is answered. Every name and text is invented.
 
-import { toBase64, type ConnectionState, type Task } from "@clawtrate/core";
+import { toBase64, UNSURE_MS, type ConnectionState, type Task } from "@clawtrate/core";
 import { notificationAsync } from "expo-haptics";
 import { cloneElement, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { heldMenu } from "./fixtures/held-menu.ts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
 import { createDrafts, DRAFTS_KEY } from "../src/drafts.ts";
+import { linkedOn } from "../src/engine.ts";
 import { homeWork } from "../src/lists.ts";
 import type { Pasted, Picked, Pickers } from "../src/host/pickers.ts";
 import type { Runtime } from "../src/runtime.ts";
@@ -28,6 +29,7 @@ type Sheet = {
   choose: (index: number) => void;
 };
 const native = vi.hoisted(() => ({
+  announced: [] as string[],
   sheets: [] as Sheet[],
   keyboard: new Set<{ event: string; run: (event: unknown) => void }>(),
   opened: [] as string[],
@@ -67,7 +69,7 @@ vi.mock("react-native", async () => {
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
-      announceForAccessibilityWithOptions: (words: string) => void words,
+      announceForAccessibilityWithOptions: (words: string) => void native.announced.push(words),
       sendAccessibilityEvent: () => {},
       addEventListener: () => ({ remove: () => {} }),
       isReduceMotionEnabled: async () => false,
@@ -647,7 +649,7 @@ describe("a bot's question card in a chat on the engine", () => {
     await settle(() => transcript().approvals[0]?.status === "denied");
     expect(chat.sent("request.answer")).toHaveLength(1);
     expect(textOf(one(renderer, "approval-folded"))).toContain(
-      `${name} still asks you before changes.`,
+      `Ask before changes stayed on for ${name}.`,
     );
   });
 
@@ -1178,6 +1180,171 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     await settle(() => transcript().questions[0]?.status === "answered");
     await settle(() => one(renderer, "composer-field").props.value === EARLIER);
     expect(sentText(drawn)).not.toContain(TYPED);
+  });
+
+  it("#6526: a message taken back over an emptied answer is never its answer, and comes back in front of the words from before once the question closes", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, runtime } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(""));
+    const edit = {
+      ...{ id: "e1", message: "m1", text: "Bring the map", chip: null, taskKeys: [] },
+      ...{ files: [], quotes: [] },
+    };
+    await act(async () => {
+      await runtime.drafts.keepEdit(draftOf(drawn), edit);
+      runtime.drafts.editEnded("e1", true);
+    });
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    // Nothing in the box to send as the answer.
+    expect(all(renderer, "send")).toHaveLength(0);
+    await press(one(renderer, "question-dismiss"));
+    await settle(() => transcript().questions[0]?.status !== "pending");
+    await settle(() => one(renderer, "composer-field").props.value !== "");
+    expect(one(renderer, "composer-field").props.value).toBe(`Bring the map\n${EARLIER}`);
+    expect(runtime.drafts.questionId(draftOf(drawn))).toBeNull();
+    expect(sentText(drawn)).not.toContain("Bring the map");
+  });
+
+  /** The composer's notice, its title and what is under it. */
+  const noticed = (renderer: ReactTestRenderer) =>
+    one(renderer, "composer-notice")
+      .findAll((node) => node.type === ("Text" as never))
+      .map(textOf);
+  const AFTER_ANSWER = "It comes back to the box after your answer.";
+  /** `EARLIER` set aside for the open question, its answer typed and emptied. */
+  async function emptied(drawn: Awaited<ReturnType<typeof asked>>) {
+    await written(drawn, EARLIER);
+    await press(one(drawn.renderer, "question-own"));
+    await act(async () => one(drawn.renderer, "composer-field").props.onChangeText(TYPED));
+    await act(async () => one(drawn.renderer, "composer-field").props.onChangeText(""));
+  }
+  /** A message waiting behind the question, sent from another device, and its id. */
+  async function waiting({ chat, transcript }: Awaited<ReturnType<typeof asked>>, more = {}) {
+    const { messageId } = await chat.session.apply({
+      ...{ type: "sendMessage", key: chat.key, text: "Bring the map", mode: "queue" },
+      attachmentIds: [],
+      ...more,
+    } as const);
+    await settle(() => transcript().outbox.some((each) => each.id === messageId));
+    return messageId;
+  }
+
+  it("#6526: Edit over an emptied answer says the message comes back after it, to VoiceOver too", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, runtime } = drawn;
+    await waiting(drawn);
+    await emptied(drawn);
+    native.announced = [];
+    await press(one(renderer, "outgoing-takeBackMessage"));
+    await settle(() => transcript().outbox.length === 0);
+    await settle(() => all(renderer, "composer-notice").length === 1);
+    expect(noticed(renderer)).toEqual(["Message taken back.", AFTER_ANSWER]);
+    expect(native.announced).toContain(`Message taken back. ${AFTER_ANSWER}`);
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(`Bring the map\n${EARLIER}`);
+  });
+
+  it("#6526: Edit that puts the message in the box says nothing, also when the task it links turns an emptied answer to a message", async () => {
+    const plain = await asked(SECRET);
+    await waiting(plain);
+    await press(one(plain.renderer, "outgoing-takeBackMessage"));
+    await settle(() => one(plain.renderer, "composer-field").props.value === "Bring the map");
+    expect(all(plain.renderer, "composer-notice")).toHaveLength(0);
+
+    const drawn = await asked(SECRET);
+    const { session, botId } = drawn.chat;
+    const other = await session.apply({ type: "newTask", botId, label: "Trail map" });
+    // As the app wraps the engine's client: chips' links from its own list.
+    const { client } = drawn.chat.me;
+    Object.assign(drawn.runtime.client, {
+      linkTasks: (keys: readonly string[]) => linkedOn(client, keys),
+    });
+    await waiting(drawn, { linkKeys: [other.key] });
+    await emptied(drawn);
+    await press(one(drawn.renderer, "outgoing-takeBackMessage"));
+    await settle(() => one(drawn.renderer, "composer-field").props.value !== "");
+    expect(one(drawn.renderer, "composer-field").props.value).toBe(`Bring the map\n${EARLIER}`);
+    expect(all(drawn.renderer, "composer-notice")).toHaveLength(0);
+  });
+
+  it("#6526: an Edit whose answer was lost says so too, once it is found taken back", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, runtime } = drawn;
+    const message = await waiting(drawn);
+    await emptied(drawn);
+    const edit = {
+      id: "e1",
+      message,
+      text: "Bring the map",
+      chip: null,
+      taskKeys: [],
+      files: [],
+      quotes: [],
+    };
+    await act(async () => {
+      await runtime.drafts.keepEdit(draftOf(drawn), edit);
+      runtime.drafts.editLost("e1");
+    });
+    await settle(() => all(renderer, "composer-notice").length === 1);
+    expect(noticed(renderer)).toEqual(["Message taken back.", AFTER_ANSWER]);
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(`Bring the map\n${EARLIER}`);
+  });
+
+  it("#6526: and one that stays unanswered says it may have arrived as well", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, runtime, chat } = drawn;
+    const message = await waiting(drawn);
+    await emptied(drawn);
+    chat.held.hold((frame) => frame.t === "result");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldClearNativeTimers: true });
+    onTestFinished(() => void vi.useRealTimers());
+    const edit = {
+      id: "e2",
+      message,
+      text: "Bring the map",
+      chip: null,
+      taskKeys: [],
+      files: [],
+      quotes: [],
+    };
+    await act(async () => {
+      await runtime.drafts.keepEdit(draftOf(drawn), edit);
+      runtime.drafts.editLost("e2");
+    });
+    await act(async () => void vi.advanceTimersByTime(UNSURE_MS));
+    expect(noticed(renderer)).toEqual([
+      "Couldn't confirm this message.",
+      `It may have arrived. ${AFTER_ANSWER}`,
+    ]);
+  });
+
+  it("#6526: a send taken back over an emptied answer says so as over a typed one", async () => {
+    // Not a private one: Stop closes those to an answer (#6952).
+    const drawn = await asked();
+    const { renderer, transcript, chat, runtime } = drawn;
+    // Only a question its run left open, after Stop, leaves a send to wait for the connection.
+    await press(one(renderer, "stop"));
+    await settle(() => transcript().runs[1]?.state === "stopped");
+    // The connection dies but still looks open: what the phone writes reaches nothing.
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    socket.send = ((data: string) => void sent.push(JSON.parse(data))) as typeof socket.send;
+    chat.held.hold(() => true);
+    await written(drawn, "Bring the map");
+    await press(one(renderer, "send"));
+    await settle(() => transcript().outbox.length === 1);
+    chat.held.drop();
+    socket.terminate();
+    await settle(() => all(renderer, "outgoing-cancelQueued").length === 1);
+    await emptied(drawn);
+    await press(one(renderer, "outgoing-cancelQueued"));
+    await settle(() => transcript().outbox.length === 0);
+    await settle(() => all(renderer, "composer-notice").length === 1);
+    expect(noticed(renderer).at(-1)).toContain(AFTER_ANSWER);
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(`Bring the map\n${EARLIER}`);
   });
 
   it("#5923: words typed for a secret never reach the Keychain, and a relaunch drops them while the words set aside come back", async () => {

@@ -19,7 +19,11 @@ import { begin, commandIdOf, keptCalls, PROJECT } from "./events.ts";
 export { keptCalls };
 
 /** When hiding a credential changed the text, offsets match only up to the first change. */
-export type ShownMessage = Message & { unchangedUpTo?: number };
+export type ShownMessage = Message & {
+  unchangedUpTo?: number;
+  /** When a waiting message was told to the running turn, as this client heard, until it is given. */
+  toldAt?: number;
+};
 
 type Skipped = { below: string; from?: string; tooLarge?: true };
 
@@ -35,6 +39,11 @@ export interface TaskRecord {
   requests: readonly AgentRequest[];
   /** Older messages were left out of the snapshot. */
   earlier: boolean;
+  /**
+   * The messages here that came apart from the pages, by id: the person's own that waited for their
+   * turn above what was loaded. What stands between them and the pages is still to be read.
+   */
+  apart?: readonly string[];
   /**
    * Where the engine sent nothing of messages, the oldest place first: they stood right above the
    * message `below`, and `from` is the oldest of them, which the page before is read from. None from
@@ -96,8 +105,8 @@ const withCommandIds = (messages: readonly Message[]): Message[] =>
  * everything before it (`upToDate`) leaves the older messages loaded here as they are.
  */
 export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
-  const { sequence, task, turns, items, requests, earlier } = frame;
-  const messages = withCommandIds(frame.messages);
+  const { sequence, task, turns, items, requests, earlier, waits } = frame;
+  const messages = withCommandIds([...(waits ?? []), ...frame.messages]);
   const live = held?.live ?? {};
   // What this client saw begin stays known through a snapshot taken again.
   const begun = held?.begun === undefined ? {} : { begun: held.begun };
@@ -110,6 +119,7 @@ export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
     items,
     requests,
     earlier,
+    ...(waits && { apart: waits.map(({ id }) => id) }),
     live,
     ...begun,
     ...calls,
@@ -120,19 +130,23 @@ export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
 /** The page before a record's oldest message, as the engine's `task.history` reads it. */
 export type EarlierPage = Pick<
   TaskRecord,
-  "messages" | "turns" | "items" | "requests" | "earlier" | "calls" | "skipped"
+  "messages" | "turns" | "items" | "requests" | "earlier" | "calls" | "skipped" | "apart"
 > & {
   /** On a page with none of its messages, the oldest of those the engine left out. */
   oldest?: string;
 };
 
+/** The oldest message of the record's pages. */
+const oldestOf = ({ messages, apart }: TaskRecord): string | undefined =>
+  messages.find(({ id }) => !apart?.includes(id))?.id;
+
 /**
  * The message the page before the record is read from: its oldest, or the oldest passed over above
  * it. Null when nothing above is reached, undefined for a record with no message.
  */
-export function earlierFrom({ messages, skipped }: TaskRecord): string | null | undefined {
-  const first = messages[0]?.id;
-  const top = skipped?.[0];
+export function earlierFrom(record: TaskRecord): string | null | undefined {
+  const first = oldestOf(record);
+  const top = record.skipped?.[0];
   return top !== undefined && top.below === first ? (top.from ?? null) : first;
 }
 
@@ -142,7 +156,7 @@ export function withSkipped(
   from: string | undefined,
   tooLarge: boolean,
 ): TaskRecord {
-  const below = record.messages[0]?.id;
+  const below = oldestOf(record);
   if (below === undefined) return record;
   const [top, ...rest] = record.skipped ?? [];
   const here = top?.below === below ? top : undefined;
@@ -195,6 +209,17 @@ const missing = <T>(held: readonly T[], page: readonly T[], id: (row: T) => stri
   const ids = new Set(held.map(id));
   return page.filter((row) => !ids.has(id(row)));
 };
+
+/** The messages that neither the record's pages nor `page` hold: what both have apart from them. */
+function stillApart(record: TaskRecord, page: EarlierPage): string[] {
+  const paged = new Set(
+    [record, page].flatMap(({ messages, apart }) =>
+      messages.flatMap(({ id }) => (apart?.includes(id) ? [] : [id])),
+    ),
+  );
+  return [...(record.apart ?? []), ...(page.apart ?? [])].filter((id) => !paged.has(id));
+}
+
 const ofTurn = (row: { turnId: string; id: string }) => `${row.turnId}\n${row.id}`;
 
 /**
@@ -205,12 +230,15 @@ export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
   const messages = [
     ...withCommandIds(missing(record.messages, page.messages, (row) => row.id)),
     ...record.messages,
-  ];
+  ].sort((a, b) => a.ordinal - b.ordinal);
+  const apart = stillApart(record, page);
+  const { apart: _, ...rest } = record;
   const ordinal = new Map(messages.map((message) => [message.id, message.ordinal]));
   const at = (turn: Turn) => ordinal.get(turn.messageId) ?? Number.MIN_SAFE_INTEGER;
   return {
-    ...record,
+    ...rest,
     messages,
+    ...(apart.length > 0 && { apart }),
     turns: [...missing(record.turns, page.turns, (row) => row.id), ...record.turns].sort(
       (a, b) => at(a) - at(b),
     ),

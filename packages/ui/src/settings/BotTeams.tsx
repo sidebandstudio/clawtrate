@@ -30,6 +30,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { composing } from "../held-keys.ts";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
@@ -140,9 +141,6 @@ export function botToAsk(
   );
 }
 
-/** The last description this page put in a message box, for the next one to take its place. */
-let described: string | null = null;
-
 /** `keptAs`: what the sheet is kept under when something else closes it (`kept-sheets.ts`). */
 type Sheet = { team: BotTeam | null; step: Step; keptAs: string };
 type Step = "bots" | "roles";
@@ -189,7 +187,7 @@ function useProposalChat(
     };
   }, [bridge, describing, editing, team?.id, onOpenTask]);
 
-  const open = async (bot: Bot, words: string) => {
+  const open = async (bot: Bot, words: string, onOpened?: () => void) => {
     if (!onOpenTask || pending.current || editing) return;
     const current = () => {
       const live = bridge.getState();
@@ -213,13 +211,17 @@ function useProposalChat(
           live.botTeams?.some((each) => each.id === team.id && each.revision === team.revision))
       );
     };
-    const changed =
-      "The computer, bot or team changed. Check your choice before trying again. Nothing was sent.";
     if (!current()) {
-      setError(changed);
+      setError(
+        "The computer, bot or team changed. Check your choice before trying again. Nothing was sent.",
+      );
       return;
     }
-    const unconfirmed = `Couldn't confirm a new chat with ${bot.name}. Nothing was sent. Check the bot's chats before trying again.`;
+    // From here the chat is asked for, so it may be there however this ends.
+    const look = `A new chat may be there already, so look in ${bot.name}'s chats before trying again.`;
+    const changed = `The computer, bot or team changed. ${look}`;
+    const unconfirmed = `Couldn't confirm a new chat with ${bot.name}. ${look}`;
+    const unusable = `A new chat with ${bot.name} was made, but this request couldn't be put in it. Look in ${bot.name}'s chats before trying again.`;
     setOpening(true);
     setError(null);
     let wake: (() => void) | undefined;
@@ -286,10 +288,12 @@ function useProposalChat(
         task.status !== "idle" ||
         !empty
       ) {
-        setError(unconfirmed);
+        // The answer named this chat, so it was made, though something else may be in it by now.
+        setError(current() && task?.botId === bot.id ? unusable : unconfirmed);
         return;
       }
       onOpenTask(bot.id, key, words);
+      onOpened?.();
     } catch {
       if (pending.current === stop) setError(unconfirmed);
     } finally {
@@ -446,21 +450,20 @@ export function BotTeamsSection({
   /**
    * That bot's chat, with words to finish in a message box that holds nothing, or only such words
    * of this page, unchanged: they may name another team. A description the person gave goes after
-   * a draft, and only another one takes its place, so neither is lost. Nothing is sent.
+   * what is there, another description too, so neither is lost; the same one goes in once. Nothing
+   * is sent.
    */
   const ask = (botId: string, text: string, typed = false) => {
     const taskKey = botMainConversationKey(botId, tasksByBot[botId]);
     const over = [
       TEAM_PAGE_WORDS.describe,
       ...(botTeams ?? []).map(({ name }) => TEAM_PAGE_WORDS.change(name)),
-      ...(typed && described !== null ? [described] : []),
     ];
-    if (typed) described = text;
     addLinkWords({
       gatewayId: gatewayId!,
       taskKey,
       text,
-      ...(!typed && { onlyEmpty: true }),
+      ...(typed ? { once: true } : { onlyEmpty: true }),
       over,
     });
     onOpenBot!(botId);
@@ -708,16 +711,18 @@ export function BotTeamsSection({
       {describing && proposals && (
         <DescribeTeam
           key={JSON.stringify([gatewayId, connection.target, state.botHomeId])}
+          keptAs={sheetKey(gatewayId ?? "", null, "describe-team")}
           bots={available}
           asked={asked?.id ?? ""}
           opening={fresh.opening}
           problem={fresh.error}
           onFresh={
             canCreate
-              ? (bot, goal) =>
+              ? (bot, goal, onOpened) =>
                   void fresh.open(
                     bot,
                     goal === "" ? TEAM_PAGE_WORDS.describe : TEAM_PAGE_WORDS.described(goal),
+                    onOpened,
                   )
               : null
           }
@@ -1113,6 +1118,7 @@ export function BotTeamSheet({
           placeholder="e.g. Real estate"
           autoComplete="off"
           onKeyDown={(event) => {
+            if (composing(event)) return;
             // Return in the name saves nothing: only the button does.
             if (review && step === "roles" && event.key === "Enter") event.preventDefault();
           }}
