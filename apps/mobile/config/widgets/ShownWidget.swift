@@ -41,11 +41,12 @@ indirect enum ShownBlock: Codable {
   case meter(part: Double, span: MeterSpan?, ring: Bool, steps: Int, text: String?, tone: String)
   case chart(kind: String, points: [ShownPoint], tone: String, ends: Bool)
   case time(Date, show: String, style: String, tone: String)
+  case button(String, say: String, symbol: String?)
   case unknown
 
   private enum Key: String, CodingKey {
     case type, items, gap, align, card, list, leads, columns, text, style, tone, lines, symbol, large, part, span
-    case shape, steps, kind, points, ends, at, show
+    case shape, steps, kind, points, ends, at, show, say
   }
 
   init(from decoder: Decoder) throws {
@@ -86,6 +87,9 @@ indirect enum ShownBlock: Codable {
       self = .time(
         Date(timeIntervalSince1970: ((try? box.decode(Double.self, forKey: .at)) ?? 0) / 1000),
         show: word(.show, "left"), style: word(.style, "body"), tone: word(.tone, "plain"))
+    case "button":
+      self = .button(
+        word(.text), say: word(.say), symbol: try? box.decode(String.self, forKey: .symbol))
     default: self = .unknown
     }
   }
