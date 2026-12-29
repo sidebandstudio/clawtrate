@@ -1854,6 +1854,8 @@ export type ImportBotPreview = {
    * tells them apart. Absent from an older engine, which gives it none.
    */
   namesakeLabel?: string;
+  /** Limits left behind by a new bot. Absent on older engines. */
+  limits?: string[];
   /** The model it ran on there, when the engine names it. */
   model?: string;
   skills: number;

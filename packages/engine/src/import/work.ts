@@ -471,6 +471,7 @@ export function importReaders(options: {
           name: bot.name,
           ...(namesakeLabel === undefined ? {} : { namesakeLabel }),
           ...(model === undefined ? {} : { model }),
+          ...(since === undefined && bot.limits && { limits: bot.limits }),
           picture,
           files,
           skills,

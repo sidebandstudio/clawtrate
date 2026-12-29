@@ -306,3 +306,88 @@ it("#5850: a new bot that brings routines says a routine waits for an answer, wh
   await none.click(/^Ask me first/);
   expect(none.says()).not.toContain(WAITS);
 });
+
+it("#7882: each new bot's limits stay beside its name and explain why the selection starts on Ask me first", async () => {
+  const at = await sheet([
+    { ...HERE, limits: ["read"] },
+    bot("Fern", { limits: ["read", "ask"] }),
+    bot("Scout", { limits: ["sandbox", "future"] }),
+    bot("Willow"),
+  ]);
+  expect(at.says()).not.toContain("Pebble could");
+  expect(at.says()).toContain("Fern could only read files and asked before commands.");
+  expect(at.says()).toContain(
+    "Scout ran in a sandbox and had limits that Clawtrate couldn't read.",
+  );
+  expect(at.says()).not.toContain("future");
+  expect(at.says().match(/These limits don't come along\./g)).toHaveLength(1);
+  expect(at.choice()).toEqual(ASKING);
+  expect(at.says()).toContain("Chosen because Fern and Scout had limits.");
+  await at.click(/^Bring /);
+  expect(at.sent()).toEqual(["claude", "ask", "ask", "ask"]);
+});
+
+it("#7882: only ticked new bots set the default and choosing either way clears the reason", async () => {
+  const at = await sheet([
+    { ...HERE, limits: ["read"] },
+    bot("Fern", { limits: ["unknown"] }),
+    bot("Scout"),
+  ]);
+  const toggle = () =>
+    act(() => {
+      const box = tree!.root.findAll(
+        (node) => node.type === "input" && node.props["aria-label"] === "Fern",
+      )[0]!;
+      (box.props.onChange as () => void)();
+    });
+  await toggle();
+  expect(at.choice()).toEqual(FREELY);
+  expect(at.says()).not.toContain("Chosen because");
+  // Allowing Scout to work freely while Fern is unticked doesn't also allow Fern.
+  await at.click(/^Ask me first/);
+  await at.click(/^Let it work/);
+  await toggle();
+  expect(at.choice()).toEqual(ASKING);
+  expect(at.says()).toContain("Chosen because Fern had limits.");
+  await at.click(/^Let it work/);
+  expect(at.says()).not.toContain("Chosen because");
+  expect(at.says()).toContain("These limits don't come along.");
+  await at.click(/^Ask me first/);
+  expect(at.says()).not.toContain("Chosen because");
+  await at.click(/^Let it work/);
+  await at.click(/^Bring /);
+  expect(at.sent()).toEqual(["claude", "full", "full"]);
+});
+
+it("#7882: a limited bot waits for a choice when its agent can't ask or decides by itself", async () => {
+  const fern = bot("Fern", { limits: ["sandbox"] });
+  const at = await sheet([fern], [CODEX], { cant: { codex: { asksNotYet: true } } });
+  expect(at.waits()).toBe(true);
+  expect(at.choice()).toEqual(["Ask me first (off)", "Let it work without asking"]);
+  expect(at.says()).not.toContain("Chosen because");
+  await at.click(/^Let it work/);
+  await at.click(/^Bring /);
+  expect(at.sent()).toEqual(["full"]);
+
+  const other = await sheet([fern], [CLAUDE, KIRO]);
+  const pick = (value: string) =>
+    act(() => {
+      const picker = tree!.root.findAll((node) => node.type === "pick")[0]!;
+      (picker.props.onChoose as (value: string) => void)(value);
+    });
+  await pick("kiro");
+  expect(other.waits()).toBe(true);
+  expect(other.says()).toContain("Kiro decides this itself.");
+  expect(other.says()).not.toContain("Chosen because");
+  await pick("claude");
+  expect(other.waits()).toBe(false);
+  await other.click(/^Bring /);
+  expect(other.sent()).toEqual(["ask"]);
+});
+
+it("#7882: a bot already here and a preview from before limits say nothing about leaving limits behind", async () => {
+  const at = await sheet([{ ...HERE, limits: ["read"] }, bot("Scout")]);
+  expect(at.choice()).toEqual(FREELY);
+  expect(at.says()).not.toContain("limits");
+  expect(at.says()).not.toContain("could only read");
+});
