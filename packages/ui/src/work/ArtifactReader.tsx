@@ -499,6 +499,7 @@ export function ArtifactReader({
   // body stays drawn underneath, hidden, and the pane goes back to where it was read on Close.
   const [comparing, setComparing] = useState(false);
   const compareRef = useRef<HTMLDivElement>(null);
+  const visibleBody = comparing ? compareRef : bodyRef;
   const readAt = useRef<number | null>(null);
   const kind = content?.preview && comparisonOf(content);
   const choices = kind && others ? others(kind) : [];
@@ -521,7 +522,7 @@ export function ArtifactReader({
     pdf: content?.body === "pdf",
     view,
     drawn: content,
-    bodyRef: comparing ? compareRef : bodyRef,
+    bodyRef: visibleBody,
     headingRef,
   });
   // The reading view: the conversation's own composer floats over the file and asks about it.
@@ -545,7 +546,7 @@ export function ArtifactReader({
     wide,
     onWide,
     rootRef,
-    bodyRef,
+    bodyRef: visibleBody,
     place,
     file: asked,
     paged: isPdf,
@@ -737,7 +738,7 @@ export function ArtifactReader({
               !editable(event.target)
             ) {
               event.preventDefault();
-              selectPageText(bodyRef.current);
+              selectPageText(visibleBody.current);
               return;
             }
             // The reading view's own keys: the previous and next file.
