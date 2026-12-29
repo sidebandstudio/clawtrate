@@ -225,7 +225,13 @@ it("#7286: an email's Send doesn't go out by a click that came as its card did",
     you: { answer: true, decline: true },
   } as unknown as ApprovalCard;
   const may = { status: "connected", engine: true, canApprove: true, scopes: ["owner", "approve"] };
-  const connection = { ...initialState.connection, ...may };
+  const connection = {
+    ...initialState.connection,
+    ...may,
+    gatewayId: "studio",
+    target: 1,
+    connectedAt: 1,
+  };
   const state = { ...initialState, connection } as unknown as ClawtrateState;
   const sent: BridgeCommand[] = [];
   const value = {
@@ -270,7 +276,12 @@ it("#7286: an email's Send doesn't go out by a click that came as its card did",
 
 /** Fern's question on its card, with `typed` in the field for the person's own answer. */
 async function question(typed: string) {
-  vi.stubGlobal("HTMLTextAreaElement", class {});
+  class AnswerField {
+    closest() {
+      return { dataset: { question: "answer" } };
+    }
+  }
+  vi.stubGlobal("HTMLTextAreaElement", AnswerField);
   const card = {
     ...{ id: "q1", runId: "u1", status: "pending", createdAt: 1, expiresAt: null, answers: null },
     questions: [
@@ -283,7 +294,13 @@ async function question(typed: string) {
     ...{ sent: null, settledBy: [] },
   } as unknown as QuestionCard;
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
-  const connection = { ...initialState.connection, ...may };
+  const connection = {
+    ...initialState.connection,
+    ...may,
+    gatewayId: "studio",
+    target: 1,
+    connectedAt: 1,
+  };
   const state = { ...initialState, connection } as unknown as ClawtrateState;
   const sent: string[] = [];
   const value = {
@@ -316,8 +333,7 @@ async function question(typed: string) {
   const type = (value: string) =>
     act(() => (field().onChange as (event: object) => void)({ target: { value } }));
   if (typed) await type(typed);
-  const own = new (globalThis as unknown as { HTMLTextAreaElement: new () => object })();
-  Object.assign(own, { closest: () => ({ dataset: { question: "answer" } }) });
+  const own = new AnswerField();
   const key = (name: string) => ({
     ...{ key: name, nativeEvent: {}, currentTarget: within(on.card), target: own },
     ...{ preventDefault() {}, stopPropagation() {} },

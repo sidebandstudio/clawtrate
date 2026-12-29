@@ -3,8 +3,18 @@
 // the cards show only what the engine's state establishes.
 // These checks are the cards themselves, Raw included: they open with "Show commands" on
 // (docs/design/conversation.md, 7.11); visual/quiet.visual.spec.ts checks the cards without it.
-import { expect, test, type Page } from "@playwright/test";
-import { contextFor, NOW, openFixture, repeatsAlone, settle, SIZES } from "./fixture.ts";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  contextFor,
+  holdClock,
+  NOW,
+  openFixture,
+  passes,
+  repeatsAlone,
+  settle,
+  settleRow,
+  SIZES,
+} from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 
 /** The gateway's id for the fixture's question: run `run_7f3a91c2`, call `call_ask` (`askUserQuestionId`). */
@@ -51,6 +61,15 @@ const transcript = (page: Page, key = "agent:otto:transcode-cache") =>
 
 const approvalCard = (page: Page) => page.getByTestId("approval-card");
 const questionCard = (page: Page) => page.getByTestId("question-card");
+
+// A long question can move under the pointer when the browser brings its
+// next option into view. Let that scroll finish before pressing it.
+async function clickDecision(button: Locator) {
+  await settleRow(button);
+  await expect(button).toBeEnabled();
+  await expect(button).not.toHaveAttribute("data-arriving", "");
+  await button.click();
+}
 
 test.describe("approval cards", () => {
   test.use(contextFor(WIDE, "light"));
@@ -171,6 +190,29 @@ test.describe("approval cards", () => {
     await expect(card.locator(".request-full > summary .when-closed")).toBeHidden();
     await card.getByText("Hide full request").click();
     await expect(card.locator(".request-inset")).toBeHidden();
+  });
+
+  test("#7286: a click just as an approval moves allows nothing until the button stands still", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=approval-pending", "light");
+    await recordCommands(page);
+    const card = approvalCard(page);
+    const allow = card.getByRole("button", { name: "Allow once" });
+    await expect(allow).toBeEnabled();
+    await holdClock(page);
+    // The request above folded away, moving this button under the pointer.
+    await card.evaluate((node) => {
+      node.style.transform = "translateY(-16px)";
+    });
+    await allow.click();
+    await expect(allow).toHaveAttribute("data-arriving", "");
+    expect(await sent(page)).toEqual([]);
+    await passes(page, 500);
+    await expect(allow).not.toHaveAttribute("data-arriving", "");
+    await allow.click();
+    await expect(card).toHaveAttribute("data-state", "allowed");
+    expect((await sent(page)).map((command) => command.decision)).toEqual(["allow-once"]);
   });
 
   test("F-163 F-325: Allow once goes through the engine: Sending…, then Allowed once, with focus on the resolved line", async ({
@@ -873,13 +915,13 @@ test.describe("question cards", () => {
     await openFixture(page, "commands=show&scene=question-three", "light");
     const card = questionCard(page);
     const first = card.locator(".question").first();
-    await first.getByRole("radio", { name: /A month/ }).click();
+    await clickDecision(first.getByRole("radio", { name: /A month/ }));
     await first.getByPlaceholder("Type your own answer").fill("Two weeks");
     await expect(first.getByRole("radio", { name: /A month/ })).toHaveAttribute(
       "aria-checked",
       "false",
     );
-    await first.getByRole("radio", { name: /A month/ }).click();
+    await clickDecision(first.getByRole("radio", { name: /A month/ }));
     await expect(first.getByPlaceholder("Type your own answer")).toHaveValue("");
 
     await openFixture(page, "commands=show&scene=question-single", "light");
@@ -969,10 +1011,10 @@ test.describe("question cards", () => {
 
     await openFixture(page, "gateway=on&commands=show&scene=question-three", "light");
     const card = questionCard(page);
-    await card.locator(".question").nth(0).getByRole("radio").first().click();
-    await card.locator(".question").nth(1).getByRole("checkbox").first().click();
-    await card.locator(".question").nth(2).getByRole("radio").first().click();
-    await card.getByRole("button", { name: "Send answers" }).click();
+    await clickDecision(card.locator(".question").nth(0).getByRole("radio").first());
+    await clickDecision(card.locator(".question").nth(1).getByRole("checkbox").first());
+    await clickDecision(card.locator(".question").nth(2).getByRole("radio").first());
+    await clickDecision(card.getByRole("button", { name: "Send answers" }));
     await expect(card).toHaveAttribute("data-state", "answered");
     expect(await settledFocused()).toBe(true);
   });
@@ -988,7 +1030,7 @@ test.describe("question cards", () => {
       .nth(1)
       .getByRole("checkbox", { name: /attic-nas/ });
     await field.fill("Two weeks");
-    await attic.click();
+    await clickDecision(attic);
 
     const bots = page.getByTestId("bot-list");
     await bots.getByRole("button", { name: /^Pip(,|$)/ }).click();
@@ -1003,8 +1045,8 @@ test.describe("question cards", () => {
     await expect(field).toHaveValue("Two weeks");
     await expect(attic).toHaveAttribute("aria-checked", "true");
     await expect(card.getByText("2 of 3 answered")).toBeVisible();
-    await card.locator(".question").nth(2).getByRole("radio").first().click();
-    await card.getByRole("button", { name: "Send answers" }).click();
+    await clickDecision(card.locator(".question").nth(2).getByRole("radio").first());
+    await clickDecision(card.getByRole("button", { name: "Send answers" }));
     await expect(card).toHaveAttribute("data-state", "answered");
 
     // The bot asks the same questions again, as a new question.
@@ -1151,13 +1193,13 @@ test.describe("question cards", () => {
       "3 of 3",
     ]);
     const send = card.getByRole("button", { name: "Send answers" });
-    await card.locator(".question").nth(0).getByRole("radio").first().click();
-    await card.locator(".question").nth(1).getByRole("checkbox").first().click();
+    await clickDecision(card.locator(".question").nth(0).getByRole("radio").first());
+    await clickDecision(card.locator(".question").nth(1).getByRole("checkbox").first());
     await expect(card.getByText("2 of 3 answered")).toBeVisible();
     await expect(send).toBeDisabled();
     expect(await sent(page)).toEqual([]);
-    await card.locator(".question").nth(2).getByRole("radio").last().click();
-    await send.click();
+    await clickDecision(card.locator(".question").nth(2).getByRole("radio").last());
+    await clickDecision(send);
     await expect(card).toHaveAttribute("data-state", "answered");
     expect((await sent(page)).at(-1)).toMatchObject({
       answers: { keep_cache: [{ option: 0 }], machines: [{ option: 0 }], when: [{ option: 1 }] },
