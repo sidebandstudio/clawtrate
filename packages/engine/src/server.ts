@@ -4565,9 +4565,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   tools?.listening(`http://${local}${MCP_PATH}`);
 
   /**
-   * A bot's whole message or an open request, in a task no socket follows, or only one that said
-   * no one reads it (`task.unseen`), leaves it unread. With a team it is so for the person whose chat
-   * it is, and only their own sockets count.
+   * A bot's whole message, an open request or a stop by the turn limit, in a task no socket follows,
+   * or only one that said no one reads it (`task.unseen`), leaves it unread. With a team it is so
+   * for the person whose chat it is, and only their own sockets count.
    */
   const markUnread = (event: StoredEvent): void => {
     const { taskId } = event;
@@ -4576,7 +4576,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       (typeof event.payload.fromTask === "string" &&
         (event.kind === "file.sent" ||
           (event.kind === "message.sent" && event.payload.role === "bot"))) ||
-      (event.kind === "request.changed" && event.payload.status === "open");
+      (event.kind === "request.changed" && event.payload.status === "open") ||
+      (event.kind === "turn.ended" && event.payload.stopReason === "limit");
     if (!arrived || taskId === null) return;
     try {
       const whose = record.view((state) =>
