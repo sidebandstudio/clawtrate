@@ -1381,6 +1381,12 @@ A person with read access can list their saved answers with `messages.saved`. Sa
 
 The engine reads the original reply, even in a settled task. The list shows the first 200 characters. A reader asks by message id and follows `nextOffset`, a byte offset in UTF-8, for the rest. Neither action opens the task, marks it read or starts a run. The marks stay out of shared events. Removing the person or deleting the source message removes their marks.
 
+### Widgets
+
+A bot keeps up to 12 iPhone widgets. The tools carry words between chats, so they take only the original owner’s words. `widget_guide` gives it its own designs and values. `make_widget` and `update_widget` use `widget.make` and `widget.change`, which no client may send. New values replace the whole set, including later moments. A design change alone keeps the time of the last values. [`showWidget`](../packages/core/src/widgets.ts) checks both together before each write. The design and values stay in the widgets table, out of the events. It also keeps the checked layouts so the engine need not draw them on each shell. Together the summaries fit in 4 MiB, counting hidden widgets so Undo still fits.
+
+A client whose welcome has `widgets` can follow the shell with `widgets: true`. Each shell then lists the widgets in creation order with their bot, original task and filled layouts (`WidgetSummary`). Removing a bot hides its widgets until Undo. Deleting the bot for good deletes them too. A person can delete one with `widget.remove` `{ widgetId }` (`manage`).
+
 ### Apps
 
 An app is an interactive page with a name, records the engine keeps and versions of its source ([`apps/apps.ts`](../packages/engine/src/apps/apps.ts), migration `APPS_MIGRATION` in `schema.ts`). The person and the bots allowed to change the same records, and no change of an app starts a run. A client whose `welcome` has `apps` may follow the shell with `apps: true`, and each shell then has the apps in use (`AppSummary`). No other client is sent them. The limits and types are in [`wire/apps.ts`](../packages/engine/src/wire/apps.ts).

@@ -95,6 +95,7 @@ import { ACCESS_TOOLS } from "./access-settings.ts";
 import { ASKED_BOT_TOOLS } from "./asked-bots.ts";
 import { removeSubscription, SETTING_CHANGE_TOOLS } from "./change-setting.ts";
 import { APPS_OFF } from "../apps/on.ts";
+import { makeWidget, updateWidget, widgetGuide } from "./widgets.ts";
 import { APP_TOOLS } from "./apps.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
@@ -160,6 +161,9 @@ export const TOOLS: readonly Tool[] = [
   scheduleCheckIn,
   ...ROUTINE_TOOLS,
   ...(APPS_OFF === undefined ? APP_TOOLS : []),
+  widgetGuide,
+  makeWidget,
+  updateWidget,
   makeBot,
   listBotTeams,
   proposeBotTeam,
@@ -285,6 +289,8 @@ export const MANAGING: ReadonlySet<Tool> = new Set([
  * beside them that only read stay out.
  */
 export const OWNERS_CHANGES: ReadonlySet<Tool> = new Set<Tool>([
+  makeWidget,
+  updateWidget,
   setMacAccess,
   setMacLevel,
   ...ACCESS_TOOLS,

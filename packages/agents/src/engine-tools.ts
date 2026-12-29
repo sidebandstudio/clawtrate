@@ -125,6 +125,10 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // when they say so.
   "make_app",
   "revise_app",
+  // Reads and updates only widgets kept by this bot.
+  "widget_guide",
+  "make_widget",
+  "update_widget",
   // Hands the running turn what the person's brief may be written from; it changes nothing else.
   "start_brief",
   // Writes the person's brief as the bot's own reply in its own task.

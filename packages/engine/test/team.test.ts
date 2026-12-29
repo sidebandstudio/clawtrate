@@ -2418,6 +2418,7 @@ describe("#3617: what each role may ask for", () => {
       "app.save-page",
       "app.rename",
       "app.remove",
+      "widget.remove",
       "app.restore",
       "app.purge",
       "app.version.use",
@@ -2604,6 +2605,8 @@ describe("#3617: what each role may ask for", () => {
     const whose = {
       // The original owner's alone, and what each changes goes by what the run read as well.
       owner: [
+        "make_widget",
+        "update_widget",
         "add_subscription",
         "install_agent",
         "set_new_bots_start",
@@ -2633,6 +2636,7 @@ describe("#3617: what each role may ask for", () => {
       ],
       // The original owner's alone too, and changes nothing.
       ownersReads: [
+        "widget_guide",
         "check_for_update",
         "list_computers",
         "list_devices",
