@@ -24,6 +24,7 @@ import type {
   TranscriptItem,
 } from "@clawtrate/core";
 import {
+  ALWAYS_ANY_SITE,
   approvalHeadline,
   callFromStep,
   cleanLine,
@@ -36,6 +37,7 @@ import {
   MAX_TITLE_CHARS,
   ownersLines,
   pastFolder,
+  placeAsk,
   shownExactly,
   startedTaskOf,
   waitsForAnother,
@@ -146,8 +148,9 @@ export type ApprovalView = {
     machine: string | null;
   };
   /**
-   * The address or the search a web request is for, or the start of a command that waits for an
-   * answer, under the title; Details has all of a long one.
+   * The address or the search a web request is for, the folder of the one place a waiting request
+   * reads or searches, or the start of a command that waits for an answer, under the title; Details
+   * has all of a long one.
    */
   asked: { text: string; address: boolean; command?: true } | null;
   /** Who is asking, when it is not the task's own bot. */
@@ -174,6 +177,8 @@ export type ApprovalView = {
   /** Decisions the request offers, in the card's order. */
   once: boolean;
   always: boolean;
+  /** The words for `always` where the title names one site, file or folder: it allows every one. */
+  alwaysAny: string | null;
   /**
    * The form: the request's own fields and what the gateway keeps, in words.
    * `defaultDays` is the lifetime the gateway gives the grant unless told otherwise.
@@ -220,6 +225,8 @@ export function approvalView(
       ? approvalHeadline(card.action, card.plugin.title ?? "")
       : null;
   const web = headline && webAsk(card.action, card.plugin?.title ?? "");
+  const place = headline && placeAsk(card.action);
+  const wants = place ? place.words : headline?.words;
   // A command still to be allowed: what would not show is written as its code, here and in Details.
   const command =
     headline && card.status === "pending" && card.action?.kind === "command" && card.action.command
@@ -238,8 +245,8 @@ export function approvalView(
       ? question
       : does
         ? does.asks
-        : headline
-          ? `${asking} wants to ${headline.words[0]!.toLowerCase()}${headline.words.slice(1)}`
+        : wants
+          ? `${asking} wants to ${wants[0]!.toLowerCase()}${wants.slice(1)}`
           : card.kind === "plugin"
             ? `${asking} asks for approval`
             : `${asking} wants to ${what(card)}`;
@@ -286,6 +293,9 @@ export function approvalView(
     };
     const label = { command: "Command", file_change: "Files", tool: "Request", access: "Request" };
     exact = { label: label[card.action!.kind], text: command ?? headline.call };
+    // Said whole where the call's own words don't: a search, or a file a link leads to.
+    if (place && !place.said)
+      rows.push({ label: place.search ? "Searches in" : "File", value: place.whole, mono: true });
     // The card shows its first lines over the command.
     if (command && card.action?.reason)
       rows.push({ label: reasonLabel ?? "Reason", value: card.action.reason });
@@ -368,7 +378,9 @@ export function approvalView(
     summary,
     asked: command
       ? { text: commandStart(command), address: false, command: true }
-      : web && { text: web.short(WEB_ASK_CHARS), address: web.site !== null },
+      : place && card.status === "pending"
+        ? { text: place.folder(WEB_ASK_CHARS), address: false }
+        : web && { text: web.short(WEB_ASK_CHARS), address: web.site !== null },
     askerLine,
     reason: asks
       ? asks.line
@@ -385,6 +397,7 @@ export function approvalView(
     rows,
     once: card.allowedDecisions.includes("allow-once"),
     always: card.allowedDecisions.includes("allow-always"),
+    alwaysAny: place ? place.always : web?.site ? ALWAYS_ANY_SITE : null,
     // A lifetime only where the gateway mints a dated grant, and never for a plugin request.
     form: {
       rows: formRows,

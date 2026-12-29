@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { commandTitle, pastFolder } from "@clawtrate/core";
-import { shortAddress, webAddress } from "@clawtrate/core/web-address";
+import { cutMiddle, shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { leaveTaskApps } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import type { BotAgent } from "../bots/bot.ts";
@@ -34,7 +34,7 @@ import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
 import { titlePerson } from "../turns/speaker.ts";
 import { STILL_ASKS } from "../turns/still-asks.ts";
-import { dropHeldIn, ITEMS, toItem } from "../turns/state.ts";
+import { dropHeldIn, ITEMS, toItem, toldOf } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
@@ -240,6 +240,15 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
       ? {}
       : { paths: paths.map((path) => cutLine(path, ASKING_CALL_MAX_CHARS)) }),
     ...(action.tool === undefined ? {} : { tool: cutLine(action.tool, ASKING_CALL_MAX_CHARS) }),
+    ...(action.place === undefined
+      ? {}
+      : {
+          place: {
+            ...(action.place.search && { search: true as const }),
+            name: cutMiddle(action.place.name, ASKING_CALL_MAX_CHARS),
+            folder: cutMiddle(action.place.folder, ASKING_CALL_MAX_CHARS),
+          },
+        }),
     ...(action.exact === undefined ? {} : { exact: action.exact }),
   };
 }
@@ -913,12 +922,14 @@ export const TASK_READERS: Record<string, Reader> = {
     return { value: { hits, next, stoppedEarly, quick: true } };
   },
 
-  // The count for the question, and at most one message to put ahead of the draft.
+  // The count for the question, and at most one message to put ahead of the draft. The question before
+  // a delete asks too: `unsavedApps`, absent for none, go with the task.
   "task.waiting"(_db, { taskId, messageId }, state) {
     if (typeof taskId !== "string") return { refused: "Bad read." };
     const waiting = waitingToSettle(state, taskId);
     const last = waiting[0] ?? null;
-    const summary = { count: waiting.length, last };
+    const unsavedApps = state.unsavedApps(taskId);
+    const summary = { count: waiting.length, last, ...(unsavedApps > 0 && { unsavedApps }) };
     if (last === null || last !== messageId) return { value: summary };
     const { id, text, files, links, quotes, app, createdAt, commandId } = state.message(last)!;
     const said = { id, text, files, links, quotes, createdAt, commandId };
@@ -947,8 +958,9 @@ export const TASK_READERS: Record<string, Reader> = {
 
   /**
    * One work item of a task's turn, as a snapshot carries it, whatever page its turn is on: its
-   * detail as it was kept, cut when past `ITEM_DETAIL_MAX_BYTES`; and its call's input when one
-   * was kept, or `inputCut` when the program gave one too long to keep.
+   * detail as it was kept, or what the bot was told where its row says something else to the person
+   * (`toldOf`), cut when past `ITEM_DETAIL_MAX_BYTES`; and its call's input when one was kept, or
+   * `inputCut` when the program gave one too long to keep.
    */
   "task.item"(db, payload) {
     const taskId = optionalText(payload, "taskId");
@@ -966,7 +978,8 @@ export const TASK_READERS: Record<string, Reader> = {
       .prepare(`${ITEMS} WHERE turn_id = ? AND id = ? AND task_id = ?`)
       .get(turnId, itemId, taskId);
     if (row === undefined) return { refused: "That step is not in the turn." };
-    const answer = itemForWire(toItem(row));
+    const told = toldOf(row);
+    const answer = itemForWire({ ...toItem(row), ...(told !== undefined && { detail: told }) });
     if (row.input_json == null) return { value: answer };
     const input = JSON.parse(String(row.input_json)) as unknown;
     if (input === null) return { value: { ...answer, inputCut: true } };

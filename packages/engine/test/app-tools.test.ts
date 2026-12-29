@@ -14,7 +14,16 @@ import {
   Live,
   TOOLS_RULES,
 } from "../src/index.ts";
-import { APP_ENTRY_REMOVED, APP_NOT_ITS_BOT, APP_READ_ONLY } from "../src/apps/apps.ts";
+import {
+  APP_ENTRY_REMOVED,
+  APP_ICON_BAD,
+  APP_NOT_ITS_BOT,
+  APP_NOTE_BAD,
+  APP_READ_ONLY,
+  APP_SOURCE_BAD,
+  APP_TINT_BAD,
+  APP_UNNAMED,
+} from "../src/apps/apps.ts";
 import type { AppCheck } from "../src/tools/app-check.ts";
 import {
   changeAppRecords,
@@ -32,7 +41,7 @@ import * as toolIds from "../src/tools/tool.ts";
 import { ToolRefusal, type Tool, type ToolContext, type ToolResult } from "../src/tools/tool.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { withRepliedPage } from "../src/turns/quotes.ts";
-import { MAX_TASK_FILE_BYTES, type AppRecord } from "../src/wire/frames.ts";
+import { MAX_APP_SOURCE_BYTES, MAX_TASK_FILE_BYTES, type AppRecord } from "../src/wire/frames.ts";
 import { appSetUp, JSX, OWNER, SETS, type AppSetUp } from "./app-record.ts";
 import { addPerson, openTestRecord } from "./helpers.ts";
 import { manualClock, serve } from "./socket.ts";
@@ -121,12 +130,15 @@ async function tools(e?: AppSetUp) {
     by: Parameters<typeof contextOf>[0],
     tool: Tool,
     input: Given,
-  ): Promise<Partial<Exclude<ToolResult, string>> & { refused?: string }> => {
+  ): Promise<Partial<Exclude<ToolResult, string>> & { refused?: string; row?: string }> => {
     try {
       const result = await tool.run(input as never, contextOf(by));
       return typeof result === "string" ? { text: result } : result;
     } catch (error) {
-      if (error instanceof ToolRefusal) return { refused: error.message };
+      if (error instanceof ToolRefusal) {
+        const { message: refused, forPerson: row } = error;
+        return { refused, ...(row !== undefined && { row }) };
+      }
       throw error;
     }
   };
@@ -791,6 +803,114 @@ describe("#6955: an app no browser could look at", () => {
     expect((await e.call(e.asked(), makeApp, WORKOUT)).refused).toBe(
       "sample: the app has no collection x.",
     );
+  });
+});
+
+describe("#6966: what the row of a refused app says to the person", () => {
+  const LOOK = "Clawtrate tried the app first and found something for the bot to put right.";
+  const CODE = "The app's code has a mistake for the bot to put right.";
+  const SIZE = "The app's code is empty or too long.";
+  const EDIT = "The bot's change doesn't match the app's code.";
+  const FIELDS = "What the app keeps isn't set up right. That is for the bot to put right.";
+  const GIVEN = "The bot left out something the app needs, or gave something that doesn't fit.";
+  const STAYS = " The app stays as it was.";
+  const PUT_RIGHT =
+    "Nothing was made yet. Put these right, then call this again with only edits and what else changes; the rest of the call is kept.\n- a: Do b.";
+  const WAYS = "Give exactly one of jsx, html, path or edits.";
+  const KEY =
+    "A key starts with a small letter and has at most 40 letters and digits, such as startedAt. It can't be id, createdAt, updatedAt, by or a word JavaScript keeps for objects.";
+  const BAD_FIELDS = [{ key: "sets", fields: [{ key: "Not a key", type: "text" }] }];
+  const nowhere = [{ find: "Nowhere", replace: "x" }];
+  const large = `<p>${"x".repeat(MAX_APP_SOURCE_BYTES)}</p>`;
+
+  it("#6966: make_app tells the bot all of it as before, and the person only what went wrong", async () => {
+    const e = await tools();
+    const { jsx: _jsx, ...bare } = WORKOUT;
+    const { name: _name, ...unnamed } = WORKOUT;
+    const cases: [Given, string, string][] = [
+      [bare, WAYS, GIVEN],
+      [{ ...WORKOUT, html: "<p>Lifts</p>" }, WAYS, GIVEN],
+      [{ ...bare, path: "app.txt" }, "Use a .jsx, .tsx or .html file.", GIVEN],
+      [{ ...bare, edits: nowhere }, "There is no source here to edit yet. Give all of it.", GIVEN],
+      [unnamed, APP_UNNAMED, GIVEN],
+      [{ ...WORKOUT, icon: "whale" }, APP_ICON_BAD, GIVEN],
+      [{ ...WORKOUT, tint: "beige" }, APP_TINT_BAD, GIVEN],
+      [{ ...bare, html: large }, APP_SOURCE_BAD, SIZE],
+      [{ ...bare, html: " " }, APP_SOURCE_BAD, SIZE],
+      [{ ...WORKOUT, collections: BAD_FIELDS }, KEY, FIELDS],
+      // Refused for its name before its fields, as before.
+      [{ ...unnamed, collections: BAD_FIELDS }, APP_UNNAMED, GIVEN],
+    ];
+    for (const [input, refused, row] of cases)
+      expect(await e.call(e.asked(), makeApp, input)).toEqual({ refused, row });
+    const broken = await e.call(e.asked(), makeApp, { ...WORKOUT, jsx: "export default (" });
+    expect(broken.refused).toMatch(/^Fix the JSX before rendering\. /);
+    expect(broken.row).toBe(CODE);
+    check.answer = { problems: ["a: Do b."] };
+    expect(await e.call(e.asked(), makeApp, WORKOUT)).toEqual({ refused: PUT_RIGHT, row: LOOK });
+    expect(e.record.view((state) => state.appsFor("pip"))).toEqual([]);
+  });
+
+  it("#6966: revise_app also says that the app stays as it was, and it does", async () => {
+    const e = await tools();
+    const app = e.make();
+    const before = e.get(app);
+    const cases: [Given, string, string][] = [
+      [{ note: "x", jsx: JSX, html: "<p>Lifts</p>" }, WAYS, GIVEN],
+      [
+        { note: "x", edits: nowhere },
+        'edits: "Nowhere" is in the source nowhere. Nothing was changed.',
+        EDIT,
+      ],
+      [{ jsx: `${JSX}\n` }, "Give note: what changes for the person.", GIVEN],
+      [{ note: "a\u0000b", jsx: `${JSX}\n` }, APP_NOTE_BAD, GIVEN],
+      [{ note: "x", jsx: `${JSX}\n`, adds: BAD_FIELDS }, KEY, FIELDS],
+    ];
+    for (const [input, refused, row] of cases)
+      expect(await e.call(e.asked(), reviseApp, { app, ...input })).toEqual({
+        ...{ refused, row: row + STAYS },
+      });
+    check.answer = { problems: ["a: Do b."] };
+    const look = { app, note: "x", jsx: `${JSX}\n` };
+    expect(await e.call(e.asked(), reviseApp, look)).toEqual({
+      ...{ refused: PUT_RIGHT, row: LOOK + STAYS },
+    });
+    expect(e.get(app)).toEqual(before);
+  });
+
+  it("#6966: a change that another one overtook says so, and not that the app stayed as it was", async () => {
+    const e = await tools();
+    const app = e.make();
+    const slow = e.call(e.asked(), reviseApp, { app, jsx: JSX, note: "Earlier" });
+    const later = { kind: "jsx", source: `${JSX} `, adds: [], note: "Later" };
+    e.ok("app.revise", { appId: app, botId: "pip", ...later });
+    expect(await slow).toEqual({
+      refused: "The app changed. Use read_app again before revising it.",
+      row: "The app changed while the bot worked on it, so the bot's change wasn't used.",
+    });
+  });
+
+  it("#6966: an app no browser could look at keeps the engine's sentence for the person", async () => {
+    const e = await tools();
+    const why = "Could not capture the page in a temporary browser. Nothing was published.";
+    check.fails = () => new NotLookedAt(why);
+    expect((await e.call(e.asked(), makeApp, WORKOUT)).row).toBe(why);
+    const look = { app: e.make(), note: "x", jsx: `${JSX}\n` };
+    expect((await e.call(e.asked(), reviseApp, look)).row).toBe(why + STAYS);
+  });
+
+  it("#6966: a refusal a person can read or act on has no other words for them", async () => {
+    const e = await tools();
+    const gone = await e.call(e.asked(), reviseApp, { app: "none", note: "x", jsx: JSX });
+    expect(gone).toEqual({ refused: NOT_THERE });
+    const theirs = await e.call(e.asked("june"), reviseApp, { app: e.make(), note: "x", jsx: JSX });
+    expect(theirs).toEqual({ refused: NOT_THERE });
+    const run = e.asked();
+    const full = { name: "Full", type: "text/plain", size: MAX_TASK_FILE_BYTES };
+    e.commit("file.send", { taskId: run.taskId, ...full, hash: "a".repeat(64) });
+    expect(await e.call(run, makeApp, WORKOUT)).toEqual({
+      refused: "This task has no room for more files.",
+    });
   });
 });
 

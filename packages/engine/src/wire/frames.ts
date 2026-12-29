@@ -2393,6 +2393,13 @@ export interface RequestAction {
    * engine from before it.
    */
   folder?: string;
+  /**
+   * The one file a tool reads, or with `search` the one folder or file it searches: its name, and
+   * the folder it really is in, links followed ("~/Documents"). `asGiven` when the path the call gave
+   * is that place's own. Left out where that can't be told, and by an engine from before it. In the
+   * list (`ShellAsking`) the name and the folder are cut in the middle, with no `asGiven`.
+   */
+  place?: { name: string; folder: string; search?: true; asGiven?: true };
   /** It can be answered with "Always allow": its command, its one file or its tool is exact. */
   exact?: true;
   /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */

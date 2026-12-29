@@ -1,10 +1,12 @@
 import type { AppSummary, ChatFile, GatewayStamp } from "@clawtrate/core";
 import { createContext, useContext, useState } from "react";
+import { isMembers } from "../access.ts";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { useLiveFrame } from "../work/live-frame.ts";
 import { useOnScreen } from "../work/PageFrame.tsx";
 import { AppSurface } from "./AppSurface.tsx";
 import { AppTile } from "./AppTile.tsx";
+import { APP_WORDS } from "./words.ts";
 
 /** Opens an app in Apps. Given by the window that has a place for it. */
 export const OpenAppContext = createContext<((appId: string) => void) | null>(null);
@@ -61,9 +63,10 @@ function LiveCard({ app }: { app: AppSummary }) {
   const bridge = useBridge();
   const openApp = useContext(OpenAppContext);
   const beside = useContext(BesideAppContext) === app.id;
-  const { mayKeep, ...stamp } = useClawtrateSelector(
+  const { mayKeep, member, ...stamp } = useClawtrateSelector(
     ({ connection }) => ({
       mayKeep: connection.status === "connected" && connection.canManage,
+      member: connection.status === "connected" && isMembers(connection),
       gatewayId: connection.gatewayId,
       target: connection.target,
     }),
@@ -112,6 +115,7 @@ function LiveCard({ app }: { app: AppSummary }) {
           </button>
         )}
       </div>
+      {!beside && !app.saved && member && <p className="app-card-who">{APP_WORDS.whoSaves}</p>}
       {/* Keep a mounted frame and its unfinished edits when the chat moves beside the app. */}
       <div className="app-card-page" ref={watch} hidden={beside}>
         {live ? (

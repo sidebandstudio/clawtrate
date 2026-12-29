@@ -84,9 +84,11 @@ export const RUN_REVIEW = {
   unread: "This routine couldn't be read. Look for it in Routines, or check again.",
   notNow: "This routine can't be run from here now.",
   tooLong: "This routine is too long to show in full, so it can't be run from here.",
-  /** The engine gave no guard: the chat it runs in is archived or gone, or it is an older engine. */
-  noGuard:
-    "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
+  /** The engine gave no guard: the chat it runs in is archived or gone. */
+  noGuard: "Check the routine and its chat in Routines.",
+  /** An engine from before it gave any, on that computer. */
+  older: (computer: string) =>
+    `Update Clawtrate on ${computer} to run it from here. You can still run it in Routines.`,
   /** The files its run is given, by name. */
   files: (names: string) => `Files: ${names}`,
   newChat: (bot: string) => `Runs in a new chat with ${bot}`,

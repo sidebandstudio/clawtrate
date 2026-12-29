@@ -32,7 +32,14 @@ import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "./MacLevel.tsx";
 import { RunLimit } from "./RunLimit.tsx";
-import { allowedRemoved, askOffer, hasAskRule, rulesOffered, rulesSeen } from "./rule-words.ts";
+import {
+  allowedRemoved,
+  askOffer,
+  changesAppsUnasked,
+  hasAskRule,
+  rulesOffered,
+  rulesSeen,
+} from "./rule-words.ts";
 import { KeptEffort, NotListed, RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
@@ -892,6 +899,12 @@ export function BotSettings({
               notYet={notYet}
               without={bot.asksWithout ?? null}
               ruled={hasAskRule(bot)}
+              apps={
+                connection.apps === true &&
+                connection.canOperate &&
+                connection.onlyReads !== true &&
+                changesAppsUnasked(bot)
+              }
               changed={changes.by("asking")}
               save={async (permissions) => {
                 await bridge.invoke({

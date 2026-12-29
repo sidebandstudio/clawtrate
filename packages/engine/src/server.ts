@@ -2891,8 +2891,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "answer", id, ok: false, reason: "not allowed" };
     if (!peopleManaged && PEOPLE_REQUESTS.has(kind))
       return { t: "answer", id, ok: false, reason: PEOPLE_OFF };
-    if (frame.t === "read" && kind === "task.waiting" && caller.cantWrite?.(String(payload.taskId)))
-      return { t: "answer", id, ok: true, value: { count: 0, last: null } };
+    if (
+      frame.t === "read" &&
+      kind === "task.waiting" &&
+      caller.cantWrite?.(String(payload.taskId))
+    ) {
+      // Nothing of theirs waits there. One who may delete it is still told what goes with it.
+      const unsavedApps = record.view((state) => state.unsavedApps(String(payload.taskId)));
+      const value = { count: 0, last: null, ...(unsavedApps > 0 && { unsavedApps }) };
+      return { t: "answer", id, ok: true, value };
+    }
     // A routine takes files only from a chat of its person's (`chosenFiles`): none is offered
     // elsewhere, and it is told only whether its bot can run with those of theirs it was given.
     if (

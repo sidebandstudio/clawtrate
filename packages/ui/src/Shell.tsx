@@ -247,6 +247,7 @@ import { isSecretDraft, wordKeys } from "./kept-drafts.ts";
 import { availableScreen, engineMachine, hereOf } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
+import { forgetRemovedSheets } from "./kept-sheets.ts";
 import { addedInUse, onSavedMachine, useHeldChatLink, useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { openFoldsAround } from "./folds.ts";
@@ -921,6 +922,12 @@ export function Shell({
       endGone(allRead, read.bots);
     if (allRead && allRead === gatewayId) endRequests(allRead, read.bots);
   }, [allRead, gatewayId, read.bots]);
+  const { botTeams: teamsRead, routines: routinesRead } = read;
+  useEffect(
+    () => forgetRemovedSheets(read),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Only as what it reads changes.
+    [read.connection.gatewayId, allRead, read.bots, teamsRead, routinesRead.removed],
+  );
   const offersOn = offerScope(state.connection);
   useEffect(() => {
     if (offersOn) dropTakenOffers(offersOn, state.transcripts);

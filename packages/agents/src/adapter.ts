@@ -719,6 +719,20 @@ export interface RequestOption {
 export type RequestStatus = "open" | "answered" | "dismissed";
 
 /**
+ * One place on the computer a call runs on: where it really is, links followed, when the call was
+ * asked about.
+ */
+export interface AskedPlace {
+  /** Its own name: "june.pdf". */
+  readonly name: string;
+  /** The folder it is in, whole, in short from the user's own folder: "~/Documents". */
+  readonly folder: string;
+  readonly search?: true;
+  /** The path the call gave is this place's own, whole: no link, and nothing left out of it. */
+  readonly asGiven?: true;
+}
+
+/**
  * What an approval asks to do, taken from the call itself: a command and its text, a change and
  * its files, a tool and its name, or more access. None where the call shows no such thing.
  */
@@ -740,6 +754,11 @@ export interface RequestAction {
    * with a `botReason`. Left out where it starts elsewhere, or where that isn't known.
    */
   readonly folder?: string;
+  /**
+   * On a tool that reads: the one file it reads, or with `search` the one folder or file it
+   * searches. Left out where the call doesn't come down to one place, or not for sure.
+   */
+  readonly place?: AskedPlace;
   /**
    * Its command, its one path or its tool's name tells this call apart from every other, uncut: a
    * person may allow it for good (`allowedOf`). A path is the bot's folder's.

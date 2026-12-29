@@ -41,14 +41,16 @@ import {
 import { flushSync } from "react-dom";
 import { useBridge } from "../bridge.tsx";
 import { runsComputer } from "../access.ts";
+import { DISCARD_WORDS } from "../kept-sheets.ts";
 import { sameShown } from "../stamp.ts";
+import { holdWords } from "../unsent-here.ts";
 import { BackIcon, CloseIcon, LockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
 import { chooseJob, JOB_IDEAS, type JobDrafts } from "./job-ideas.ts";
 import { DECIDES_WORDS, decidesItself } from "./decides-itself.ts";
 import { DecidesItselfRow } from "./DecidesItself.tsx";
-import { Dialog } from "./Dialog.tsx";
+import { Confirm, Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
 import { Note, Select, useAnnouncer, Wait } from "./parts.tsx";
 import { homeInside } from "../computer-title.ts";
@@ -115,6 +117,8 @@ import {
   createWaits,
   holdCreate,
   isSuggested,
+  suggestionChanged,
+  suggestionsHeld,
   formMade,
   firstRequestAsk,
   keptAttempt,
@@ -200,11 +204,12 @@ type Draft = {
   /** New bot's optional first request, kept as typed: sent only by Create and ask. */
   request?: string;
   /** The card it was opened from. Its words are the card's to keep, never New bot's own. */
-  suggested?: Pick<SuggestedBot, "proposal" | "on"> | undefined;
+  suggested?: SuggestedBot | undefined;
 };
 
 /** What New bot shows before the picture is changed: an example, not what is sent. */
 const STARTER: PictureDraft = { choice: firstChoice("clawling", "blue"), upload: null };
+const SUGGESTION_UNSAVED = "Your changes to this new bot haven't been saved.";
 const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
 
 const unchosen = {
@@ -648,6 +653,19 @@ export function NewBot({
       });
     onClose();
   };
+  // What was changed of a suggestion goes as this closes, so it asks first. A Create that waits keeps
+  // it, but for one that can't go: that ends here.
+  const [discarding, setDiscarding] = useState(false);
+  const changed = !first && suggestionChanged({ draft });
+  const askToClose = () => {
+    const now = keptAttempt(openedOn, first);
+    const keeps = now !== null && createWaits(now) && !(heldLost && !costs);
+    if (changed && !keeps) setDiscarding(true);
+    else cancel();
+  };
+  // Nothing on the disk has it, also on a step that isn't drawn or once something else closed this.
+  useEffect(() => holdWords("suggested-bot", changed || suggestionsHeld()), [changed]);
+  useEffect(() => () => holdWords("suggested-bot", suggestionsHeld()), []);
   // The new step's first field or heading takes focus in the press that shows it, never a frame
   // later: a Tab pressed straight after goes on from there (#531).
   const setStep = (next: "look" | "account") => {
@@ -1615,7 +1633,7 @@ export function NewBot({
       className="icon-button b-close"
       aria-label="Close"
       title="Close (Esc)"
-      onClick={cancel}
+      onClick={askToClose}
     >
       <CloseIcon />
     </button>
@@ -2413,13 +2431,25 @@ export function NewBot({
   }
 
   return (
-    <Dialog kind="create" labelledBy="create-title" onClose={cancel} testId="new-bot">
-      <div className="b-sheet" data-first={first || undefined}>
-        {head}
-        <div className="b-body">{body}</div>
-        {foot && <footer className="b-foot">{foot}</footer>}
-        {announcer}
-      </div>
-    </Dialog>
+    <>
+      <Dialog kind="create" labelledBy="create-title" onClose={askToClose} testId="new-bot">
+        <div className="b-sheet" data-first={first || undefined}>
+          {head}
+          <div className="b-body">{body}</div>
+          {foot && <footer className="b-foot">{foot}</footer>}
+          {announcer}
+        </div>
+      </Dialog>
+      {discarding && (
+        <Confirm
+          title={DISCARD_WORDS.title}
+          text={SUGGESTION_UNSAVED}
+          action={DISCARD_WORDS.action}
+          cancel={DISCARD_WORDS.cancel}
+          onCancel={() => setDiscarding(false)}
+          onAction={cancel}
+        />
+      )}
+    </>
   );
 }

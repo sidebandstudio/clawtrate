@@ -152,7 +152,7 @@ async function shown(
     });
   const createNodeMock = ({ type }: { type: string }) => ({
     ...{ focus: () => void focused.push(type), contains: () => false, style: {}, dataset: {} },
-    ...{ querySelector: () => null, querySelectorAll: () => [] },
+    ...{ closest: () => null, querySelector: () => null, querySelectorAll: () => [] },
     ...{ addEventListener: () => {}, removeEventListener: () => {} },
     ...{ showModal: () => {}, close: () => {}, hasAttribute: () => false },
     getClientRects: () => [],

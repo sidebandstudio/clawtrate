@@ -2076,14 +2076,25 @@ const askedOf = {
  * client), so a task has room for the longest of them and not for all.
  */
 const askedAction = union<TaskAskingAction, "kind">("kind")({
-  command: object<Omit<TaskAskingAction, "paths" | "tool">>()({ ...askedOf, command: askedCall }),
-  file_change: object<Omit<TaskAskingAction, "command" | "tool">>()({
+  command: object<Omit<TaskAskingAction, "paths" | "tool" | "place">>()({
+    ...askedOf,
+    command: askedCall,
+  }),
+  file_change: object<Omit<TaskAskingAction, "command" | "tool" | "place">>()({
     ...askedOf,
     paths: list(4, askedCall),
   }),
-  tool: object<Omit<TaskAskingAction, "command" | "paths">>()({ ...askedOf, tool: askedCall }),
+  tool: object<Omit<TaskAskingAction, "command" | "paths">>()({
+    ...askedOf,
+    tool: askedCall,
+    place: object<NonNullable<TaskAskingAction["place"]>>()({
+      name: askedCall,
+      folder: askedCall,
+      search: FLAG,
+    }),
+  }),
   // Access to places: Codex names those it would write in.
-  access: object<Omit<TaskAskingAction, "command" | "tool">>()({
+  access: object<Omit<TaskAskingAction, "command" | "tool" | "place">>()({
     ...askedOf,
     paths: list(4, askedCall),
   }),
