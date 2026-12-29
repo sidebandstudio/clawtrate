@@ -66,6 +66,7 @@ export function widgetPushes(options: {
   const phoneOf = (id: string) => devices.pushTargets().find((phone) => phone.id === id);
   const failed = () => log?.(PUSH_FAILED_LINE);
   let closed = false;
+  let queued = false;
 
   const drop = (run: Run, id: string) => {
     run.phones.get(id)?.retry?.cancel?.();
@@ -334,7 +335,13 @@ export function widgetPushes(options: {
         kind === "bot.purged" ||
         (kind === "bot.settled" && payload.entry !== undefined)
       ) {
-        for (const phone of devices.pushTargets()) refresh(phone);
+        // One App write can change several widgets before the next push is allowed.
+        if (queued) return;
+        queued = true;
+        queueMicrotask(() => {
+          queued = false;
+          if (!closed) for (const phone of devices.pushTargets()) refresh(phone);
+        });
         return;
       }
       const { turnId } = payload;

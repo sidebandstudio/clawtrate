@@ -42,6 +42,7 @@ import {
 } from "../src/devices/brief.ts";
 import type { From } from "../src/turns/speaker.ts";
 import type { StateView, StoredEvent } from "../src/types.ts";
+import { appSetUp } from "./app-record.ts";
 import { BOT_CODE_EXAMPLE } from "./bot-code-example.ts";
 import { addDevice, addPerson, BEFORE_PUSH_KEY, recordPath, testRecord } from "./helpers.ts";
 import { openBrief } from "./open-brief.ts";
@@ -1372,6 +1373,37 @@ describe("notifications to a closed device", () => {
       { engineId: "engine", taskId: "task", botId: "bot", kind: "approval" },
     );
     expect(bodies.filter((body) => body.kind === "approval")).toHaveLength(PUSH_MAX_IN_FLIGHT);
+  });
+
+  it("#7457: one App write reaches a closed phone in one snapshot of both widgets", async () => {
+    const s = await appSetUp();
+    const id = s.make();
+    s.ok("app.save", { appId: id });
+    for (const name of ["First", "Second"]) {
+      s.ok("widget.make", {
+        botId: "pip",
+        taskId: s.taskId,
+        design: { name, sizes: { small: { type: "text", text: "{n}" } } },
+        data: { values: {} },
+        app: { id, values: { n: { in: "sets", take: "count" } } },
+      });
+    }
+    const sender = await standInSender();
+    const clock = manualClock();
+    const key = phoneKey();
+    const { port } = await serve(s.record(), {
+      clock,
+      push: { url: sender.url, widgets: (state) => state.shellWidgets() },
+    });
+    await closedDevice(port, await owner(port), ADDRESS, { widgets: "widget", key: key.key });
+    s.add(id, "one");
+    await sender.received(1);
+    const snapshot = JSON.parse(key.open(parsed(sender)[0]!.sealed!));
+    const changed = { widget: { moments: [{ sizes: { small: { text: "1" } } }] } };
+    expect(snapshot.widgets).toMatchObject([changed, changed]);
+    clock.advance(60_000);
+    await settle();
+    expect(sender.bodies).toHaveLength(1);
   });
 
   it("#7457: retries only the newest widget snapshot after throttling, failure or a lost answer", async () => {
