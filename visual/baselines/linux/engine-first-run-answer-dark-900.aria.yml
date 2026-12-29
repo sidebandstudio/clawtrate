@@ -1,0 +1,16 @@
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on an agent on your computer.
+  - paragraph: Clawtrate keeps chats on this Mac. Messages go to Claude Code on Claude Max.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan
+      - status: Ready
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Your ChatGPT plan
+      - status: Ready
+  - paragraph: You're set.
+  - button "Set up your first bot"

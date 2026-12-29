@@ -6,6 +6,7 @@
 import {
   defaultAvatar,
   randomId,
+  type AccountsState,
   type GatewayStamp,
   type AgentInstallEnd,
   type AgentSignInStart,
@@ -35,6 +36,8 @@ import { foundByProduct, type ChosenNote, type Found } from "../import/run.ts";
 import { BRING_WORDS as B, foundWords } from "../import/words.ts";
 import { useBridge, useClawtrateSelector, shallowEqual } from "../bridge.tsx";
 import { providerName } from "../bots/runs-on-words.ts";
+import { useUsedUpClock } from "../bots/used-up-clock.ts";
+import { firstAnswer } from "./first-answer.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { CommandText } from "../CommandText.tsx";
@@ -1358,6 +1361,7 @@ export function FirstRun({
   repair,
   agents: given,
   accounts,
+  firstAccounts = null,
   computer,
   away = false,
   hello = 0,
@@ -1378,6 +1382,8 @@ export function FirstRun({
   repair?: RunRepair;
   agents: readonly EngineAgent[];
   accounts: readonly GatewayAccount[];
+  /** The accounts and model list read on this connection, before opening New bot. */
+  firstAccounts?: AccountsState | null;
   /** Where the bots run, as the app says it: "this Mac", "this PC", or the computer's name. */
   computer: string;
   /** The bots run on another computer (a paired app): sign-ins go by code. */
@@ -1665,7 +1671,7 @@ export function FirstRun({
 
   // One that can run a bot: ready, or one set up by hand that is there with nothing said of its
   // sign-in, which its row shows as Installed. One with only free models needs them chosen first.
-  const ready = agents.some(
+  const usable = agents.filter(
     (each) =>
       isReady(each) ||
       (BY_HAND.includes(each.agent) &&
@@ -1673,6 +1679,8 @@ export function FirstRun({
         each.freeModels === undefined &&
         !isOff(each)),
   );
+  const ready = usable.length > 0;
+  const now = useUsedUpClock(accounts);
   // One is ready: a look at the others later says nothing of setting one up.
   if (ready && settingUp) setSettingUp(false);
   /** The one white button before one is Ready: the open row's step, else the first row's. */
@@ -2054,7 +2062,7 @@ export function FirstRun({
     else if (state === "unchecked") line = W.unchecked(facts.name);
     else {
       // Ready, or there with nothing said of its sign-in: usable.
-      line = plan(agent);
+      line = first && state === "unknown" ? "Sign-in unknown" : plan(agent);
       end = (
         <span className="fr-state fr-ready" role="status">
           <i className="fr-dot" data-tone="ok" />
@@ -2324,6 +2332,9 @@ export function FirstRun({
             gateway={gateway}
           />
         )}
+        {first && !fromNewBot && (
+          <p className="fr-line fr-answer">{firstAnswer(usable, computer, firstAccounts, now)}</p>
+        )}
         <div className="fr-part">
           <h3>{W.part}</h3>
           {away && <span className="fr-note">{W.on(computer)}</span>}
@@ -2353,7 +2364,7 @@ export function FirstRun({
         {bring}
         <div className="fr-foot">
           {!first ? null : bringLeads ? null : ready ? (
-            <p className="fr-line">{W.set}</p>
+            agents.some(isReady) && <p className="fr-line">{W.set}</p>
           ) : (
             <button type="button" className="fr-quiet" onClick={onClose}>
               {W.skip}

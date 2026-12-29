@@ -7,6 +7,7 @@
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
   - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Clawtrate keeps chats on this Mac. Setup checks which agent can answer your messages.
   - heading "What your bots run on" [level=3]
   - button "Set up Claude Code and Codex"
   - list:

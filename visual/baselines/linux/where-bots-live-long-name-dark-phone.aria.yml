@@ -9,6 +9,7 @@
 - dialog "Where your bots live":
   - heading "Where your bots live" [level=2]
   - text: Studio-Upstairs-Office-Beside-The-Window
+  - paragraph: Clawtrate keeps chats on Studio-Upstairs-Office-Beside-The-Window. Setup checks which agent can answer your messages.
   - heading "What your bots run on" [level=3]
   - text: On Studio-Upstairs-Office-Beside-The-Window
   - list:

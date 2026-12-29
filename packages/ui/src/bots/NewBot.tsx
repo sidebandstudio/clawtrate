@@ -150,7 +150,7 @@ import {
   FIRST_BOT_NAME,
   FIRST_BOT_RECONNECT_WAIT_MS,
   firstEffort,
-  firstBotModel,
+  firstBotStart,
   openCodeGoesTo,
   firstModel,
   goneLine,
@@ -851,10 +851,6 @@ export function NewBot({
       !accounts.accounts.some((each) => each.id === draft.account))
   )
     setDraft((was) => ({ ...was, ...unchosen, ...(staysHere && { named: was.named }) }));
-  const candidates =
-    first && ready
-      ? accounts.accounts.filter((account) => firstBotModel(accounts, account.id))
-      : [];
   // First setup starts on the plan that is signed in, shown chosen for the person to change. With
   // several usable accounts and none of them a signed-in plan, the person chooses: Create never
   // sends through an account picked for them unseen. One goes straight on.
@@ -867,10 +863,6 @@ export function NewBot({
     ready &&
     (signedIn ?? startShown) !== null &&
     nameAt(signedIn ?? startShown) === undefined;
-  const suggestion =
-    connection.engine && first && ready && signedIn === null && !firstGone
-      ? startingPlan(accounts, computer, clock)
-      : null;
   const keepsShown =
     connection.engine === true &&
     first &&
@@ -878,19 +870,17 @@ export function NewBot({
     signedIn === null &&
     !isBlank(draft) &&
     accounts.accounts.some((each) => each.id === startShown);
-  const starting = keepsShown ? startShown : suggestion;
-  const startsOn =
-    keepsShown ||
-    candidates.some((each) => each.id === starting) ||
-    awaitsLook(
-      accounts.accounts.find((each) => each.id === starting),
-      computer,
-    );
-  const firstPick = signedIn ?? (startsOn ? starting : null);
-  const firstChoice =
-    first && ready && !firstGone && (firstPick !== null || candidates.length <= 1)
-      ? firstBotModel(accounts, firstPick)
-      : null;
+  const { candidates, starting, firstPick, firstChoice } = firstBotStart(
+    first && ready ? accounts : null,
+    computer,
+    clock,
+    {
+      engine: connection.engine === true,
+      signedIn,
+      kept: keepsShown ? startShown : null,
+      gone: firstGone,
+    },
+  );
   const nowShown = firstChoice?.account.id ?? starting;
   if (connection.engine && signedIn === null && nowShown !== null && nowShown !== startShown)
     setStartShown(nowShown);

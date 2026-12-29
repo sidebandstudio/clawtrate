@@ -120,3 +120,69 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await asked()).toEqual(["signInAgent", "stopAgentSignIn"]);
     });
   });
+
+test.describe("First setup on a small Mac window", () => {
+  test.use(contextFor({ name: "900", width: 900, height: 560 }));
+
+  test("#6452: where messages go fits in two lines with the first setup button visible", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=first-bot&access=admin&accounts=none");
+    await agents(page, [row("claude", "ready"), row("codex", "ready")]);
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      clawtrateFixture.setState((state) => {
+        const { gatewayId, target, connectedAt } = state.connection;
+        return {
+          ...state,
+          accounts: {
+            ...state.accounts,
+            status: "ready",
+            modelsStatus: "ready",
+            readOn: { gatewayId, target, connectedAt },
+            accounts: ["claude", "codex"].map((provider) => ({
+              id: `${provider}:${provider}`,
+              provider,
+              label: null,
+              type: null,
+              status: "ok",
+              expiresAt: null,
+              kind: "subscription" as const,
+              made: null,
+              keptBy: null,
+              logoutSupported: false,
+              plan: provider === "claude" ? "max" : "plus",
+            })),
+            models: ["claude", "codex"].map((provider) => ({
+              provider,
+              id: "default",
+              name: null,
+              available: true,
+              levels: [],
+              defaultLevel: null,
+            })),
+          },
+        };
+      });
+    });
+    const shown = page.getByTestId("first-run");
+    const line = shown.getByText(
+      "Clawtrate keeps chats on this Mac. Messages go to Claude Code on Claude Max.",
+      { exact: true },
+    );
+    await expect(line).toBeInViewport({ ratio: 1 });
+    await expect(shown.getByRole("button", { name: "Set up your first bot" })).toBeInViewport({
+      ratio: 1,
+    });
+    await picture(shown, "engine-first-run-answer-dark-900.png");
+    expect(
+      await line.evaluate((node) =>
+        Math.round(
+          node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight),
+        ),
+      ),
+    ).toBeLessThanOrEqual(2);
+  });
+});

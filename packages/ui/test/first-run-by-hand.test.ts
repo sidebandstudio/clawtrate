@@ -2,11 +2,18 @@
 // under More agents, which starts closed; with only its free models, ready once the person has
 // chosen them; signed out, its row offers Check again, never Sign in, with its own command under
 // Other ways; there, ready. Which agents fold, and when one moves up, is `foldedAgents`.
-import type { ClawtrateBridge, EngineAgent } from "@clawtrate/core";
+import {
+  initialAccountsState,
+  type AccountsState,
+  type GatewayAccount,
+  type ClawtrateBridge,
+  type EngineAgent,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { firstAnswer } from "../src/setup/first-answer.ts";
 import { FirstRun, foldedAgents } from "../src/setup/FirstRun.tsx";
 import { FIRST_RUN_WORDS as W, toSetUp } from "../src/setup/first-run-words.ts";
 
@@ -424,5 +431,93 @@ describe("#6640: what each choice costs and needs, before one is chosen", () => 
       expect(html).not.toContain(W.leadFree);
       expect(shown([row("claude", "ready"), each])).not.toContain(W.leadFree);
     }
+  });
+});
+
+describe("Before setup", () => {
+  const account = (
+    agent: EngineAgent["agent"],
+    more: Partial<GatewayAccount> = {},
+  ): GatewayAccount => ({
+    id: `${agent}:${agent}`,
+    provider: agent,
+    label: null,
+    type: null,
+    status: "ok",
+    expiresAt: null,
+    kind: "subscription",
+    made: null,
+    keptBy: null,
+    logoutSupported: false,
+    ...more,
+  });
+  const model = (provider: string, id = "default") => ({
+    provider,
+    id,
+    name: id,
+    available: true,
+    levels: [],
+    defaultLevel: null,
+  });
+  it("#6452: the first plan comes from New bot, even when listed second, and never from its title", () => {
+    const agents = [row("claude", "ready"), row("codex", "ready")];
+    const claude = account("claude", { title: "Your Claude Max plan" });
+    const accounts = {
+      ...initialAccountsState,
+      models: [model("codex"), model("claude")],
+      accounts: [account("codex", { plan: "plus" }), claude],
+    };
+    expect(firstAnswer(agents, "studio", accounts, 0)).toBe(
+      "Clawtrate keeps chats on studio. Messages go to Codex on ChatGPT Plus.",
+    );
+    expect(firstAnswer(agents, "this Mac", { ...accounts, accounts: [claude] }, 0)).toBe(
+      "Clawtrate keeps chats on this Mac. Messages go to Claude Code.",
+    );
+    expect(firstAnswer(agents, "this Mac", null, 0)).toContain("You choose which agent");
+  });
+
+  it("#6452: only a chosen OpenCode model with a known free price gets its short name", () => {
+    const id = "opencode/demo";
+    const show = (note: string, chosen = true, named = true) => {
+      const freeModels = chosen ? "chosen" : "offered";
+      const accounts: AccountsState = {
+        ...initialAccountsState,
+        accounts: [account("opencode", { status: "unknown", freeModels })],
+        models: [
+          { ...model("opencode"), startingModelId: id, ...(named && { today: "Demo" }), note },
+          { ...model("opencode", id), note },
+        ],
+      };
+      return firstAnswer([{ ...row("opencode", "unknown"), freeModels }], "this Mac", accounts, 0);
+    };
+    expect(show("Free. Its maker may use your chats.")).toContain(
+      "Messages go to OpenCode (demo, free).",
+    );
+    for (const line of [
+      show("OpenCode didn't say what it costs."),
+      show("Free", false),
+      show("Free", true, false),
+    ]) {
+      expect(line).not.toContain("demo");
+      expect(line).not.toContain("free");
+    }
+  });
+
+  const neither = { claude: "not-found", codex: "not-found" } as const;
+
+  it("#6452: says where chats are kept and who gets messages before the first bot, only on first run", () => {
+    const ready = page(null, true, { codex: "not-found" });
+    expect(ready).toContain("Clawtrate keeps chats on this Mac.");
+    expect(ready).toContain("Messages go to Claude Code");
+    expect(page(null, false)).not.toContain("Clawtrate keeps chats");
+  });
+
+  it("#6452: setup looks for an agent without assuming a sign-in or a plan", () => {
+    expect(page(null, true, neither)).toContain(
+      "Setup checks which agent can answer your messages.",
+    );
+    const unverified = page("unknown", true, neither);
+    expect(openCodeRow(unverified)).toContain("Sign-in unknown");
+    expect(openCodeRow(unverified)).not.toContain("Your providers");
   });
 });
