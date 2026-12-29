@@ -1425,6 +1425,8 @@ interface Running {
   readonly whole: Set<string>;
   /** What of its words is the answer, and what progress on the way. */
   readonly answer: TaskAnswer;
+  /** The person's message its program took last, until the bot says something after it. */
+  took?: string | undefined;
   /** A stream the adapter closed only because its turn ended. */
   unfinished?: true;
   /** A message held unwritten while its words so far repeat the turn's last (`onMessage`). */
@@ -2788,6 +2790,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   const store = (turn: Running, event: MessageEvent, messageId: string): void => {
+    // The first new words after a person's message was taken.
+    const first = !turn.written.has(messageId) && turn.took !== undefined;
+    const after = first ? { after: turn.took } : {};
+    if (first) delete turn.took;
     // A whole reply's links to files in the bot's folder point at those files, handed in the task
     // after it: its place is kept first, with its words as written.
     // Not from another machine: its links name files in its folder there, not here. Nor from a
@@ -2808,7 +2814,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
                 report(
                   turn,
                   "turn.message",
-                  { messageId, text: event.text, whole: false },
+                  { messageId, text: event.text, whole: false, ...after },
                   { key: messageId },
                 );
             },
@@ -2818,7 +2824,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (!event.streaming) {
       turn.whole.add(messageId);
     }
-    report(turn, "turn.message", { messageId, text, whole: !event.streaming }, { key: messageId });
+    report(
+      turn,
+      "turn.message",
+      { messageId, text, whole: !event.streaming, ...after },
+      { key: messageId },
+    );
     if (!event.streaming && turn.answer.add(messageId, event))
       markProgress(turn, [messageId], true);
   };
@@ -4707,6 +4718,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               // The program can take them much later. Meanwhile this effect stays running, so a
               // killed engine finds it, but keeps no place a Stop or an answer needs.
               written: () => rest?.(true),
+              taken: () => {
+                turn.took = messageId;
+              },
             };
             // Written before the program is given the words: from then on the message is given,
             // whatever follows. Under this steer's own id, as the requeue below is: a message sent

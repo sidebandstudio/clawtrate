@@ -420,6 +420,7 @@ export class CodexSession implements AgentSession {
     const taken = turn.untaken.wait(id, () => {
       item.came = true;
       item.resolve({ took: true });
+      input.taken?.();
     });
     try {
       const expectedTurnId = await turn.known;
