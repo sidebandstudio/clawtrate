@@ -67,8 +67,8 @@ export interface MemoryRows {
    * for this version of the file alone.
    */
   entryIdOf(file: string, text: string, source: string): string | undefined;
-  /** Every lasting id in `file`, each of those that read the same among them. */
-  entryIds(file: string): string[];
+  /** The hash of each note's source by lasting id, including links that read the same. */
+  entrySources(file: string): Map<string, string>;
   /** Keeps which item the call saved. */
   keepRemembered(call: RememberCall, saved: RememberedItem): void;
   /** Which item the call saved; undefined for one from before ids, or whose item lost its own. */
@@ -266,11 +266,16 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
       const row = items(file).get(text);
       return row?.apart?.[hashText(source)] ?? row?.entryId;
     },
-    entryIds: (file) =>
-      [...items(file).values()].flatMap(({ entryId, apart }) => [
-        ...(entryId === undefined ? [] : [entryId]),
-        ...Object.values(apart ?? {}),
-      ]),
+    entrySources(file) {
+      const sources = new Map<string, string>();
+      for (const [text, { entryId, apart }] of items(file)) {
+        // A plain note has no separate source. A shared row also has a temporary id
+        // for copies that even their sources cannot tell apart.
+        if (entryId !== undefined) sources.set(entryId, hashText(text));
+        for (const [hash, id] of Object.entries(apart ?? {})) sources.set(id, hash);
+      }
+      return sources;
+    },
     identify: (file) => transaction(db, () => identify(file)),
     keepRemembered(call, { entryId, file, words }) {
       writeMeta(db, rememberedKey(call), JSON.stringify({ entryId, file, words }));

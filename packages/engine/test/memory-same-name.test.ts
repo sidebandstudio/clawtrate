@@ -170,6 +170,34 @@ describe("#6556: a bot's change of one of two links with one name", () => {
   });
 });
 
+it.each(["bot", "personal"] as const)(
+  "#7910: a link edited during a run stays out of reach until the next run in %s",
+  (scope) => {
+    const e = setUp(lines(HALL, "Tea."), scope);
+    e.person.edits("Hall", ANNEX);
+    expect(() => e.forgets("Hall")).toThrow(SINCE);
+    expect(() => e.corrects("Hall", "Room.")).toThrow(SINCE);
+    e.corrects("Tea.", "Coffee.");
+    expect(() => e.forgets(ANNEX)).toThrow(SINCE);
+    expect(e.read()).toBe(lines(ANNEX, "Coffee."));
+    e.begins();
+    e.corrects("Hall", CABIN, "second");
+    expect(e.read()).toBe(lines(CABIN, "Coffee."));
+    e.forgets("Hall");
+    expect(e.read()).toBe(lines("Coffee."));
+  },
+);
+
+it("#7910: a bot can edit its own correction again until a person changes the address", () => {
+  const e = setUp(lines(HALL));
+  e.corrects("Hall", ANNEX);
+  e.corrects(ANNEX, CABIN, "second");
+  expect(e.read()).toBe(lines(CABIN));
+  e.person.edits("Hall", HALL);
+  expect(() => e.corrects("Hall", "Cancelled.", "third")).toThrow(SINCE);
+  expect(e.read()).toBe(lines(HALL));
+});
+
 describe("#6556: Undo beside a link with the same name", () => {
   it("#6556: puts back that very link in its place, and both can be changed after", () => {
     const e = setUp(lines("First.", HALL, ANNEX, "Last."));
