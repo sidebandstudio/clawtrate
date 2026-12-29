@@ -141,7 +141,7 @@ describe("where a bot works", () => {
       now.bots = [{ ...now.bots[0]!, ...change }] as never;
       const state = foldShell(initialState, now, read);
       const client = {
-        ...{ state, bot: () => now.bots[0] },
+        ...{ state, bot: () => now.bots[0], seen: () => now.sequence },
         // Its routines: none.
         read: async () => ({ checkIns: [], next: null }),
       } as unknown as EngineClient;

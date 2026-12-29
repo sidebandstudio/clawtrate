@@ -244,6 +244,12 @@ function MoveSheet({
   const choice = choices.find((each) => each.account === chosen);
   const agent = choice?.agent;
   const here = choice && canMove && !bot.arriving ? nextHereLine(state, chat, choice.name) : null;
+  // The same, of the bot's chats that a change of program puts back to its own model.
+  const onNow = accounts.bindings.find((each) => each.botId === bot.id)?.provider;
+  const chats =
+    canMove && agent !== undefined && agent !== onNow && bot.ownModels
+      ? RUNS_ON_WORDS.chatsGoBack(bot.name, bot.ownModels)
+      : null;
   // At its time a try runs only where its message first did.
   const ends = choice && canMove ? endsTriesLine(state.tasksByBot, [bot.id]) : null;
   // Said above the button: pressing it is the yes.
@@ -339,6 +345,11 @@ function MoveSheet({
               {here}
             </p>
           )}
+          {chats !== null && (
+            <p className="b-hint" role="status" id="b-move-chats">
+              {chats}
+            </p>
+          )}
           {ends !== null && (
             <p className="b-hint" role="status" id="b-move-ends">
               {ends}
@@ -363,7 +374,12 @@ function MoveSheet({
             data-size="lg"
             disabled={!canMove}
             aria-describedby={
-              [here && "b-move-here", ends && "b-move-ends", held && "b-move-held"]
+              [
+                here && "b-move-here",
+                chats && "b-move-chats",
+                ends && "b-move-ends",
+                held && "b-move-held",
+              ]
                 .filter(Boolean)
                 .join(" ") || undefined
             }

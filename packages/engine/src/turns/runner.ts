@@ -1313,7 +1313,7 @@ interface Running {
   /** Makes each report's command id. */
   count: number;
   session?: Held;
-  /** Confirmed for this prompt only, after any settings changed. */
+  /** Confirmed for this prompt only, after any settings changed. With no model, it is unknown. */
   settings?: Extract<AgentEvent, { type: "turn_settings" }>;
   /** The agent has answered: its subscription is in use. */
   answered: boolean;
@@ -2707,7 +2707,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Agents that require a model confirm it separately for each prompt. Their opening
     // settings still describe the session, even when the prompt runs on something else.
     const report = (held.report ??= { agentSessionId: id });
-    if (!isKnown(held.agent) || runsWithoutModel(held.agent)) {
+    if (held.agent === "claude") {
+      // The model its reply came from, which says nothing of a later run's. An engine on another
+      // computer from before it said each turn's says only this.
+      const turn = active.get(taskId);
+      if (model !== undefined && turn?.session === held)
+        turn.settings ??= { type: "turn_settings", turnId: turn.id, model };
+    } else if (!isKnown(held.agent) || runsWithoutModel(held.agent)) {
       if (model !== undefined) report.model = model;
       if (effort !== undefined) report.effort = effort;
     }
@@ -3089,6 +3095,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.ownerOnly === true ? { ownerOnly: true } : {}),
           ...(event.ruleAsked === true ? { ruleAsked: true } : {}),
           ...(event.secret === true ? { secret: true } : {}),
+          ...(event.optionsOnly === true ? { optionsOnly: true } : {}),
           ...(event.unanswered === true ? { unanswered: true } : {}),
         });
         return;
@@ -4543,11 +4550,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         // Answered now, so the place the worker gave it back is never given away meanwhile.
         turn.asking.delete(requestId);
         noteWait(turn);
-        let given: readonly string[] | undefined;
+        let given: readonly string[] | null | undefined;
         try {
-          given = (await unconfirmedUntil(held, held.session.respond({ requestId, answer }))) || [
-            requestId,
-          ];
+          const reply = await unconfirmedUntil(held, held.session.respond({ requestId, answer }));
+          given = reply || (isPrivate && held.machine !== undefined ? null : [requestId]);
         } catch (error) {
           if (isPrivate && error instanceof NotTakenError) {
             // Its program has none of it, and waits for one still unless its run ended meanwhile.
@@ -4561,6 +4567,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // The agent stopped waiting.
           }
         }
+        if (given === null) return cameTo([requestId], "unsure");
         if (given !== undefined) {
           if (isPrivate) turn.together.add(requestId);
           // Its run ended as it went: nobody will say of what it was asked with.

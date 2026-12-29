@@ -20,6 +20,7 @@ import {
   carryOnWith,
   endsTriesLine,
   nextHereLine,
+  onOtherProvider,
   RUNS_ON_WORDS as W,
   providerName,
   untilWords,
@@ -162,6 +163,7 @@ export function UsedUp({
   botName,
   used,
   binding,
+  model = binding.model,
   accounts,
   connection,
   help,
@@ -177,6 +179,8 @@ export function UsedUp({
   botName: string;
   used: NonNullable<ReturnType<typeof usedUpOf>>;
   binding: BotBinding;
+  /** The model a message sent now goes on: the chat's own, or its bot's. */
+  model?: string | null;
   accounts: AccountsState;
   connection: ConnectionState;
   /** The card's Get help, while the subscription it names is still the bot's. */
@@ -213,8 +217,10 @@ export function UsedUp({
   });
   // Its writes only on a connection that is connected and may manage, as the engine's other writes.
   const live = connection.status === "connected" && connection.canManage;
-  // Try again only where it wouldn't just stop again: moved. Past the reset, the not-run card shows.
-  const canRetry = live && retry !== null && movedTo !== undefined;
+  // Try again only where it wouldn't just stop again: moved, or off the free models that are used up.
+  // Past the reset, the not-run card shows.
+  const offFree = used.free === true && onOtherProvider(model);
+  const canRetry = live && retry !== null && (movedTo !== undefined || offFree);
   const other =
     live && movedTo === undefined ? carryOnWith(used.account, accounts.accounts, now) : undefined;
   // The level it moves with is said beside the press, which sends that one.
@@ -276,8 +282,24 @@ export function UsedUp({
         ? forNow(name)
         : until(name, untilWords(used.until, now));
   const runs = movedTo !== undefined && runNow?.button;
-  const refused = error ?? (canRetry ? retry.error : (atReset?.error ?? null));
+  const resetError = canRetry && movedTo !== undefined ? null : (atReset?.error ?? null);
+  const refused = error ?? (canRetry ? retry.error : null) ?? resetError;
   const again = movedTo === undefined && atReset !== null && !atReset.waiting ? atReset : null;
+  const atButton = again && (
+    <button
+      ref={again.button}
+      type="button"
+      className="button reset-try"
+      data-size="sm"
+      {...(!canRetry && outlasts.words === null && { "data-variant": "primary" })}
+      data-testid="try-at-reset"
+      aria-describedby={outlasts.words === null ? undefined : outlastsId}
+      disabled={again.busy}
+      onClick={() => again.set(false)}
+    >
+      {W.tryAtIfAwake(untilWords(again.at, now), computer)}
+    </button>
+  );
   return (
     <div className="card fr-notice" data-testid="used-up" data-run={runId}>
       <p className="fr-name">{line}</p>
@@ -321,29 +343,16 @@ export function UsedUp({
       {((canRetry && !retry.refusing) || runs || other || movedTo === undefined) && (
         <div className="fr-acts">
           {runs}
-          {outlasts.button}
-          {again && (
-            <button
-              ref={again.button}
-              type="button"
-              className="button reset-try"
-              data-size="sm"
-              {...(outlasts.words === null && { "data-variant": "primary" })}
-              data-testid="try-at-reset"
-              aria-describedby={outlasts.words === null ? undefined : outlastsId}
-              disabled={again.busy}
-              onClick={() => again.set(false)}
-            >
-              {W.tryAtIfAwake(untilWords(again.at, now), computer)}
-            </button>
-          )}
-          {canRetry ? (
+          {/* Refused at the bot's weekly limit, the refusal's own buttons are there instead. */}
+          {!(canRetry && retry.refusing) && outlasts.button}
+          {!canRetry && atButton}
+          {canRetry && !retry.refusing ? (
             <button
               ref={retry.button}
               type="button"
               className="button"
               data-size="sm"
-              data-variant="primary"
+              {...(outlasts.words === null && { "data-variant": "primary" })}
               data-testid="used-up-retry"
               disabled={retry.busy || retry.held === true}
               onClick={retry.send}
@@ -369,6 +378,7 @@ export function UsedUp({
               </button>
             )
           )}
+          {canRetry && atButton}
           {movedTo === undefined && (
             <button
               type="button"

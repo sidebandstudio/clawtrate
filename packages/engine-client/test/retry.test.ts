@@ -376,6 +376,77 @@ describe("Try again on a turn that failed, on the engine", () => {
     },
   );
 
+  /** Refused by the engine, a press tries each counted id, then one of its own: none is left. */
+  async function refusedOften(
+    { me, session }: Awaited<ReturnType<typeof sent>>,
+    press: Parameters<BridgeSession["apply"]>[0],
+  ) {
+    const command = me.client.command.bind(me.client);
+    me.client.command = (kind, payload, outgoing) =>
+      command(
+        kind,
+        kind === "message.send" ? { ...payload, files: [randomUUID()] } : payload,
+        outgoing,
+      );
+    await expect(session.apply(press)).rejects.toThrow("That file is not in this task.");
+    me.client.command = command;
+  }
+
+  it("#7148: pressed on two devices after the engine refused it often, it goes once, and both have that copy", async () => {
+    const s = await sent([FAIL, ANSWER]);
+    const { started, me, session, key, messageId } = s;
+    const press = { type: "sendAgain", key, messageId } as const;
+    await refusedOften(s, press);
+    const other = await opened(started.address, key, messageId);
+    const [here, there] = await Promise.all([session.apply(press), other.apply(press)]);
+    expect(there).toEqual(here);
+    for (const each of [me, other]) {
+      await answered(each, key);
+      expect(persons(each, key).map(({ id }) => id)).toEqual([messageId, here.messageId]);
+      expect(each.client.state.transcripts[key]!.outbox).toEqual([]);
+      expect(runOf(each, key, messageId)!.sentAgain).toBe(true);
+    }
+  });
+
+  it.each([false, true])(
+    "#7148: a message whose run never started, sent again from two devices, is one row, and neither press fails (refused often before: %s)",
+    async (often) => {
+      const s = await sent([ANSWER], false);
+      const { started, me, session, key, messageId, turn } = s;
+      const press = (each: Peer) => {
+        const command = { type: "retryNotRun", key, runId: turn.id } as const;
+        return { ...command, stamp: stamp(each.client) };
+      };
+      if (often) await refusedOften(s, press(me));
+      const other = await opened(started.address, key, messageId);
+      await Promise.all([session.apply(press(me)), other.apply(press(other))]);
+      for (const each of [me, other]) {
+        await answered(each, key);
+        expect(persons(each, key).map(({ text }) => text)).toEqual(["Look at these"]);
+        expect(each.client.state.transcripts[key]!.outbox).toEqual([]);
+      }
+    },
+  );
+
+  it("#7148: the engine gives back the copy an older app sent, and takes another only once that one is taken back", async () => {
+    const HOLD: ScriptStep[] = [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }];
+    const { me, key, messageId } = await sent([FAIL, HOLD, ANSWER]);
+    const { client } = me;
+    await client.command("message.send", { taskId: key, text: "Wait" });
+    await until(client, () => client.record(key)?.turns.some((turn) => turn.status === "running"));
+    const again = { taskId: key, text: "Look at these" };
+    // An older app names nothing: its command's id alone says what it repeats.
+    const old = (await client.commandOnce("message.send", again, sendAgainId(messageId))).made[0]!;
+    const named = { ...again, again: messageId };
+    expect((await client.command("message.send", named)).made).toEqual([old]);
+    await client.command("queued.take-back", { messageId: old });
+    const next = (await client.command("message.send", named)).made[0]!;
+    expect(next).not.toBe(old);
+    expect((await client.command("message.send", named)).made).toEqual([next]);
+    await until(client, () => persons(me, key).some((each) => each.id === next));
+    expect(persons(me, key).filter((each) => each.text === "Look at these")).toHaveLength(2);
+  });
+
   it("#6310: a copy that fails too is offered again itself, and the first one isn't", async () => {
     const { started, me, session, key, messageId } = await sent([FAIL, FAIL, ANSWER]);
     const copy = (await session.apply({ type: "sendAgain", key, messageId })).messageId;

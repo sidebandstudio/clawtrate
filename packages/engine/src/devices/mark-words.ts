@@ -22,6 +22,8 @@ export const MARK_WORDS = {
     `The engine didn't say whether “${name}” is now yours. Look at that device to see.`,
   /** The mark couldn't be written. */
   failed: (name: string) => `The engine couldn't mark “${name}” as yours. Nothing changed.`,
+  /** Taking the mark back couldn't be written. */
+  stillYours: (name: string) => `“${name}” is still marked as yours. Nothing changed.`,
   nothingChanged: "Nothing changed.",
   /** The device was removed, renamed, marked or given to a person meanwhile. */
   gone: (name: string) => `“${name}” can't be marked as yours any more. Nothing changed.`,

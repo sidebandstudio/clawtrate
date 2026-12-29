@@ -48,9 +48,19 @@ type Facts = {
   waitsAsSent?: boolean | undefined;
   /** Whether a message in the other task waits for its plan's reset. */
   tries?: boolean;
+  /** Codex's own is signed out. */
+  signedOut?: boolean | undefined;
 };
 
-function stateOf({ moss, listed, main, other, waitsAsSent, tries }: Facts): ClawtrateState {
+function stateOf({
+  moss,
+  listed,
+  main,
+  other,
+  waitsAsSent,
+  tries,
+  signedOut,
+}: Facts): ClawtrateState {
   const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
   const connection = {
     ...initialState.connection,
@@ -90,7 +100,8 @@ function stateOf({ moss, listed, main, other, waitsAsSent, tries }: Facts): Claw
     })),
     agents: [
       {
-        ...{ agent: "codex", state: "ready", canInstall: true, canSignIn: true, lookedAt: 9 },
+        ...{ agent: "codex", state: signedOut ? "not-signed-in" : "ready" },
+        ...{ canInstall: true, canSignIn: true, lookedAt: 9 },
         ...{ installCommand: null, installing: false, installUnfinished: false, signingIn: false },
         ...{ lastSignIn: null, modelsListed: true, models: [] },
       },
@@ -211,6 +222,20 @@ it("#7448: before a removal that moves its bots, says that a message waiting for
   await mount({ moss: "codex", listed, tries: true });
   await press("Remove…");
   expect(asks()).toEqual([`Remove Codex · Desk? ${FOLDERS}`]);
+});
+
+it("#7368: before a removal, that the subscription its bots move to is signed out", async () => {
+  const at = await mount({ moss: "desk", listed: ["codex", "desk"], signedOut: true });
+  const moves = "Moss moves to Codex. Codex is signed out, so it waits until you sign in.";
+  expect(page()).toContain(moves);
+  await press("Remove…");
+  expect(asks()).toEqual([`Remove Codex · Desk? ${moves} ${FOLDERS}`]);
+  await at.becomes({ main: DESK });
+  expect(asks()[0]).toContain(
+    "New work for Moss goes to Codex. Codex is signed out, so it waits until you sign in.",
+  );
+  await at.becomes({ main: undefined, signedOut: false });
+  expect(asks()).toEqual([`Remove Codex · Desk? Moss moves to Codex. ${FOLDERS}`]);
 });
 
 it("#6725: once removed, Providers and Runs on keep the running job apart from the bot's new subscription until it ends", async () => {

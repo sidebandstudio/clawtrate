@@ -221,7 +221,7 @@ export interface AppChange {
   title: string;
   /** The other leading values, or each changed field with its previous value. */
   fields: { label: string; type: AppFieldType; value: AppValue; before?: AppValue }[];
-  /** Nothing changed the record since and there is room to restore it if removed. */
+  /** The latest change, if Undo would change the entry and there is room to restore a removal. */
   undoable: boolean;
 }
 

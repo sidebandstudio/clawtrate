@@ -20,7 +20,7 @@ import {
   type NamedSubscription,
   type NamePlace,
 } from "@clawtrate/engine/subscription-name";
-import { clockTime, fullDate } from "../format.ts";
+import { clockTime, daysAgo, fullDate } from "../format.ts";
 import {
   ENGINE_AGENT_NAMES,
   NOT_SET_UP,
@@ -55,6 +55,18 @@ export const RUNS_ON_WORDS = {
   /** Above the model a bot starts on, where the agent's own pick waits for a yes. */
   startsOn: (agent: string) => `${agent} · Model`,
   move: "Move",
+  /** While a program that runs only on a chosen model lists none: as the engine refuses the move. */
+  noModelYet: (agent: string, bot: string) =>
+    `${agent} needs a model before ${bot} can switch. Try again once its models have loaded.`,
+  /** What a change to another program does to the bot's chats with a model or effort of their own. */
+  chatsGoBack: (bot: string, { chats, effort }: NonNullable<Bot["ownModels"]>) => {
+    const own = effort ? "own model or effort" : "own model";
+    return chats === 1
+      ? `1 chat has its ${own}. It goes back to ${bot}'s.`
+      : `${chats} chats have their ${own}. They go back to ${bot}'s.`;
+  },
+  /** Under a program that picks its own model, which that is now. */
+  itsModel: (model: string) => `Model: ${model}`,
   /** Under a model to move with that the other subscription doesn't list. */
   modelGone: (agent: string) => `${agent} no longer lists this model. Choose another model.`,
   modelAsk: (agent: string) =>
@@ -146,6 +158,9 @@ export const RUNS_ON_WORDS = {
   /** The same while a job still runs on the one removed. */
   newWorkTo: (bots: readonly string[], to: string) =>
     `New work for ${namesInLine(bots)} goes to ${to}.`,
+  /** After either, where that one is signed out. `one`: one bot moves, or only new work does. */
+  waitsForSignIn: (to: string, one: boolean) =>
+    `${to} is signed out, so ${one ? "it waits" : "they wait"} until you sign in.`,
   /** "Moss's main task and task “Plan” keep running on Codex · Work until they end." */
   keepsRunning: (bot: string, tasks: readonly JobTask[], subscription: string) =>
     `${bot}'s ${namesInLine(tasks.map((task) => (task.isMain ? "main task" : `task “${task.title}”`)))} ${
@@ -453,6 +468,13 @@ export function usedUpOf(
 }
 
 /**
+ * Whether OpenCode's `model` ("provider/model", by its id) is another provider's than its own, the
+ * one with its free models. False while none is chosen.
+ */
+export const onOtherProvider = (model: string | null | undefined): boolean =>
+  model != null && model.includes("/") && !model.startsWith("opencode/");
+
+/**
  * Whether nothing known keeps a run from starting on `account`: not used up (out with no reset
  * time, or one still after `now`), not signed out and no moved folder. An added one is signed out
  * when its own look confirms it, or found its program missing.
@@ -508,7 +530,10 @@ export const LOW_LEFT = 20;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-/** "resets in 2 h 14 min", "resets in 38 min", "resets Thursday"; null once it has passed. */
+/**
+ * "resets in 2 h 14 min", "resets in 38 min", "resets Thursday", and from a week away, where the
+ * weekday alone would read as today, "resets Tue Jan 5"; null once it has passed.
+ */
 export function resetWords(resetAt: number, now: number): string | null {
   const ms = resetAt - now;
   if (ms <= 0) return null;
@@ -520,9 +545,11 @@ export function resetWords(resetAt: number, now: number): string | null {
   }
   const at = new Date(resetAt);
   const day =
-    ms < 7 * DAY
+    -daysAgo(resetAt, now) < 7
       ? at.toLocaleDateString("en-US", { weekday: "long" })
-      : at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+      : at
+          .toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })
+          .replace(",", "");
   return `resets ${day}`;
 }
 

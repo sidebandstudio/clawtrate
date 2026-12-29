@@ -18,6 +18,7 @@ import type {
   WorkItem,
 } from "../types.ts";
 import {
+  ANSWER_TOO_LARGE,
   ASKING_CALL_MAX_CHARS,
   ASKING_MAX_PATHS,
   ASKING_PROMPT_MAX_CHARS,
@@ -38,7 +39,8 @@ import { dropHeldIn, GIVEN_UP, ITEMS, toItem, toldOf } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
-import { LAST_SAID, LAST_SHOWN, TIMES_ITS_TASK } from "./shown.ts";
+import { isPageTooLarge, SIZED } from "./page-size.ts";
+import { LAST_ROWS, LAST_SAID, LAST_SHOWN, LAST_SHOWN_AT, TIMES_ITS_TASK } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
@@ -124,17 +126,23 @@ const BRIEF = `(tasks.started_by_bot = tasks.bot_id AND messages.role = 'person'
   AND messages.ordinal = (SELECT MIN(first.ordinal) FROM messages AS first
     WHERE first.task_id = messages.task_id))`;
 
+/** Only a message this small gets a second comparison. File names always match as written. */
+const PHRASE_BYTES = 64 * 1024;
 const SEARCHED = `messages.id, messages.task_id, messages.role, messages.created_at,
     messages.check_in_id, messages.from_bot, messages.via, messages.source, messages.line_json,
     tasks.bot_id, tasks.title, tasks.archived_at,
     ${BRIEF} AS brief,
-    CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit`;
+    CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")}
+      WHEN octet_length(messages.text) <= ${PHRASE_BYTES}
+        AND instr(fold_phrase(messages.text), ?) > 0 THEN '' END AS hit`;
 const SEARCHED_PAGE = `WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
-    AND (? IS NULL OR messages.created_at < ?
-    OR (messages.created_at = ? AND messages.id < ?))
+    AND (messages.created_at, messages.id) < (?, ?)
   ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?`;
 
-/** One page of a search, the newest messages first, read by `messages_by_time` and no other way. */
+/**
+ * One page of a search, the newest messages first, read by `messages_by_time` and no other way. It
+ * starts at its cursor there: a cursor that may be null would walk past every page before.
+ */
 const SEARCH_PAGE = `SELECT ${SEARCHED}
   FROM messages INDEXED BY messages_by_time JOIN tasks ON tasks.id = messages.task_id
   ${SEARCHED_PAGE}`;
@@ -266,10 +274,12 @@ function openRequests(db: DatabaseSync): {
   asks: Map<string, ShellAsking>;
   open: Map<string, ShellOpenRequest[]>;
   hidden: Set<string>;
+  approvals: Set<string>;
 } {
   const picked = new Map<string, { row: Row; running: boolean; asks: boolean }>();
   const open = new Map<string, ShellOpenRequest[]>();
   const hidden = new Set<string>();
+  const approvals = new Set<string>();
   // Each change refreshes the shell. Start with the tasks at work so looking for open requests
   // never scans the full history of answered requests in row order.
   const rows = db
@@ -294,13 +304,14 @@ function openRequests(db: DatabaseSync): {
     const running = row.turn_status === "running";
     // The first question can be ordinary even when a later one ends with the run.
     if (running && row.hidden === 1) hidden.add(taskId);
+    if (running && row.kind === "approval") approvals.add(taskId);
     const held = picked.get(taskId);
     if (held === undefined || (running && !held.running) || (asks && !held.asks))
       picked.set(taskId, { row, running, asks });
   }
   const asks = new Map<string, ShellAsking>();
   for (const [taskId, { row, running }] of picked) asks.set(taskId, askingOf(row, running));
-  return { asks, open, hidden };
+  return { asks, open, hidden, approvals };
 }
 
 /** How the last run of a task with these open requests ended (`ShellTask.lastRun`). */
@@ -426,17 +437,18 @@ function routineTasks(db: DatabaseSync): Map<string, ShellRoutine> {
 }
 
 /**
- * When the task's last message came that is no routine's run's, as SQL on the tasks row. Past
+ * When the task's newest message came that is no routine's run's, as SQL on the tasks row. Past
  * `ACTIVITY_SCAN_ROWS`, when the task was made; null for one a routine made that holds no other.
  */
 const ACTIVITY_AT = `COALESCE(
-  (SELECT recent.created_at FROM (SELECT created_at, check_in_id, turn_id, ordinal FROM messages
+  (SELECT MAX(created_at) FROM (SELECT recent.created_at FROM (
+      SELECT created_at, check_in_id, turn_id, ordinal FROM messages
       WHERE task_id = tasks.id AND ${TIMES_ITS_TASK}
       ORDER BY ordinal DESC LIMIT ${ACTIVITY_SCAN_ROWS}) AS recent
     WHERE recent.check_in_id IS NULL AND NOT EXISTS (SELECT 1 FROM turns
       JOIN messages AS asked ON asked.id = turns.message_id
       WHERE turns.id = recent.turn_id AND asked.check_in_id IS NOT NULL)
-    ORDER BY recent.ordinal DESC LIMIT 1),
+    ORDER BY recent.ordinal DESC LIMIT ${LAST_ROWS})),
   CASE WHEN (SELECT check_in_id FROM messages WHERE task_id = tasks.id
     ORDER BY ordinal LIMIT 1) IS NULL THEN tasks.created_at END)`;
 
@@ -495,12 +507,12 @@ function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
  * `computer` says that the engine has a Mac to use, which a yes given in a task is for.
  */
 export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
-  const { asks, open, hidden } = openRequests(db);
+  const { asks, open, hidden, approvals } = openRequests(db);
   const routines = routineTasks(db);
   const runs = routineRuns(db);
   return stmt(
     db,
-    `SELECT tasks.*, last.created_at AS last_message_at, last.status AS last_status,
+    `SELECT tasks.*, ${LAST_SHOWN_AT} AS last_message_at, last.status AS last_status,
          ${shown("said")} AS last_said,
          CASE WHEN said.role = 'system' THEN said.check_in_id END AS missed_id,
          CASE WHEN json_extract(said.missed_run_json, '$.kind') = 'routine-missed'
@@ -531,7 +543,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
          AND last.ordinal = ${LAST_SHOWN}
          LEFT JOIN messages AS said ON said.task_id = tasks.id AND said.ordinal = ${LAST_SAID}
        WHERE tasks.archived_at IS NULL
-       ORDER BY tasks.pinned DESC, COALESCE(last.created_at, tasks.created_at) DESC,
+       ORDER BY tasks.pinned DESC, COALESCE(last_message_at, tasks.created_at) DESC,
          tasks.rowid DESC`,
   )
     .all()
@@ -555,6 +567,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       filesRev: Number(row.files_rev),
       ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
       ...(hidden.has(String(row.id)) && { liveHiddenQuestion: true as const }),
+      ...(approvals.has(String(row.id)) && { liveApproval: true as const }),
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
       ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
       ...(row.not_tried_json != null && { notTriedAgain: notTriedOf(row.not_tried_json) }),
@@ -596,6 +609,29 @@ function openRequestsOf(
 ): Pick<ShellTask, "openRequests"> | undefined {
   if (!AT_WORK.includes(String(row.status)) || list.length > OPEN_REQUESTS_MAX) return undefined;
   return { openRequests: list };
+}
+
+/** Each bot with how many of its tasks have a model or an effort of their own; omitted when none. */
+export function withOwnModels<T extends { id: string }>(
+  db: DatabaseSync,
+  bots: T[],
+): (T & Pick<ShellBot, "ownModels">)[] {
+  const rows = db
+    .prepare(
+      `SELECT bot_id, COUNT(*) AS chats, MAX(model IS NULL) AS effort_alone FROM tasks
+       WHERE model IS NOT NULL OR effort IS NOT NULL GROUP BY bot_id`,
+    )
+    .all();
+  const own = new Map(
+    rows.map((row) => [
+      String(row.bot_id),
+      { chats: Number(row.chats), ...(row.effort_alone === 1 && { effort: true as const }) },
+    ]),
+  );
+  return bots.map((bot) => {
+    const ownModels = own.get(bot.id);
+    return ownModels === undefined ? bot : { ...bot, ownModels };
+  });
 }
 
 /**
@@ -765,6 +801,9 @@ export function paging(payload: Payload): { limit: number; after: Cursor | null 
 export const afterValues = (after: Cursor | null) =>
   after === null ? [null, null, null, null] : [after.at, after.at, after.at, after.id];
 
+/** Where the first page of a search starts: after every message. */
+const NEWEST: Cursor = { at: Number.MAX_SAFE_INTEGER, id: "" };
+
 const optionalText = (payload: Payload, key: string): string | null | undefined => {
   const value = payload[key];
   if (value === undefined) return null;
@@ -776,10 +815,53 @@ const optionalText = (payload: Payload, key: string): string | null | undefined 
  * piece is, and a match in the fold is a match between whole characters of the text.
  */
 const fold = (text: string): string => {
+  // Whole-string lowercasing can turn Σ into ς at the end of a word. Keep σ in every position.
+  if (!text.includes("Σ")) return text.toLowerCase();
   let folded = "";
   for (const char of text) folded += char.toLowerCase();
   return folded;
 };
+
+/**
+ * A second chance for a phrase split by inline marks. Keep the scan cheap even with unfinished
+ * markup: each pattern stops at its own delimiter. Only excerpts get a full Markdown parse.
+ */
+function unmark(text: string): string {
+  if (text.includes("](")) text = text.replace(/\[([^[\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1");
+  if (text.includes("*")) text = text.replace(/(?<!\w)\*{1,3}(?!\s)([^*]+)(?<!\s)\*{1,3}/g, "$1");
+  // Keep long runs whole, as drawnWords does for a device token.
+  if (text.includes("_") && !/[\w-]{43}/.test(text)) {
+    text = text.replace(/(?<!\w)_{1,2}(?!\s)([^_]+)(?<!\s)_{1,2}(?!\w)/g, "$1");
+  }
+  if (text.includes("~~")) text = text.replace(/~~([^~]+)~~/g, "$1");
+  return text.replace(/\s{2,}|[^\S ]/g, " ");
+}
+
+/** Keep the contents of inline code literal. A blank line ends a phrase. */
+function paragraphWords(text: string): string {
+  if (!text.includes("`")) return unmark(text).trim();
+  return text
+    .split(/(?<!`)`+([^`]+)`+/)
+    .map((part, i) => (i % 2 ? part : unmark(part)))
+    .join("")
+    .trim();
+}
+
+/** A newline between parts cannot match a space. Fenced code uses the original search alone. */
+function plainPhrase(text: string): string {
+  const prose = (part: string) =>
+    part
+      .split(/\n[^\S\n]*\n/)
+      .map(paragraphWords)
+      .join("\n");
+  if (!text.includes("\n") && !text.includes("\r")) return paragraphWords(text);
+  text = text.replace(/\r\n?/g, "\n");
+  if (!text.includes("```") && !text.includes("~~~")) return prose(text);
+  return text
+    .split(/^[ \t]*(?:`{3,}|~{3,}).*$/m)
+    .map((part, i) => (i % 2 ? "" : prose(part)))
+    .join("\n");
+}
 
 /** `fold` without accents, for a name, as an app matches the names of the chats it lists. */
 const foldName = (name: string): string => fold(name.normalize("NFD").replace(/\p{M}/gu, ""));
@@ -788,7 +870,7 @@ const foldName = (name: string): string => fold(name.normalize("NFD").replace(/\
  * `EXCERPT_CHARS` characters of `text` around the first match of `folded` (already folded), cut
  * between whole characters; a match longer than that from its start.
  */
-function excerpt(text: string, folded: string): string {
+function excerpt(text: string, folded: string, phrase = ""): string {
   const chars = graphemes(text);
   // Where each character's fold starts in the fold of the whole text.
   const starts: number[] = [];
@@ -797,6 +879,7 @@ function excerpt(text: string, folded: string): string {
     starts.push(whole.length);
     whole += fold(char);
   }
+  if (phrase && phrase !== folded && !whole.includes(folded)) folded = phrase;
   const at = Math.max(0, whole.indexOf(folded));
   const within = (offset: number) => starts.findLastIndex((start) => start <= offset);
   const first = within(at);
@@ -814,6 +897,7 @@ const folding = new WeakSet<DatabaseSync>();
 function withFold(db: DatabaseSync): DatabaseSync {
   if (!folding.has(db)) {
     db.function("fold", { deterministic: true }, (text) => fold(String(text)));
+    db.function("fold_phrase", { deterministic: true }, (text) => plainPhrase(fold(String(text))));
     db.function("fold_name", { deterministic: true }, (name) => foldName(String(name)));
     folding.add(db);
   }
@@ -876,11 +960,15 @@ export const TASK_READERS: Record<string, Reader> = {
       return { refused: "Bad read." };
     }
     const folded = fold(text);
+    const query = plainPhrase(folded);
+    const phrase = query.includes("\n") ? "" : query;
+    const line = oneLine(folded);
+    const { at, id } = pages.after ?? NEWEST;
     // The newest messages after the cursor, at most `SEARCH_SCAN_ROWS`; the text only of a match.
-    // The engine's own lines are not searched.
+    // The engine's own lines are not searched. An empty plain phrase would match every row.
     const scanned = withFold(db)
       .prepare(searchPage(db, botId))
-      .all(folded, botId, botId, ...afterValues(pages.after), SEARCH_SCAN_ROWS);
+      .all(folded, phrase || null, botId, botId, at, id, SEARCH_SCAN_ROWS);
     const rows = scanned.filter((row) => row.hit !== null);
     const cursor = (row: Record<string, unknown>) => ({
       at: Number(row.created_at),
@@ -901,10 +989,16 @@ export const TASK_READERS: Record<string, Reader> = {
         row.brief !== 1 &&
         (row.from_bot == null || row.check_in_id != null);
       const words = markdown.length <= most ? drawnWords(markdown, typed) : null;
-      if (words === null) return { excerpt: excerpt(String(row.hit), folded) };
+      if (words === null) {
+        // An empty hit came only from the second comparison. Cut from the same words so a
+        // phrase beyond the Markdown budget still appears in the excerpt.
+        if (row.hit === "")
+          return { excerpt: excerpt(plainPhrase(markdown), phrase), excerptPlain: true as const };
+        return { excerpt: excerpt(String(row.hit), folded) };
+      }
       unread -= markdown.length;
       const plain = oneLine(`${words} ${String(found.file_names)}`);
-      return { excerpt: excerpt(plain, fold(oneLine(text))), excerptPlain: true as const };
+      return { excerpt: excerpt(plain, line, phrase), excerptPlain: true as const };
     };
     const hits = rows.slice(0, pages.limit).map((row) => ({
       taskId: String(row.task_id),
@@ -957,7 +1051,8 @@ export const TASK_READERS: Record<string, Reader> = {
     return { value: { ...summary, message: { ...said, ...(app && { app }) } } };
   },
 
-  "task.history"(db, payload) {
+  /** `accountsClosed` is the engine's word for who asks, never the app's. */
+  "task.history"(db, payload, state) {
     const taskId = optionalText(payload, "taskId");
     const before = optionalText(payload, "before");
     const pages = paging(payload);
@@ -974,7 +1069,17 @@ export const TASK_READERS: Record<string, Reader> = {
       .prepare("SELECT ordinal FROM messages WHERE id = ? AND task_id = ?")
       .get(before, taskId);
     if (from === undefined) return { refused: "That message is not in the task." };
-    return { value: page(db, taskId, { limit: pages.limit, before: Number(from.ordinal), steps }) };
+    const place = { limit: pages.limit, before: Number(from.ordinal) };
+    const rows = db
+      .prepare(
+        `SELECT ${SIZED} FROM messages WHERE task_id = ? AND ordinal < ?
+         ORDER BY ordinal DESC LIMIT ?`,
+      )
+      .all(taskId, place.before, place.limit);
+    const accountsClosed = payload.accountsClosed === true;
+    if (isPageTooLarge(db, state, taskId, rows, { steps, accountsClosed }))
+      return { refused: ANSWER_TOO_LARGE, oldest: String(rows.at(-1)!.id) };
+    return { value: page(db, taskId, { ...place, steps }) };
   },
 
   /**

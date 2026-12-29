@@ -44,6 +44,7 @@ import {
 } from "@clawtrate/core";
 import {
   BOT_LABEL_MAX_CHARS,
+  botNotMadeLine,
   REFERENCE_THERE,
   type BotAgent,
   type BotCreated,
@@ -203,7 +204,7 @@ function copyFailed({ failure, file }: NonNullable<BotPurged["copy"]>, source: s
     return `${named} changed while ${bot} was being copied. Try again.`;
   if (named !== "" && failure === "unavailable")
     return `${named} can't be read, so ${bot} wasn't copied. Remove it from ${bot}'s Knowledge, or try again.`;
-  return `The bot was not made (${failure}).`;
+  return botNotMadeLine(failure, false);
 }
 
 const nameOf = (client: EngineClient, botId: string) => client.bot(botId)?.name ?? botId;
