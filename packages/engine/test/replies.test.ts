@@ -71,6 +71,30 @@ describe("passages quoted from a reply", () => {
     expect(send(1, "Read this page").events).toEqual([]);
   });
 
+  it("#6971: a quote is counted with the tags its reply shows only where it says so", () => {
+    const record = testRecord();
+    const { taskId, answer } = answered(
+      record,
+      "Put <Button> beside <kbd>Save</kbd>.\n\n<p>Hi</p>\n\nThen Save",
+    );
+    const quote = (at: number, text: string, more: object = { tags: true }) => {
+      const quotes = [{ messageId: answer, at, text, comment: "", ...more }];
+      const { receipt } = run(record, "message.send", { taskId, quotes });
+      if (receipt.error !== null) return receipt.error;
+      return record.snapshot(taskId).messages.at(-1)?.quotes?.[0];
+    };
+    const refused = "That passage doesn't match the reply.";
+    expect(quote(0, "Put <Button> beside Save.")).toMatchObject({ at: 0, tags: true });
+    expect(quote(26, "<p>Hi</p>\nThen Save")).toMatchObject({ tags: true });
+    expect(quote(4, "beside Save")).toBe(refused);
+    expect(quote(20, "<kbd>Save")).toBe(refused);
+    // As the iPhone, and an app from before, count them.
+    expect(quote(4, "beside Save.\nThen Save", {})).not.toHaveProperty("tags");
+    expect(quote(4, "beside Save", {})).toMatchObject({ at: 4, text: "beside Save" });
+    expect(quote(13, "beside Save", {})).toBe(refused);
+    expect(quote(13, "beside Save", { tags: "yes" })).toBe(refused);
+  });
+
   it("F-778 refuses a quoted command before it reaches the agent", () => {
     const record = testRecord();
     const { taskId, answer } = answered(record);
