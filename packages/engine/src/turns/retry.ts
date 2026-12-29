@@ -37,7 +37,7 @@ import {
 } from "./commands.ts";
 import { carriedRoutine } from "./speaker.ts";
 import { runsOnOf } from "./runs-on.ts";
-import { dropSentFor, keepSentFor, sendsFor, whyOf } from "./state.ts";
+import { dropSentFor, keepSentFor, keepTriedAt, sendsFor, whyOf } from "./state.ts";
 
 /** A failed turn's retry, as the record keeps it. */
 export interface Retry {
@@ -74,6 +74,12 @@ export function folderHolds(state: StateView, retry: Retry): boolean {
     subscription.homeIdentity === retry.identity
   );
 }
+
+/**
+ * How long after its reset a message is still sent, when the computer was asleep or the engine not
+ * running then: later than that, what it asked for may be long past.
+ */
+export const LATE_TRY_MS = 12 * 60 * 60_000;
 
 type Decided = { events: NewEvent[]; effects: NewEffect[] };
 const CANCELLED = "turn.retry.cancelled";
@@ -283,7 +289,8 @@ function sameAgain(state: StateView, message: Message): Record<string, unknown> 
     ...(quotes?.length && { quotes }),
     ...(links.length > 0 && { links: links.map((link) => link.taskId) }),
     ...(replyTo && state.message(replyTo.messageId) && { replyTo: replyTo.messageId }),
-    ...(app !== undefined && state.app(app) && { app }),
+    // Keep even a removed app's id so message.send refuses to send its words alone.
+    ...(app !== undefined && { app }),
   };
 }
 
@@ -314,14 +321,16 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
   },
 
   /**
-   * The engine's own, once that reset has come: the message sent, or why it wasn't. The same grace
-   * as a routine's missed run: an engine that wasn't running then sends no old message later.
+   * The engine's own, once that reset has come: the message sent, or why it wasn't. An engine that
+   * wasn't running then sends it when it is again (`LATE_TRY_MS`), checked as at the reset. Past
+   * the same grace as a routine's run, it says when that was.
    */
   "message.at-reset.send"(state, command, newId) {
     const retry = state.retryOf(String(command.payload.turnId ?? ""));
     if (retry?.state !== "scheduled") return NOTHING;
     const not = (why: RetryWhy) => ({ events: [cancelled(retry, why)], effects: [] });
-    const why = command.at - retry.at > MISSED_GRACE_MS ? "missed" : whyNotNow(state, retry);
+    const late = command.at - retry.at;
+    const why = late > LATE_TRY_MS ? "missed" : whyNotNow(state, retry);
     const message = state.message(retry.messageId);
     if (why !== undefined || message === undefined) return not(why ?? "gone");
     const payload = sameAgain(state, message);
@@ -347,7 +356,10 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
       .filter(({ kind, payload: { turnId } }) => kind !== CANCELLED || turnId !== retry.turnId)
       .map((event) =>
         event.kind === "message.sent"
-          ? { ...event, payload: { ...event.payload, ...(speaker && { speaker }), ...as } }
+          ? {
+              ...event,
+              payload: { ...event.payload, again: message.id, ...(speaker && { speaker }), ...as },
+            }
           : event,
       );
     // A message handed to this bot came to nothing where it was handed on, as once Try again is
@@ -355,7 +367,15 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
     const handed = handedAttempt(state, state.turn(retry.turnId)!);
     const told = handed === undefined ? [] : targetEnded(state, handed, "failed");
     return {
-      events: [retryEvent(retry, "turn.retry.queued", {}), ...events, ...told],
+      events: [
+        retryEvent(
+          retry,
+          "turn.retry.queued",
+          late > MISSED_GRACE_MS ? { triedAt: command.at } : {},
+        ),
+        ...events,
+        ...told,
+      ],
       effects: sent.effects,
     };
   },
@@ -529,6 +549,8 @@ export const RETRY_PROJECTORS: Record<string, Projector> = {
       "'scheduled'",
     );
     if (event.payload.retryTurnId != null) dropSentFor(db, text(event, "turnId"));
+    const { triedAt } = event.payload;
+    if (typeof triedAt === "number") keepTriedAt(db, text(event, "turnId"), triedAt);
   },
   /**
    * Cancelled: one queued loses its own turn, never the message it was of. The table's check knows

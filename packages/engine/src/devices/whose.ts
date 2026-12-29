@@ -368,6 +368,13 @@ export const movedLineFor = <T extends { line?: unknown }>(said: T, seesComputer
       }
     : said;
 
+/** A message as anyone is sent it: what its line keeps for the engine's own Undo stays here. */
+export function sentLineFor<T extends { line?: unknown }>(said: T): T {
+  if (!isLine(said.line, "runs-on-changed") || said.line.chats === undefined) return said;
+  const { chats: _, ...line } = said.line;
+  return { ...said, line };
+}
+
 /** A turn, or the event of its end, with why it failed as they read it (`forOthers`). */
 export function failureFor<T extends object>(turn: T, seesComputers: boolean): T {
   if (seesComputers || !("failureMessage" in turn) || typeof turn.failureMessage !== "string")

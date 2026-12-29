@@ -254,6 +254,57 @@ for (const size of SIZES) {
           );
           await expect(dialog).toHaveScreenshot(`rail-settle-beside-draft-dark-${size.name}.png`);
         });
+      if (theme === "dark" && (size.name === "1440" || size.phone))
+        test("#5911: the question before a chat's delete comes again when the chat has new messages", async ({
+          page,
+        }) => {
+          await openFixture(page, `scene=rail-synced&${OTTO}`, theme);
+          await railOnEngine(page);
+          await settle(page);
+          await showList(page);
+          // The engine's refusal, twice: someone wrote there while the question stood.
+          await page.evaluate(() => {
+            type Call = { type: string };
+            const { clawtrateFixture: fixture } = window as unknown as {
+              clawtrateFixture: { invoke(command: Call): Promise<unknown> };
+            };
+            const invoke = fixture.invoke.bind(fixture);
+            let refused = 0;
+            fixture.invoke = async (command) => {
+              if (command.type !== "deleteTask" || refused === 2) return invoke(command);
+              refused += 1;
+              const words = "This chat has new messages.";
+              throw Object.assign(new Error(words), { kind: "new-messages" });
+            };
+          });
+          await taskMenu(page, "Certificate renewal");
+          await page.getByRole("menuitem", { name: "Delete…" }).click();
+          const dialog = page.getByRole("dialog", { name: /^Delete “Certificate renewal/ });
+          const button = dialog.getByRole("button", { name: "Delete" });
+          const cancel = dialog.getByRole("button", { name: "Cancel" });
+          const line = dialog.getByRole("alert");
+          // Enter still held as the question comes again presses nothing.
+          await button.focus();
+          await page.keyboard.down("Enter");
+          await expect(line).toHaveText("This chat has new messages.");
+          await expect(cancel).toBeFocused();
+          await page.keyboard.down("Enter");
+          await page.keyboard.up("Enter");
+          await expect(line).toHaveText("This chat has new messages.");
+          // Nor does the second click of a double-click.
+          await button.hover();
+          await page.mouse.down({ clickCount: 1 });
+          await page.mouse.up({ clickCount: 1 });
+          await expect(cancel).toBeFocused();
+          await page.mouse.down({ clickCount: 2 });
+          await page.mouse.up({ clickCount: 2 });
+          await expect(line).toHaveText("This chat has new messages.");
+          await settle(page);
+          await expect(dialog).toHaveScreenshot(`rail-delete-new-messages-dark-${size.name}.png`);
+          await dialog.getByRole("button", { name: "Delete" }).click();
+          await expect(dialog).toHaveCount(0);
+          await expect(taskRow(page, "Certificate renewal")).toHaveCount(0);
+        });
 
       if (theme === "dark" && (size.name === "1440" || size.phone))
         test("#6634: the question before a delete says that an app nobody saved goes with the chat", async ({
@@ -278,7 +329,7 @@ for (const size of SIZES) {
           await page.getByRole("menuitem", { name: "Delete…" }).click();
           const dialog = page.getByRole("dialog", { name: /^Delete/ });
           await expect(dialog).toContainText(
-            "An app made here that you haven't saved goes too, with everything kept in it.",
+            "1 app made here that you haven't saved goes too, with everything kept in it. Saved apps stay in Apps.",
           );
           await expect(dialog).toHaveScreenshot(`rail-delete-app-dark-${size.name}.png`);
         });
