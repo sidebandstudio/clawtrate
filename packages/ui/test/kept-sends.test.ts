@@ -137,11 +137,12 @@ async function box(
   const field = () =>
     tree.root.findAllByProps({ "data-testid": "composer-input" })[0]!.props as unknown as Field;
   /** Enter in the box as it is drawn now, also once it is drawn anew. */
-  const enter = () => {
+  const enter = (newTask = false) => {
     const { onKeyDown } = field();
     const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
     const at = { preventDefault: none, stopPropagation: none, currentTarget };
-    return () => onKeyDown({ ...at, key: "Enter", nativeEvent: {} });
+    const shortcut = newTask ? { shiftKey: true, metaKey: true, ctrlKey: true } : {};
+    return () => onKeyDown({ ...at, ...shortcut, key: "Enter", nativeEvent: {} });
   };
   return {
     sent,
@@ -657,6 +658,42 @@ it("#5864: a question about an open file is kept before the file is attached, an
   expect(JSON.parse(kept.get(`clawtrate.draft-files.engine:${engine}|t1`)!)).toEqual(["plan.pdf"]);
   await later.close();
 });
+
+it.each([true, false])(
+  "#7324: Start as new task leaves an open PDF and the draft ready to send here (page shown: %s)",
+  async (chip) => {
+    const engine = engineId();
+    const file = { key: "plan", name: "plan.pdf", type: "application/pdf", bytes: 2 };
+    const info = { id: "local", fileName: file.name, mimeType: file.type, sizeBytes: file.bytes };
+    const attach = vi.fn(async () => info);
+    const ask = { gatewayId: engine, taskKey: "t1", page: 3, chip, file, slot: null };
+    setReadingAsk({ ...ask, attach, onSent: none });
+    const at = await box(engine, () => ({}));
+    try {
+      const words = "Explain this page";
+      await at.type(words);
+      await act(() => at.enter(true)());
+      await looked();
+      expect(at.sent).toEqual([]);
+      expect(attach).not.toHaveBeenCalled();
+      expect(at.words()).toBe(words);
+      expect(at.said).toEqual([
+        {
+          title: "Couldn't start a new task.",
+          reason: "A new task can't take files yet. Send them in this task, or remove them first.",
+        },
+      ]);
+      await at.press();
+      expect(sends(at.sent)).toMatchObject([
+        { text: chip ? `Page 3\n\n${words}` : words, attachmentIds: [info.id] },
+      ]);
+      expect(attach).toHaveBeenCalledTimes(1);
+    } finally {
+      await at.close();
+      setReadingAsk(null);
+    }
+  },
+);
 
 it("#5864: one that made a new chat comes back unconfirmed, and nothing is sent by itself", async () => {
   const engine = engineId();

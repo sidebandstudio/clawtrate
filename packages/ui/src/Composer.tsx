@@ -2559,7 +2559,7 @@ export function Composer({
         }
         return;
       }
-      if (how === "new-task" && files.length > 0) {
+      if (how === "new-task" && (files.length > 0 || reading !== null)) {
         // Task creation takes no files yet; nothing is sent, and nothing is lost.
         onNotice({
           title: "Couldn't start a new task.",
