@@ -346,7 +346,7 @@ it("#7161: adding a rule keeps both ticks until the files are saved", async () =
   const { press, ticks, save, send } = await fileRules();
   await press("profile-rule-add-web");
   expect(ticks()).toEqual(["one.md, chosen", "two.md, chosen"]);
-  await act(async () => save().props.onPress());
+  await act(async () => save().props.onPress({ nativeEvent: {} }));
   expect(modifierOf(save().props, "disabled")).toBe(true);
   expect(send).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -357,7 +357,9 @@ it("#7161: adding a rule keeps both ticks until the files are saved", async () =
 
 it("#7161: removing another rule keeps both ticks", async () => {
   const { view, ticks, send } = await fileRules();
-  await act(async () => view.root.findAllByProps({ label: "Remove" })[0]!.props.onPress());
+  await act(async () =>
+    view.root.findAllByProps({ label: "Remove" })[0]!.props.onPress({ nativeEvent: {} }),
+  );
   expect(send).toHaveBeenLastCalledWith(
     expect.objectContaining({ rules: { deny: [], writeOnly: [] } }),
   );
@@ -378,7 +380,7 @@ it("#7161: changing the saved files elsewhere replaces the ticks", async () => {
 it("#7161: a refused file save keeps both ticks for retry after another rule is saved", async () => {
   const { send, save, ticks, press, view } = await fileRules();
   send.mockRejectedValueOnce(new Error("Refused"));
-  await act(async () => save().props.onPress());
+  await act(async () => save().props.onPress({ nativeEvent: {} }));
   expect(view.root.findByProps({ testID: "profile-rules-failure" })).toBeDefined();
   expect(ticks()).toEqual(["one.md, chosen", "two.md, chosen"]);
   await press("profile-rule-add-web");
