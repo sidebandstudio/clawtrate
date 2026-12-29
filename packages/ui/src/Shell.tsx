@@ -187,7 +187,7 @@ import { RoutinesView } from "./routines/RoutinesView.tsx";
 import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { OpenAppContext } from "./apps/AppCard.tsx";
 import { AppChatEdge } from "./apps/AppChat.tsx";
-import { AppsView } from "./apps/AppsView.tsx";
+import { AppsPlaces } from "./apps/AppsPlaces.tsx";
 import { useAppRequest } from "./apps/app-request.ts";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
@@ -3306,46 +3306,33 @@ export function Shell({
           data-app-chat={appChat || undefined}
         >
           {settingsShown && <div className="settings-pane" ref={setSettingsPane} />}
-          {keepApps && !cover && (
-            <div
-              className="a-place"
-              hidden={!apps || appsCovered}
-              inert={!apps || appsCovered || appChatOver}
-            >
-              <PanelBoundary
-                key={`apps:${lastVerified}`}
-                shows={apps?.app ?? (apps ? "" : "closed")}
-                back={{ label: "Close Apps", onClick: () => closePage("Apps") }}
-              >
-                <AppsView
-                  request={appRequest}
-                  onRequest={setAppRequest}
-                  state={state}
-                  nav={apps}
-                  covered={appsCovered}
-                  onNav={setApps}
-                  onClose={() => closePage("Apps")}
-                  onChat={openAppChat}
-                  onCloseChat={closeAppChat}
-                  onMade={(botId, key) => {
-                    selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
-                    openDetail({ composer: true });
-                  }}
-                  interactive={interactive}
-                  narrow={onePane || layout === "narrow"}
-                  phone={onePane}
-                  openBot={bot?.id ?? null}
-                  strip={
-                    state.connection.status === "connected"
-                      ? null
-                      : statusStrip(
-                          strip?.more === SHOWING_SAVED ? { ...strip, more: null } : strip,
-                        )
-                  }
-                />
-              </PanelBoundary>
-            </div>
-          )}
+          <AppsPlaces
+            engine={lastVerified}
+            active={!!keepApps && !cover}
+            over={appChatOver}
+            request={appRequest}
+            onRequest={setAppRequest}
+            state={state}
+            nav={apps}
+            covered={appsCovered}
+            onNav={setApps}
+            onClose={() => closePage("Apps")}
+            onChat={openAppChat}
+            onCloseChat={closeAppChat}
+            onMade={(botId, key) => {
+              selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
+              openDetail({ composer: true });
+            }}
+            interactive={interactive}
+            narrow={onePane || layout === "narrow"}
+            phone={onePane}
+            openBot={bot?.id ?? null}
+            strip={
+              state.connection.status === "connected"
+                ? null
+                : statusStrip(strip?.more === SHOWING_SAVED ? { ...strip, more: null } : strip)
+            }
+          />
           {cover && !onePane ? (
             cover
           ) : routines ? (

@@ -198,6 +198,36 @@ async function start(first = "e1", answer: () => Promise<unknown> = async () => 
         const form = tree.root.findAll(({ type }) => type === "form").at(-1)!;
         (form.props.onSubmit as (event: object) => void)({ preventDefault() {} });
       }),
+    async switchHome(
+      id: string,
+      apps: AppSummary[],
+      first: "present" | "ended" | "removed" | "replaced" = "present",
+      levels: AppAccess[] = [],
+    ) {
+      await act(async () => {
+        access = levels;
+        const state = on(id);
+        const homes = first === "removed" ? ["desk"] : ["studio", "desk"];
+        now = {
+          ...state,
+          apps,
+          botHomeId: id,
+          botHomes: homes.map((home) => ({
+            id: home,
+            name: home,
+            current: home === id,
+            connected: true,
+            gatewayId: home === "studio" && first === "replaced" ? "new" : home,
+            ...(home === "studio" &&
+              first === "ended" && { ended: true as const, connected: false }),
+            bots: state.bots,
+            tasksByBot: state.tasksByBot,
+          })),
+        };
+        for (const listener of listeners) listener(now);
+        tree.update(draw());
+      });
+    },
     /** Another computer comes into use, and Apps is opened there. */
     async turnTo(engine: string) {
       await act(async () => {
@@ -348,6 +378,47 @@ const sample = (id: string): AppSummary => ({
   changed: 0,
   updatedAt: 1,
 });
+
+it.each(["removed", "ended", "replaced"] as const)(
+  "#7959: only edited forms stay on another computer and go when it is %s",
+  async (change) => {
+    const window = await start();
+    await window.switchHome("studio", [sample("garden"), sample("expenses")]);
+    await window.openApps("garden");
+    await act(async () =>
+      (window.page("garden")!.props.onChange as (event: object) => void)({
+        target: { value: "tomatoes" },
+      }),
+    );
+    await window.openApps("expenses");
+    await window.switchHome("desk", []);
+    expect(window.page("garden")?.props.value).toBe("tomatoes");
+    expect(window.page("garden")?.props.disabled).toBe(true);
+    expect(window.page("expenses")).toBeUndefined();
+    await window.switchHome("desk", [], change);
+    expect(window.page("garden")).toBeUndefined();
+  },
+);
+
+it.each(["deleted", "given less access"])(
+  "#7959: on return the edited form goes if the app was %s",
+  async (change) => {
+    const window = await start();
+    const garden = sample("garden");
+    await window.switchHome("studio", [garden], "present", [{ botId: "wren", level: "change" }]);
+    await window.openApps("garden");
+    await act(async () =>
+      (window.page("garden")!.props.onChange as (event: object) => void)({
+        target: { value: "tomatoes" },
+      }),
+    );
+    await window.switchHome("desk", []);
+    expect(window.page("garden")?.props.value).toBe("tomatoes");
+    // A removed bot can take its grant with it without changing the app summary.
+    await window.switchHome("studio", change === "deleted" ? [sample("expenses")] : [garden]);
+    expect(window.page("garden")).toBeUndefined();
+  },
+);
 
 it("#7050: an unfinished form survives Back and a chat alongside the two most recent unedited apps", async () => {
   const window = await start();
