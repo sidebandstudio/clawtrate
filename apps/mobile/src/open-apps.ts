@@ -4,8 +4,10 @@
 // person's own words, so they are in the Keychain as drafts are, one item for all of them.
 
 import {
+  countStoredAppWrites,
   createAppSession,
   gatewayStamp,
+  hasQueuedAppWrites,
   pageValuesOf,
   type AppCollection,
   type AppLink,
@@ -24,16 +26,24 @@ export type OpenApp = {
 };
 
 export type OpenApps = {
+  waitingEntries(): Promise<number | null>;
   /**
    * Opens the app, once its engine is there. With `trial`, a design's own collections, it is on a
    * copy of the records that goes with `release`; else every place that holds it has the same one.
    */
   hold(appId: string, trial?: AppCollection[]): { opened: Promise<OpenApp>; release(): void };
+  saveBeforePairing(): Promise<void>;
+  handOver(): Promise<void>;
   /** Settles once this device's engine is there, and rejects only with what the engine said. */
   whenConnected<T>(read: () => Promise<T>): Promise<T>;
+  reload(): Promise<void>;
   forget(): Promise<void>;
 };
 
+type Opened = OpenApp & {
+  /** A refusal waits for the person to open the app. */
+  waits(): boolean;
+};
 type Kept = Record<string, { writes?: string; drafts?: PageValues }>;
 
 function keptOf(stored: string | null): Kept {
@@ -57,10 +67,11 @@ export function createOpenApps(
 ): OpenApps {
   const item = `engine.apps.${scope}`;
   const sessions = new Set<AppSession>();
-  const shared = new Map<string, { places: number; opened: Promise<OpenApp> }>();
+  const shared = new Map<string, { places: number; opened: Promise<Opened> }>();
   let reading: Promise<Kept> | null = null;
   let saving = Promise.resolve();
   let waiting = false;
+  let unsaved = false;
   let forgotten = false;
   const stamp = () => gatewayStamp(client.store.get().connection);
   const here = () => client.store.get().connection.status === "connected";
@@ -82,12 +93,12 @@ export function createOpenApps(
       }
     }
   }
-  /** Read once, with the engine there to say which apps it still has. */
+  /** Forget can ask before the engine is there to say which apps it still has. */
   const read = () =>
     (reading ??= store.get(item).then(
       (stored) => {
         loaded = keptOf(stored);
-        prune();
+        sync();
         return loaded;
       },
       (error: unknown) => {
@@ -101,19 +112,31 @@ export function createOpenApps(
     saving = saving
       .then(() => {
         waiting = false;
+        unsaved = false;
         if (!forgotten) return store.set(item, JSON.stringify(kept));
       })
-      // What the Keychain refuses still lives while the app runs.
-      .catch(() => {});
+      .catch(() => {
+        unsaved = true;
+      });
   };
 
   let loaded: Kept | undefined;
   let listed: ReturnType<typeof client.store.get>["apps"];
-  function prune() {
+  function sync(previous?: typeof listed) {
     if (forgotten || !loaded || !listed) return;
     const live = new Set(listed.map(({ id }) => id));
     for (const [id, mine] of Object.entries(loaded)) {
-      if (live.has(id)) continue;
+      if (live.has(id)) {
+        // A failed start waits for another connection, even if the list changes meanwhile.
+        if (
+          mine.writes &&
+          !shared.has(id) &&
+          !previous?.some((app) => app.id === id) &&
+          hasQueuedAppWrites(mine.writes)
+        )
+          open.hold(id).release();
+        continue;
+      }
       shared.delete(id);
       if (!mine.drafts && mine.writes) continue;
       // The session keeps waiting entries for an app that can still be restored.
@@ -128,13 +151,16 @@ export function createOpenApps(
       session.follow(state);
       if (session.state.status === "closed") sessions.delete(session);
     }
-    if (!here() || !state.apps || listed === state.apps || forgotten) return;
+    if (!here() || !state.apps) {
+      listed = undefined;
+      return;
+    }
+    if (listed === state.apps || forgotten) return;
+    const previous = listed;
     listed = state.apps;
-    if (loaded) prune();
+    if (loaded) sync(previous);
     else void read().catch(() => {});
   }
-  client.store.subscribe(follow);
-  follow();
 
   const linkTo = (appId: string): AppLink => ({
     values: async () => (await send({ type: "readApp", appId, stamp: stamp() })).values!,
@@ -158,10 +184,16 @@ export function createOpenApps(
       });
     },
   });
-  async function start(appId: string, trial?: AppCollection[]): Promise<OpenApp> {
+  async function start(
+    appId: string,
+    trial?: AppCollection[],
+    current?: () => boolean,
+  ): Promise<Opened> {
     const [kept, { values }] = await whenConnected(() =>
       Promise.all([read(), send({ type: "readApp", appId, stamp: stamp() })]),
     );
+    if (forgotten) throw new Error("This computer was forgotten.");
+    if (current && !current()) throw new Error("This app was removed.");
     const mine = trial ? {} : (kept[appId] ??= {});
     const session = createAppSession({
       appId,
@@ -182,6 +214,7 @@ export function createOpenApps(
             },
           }),
     });
+    if (forgotten) throw new Error("This computer is no longer connected.");
     sessions.add(session);
     session.follow(client.store.get());
     return {
@@ -193,19 +226,20 @@ export function createOpenApps(
         mine.drafts = drafts;
         save(kept);
       },
+      waits: () => mine.writes !== undefined && hasQueuedAppWrites(mine.writes),
     };
   }
   const end = (session: AppSession) => {
     sessions.delete(session);
     session.close();
   };
-  /** An app shown nowhere goes on until the engine has all that was entered. */
+  /** Keep an app shown nowhere only while it can still send entries. */
   const leave = (appId: string) => {
     const app = shared.get(appId);
     void app?.opened.then(
-      ({ session }) => {
+      ({ session, waits }) => {
         if (app.places > 0 || shared.get(appId) !== app) return;
-        if (session.state.pending) return;
+        if (waits() && session.state.status !== "closed") return;
         shared.delete(appId);
         end(session);
       },
@@ -213,8 +247,22 @@ export function createOpenApps(
     );
   };
 
-  return {
+  const open: OpenApps = {
     whenConnected,
+    async saveBeforePairing() {
+      await saving;
+      if (!unsaved || !loaded) return;
+      save(loaded);
+      await saving;
+      if (unsaved) throw new Error("The app entries could not be saved.");
+    },
+    async handOver() {
+      await this.saveBeforePairing().catch(() => {});
+      while (waiting) await saving;
+      forgotten = true;
+      for (const session of [...sessions]) end(session);
+      await saving;
+    },
     hold(appId, trial) {
       if (trial) {
         const opened = start(appId, trial);
@@ -227,7 +275,10 @@ export function createOpenApps(
             ),
         };
       }
-      const app = shared.get(appId) ?? { places: 0, opened: start(appId) };
+      const app = shared.get(appId) ?? {
+        places: 0,
+        opened: start(appId, trial, (): boolean => shared.get(appId) === app),
+      };
       shared.set(appId, app);
       app.opened.catch(() => shared.get(appId) === app && shared.delete(appId));
       app.places += 1;
@@ -242,11 +293,34 @@ export function createOpenApps(
         },
       };
     },
+    async reload() {
+      if (!loaded && listed && !forgotten) await read();
+      await saving;
+      if (unsaved && loaded && !forgotten) save(loaded);
+      return saving;
+    },
     async forget() {
       forgotten = true;
       for (const session of [...sessions]) end(session);
       await saving;
       await store.delete(item);
+      reading = Promise.resolve({});
+    },
+    async waitingEntries() {
+      const kept = await read().catch(() => null);
+      if (!kept) return null;
+      let count = 0;
+      for (const { writes } of Object.values(kept)) {
+        if (writes === undefined) continue;
+        const entries = countStoredAppWrites(writes);
+        // Restoring skips damaged entries. Forget needs the whole count.
+        if (!entries || entries !== JSON.parse(writes).length) return null;
+        count += entries;
+      }
+      return count;
     },
   };
+  client.store.subscribe(follow);
+  follow();
+  return open;
 }

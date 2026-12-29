@@ -255,7 +255,9 @@ export interface StateView
   /** The lines that say an add or a removal of a computer goes on (`computer-adds.ts`), in no order. */
   computersGoingOn(): { id: string; taskId: string; text: string }[];
   /** The receipt kept for the command `commandId`, if one came. */
-  receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made" | "acceptedAt"> | undefined;
+  receipt(
+    commandId: string,
+  ): Pick<Receipt, "kind" | "status" | "made" | "acceptedAt" | "resultSequence"> | undefined;
   /**
    * The ids an accepted `task.start` made, `[task, message, first turn]`, for the message it sent:
    * the one record of a started task's brief from before handoffs were kept.

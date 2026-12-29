@@ -753,6 +753,8 @@ export interface RequestAction {
   /** The files a change makes; for more access, every place it would let the program write. */
   readonly paths?: readonly string[];
   readonly tool?: string;
+  /** The server when the agent supplies it separately from the tool. */
+  readonly server?: string;
   /**
    * Why the program says it asks, in its own words: Codex gives one with a command or a change,
    * Claude Code a command's description. Or the engine's words in their place (`botReason`).

@@ -23,15 +23,6 @@ import { heldToHello } from "./bots.ts";
 
 type Counts = Record<string, number>;
 
-/**
- * The engine's refusals of `bot.remove` for a bot it no longer has (`request` in its bots record):
- * only these count a bot as gone. A bot at work, or any other refusal, is still there.
- */
-export const BOT_GONE_REFUSALS: readonly string[] = [
-  "That bot does not exist.",
-  "That bot is removed.",
-];
-
 /** The engine's refusal of a task it no longer has: a chat Undo finds already gone. */
 const TASK_GONE = "That task does not exist.";
 
@@ -320,8 +311,7 @@ export const IMPORT_COMMANDS = {
   // The bots of `sources` the run made, each removed with its chats and routines. Made by the run
   // is the engine's record (`made`), never a screen's. One an earlier run made, which this run only
   // added to, stays, and loses only the chats this run made for it (`added`), but for one written
-  // in or changed since, which it keeps. One the engine no longer has (`BOT_GONE_REFUSALS`) counts
-  // as removed.
+  // in or changed since, which it keeps. The engine counts a replaced bot as gone.
   // Each removal is sent only while still on the connection the window wrote on, and Undo stops at
   // the first bot it can't remove: not on that connection, refused (a bot at work), not sent, or
   // sent with no confirmation, which it says as `unsure`. Refused before anything is sent, it throws.
@@ -348,13 +338,13 @@ export const IMPORT_COMMANDS = {
     for (const bot of made) {
       if (!stillOnIt(client, stamp, signal)) return stoppedAt(0);
       try {
-        await client.command("bot.remove", { botId: bot.botId });
+        // An older engine must stop here. Removing by id alone could remove a replacement.
+        await client.command("import.undo.bot", { importId, botId: bot.botId });
       } catch (error) {
         // Answered, and only the shell's catching up lost: the engine took it.
         const taken = error instanceof OutcomeUnknownError && error.made !== undefined;
         if (error instanceof OutcomeUnknownError && !taken) return stoppedAt(1);
-        const gone = error instanceof EngineRefusal && BOT_GONE_REFUSALS.includes(error.reason);
-        if (!taken && !gone) return stoppedAt(0);
+        if (!taken) return stoppedAt(0);
       }
       removed += 1;
     }

@@ -654,8 +654,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       tunnel?.close();
       const lanClosed = lan?.close();
       const workClosed = ownWork?.close();
-      // What the runs going on have shown is written while the record still takes it (#5889), with
-      // no wait before it stops: nothing shown can come between.
+      // What the runs going on have shown (#5889), and what a run reported while the disk was full,
+      // is written while the record still takes it. No wait before it stops: nothing can come between.
       runner?.save();
       if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
@@ -1096,6 +1096,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     server = await startEngineServer({
       lostFiles,
       record,
+      stopUnsaved: (command) => runner?.stopUnsaved(command) === true,
       ownerSecret,
       key,
       ...(options.host === undefined ? {} : { host: options.host }),

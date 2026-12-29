@@ -161,6 +161,7 @@ import {
   viewHeld,
 } from "./older-view.ts";
 import { withCommands } from "./turns/command-does.ts";
+import { isRefusedWrite } from "./schema.ts";
 import type {
   Command,
   CommitResult,
@@ -407,6 +408,8 @@ interface WhereItRuns {
 
 export interface EngineServerOptions {
   record: EngineRecord;
+  /** Takes a Stop the record refused (`TurnRunner.stopUnsaved`): whether it stopped anything. */
+  stopUnsaved?: (command: Command) => boolean;
   /** Gives every scope; at least `MIN_SECRET_CHARS` long. Never logged, never sent. */
   ownerSecret: string;
   host?: string;
@@ -2882,7 +2885,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(deviceId && { deviceId, iPhone: devices.phone(deviceId) }),
         ...(from && { from }),
       };
-      const { committed, receipt, events } = commitKept(sent);
+      let done: CommitResult;
+      try {
+        done = commitKept(sent);
+      } catch (error) {
+        // A Stop reaches its bot also while nothing can be written, and is written after.
+        if (kind !== "turn.stop" || !isRefusedWrite(error) || options.stopUnsaved?.(sent) !== true)
+          throw error;
+        // Nothing of it is in the record yet for the app to wait for.
+        return { t: "result", id, ok: true, committed: false, sequence: 0, made: [], at: sent.at };
+      }
+      const { committed, receipt, events } = done;
       if (committed && receipt.status === "accepted") {
         const { resultSequence: sequence, made, acceptedAt: at } = receipt;
         took = { t: "result", id, ok: true, committed, sequence, made, at };
@@ -4300,6 +4313,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ) {
             const from = appOf(connection);
             if (from !== undefined) computerRequests?.heard(result.made, from);
+          }
+          if (frame.kind === "import.undo.bot" && result.t === "result" && result.ok) {
+            return record.afterImportRemoval(frame.id, connection.gone.signal, (removed) =>
+              send(
+                connection,
+                removed
+                  ? result
+                  : {
+                      t: "result",
+                      id: frame.id,
+                      ok: false,
+                      reason: "The bot couldn't be removed.",
+                    },
+              ),
+            );
           }
           send(connection, result);
         };

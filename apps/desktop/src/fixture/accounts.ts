@@ -1404,7 +1404,7 @@ let pendingFinished = false;
 const withReceipt = (
   transcripts: ClawtrateState["transcripts"],
   press: { messageId: string } | undefined,
-  receipt: { botId: string; name: string },
+  receipt: { botId: string; name: string; createdAt: number },
 ): ClawtrateState["transcripts"] =>
   press === undefined
     ? transcripts
@@ -2040,6 +2040,7 @@ export function accountCommand(
                 ? ["account-model"]
                 : [];
           const state = get();
+          const createdAt = Date.now();
           set({
             ...state,
             bots: [
@@ -2047,6 +2048,7 @@ export function accountCommand(
               {
                 id,
                 name,
+                createdAt,
                 emoji: null,
                 avatarUrl: command.avatar,
                 theme: null,
@@ -2055,7 +2057,11 @@ export function accountCommand(
               },
             ],
             tasksByBot: { ...state.tasksByBot, [id]: [] },
-            transcripts: withReceipt(state.transcripts, command.proposal, { botId: id, name }),
+            transcripts: withReceipt(state.transcripts, command.proposal, {
+              botId: id,
+              name,
+              createdAt,
+            }),
             accounts: {
               ...state.accounts,
               creation: {

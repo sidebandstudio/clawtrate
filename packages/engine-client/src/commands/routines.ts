@@ -455,11 +455,18 @@ async function wholeOf(
 const readAll = async (client: EngineClient, botId?: string) =>
   wholeOf(client, await listAll(client, botId));
 
-/** A run's page, newest first. */
-const runsPage = (client: EngineClient, id: string, after: Cursor | null, limit: number) =>
+/** A run's page, newest first; with `due`, of those due then, which an older engine doesn't heed. */
+const runsPage = (
+  client: EngineClient,
+  id: string,
+  after: Cursor | null,
+  limit: number,
+  due?: { from: number; to: number },
+) =>
   client.read("checkin.runs", {
     checkInId: id,
     limit,
+    ...(due === undefined ? {} : { due }),
     ...(after === null ? {} : { after }),
   }) as Promise<Page<"runs", CheckInRun>>;
 
@@ -901,9 +908,10 @@ export const ROUTINE_COMMANDS = {
     byStart.set(key(nextOffset), page.next);
     return { runs, nextOffset };
   },
-  // The engine reads runs a check-in at a time: each routine's, newest fired first, back to `from`.
-  // A run is placed when it was due. One decided late fired after `to`, maybe days later, and slots
-  // needn't keep the order runs fired in, so only a run fired before `from` ends the walk.
+  // The engine reads runs a check-in at a time: each routine's due then, newest fired first. One from
+  // before `due` (#7256) gives all of them, so they are read back to `from`. A run is placed when it
+  // was due. One decided late fired after `to`, maybe days later, and slots needn't keep the order
+  // runs fired in, so only a run fired before `from` ends the walk.
   async readCalendarRuns(command, { client }) {
     const { botId } = command;
     const listed: readonly { id: string }[] =
@@ -912,10 +920,11 @@ export const ROUTINE_COMMANDS = {
     const partial =
       botId === undefined ? client.state.routines.omitted > 0 : listed.length > ids.length;
     const runs: RoutineRun[] = [];
+    const due = { from: command.from, to: command.to };
     for (const id of ids) {
       let after: Cursor | null = null;
       do {
-        const page = await runsPage(client, id, after, 200);
+        const page = await runsPage(client, id, after, 200, due);
         for (const run of page.runs) {
           const shown = shownRun(client, run);
           const at = shown.dueAt ?? shown.runAt;

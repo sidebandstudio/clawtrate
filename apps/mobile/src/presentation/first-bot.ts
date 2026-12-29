@@ -230,6 +230,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
             botId,
             stamp: currentStamp(),
             reviewed: reviewOf(read),
+            ...(read.seen !== undefined && { seen: read.seen }),
             typed,
             deleteFiles: false,
           });

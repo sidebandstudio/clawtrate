@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createAppSession,
+  hasQueuedAppWrites,
   mergePageValues,
   PAGE_CHANGED,
   PAGE_UPDATE,
@@ -1320,6 +1321,7 @@ describe("an app that was a page", () => {
         { id: "older", change: { values: mine }, refused },
       ]);
       const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
+      expect(hasQueuedAppWrites(kept)).toBe(false);
       const { engine, session } = await opened({}, { values, store });
       expect(engine.writes).toEqual([]);
       expect(session.values()).toEqual(mine);

@@ -1207,6 +1207,52 @@ describe("a restore stopped after it carried things over, before it replaced the
   });
 });
 
+describe("a restore while the record's write-ahead file can't be folded in", () => {
+  /** SQLite answers that it was busy, and throws nothing, until what it gives is called. */
+  function busy(): () => void {
+    const { prepare } = DatabaseSync.prototype;
+    const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (!sql.includes("wal_checkpoint")) return prepare.call(this, sql);
+      return { get: () => ({ busy: 1, log: 4, checkpointed: 0 }) } as never;
+    });
+    onTestFinished(() => void spy.mockRestore());
+    return () => void spy.mockRestore();
+  }
+
+  it("#7351: is put off by the version before, with nothing moved, and done at its next start", () => {
+    const { home, record, before } = oldHome();
+    endedStarts(home, 1);
+    const attempt = readAttempt(home)!;
+    const free = busy();
+    const older = { version: "1.0.0", reads: BEFORE, now: 2 };
+    expect(() => openForStart(home, older)).toThrow("not in its one file yet");
+    expect(readdirSync(home).filter((name) => name.startsWith("record.after"))).toEqual([]);
+    expect([schemaAt(record), isOwnCopy(home, attempt.copy)]).toEqual([SCHEMA_VERSION, true]);
+    expect(readAttempt(home)).toEqual(attempt);
+    free();
+    expect(backAt(home, older)).toBe("restored");
+    expect(rowsAt(record)).toEqual(before);
+  });
+
+  it("#7351: is put off by a version that failed three times, and done at a later start, which holds", () => {
+    const { home, record, before } = oldHome();
+    endedStarts(home);
+    const free = busy();
+    const again = { version: "2.0.0", now: 9 };
+    expect(() => openForStart(home, again)).toThrow("not in its one file yet");
+    expect(schemaAt(record)).toBe(SCHEMA_VERSION);
+    free();
+    const held = openForStart(home, again);
+    held.db.close();
+    held.lock.release();
+    expect(held.mode).toBe("held");
+    expect(rowsAt(record)).toEqual(before);
+  });
+});
+
 describe("the connections a start and a restore open on the record without migrating it", () => {
   it.each([
     ["on a Mac into the drive itself, checkpoints too (fullfsync)", "darwin", 1],
