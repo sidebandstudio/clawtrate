@@ -49,7 +49,7 @@ private struct Kept: Decodable {
   }
 }
 
-private struct Choice: AppEntity {
+struct Choice: AppEntity {
   static var typeDisplayRepresentation: TypeDisplayRepresentation = "Widget"
   static var defaultQuery = Choices()
   let id: String
@@ -61,14 +61,14 @@ private struct Choice: AppEntity {
   }
 }
 
-private struct Choices: EntityQuery {
+struct Choices: EntityQuery {
   func entities(for identifiers: [String]) async throws -> [Choice] {
     Kept.all().filter { identifiers.contains($0.id) }
   }
   func suggestedEntities() async throws -> [Choice] { Kept.all() }
 }
 
-private struct PickWidget: WidgetConfigurationIntent {
+struct PickWidget: WidgetConfigurationIntent {
   static var title: LocalizedStringResource = "A bot’s widget"
   @Parameter(title: "Widget") var choice: Choice?
 }
