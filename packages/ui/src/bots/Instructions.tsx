@@ -22,6 +22,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts";
 import { atStart, engineMachine } from "../format.ts";
 import { folderWords } from "../live.ts";
+import { holdWords } from "../unsent-here.ts";
 import { HOW_IT_WORKS, PERSONALITY } from "./settings-sections.ts";
 
 /** What each file is called when its save or change is said aloud: what it is, not its file name. */
@@ -277,19 +278,49 @@ export function useInstructionsEditor({
 
   const draftOf = (read: InstructionRead): Draft =>
     drafts[read.name] ?? { text: read.text, base: read };
+  // Keep the exact copy written for this edit, including any storage timestamps.
+  const copies = useRef(new WeakMap<Draft, string>());
   const setDraft = (name: InstructionFile, draft: Draft) => {
     revisions.current[name] = (revisions.current[name] ?? 0) + 1;
     keep(key, name, draft);
     setDrafts((current) => ({ ...current, [name]: draft }));
+    const copy = keptOf(key)?.[name];
+    if (
+      copy &&
+      copy.text === draft.text &&
+      JSON.stringify(copy.base) === JSON.stringify(draft.base)
+    )
+      copies.current.set(draft, JSON.stringify(copy));
   };
   const settleSaved = (now: InstructionRead) => {
     const file = now.name;
     const clean = { text: now.text, base: now };
-    // Another window may have kept a later edit while the reply was on its way.
-    const keptDraft = keptOf(key)?.[file];
-    if (keptDraft && keptDraft.text !== drafts[file]?.text)
-      setDrafts((current) => ({ ...current, [file]: clean }));
-    else setDraft(file, clean);
+    const draft = drafts[file];
+    const expected = draft && (copies.current.get(draft) ?? JSON.stringify(draft));
+    // Retire our cached edit independently. A failed local write can hide a newer stored one.
+    const local = kept.get(key);
+    if (local && expected && JSON.stringify(keptOf(key)?.[file]) === expected) {
+      const rest = { ...local };
+      delete rest[file];
+      if (Object.keys(rest).length) kept.set(key, rest);
+      else {
+        kept.delete(key);
+        holdWords(`engine:${opened?.gatewayId ?? ""}|instructions:${botId}`, false);
+      }
+    }
+    try {
+      const stored = JSON.parse(localStorage.getItem(STORED + key) ?? "{}") as Drafts;
+      if (expected && JSON.stringify(stored[file]) === expected) {
+        delete stored[file];
+        if (Object.keys(stored).length) localStorage.setItem(STORED + key, JSON.stringify(stored));
+        else localStorage.removeItem(STORED + key);
+      }
+    } catch {
+      // Never replace a copy we couldn't read.
+    }
+    told();
+    revisions.current[file] = (revisions.current[file] ?? 0) + 1;
+    setDrafts((current) => ({ ...current, [file]: clean }));
     setOutcomes((current) => ({ ...current, [file]: { kind: "written" } }));
   };
   const tooLongErrorOf = (base: InstructionRead, text: string): string | null => {

@@ -337,6 +337,42 @@ describe("F-772: the Instructions tab", () => {
     expect(writes).toEqual([]);
   });
 
+  it.each(["new words", "new base", "storage full"])(
+    "#7955: a retry keeps both drafts from another window (%s)",
+    async (scenario) => {
+      await open("SOUL.md");
+      if (scenario === "storage full")
+        vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => {
+          throw new Error("Full");
+        });
+      await type("Answer briefly.");
+      vi.restoreAllMocks();
+      const first = tree;
+      tree = null;
+      const later = scenario === "new base" ? "Answer briefly." : "Include examples.";
+      try {
+        if (scenario === "new base") soul = "Friendly.";
+        await open("SOUL.md");
+        if (scenario === "new base") await press("Cancel");
+        await type(later);
+        await open();
+        await type("Plan the week.");
+      } finally {
+        await act(async () => tree?.unmount());
+        tree = first;
+      }
+      const other = new Map(storage);
+      changedTo = read("SOUL.md", "Answer briefly.");
+      await press("Save");
+      expect(button("Cancel")!.props.disabled).toBe(true);
+      expect(storage).toEqual(other);
+      await open("SOUL.md");
+      expect(field().props.value).toBe(later);
+      await open();
+      expect(field().props.value).toBe("Plan the week.");
+    },
+  );
+
   it("#7955: retrying Save accepts a complete match without asking to replace it", async () => {
     await open("SOUL.md");
     await type("Answer briefly.");
