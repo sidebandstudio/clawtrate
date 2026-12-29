@@ -247,6 +247,27 @@ test("F-189 F-354: a routine made in the form is on the engine as written, and w
   expect(made!.nextRunAt!).toBeGreaterThanOrEqual(before + 300_000);
 });
 
+test("#6567: the schedule is visible on opening and stays visible when switching bots", async ({
+  page,
+}) => {
+  const names = ["Thistle", "Sunflower", "Snapdragon"];
+  for (const name of names) await seedBot(url(), name);
+  await openRoutines(page);
+  await view(page).getByTestId("new-routine").click();
+  const form = editor(page);
+  const expectSchedule = async () => {
+    await expect(form.getByLabel("Time zone")).toBeVisible();
+    await expect(form.getByLabel("Repeats")).toBeVisible();
+  };
+  await expectSchedule();
+  for (const name of [...names, ...names]) {
+    await pickFrom(form.getByLabel("Bot"), name);
+    await expectSchedule();
+  }
+  await pickFrom(form.getByLabel("Repeats"), "Every few hours or minutes");
+  await expect(form.getByLabel("Every", { exact: true })).toBeVisible();
+});
+
 test("F-196: a new routine for a bot whose routines run on London time is saved and reopens in London", async ({
   page,
 }) => {

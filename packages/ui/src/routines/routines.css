@@ -671,10 +671,6 @@
   }
 }
 
-.r-timing {
-  container-type: inline-size;
-}
-
 .r-timing .r-more {
   margin-top: 0;
 }
@@ -2103,16 +2099,14 @@
   }
 }
 
-@container (max-width: 440px) {
-  /* Every few hours or minutes: Repeats takes the row, so its choice reads whole, and the number
-     and its unit sit side by side under it. */
-  .r-pair:has(.r-unit) {
-    grid-template-columns: 1fr;
-  }
+/* Let the interval fields wrap by their own width. A size container on the
+   schedule can leave its controls with no layout when the bot changes. */
+.r-pair:has(.r-unit) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 214px), 1fr));
+}
 
-  .r-inline:has(.r-unit) {
-    flex-wrap: nowrap;
-  }
+.r-inline:has(.r-unit) {
+  flex-wrap: nowrap;
 }
 
 @media (max-width: 576px) {
