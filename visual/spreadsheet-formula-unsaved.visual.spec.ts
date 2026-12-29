@@ -6,7 +6,16 @@
 import { test, type Page } from "@playwright/test";
 import { zip } from "../packages/ui/test/docx-fixtures.ts";
 import { sheetXml, workbookFiles } from "../packages/ui/test/xlsx-fixtures.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pictureOnly,
+  settle,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -37,6 +46,23 @@ const BYTES = zip(
     strings: [],
   }),
 );
+/** #6554: nothing but a formula with no saved result in the last column, nor in the last row. */
+const EDGES = zip(
+  workbookFiles({
+    sheets: [
+      {
+        name: "Dispatch",
+        xml: sheetXml([
+          words("Shipment", "Units"),
+          [...words("East"), { n: "2" }, { n: NONE, f: "B2*3" }],
+          [...words("West"), { n: "3" }],
+          [null, { n: NONE, f: "SUM(B2:B3)" }],
+        ]).replaceAll(`<v>${NONE}</v>`, ""),
+      },
+    ],
+    strings: [],
+  }),
+);
 
 const LABEL = "Formula with no saved result";
 const reader = (page: Page) => page.getByTestId("artifact-reader");
@@ -48,7 +74,7 @@ const clipboard = async (page: Page) =>
   (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n");
 
 /** The workbook open in the reader, its bytes in place of the scene's own. */
-async function show(page: Page, theme: "dark" | "light" = "dark") {
+async function show(page: Page, theme: "dark" | "light" = "dark", workbook = BYTES, rows = 7) {
   await openFixture(page, `scene=artifact-sheet&${OTTO_DISK}&panel=closed`, theme);
   await page.evaluate(
     ({ data, bytes }) => {
@@ -63,7 +89,7 @@ async function show(page: Page, theme: "dark" | "light" = "dark") {
           : answer;
       };
     },
-    { data: Buffer.from(BYTES).toString("base64"), bytes: BYTES.length },
+    { data: Buffer.from(workbook).toString("base64"), bytes: workbook.length },
   );
   const opener = page
     .getByTestId("bot-file")
@@ -71,7 +97,7 @@ async function show(page: Page, theme: "dark" | "light" = "dark") {
     .locator(".bot-file-open");
   await opener.scrollIntoViewIfNeeded();
   await opener.click();
-  await expect(table(page).locator("tbody tr")).toHaveCount(7);
+  await expect(table(page).locator("tbody tr")).toHaveCount(rows);
 }
 
 /** Nothing hovered or focused, and the frame drawn. */
@@ -97,6 +123,28 @@ for (const size of [WIDE, PHONE])
         await expect(cell(page, 2, 2)).toHaveText("0");
         await still(page);
         await expect(page).toHaveScreenshot(`sheet-formula-unsaved-${theme}-${size.name}.png`);
+      });
+
+      test(`#6554: a formula with no saved result shows alone in the last column and the last row, ${theme} ${size.name}`, async ({
+        page,
+      }) => {
+        await show(page, theme, EDGES, 3);
+        await expect(marked(page)).toHaveCount(2);
+        for (const [row, column] of [
+          [0, 2],
+          [2, 1],
+        ] as const) {
+          await expect(cell(page, row, column)).toHaveAccessibleName(LABEL);
+          await expect(cell(page, row, column)).toHaveText("No saved result");
+        }
+        for (const [row, column] of [
+          [1, 2],
+          [2, 0],
+          [2, 2],
+        ] as const)
+          await expect(cell(page, row, column)).toBeEmpty();
+        await still(page);
+        await pictureOnly(page).toHaveScreenshot(`sheet-formula-edges-${theme}-${size.name}.png`);
       });
     });
 

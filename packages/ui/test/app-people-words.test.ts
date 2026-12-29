@@ -95,3 +95,14 @@ it("#7034: Who can use it says that everyone on the team can, once the engine li
   expect(await says(1, { kind: "failed" })).toBe(false);
   expect(await says(undefined)).toBe(false);
 });
+
+it("#7430: Who can use it counts matching names and labels, including the owner", async () => {
+  const app = APP as unknown as AppSummary;
+  const stamp = { gatewayId: "gw", target: 1 } as never;
+  const bots = [ADA, { ...ADA, id: "other" }, { ...ADA, id: "third" }];
+  const sheet = createElement(AppAccessSheet, { app, bots, stamp, onClose() {} });
+  const { text } = await shown({ connection: OWNER }, sheet);
+  expect(text).toContain("1 of 3 · Ada");
+  expect(text).toContain("2 of 3 · Ada");
+  expect(text).toContain("3 of 3 · Ada");
+});

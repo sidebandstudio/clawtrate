@@ -39,19 +39,33 @@ const char *previewBlocked(CGDirectDisplayID display, BOOL includeApp) {
 extern int watchSession(CGDirectDisplayID display) API_AVAILABLE(macos(13.0));
 extern int watchDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp) API_AVAILABLE(macos(13.0));
 
+// The app's own way in to `input`. A build without a team has no signature to go by, only the path.
+static BOOL appParent(void) {
+#if LINK_ENABLED
+    return desktopParent();
+#else
+    NSString *app = ownApp();
+    return app && [programOf(getppid()) isEqualToString:[app stringByAppendingString:@"Contents/MacOS/Clawtrate"]];
+#endif
+}
+
 int main(int argc, char *argv[]) {
     @autoreleasepool {
         BOOL paired = argc == 3 && !strcmp(argv[1], "--paired");
         if (paired) {
 #if LINK_ENABLED
             if (!desktopParent()) return 1;
+            fromApp = YES;
             if (!strcmp(argv[2], "check")) return probe();
 #else
             return 1;
 #endif
         } else if (argc > 2) return 1;
         const char *role = argc > 1 ? argv[argc - 1] : NULL;
-        if (!paired && role && !strcmp(role, "input")) return answerInputs();
+        if (!paired && role && !strcmp(role, "input")) {
+            fromApp = appParent();
+            return answerInputs();
+        }
         BOOL session = paired && !strcmp(role, "session");
         if (role && !session && strcmp(role, "full") && strcmp(role, "mini")) return 1;
         CGDirectDisplayID display = CGMainDisplayID();
