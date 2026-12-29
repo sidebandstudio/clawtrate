@@ -195,7 +195,7 @@ it.each([
   [
     { status: "answered", answer: { optionId: "decline" } },
     "Denied",
-    "Ada still asks you before changes.",
+    "Ask before changes stayed on for Ada.",
   ],
   [
     { status: "closed", stopAsking: "changed" as const },
@@ -223,6 +223,16 @@ it("#6487: an allowed card says what was agreed then, not that it still holds on
   expect(card.text).toContain("Ada was allowed to work without asking you, from its next run.");
   expect(card.text).not.toMatch(/Ada (works|may|can) /);
   expect(card.buttons).toEqual([]);
+  await card.close();
+});
+
+it("#6487: a denied card says asking stayed on then, not that the bot still asks", async () => {
+  const card = await shown(
+    request({ status: "answered", answer: { optionId: "decline" } }),
+    MANAGES,
+  );
+  expect(card.text).toContain("Ask before changes stayed on for Ada.");
+  expect(card.text).not.toMatch(/still asks/);
   await card.close();
 });
 

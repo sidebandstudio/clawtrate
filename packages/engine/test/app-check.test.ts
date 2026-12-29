@@ -530,6 +530,11 @@ it("#6634: the guide keeps the entry as seen in an edit draft", () => {
   expect(MAKING).toContain("Keep the original entry");
 });
 
+it("#7420: the guide says that quitting Clawtrate loses what is typed and not added", () => {
+  expect(MAKING).toContain("Quitting Clawtrate loses it, so never say it is saved.");
+  expect(MAKING).not.toMatch(/survives? (a )?restart/);
+});
+
 it.skipIf(!browserPath())(
   "#6634: the check host rejects a draft that would overwrite a newer field",
   { timeout: 60_000 },

@@ -26,6 +26,7 @@ import {
 import { Asking, HOOKS_SAID_MS } from "../../src/codex/asking.ts";
 import { workItem } from "../../src/codex/items.ts";
 import { NOT_ASKED } from "../../src/codex/session.ts";
+import { GONE, KEPT, otherFolder } from "../other-folder.ts";
 import { FakeCodex, setting, THEIR_ANSWER, THEIR_HOOK } from "./asking-codex.ts";
 import { ended, heldClock, MARK_WORD, OUR_CHECK, OUR_HOOK } from "./replay.ts";
 
@@ -511,3 +512,47 @@ describe("a bot that asks before changes, on Codex", () => {
     clearInterval(passing);
   });
 });
+
+it.each([
+  ["with full access", "full-access", false],
+  ["asking before changes", "ask", true],
+] as const)(
+  "#6589: Codex holds a command that deletes another folder until the person answers: %s",
+  async (_, permissionMode, holds) => {
+    const { command, deletes, there } = otherFolder();
+    const codex = new FakeCodex();
+    // It can't be made to ask about commands alone.
+    await expect(codex.open({ permissionMode, askFirst: ["shell"] })).rejects.toMatchObject({
+      name: "RulesNotHeldError",
+    });
+    const session = await codex.open({ permissionMode });
+    onTestFinished(() => session.close());
+    await session.startTurn({ turnId: "turn-1", text: "Go", files: [] });
+    const { args } = codex.launches.at(-1)!;
+    const { params } = codex.sent.findLast(({ method }) => method === "turn/start")!;
+    const asksHere = params!.approvalPolicy !== "never" || /hooks/u.test(args.join(" "));
+    expect(asksHere).toBe(holds);
+    if (!asksHere) {
+      expect(params).toMatchObject({ sandboxPolicy: { type: "dangerFullAccess" } });
+      codex.runs(command);
+      deletes();
+      expect([codex.events.of("request"), there()]).toEqual([[], GONE]);
+      return;
+    }
+    const script = (await codex.command(command))!;
+    codex.runs(script);
+    codex.say(
+      "item/commandExecution/requestApproval",
+      { itemId: "call-1", command: shellLine(["/bin/zsh", "-lc", script]), cwd: "/bots/ana" },
+      41,
+    );
+    const [request] = codex.events.of("request");
+    expect(request).toMatchObject({ kind: "approval", status: "open" });
+    expect(request!.prompt).toContain(command);
+    expect([codex.answers.has(41), there()]).toEqual([false, KEPT]);
+    await session.respond({ requestId: request!.id, answer: { optionId: "decline" } });
+    const { decision } = codex.answers.get(41) as { decision: string };
+    if (decision !== "decline") deletes();
+    expect([decision, there()]).toEqual(["decline", KEPT]);
+  },
+);

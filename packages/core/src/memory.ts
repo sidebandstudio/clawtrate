@@ -1,5 +1,5 @@
 import type { Step } from "./runs.ts";
-import type { ClawtrateState } from "./types.ts";
+import type { ClawtrateState, ImportProduct } from "./types.ts";
 
 export const MAX_MEMORY_BYTES = 256 * 1024;
 export const ROOT_MEMORY = ["MEMORY.md", "USER.md"] as const;
@@ -8,6 +8,12 @@ export type MemoryFile = {
   path: string;
   hash: string | null;
   modifiedAt: number | null;
+  /**
+   * On the engine, the app it was brought over from (#6692), and `broughtAt` when, while it is as it
+   * came: who wrote it there, and when, isn't known. An older engine never says so.
+   */
+  broughtFrom?: ImportProduct;
+  broughtAt?: number;
 };
 
 export type MemoryDocument = MemoryFile & { content: string };
@@ -55,6 +61,12 @@ export type MemoryEntry = {
   source: MemorySource;
   updatedAt: number;
   /**
+   * The app it was brought over from, on an item "earlier" that came with an import (#6692):
+   * `updatedAt` is then when it was brought over. Who wrote it there, and when, isn't known. An
+   * older engine never says so.
+   */
+  broughtFrom?: ImportProduct;
+  /**
    * The item's own for as long as it lives, whatever it reads, and never another's (#6687): what an
    * edit and a removal hold it to. An older engine sends none.
    */
@@ -89,7 +101,14 @@ export interface BotReferences {
     from: ReferenceOrigin;
     updatedAt: number;
   }[];
-  steps: { name: string; description: string; from: ReferenceOrigin; addedAt: number }[];
+  steps: {
+    name: string;
+    description: string;
+    from: ReferenceOrigin;
+    addedAt: number;
+    hash?: string;
+    made?: string;
+  }[];
 }
 /**
  * On the engine, a file the person gave the bot that a run read, by the name they gave it and when

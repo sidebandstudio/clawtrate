@@ -344,6 +344,8 @@ export function railCommands(
       }
       case "waitingToSettle":
         return later(() => ({ count: 0, last: null }));
+      case "readTaskDelete":
+        return Promise.resolve({ seen: 0 });
       case "archiveTask":
         return later(() => {
           const found = find(command.key);
