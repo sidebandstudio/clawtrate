@@ -626,11 +626,7 @@ function Screens({
       if (say) {
         // Any app can open this link. Only put the words in the field for review.
         const { key } = drafts.place(state.connection, tappedTo.key);
-        void drafts.ready.then(() => {
-          const text = drafts.get(key);
-          if (!drafts.secret(key) && !text.includes(say))
-            drafts.set(key, text ? text + "\n" + say : say);
-        });
+        void drafts.appendMessage(key, say);
       }
     }
     jump(nav, tappedTo, split, client.store.get());

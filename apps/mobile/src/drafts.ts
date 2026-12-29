@@ -136,6 +136,7 @@ export type Drafts = {
   closeNew(key: string): void;
   /** The draft for a key (`draftKey`): "" when there is none, or until `ready`. */
   get(key: string): string;
+  appendMessage(key: string, line: string): Promise<void>;
   /** Keep a draft; an empty one is removed. With `chip`, its chip changes in the same store change. */
   set(
     key: string,
@@ -977,6 +978,18 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     secret: (key) => answerOf(answers.get(key))?.secret === true,
     aside: (key) => answerOf(answers.get(key))?.aside ?? "",
+    appendMessage: async (key, line) => {
+      await ready;
+      const question = answers.get(key);
+      const answering = answerOf(question);
+      const text = answering ? (answering.aside ?? "") : get(key);
+      if (text.split(/\r?\n/).includes(line)) return;
+      const next = text ? text + "\n" + line : line;
+      if (answering) assign(key, get(key), { ...answering, aside: next });
+      else assign(key, next, question);
+      void write();
+      notify();
+    },
     // Left out, the question keeps a closed preview, and an answer that is a secret or holds
     // words set aside: neither goes into a message unasked.
     set: (key, text, chip, taskKeys, question = separate(key), app = appOf(key)) => {

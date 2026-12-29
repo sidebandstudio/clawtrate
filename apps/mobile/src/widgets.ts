@@ -55,7 +55,12 @@ export function widgetTap(url: string): Tap | null {
     const tap = tapOf({ engineId, botId, taskId });
     if (!tap || !match[4]) return tap;
     const say = decodeURIComponent(match[4]);
-    return Array.from(say).length <= WIDGET_TEXT_MAX_CHARS ? { ...tap, say } : null;
+    if (
+      /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(say) ||
+      Array.from(say).length > WIDGET_TEXT_MAX_CHARS
+    )
+      return null;
+    return { ...tap, say };
   } catch {
     return null;
   }

@@ -62,6 +62,13 @@ it("#7457: a widget button carries up to 200 characters of draft text in its tas
   expect(widgetTap(link + "one&say=two")).toBeNull();
 });
 
+it("#7457: a widget link with control characters or bidirectional overrides or isolates is refused", () => {
+  const link = "dev.clawtrate.mobile://task?engineId=one&botId=fern&taskId=dinner&say=";
+  for (const control of "\0\n\u001f\u007f\u0085\u009f\u202a\u202e\u2066\u2069") {
+    expect(widgetTap(link + encodeURIComponent("Swap" + control + "dinner"))).toBeNull();
+  }
+});
+
 function setup() {
   vi.useFakeTimers();
   const task = { botId: "fern", key: "garden", updatedAt: NOW, status: "running" };
