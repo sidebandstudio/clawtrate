@@ -746,3 +746,92 @@ it("#6634: on launch a removed app loses its draft but keeps the entries waiting
   await until(() => !keychain.data.get(key)?.includes("stale"));
   expect(JSON.parse(keychain.data.get(key)!)).toEqual({ gone: { writes: "waiting" } });
 });
+
+it("#7832: on launch only listed apps with entries for this computer send them in order", async () => {
+  const writes = JSON.stringify(
+    ["first", "second"].map((id) => ({
+      id,
+      change: { ops: [{ op: "add", collection: "sets", id, values: { reps: 5 } }] },
+    })),
+  );
+  const keychain = memoryStorage({
+    "engine.apps.here": JSON.stringify({
+      sets: { writes },
+      gone: { writes },
+      draft: { drafts: [["name", "Squ"]] },
+    }),
+    "engine.apps.there": JSON.stringify({ other: { writes } }),
+  });
+  const state = withApps([app("sets"), app("draft"), app("other")]);
+  const store = createStore(withApps(state.apps!, { status: "reconnecting" }));
+  const write = appEngine();
+  createOpenApps(keychain, { store }, write as Runtime["send"], "here");
+  await sleep(0);
+  expect(write).not.toHaveBeenCalled();
+  store.set(state);
+  await sleep(0);
+  const commands = write.mock.calls.map(([command]) => command);
+  expect(commands.filter((c) => c.type === "readApp").map((c) => c.appId)).toEqual(["sets"]);
+  expect(commands.filter((c) => c.type === "writeApp").map((c) => c.writeId)).toEqual([
+    "first",
+    "second",
+  ]);
+  expect(JSON.parse(keychain.data.get("engine.apps.here")!)).toEqual({
+    sets: {},
+    gone: { writes },
+    draft: { drafts: [["name", "Squ"]] },
+  });
+});
+
+it("#7832: a failed start waits for a reconnect and a refused entry stays held", async () => {
+  const writes = JSON.stringify([
+    { id: "one", change: { values: [] }, refused: "An entry changed." },
+  ]);
+  const keychain = memoryStorage({ "engine.apps.": JSON.stringify({ sets: { writes } }) });
+  const state = withApps([app("sets")]);
+  const store = createStore(state);
+  const write = appEngine().mockRejectedValueOnce(new Error("Unavailable"));
+  const open = createOpenApps(keychain, { store }, write as Runtime["send"]);
+  await sleep(0);
+  store.set(withApps([app("sets", { version: 2 })]));
+  await sleep(0);
+  expect(write).toHaveBeenCalledTimes(1);
+  store.set(withApps(state.apps!, { status: "reconnecting" }));
+  store.set(state);
+  await sleep(0);
+  expect(write.mock.calls.map(([c]) => c.type)).toEqual([
+    "readApp",
+    "readApp",
+    "readAppRecords",
+    "readAppChanges",
+  ]);
+  const page = open.hold("sets");
+  expect((await page.opened).session.state).toMatchObject({ unsaved: 1, why: "An entry changed." });
+  expect(write).toHaveBeenCalledTimes(4);
+  page.release();
+});
+
+it.each(["Keychain", "app"])(
+  "#7832: forgetting while reading the %s stops a waiting entry",
+  async (step) => {
+    const stored = JSON.stringify({
+      sets: { writes: JSON.stringify([{ id: "one", change: { values: [] } }]) },
+    });
+    const read = deferred<string>();
+    const appRead = deferred<Record<string, never>>();
+    const store = createStore(withApps([app("sets")]));
+    const write = appEngine().mockReturnValueOnce(appRead.promise);
+    const open = createOpenApps(
+      { ...memoryStorage(), get: () => read.promise },
+      { store },
+      write as Runtime["send"],
+    );
+    if (step === "app") read.resolve(stored);
+    await sleep(0);
+    await open.forget();
+    read.resolve(stored);
+    appRead.resolve({});
+    await sleep(0);
+    expect(write.mock.calls.map(([c]) => c.type)).toEqual(step === "app" ? ["readApp"] : []);
+  },
+);

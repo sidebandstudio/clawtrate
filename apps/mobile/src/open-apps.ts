@@ -93,7 +93,7 @@ export function createOpenApps(
     (reading ??= store.get(item).then(
       (stored) => {
         loaded = keptOf(stored);
-        prune();
+        sync();
         return loaded;
       },
       (error: unknown) => {
@@ -117,11 +117,16 @@ export function createOpenApps(
 
   let loaded: Kept | undefined;
   let listed: ReturnType<typeof client.store.get>["apps"];
-  function prune() {
+  function sync(previous?: typeof listed) {
     if (forgotten || !loaded || !listed) return;
     const live = new Set(listed.map(({ id }) => id));
     for (const [id, mine] of Object.entries(loaded)) {
-      if (live.has(id)) continue;
+      if (live.has(id)) {
+        // A failed start waits for another connection, even if the list changes meanwhile.
+        if (mine.writes && !shared.has(id) && !previous?.some((app) => app.id === id))
+          open.hold(id).release();
+        continue;
+      }
       shared.delete(id);
       if (!mine.drafts && mine.writes) continue;
       // The session keeps waiting entries for an app that can still be restored.
@@ -136,13 +141,16 @@ export function createOpenApps(
       session.follow(state);
       if (session.state.status === "closed") sessions.delete(session);
     }
-    if (!here() || !state.apps || listed === state.apps || forgotten) return;
+    if (!here() || !state.apps) {
+      listed = undefined;
+      return;
+    }
+    if (listed === state.apps || forgotten) return;
+    const previous = listed;
     listed = state.apps;
-    if (loaded) prune();
+    if (loaded) sync(previous);
     else void read().catch(() => {});
   }
-  client.store.subscribe(follow);
-  follow();
 
   const linkTo = (appId: string): AppLink => ({
     records: (after) =>
@@ -167,6 +175,7 @@ export function createOpenApps(
     const [kept, { values }] = await whenConnected(() =>
       Promise.all([read(), send({ type: "readApp", appId, stamp: stamp() })]),
     );
+    if (forgotten) throw new Error("This computer was forgotten.");
     const mine = trial ? {} : (kept[appId] ??= {});
     const session = createAppSession({
       appId,
@@ -219,7 +228,7 @@ export function createOpenApps(
     );
   };
 
-  return {
+  const open: OpenApps = {
     whenConnected,
     hold(appId, trial) {
       if (trial) {
@@ -249,6 +258,7 @@ export function createOpenApps(
       };
     },
     async reload() {
+      if (!loaded && listed && !forgotten) await read();
       await saving;
       if (unsaved && loaded && !forgotten) save(loaded);
       return saving;
@@ -260,4 +270,7 @@ export function createOpenApps(
       await store.delete(item);
     },
   };
+  client.store.subscribe(follow);
+  follow();
+  return open;
 }
