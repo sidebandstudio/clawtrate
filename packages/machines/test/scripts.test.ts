@@ -589,20 +589,63 @@ describe("#4146: who is there, and the step that takes a password", () => {
     expect(named(s).said).toContain("\nprogram=ours\n");
   });
 
-  it("#4146: sudo gets its question in the environment, and only the step's own words", () => {
-    const s = withEngine();
-    // A stand-in takes the place of `sudo`: without it nothing here runs.
+  /** The step's script with a stand-in where it names `sudo`: without it nothing here runs. */
+  const stepOn = (s: Scratch, args: readonly string[], input: string) => {
     const [before, after, ...more] = ADMINISTRATOR_SCRIPT.split("/usr/bin/sudo ");
     expect([more, /sudo /.test(`${before}${after}`)]).toEqual([[], false]);
-    if (after === undefined) return;
-    standIn(s.bin, "stand-in", `printf "%s|" "$SUDO_PROMPT" "$LC_ALL" "$@"`);
+    standIn(s.bin, "stand-in", `printf "%s|" "$SUDO_PROMPT" "$LC_ALL" "$@"; cat`);
     const script = `${before}${join(s.bin, "stand-in")} ${after}`;
-    const said = says(s, script, ["clawtrate-0123", s.launcher, "pair", "--mine"]);
-    expect(said.split("\n").slice(1)).toEqual([
+    const env = { HOME: s.home, PATH: `${s.bin}:/usr/bin:/bin` };
+    const line = scriptCommand(script, args);
+    const ran = spawnSync("/bin/sh", ["-c", line], {
+      env,
+      input,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    return { said: ran.stdout.split("\n").slice(1), stderr: ran.stderr };
+  };
+  const ASKS = "clawtrate-0123";
+
+  it("#4146: sudo runs the installed program at the app's word, with its prompt in the environment", () => {
+    const s = withEngine();
+    const args = [s.launcher, ASKS, "device-1", "pair", "--mine"];
+    const { said, stderr } = stepOn(s, args, `${ASKS}\nthe password\n`);
+    // The program by its own path, whatever path was given for it; what follows the word is `sudo`'s.
+    expect(said).toEqual([
       "program=ours",
       'engine={"running":true}',
-      `clawtrate-0123|C|-k|-S|${s.launcher}|pair|--mine|`,
+      `Password: |C|-k|-S|${join(s.home, ENGINE_PROGRAM)}|pair|--mine|the password`,
+      "",
     ]);
+    expect(stderr).toBe("\n");
+  });
+
+  it("#4146: sudo never runs for another program, for another word, or for none", () => {
+    const s = withEngine();
+    const words = ["device-1", "pair", "--mine"];
+    for (const [program, input] of [
+      [s.other, `${ASKS}\n`],
+      [join(s.home, "gone"), `${ASKS}\n`],
+      [s.launcher, "another\n"],
+      [s.launcher, "\n"],
+      [s.launcher, ""],
+    ] as const) {
+      const { said, stderr } = stepOn(s, [program, ASKS, ...words], input);
+      expect(said.slice(1), JSON.stringify([program, input])).toEqual([
+        'engine={"running":true}',
+        "",
+      ]);
+      expect(stderr).toBe("");
+    }
+  });
+
+  it("#4146: the engine is asked for its proof of the app's word, for that device", () => {
+    const s = withEngine();
+    standIn(join(s.program, ".."), "clawtrate-engine", `printf "%s|" "$@"`);
+    expect(says(s, WHO_SCRIPT, [s.program, ASKS, "device-1"])).toContain(
+      `\nengine=status|--json|--word|${ASKS}|--device|device-1|\n`,
+    );
   });
 });
 

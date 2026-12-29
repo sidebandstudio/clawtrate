@@ -160,20 +160,23 @@ export const TUNNEL_OFF_SCRIPT = program("tunnel off");
 /**
  * Who `ssh` signed in as and which engine is there, a line each: `account=‹name›`, `program=ours`
  * where the program to run (`$1`) is the one the app installs, the same file however its path is
- * spelled, and `engine=‹status --json›`, which has the engine's id and its key's pin.
+ * spelled, and `engine=‹status --json›`, which has the engine's id, its key's pin, and what it signed
+ * for the app's word (`$2`) and device (`$3`).
  */
-const WHO = `printf "account=%s\\n" "$(id -un)"; if [ "$1" -ef ${PROGRAM} ]; then echo program=ours; else echo program=other; fi; printf "engine=%s\\n" "$(${PROGRAM} status --json </dev/null 2>/dev/null)"`;
+const WHO = `printf "account=%s\\n" "$(id -un)"; if [ "$1" -ef ${PROGRAM} ]; then echo program=ours; else echo program=other; fi; printf "engine=%s\\n" "$(${PROGRAM} status --json --word "$2" --device "$3" </dev/null 2>/dev/null)"`;
 export const WHO_SCRIPT = WHO;
 
 /**
  * A step that takes an administrator's password (`administrator.ts`): who is there, over the same
- * connection, then `sudo`. Arguments: `$1` its question, then the command and its words. `-k` with a
- * command: no yes from before is used, and none is kept. The question is in the environment and not
- * after `-p`: `sudo` then says it only in place of a plain "Password:", and any other question of
- * the computer's sign-in modules (a code, a card's PIN) in that module's own words. The line break
- * before it ends whatever the errors began with, as a banner: what comes after is `sudo`'s.
+ * connection, then `sudo`. Arguments: `$1` to `$3` as above, then the words after the program. `sudo`
+ * runs only where `$1` is the program the app installs, once the app has said its word again, and what it
+ * runs is that installed program by its own path. `-k` with a command: no yes from before is used, and
+ * none is kept. The prompt is in the environment and not after `-p`, and is `Password: ` itself: `sudo`
+ * then shows every question of the computer's sign-in modules (a password, a code, a card's PIN) in that
+ * module's own words (`administrator.ts`). The line break before it ends whatever the errors began with,
+ * as a banner: what comes after is `sudo`'s.
  */
-export const ADMINISTRATOR_SCRIPT = `question=$1; shift; ${WHO}; echo >&2; exec /usr/bin/env LC_ALL=C SUDO_PROMPT="$question" /usr/bin/sudo -k -S "$@"`;
+export const ADMINISTRATOR_SCRIPT = `${WHO}; [ "$1" -ef ${PROGRAM} ] || exit 0; IFS= read -r go; [ "$go" = "$2" ] || exit 0; shift 3; echo >&2; exec /usr/bin/env LC_ALL=C SUDO_PROMPT="Password: " /usr/bin/sudo -k -S ${PROGRAM} "$@"`;
 
 /** `status --json`. No arguments. */
 export const STATUS_SCRIPT = program("status --json");

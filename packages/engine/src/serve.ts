@@ -212,6 +212,8 @@ export interface RunServeOptions {
   markTerminal?: () => Promise<TerminalWay>;
   /** Whether the bots' account is an administrator, as far as that is known (`administratorsGroup`). */
   markAdministrator?: () => Promise<boolean | undefined>;
+  /** Where this computer's own SSH keeps its public keys; a test's own. */
+  sshFolder?: string;
 }
 
 export interface Serving {
@@ -328,6 +330,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     sharingOffCommand: sharingOffCommand(options.programRoot, home, options.personHome),
     ...(command !== undefined && { administratorCommand: command }),
     ...(options.markTerminal && { markTerminal: options.markTerminal }),
+    ...(options.sshFolder !== undefined && { sshFolder: options.sshFolder }),
     ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),
     ...(program !== undefined && { markProgram: program }),
     // Its own unit's variable: the one thing that says no app holds this engine up.
@@ -416,6 +419,8 @@ const parseControlArgs = (argv: readonly string[], forPair: boolean, json = fals
         mine: { type: "boolean" },
       }),
       ...(json && { json: { type: "boolean" } }),
+      // `status` alone: the engine's proof for the app that asks over SSH (`devices/mark-proof.ts`).
+      ...(json && !forPair && { word: { type: "string" }, device: { type: "string" } }),
     },
     strict: true,
     allowPositionals: false,
@@ -428,6 +433,8 @@ const parseControlArgs = (argv: readonly string[], forPair: boolean, json = fals
     "new-key"?: boolean;
     mine?: boolean;
     json?: boolean;
+    word?: string;
+    device?: string;
   };
 
 /** Why the tunnel can't be turned on or off, as a sentence. */
@@ -1138,7 +1145,14 @@ export async function runStatus(
   }
   if (json) {
     const { port, engineId, key, version, sharing, devices, tunnel, lan } = status;
-    const engine = { port, engineId, key, version };
+    const { word, device } = values;
+    const proven =
+      word === undefined || device === undefined
+        ? undefined
+        : await askControl(home, { request: "mark-proof", word, device }, options.platform).catch(
+            () => undefined,
+          );
+    const engine = { port, engineId, key, version, ...(proven?.ok && { proof: proven.proof }) };
     const shown = { running: true, home, ...engine, sharing, devices, tunnel, lan };
     options.stdout.write(`${JSON.stringify({ ...shown, lastUpdate })}\n`);
     return 0;

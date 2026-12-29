@@ -812,6 +812,26 @@ describe("a machine reached over SSH", () => {
     await vi.waitFor(async () => expect(await kept()).toMatchObject({ key: box.key }));
   });
 
+  it("#4146: a machine kept without a key isn't known by the one its connection says, until it has shown it", async () => {
+    const box = await studio();
+    const entry = {
+      name: "box",
+      device: await sessionOn(box, null),
+      current: true,
+      engineId: box.engine.engineId,
+    };
+    /** Asked to show its key, nothing there does. */
+    const hides = (socketPath: string, url: string) =>
+      throughSocket(socketPath, url.replace(/\/key$/, "/nothing"));
+    const { runtime, kept } = await overSsh(box, {}, await savedBefore(entry), hides);
+    await until(runtime.client.store, ({ connection }) => connection.status === "connected");
+    const on = runtime.devicesOn()!;
+    expect(on.client.engineKey).toBe(box.key);
+    // So no password for it is asked for either (`ownMarkHost`).
+    expect(on.ssh).toEqual({ homeId: expect.any(String), name: "box" });
+    expect(await kept()).not.toHaveProperty("key");
+  });
+
   it("#4551: a machine a released version saved connects as before, with nothing said, and its key is kept once it was let in and showed it", async () => {
     const box = await studio();
     const entry = {

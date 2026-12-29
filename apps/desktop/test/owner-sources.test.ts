@@ -414,10 +414,10 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
     "one program's output stream, at most its limit in bytes, gone when it ends",
   // The desktop host: the machines it reaches, the computers it pairs, their saved views (#3990).
-  "apps/desktop/src/host/administrator-steps.ts:administratorSteps>wrong":
-    "at most `WRONG_TRIES` (3) times per computer the person gave a password for; a right one takes its entry out",
+  "apps/desktop/src/host/administrator-steps.ts:administratorSteps>given":
+    "at most `WRONG_TRIES` (3) times per engine the person gave a password for; a right one takes its entry out",
   "apps/desktop/src/host/administrator-steps.ts:administratorSteps>askedMore":
-    "one time per computer that took a password this launch and then asked for something else",
+    "one time per engine whose computer took a password this launch and then asked for something else",
   "apps/desktop/src/host/device-marks.ts:deviceNews>followed":
     "one per computer in the app's list, let go when it leaves the list or at stop",
   "apps/desktop/src/host/device-marks.ts:deviceNews>told":

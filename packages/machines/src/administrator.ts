@@ -1,16 +1,19 @@
 // One fixed step on another computer that takes its administrator's password: the command the app
-// runs there over SSH, and what is said to it. The computer comes first: `ssh` checks its host key,
-// and over the same connection it says its engine's id and key and the account `ssh` signed in as.
-// That is asked before a person is asked for a password (`whoIsThere`), and again on the connection
-// the password goes over, where anything else ends it. The password goes to `sudo` alone, on standard
-// input, and only where `sudo` asks for a password, told by a mark made for this one run: where it
-// asks nothing, or something else, it is never sent. What follows is the step's own
+// runs there over SSH, and what is said to it. The computer comes first. `ssh` takes only the keys
+// it was known here by (`keysKnown`), and over that connection the computer says its engine's id and
+// key and the account `ssh` signed in as. All of that is no secret, so its engine also signs the app's
+// own word, with the SSH keys of the computer it runs on (`mark-proof.ts` of the engine): a computer in
+// between could pass the word on, but has none of those keys. This is asked before a person is asked
+// for a password (`whoIsThere`), and again on the connection the password goes over, where anything
+// else ends it. Only then is `sudo` run there, at the app's word. The password goes to it on standard
+// input, and only where it asks for a password in its own sign-in module's words: where it asks
+// nothing, something else, or where that can't be told, it is never sent. What follows is the step's own
 // (`AdministratorStep`), and each step is written in this package (`mark.ts`), never given by a page
 // or an engine.
-import { boxNamed } from "./box.ts";
+import { type Box, boxNamed } from "./box.ts";
 import { callOptions, isName, isWhole, USER_PATTERN } from "./checks.ts";
 import { ENGINE_ID_PATTERN, KEY_PATTERN, STATUS_TIMEOUT_MS } from "./connect.ts";
-import { SSH_FAILED, sshFailure } from "./reach.ts";
+import { KNOWN_TIMEOUT_MS, lookedUpAs, settingsOf, SSH_FAILED, sshFailure } from "./reach.ts";
 import { ADMINISTRATOR_SCRIPT, lastJsonObject, scriptCommand, WHO_SCRIPT } from "./scripts.ts";
 import type { Answer, StopSignal, Transport } from "./transport.ts";
 
@@ -18,7 +21,17 @@ import type { Answer, StopSignal, Transport } from "./transport.ts";
 export const STEP_MS = 60_000;
 
 /** How long a line of `sudo`'s without an end stands before it is a question, not a part of one. */
-export const QUESTION_MS = 3_000;
+export const QUESTION_MS = 1_000;
+
+/**
+ * What `sudo` asks for a password with there. It is given `Password: ` as its prompt, with a space at
+ * the end (`ADMINISTRATOR_SCRIPT`), and for a prompt of just that kind it shows what a sign-in module
+ * asks in the module's own words: a Mac's asks for the password as `Password:`. Its prompt with the
+ * space stands there only where an administrator set `passprompt_override`, and then over every question,
+ * a code's too (`use_pam_prompt` of `sudo`'s `auth/pam.c`; `proofs/mark-on-mac.ts` tries it).
+ */
+const ASKS_PASSWORD = "Password:";
+const CANT_TELL = "Password: ";
 
 /** What to do next with a command's standard input. Bytes given to send are the transport's to clear. */
 export interface Say {
@@ -40,76 +53,164 @@ export interface Talks {
     command: string,
     options: {
       timeoutMs: number;
+      /** As `RunOptions.keys`. */
+      keys: readonly string[];
       signal?: StopSignal;
       hears: (heard: { stdout: string; stderr: string; quiet?: true }) => Say;
     },
   ): Promise<Answer>;
 }
 
-/** An engine by its id and its key's pin, as this device knows it. */
+/** An engine by its id and its key's pin, as this device knows it, and this device's id there. */
 export interface KnownEngine {
   readonly engineId: string;
   readonly key: string;
-}
-
-/** And the account `ssh` signs in as on its computer, whose password `sudo` asks for. */
-export interface KnownThere extends KnownEngine {
-  readonly account: string;
+  readonly deviceId: string;
 }
 
 /**
- * What the script said of who is there: undefined until it is all said, null when it says less.
- * `ours`: the program to run is the one the app installs there.
+ * And its computer: the account `ssh` signs in as, whose password `sudo` asks for, and the
+ * known-hosts lines that hold keys its engine signed for.
  */
-function whoSaid(stdout: string): (KnownThere & { ours: boolean }) | null | undefined {
+export interface KnownThere extends KnownEngine {
+  readonly account: string;
+  readonly keys: readonly string[];
+}
+
+/**
+ * The SSH keys of the engine's computer, as `proof` names them, once that engine signed it for this device
+ * and word; null for anything else. The host gives it (`provenMark` of the engine): this package has no
+ * crypto of its own.
+ */
+export type Signed = (
+  proof: unknown,
+  said: { engineId: string; key: string; deviceId: string; word: string },
+) => readonly string[] | null;
+
+/** What the engine takes as a word: made for one connection. */
+const isWord = (word: string) => /^[a-z0-9-]{32,64}$/.test(word);
+/** As the engine makes a device's id. */
+const isDeviceId = (id: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id);
+
+interface Said extends Omit<KnownEngine, "deviceId"> {
+  readonly account: string;
+  /** The program to run is the one the app installs there. */
+  readonly ours: boolean;
+  readonly proof: unknown;
+}
+
+/** What the script said of who is there: undefined until it is all said, null when it says less. */
+function whoSaid(stdout: string): Said | null | undefined {
   const [, account, program, status] =
     /^account=(.*)\nprogram=(.*)\nengine=(.*)\n/m.exec(stdout) ?? [];
   if (account === undefined || status === undefined) return undefined;
-  const { engineId, key } = lastJsonObject(status) ?? {};
+  const { engineId, key, proof } = lastJsonObject(status) ?? {};
   return USER_PATTERN.test(account) &&
     typeof engineId === "string" &&
     ENGINE_ID_PATTERN.test(engineId) &&
     typeof key === "string" &&
     KEY_PATTERN.test(key)
-    ? { account, engineId, key, ours: program === "ours" }
+    ? { account, engineId, key, ours: program === "ours", proof }
     : null;
 }
 
-const isEngine = (said: KnownEngine, known: KnownEngine): boolean =>
-  said.engineId === known.engineId && said.key === known.key;
+/** The key's part of a known-hosts line, as an engine names the keys of its computer. */
+const keyIn = (line: string) => line.split(" ").slice(1, 3).join(" ");
+
+/**
+ * Why that isn't the computer of the engine `known`, or the lines of `keys` that its engine signed for,
+ * with `word` made for this connection.
+ */
+function proven(
+  said: Said,
+  known: KnownEngine,
+  word: string,
+  keys: readonly string[],
+  signed: Signed,
+): readonly string[] | "key-changed" | "other-program" | "unproven" {
+  if (said.engineId !== known.engineId || said.key !== known.key) return "key-changed";
+  if (!said.ours) return "other-program";
+  const { engineId, key, deviceId } = known;
+  const named = signed(said.proof, { engineId, key, deviceId, word }) ?? [];
+  const its = keys.filter((line) => named.includes(keyIn(line)));
+  return its.length > 0 ? its : "unproven";
+}
 
 const keyChanged = (stderr: string): boolean => {
   const failure = sshFailure(stderr);
   return "hostKey" in failure && failure.hostKey === true;
 };
 
+/** One line of a known host: its name or hash, and one key. A line with a marker has more. */
+const KNOWN_LINE = /^(@\S+ )?(\S+ \S+ [A-Za-z0-9+/]+={0,2})(?:\s.*)?$/;
+
 /**
- * Whether `name` leads to the computer of the engine `known`, and the account `ssh` signs in as
- * there. `program`: what a step would run there, as that engine says. `key-changed`: another host key,
- * or another engine. `other-program`: it isn't the program the app installs there.
+ * The lines the person's known hosts have for `box`, each with one key and none that was taken back.
+ * `unproven`: it is known another way, by an authority's key or one a program gives. Every file is read,
+ * as one may take back what another has.
+ */
+async function keysKnown(
+  box: Box,
+  signal: StopSignal | undefined,
+): Promise<readonly string[] | "unproven" | "failed"> {
+  const settings = await settingsOf(box, signal);
+  if (settings === null) return "failed";
+  if (!settings.plainKeys) return "unproven";
+  const { host, port } = lookedUpAs(settings);
+  const found: { marker: string; line: string }[] = [];
+  for (const file of settings.knownHostsFiles) {
+    const held = await box.known(host, port, [file], callOptions(KNOWN_TIMEOUT_MS, signal));
+    if (!isWhole(held) || held.code > 1) return "failed";
+    if (held.code === 1) continue;
+    for (const each of held.stdout.split(/\r?\n/)) {
+      const [, marker = "", line] = KNOWN_LINE.exec(each) ?? [];
+      if (line !== undefined && !each.startsWith("#")) found.push({ marker, line });
+    }
+  }
+  if (found.length === 0) return "failed";
+  const revoked = found
+    .filter(({ marker }) => marker === "@revoked ")
+    .map(({ line }) => keyIn(line));
+  const lines = found
+    .filter(({ marker, line }) => marker === "" && !revoked.includes(keyIn(line)))
+    .map(({ line }) => line);
+  return lines.length > 0 ? lines : "unproven";
+}
+
+/**
+ * Whether `name` leads to the computer of the engine `known`, the account `ssh` signs in as there, and
+ * the known-hosts lines a password's connection takes. `program`: what a step would run there, as that
+ * engine says. `word`: made for this look alone. `key-changed`: another host key, or another engine.
+ * `other-program`: it isn't the program the app installs there. `unproven`: nothing shows that this is
+ * that engine's own computer.
  */
 export async function whoIsThere(
   transport: Transport,
   name: string,
   known: KnownEngine,
   program: string,
-  signal?: StopSignal,
+  { word, signed, signal }: { word: string; signed: Signed; signal?: StopSignal },
 ): Promise<
-  { kind: "there"; account: string } | { kind: "key-changed" | "other-program" | "failed" }
+  | { kind: "there"; account: string; keys: readonly string[] }
+  | { kind: "key-changed" | "other-program" | "unproven" | "failed" }
 > {
   const box = boxNamed(transport, name);
-  if (box === null) return { kind: "failed" };
-  const answer = await box.run(
-    scriptCommand(WHO_SCRIPT, [program]),
-    callOptions(STATUS_TIMEOUT_MS, signal),
-  );
+  if (box === null || !isWord(word) || !isDeviceId(known.deviceId)) return { kind: "failed" };
+  const keys = await keysKnown(box, signal);
+  if (typeof keys === "string") return { kind: keys };
+  const answer = await box.run(scriptCommand(WHO_SCRIPT, [program, word, known.deviceId]), {
+    ...callOptions(STATUS_TIMEOUT_MS, signal),
+    keys,
+  });
   if (!isWhole(answer)) return { kind: "failed" };
   if (answer.code === SSH_FAILED)
     return { kind: keyChanged(answer.stderr) ? "key-changed" : "failed" };
   const said = whoSaid(answer.stdout);
   if (said === undefined || said === null) return { kind: "failed" };
-  if (!isEngine(said, known)) return { kind: "key-changed" };
-  return said.ours ? { kind: "there", account: said.account } : { kind: "other-program" };
+  const its = proven(said, known, word, keys, signed);
+  return typeof its === "string"
+    ? { kind: its }
+    : { kind: "there", account: said.account, keys: its };
 }
 
 /** One step, for one run. */
@@ -128,17 +229,20 @@ export interface AdministratorStep<T> {
 
 /**
  * Why a step did nothing. `unasked`: `sudo` there asked for no password, and none was sent.
- * `asks-more`: it wanted something other than that password, or more than it. `key-changed`: another
- * host key, engine or account answered, and it was sent nothing. `other-program`: nor was it where the
- * program isn't the one the app installs.
+ * `asks-more`: it wanted something other than that password, or more than it. `cant-tell`: what it
+ * wanted can't be told, and none was sent. `key-changed`: another host key, engine or account answered,
+ * and it was sent nothing. `other-program`: nor was it where the program isn't the one the app
+ * installs, and `unproven`: nor where nothing showed that this is that engine's own computer.
  */
 export type StepFailed =
   | "wrong"
   | "not-administrator"
   | "asks-more"
+  | "cant-tell"
   | "unasked"
   | "key-changed"
   | "other-program"
+  | "unproven"
   | "stopped"
   | "failed";
 
@@ -158,13 +262,20 @@ const CANNOT_ASK = ["must have a tty", "terminal is required", "password is requ
 const holds = (text: string, phrases: readonly string[]) =>
   phrases.some((phrase) => text.includes(phrase));
 
-/** The line for the shell there. */
-export const administratorLine = (words: readonly string[], question: string): string =>
-  scriptCommand(ADMINISTRATOR_SCRIPT, [question, ...words]);
+/** The line for the shell there: `words`, the program first, run once it was told `word`. */
+export const administratorLine = (
+  [program = "", ...words]: readonly string[],
+  word: string,
+  deviceId: string,
+): string => scriptCommand(ADMINISTRATOR_SCRIPT, [program, word, deviceId, ...words]);
+
+/** The last line of what was printed, still without its end. */
+const lastLine = (text: string) => text.slice(text.lastIndexOf("\n") + 1);
 
 /**
- * Runs `step` on `name`, once it says it is `known`. `password`: its bytes with the line's end, used once. `question`: made for
- * this run, of letters, digits and `-` alone. `allowed`: whether the person still waits for it.
+ * Runs `step` on `name`, once it has shown to be `known`. `password`: its bytes with the line's end,
+ * used once. `word`: made for this run alone. `allowed`: whether the person still waits for it. `on`: told
+ * as the password goes, and once `sudo` has taken it and runs the step.
  */
 export async function asAdministrator<T>(
   ssh: Talks,
@@ -173,85 +284,99 @@ export async function asAdministrator<T>(
   {
     known,
     password,
-    question,
+    word,
+    signed,
     allowed,
+    on,
     signal,
   }: {
     known: KnownThere;
     password: Uint8Array;
-    question: string;
+    word: string;
+    signed: Signed;
     allowed: () => boolean;
+    on?: (what: "given" | "accepted") => void;
     signal?: StopSignal;
   },
 ): Promise<StepEnd<T>> {
-  if (!isName(name) || !/^[a-z0-9-]{16,}$/.test(question)) return { kind: "failed" };
-  /** Whose turn it is: `sudo`'s before the password and after it, then the step's. */
+  if (!isName(name) || !isWord(word) || !isDeviceId(known.deviceId)) return { kind: "failed" };
+  /** Whose turn it is: the computer's to show itself, `sudo`'s before the password and after it, the step's. */
   const now: {
-    at: "start" | "password" | "step";
+    at: "who" | "start" | "password" | "step";
     over: StepFailed | "done" | "asked-again" | null;
-  } = { at: "start", over: null };
+  } = { at: "who", over: null };
   const over = (how: NonNullable<typeof now.over>): Say => {
     now.over = how;
     return { end: true };
   };
-  /** How much of its errors there was when `sudo` asked. */
-  let askedAt = 0;
+  /** How much of its errors there was when `sudo` was told to run, and then when it had the password. */
+  let from = 0;
   const hears: Parameters<Talks["talk"]>[2]["hears"] = ({ stdout, stderr, quiet }) => {
     if (now.over !== null) return {};
     if (!step.sent && !allowed()) return over("stopped");
-    const opened = stdout.indexOf(step.opens);
-    // A question waits at the end of what was printed; a shell that prints its commands goes on.
-    const sudoAsks = stderr.endsWith(question);
-    /** A question ends no line. One that isn't ours is told nothing, once it surely is one. */
-    const another = (): Say => {
-      if (sudoAsks || /(^|\n)\s*$/.test(stderr.slice(askedAt))) return {};
-      return quiet ? over("asks-more") : { quietMs: QUESTION_MS };
-    };
-    if (now.at === "start") {
-      // It runs with no password asked: what is sent now would not go to `sudo`.
-      if (opened !== -1) return over("unasked");
+    if (now.at === "who") {
       const who = whoSaid(stdout);
       if (who === undefined) return {};
-      if (who === null || !isEngine(who, known) || who.account !== known.account)
-        return over("key-changed");
-      if (!who.ours) return over("other-program");
-      if (!sudoAsks) return another();
+      if (who === null || who.account !== known.account) return over("key-changed");
+      const its = proven(who, known, word, known.keys, signed);
+      if (typeof its === "string") return over(its);
+      // `ssh` took one of these: each has to be a key of that engine's computer.
+      if (its.length !== known.keys.length) return over("unproven");
+      now.at = "start";
+      from = stderr.length;
+      return { send: `${word}\n` };
+    }
+    const opened = stdout.indexOf(step.opens);
+    if (now.at !== "step" && opened === -1) {
+      const since = stderr.slice(from);
+      // The script ends whatever line stood there before `sudo` runs: until then nothing is `sudo`'s.
+      if (now.at === "start" && !since.includes("\n")) return {};
+      const line = lastLine(since);
+      if (line.trim() === "") return {};
+      // A question ends no line, and may come in parts.
+      if (!quiet) return { quietMs: QUESTION_MS };
+      if (now.at === "password")
+        // One try for each password given: `sudo` hears no second one.
+        return over(line === ASKS_PASSWORD ? "asked-again" : "asks-more");
+      if (line !== ASKS_PASSWORD) return over(line === CANT_TELL ? "cant-tell" : "asks-more");
       now.at = "password";
-      askedAt = stderr.length;
+      from = stderr.length;
+      on?.("given");
       return { send: password };
     }
+    // It runs with no password asked: what is sent now would not go to `sudo`.
+    if (now.at === "start") return over("unasked");
     if (now.at === "password") {
-      // One try for each password given: `sudo` hears no second one.
-      if (sudoAsks && stderr.length > askedAt) return over("asked-again");
-      if (opened === -1) return stderr.length > askedAt ? another() : {};
       now.at = "step";
+      on?.("accepted");
     }
     const lines = stdout.slice(opened + step.opens.length).split("\n");
     lines.pop();
     const say = step.hears(lines);
     return say.end ? over("done") : say;
   };
-  const { code, stderr, timedOut } = await ssh.talk(name, administratorLine(step.words, question), {
+  const line = administratorLine(step.words, word, known.deviceId);
+  const { code, stderr, timedOut } = await ssh.talk(name, line, {
     timeoutMs: STEP_MS,
+    keys: known.keys,
     ...(signal && { signal }),
     hears,
   });
+  const given = now.at === "password" || now.at === "step";
   const failed = (kind: StepFailed): StepEnd<T> =>
-    kind === "asks-more" ? { kind, given: now.at !== "start" } : { kind };
+    kind === "asks-more" ? { kind, given } : { kind };
   // Asked again after a wrong password, `sudo` says that it was wrong. Without that it is another
-  // question, in the words of the first only because `sudo` there puts them in place of every one
-  // (`passprompt_override`).
+  // question, in the words of the first.
   if (now.over === "asked-again") return failed(holds(stderr, WRONG) ? "wrong" : "asks-more");
   if (now.over !== null && now.over !== "done") return failed(now.over);
   const answer = now.at === "step" ? step.answer() : null;
   if (answer !== null) return { kind: "answered", answer };
   if (now.at === "step") return { kind: allowed() ? "failed" : "stopped" };
   if (!allowed()) return { kind: "stopped" };
-  if (now.at === "start" && code === SSH_FAILED)
-    return { kind: keyChanged(stderr) ? "key-changed" : "failed" };
+  if (now.at === "who")
+    return { kind: code === SSH_FAILED && keyChanged(stderr) ? "key-changed" : "failed" };
   if (holds(stderr, CANNOT_ASK)) return failed("asks-more");
-  if (now.at === "password" && holds(stderr, NOT_ADMINISTRATOR))
-    return { kind: "not-administrator" };
-  if (now.at === "password" && holds(stderr, WRONG)) return { kind: "wrong" };
+  if (given && holds(stderr, NOT_ADMINISTRATOR)) return { kind: "not-administrator" };
+  if (given && holds(stderr, WRONG)) return { kind: "wrong" };
   return failed(timedOut ? "asks-more" : "failed");
 }

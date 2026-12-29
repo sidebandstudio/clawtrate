@@ -42,6 +42,12 @@ export interface RunOptions extends CallOptions {
    * declared yet.
    */
   readonly input?: string;
+  /**
+   * Known-hosts lines, as `ssh-keygen -F` gave them for this computer: `ssh` takes a key in one of
+   * these and no other. They go first, in a file of the call's own (`SSH_KEYS_ONLY_OPTIONS`), so what
+   * the person's known hosts come to hold meanwhile counts for nothing.
+   */
+  readonly keys?: readonly string[];
 }
 
 /**
@@ -105,6 +111,17 @@ export const SSH_SAFE_OPTIONS = [
   "VerifyHostKeyDNS=no",
   "-o",
   "NoHostAuthenticationForLocalhost=no",
+] as const;
+
+/**
+ * On a call with `keys` only, first of all, with `UserKnownHostsFile=<the file with them>`: no other
+ * file and no address of its own counts for the host.
+ */
+export const SSH_KEYS_ONLY_OPTIONS = [
+  "-o",
+  "GlobalKnownHostsFile=/dev/null",
+  "-o",
+  "CheckHostIP=no",
 ] as const;
 
 /**

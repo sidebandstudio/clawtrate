@@ -584,7 +584,7 @@ describe("several computers", () => {
     await addMachine(runtime, "box");
     const homeId = idOf(runtime, "box");
     const on = runtime.devicesOn()!;
-    // Its key is the one its connection proved, which a password for it is held against.
+    // Its key is the one kept from its pairing, which a password for it is held against.
     expect(on.client.engineKey).toEqual(expect.any(String));
     expect(on.ssh).toEqual({ homeId, name: "box", key: on.client.engineKey });
     const mark = async (client: EngineClient, deviceId: string) => {

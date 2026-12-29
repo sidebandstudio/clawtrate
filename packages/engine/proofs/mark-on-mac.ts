@@ -44,6 +44,7 @@ import {
 } from "../../../apps/desktop/src/main/machines/transport.ts";
 import type { Talks } from "../../machines/src/administrator.ts";
 import { markLine, markStep } from "../../machines/src/mark.ts";
+import { scriptCommand } from "../../machines/src/scripts.ts";
 import { MARK_WORDS } from "../src/devices/mark-words.ts";
 
 /** The administrator the engine runs as, made for this run. */
@@ -133,6 +134,9 @@ async function must(what: string, running: Promise<Ran>): Promise<string> {
   return stdout;
 }
 
+/** This Mac's own SSH keys, as the known hosts have them: the app's connections here take no other. */
+let hostLines: string[] = [];
+
 /** The runner's account runs `sudo` without a password; the one made here must not. */
 const asRoot = (args: readonly string[], input?: string) =>
   run("/usr/bin/sudo", ["-n", ...args], input);
@@ -214,6 +218,7 @@ async function remoteLogin(): Promise<void> {
   mkdirSync(mine, { recursive: true, mode: 0o700 });
   const hostKeys = await must("reading the host's key", run("/usr/bin/ssh-keyscan", ["localhost"]));
   appendFileSync(join(mine, "known_hosts"), hostKeys, { mode: 0o600 });
+  hostLines = hostKeys.split("\n").filter((line) => line !== "" && !line.startsWith("#"));
   appendFileSync(
     join(mine, "config"),
     `\nHost localhost\n  User ${ACCOUNT}\n  IdentityFile ${key}\n  IdentitiesOnly yes\n`,
@@ -430,13 +435,17 @@ async function marking(device: EngineClient, password: string): Promise<void> {
 
 const QUESTION_FOLDER = "/Library/markproof";
 const QUESTION_MODULE = `${QUESTION_FOLDER}/pam_markproof.so`;
-/** A sign-in module that asks for a code, and takes none. */
+const SUDO_RULES = `/etc/sudoers.d/zz-${ACCOUNT}-asks`;
+/** A sign-in module that asks for a code, or given `card` for a smart card's PIN, and takes none. */
 const QUESTION_SOURCE = `
 #include <security/pam_appl.h>
 #include <security/pam_modules.h>
 #include <stdlib.h>
+#include <string.h>
 PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pam, int flags, int argc, const char **argv) {
-  const struct pam_message question = { PAM_PROMPT_ECHO_OFF, "Verification code: " };
+  const int card = argc > 0 && strcmp(argv[0], "card") == 0;
+  const struct pam_message question = {
+    PAM_PROMPT_ECHO_OFF, card ? "Enter PIN for '${ACCOUNT}': " : "Verification code: " };
   const struct pam_message *questions = &question;
   const struct pam_conv *talk = NULL;
   struct pam_response *answer = NULL;
@@ -478,17 +487,95 @@ async function makeQuestion(): Promise<void> {
  * What `sudo` asks that one account from now on: this Mac's own sign-in modules, with the code before
  * or after them. In a list of its own, so the runner's own `sudo` stays as it is.
  */
-async function sudoAsks(code: "first" | "after", override = false): Promise<void> {
+async function sudoAsks(
+  code: "first" | "after" | "card first" | "nothing more",
+  override = false,
+): Promise<void> {
   const lines = readFileSync("/etc/pam.d/sudo", "utf8").trimEnd().split("\n");
   const auth = (line: string) => line.startsWith("auth");
-  const at = code === "first" ? lines.findIndex(auth) : lines.findLastIndex(auth) + 1;
+  const at = code === "after" ? lines.findLastIndex(auth) + 1 : lines.findIndex(auth);
   hold(lines.some(auth), "this Mac's sudo has no sign-in modules of its own");
-  lines.splice(at, 0, `auth required ${QUESTION_MODULE}`);
+  const module = `auth required ${QUESTION_MODULE}${code === "card first" ? " card" : ""}`;
+  if (code !== "nothing more") lines.splice(at, 0, module);
   await rootWrites("listing the module", `/etc/pam.d/${ACCOUNT}`, `${lines.join("\n")}\n`);
   const rules = [`pam_service=${ACCOUNT}`, ...(override ? ["passprompt_override"] : [])];
-  const file = `/etc/sudoers.d/zz-${ACCOUNT}-asks`;
+  const file = SUDO_RULES;
   await rootWrites("having sudo ask for a code", file, `Defaults:${ACCOUNT} ${rules.join(", ")}\n`);
   await must("checking sudo's rules", asRoot(["/usr/sbin/visudo", "-cf", file]));
+}
+
+/** Given to `sudo` as its prompt: with a space at its end, which macOS's own question has not. */
+const OWN_PROMPT = "Password: ";
+const ASKED_MS = 1_000;
+
+/**
+ * What `sudo` asks there first, over the app's own way in, once nothing more came for `ASKED_MS`, and
+ * the pieces it came in. `password` goes for exactly "Password:", and to nothing else.
+ */
+async function sudoFirstAsks(
+  password: string,
+  language = "C",
+): Promise<{ asked: string; pieces: string[]; ran: boolean; sent: number }> {
+  const env = { HOME: homedir(), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+  const talks = machineTalks({ env, home: homedir() });
+  const script = `echo >&2; exec /usr/bin/env LANG=${language} LC_ALL=C SUDO_PROMPT="${OWN_PROMPT}" /usr/bin/sudo -k -S /bin/echo it ran`;
+  const pieces: string[] = [];
+  let [asked, before, sent]: [string | null, string, number] = [null, "", 0];
+  const { stdout } = await talks.talk("localhost", scriptCommand(script, []), {
+    timeoutMs: WAIT_MS,
+    keys: hostLines,
+    hears({ stderr, quiet }) {
+      if (asked !== null) return {};
+      if (stderr !== before) pieces.push(stderr.slice(before.length));
+      before = stderr;
+      if (quiet !== true) return { quietMs: ASKED_MS };
+      const words = stderr.slice(stderr.lastIndexOf("\n") + 1);
+      // It hasn't begun yet.
+      if (words === "") return {};
+      asked = words;
+      if (asked !== "Password:") return { end: true };
+      sent += 1;
+      return { send: Buffer.from(`${password}\n`), end: true };
+    },
+  });
+  return { asked: asked ?? "", pieces, ran: stdout.includes("it ran"), sent };
+}
+
+/**
+ * The rule the app's sheet rests on (`use_pam_prompt` of `sudo`'s auth/pam.c): given a prompt that is
+ * itself "Password: ", `sudo` shows what a sign-in module asks in that module's own words, and its
+ * own prompt only where an administrator set `passprompt_override`. The space tells the two apart.
+ */
+async function sudoInItsModulesWords(password: string): Promise<void> {
+  const shows = async (what: string, words: string, language?: string) => {
+    const { asked, pieces, ran, sent } = await sudoFirstAsks(password, language);
+    said(`${what}: ${JSON.stringify(asked)}, in the pieces ${JSON.stringify(pieces)}`);
+    hold(
+      asked === words,
+      `${what}: sudo asked ${JSON.stringify(asked)}, not ${JSON.stringify(words)}`,
+    );
+    const isOurs = words === "Password:";
+    hold(sent === (isOurs ? 1 : 0) && ran === isOurs, `${what}: ${sent} sent, and it ran: ${ran}`);
+    proved(what);
+  };
+  await makeQuestion();
+  await shows("as this Mac is, sudo asks for the password in its module's words", "Password:");
+  await shows("and in no other language", "Password:", "de_DE.UTF-8");
+  await sudoAsks("nothing more", true);
+  await shows("with passprompt_override it shows the prompt it was given", OWN_PROMPT);
+  await sudoAsks("first");
+  await shows("a code asked for first is shown as that", "Verification code: ");
+  await sudoAsks("first", true);
+  await shows(
+    "with passprompt_override that code has the given prompt, not a password's",
+    OWN_PROMPT,
+  );
+  await sudoAsks("card first");
+  await shows("a smart card's PIN is shown as that", `Enter PIN for '${ACCOUNT}': `);
+  await sudoAsks("card first", true);
+  await shows("and with passprompt_override has the given prompt", OWN_PROMPT);
+  // What follows starts from this Mac as it was.
+  await must("sudo as it was", asRoot(["/bin/rm", SUDO_RULES, `/etc/pam.d/${ACCOUNT}`]));
 }
 
 async function markingInTheApp(
@@ -497,7 +584,7 @@ async function markingInTheApp(
   password: string,
 ): Promise<void> {
   const env = { HOME: homedir(), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
-  const talks = machineTalks({ env });
+  const talks = machineTalks({ env, home: homedir() });
   let [passwords, shown, processes] = [0, "", ""];
   const ssh: Talks = {
     talk: (name, command, call) =>
@@ -522,7 +609,7 @@ async function markingInTheApp(
   const status = await must("status", asPerson([LAUNCHER, "status", "--json"]));
   const { key } = JSON.parse(status) as { key?: unknown };
   hold(typeof engineId === "string" && typeof key === "string", "the engine says no id or no key");
-  const engine = { engineId, key };
+  const engine = { engineId, key, deviceId };
   const isMine = async () =>
     ((await device.call("device.owner.get", {})) as { mine: boolean }).mine;
 
@@ -532,13 +619,18 @@ async function markingInTheApp(
   const found = await steps.look("localhost", engine, LAUNCHER);
   hold(found.kind === "there", `the engine isn't found over ssh: ${found.kind}`);
   hold(found.account === ACCOUNT, "ssh signs in as another account");
-  proved("over ssh it is the engine that is known, and its program is the installed one");
+  proved(
+    "over ssh the engine that is known signs for this Mac's SSH keys, and its program is the installed one",
+  );
+  const others = await steps.look("localhost", { ...engine, deviceId: "another" }, LAUNCHER);
+  hold(others.kind === "unproven", `the engine signs for a device it doesn't know: ${others.kind}`);
+  proved("the engine signs for no device but one it can mark");
 
   const codes: string[] = [];
   /** One press with `typed`: how it ended, and how often a password was sent. */
   const press = async (typed: string, steps: ReturnType<typeof newSteps>) => {
     [passwords, shown] = [0, ""];
-    const known = { ...engine, account: found.account };
+    const known = { ...engine, account: found.account, keys: found.keys };
     const make = async () => {
       const { code, program, name } = (await device.call("device.owner.ask", {})) as Record<
         string,
@@ -585,7 +677,8 @@ async function markingInTheApp(
   await ends(password, "asks-more", 1, after, held);
   await ends(password, "locked", 0, "and the next press sends it nothing", held);
   await sudoAsks("after", true);
-  await ends(password, "asks-more", 1, "nor one that asks for it in the words of the first");
+  const same = "one that puts the same words over every question is sent nothing";
+  await ends(password, "cant-tell", 0, same);
 
   hold(processes.includes("pair --mine"), "the list of processes was not read while sudo ran");
   const log = await must(
@@ -623,6 +716,7 @@ async function main(): Promise<void> {
     const password = masked(`p${randomBytes(18).toString("hex")}`);
     await makeAdministrator(password);
     await remoteLogin();
+    await sudoInItsModulesWords(password);
     const { device, id } = await pairDevice(await startEngine(tarball));
     await marking(device, password);
     await device.call("device.owner.drop", {});

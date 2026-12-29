@@ -105,6 +105,8 @@ export function ownMarkHost(
   let latest: Request | null = null;
   /** The computer whose password is asked for now. */
   let asking: Asking | null = null;
+  /** How often it was called off: a look under way then leads to no question. */
+  let stops = 0;
 
   /** Where this app is a device, connected; null on this computer's own engine. */
   const here = (): Here | null => {
@@ -298,7 +300,8 @@ export function ownMarkHost(
       const { homeId: id, name, key } = was?.at.ssh ?? {};
       if (!caller() || was === null || !steps || id !== homeId) return { kind: "failed" };
       if (name === undefined || key === undefined) return { kind: "failed" };
-      const { client } = was.at;
+      const before = stops;
+      const { client, self } = was.at;
       let answer: Record<string, unknown>;
       try {
         answer = fieldsOf(await client.call("device.owner.get", {}));
@@ -311,12 +314,14 @@ export function ownMarkHost(
       const engineId = client.state.connection.gatewayId;
       if (mine !== false || terminal !== "yes" || !isEngineProgram(program) || !engineId)
         return { kind: "failed" };
-      const found = await steps.look(name, { engineId, key }, program);
-      if (!caller() || !still(was)) return { kind: "failed" };
+      if (self === null) return { kind: "failed" };
+      const engine = { engineId, key, deviceId: self };
+      const found = await steps.look(name, engine, program);
+      if (!caller() || !still(was) || stops !== before) return { kind: "failed" };
       if (found.kind !== "there") return found;
-      const { account } = found;
+      const { account, keys } = found;
       const sends = answer.sends === true;
-      const looked = { was, homeId, name, known: { engineId, key, account }, sends };
+      const looked = { was, homeId, name, known: { ...engine, account, keys }, sends };
       // Looked at again while the sheet is open: the same sheet goes on.
       if (asking?.open && asking.homeId === homeId && still(asking.was))
         Object.assign(asking, looked);
@@ -333,6 +338,7 @@ export function ownMarkHost(
       return tryWith(asking, caller, steps.there, password);
     },
     stop() {
+      stops += 1;
       steps?.stop();
       asking?.end("replaced");
     },

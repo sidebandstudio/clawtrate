@@ -31,7 +31,7 @@ import {
   type Machine,
 } from "./MachinesSection.tsx";
 import { CodePanel, MarkSheet, type Sheet } from "./OwnMark.tsx";
-import { OWN_MARK_WORDS as W } from "./own-mark-words.ts";
+import { leavesOtherWays, OWN_MARK_WORDS as W } from "./own-mark-words.ts";
 import { PAIRED_WORDS } from "./paired-device-words.ts";
 
 type State = Pick<ClawtrateState, "connection" | "discovery">;
@@ -159,12 +159,12 @@ export function useMarkCode(connection: State["connection"], on: boolean) {
       if (mine !== asked.current) return;
       setMaking(false);
       setShown(
-        answer.kind === "asks" || answer.kind === "other-program"
+        answer.kind === "asks" || leavesOtherWays(answer.kind)
           ? { kind: "offered" }
           : { kind: "offered", why: answer.kind },
       );
       if (answer.kind === "asks") setSheet({ asks: answer, homeId });
-      else if (answer.kind === "other-program") setSheet({ tried: answer.kind });
+      else if (leavesOtherWays(answer.kind)) setSheet({ tried: answer.kind });
     },
     [bridge],
   );
