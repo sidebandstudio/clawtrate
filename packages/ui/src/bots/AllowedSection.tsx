@@ -235,7 +235,8 @@ export function AllowedSection({
               <p className="b-hint">{allowedDecides(decides)}</p>
             )}
             {errorOf(bot) !== undefined && (
-              <p className="b-field-error" role="alert">
+              // What Mac access says is announced as it is.
+              <p className="b-field-error" role={error?.bot === here(bot.id) ? "alert" : undefined}>
                 {errorOf(bot)}
               </p>
             )}

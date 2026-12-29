@@ -441,6 +441,8 @@ describe("#7303: a change of Mac access whose answer was lost", () => {
     );
     await shown.press(remove);
     expect(count(shown.text(), UNSURE)).toBe(1);
+    // It is announced, so the line itself isn't read out as well.
+    expect(tree!.root.findAll((node) => node.props.role === "alert")).toEqual([]);
     await shown.now([OFF], back());
     expect(shown.text()).not.toContain("Pip");
     expect(shown.said).toEqual([UNSURE, "Mac access off"]);
