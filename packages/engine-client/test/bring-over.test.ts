@@ -1,7 +1,7 @@
 // Bringing bots over through the client, from a made-up OpenClaw home in a temporary folder: the
 // homes and bots it reads, the run's progress in the state, the routines that come over paused by
 // their reason, the line where a main chat ends, and Undo.
-import { realpathSync } from "node:fs";
+import { realpathSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { avatarFor, choiceFromPicture, defaultAvatar } from "@clawtrate/core";
@@ -17,7 +17,7 @@ import { engine, peer, stamp, until } from "./engine.ts";
 /** A home's two bots brought over; `turns` scripts what their agent does when given a task. */
 async function broughtOver(turns: Parameters<typeof engine>[0] = []) {
   const made = makeHome();
-  const { address } = await engine(turns, {
+  const { address, home: engineHome } = await engine(turns, {
     importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
   });
   const me = await peer(address);
@@ -51,7 +51,7 @@ async function broughtOver(turns: Parameters<typeof engine>[0] = []) {
   await until(me.client, (state) => state.engineImport === undefined);
   const result = await me.apply({ type: "importResult", importId });
   expect(result.status).toBe("done");
-  return { me, home, importId, result, preview, made };
+  return { me, home, importId, result, preview, made, engineHome };
 }
 
 /** Pebble brought over, then a second run that adds two new chats, "Seven" and "Eight", to it. */
@@ -269,6 +269,36 @@ describe("bringing bots over through the client", () => {
       expect(me.sockets[0]!.sent.some((frame) => frame.kind === "bot.remove")).toBe(false);
       expect(me.client.bot(botId)?.status).toBe("ready");
     }
+  });
+
+  it("#7246: a restored original whose source belongs to a later import counts as kept", async () => {
+    const { me, home, importId, result } = await broughtOver();
+    const { source, botId } = result.bots[0]!;
+    if (botId === null) throw new Error("Missing imported bot");
+    await me.client.command("bot.remove", { botId });
+    await until(me.client, () => me.client.bot(botId)?.status === "removed");
+    await me.apply({ type: "importStart", home, bots: [source], agent: "codex" });
+    await until(me.client, (state) => state.engineImport === undefined);
+    await me.client.command("bot.restore", { botId });
+    await until(me.client, () => me.client.bot(botId)?.status === "ready");
+    expect(await me.apply({ type: "importUndo", importId, sources: [source] })).toEqual({
+      removed: 0,
+      notRemoved: 1,
+      unsure: 0,
+    });
+    expect(me.client.bot(botId)?.status).toBe("ready");
+  });
+
+  it("#7246: Undo counts a failed folder move as a bot kept", async () => {
+    const { me, engineHome, importId, result } = await broughtOver();
+    const { source, botId } = result.bots[0]!;
+    renameSync(join(engineHome, "bots", botId!), join(engineHome, "aside"));
+    expect(await me.apply({ type: "importUndo", importId, sources: [source] })).toEqual({
+      removed: 0,
+      notRemoved: 1,
+      unsure: 0,
+    });
+    expect(me.client.bot(botId!)?.status).not.toBe("removed");
   });
 
   it("#7246: an older engine stops Undo without a removal by id alone", async () => {

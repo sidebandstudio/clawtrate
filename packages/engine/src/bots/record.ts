@@ -2047,6 +2047,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /** The report of a bot's file work. Never refused, so the work is never run again. */
   "bot.settle"(state, command, newId) {
+    const { removalSequence, botId } = command.payload;
+    if (removalSequence !== undefined && state.bot(String(botId))?.botSequence !== removalSequence)
+      return NOTHING;
     const decided = catchUp(state, command, settle(state, command, newId));
     if ("refused" in decided) return decided;
     return { ...decided, events: [...decided.events, ...deletionLines(state, command, newId)] };

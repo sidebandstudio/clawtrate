@@ -553,6 +553,42 @@ it.each([
   },
 );
 
+it("#7246: a delayed Undo neither moves nor settles a replacement after closing sessions", async () => {
+  const path = recordPath();
+  const botsRoot = tempDir("bots-");
+  const record = testRecord(path, { botsRoot });
+  putBack(botsRoot, true);
+  const db = new DatabaseSync(path);
+  try {
+    commit(record, "bot.remove", { botId: BOT_ID }, "remove");
+    const effect = laneHeads(db)[0]!;
+    const removalSequence = record.view((s) => s.bot(BOT_ID)!.botSequence);
+    effect.payload.removalSequence = removalSequence;
+    let closes = 0;
+    const remove = botEffectHandlers(record, botsRoot, async () => {
+      closes++;
+      // The other device purged the bot and made another, even at the same clock time.
+      db.prepare("UPDATE bots SET bot_sequence = bot_sequence + 1, pending = 0 WHERE id = ?").run(
+        BOT_ID,
+      );
+    })["bot.remove"]!;
+    const result = await remove(effect);
+    expect(result?.payload).toMatchObject({ ok: false, removalSequence });
+    await remove(effect);
+    expect(closes).toBe(1);
+    expect(existsSync(join(botsRoot, BOT_ID, "bot.json"))).toBe(true);
+    commit(
+      record,
+      "bot.settle",
+      { botId: BOT_ID, work: "remove", ok: true, removalSequence },
+      "old-result",
+    );
+    expect(record.view((s) => s.bot(BOT_ID)?.status)).toBe("ready");
+  } finally {
+    db.close();
+  }
+});
+
 /** Run the queued move, leaving its report uncommitted as a crash would. */
 async function moveWithoutReport(
   path: string,

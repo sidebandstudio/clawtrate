@@ -834,16 +834,18 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     const bot = state.bot(botId);
     if (bot === undefined || bot.status === "removed") return NOTHING;
     const receipt = state.receipt(importCommandId(run.id, importBotKey(made.source)));
-    if (receipt?.kind !== "import.bot" || receipt.status !== "accepted" || receipt.made[0] !== botId)
-      return { refused: "That import made no such bot." };
     if (
-      bot.createdAt !== receipt.acceptedAt ||
-      bot.botSequence > receipt.resultSequence ||
-      state.botOfSource(made.source) !== botId
+      receipt?.kind !== "import.bot" ||
+      receipt.status !== "accepted" ||
+      receipt.made[0] !== botId
     )
+      return { refused: "That import made no such bot." };
+    if (bot.createdAt !== receipt.acceptedAt || bot.botSequence > receipt.resultSequence)
       return NOTHING;
+    if (state.botOfSource(made.source) !== botId)
+      return { refused: "That bot no longer belongs to this import." };
     if (state.botTurnRunning(botId)) return { refused: WORKING };
-    return removal(bot, command.at);
+    return removal(bot, command.at, { removalSequence: bot.botSequence });
   },
 
   /**

@@ -4079,6 +4079,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             const from = appOf(connection);
             if (from !== undefined) computerRequests?.heard(result.made, from);
           }
+          if (frame.kind === "import.undo.bot" && result.t === "result" && result.ok) {
+            return record.afterImportRemoval(frame.id, connection.gone.signal, (removed) =>
+              send(
+                connection,
+                removed
+                  ? result
+                  : {
+                      t: "result",
+                      id: frame.id,
+                      ok: false,
+                      reason: "The bot couldn't be removed.",
+                    },
+              ),
+            );
+          }
           send(connection, result);
         };
         // A move onto a machine is judged on its sign-ins as it says them now, so it looks first:

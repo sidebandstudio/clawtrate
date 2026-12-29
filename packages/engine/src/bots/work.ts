@@ -161,6 +161,9 @@ function report(
     const before = settingsBefore(effect.payload);
     const asked = {
       ...(work === "remove" && { removedBy: effect.payload.removedBy }),
+      ...(effect.payload.removalSequence !== undefined && {
+        removalSequence: effect.payload.removalSequence,
+      }),
       ...((work === "remove" || work === "purge") && { by: effect.payload.by }),
       ...(typeof requestId === "string" ? { requestId } : {}),
       // An undo's removal: its report marks the make's line undone.
@@ -347,7 +350,17 @@ export function botEffectHandlers(
     }),
     "bot.remove": report("remove", async (payload) => {
       const botId = text(payload, "botId");
+      const check = () => {
+        if (
+          payload.removalSequence !== undefined &&
+          record.view((state) => state.bot(botId)?.botSequence) !== payload.removalSequence
+        )
+          throw new BotError("not-found", "no such bot");
+      };
+      check();
       await closeBot(botId);
+      // Outside the failed-create cleanup: nothing of a replacement may be touched.
+      check();
       try {
         const { createdAt } = heldNow(botId);
         return { entry: removeBot(botsRoot, botId, payload.at as number, createdAt) };
