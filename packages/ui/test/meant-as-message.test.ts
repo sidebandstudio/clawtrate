@@ -357,6 +357,24 @@ it("#6328: an answer refused because its question closed is back as a message, a
   await on.end();
 });
 
+it("#5890: words for a question that takes only its choices are a message, and an answer refused with its question still open stays in the box", async () => {
+  const on = await box(asks(working, 3, "q1", { optionsOnly: true }));
+  await on.type("The north one");
+  expect([on.says(), on.sendName()]).toEqual([null, "Wait"]);
+  await on.enter();
+  expect(on.sent()).toMatchObject([{ type: "sendMessage", text: "The north one" }]);
+  await on.end();
+
+  // As an app from before the mark has it.
+  const older = await box(asked);
+  await older.type("The north one");
+  await older.enter();
+  expect(older.sent()).toMatchObject(ANSWER());
+  await older.refuse();
+  expect(older.value()).toBe("The north one");
+  await older.end();
+});
+
 it("#6328: it is a message also once the chat was left and opened again, and after a restart", async () => {
   // The question came while the chat was open, and while it wasn't.
   for (const first of [asked, working]) {

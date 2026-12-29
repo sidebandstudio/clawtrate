@@ -41,7 +41,7 @@ import { keyKindOf, workTogether } from "../key-files/index.ts";
 import { writtenIn } from "../moved-writer.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import { recheckFolder, type DirectRequest } from "../bots/work.ts";
-import { holdsCorrection, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
+import { holdsCorrection, takeIn, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
 import type { EngineRecord } from "../record.ts";
 import { isOffered, MODEL_TEXT_MAX_CHARS, type ReviewedStart } from "../wire/frames.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
@@ -847,6 +847,8 @@ export function importEffectHandlers(options: {
             folder.written = true;
             // The engine's own work, no change from outside: the next look starts again.
             record.keepLastLook(botId, null);
+            // Before anyone else writes in it, so what came over is told from what is added here.
+            takeIn(place, botId, file.name);
           } catch (error) {
             confirm();
             left(

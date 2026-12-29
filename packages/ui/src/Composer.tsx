@@ -69,6 +69,7 @@ import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx
 import { requireKeptEdit } from "./edit-waiting.ts";
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
+import { useAnswerMask } from "./answer-mask.tsx";
 import { useDraftsFull } from "./draft-copy.ts";
 import { NextRun } from "./NextRun.tsx";
 import {
@@ -333,15 +334,15 @@ const isLooking = (key: string) => [...looking].some((each) => draftHome(each) =
 /** The stand-ins whose conversation arrived in this window, each with that conversation's key. */
 const listedAs = new Map<string, string>();
 /**
+ * What words are said for, as Dictate is pressed: the question they are the secret answer to, and the
+ * one the box was for as it began, which words that find the box empty answer. Null for a message.
+ */
+type SaidFor = { answers: string | null; begun: string | null };
+/**
  * The recording that waits for a draft while its composer isn't drawn. One at most, as the host
  * holds one.
  */
-let keptRecording: {
-  home: string;
-  line: KeptLine;
-  answers: string | null;
-  begun: string | null;
-} | null = null;
+let keptRecording: ({ home: string; line: KeptLine } & SaidFor) | null = null;
 /** The composers drawn for each draft key, told when its words or tasks are written for them. */
 const draftReaders = new Map<string, Set<() => void>>();
 function onDraftWritten(key: string, read: () => void): () => void {
@@ -1529,11 +1530,13 @@ export function Composer({
   const speech = useSpeechOn(bridge.speech) ? bridge.speech : undefined;
   const [dictating, setDictating] = useState<DictationView>(OFF);
   const doneRef = useRef<HTMLButtonElement>(null);
-  // `begun`: the question the box was for as it began, which words that find the box empty answer.
   const dictatedAt = useRef({
     ...{ start: 0, end: 0, answers: null as string | null, begun: null as string | null },
     field: null as HTMLTextAreaElement | null,
   });
+  // The same of the recording that waits, which stays with it: a Dictate on this device meanwhile
+  // is for what is asked by then.
+  const recordedFor = useRef<SaidFor>({ answers: null, begun: null });
   // A queued Edit or a refused send can come back after listening starts. Move the selection
   // with the draft it belongs to, before a speech result or a task switch can use it.
   const restoreWords = useCallback(
@@ -1890,7 +1893,7 @@ export function Composer({
     if (keptRecording && draftHome(keptRecording.home) === draftHome(now.current)) {
       dictation.restore(keptRecording.line);
       const { answers, begun } = keptRecording;
-      at.current = { ...at.current, answers, begun };
+      recordedFor.current = { answers, begun };
       keptRecording = null;
     }
     return () => {
@@ -1902,8 +1905,7 @@ export function Composer({
         keptRecording = {
           home: listedAs.get(now.current) ?? now.current,
           line: left.kept,
-          answers: at.current.answers,
-          begun: at.current.begun,
+          ...recordedFor.current,
         };
       if (!words) return;
       const home = draftHome(now.current);
@@ -2036,14 +2038,13 @@ export function Composer({
   }, [onCall, dictation]);
   const callDisabled = call !== null && !onCall && (call.offer.disabled || !connected);
   const callReason = call?.offer.disabled ? call.offer.reason : null;
-  /** The words go where the caret is now, as the secret answer they are being said for, if any. */
-  const markCaret = (answers = secretNow.current) => {
+  /** The words go where the caret is now, as what they are said for. */
+  const markCaret = (said: SaidFor) => {
     const field = focusRef.current;
     dictatedAt.current = {
-      ...dictatedAt.current,
       start: field?.selectionStart ?? text.length,
       end: field?.selectionEnd ?? text.length,
-      answers,
+      ...said,
       field,
     };
   };
@@ -2057,8 +2058,12 @@ export function Composer({
       if (keptRecording) return setKeptElsewhere(true);
     }
     setKeptElsewhere(false);
-    markCaret();
-    dictatedAt.current.begun = draftAnswers(draftHome(draftNow.current));
+    const said = {
+      answers: secretNow.current,
+      begun: draftAnswers(draftHome(draftNow.current)),
+    };
+    markCaret(said);
+    if (!kept) recordedFor.current = said;
     dictation.clearLine();
     dictation.start();
   };
@@ -2175,6 +2180,12 @@ export function Composer({
   // Said from the moment its question goes, until the box is empty. While one still asks, whatever
   // keeps every message back is why Send waits.
   const secretTo = secretAnswerTo(draftKey);
+  // An answer can outlive its question, including after a refusal or Undo.
+  const privateAnswer = secretTo ?? secret;
+  const { mask, hide: hideAnswer } = useAnswerMask(
+    JSON.stringify([draftKey, secret, boxAsks, privateAnswer]),
+    answering || listening,
+  );
   const secretAsks = transcript?.questions.some(
     // On the engine only the run that asked takes it.
     ({ id, status, runId: by }) =>
@@ -2550,6 +2561,7 @@ export function Composer({
       if (how === "hold" && !quoteOnly && question !== null && handTo === null) {
         takeDraft();
         const words = text;
+        hideAnswer();
         setAnswering(true);
         setText("", { answers: null });
         const failed = await pressQuestion(
@@ -3016,6 +3028,7 @@ export function Composer({
       missingFiles,
       tokens,
       handTo,
+      hideAnswer,
       secretStays,
       linked,
       engine,
@@ -3273,10 +3286,14 @@ export function Composer({
     menuRows.rows !== null &&
     menuRows.loading;
   const pickerOpen =
+    privateAnswer === null &&
     picker !== null &&
     !queryTooLong &&
     (menuLoading || (menuRows !== null && menuRows.error !== null) || shownRows.length > 0);
   const watchCaret = (value: string, caret: number) => {
+    // A menu query goes to the engine. Undo may just have put a secret back, before the next render.
+    if (privateAnswer !== null || isSecretDraft(draftHome(draftNow.current)))
+      return setPicker(null);
     // An "@" query goes on past a space only while it continues the open "@" menu and the list may
     // still hold a match: before it is read, while it may hold more than was read, or while a row
     // read matches. A read that completed with nothing matching closes the menu, the words kept. A
@@ -4252,6 +4269,12 @@ export function Composer({
     [trigger],
   );
 
+  const answerMask = mask(
+    privateAnswer,
+    text,
+    undefined,
+    holding !== null ? holdingId : missingFiles.length ? missingId : undefined,
+  );
   const showMode = view.modeWord !== null && text.trim().length > 0 && handTo === null;
   const botsById = new Map(bots.map((each) => [each.id, each]));
   const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
@@ -4637,7 +4660,11 @@ export function Composer({
           )}
           {dictating.phase !== "off" && (
             <DictationBar
-              view={dictating}
+              view={
+                privateAnswer !== null || dictatedAt.current.answers !== null
+                  ? { ...dictating, words: "" }
+                  : dictating
+              }
               doneRef={doneRef}
               onDone={finishDictation}
               onDiscard={() => dictation?.discard()}
@@ -4673,9 +4700,7 @@ export function Composer({
               value={text}
               placeholder={fieldName}
               aria-label={fieldName}
-              aria-describedby={
-                holding !== null ? holdingId : missingFiles.length ? missingId : undefined
-              }
+              {...answerMask.field}
               data-testid="composer-input"
               readOnly={themeCommand.asking || undefined}
               onChange={(event) => {
@@ -4688,6 +4713,7 @@ export function Composer({
                 const over = selected.current?.of === text ? selected.current.from : null;
                 selected.current = null;
                 const how = (event.nativeEvent as InputEvent | undefined)?.inputType;
+                if (value === "") hideAnswer();
                 setText(value, {
                   answers: secretNow.current,
                   // Undo or Redo.
@@ -4704,7 +4730,7 @@ export function Composer({
                 if (picker) watchCaret(field.value, field.selectionStart ?? field.value.length);
               }}
               onBlur={() => setPicker(null)}
-              aria-autocomplete="list"
+              aria-autocomplete={privateAnswer === null ? "list" : undefined}
               aria-controls={pickerOpen ? "composer-menu" : undefined}
               aria-expanded={pickerOpen}
               aria-activedescendant={
@@ -4715,6 +4741,7 @@ export function Composer({
               onKeyDown={onFieldKey}
               onPaste={onPaste}
             />
+            {answerMask.control}
             {holding !== null && (
               <span id={holdingId} hidden>
                 {holding}
@@ -4919,7 +4946,7 @@ export function Composer({
                 openSettings={undefined}
                 again={kept.kept.sent}
                 onAgain={() => {
-                  markCaret(dictatedAt.current.answers ?? undefined);
+                  markCaret(recordedFor.current);
                   dictation?.again();
                 }}
                 onDiscard={() => dictation?.drop()}
