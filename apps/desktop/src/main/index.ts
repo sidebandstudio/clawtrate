@@ -91,7 +91,7 @@ import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
 import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
-import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
+import { applicationMenu, enableWindowCommands, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import {
   APPLICATIONS_PLACE,
@@ -660,6 +660,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   }
   rememberWindowBounds(win, boundsPath);
   if (process.platform === "darwin") {
+    enableWindowCommands(Menu.getApplicationMenu(), true);
     // A quit, an update, a start that isn't through, the Mac shutting down and a page that has gone
     // close it for real.
     win.on("close", (event) => {
@@ -692,6 +693,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   win.on("closed", () => {
     if (window !== win) return;
     window = null;
+    if (process.platform === "darwin") enableWindowCommands(Menu.getApplicationMenu(), false);
     putAway = false;
     dictation = undefined;
     serviceSettings = undefined;
@@ -1496,10 +1498,14 @@ async function startInterface(): Promise<void> {
   const menu = applicationMenu(
     process.platform,
     app.isPackaged,
-    (shortcut) => {
-      // A window put away takes no command, as none open would.
-      if (window && !window.isDestroyed() && !putAway)
-        window.webContents.send("clawtrate:shortcut", shortcut);
+    (shortcut, fromKey) => {
+      if (quitting || !window || window.isDestroyed()) return;
+      // An explicit menu choice brings the chat back. A key never acts on a window put away.
+      if (process.platform === "darwin" && (putAway || window.isMinimized())) {
+        if (fromKey) return;
+        bringForward();
+      }
+      window.webContents.send("clawtrate:shortcut", shortcut);
     },
     openExternally,
     () => {
@@ -1517,6 +1523,7 @@ async function startInterface(): Promise<void> {
     },
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
+  if (process.platform === "darwin") enableWindowCommands(Menu.getApplicationMenu(), false);
   // The window had no Undo of its own to run: the text undo the undo role would have done.
   ipcMain.on("clawtrate:undo-in-page", (event) => {
     if (window && !window.isDestroyed() && event.sender === window.webContents) event.sender.undo();
