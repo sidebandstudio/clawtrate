@@ -422,7 +422,10 @@ const WORDS = "kept/";
 export function keptWords(key: string): string {
   const [, at, words = ""] = /^(\d+) (.*)$/s.exec(readDraft(WORDS + key)) ?? [];
   if (Date.now() - Number(at) <= KEEP_WORDS_MS) return words;
-  if (at !== undefined) writeDraft(WORDS + key, "");
+  if (at !== undefined) {
+    if (drafts.has(WORDS + key)) discardShownWords(key);
+    else removeStoredDraft(WORDS + key, `${at} ${words}`);
+  }
   return "";
 }
 /** Keeps `words` under `key`, for 30 days at most from their last change; "" ends them. */
@@ -430,6 +433,24 @@ export function keepWords(key: string, words: string, memoryOnly = false): void 
   if (keptWords(key) !== words)
     writeDraft(WORDS + key, words && `${Date.now()} ${words}`, memoryOnly);
 }
+/** Remember exactly what this window showed, including an empty field. The timestamp
+ * belongs to that copy too. Another window can keep a different answer at the same key. */
+export function shownWords(key: string): string {
+  const at = WORDS + key;
+  if (!drafts.has(at)) drafts.set(at, readDraft(at));
+  return keptWords(key);
+}
+
+/** Clear this window's copy and only the matching stored one. */
+export function discardShownWords(key: string): void {
+  const at = WORDS + key;
+  const shown = drafts.get(at);
+  if (shown === undefined) return;
+  if (shown) removeStoredDraft(at, shown);
+  drafts.set(at, "");
+  keptAfterAll(at);
+}
+
 /** Whether these words were typed as a secret, even if the question is no longer shown. */
 export const isSecretWords = (key: string): boolean => isSecretDraft(WORDS + key);
 /** The keys words are kept under. Those past their time go: read as the app opens (`Shell`). */

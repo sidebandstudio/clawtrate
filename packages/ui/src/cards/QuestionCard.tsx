@@ -4,7 +4,12 @@
 // together, and the words, are in question-draft.ts, which the iPhone's card shares. An answer
 // or dismissal goes stamped with where the card was drawn (question-press.ts).
 
-import { questionKind, type QuestionCard as Question, type QuestionItem } from "@clawtrate/core";
+import {
+  isTerminal,
+  questionKind,
+  type QuestionCard as Question,
+  type QuestionItem,
+} from "@clawtrate/core";
 import { severalSentences } from "@clawtrate/engine/question-words";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCardEnv } from "./context.tsx";
@@ -162,9 +167,12 @@ function UnsentAnswer({ draftKey, card }: { draftKey: string; card: Question }) 
       if (!here) return;
       const drafts = keptDrafts.get(draftKey);
       if (!drafts) return setWords("");
+      // A reply can be lost after the engine recorded the typed text. An option's
+      // label alone never proves that the words in this field went.
+      const given = (card.raw as { answer?: { text?: string } | null } | null)?.answer?.text;
       const own = card.questions
         .map(({ id }) => draftOf(drafts, id).own)
-        .filter((text) => text.trim() !== "")
+        .filter((text) => text.trim() !== "" && text.trim() !== given)
         .join("\n\n");
       setWords(own);
       if (!own) keptDrafts.delete(draftKey);
@@ -180,8 +188,8 @@ function UnsentAnswer({ draftKey, card }: { draftKey: string; card: Question }) 
   if (hidden || !words) return null;
   const line =
     card.status === "answered"
-      ? "This question was answered on another device."
-      : env.runOf(card.runId)?.state === "stopped" || card.status === "cancelled"
+      ? "This question was answered."
+      : env.runOf(card.runId)?.state === "stopped"
         ? STOPPED
         : SECRET_WORDS.closed.title;
   return (
@@ -224,14 +232,27 @@ function UnsentAnswer({ draftKey, card }: { draftKey: string; card: Question }) 
   );
 }
 
-// Before the field disappears, give its keyboard to the transcript. Otherwise both the
-// card and the chat try to restore lost focus to the message box. A press here makes
-// the field read-only and keeps the usual return to the message box.
-function answerField(field: HTMLTextAreaElement | null) {
+// A key meant for the departing field must not reach the window's Send or Review
+// shortcut, even while this card's own Send is waiting for a reply.
+function answerField(field: HTMLDivElement | null) {
   if (!field) return;
   return () => {
-    if (!field.readOnly && field === document.activeElement)
-      field.closest<HTMLElement>(".transcript")?.focus({ preventScroll: true });
+    if (!field.contains(document.activeElement)) return;
+    const chat = field.closest<HTMLElement>(".transcript");
+    if (!chat) return;
+    chat.focus({ preventScroll: true });
+    if (document.activeElement !== chat) return;
+    const guard = (event: globalThis.KeyboardEvent) => {
+      if (
+        event.key === "Enter" ||
+        ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j")
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    chat.addEventListener("keydown", guard);
+    chat.addEventListener("blur", () => chat.removeEventListener("keydown", guard), { once: true });
   };
 }
 
@@ -256,11 +277,17 @@ export function QuestionCardView({
   const settled = useRef<HTMLElement>(null);
   const keptAt = card.status === "pending" ? null : draftKeyOf(env, card.id);
   useEffect(() => {
-    if (keptAt !== null) keptDrafts.delete(keptAt);
+    // A Brief or embedded request may draw the settled card before the chat does.
+    if (keptAt !== null && keptDrafts.isSecret(keptAt)) keptDrafts.delete(keptAt);
   }, [keptAt]);
 
   useLayoutEffect(() => {
-    if (wasPending.current && card.status !== "pending" && focusInside.current) {
+    if (
+      wasPending.current &&
+      card.status !== "pending" &&
+      focusInside.current &&
+      document.activeElement === document.body
+    ) {
       settled.current?.focus();
     }
     wasPending.current = card.status === "pending";
@@ -424,15 +451,17 @@ function PendingQuestion({
   const instant = answersAtOnce(items);
   // Only the run that asked takes a private answer: once it is over, the card takes none.
   const run = env.runOf(card.runId);
-  const over = secretOver(card, run);
   const draftKey = draftKeyOf(env, card.id);
+  // The receipt can clear storage while the editor still holds the words.
+  const [privateDraft, setPrivateDraft] = useState(() => keptDrafts.isSecret(draftKey));
+  const marked = items.some((item) => item.secret);
+  const stillPrivate = privateDraft && !marked;
+  const over = secretOver(card, run) || (stillPrivate && !!run && isTerminal(run.state));
   const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey) ?? {});
   const setDrafts = (next: Drafts) => {
-    keptDrafts.set(
-      draftKey,
-      next,
-      items.some((item) => item.secret),
-    );
+    const secret = (privateDraft || marked) && Object.values(next).some(({ own }) => own !== "");
+    setPrivateDraft(secret);
+    keptDrafts.set(draftKey, next, marked || secret);
     setDraftsState(next);
   };
   // Nothing takes what was typed for it then, so nothing holds it.
@@ -450,7 +479,7 @@ function PendingQuestion({
   // Why the last press wasn't taken, when core refused it without recording it on the card.
   const [refused, setRefused] = useState<Refusal | null>(null);
   const busy = card.submitting || pressing;
-  const { mask, hide } = useAnswerMask(draftKey, busy || readOnly || over);
+  const { mask, hide } = useAnswerMask(draftKey, busy || readOnly || over || stillPrivate);
 
   const ready = !over && readyToSend(items, drafts);
 
@@ -487,7 +516,10 @@ function PendingQuestion({
     // Choosing an option clears the typed answer; several answers toggle.
     if (item.secret) hide();
     const next = { ...drafts, [item.id]: chooseOption(item, draftFor(item.id), index) };
-    setDrafts(next);
+    // An instant choice goes straight to the engine. Saving it first would replace
+    // a different answer another window is typing.
+    if (instant) setDraftsState(next);
+    else setDrafts(next);
     setFocusIndex((current) => ({ ...current, [item.id]: index }));
     if (instant) submit(next);
   };
@@ -627,7 +659,11 @@ function PendingQuestion({
       )}
       {(over ? [] : items).map((item, number) => {
         const draft = draftFor(item.id);
-        const answer = mask(item.secret ? item.id : null, draft.own, several ? number : undefined);
+        const answer = mask(
+          item.secret || stillPrivate ? item.id : null,
+          draft.own,
+          several ? number : undefined,
+        );
         const focused = focusIndex[item.id] ?? draft.picked[0] ?? 0;
         const title = titleWords(card, item);
         return (
@@ -674,9 +710,13 @@ function PendingQuestion({
               ))}
             </ul>
             {item.allowsOther && !readOnly && (
-              <div className="own-answer" data-keeps-words="" onMouseDown={focusField}>
+              <div
+                ref={answerField}
+                className="own-answer"
+                data-keeps-words=""
+                onMouseDown={focusField}
+              >
                 <textarea
-                  ref={answerField}
                   {...answer.field}
                   rows={1}
                   aria-label={ownAnswerName(several, number)}
