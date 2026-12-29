@@ -179,6 +179,7 @@ it("#7165: a program that ends while Restart is asking failed, even if the app t
   await vi.waitFor(() => expect(first.given).toEqual(["Long work"]));
   first.engine.pauseRuns!(true, true);
   await first.say(first.two, "Hello");
+  first.engine.pauseRuns!(true, true); // A later question must still let an exit through.
   first.end();
   await rounds(first.peer);
   expect(first.given).toEqual(["Long work"]);

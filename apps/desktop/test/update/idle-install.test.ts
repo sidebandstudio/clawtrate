@@ -696,10 +696,58 @@ describe("#4317: the update service", () => {
         } else if (choice === "keep") {
           expect(steps).toEqual(["starts only", "asked", "let go", "installer"]);
         } else {
-          expect(steps).toEqual(["starts only", "asked", "paused", "installer"]);
+          expect(steps).toEqual([
+            "starts only",
+            "asked",
+            "starts only",
+            "installer",
+            "starts only",
+            "paused",
+          ]);
         }
       },
     );
+
+    it("#7165: ready checks the live engine even when the first look showed no work", async () => {
+      const { installer, handed } = macStandIn();
+      let ready = false;
+      const launch = installer.launch;
+      installer.launch = vi.fn<UpdateInstaller["launch"]>((...args) => {
+        ready = true;
+        return launch(...args);
+      });
+      const work = engine([task("running")]);
+      let current = engine([]);
+      const ask = vi.fn(() => "cancel" as const);
+      const phases: string[] = [];
+      const service = await waiting(installer, "darwin", {
+        pauseRuns: async (on, startsOnly) => {
+          phases.push(on ? (startsOnly ? "starts" : "full") : "release");
+          if (ready && on) current = work;
+        },
+      });
+      const { state, revision } = service.get();
+      if (state.kind !== "verified") throw new Error(state.kind);
+      await service.askRestart(
+        state.offerId,
+        revision,
+        restartQuestion(() => current, ask),
+      );
+      expect(handed).toEqual(["defer"]);
+      expect(ask).toHaveBeenCalledOnce();
+      expect(phases).toEqual(["starts", "starts", "starts", "release"]);
+    });
+
+    it("#7165: a live utility that cannot confirm the pause at native ready defers the quit", async () => {
+      const { installer, handed } = macStandIn();
+      const pauseRuns = vi.fn(
+        async (on: boolean) => !on || installer.launch.mock.calls.length === 0,
+      );
+      const service = await waiting(installer, "darwin", { pauseRuns });
+      await service.installIfIdle(async () => true, working);
+      expect(handed).toEqual(["defer"]);
+      expect(pauseRuns).toHaveBeenLastCalledWith(false);
+    });
 
     it.each(["keep", "cancel", "stop"] as const)(
       "#7165: when two questions outlast their pauses, the third bot gets a question too (%s)",
@@ -725,12 +773,17 @@ describe("#4317: the update service", () => {
         await running(1);
         const { installer, handed } = macStandIn();
         const shown: string[][] = [];
+        const queued = new Set<number>();
         const service = await waiting(installer, "darwin", {
           pauseRuns: async (on, startsOnly) => {
             // The bundled engine kept running while main was in the dialog.
+            if (on && !startsOnly) expect([shown.length, last]).toEqual([3, "stop"]);
             if (on) await running(Math.min(3, shown.length + 1));
             local.pauseRuns!(on, startsOnly);
-            if (on && shown.length < 3) await send(shown.length + 1);
+            if (on && shown.length < 3 && bots[shown.length + 1] && !queued.has(shown.length + 1)) {
+              queued.add(shown.length + 1);
+              await send(shown.length + 1);
+            }
           },
         });
         const { state, revision } = service.get();
@@ -760,7 +813,7 @@ describe("#4317: the update service", () => {
       const { installer, steps, pauseRuns, looks } = noted();
       const service = await waiting(installer, "darwin", { pauseRuns });
       await service.installIfIdle(looks, working);
-      expect(steps).toEqual(["look", "paused", "look", "installer"]);
+      expect(steps).toEqual(["look", "starts only", "look", "installer", "starts only", "paused"]);
     });
 
     it("#6079: a pressed Restart to Update pauses them too, with an installer that waits for the quit as on Windows, and a second press meanwhile lets none go", async () => {
@@ -795,11 +848,11 @@ describe("#4317: the update service", () => {
       const service = await waiting(held.installer, "darwin", { pauseRuns: held.pauseRuns });
       let looked = 0;
       await service.installIfIdle(async () => ++looked === 1, working);
-      expect(held.steps).toEqual(["paused", "let go"]);
+      expect(held.steps).toEqual(["starts only", "let go"]);
       // A run that went on as the update was handed over keeps the app open.
       working.mockReturnValueOnce(undefined).mockReturnValueOnce("keep");
       await service.installIfIdle(async () => true, working);
-      expect(held.steps.slice(2)).toEqual(["paused", "installer", "let go"]);
+      expect(held.steps.slice(2)).toEqual(["starts only", "installer", "starts only", "let go"]);
 
       const failing = noted("installer-failed");
       const next = await waiting(failing.installer, "darwin", { pauseRuns: failing.pauseRuns });
@@ -809,7 +862,7 @@ describe("#4317: the update service", () => {
         kind: "handoff-failed",
         reason: "installer-failed",
       });
-      expect(failing.steps).toEqual(["paused", "installer", "let go"]);
+      expect(failing.steps).toEqual(["starts only", "installer", "let go"]);
     });
 
     it("#6079: an update refused before the installer pauses nothing", async () => {

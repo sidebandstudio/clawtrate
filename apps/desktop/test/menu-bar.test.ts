@@ -404,6 +404,23 @@ describe("quitting while bots also run in the background on this Mac", () => {
       }
   });
 
+  it("#7165: Settings words first at risk after the window answered need a fresh yes even with no bot running", () => {
+    let keys: string[] = [];
+    const say = vi.fn(() => (keys.length === 0 ? undefined : ("stop" as const)));
+    const ask = restartQuestion(
+      () => null,
+      say,
+      () => keys,
+    );
+    expect(ask()).toBeUndefined();
+    keys = ["instructions:ada"];
+    expect(ask()).toBe("again");
+    expect(ask()).toBeUndefined();
+    keys = ["instructions:pip"];
+    expect(ask()).toBe("again");
+    expect(say).toHaveBeenCalledTimes(3);
+  });
+
   it("#7165: if the pause expired while Restart asked, a new bot needs its own yes", () => {
     let own = engine({ Otto: ["running"] });
     const shown: string[] = [];
@@ -680,8 +697,8 @@ describe("quitting while bots also run in the background on this Mac", () => {
       ...initialState,
       connection: { ...initialState.connection, status: "reconnecting" },
     });
-    await held;
-    await caughtUp([engine("connected", () => new Promise(() => {}))], 1);
+    expect(await held).toBe(false);
+    expect(await caughtUp([engine("connected", () => new Promise(() => {}))], 1)).toBe(false);
   });
 });
 
@@ -750,7 +767,7 @@ describe("the main process's own part of a quit", () => {
       "const choice = confirmQuit();",
     );
     expect(main.replace(/\s+/g, " ")).toContain(
-      "updates.askRestart( id, seen, restartQuestion( () => thisMac?.state ?? null, () => confirmQuit(true), ), )",
+      "updates.askRestart( id, seen, restartQuestion( () => thisMac?.state ?? null, () => confirmQuit(true), askQuit.losses, ), )",
     );
     const move = part("const moveHost =", "\n};");
     // Shutting the Mac down, it asks nothing and moves nothing, and opens nothing after it.

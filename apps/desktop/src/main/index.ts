@@ -1640,6 +1640,7 @@ async function startInterface(): Promise<void> {
         restartQuestion(
           () => thisMac?.state ?? null,
           () => confirmQuit(true),
+          askQuit.losses,
         ),
       ),
     ),
@@ -1718,9 +1719,10 @@ async function startInterface(): Promise<void> {
     // The Windows installer waits for the app to quit before it updates it.
     ...(process.platform === "win32" && { quitAfterLaunch: () => app.quit() }),
     pauseRuns: async (on, startsOnly) => {
-      await engineProcess?.pauseRuns(on, startsOnly);
+      const confirmed = await engineProcess?.pauseRuns(on, startsOnly);
+      if (confirmed === false) return false;
       // Include runs which began just before the pause, even while the dialog blocked main.
-      if (on && thisMac && engine) await caughtUp([engine.local]);
+      if (on && thisMac && engine && startsOnly) return caughtUp([engine.local]);
     },
     ...(process.platform === "darwin" && { asksPassword }),
     ...(place && { misplaced }),

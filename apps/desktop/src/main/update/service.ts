@@ -55,7 +55,7 @@ export interface UpdateServiceOptions {
    * With `true`, resolves once no bot on this computer starts a run, from the last look before the
    * installer until the app quits for it. With `false`, what waited starts.
    */
-  pauseRuns?: (on: boolean, startsOnly?: boolean) => Promise<void>;
+  pauseRuns?: (on: boolean, startsOnly?: boolean) => Promise<void | boolean>;
   /** Whether installing asks for an administrator's password: then nothing installs by itself. */
   asksPassword?: () => boolean;
   loopbackHttpForTests?: LoopbackHttpForTests;
@@ -1137,13 +1137,17 @@ export class DesktopUpdateService {
       install.offerId !== id
     )
       return this.reply("invalid");
+    const pause = async (startsOnly: boolean) => {
+      if (!this.options.pauseRuns) return true;
+      runs.paused = true;
+      return (await this.options.pauseRuns(true, startsOnly).catch(() => false)) !== false;
+    };
     // For a manual restart, stop new runs before asking which ones may end. Keep the
     // verified offer intact for Cancel, and renew the pause after a long question.
     if (confirmQuit && !ready && installer.completesOnQuit && this.options.pauseRuns) {
       this.pausing = true;
-      runs.paused = true;
       try {
-        await this.options.pauseRuns(true, true);
+        if (!(await pause(true))) return this.reply("accepted");
       } finally {
         this.pausing = false;
       }
@@ -1179,8 +1183,11 @@ export class DesktopUpdateService {
     if (refused) return fail(refused);
     if (!this.fileWatch?.current()) return fail("artifact-changed");
     if (this.options.pauseRuns && choice !== "keep") {
-      runs.paused = true;
-      await this.options.pauseRuns(true);
+      if (!(await pause(!!installer.completesOnQuit)) && installer.completesOnQuit) {
+        this.pendingInstall = install;
+        this.publish(state);
+        return this.reply("accepted");
+      }
       if (this.closed) return this.reply("superseded");
       if (!this.fileWatch?.current()) return fail("artifact-changed");
     }
@@ -1223,15 +1230,18 @@ export class DesktopUpdateService {
         async (): Promise<"defer" | void> => {
           if (this.closed || handed) return "defer";
           if (installer.completesOnQuit) {
-            let answer = choice ?? confirmQuit?.();
-            while (answer === "again") {
-              // Even this question can outlast the engine's pause.
-              if (this.options.pauseRuns) await this.options.pauseRuns(true);
-              if (this.closed) return "defer";
-              answer = confirmQuit?.();
+            // Native preparation and each question can both outlast the pause. Refresh even
+            // when the first look saw no work. Program exits still count during every question.
+            let answer: ReturnType<RestartQuestion> = choice;
+            if (answer !== "keep") {
+              do {
+                answer = (await pause(true)) && !this.closed ? confirmQuit?.() : "cancel";
+              } while (answer === "again");
             }
+            if (this.closed) return "defer";
+            const defer =
+              answer === "keep" || answer === "cancel" || !(await pause(false)) || this.closed;
             handed = true;
-            const defer = answer === "keep" || answer === "cancel";
             this.handoff = { time, quitAskedAt: defer ? null : Date.now() };
             this.publish({ kind: "handed-to-system", version, offerId: id });
             if (defer) {

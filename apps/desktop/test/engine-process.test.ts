@@ -174,11 +174,14 @@ describe("the engine's process, from the main process", () => {
     await pause;
     // An engine that never says so, or ends, holds no update.
     paused = false;
-    const unsaid = engine.pauseRuns(true).then(() => (paused = true));
+    const unsaid = engine.pauseRuns(true).then((ok) => {
+      paused = true;
+      return ok;
+    });
     await move(PAUSE_WAIT_MS - 1);
     expect(paused).toBe(false);
     await move(1);
-    await unsaid;
+    expect(await unsaid).toBe(false);
     const ended = engine.pauseRuns(true);
     children[0]!.emit("exit");
     await ended;
