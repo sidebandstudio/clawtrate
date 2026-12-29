@@ -3970,8 +3970,8 @@ describe("#7782: a bot's answer to a question asked in a thread", () => {
   const person = (messageId: string, ordinal: number, more: Record<string, unknown>) =>
     event("message.sent", { messageId, role: "person", text: messageId, ordinal, ...more });
   const inThread = { replyTo: { messageId: "b1", text: "b1", from: "bot" } };
-  const bot = (messageId: string, turnId: string, ordinal: number, more = {}) =>
-    event("bot.message", { messageId, turnId, text: messageId, status: "whole", ordinal, ...more });
+  const bot = (messageId: string, turnId: string, ordinal: number) =>
+    event("bot.message", { messageId, turnId, text: messageId, status: "whole", ordinal });
   const began = (turnId: string) => event("turn.began", { turnId, canSteer: true });
   const ended = (turnId: string) => event("turn.ended", { turnId, status: "finished" });
   const first = [
@@ -3996,7 +3996,8 @@ describe("#7782: a bot's answer to a question asked in a thread", () => {
       ...first,
       person("m2", 3, { startsTurn: "u2", ...inThread }),
       began("u2"),
-      bot("p2", "u2", 4, { progress: true }),
+      bot("p2", "u2", 4),
+      event("message.progress", { messageIds: ["p2"], progress: true }),
       bot("b2", "u2", 5),
       ended("u2"),
       person("m3", 6, { startsTurn: "u3" }),
@@ -4010,16 +4011,19 @@ describe("#7782: a bot's answer to a question asked in a thread", () => {
   it("#7782: goes by the last message the run was given, not one that still waits", () => {
     const steered = (messageId: string, ordinal: number, more = {}) =>
       person(messageId, ordinal, { status: "steered", turnId: "u2", ...more });
+    const handed = (messageId: string) => event("message.handed", { messageId });
     const { record, said } = threads([
       ...first,
       person("m2", 3, { startsTurn: "u2" }),
       began("u2"),
       bot("b2", "u2", 4),
       steered("s1", 5, inThread),
+      handed("s1"),
       bot("b3", "u2", 6),
       steered("s2", 7),
+      handed("s2"),
       bot("b4", "u2", 8),
-      steered("s3", 9, { ...inThread, handed: false }),
+      steered("s3", 9, inThread),
       bot("b5", "u2", 10),
       ended("u2"),
     ]);
