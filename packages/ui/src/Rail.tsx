@@ -22,13 +22,16 @@ import {
   pastFailures,
   refusedActiveRun,
   refusedNewMessages,
+  reviewedAppsOf,
   routinesUnder,
+  sameApps,
   taskLinkMarkdown,
   threadLinkMarkdown,
   THREAD_DRAG_TYPE,
   tasksUnderBot,
   underRoutine,
   waitsForPerson,
+  type UnsavedApps,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -167,6 +170,7 @@ import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
   APPS_CHANGED,
   archivedMenuItems,
+  CHECK_APPS,
   deleteQuestion,
   isActive,
   linkOffered,
@@ -1916,11 +1920,11 @@ export const Rail = memo(function Rail({
   };
 
   /**
-   * How many apps go with the task because nobody saved them. The engine alone knows; none are named
+   * The apps that go with the task because nobody saved them. The engine alone knows; none are named
    * when it doesn't say: an older one, a dropped connection, or no answer soon.
    */
-  const unsavedApps = async (key: string, shown: ShownStamp): Promise<number> => {
-    if (!connection.engine || connection.status !== "connected") return 0;
+  const unsavedApps = async (key: string, shown: ShownStamp): Promise<UnsavedApps> => {
+    if (!connection.engine || connection.status !== "connected") return {};
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>((done) => {
       timer = setTimeout(() => done(null), APPS_WAIT_MS);
@@ -1930,7 +1934,7 @@ export const Rail = memo(function Rail({
       .catch(() => null);
     const said = await Promise.race([asked, late]);
     clearTimeout(timer);
-    return said?.unsavedApps ?? 0;
+    return said ?? {};
   };
 
   const remove = async (
@@ -1964,14 +1968,14 @@ export const Rail = memo(function Rail({
       : Promise.resolve({});
     // One that failed is said once Delete is pressed.
     opened.catch(() => {});
-    const reviewedApps = await unsavedApps(task.key, shown);
+    const reviewed = await unsavedApps(task.key, shown);
     const discardRecording = recordingIn(shown.gatewayId, task.key);
     const question = deleteQuestion(
       title,
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
       engineMachine(connection),
-      reviewedApps,
+      reviewed.unsavedApps,
       task.cantWrite === true,
       !!discardRecording,
     );
@@ -1990,7 +1994,7 @@ export const Rail = memo(function Rail({
           try {
             await bridge.invoke({
               type: "deleteTask",
-              ...(reviewedApps > 0 && { reviewedApps }),
+              ...reviewedAppsOf(reviewed),
               key: task.key,
               stamp: await screenStamp(bridge, shown),
               ...(await opened),
@@ -2007,9 +2011,10 @@ export const Rail = memo(function Rail({
             // One was made or saved while this stood: it is asked again, with those that go now.
             else {
               const apps = await unsavedApps(task.key, shown);
-              if (apps > 0 && apps !== reviewedApps) {
+              if (apps.unsavedApps && !sameApps(reviewed, apps)) {
                 const its = bridge.getState().tasksByBot[bot.id] ?? [];
                 await remove(bot, task, trigger, listed, shown, its, nth, true);
+                throw new Error(CHECK_APPS, { cause: failure });
               }
             }
             throw failure;

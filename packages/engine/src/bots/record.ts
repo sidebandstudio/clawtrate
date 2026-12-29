@@ -2085,7 +2085,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
    * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
    * to be stopped first. An engine before `stopWork` ignores it and refuses. With `seen`, one with
    * a message after it in any of its tasks is refused too, before anything stops.
-   * With `reviewedApps` the folder goes too. A different number of apps keeps the bot listed.
+   * With `reviewedApps` the folder goes too. Other apps than those shown keep the bot listed.
    */
   "bot.remove": (state, command) =>
     decide(() => {
@@ -2101,7 +2101,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const unseen = unseenMessages(state, command, { botId });
       if (unseen !== undefined) return unseen;
       if (command.payload.reviewedApps !== undefined) {
-        const refused = unsaidApps(state, command, "bot", state.botAppCount(botId));
+        const refused = unsaidApps(state, command, "bot", state.botUnsavedApps(botId));
         if (refused !== undefined) return { refused };
       }
       return removed;
@@ -2109,11 +2109,23 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   "bot.restore": (state, command) => decide(() => restoration(state.bot(botIdOf(command)))),
 
+  /**
+   * Puts back a bot whose purge was refused, for the engine alone. One without a folder is listed as
+   * one whose folder is missing, so its unsaved apps can be reached and deleted from there.
+   */
+  "bot.kept": (state, command) =>
+    decide(() => {
+      const row = state.bot(botIdOf(command));
+      return row?.status === "removed" && row.removedEntry === null
+        ? settled({ botId: row.id, status: "failed", failure: "missing" })
+        : restoration(row);
+    }),
+
   "bot.purge": (state, command) =>
     decide(() => {
       const botId = botIdOf(command);
       if (state.botTurnRunning(botId)) return { refused: WORKING };
-      const refused = unsaidApps(state, command, "bot", state.botAppCount(botId));
+      const refused = unsaidApps(state, command, "bot", state.botUnsavedApps(botId));
       if (refused !== undefined) return { refused };
       return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
@@ -2702,7 +2714,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       forgetBotChat(db, id);
     }
     if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
-    if (is === "ready" && was === "removed") {
+    if ((is === "ready" || is === "failed") && was === "removed") {
       botChanged(db, id, "restored", event.occurredAt);
       forgetDeleted(db, id);
     }

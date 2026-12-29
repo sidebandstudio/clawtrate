@@ -23,13 +23,30 @@ it("#5911: the refusal is known by its field, and crosses a host with it", () =>
     expect(refusedNewMessages(other), String(other)).toBe(false);
 });
 
+const stamp = { gatewayId: "engine-a", target: 1 };
+const chat = { type: "deleteTask", key: "task-1", stamp };
+const review = {
+  ...{ nameDigest: null, createdAt: 2, workspace: null, folder: "own" },
+  ...{ sharedWith: [], sharedOmitted: 0 },
+};
+
+it("#7342: a delete carries which apps its question named, at most as many as an engine keeps", () => {
+  const apps = { reviewedApps: 2, reviewedAppIds: ["lifts", "budget"] };
+  const deletes = (given: object) => [
+    { ...chat, ...given },
+    {
+      ...{ type: "deleteBot", botId: "otto", stamp, deleteFiles: true, typed: "Otto" },
+      reviewed: { ...review, ...given },
+    },
+  ];
+  for (const command of deletes(apps)) expect(parseBridgeCommand(command)).toEqual(command);
+  const many = Array.from({ length: 101 }, (_, i) => `app-${i}`);
+  for (const reviewedAppIds of ["lifts", [1], many])
+    for (const command of deletes({ ...apps, reviewedAppIds }))
+      expect(() => parseBridgeCommand(command)).toThrow("invalid app");
+});
+
 it("#5911: a delete carries the place its question was opened at, or none", () => {
-  const stamp = { gatewayId: "engine-a", target: 1 };
-  const chat = { type: "deleteTask", key: "task-1", stamp };
-  const review = {
-    ...{ nameDigest: null, createdAt: 2, workspace: null, folder: "own" },
-    ...{ sharedWith: [], sharedOmitted: 0 },
-  };
   const bot = {
     ...{ type: "deleteBot", botId: "otto", stamp, deleteFiles: false },
     ...{ reviewed: review, typed: "Otto" },

@@ -147,8 +147,10 @@ export function stopAndSettleQuestion(
   };
 }
 
-/** First in that question where it is asked again, as it said another number of apps. */
+/** First in that question where it is asked again, as it said other apps. */
 export const APPS_CHANGED = "The apps made here have changed since you looked.";
+/** Beneath it then, in place of why the engine refused the delete as it was first asked. */
+export const CHECK_APPS = "Check what goes, then delete again.";
 /** The question before deleting a task (F-278); `active` when its run is stopped first. */
 export function deleteQuestion(
   title: string,

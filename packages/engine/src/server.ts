@@ -129,6 +129,7 @@ import { createKeyWay, KEY_PATH } from "./key-way.ts";
 import { noKeyOf, type EngineKey } from "./lan/key.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { readHelp, type HelpThere } from "./help.ts";
+import { unsavedOf } from "./apps/apps.ts";
 import { APPS_OFF } from "./apps/on.ts";
 import { compiledSources } from "./apps/source.ts";
 import type { KeptAppSource } from "./apps/reads.ts";
@@ -2908,12 +2909,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (committed && receipt.status === "refused" && kind === "bot.purge") {
         const botId = String(payload.botId);
         const isKept = record.view(
-          (state) => state.bot(botId)?.status === "removed" && state.botAppCount(botId) > 0,
+          (state) =>
+            state.bot(botId)?.status === "removed" && state.botUnsavedApps(botId).length > 0,
         );
         if (isKept)
           record.commit({
             id: `${REPORT_ID_PREFIX}bot-kept:${randomUUID()}`,
-            ...{ kind: "bot.restore", payload: { botId }, at: clock.now() },
+            ...{ kind: "bot.kept", payload: { botId }, at: clock.now() },
           });
       }
       // It changed nothing in the shell, and its answer waits in the app on one with its `sequence`.
@@ -3097,8 +3099,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       caller.cantWrite?.(String(payload.taskId))
     ) {
       // Nothing of theirs waits there. One who may delete it is still told what goes with it.
-      const unsavedApps = record.view((state) => state.unsavedApps(String(payload.taskId)));
-      const value = { count: 0, last: null, ...(unsavedApps > 0 && { unsavedApps }) };
+      const apps = record.view((state) => state.unsavedApps(String(payload.taskId)));
+      const value = { count: 0, last: null, ...unsavedOf(apps) };
       return { t: "answer", id, ok: true, value };
     }
     // A routine takes files only from a chat of its person's (`chosenFiles`): none is offered

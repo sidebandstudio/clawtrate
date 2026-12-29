@@ -155,9 +155,9 @@ export interface AppView {
   /** A move would leave even a recently removed app behind. */
   hasApps(botId: string): boolean;
   /** Only unsaved apps go with the bot, including those in Recently deleted. */
-  botAppCount(botId: string): number;
-  /** How many apps made in the task nobody saved: they go with it (`leaveTaskApps`), removed ones too. */
-  unsavedApps(taskId: string): number;
+  botUnsavedApps(botId: string): string[];
+  /** The apps made in the task nobody saved: they go with it (`leaveTaskApps`), removed ones too. */
+  unsavedApps(taskId: string): string[];
   pageKept(fileId: string): boolean;
   appVersion(id: string, n: unknown): KeptAppVersion | undefined;
   /** The version made last, whatever became of it. */
@@ -243,8 +243,14 @@ export const toChange = (row: Row): KeptAppChange => ({
   after: orNull(row.after_json, json<ChangeRecord>),
 });
 
-export const botAppCount = (db: DatabaseSync, botId: string): number =>
-  Number(stmt(db, "SELECT COUNT(*) AS n FROM apps WHERE bot_id = ? AND saved = 0").get(botId)?.n);
+export const botUnsavedApps = (db: DatabaseSync, botId: string): string[] =>
+  stmt(db, "SELECT id FROM apps WHERE bot_id = ? AND saved = 0")
+    .all(botId)
+    .map(({ id }) => String(id));
+
+/** What a question before a delete is told of the unsaved apps that go: nothing for none. */
+export const unsavedOf = (ids: string[]) =>
+  ids.length > 0 ? { unsavedApps: ids.length, unsavedAppIds: ids } : {};
 
 export const appView = (db: DatabaseSync): AppView => {
   const one = (sql: string, ...values: (string | number)[]) => stmt(db, sql).get(...values);
@@ -287,9 +293,11 @@ export const appView = (db: DatabaseSync): AppView => {
         .all(before)
         .map(pageApp),
     hasApps: (botId) => one("SELECT 1 FROM apps WHERE bot_id = ? LIMIT 1", botId) !== undefined,
-    botAppCount: (botId) => botAppCount(db, botId),
+    botUnsavedApps: (botId) => botUnsavedApps(db, botId),
     unsavedApps: (taskId) =>
-      Number(one("SELECT COUNT(*) AS n FROM apps WHERE task_id = ? AND saved = 0", taskId)?.n),
+      stmt(db, "SELECT id FROM apps WHERE task_id = ? AND saved = 0")
+        .all(taskId)
+        .map(({ id }) => String(id)),
     pageKept: (fileId) => one(`SELECT 1 ${IN_USE} AND apps.file_id = ?`, fileId) !== undefined,
     appVersion(id, n) {
       if (!Number.isSafeInteger(n)) return undefined;

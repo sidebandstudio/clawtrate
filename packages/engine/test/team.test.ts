@@ -585,7 +585,10 @@ describe("#3617: what each role may ask for", () => {
       },
     });
     expect(receipt.error).toBeNull();
-    expect((await read()).value).toEqual({ count: 0, last: null, unsavedApps: 1 });
+    expect((await read()).value).toEqual({
+      ...{ count: 0, last: null, unsavedApps: 1 },
+      unsavedAppIds: receipt.made,
+    });
   });
 
   /** Sam, a Member, Kit, a Manager, and the owner, each on their app, once there is a team. */
