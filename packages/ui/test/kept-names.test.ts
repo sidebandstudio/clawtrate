@@ -40,6 +40,7 @@ const COPIED = [
   "cards/kept-answers.ts keepWords(at(key)",
   "draft-chips.ts localStorage.setItem(keptAt(key)",
   "kept-drafts.ts writeDraft(WORDS + key",
+  "kept-drafts.ts writeDraft(name",
   "secret-draft.ts writeEntry(key",
   "Composer.tsx writeEntry(now",
   "Composer.tsx writeEntry(was",
