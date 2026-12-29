@@ -1180,6 +1180,7 @@ export const Rail = memo(function Rail({
   onOpenRoutineRun,
   apps,
   appsOpen = false,
+  chatVisible = !routinesOpen && !appsOpen,
   onOpenPalette,
   paletteKeys = "⌘K",
   updating = null,
@@ -1262,6 +1263,7 @@ export const Rail = memo(function Rail({
   apps?: ReactNode;
   /** Apps covers the conversation, as Routines does. */
   appsOpen?: boolean;
+  chatVisible?: boolean;
   onOpenRoutines?: () => void;
   /** Open a routine's run that started at `runAt`, or the routine itself (`null`) while it runs. */
   onOpenRoutineRun?: (id: string, runAt: number | null) => void;
@@ -1441,7 +1443,7 @@ export const Rail = memo(function Rail({
     dot !== "connected" && dot !== "busy",
   );
   const footQuiet = settings && engineAt !== null && !news;
-  const onScreenKey = routinesOpen || appsOpen ? null : (selection.task?.key ?? null);
+  const onScreenKey = chatVisible ? (selection.task?.key ?? null) : null;
   const manual = roster.prefs.sort === "manual";
   const sortLabel = SORT_ORDERS.find((order) => order.id === roster.prefs.sort)!.label;
 

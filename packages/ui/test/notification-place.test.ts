@@ -12,7 +12,7 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import { createElement } from "react";
-import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { draftScopeOf } from "../src/legacy-drafts.ts";
 import { chatOn, keepLastRead } from "../src/return-place.ts";
@@ -80,6 +80,7 @@ beforeAll(() => {
   Object.assign(globalThis.document, { createElement: element, querySelectorAll: () => [] });
   Object.assign(globalThis.window, { dispatchEvent: () => true });
   vi.stubGlobal("Element", Part);
+  vi.stubGlobal("HTMLElement", Part);
   vi.stubGlobal("CSS", { escape: (text: string) => text });
   vi.stubGlobal("cancelAnimationFrame", () => {});
   vi.stubGlobal(
@@ -153,8 +154,14 @@ async function reopened() {
   let arrived!: () => void;
   const page = new Promise<void>((done) => (arrived = done));
   let asked = 0;
+  let settings: string | null = null;
+  const reads: BridgeCommand[] = [];
+  const chatOnScreen = vi.fn();
+  const showing = vi.fn();
   const bridge = {
+    chatOnScreen,
     send: async (command: BridgeCommand) => {
+      if (command.type === "markTask" && !command.unread) reads.push(command);
       if (command.type !== "loadEarlier") return;
       asked += 1;
       await page;
@@ -169,19 +176,24 @@ async function reopened() {
     notifications: {
       get: () => new Promise(() => {}),
       subscribe: () => () => {},
-      showing: () => {},
+      showing,
       onOpen: (listener: typeof choose) => {
         choose = listener;
         return () => {};
       },
     },
   } as unknown as ClawtrateBridge;
+  let badge = -1;
+  const onUnreadCount = (count: number) => {
+    badge = count;
+  };
   const draw = () =>
     createElement(BridgeProvider, {
       bridge,
       children: createElement(Shell, {
-        ...{ state: now, info: { readOnly: false }, theme: "dark", bubbles: "on" },
+        ...{ state: now, onUnreadCount, info: { readOnly: false }, theme: "dark", bubbles: "on" },
         ...{ onTheme: () => {}, onBubbles: () => {}, onOpenSettings: () => {} },
+        settings,
       } as never),
     });
   let tree!: ReturnType<typeof create>;
@@ -192,14 +204,25 @@ async function reopened() {
     });
   });
   end = () => act(async () => tree.unmount());
-  const changed = () => {
-    now = state();
+  const changed = (next = state()) => {
+    now = next;
     for (const listener of listeners) listener(now);
     tree.update(draw());
   };
   await waitUntil(() => asked === 1, "the earlier page to be asked for");
   return {
+    chatOnScreen,
+    showing,
+    reads,
+    settings: (open: boolean) =>
+      act(async () => {
+        settings = open ? "Settings" : null;
+        changed(now);
+      }),
     chat,
+    state: now,
+    badge: () => badge,
+    show: (next: ClawtrateState) => act(async () => changed(next)),
     replies: (id: string) =>
       act(async () => {
         items = [...items, said(id)];
@@ -218,6 +241,81 @@ async function reopened() {
       }),
   };
 }
+
+it.each(["reply", "question"] as const)(
+  "#7243: a %s behind Settings counts on the Dock until the chat is visible again",
+  async (news) => {
+    const { settings, reads, state, show, badge, chatOnScreen, showing } = await reopened();
+    expect(chatOnScreen).toHaveBeenLastCalledWith(KEY);
+    await settings(true);
+    reads.length = 0;
+    const row = {
+      ...state.tasksByBot.otto![0]!,
+      ...{ updatedAt: 2, readThrough: 2, unread: news === "reply" },
+      ...(news === "question" && { status: "waiting" as const, waitingFor: "question" as const }),
+    };
+    await show({ ...state, tasksByBot: { otto: [row] } });
+    expect(chatOnScreen).toHaveBeenLastCalledWith(null);
+    expect(showing).toHaveBeenLastCalledWith(null);
+    expect(reads).toEqual([]);
+    expect(badge()).toBe(1);
+    // Closing and bringing the Mac window back still leaves Settings over the chat.
+    try {
+      Object.assign(document, { visibilityState: "hidden" });
+      await show({ ...state, tasksByBot: { otto: [row] } });
+      expect(badge()).toBe(1);
+    } finally {
+      Object.assign(document, { visibilityState: "visible" });
+    }
+    await show({ ...state, tasksByBot: { otto: [row] } });
+    expect(reads).toEqual([]);
+    expect(badge()).toBe(1);
+    await settings(false);
+    expect(chatOnScreen).toHaveBeenLastCalledWith(KEY);
+    expect(showing).toHaveBeenLastCalledWith("otto");
+    expect(reads).toEqual([expect.objectContaining({ key: KEY, readThrough: 2 })]);
+    expect(badge()).toBe(0);
+  },
+);
+
+it("#7243: giving the window focus still leaves a reply unread behind a dialog", async () => {
+  const events = new EventTarget();
+  const add = vi
+    .spyOn(window, "addEventListener")
+    .mockImplementation(events.addEventListener.bind(events));
+  const remove = vi
+    .spyOn(window, "removeEventListener")
+    .mockImplementation(events.removeEventListener.bind(events));
+  const covered = vi.spyOn(document.documentElement, "hasAttribute");
+  let focused = true;
+  Object.assign(document, { hasFocus: () => focused });
+  onTestFinished(() => {
+    Reflect.deleteProperty(document, "hasFocus");
+    add.mockRestore();
+    remove.mockRestore();
+    covered.mockRestore();
+  });
+  const { reads, state, show, badge, chatOnScreen } = await reopened();
+  const row = { ...state.tasksByBot.otto![0]!, updatedAt: 2, readThrough: 2, unread: true };
+  const reply = { ...state, tasksByBot: { otto: [row] } };
+  reads.length = 0;
+  focused = false;
+  await act(() => void events.dispatchEvent(new Event("blur")));
+  await show(reply);
+  expect(chatOnScreen).toHaveBeenLastCalledWith(null);
+  expect(reads).toEqual([]);
+  expect(badge()).toBe(1);
+  covered.mockImplementation((name) => name === "data-chat-covered");
+  focused = true;
+  await act(() => void events.dispatchEvent(new Event("focus")));
+  expect(reads).toEqual([]);
+  expect(badge()).toBe(1);
+  covered.mockReturnValue(false);
+  await show({ ...reply });
+  expect(chatOnScreen).toHaveBeenLastCalledWith(KEY);
+  expect(reads).toHaveLength(1);
+  expect(badge()).toBe(0);
+});
 
 it("#6600: a reply's notification chosen in its open chat keeps the reply in view when the earlier messages come", async () => {
   const { chat, replies, chooses, earlierPage } = await reopened();
