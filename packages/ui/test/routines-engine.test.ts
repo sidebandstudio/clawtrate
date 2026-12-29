@@ -31,6 +31,7 @@ const reads = vi.hoisted(() => ({ answer: (_key: string): unknown => undefined }
 vi.mock("../src/routines/read.ts", () => ({
   useKeyedRead: (key: string | null) => {
     const value = key === null ? undefined : reads.answer(key);
+    if (value instanceof Error) return [{ status: "error", error: value.message }, () => {}];
     return [value === undefined ? { status: "loading" } : { status: "ready", value }, () => {}];
   },
 }));
@@ -220,6 +221,7 @@ describe("an open routine page with a skip", () => {
         return Promise.resolve();
       },
     } as unknown as ClawtrateBridge;
+    const focus = vi.fn();
     const page = () =>
       createElement(BridgeProvider, {
         bridge,
@@ -242,12 +244,31 @@ describe("an open routine page with a skip", () => {
     onTestFinished(() => act(() => tree.unmount()));
     const button = (label: string) =>
       tree.root.findAll(
-        ({ type, props }) => type === "button" && (props["aria-label"] ?? props.children) === label,
+        ({ type, props }) =>
+          type === "button" && (props["aria-label"] === label || props.children === label),
       )[0];
     return {
       engine,
       button,
       writes,
+      focus,
+      async capped(status: "ready" | "loading" | "error", change = "v1") {
+        nav = { ...nav, bot: job.botId };
+        const { state } = engine;
+        const routines = state.routines;
+        const value = { routines: [{ ...job, change, skipAction: "undo" }], omitted: 0 };
+        reads.answer = (key) => {
+          if (!key.includes(":otto:") || status === "loading") return undefined;
+          return status === "ready" ? value : new Error("The engine didn't answer.");
+        };
+        onTestFinished(() => void (reads.answer = () => undefined));
+        engine.state = {
+          ...state,
+          routines: { ...routines, revision: routines.revision + 1, omitted: 1, routines: [] },
+        };
+        await act(() => tree.update(page()));
+      },
+      oldTimes: () => tree.root.findAllByProps({ "data-testid": "routine-times-stale" }).length > 0,
       alert: () =>
         tree.root.findAll(({ props }) => props["data-testid"] === "switch-note")[0]?.props.children,
       stale: () =>
@@ -259,7 +280,11 @@ describe("an open routine page with a skip", () => {
         }
       },
       async press(label: string) {
-        const currentTarget = { getBoundingClientRect: () => ({ right: 320, bottom: 100 }) };
+        const currentTarget = {
+          isConnected: true,
+          focus,
+          getBoundingClientRect: () => ({ right: 320, bottom: 100 }),
+        };
         await act(() =>
           (button(label)!.props.onClick as (event: unknown) => void)({ currentTarget }),
         );
@@ -268,14 +293,61 @@ describe("an open routine page with a skip", () => {
     };
   }
 
-  it("#6513: Undo expires in an open row menu without sending the new choice", async () => {
-    const { button, pass, press, writes } = await open(slot - 1000, 0, true);
+  it("#6513: Undo expiring in a focused menu returns focus to More without sending", async () => {
+    const { button, pass, press, writes, focus } = await open(slot - 1000, 0, true);
     await press("More for Garden, Otto");
     expect(button("Undo skip")).toBeDefined();
+    vi.stubGlobal("document", { ...document, activeElement: { closest: () => ({}) } });
     await pass(1000);
     expect(button("Undo skip")).toBeUndefined();
     expect(button("Skip next run")).toBeUndefined();
+    expect(focus).toHaveBeenCalledTimes(1);
     expect(writes).toEqual([]);
+  });
+
+  it("#6513: holding Space or Enter can't submit a changed skip command", async () => {
+    const { button, pass, writes, capped } = await open(slot - 1000, 0);
+    const key = async (name: string, step: "down" | "up" | "repeat Enter") => {
+      const { props } = button(name)!;
+      const up = step === "up";
+      const repeat = step === "repeat Enter";
+      const press = props[up ? "onKeyUp" : "onKeyDown"] as ((event: unknown) => void) | undefined;
+      const click = props.onClick as () => void;
+      const preventDefault = vi.fn();
+      await act(() => {
+        press?.({ key: repeat ? "Enter" : " ", repeat, preventDefault });
+        // Buttons click on Space up and Enter down unless the handler cancelled it.
+        if ((up || repeat) && !preventDefault.mock.calls.length) click();
+      });
+    };
+    await key("Undo", "down");
+    await pass(1000);
+    await key("Skip next run", "up");
+    await key("Skip next run", "repeat Enter");
+    await key("Skip next run", "down");
+    await capped("ready", "v2");
+    await key("Undo", "up");
+    await key("Undo", "down");
+    await capped("ready", "v3");
+    await key("Undo", "up");
+    expect(writes).toEqual([]);
+    await key("Undo", "down");
+    await key("Undo", "up");
+    expect(writes).toMatchObject([{ skip: false, slot, ifChange: "v3" }]);
+  });
+
+  it("#6513: a pending or failed bot read after a refresh cannot offer the old Undo", async () => {
+    const { button, capped, oldTimes } = await open(slot - 1000, 0);
+    await capped("ready");
+    expect(button("Undo")).toBeDefined();
+    for (const status of ["loading", "error"] as const) {
+      await capped(status);
+      expect(button("Undo")).toBeUndefined();
+      expect(oldTimes()).toBe(true);
+    }
+    await capped("ready");
+    expect(oldTimes()).toBe(false);
+    expect(button("Undo")).toBeDefined();
   });
 
   it("#6513: a stale menu choice shows the changed time and waits for another press", async () => {
@@ -293,19 +365,19 @@ describe("an open routine page with a skip", () => {
   it("#6513: on a fast device clock, Undo gives way to Skip once the engine reaches the time", async () => {
     const { engine, button, pass } = await open(slot - 1000, 5 * 60_000);
     await pass(1000);
-    expect(button("Undo")).toBeDefined();
+    expect(button("Undo skip")).toBeDefined();
     await pass(5 * 60_000 + TICK);
-    expect(button("Undo")).toBeUndefined();
+    expect(button("Undo skip")).toBeUndefined();
     expect(button("Skip next run")).toBeDefined();
     expect(engine.asked).toBeLessThanOrEqual(14);
   });
 
   it("#6513: on a slow device clock, Undo gives way to Skip before the device reaches the time", async () => {
     const { button, pass } = await open(slot - 6 * 60_000, -5 * 60_000);
-    expect(button("Undo")).toBeDefined();
+    expect(button("Undo skip")).toBeDefined();
     await pass(60_000 + TICK);
     expect(Date.now()).toBeLessThan(slot);
-    expect(button("Undo")).toBeUndefined();
+    expect(button("Undo skip")).toBeUndefined();
     expect(button("Skip next run")).toBeDefined();
   });
 
@@ -320,7 +392,7 @@ describe("an open routine page with a skip", () => {
     engine.error = null;
     await press("Try again");
     expect(stale()).toBe(false);
-    expect(button("Undo")).toBeDefined();
+    expect(button("Undo skip")).toBeDefined();
     const retried = engine.asked;
     await pass(TICK);
     expect(engine.asked).toBeGreaterThan(retried);
@@ -338,7 +410,7 @@ describe("the Routines page on the engine", () => {
       nextRunAt: new Date(2026, 6, 15, 11).getTime(),
       skipAction: "undo" as const,
     };
-    const connection = { gatewayId: "engine", routineSkip: true, canManage: false };
+    const connection = { gatewayId: "engine", routineSkip: true, canManage: false, scopes: [] };
     const state = stateOf([job], { connection });
     const list = view(state);
     expect(list).toMatch(/aria-label="Garden,[^"]*11:00 AM[^"]*skipping[^"]*10:00 AM/iu);
@@ -388,6 +460,7 @@ describe("the Routines page on the engine", () => {
     const skipped = show(pending);
     expect(skipped).toContain("Skipping");
     expect(skipped).toContain(">Undo<");
+    expect(skipped).toContain('aria-label="Undo skip"');
     expect(skipped).not.toContain("Skip next run");
     expect(show({ ...pending, skipAction: "skip" })).toContain("Skipped");
     const paused = show({ ...pending, enabled: false, nextRunAt: null });

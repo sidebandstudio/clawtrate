@@ -188,6 +188,21 @@ beforeEach(() => {
 });
 
 describe("#6385: Calendar's past runs", () => {
+  it("#6513: after Undo a fast viewer sees the engine's next run but no past projections", () => {
+    const restored = { ...figs, nextRunAt: at(16, 11, 57), skipAction: "skip" as const };
+    const read = { runs: [], partial: false, ids: [figs.id] };
+    const html = week(read, [restored]);
+    expect(html).toContain("Water the figs, Otto, Wed Dec 16 11:57 AM");
+    expect(html).not.toContain("Water the figs, Otto, Wed Dec 16 11:57 PM");
+    expect(html).not.toContain("Water the figs, Otto, Thu Dec 17 11:57 AM");
+    expect(html).toContain("Water the figs, Otto, Thu Dec 17 11:57 PM");
+    const hourly = { ...restored, schedule: { ...figs.schedule, everyMs: HOUR } };
+    expect(week(read, [hourly])).toContain("Wednesday, December 16, 2026, 1 routine");
+    expect(week(read, [{ ...hourly, skipAt: hourly.nextRunAt }])).toContain(
+      "Wednesday, December 16, 2026, 0 routines",
+    );
+  });
+
   it("#6705: Calendar names the manual attempt and keeps its scheduled neighbor at the same time", () => {
     const runs = [
       run({ turn: "done" }),

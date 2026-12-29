@@ -174,12 +174,12 @@ test("#6513: skip the time shown and undo after reopening, even if the device cl
       nextRunAt: nextRunAt! + 3_600_000,
       enabled: true,
     });
-  const undo = facts.getByRole("button", { name: "Undo", exact: true });
+  const undo = facts.getByRole("button", { name: "Undo skip", exact: true });
   await expect.soft(undo).toBeFocused();
   await openRoutines(page);
   await openPage(page, name);
   await expect(undo).toBeVisible();
-  await undo.press("Enter");
+  await undo.press("Space");
   await expect(skip).toBeFocused();
   await page.clock.setFixedTime(Date.now());
   expect(await readBack(id)).toMatchObject({ nextRunAt, enabled: true });

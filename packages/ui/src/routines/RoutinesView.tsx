@@ -28,6 +28,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -1240,14 +1241,14 @@ export function RoutinesView({
     fromOwner &&
     connection.routineSkip &&
     store.status === "loaded" &&
-    (routine?.skipAction ||
+    (live?.skipAction ||
       menu?.routine.skipAction ||
       listed.some((job) => job.skipAction === "undo"))
       ? now
       : null;
   useEffect(() => {
     if (recheck !== null) void bridge.invoke({ type: "refreshRoutines" });
-  }, [bridge, recheck, routine?.id]);
+  }, [bridge, recheck, live?.id]);
   const skipCommand = (row: Routine) => {
     const skip = row.skipAction === "skip";
     const slot = skip ? row.nextRunAt : row.skipAt;
@@ -1274,26 +1275,55 @@ export function RoutinesView({
       stamp: gatewayStamp(connection),
     };
   };
-  // A tick can move the next time or end Undo without changing the edit revision.
-  if (menu?.routine.skipAction) {
-    const row = listed.find((job) => job.id === menu.routine.id);
+  // A tick can move the next time or end Undo without changing the edit revision. Close before
+  // paint, while we can still tell whether focus belongs to the menu.
+  const row = menu && listed.find((job) => job.id === menu.routine.id);
+  useLayoutEffect(() => {
+    if (!menu?.routine.skipAction) return;
     if (
-      !row ||
-      !admin ||
-      row.change !== menu.routine.change ||
-      row.skipAction !== menu.routine.skipAction ||
-      row.skipAt !== menu.routine.skipAt ||
-      row.nextRunAt !== menu.routine.nextRunAt
+      row &&
+      admin &&
+      row.change === menu.routine.change &&
+      row.skipAction === menu.routine.skipAction &&
+      row.skipAt === menu.routine.skipAt &&
+      row.nextRunAt === menu.routine.nextRunAt
     )
-      setMenu(null);
-  }
-  const choice = live && skipCommand(live);
+      return;
+    if (document.activeElement?.closest(".r-row-menu")) {
+      const target = menu.trigger?.isConnected ? menu.trigger : headingRef.current;
+      target?.focus();
+    }
+    setMenu(null);
+  }, [menu, row, admin]);
+  // The retained page can outlive the bot read that supplied it.
+  const choice = routine && !deleted ? skipCommand(routine) : null;
+  const pendingSkip = !!(choice && actions.skipping[choice.id]);
+  // The same button keeps focus when Skip becomes Undo. A Space held across that change, or
+  // across another device replacing the skip at the very same time, belongs to the old command.
+  const space = useRef(false);
+  const command = JSON.stringify(choice);
+  useLayoutEffect(() => {
+    space.current = false;
+  }, [command, pendingSkip]);
   const skipRun = choice && (
     <button
       type="button"
       className="button"
       data-size="sm"
-      aria-disabled={!!actions.skipping[choice.id]}
+      aria-label={choice.skip ? undefined : "Undo skip"}
+      aria-disabled={pendingSkip}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+        if (event.key === " " && !event.repeat) space.current = !pendingSkip;
+      }}
+      onKeyUp={(event) => {
+        if (event.key !== " ") return;
+        if (!space.current) event.preventDefault();
+        space.current = false;
+      }}
+      onBlur={() => {
+        space.current = false;
+      }}
       onClick={() => void actions.setSkip(choice)}
     >
       {choice.skip ? "Skip next run" : UNDO}
@@ -1562,6 +1592,11 @@ export function RoutinesView({
           ) : (
             <>
               {stale}
+              {live?.skipAction && !routine && (
+                <p role="status" className="r-hint" data-testid="routine-times-stale">
+                  The times shown for this routine may be out of date.
+                </p>
+              )}
               {live && <SwitchNoteLine note={said?.note} />}
               {live && <RunNoteLine note={said?.run} paused={!live.enabled} />}
               {live && <RunAtLimit key={live.id} routine={live} actions={actions} />}
@@ -1829,7 +1864,7 @@ export function RoutinesView({
       {menu && (
         <Menu
           label={`${menu.routine.name}, ${botOf(menu.routine)}`}
-          className="rail-menu r-menu"
+          className="rail-menu r-menu r-row-menu"
           // Kept inside the window: a menu at the last row opens upwards.
           style={{
             left: Math.max(8, Math.min(menu.x, innerWidth - 228)),

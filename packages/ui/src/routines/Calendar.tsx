@@ -221,7 +221,26 @@ export function Calendar({
   // A time drawn with what ran then isn't drawn again as running, waiting or to come.
   const drawn = new Set(chips.map((chip) => `${chip.routine.id}:${chip.at}`));
   const add = (chip: Chip) => {
-    if (!drawn.has(`${chip.routine.id}:${chip.at}`)) chips.push(chip);
+    const key = `${chip.routine.id}:${chip.at}`;
+    if (drawn.has(key)) return;
+    drawn.add(key);
+    chips.push(chip);
+  };
+  // The engine may still have this time ahead of it, even after Undo on a fast device.
+  // Only the recorded time can precede the viewer's clock. Projections still start at now.
+  const pending = (routine: Routine, start: number, end: number) => {
+    const due = routine.nextRunAt;
+    if (
+      !routine.enabled ||
+      due === null ||
+      due === routine.skipAt ||
+      due < start ||
+      due >= end ||
+      due >= now ||
+      drawn.has(`${routine.id}:${due}`)
+    )
+      return null;
+    return due;
   };
   for (const routine of routines) {
     if (routine.runningAt !== null && routine.runningAt >= from && routine.runningAt < to)
@@ -231,25 +250,35 @@ export function Calendar({
         at: routine.runningAt,
         running: true,
       });
-    const due = routine.nextRunAt;
-    if (due !== null && due !== routine.skipAt && due >= from && due < to)
-      if (waitingSince(routine, ownerOf(bots, routine.botId), now) !== null)
-        add({ key: `next:${routine.id}:${due}`, routine, at: due, running: false, waits: true });
     if (frequent(routine)) continue;
+    const due = pending(routine, from, to);
+    if (due !== null) {
+      const waits = waitingSince(routine, ownerOf(bots, routine.botId), now) !== null;
+      if (engine || waits)
+        add({
+          key: `next:${routine.id}:${due}`,
+          routine,
+          at: due,
+          running: false,
+          ...(waits && { waits: true }),
+        });
+    }
     for (const at of occurrences(routine, Math.max(from, now), to, engine))
       add({ key: `next:${routine.id}:${at}`, routine, at, running: false });
   }
   chips.sort((a, b) => a.at - b.at || a.routine.name.localeCompare(b.routine.name));
   const chipsOn = (day: number) =>
     chips.filter((chip) => chip.at >= day && chip.at < addDays(day, 1));
-  // A band only on a day it still runs: from now on, and on the engine's next run for what is not computed.
-  const bandsOn = (day: number) =>
-    routines.filter(
+  // A band only on a day it still runs.
+  const bandsOn = (day: number) => {
+    const end = addDays(day, 1);
+    return routines.filter(
       (each) =>
         frequent(each) &&
-        addDays(day, 1) > now &&
-        hasOccurrence(each, Math.max(day, now), addDays(day, 1), engine),
+        ((engine && pending(each, day, end) !== null) ||
+          (end > now && hasOccurrence(each, Math.max(day, now), end, engine))),
     );
+  };
   const headId = useId();
 
   const move = (by: number) => {

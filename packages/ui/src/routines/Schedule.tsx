@@ -429,7 +429,11 @@ export function ScheduleList({
                         ) {
                           event.preventDefault();
                           const rect = event.currentTarget.getBoundingClientRect();
-                          onMenu(routine, { x: rect.left + 48, y: rect.bottom });
+                          onMenu(
+                            routine,
+                            { x: rect.left + 48, y: rect.bottom },
+                            event.currentTarget,
+                          );
                         }
                       }}
                     >
