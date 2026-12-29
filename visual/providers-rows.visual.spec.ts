@@ -225,6 +225,47 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(row(page, "claude:work")).toHaveAttribute("data-sign-in", "not-found");
     });
 
+    test("#5714: Codex that isn't on this Mac is last, with the plan it takes, and Set up opens its setup", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, {
+        "codex:codex": { status: "not-found" },
+        "codex:side": { ownSignIn: "not-found" },
+      });
+      const last = settings.getByTestId("providers").locator("li").last();
+      await expect(last).toContainText(
+        "Works with any ChatGPT plan, even the free one. Not on this Mac.",
+      );
+      await expect(settings.getByRole("button", { name: /^Set up / })).toHaveCount(1);
+      await picture(page, `providers-rows-codex-missing-dark-${size.name}.png`);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          engineAgents: (["claude", "codex"] as const).map((agent) => ({
+            agent,
+            state: agent === "codex" ? ("not-found" as const) : ("ready" as const),
+            canInstall: true,
+            canSignIn: true,
+            installCommand: null,
+            installing: false,
+            installUnfinished: false,
+            signingIn: false,
+            lastSignIn: null,
+          })),
+        }));
+      });
+      await last.getByRole("button", { name: "Set up Codex" }).click();
+      // At Codex: its steps are open, and no other agent's.
+      const firstRun = page.getByTestId("first-run");
+      await expect(firstRun.locator('[data-agent="codex"].fr-agent .fr-steps')).toBeVisible();
+      await expect(firstRun.locator(".fr-steps")).toHaveCount(1);
+      await firstRun.getByRole("button", { name: "Done" }).click();
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+    });
+
     test("from an engine that doesn't say, an added row makes no sign-in claim: no hook, no warning, no action", async ({
       page,
     }) => {
