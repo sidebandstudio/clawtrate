@@ -4,7 +4,7 @@
 import { composedText, draftHome } from "./Composer.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
 import type { GoneChat } from "./gone-chat.ts";
-import { letGoTyped, showsWords, wordsNow } from "./kept-drafts.ts";
+import { letGoTyped, showsWords, takeOver, wordsNow } from "./kept-drafts.ts";
 import { changeKept, keptFilesOf, letGoFiles, type Attached } from "./kept-files.ts";
 import { quotesAt, removeQuote, type HeldQuote } from "./quotes.ts";
 import { secretAnswerTo, takeEarlier, writeWords } from "./secret-draft.ts";
@@ -54,6 +54,8 @@ export function discard(chat: Place, shown: Unsent): void {
   const key = boxOf(chat);
   const now = unsentOf(chat);
   if (now.words === shown.words) {
+    // All that was shown goes, another window's words too.
+    takeOver(key);
     writeWords(key, "", { answers: null });
     showsWords(key, "");
   }
