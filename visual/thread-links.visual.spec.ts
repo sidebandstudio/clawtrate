@@ -5,7 +5,7 @@
 // The rules are in packages/core/test/thread-link.test.ts, packages/ui/test/thread-link.test.ts
 // and packages/ui/test/menu-rows.test.ts.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -493,3 +493,188 @@ test.describe("a thread's row held over the chat 1440", () => {
     await expect(page.getByTestId("thread-chip")).toHaveText("Weekly backup check");
   });
 });
+
+/** Another of Otto's tasks takes the name of "Weekly backup check". */
+const sameNames = (page: Page, tied = false) =>
+  page.evaluate((tied) => {
+    type Listed = { key: string; botId: string; title: string; updatedAt: number | null };
+    type State = { tasksByBot: Record<string, Listed[]> };
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: State) => State): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      tasksByBot: {
+        ...state.tasksByBot,
+        otto: state.tasksByBot.otto!.map((task) =>
+          task.key === "agent:otto:cert-renewal" || task.key === "agent:otto:backup-check"
+            ? { ...task, title: "Weekly backup check", ...(tied && { updatedAt: null }) }
+            : task,
+        ),
+      },
+    }));
+  }, tied);
+const options = (page: Page) => page.getByRole("option").filter({ hasText: "Weekly backup check" });
+const chipOpens = (page: Page) => page.getByTestId("thread-chip").locator(".thread-link-open");
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`two tasks of one name ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#6479: the picker and chip distinguish two undated chats and show how to check one", async ({
+      page,
+    }) => {
+      await openChat(page);
+      await sameNames(page, true);
+      await field(page).click();
+      await page.keyboard.type("Use @weekly");
+      const matches = options(page);
+      await expect(matches).toHaveCount(2);
+      const labels = await matches.locator(".composer-menu-description").allInnerTexts();
+      expect([...labels].sort()).toEqual(["Otto · Task 1 of 2", "Otto · Task 2 of 2"]);
+      await page.keyboard.press("Enter");
+      const chip = chipOpens(page);
+      await expect(chip.locator(".thread-link-state")).toHaveText(labels[0]!.slice(7));
+      await expect(chip.getByText("Open", { exact: true })).toBeVisible();
+      await expect(chip).toHaveAccessibleName(/^Open Weekly backup check, Task [12] of 2$/);
+      await chip.click();
+      await page.getByTestId("way-back").click();
+      await expect(field(page)).toHaveValue("Use ");
+      await expect(chip.locator(".thread-link-state")).toHaveText(labels[0]!.slice(7));
+      expect(await sentTexts(page)).toEqual([]);
+    });
+
+    test("#6479: each is told apart in @ and on its chip, whole", async ({ page }) => {
+      await openChat(page);
+      await sameNames(page);
+      await field(page).click();
+      await page.keyboard.type("@weekly");
+      await expect(options(page)).toHaveCount(2);
+      const told = await options(page).locator(".composer-menu-description").allInnerTexts();
+      for (const words of told) expect(words).toMatch(/^Otto · Updated .+/);
+      expect(new Set(told).size).toBe(2);
+      for (const words of await options(page).locator(".composer-menu-description").all())
+        expect(await words.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      const title = chipOpens(page).locator("b");
+      expect(await title.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
+      const words = chipOpens(page).locator(".thread-link-state");
+      await expect(words).toHaveText(told[1]!.replace("Otto · ", ""));
+      expect(await words.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
+      const face = (await page.locator("[data-testid=thread-chip] .avatar").boundingBox())!;
+      expect(face.width).toBeGreaterThan(10);
+      const chip = (await page.getByTestId("thread-chip").boundingBox())!;
+      const around = (await box(page).boundingBox())!;
+      expect(chip.x + chip.width).toBeLessThanOrEqual(around.x + around.width);
+      await expect(
+        page.getByRole("button", { name: /^Remove Weekly backup check, Updated / }),
+      ).toBeVisible();
+    });
+  });
+}
+
+test.describe("looking at a linked task before it is sent", () => {
+  test.use(contextFor(WIDE));
+
+  for (const how of ["@", "a drag"] as const)
+    test(`#6479: linked with ${how}, the chip opens that very task and Back returns to the draft`, async ({
+      page,
+    }) => {
+      await openChat(page);
+      await sameNames(page);
+      await field(page).fill("Compare with ");
+      if (how === "@") {
+        await field(page).press("End");
+        await page.keyboard.type("@weekly");
+        await expect(options(page)).toHaveCount(2);
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("Enter");
+      } else {
+        await dropData(page, link("Weekly backup check", "agent:otto:cert-renewal"));
+      }
+      await expect(field(page)).toBeFocused();
+      await expect(chipOpens(page)).toHaveCount(1);
+      // By keyboard alone: back past Add and Remove to the chip, then Enter.
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Shift+Tab");
+      await expect(page.getByRole("button", { name: /^Remove Weekly/ })).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(chipOpens(page)).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("h1.task-line")).toContainText("Weekly backup check");
+      await expect(page.getByTestId("transcript")).toBeFocused();
+      await expect(page.getByTestId("thread-chip")).toHaveCount(0);
+      const back = page.getByTestId("way-back");
+      await expect(back).toHaveText("Back to Disk almost full on the media box");
+      expect(await sentTexts(page)).toEqual([]);
+      await back.focus();
+      await page.keyboard.press("Enter");
+      await expect(field(page)).toBeFocused();
+      await expect(field(page)).toHaveValue("Compare with ");
+      await expect(chipOpens(page)).toHaveCount(1);
+      await expect(back).toHaveCount(0);
+      await page.keyboard.press("Enter");
+      expect(await sentTexts(page)).toEqual([
+        `Compare with\n\n${link("Weekly backup check", "agent:otto:cert-renewal")}`,
+      ]);
+    });
+
+  test("#6479: a name no other task has stays as it was, and its chip opens it too", async ({
+    page,
+  }) => {
+    await openChat(page);
+    await field(page).click();
+    await mention(page, "weekly", "Weekly backup check");
+    await expect(page.getByTestId("thread-chip")).toHaveText("Weekly backup check");
+    await expect(page.locator(".attachments-reach")).toHaveCount(0);
+    await chipOpens(page).click();
+    await expect(page.locator("h1.task-line")).toContainText("Weekly backup check");
+    await page.getByTestId("way-back").click();
+    await expect(page.getByTestId("thread-chip")).toHaveText("Weekly backup check");
+  });
+
+  test("#6479: another bot's task says who can read it and until when; the bot's own says nothing", async ({
+    page,
+  }) => {
+    await openChat(page);
+    await field(page).click();
+    await mention(page, "weekly", "Weekly backup check");
+    const reach = page.locator(".attachments-reach");
+    await expect(reach).toHaveCount(0);
+    await dropData(page, link("Heat pump", "agent:clawtrate-main-bot:heat-pump"));
+    await expect(reach).toHaveText(
+      /^Sending this link may let Otto read .+'s task, including later messages\. You can unlink it\.$/,
+    );
+    await page.getByRole("button", { name: /^Remove Heat pump/ }).click();
+    await expect(reach).toHaveCount(0);
+  });
+});
+
+for (const theme of THEMES)
+  for (const size of [WIDE, PHONE])
+    test.describe(`tasks of one name ${theme} ${size.name}`, () => {
+      test.use({ ...contextFor(size), colorScheme: theme });
+
+      test("#6479: the @ list, the chips and what they let the bot read match their records", async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed&theme=${theme}`);
+        await sameNames(page);
+        await field(page).click();
+        await page.keyboard.type("Compare with @weekly");
+        await expect(options(page)).toHaveCount(2);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`thread-same-name-list-${theme}-${size.name}.png`);
+        await page.keyboard.press("Enter");
+        await dropData(page, link("Weekly backup check", "agent:otto:cert-renewal"));
+        await dropData(page, link("Heat pump", "agent:clawtrate-main-bot:heat-pump"));
+        await expect(page.getByTestId("thread-chip")).toHaveCount(3);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`thread-same-name-chips-${theme}-${size.name}.png`);
+        await chipOpens(page).nth(1).click();
+        await expect(page.getByTestId("way-back")).toBeVisible();
+        await settle(page);
+        await expect(page).toHaveScreenshot(`thread-same-name-look-${theme}-${size.name}.png`);
+      });
+    });

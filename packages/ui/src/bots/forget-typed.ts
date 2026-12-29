@@ -9,6 +9,7 @@ import {
   unkeptDrafts,
   writeDraft,
 } from "../kept-drafts.ts";
+import { forgetSheets } from "../kept-sheets.ts";
 import { forgetInstructions, forgetInstructionsOf } from "./Instructions.tsx";
 import { botsTypedFor, forgetPageDrafts } from "./page-drafts.ts";
 
@@ -102,4 +103,5 @@ export function forgetComputer(engineId: string | null): void {
   forgetWords(engineId);
   forgetInstructionsOf(engineId);
   forgetAppWrites(engineId);
+  forgetSheets(engineId);
 }

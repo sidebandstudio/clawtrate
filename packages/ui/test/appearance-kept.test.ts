@@ -3110,6 +3110,134 @@ describe("a gallery theme's own light and weather", () => {
     }
   });
 
+  /** The three ways to save a copy of the gallery theme in use. */
+  const COPIES = {
+    "Customize a copy": (page: ReturnType<ReturnType<typeof device>["window"]>) =>
+      customized(page.store.shownTheme().id, { page, accent: ACCENT }),
+    Adjust: ({ store }: ReturnType<ReturnType<typeof device>["window"]>) => {
+      const kept = store.adjustTheme({ ...DEFAULT_LOOK, shape: "soft" }, store.themeRevision());
+      if ("refused" in kept) throw new Error(kept.refused);
+      return kept.theme;
+    },
+    Duplicate: ({ store }: ReturnType<ReturnType<typeof device>["window"]>) => {
+      const copy = store.duplicateTheme(store.shownTheme().id);
+      if (!copy || "refused" in copy) throw new Error("not copied");
+      return copy;
+    },
+  };
+  for (const [name, save] of Object.entries(COPIES)) {
+    for (const side of ["dark", "light"] as const) {
+      const other = side === "dark" ? "light" : "dark";
+      it(`#6615: ${name} in ${side} leaves Ocean chosen for ${other}, also after reopening`, () => {
+        const { here, page } = extended();
+        page.store.chooseTheme("ocean", other);
+        page.store.chooseTheme("sundown", side);
+        const copy = save(page);
+        const chosen = { mode: side, [side]: copy.id, [other]: "ocean" };
+        expect(page.store.get()).toMatchObject(chosen);
+        const reopened = here.window().store;
+        expect(reopened.get()).toMatchObject(chosen);
+        reopened.chooseMode(other);
+        expect(reopened.shownTheme().id).toBe("ocean");
+        reopened.chooseMode(side);
+        expect(reopened.shownTheme().id).toBe(copy.id);
+      });
+    }
+
+    it(`#6615: ${name} on System replaces only the theme the system shows`, () => {
+      const { here, page } = extended();
+      page.store.chooseTheme("ocean", "light");
+      page.store.chooseTheme("sundown", "dark");
+      page.store.chooseMode("system");
+      const copy = save(page);
+      expect(here.window().store.get()).toMatchObject({
+        mode: "system",
+        light: "ocean",
+        dark: copy.id,
+      });
+    });
+
+    it(`#6615: ${name} of one theme used for both appearances is used for both`, () => {
+      const { here, page } = extended();
+      page.store.chooseTheme("sundown");
+      const copy = save(page);
+      expect(here.window().store.get()).toMatchObject({ light: copy.id, dark: copy.id });
+    });
+  }
+
+  it("#6615: a copy saved for Dark and then chosen for both appearances stays chosen for both, and so does its own copy", () => {
+    const { here, page } = extended();
+    page.store.chooseTheme("ocean", "light");
+    page.store.chooseTheme("sundown", "dark");
+    const copy = customized("sundown", { page, accent: ACCENT });
+    expect(here.window().store.get()).toMatchObject({ light: "ocean", dark: copy.id });
+    page.store.chooseTheme(copy.id);
+    expect(here.window().store.get()).toMatchObject({ light: copy.id, dark: copy.id });
+    const again = page.store.duplicateTheme(copy.id);
+    if (!again || "refused" in again) throw new Error("not copied");
+    expect(here.window().store.get()).toMatchObject({ light: again.id, dark: again.id });
+  });
+
+  it("#6615: Duplicate of a theme used by neither appearance replaces only the one in use", () => {
+    const { here, page } = extended();
+    page.store.chooseTheme("ocean", "light");
+    page.store.chooseTheme("sundown", "dark");
+    const copy = page.store.duplicateTheme("downtown");
+    if (!copy || "refused" in copy) throw new Error("not copied");
+    expect(here.window().store.get()).toMatchObject({
+      mode: "dark",
+      light: "ocean",
+      dark: copy.id,
+    });
+  });
+
+  it("#6615: Duplicate of the other appearance's theme leaves that theme chosen there", () => {
+    const { here, page } = extended();
+    page.store.chooseTheme("ocean", "light");
+    page.store.chooseTheme("sundown", "dark");
+    const copy = page.store.duplicateTheme("ocean");
+    if (!copy || "refused" in copy) throw new Error("not copied");
+    expect(here.window().store.get()).toMatchObject({
+      mode: "dark",
+      light: "ocean",
+      dark: copy.id,
+    });
+  });
+
+  it("#6615: editing a saved theme in place, and a color change by Studio, still use it for both appearances", () => {
+    const { page } = extended();
+    const { light, dark } = gallery("sundown");
+    const mine = page.store.saveTheme({ id: "", name: "Coast", light, dark });
+    if ("refused" in mine) throw new Error(mine.refused);
+    const { id } = mine.theme;
+    page.store.chooseTheme("ocean", "light");
+    expect(page.store.get()).toMatchObject({ light: "ocean", dark: id });
+    page.store.saveTheme({ ...mine.theme, name: "Shore" }, "dark");
+    expect(page.store.get()).toMatchObject({ light: id, dark: id });
+    page.store.chooseTheme("ocean", "light");
+    page.store.chooseMode("dark");
+    const studio = storeHost(page.store);
+    const draft = studio.current(true);
+    const change = studio.refine({ ...draft, dark: { ...draft.dark, accent: ACCENT } });
+    if ("refused" in change) throw new Error(change.refused);
+    expect(page.store.get()).toMatchObject({ light: id, dark: id });
+  });
+
+  it("#6615: a copy saved while the editor shows its Light colors still replaces the theme in use for Dark", () => {
+    const { here, page } = extended();
+    page.store.chooseTheme("ocean", "light");
+    page.store.chooseTheme("sundown", "dark");
+    const { light, dark } = gallery("sundown");
+    const draft = { id: "", name: "Coast", light: { ...light, accent: ACCENT }, dark };
+    const kept = page.store.saveCopy(gallery("sundown"), draft, "light");
+    if ("refused" in kept) throw new Error(kept.refused);
+    expect(here.window().store.get()).toMatchObject({
+      mode: "dark",
+      light: "ocean",
+      dark: kept.theme.id,
+    });
+  });
+
   it("#3585: two copies of Ocean in different colours have the same details, each in its own colours", () => {
     const { page } = extended();
     const pink = customized("ocean", { page, accent: ACCENT });
@@ -3453,7 +3581,7 @@ describe("Adjust theme", () => {
     expect(here.storage).toEqual(before);
     expect(store.themeRevision()).toBe(revision);
   });
-  it("copies a gallery theme with its scene, applies both modes and undoes just that copy", () => {
+  it("copies a gallery theme with its scene for the appearance in use and undoes just that copy", () => {
     const here = device();
     const { store, dataset } = here.window();
     store.chooseExtended(true);
@@ -3463,7 +3591,7 @@ describe("Adjust theme", () => {
     expect(store.adjustTheme(look, store.themeRevision())).toMatchObject({ kept: true });
     const copy = store.shownTheme();
     expect(copy).toMatchObject({ saved: true, name: "Clawtrate copy", scene: "harbor", look });
-    expect(store.get().light).toBe(copy.id);
+    expect(store.get().light).toBe("iris");
     expect(store.get().dark).toBe(copy.id);
     expect(here.window().store.shownTheme()).toEqual(copy);
     expect(dataset.lookFont).toBe("mono");

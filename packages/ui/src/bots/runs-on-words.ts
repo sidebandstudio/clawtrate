@@ -110,6 +110,8 @@ export const RUNS_ON_WORDS = {
   triedAt: (time: string) => `Tried again at ${time}`,
   /** `why`: the computer was away, as a routine's missed run says it, or the bot couldn't run. */
   notTriedAt: (time: string, why: string) => `Not tried again: ${why} at ${time}.`,
+  /** Before the sentence that says why, while that still holds the bot. */
+  notTried: (time: string) => `Not tried again at ${time}.`,
   /** On the used-up card: that subscription's own page under Providers. */
   viewInProviders: "View in Providers",
   /** A subscription its own look found signed in, as its row's dot says. */

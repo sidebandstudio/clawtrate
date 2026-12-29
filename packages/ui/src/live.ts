@@ -747,6 +747,14 @@ export function statusLineFor(
       callId: !options.quiet || hasCardInView(call, ctx) ? call.id : null,
     };
   } else {
+    // A bot asks for the guide before it writes an app's source, which can take most of the run. It may
+    // still change an app it has, so the words fit both.
+    const last = run.steps.findLast((step) => step.kind === "tool");
+    const preparing =
+      options.engine &&
+      last?.engineTool === "list_apps" &&
+      last.engineTitle === "App guide" &&
+      last.status === "done";
     view = {
       state: "thinking",
       badge: null,
@@ -754,7 +762,9 @@ export function statusLineFor(
         ? actionWords.PHRASES.writing
         : options.loadsTools
           ? actionWords.PHRASES.loadingTools
-          : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
+          : preparing
+            ? "Working on an app"
+            : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
       tone: "live",
       startedAt: null,
       callId: null,

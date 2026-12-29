@@ -547,6 +547,11 @@ interface Archived {
    * and only while the item still holds `now` exactly.
    */
   held?: { was: string; now: string };
+  /**
+   * For a correction of one of several items that read the same: the lasting ids of the others. Undo
+   * puts the old one back beside those, and beside no other.
+   */
+  beside?: string[];
   /** When the replacement was undone. */
   undone?: number;
 }
@@ -716,6 +721,11 @@ function currentAt(index: Corrections, text: string): string | undefined {
 const currentIn = (content: string, replaced: readonly Archived[], text: string) =>
   currentAt(correctionsIn(content, replaced), text);
 
+/** What an entry of a replacement can say besides; `saved` where the item isn't told by its words. */
+type ReplacedMore = Partial<
+  Pick<Archived, "wrote" | "id" | "merged" | "held" | "beside" | "saved">
+>;
+
 /** The archive's line for `was` replaced by `text` in `file`, as `by`, with who saved `was`. */
 function replacedLine(
   place: MemoryPlace,
@@ -725,12 +735,13 @@ function replacedLine(
   text: string,
   by: MemorySource,
   at: number,
-  more: Pick<Archived, "wrote" | "id" | "merged" | "held"> = {},
+  more: ReplacedMore = {},
 ): string {
-  const saved = place.record.memoryRows().kept(keyOf(botId, file)).get(was) ?? {
-    source: { by: "earlier" as const },
-    updatedAt: at,
-  };
+  const saved = more.saved ??
+    place.record.memoryRows().kept(keyOf(botId, file)).get(was) ?? {
+      source: { by: "earlier" as const },
+      updatedAt: at,
+    };
   return archiveLine({
     text: was,
     scope: file.scope,
@@ -825,7 +836,7 @@ function recordReplaced(
   text: string,
   by: MemorySource,
   at: number,
-  more?: Pick<Archived, "wrote" | "id" | "merged" | "held">,
+  more?: ReplacedMore,
 ): string {
   const line = replacedLine(place, botId, file, was, text, by, at, more);
   changeArchive(place, botId, archiveOf(file), (content) => withLine(content, line));
@@ -837,6 +848,25 @@ const idsIn = (place: MemoryPlace, key: string): ((text: string) => string) => {
   const entryIdOf = entryIdsOf(place, key);
   return (text) => itemId(key, text, entryIdOf(text));
 };
+
+/**
+ * Who saved an item of `content`, the file's text as last looked at, and when, with the lasting id of
+ * that very one though others there read the same.
+ */
+function keptOf(
+  place: MemoryPlace,
+  key: string,
+  content: string,
+  item: MemoryItem,
+  at: number,
+): KeptItem {
+  const rows = place.record.memoryRows();
+  const entryId = rows.entryIdOf(key, item.text, memoryItemSource(content, item));
+  return {
+    ...(rows.kept(key).get(item.text) ?? { source: { by: "earlier" as const }, updatedAt: at }),
+    ...(entryId === undefined ? {} : { entryId }),
+  };
+}
 
 /**
  * By record, task and the key of each file looked at as its turn began: the lasting ids of the items
@@ -854,12 +884,11 @@ function heldToGiven(
   place: MemoryPlace,
   taskId: string,
   key: string,
-  text: string,
+  kept: KeptItem,
   by: MemorySource,
 ): void {
   const given = givenItems.get(place.record)?.get(taskId)?.get(key);
-  const kept = place.record.memoryRows().kept(key).get(text);
-  if (by.by !== "bot" || given === undefined || kept?.entryId === undefined) return;
+  if (by.by !== "bot" || given === undefined || kept.entryId === undefined) return;
   // What its own turn saved, and what its program wrote in the file itself, is no one else's.
   if (given.has(kept.entryId) || kept.source.by === "earlier" || sameSource(kept.source, by))
     return;
@@ -875,26 +904,33 @@ const inLines = (text: string): string =>
     .trim();
 
 /**
- * The item of a file that `named` is the id or text of: `exact`, line breaks and spacing with it, or
- * else as one line. Refused when that could be one of several that differ.
+ * The item of a file that `named` is the source, text or id of: `exact`, line breaks with it, or
+ * else as one line. Refused, as `done` to none, when that could be one of several that differ.
  */
 function itemNamed(
   idOf: (text: string) => string,
   content: string,
   named: string,
   exact: boolean,
+  done: "forgotten" | "replaced",
 ): MemoryItem | undefined {
   const items = memoryItems(content);
   if (exact) {
     const text = inLines(named);
-    return items.find((each) => each.text === text || idOf(each.text) === text);
+    // A bot is given its files as they are, so a link's address can tell two apart.
+    return (
+      items.find((each) => sourceText(content, each) === asTyped(named).trim()) ??
+      items.find((each) => each.text === text || idOf(each.text) === text)
+    );
   }
   const line = oneLine(named);
   const [found, ...others] = items.filter((each) => oneLine(each.text) === line);
   if (others.some((each) => each.text !== found?.text)) {
     throw new BotError(
       "invalid",
-      "more than one note reads like that, so nothing was forgotten. Name it with its own line breaks",
+      asMessage(
+        `More than one note reads like that, so nothing was ${done}. Name it with its own line breaks.`,
+      ),
     );
   }
   return found;
@@ -930,9 +966,10 @@ export function forget(
         botId,
         file,
         (content) => {
-          const found = itemNamed(idsIn(place, key), content, item, exact);
+          const found = itemNamed(idsIn(place, key), content, item, exact, "forgotten");
           if (found === undefined) return undefined;
-          heldToGiven(place, taskId, key, found.text, source);
+          const saved = keptOf(place, key, content, found, at);
+          heldToGiven(place, taskId, key, saved, source);
           const rest = cutMemoryItem(content, found);
           if (rest !== undefined && holdsExactly(place, botId, file, content)) {
             const { start } = found;
@@ -949,10 +986,6 @@ export function forget(
           }
           const next = rest ?? changeMemoryItem(content, found, null);
           const id = randomBytes(9).toString("base64url");
-          const saved = place.record.memoryRows().kept(key).get(found.text) ?? {
-            source: { by: "earlier" as const },
-            updatedAt: at,
-          };
           after = hashText(next);
           const entry = archiveLine({
             id,
@@ -1138,10 +1171,11 @@ export function replace(
   at: number,
 ): { was: string; text: string; id?: string; reads?: string } | undefined {
   const line = itemText(text);
-  const wanted = oneLine(item);
   const files = scope === "bot" ? [...BOT_FILES].reverse() : [fileFor(scope, taskId)];
+  // As `forget` looks: the very item first.
+  const looks = [true, false].flatMap((exact) => files.map((file) => ({ file, exact })));
   let current: string | undefined;
-  for (const file of files) {
+  for (const { file, exact } of looks) {
     const key = keyOf(botId, file);
     let done: { was: string; text: string; id?: string; reads?: string } | undefined;
     let entry: string | undefined;
@@ -1153,19 +1187,26 @@ export function replace(
         file,
         (content) => {
           const items = memoryItems(content);
-          const idOf = idsIn(place, key);
-          const found = items.find(
-            (each) => oneLine(each.text) === wanted || idOf(each.text) === wanted,
-          );
+          const found = itemNamed(idsIn(place, key), content, item, exact, "replaced");
           if (found === undefined) {
-            current ??= currentIn(content, replacements(place, botId, file), wanted);
+            current ??= currentIn(content, replacements(place, botId, file), item);
             return undefined;
           }
           if (oneLine(found.text) === line) {
             done = { was: found.text, text: found.text };
             return undefined;
           }
-          heldToGiven(place, taskId, key, found.text, source);
+          const sourceOf = (each: MemoryItem) => sourceText(content, each);
+          const mine = sourceOf(found);
+          // Two links with one name: only the note's own source tells which.
+          if (
+            mine !== asTyped(item).trim() &&
+            items.some((each) => each.text === found.text && sourceOf(each) !== mine)
+          ) {
+            throw new BotError("invalid", asMessage(NAMED_TWICE));
+          }
+          const saved = keptOf(place, key, content, found, at);
+          heldToGiven(place, taskId, key, saved, source);
           // Read as an item, as `remember` reads a save: `Bring **tea**.` is `Bring tea.`.
           const edited = changeMemoryItem(content, found, line);
           const wrote = memoryItems(edited).find((each) => each.start === found.start);
@@ -1176,10 +1217,18 @@ export function replace(
             return undefined;
           }
           // Already an item of its own: the old one goes, so neither stands twice.
-          const same =
-            wrote === undefined
-              ? undefined
-              : items.find((each) => each !== found && oneLine(each.text) === oneLine(wrote.text));
+          const alike = items.filter(
+            (each) =>
+              wrote !== undefined &&
+              each.start !== found.start &&
+              oneLine(each.text) === oneLine(wrote.text),
+          );
+          const same = alike.find((each) => sourceOf(each) === line) ?? alike[0];
+          // That item stays as it is, so an address it doesn't have would be lost.
+          const links = linksOf(line);
+          if (same !== undefined && links !== "" && links !== linksOf(sourceOf(same))) {
+            throw new BotError("invalid", asMessage(SAME_WORDS));
+          }
           const next = same === undefined ? edited : changeMemoryItem(content, found, null);
           const now = same ?? wrote;
           if (now === undefined || memoryItems(next).length !== items.length - (same ? 1 : 0)) {
@@ -1190,29 +1239,31 @@ export function replace(
             now: (same === undefined ? edited : content).slice(now.start, now.end),
           };
           const id = randomBytes(9).toString("base64url");
-          const kept = (text: string): KeptItem =>
-            place.record.memoryRows().kept(key).get(text) ?? {
-              source: { by: "earlier" as const },
-              updatedAt: at,
-            };
           // Corrected in place, it is still that item. One that gave way to another is gone.
-          if (same === undefined) entryId = kept(found.text).entryId;
+          if (same === undefined) entryId = saved.entryId;
+          const beside = items
+            .filter(
+              (each) => each.start !== found.start && oneLine(each.text) === oneLine(found.text),
+            )
+            .flatMap((each) => keptOf(place, key, content, each, at).entryId ?? []);
           const sameWords = same === undefined && oneLine(now.text) === oneLine(found.text);
           // Into an item already there: that item keeps who saved it, and the old one can go back
           // beside it, where it was.
           const merged =
             same !== undefined
               ? {
-                  wrote: kept(same.text),
+                  wrote: keptOf(place, key, content, same, at),
                   merged: {
                     cut: content.slice(found.start, found.start + content.length - next.length),
-                    next: items[items.indexOf(found) + 1]?.text ?? null,
+                    next: items.find((each) => each.start > found.start)?.text ?? null,
                   },
                 }
               : {};
           entry = recordReplaced(place, botId, file, found.text, now.text, source, at, {
             id,
             held,
+            saved,
+            ...(beside.length > 0 && { beside }),
             ...merged,
           });
           done = {
@@ -1475,7 +1526,30 @@ export function revert(
         const items = memoryItems(content);
         const was = oneLine(entry.text);
         // `now` is of another reading of the file: another item is one at another place.
-        const there = items.find((each) => each.start !== now.start && oneLine(each.text) === was);
+        const alike = items.filter(
+          (each) => each.start !== now.start && oneLine(each.text) === was,
+        );
+        const oldSource = entry.held && asTyped(entry.held.was.replace(LIST_MARK, "")).trim();
+        const isOld = (each: MemoryItem) => sourceText(content, each) === oldSource;
+        // Those that stood beside it, as its entry or theirs tells by their ids, still can.
+        const key = keyOf(botId, file);
+        const own = entry.saved.entryId ?? "";
+        const stoodBeside = (each: MemoryItem) => {
+          const id = keptOf(place, key, content, each, at).entryId ?? "";
+          return (
+            entry.beside?.includes(id) === true ||
+            replacements(place, botId, file).some(
+              ({ saved, beside }) => saved.entryId === id && beside?.includes(own) === true,
+            )
+          );
+        };
+        const there = alike.every((each) => stoodBeside(each) && !isOld(each))
+          ? undefined
+          : (alike.find(isOld) ?? alike[0]);
+        // Undo leaves that one as it is, so the link or the lines the old item had would be lost.
+        if (there !== undefined && oldSource !== undefined && !isOld(there)) {
+          throw new BotError("invalid", asMessage(NOT_BACK));
+        }
         if (there === undefined) entryId = entry.saved.entryId;
         let next = content;
         let lineage: string | undefined;
@@ -1549,6 +1623,9 @@ export function revert(
 /** A link as `memoryItems` reads one: its words, then its address. */
 const LINK = /!?\[([^\]]*)\]\(([^)]*)\)/g;
 const LIST_MARK = /^(?:[-*+]|\d+[.)])[ \t]+/;
+/** The addresses of the links in an item's source, in order, one a line. */
+const linksOf = (source: string): string =>
+  [...source.matchAll(LINK)].map((link) => link[2]).join("\n");
 
 /**
  * What a correction that kept the item's words changed in how the file holds it: its link
@@ -1565,7 +1642,7 @@ function differsOf(entry: Replaced): MemoryChange["differs"] {
   const parts = (source: string) => {
     const own = source.replace(LIST_MARK, "");
     return {
-      links: [...own.matchAll(LINK)].map((link) => link[2]).join("\n"),
+      links: linksOf(own),
       marks: own.replace(LINK, "$1"),
     };
   };
@@ -1892,9 +1969,17 @@ const NOT_ONE = {
   others: "That would change another note too, so it wasn't saved.",
   none: "That can't be saved as a note. Change it and try again.",
 };
-/** Of a new note that differs from one there only in what the list doesn't show, as a link's address. */
+/** Of a note that differs from one there only in what the list doesn't show, as a link's address. */
 const SAME_WORDS =
   "Another note already has these words, with a different link or formatting. Change the words, or edit that note.";
+/** Of an edit that would leave two notes just the same. */
+const SAME_NOTE = "Another note already says this. Change the words, or forget one of the two.";
+/** Of a correction by words that two notes with different links or formatting share. */
+const NAMED_TWICE =
+  "More than one note has those words, each with its own link or formatting, so nothing was replaced. Name it just as you were given it, with its link.";
+/** Of an Undo of a correction beside such a note. */
+const NOT_BACK =
+  "Another note has the old words now, with a different link or formatting, so nothing was put back.";
 const NOT_TEXT = "This memory file has characters that can't be read, so nothing was added to it.";
 
 /** The items of a file with this id: more than one when they read the same. */
@@ -1936,6 +2021,10 @@ const breaksIn = (text: string): string[] => [...new Set(text.match(/\r\n|\r|\n/
 
 /** `text` with the line breaks an app's text field gives, whatever the file has. */
 const asTyped = (text: string): string => text.replace(/\r\n?/g, "\n");
+
+/** An item's source as a text field gives it, without the space around it: whether two are the same. */
+const sourceText = (content: string, item: MemoryItem): string =>
+  asTyped(memoryItemSource(content, item)).trim();
 
 /** `text` without the blank lines at its start and end, which would be no part of an item. */
 function withoutBlankEnds(text: string): string {
@@ -2011,8 +2100,7 @@ export function writeItem(
       }
       const shown = memoryItems(added.next).at(-1)?.text;
       const alike = memoryItems(content).filter((item) => item.text === shown);
-      const same = (item: MemoryItem) =>
-        asTyped(memoryItemSource(content, item)).trim() === body.trim();
+      const same = (item: MemoryItem) => sourceText(content, item) === body.trim();
       if (alike.some(same)) return undefined;
       // Who saved an item is kept by its words, and two that read the same can't be edited.
       if (alike.length > 0) throw new BotError("invalid", asMessage(SAME_WORDS));
@@ -2132,6 +2220,14 @@ export function editItem(
           const wrote = next && memoryItems(next).find((each) => each.start === item.start);
           if (!next || !wrote) {
             throw new BotError("invalid", asMessage(NOT_ONE[notOneItem(content, item, body)]));
+          }
+          // Who saved an item is kept by its words, and two that read the same can't be edited.
+          const twin = memoryItems(content).find(
+            (each) => each.start !== item.start && each.text === wrote.text,
+          );
+          if (twin) {
+            const alike = sourceText(content, twin) === asTyped(body).trim();
+            throw new BotError("invalid", asMessage(alike ? SAME_NOTE : SAME_WORDS));
           }
           save?.reserve(key, keyOf(botId, archiveOf(file)));
           entryId = place.record.memoryRows().kept(key).get(item.text)?.entryId;
@@ -2290,10 +2386,7 @@ export function removeItem(
         }
         const text = content.slice(start, start + content.length - next.length);
         save?.reserve(key);
-        const saved = place.record.memoryRows().kept(key).get(item.text) ?? {
-          source: { by: "earlier" as const },
-          updatedAt: at,
-        };
+        const saved = keptOf(place, key, content, item, at);
         const [words, after] = [hashText(text), hashText(next)];
         const made = madeAt(place, botId);
         cut = { text, removed: { botId, made, file, start, words, before, after, saved } };
@@ -2446,11 +2539,10 @@ export function seeMemory(
   }
   if (by !== undefined || taskId === undefined) return;
   const rows = place.record.memoryRows();
-  const ids = (key: string) => [...rows.kept(key).values()].flatMap(({ entryId }) => entryId ?? []);
   const tasks = givenItems.get(place.record) ?? new Map<string, Map<string, Set<string>>>();
   givenItems.set(place.record, tasks);
   const keys = files.map((file) => keyOf(botId, file));
-  tasks.set(taskId, new Map(keys.map((key) => [key, new Set(ids(key))])));
+  tasks.set(taskId, new Map(keys.map((key) => [key, new Set(rows.entryIds(key))])));
 }
 
 /**

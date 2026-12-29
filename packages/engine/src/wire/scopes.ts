@@ -173,6 +173,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.list": "read",
   "checkin.get": "read",
   "checkin.created": "manage",
+  "checkin.files": "manage",
   // What became of a bot.create or a bot.duplicate, by its command's exact id.
   "bot.created": "manage",
   "checkin.removed": "read",

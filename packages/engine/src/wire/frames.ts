@@ -821,6 +821,51 @@ export interface HandedFile {
   document?: TaskDocument;
 }
 
+/** A file a routine keeps, given to each of its runs. */
+export interface RoutineFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** Its bytes are gone: the routine doesn't run until it is chosen again or removed. */
+  lost?: true;
+  /** The file it was copied from, as `checkin.create` or `checkin.update` named it. */
+  from?: string;
+}
+
+/** A file of a chat, as `checkin.files` offers it to a routine. The id is of those exact bytes. */
+export interface ChatFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** When it came into the chat, in milliseconds since the epoch. */
+  at: number;
+  by: "person" | "bot";
+}
+
+/** `checkin.files` gives at most this many files of one name, the newest. */
+export const SAME_NAME_MAX = 20;
+/** `checkin.files` gives at most this many names, and this many files to choose among in all. */
+export const NAMED_FILES_MAX = 50;
+export const FILES_TO_CHOOSE_MAX = 200;
+
+/**
+ * What `checkin.files` answers of a chat and a routine's words: the files the words name, `uses`,
+ * and those they can't tell apart, `choose`: the files of one name that differ. What is past the
+ * most it gives is counted, never left out in silence: `more` names, and `more` older files of one.
+ */
+export interface FilesForRoutine {
+  uses: ChatFile[];
+  choose: { name: string; files: ChatFile[]; more?: number }[];
+  more?: number;
+  /**
+   * Those of these files and the ones the read names that may hold what was read of a Google account,
+   * where the bot can't run with that on what it runs on now, and `why`, as a run there would say.
+   */
+  held?: { why: string; files: string[] };
+}
+
 /** `task.exchange` answers at most this many messages a page, and this many when none is asked. */
 export const EXCHANGE_PAGE = 50;
 /**
@@ -1993,6 +2038,12 @@ export interface Turn {
    */
   runsOn?: string;
   /**
+   * On a running turn: whether its agent was asked to run fast, whatever its bot or task was changed
+   * to since. False too where that was asked for and the model can't. Not there on a turn an earlier
+   * version began.
+   */
+  fast?: boolean;
+  /**
    * Its run took steps this page leaves out, as it was read with `steps: false`. Only in such a page
    * of `task.history`, and never on a turn that took none.
    */
@@ -2032,6 +2083,11 @@ export interface TurnRetry {
   subscriptionId: string;
   state: "scheduled" | "queued" | "cancelled";
   why?: RetryWhy;
+  /**
+   * With `not-runnable`, when it was its bot's weekly limit that refused the message at its time:
+   * that limit, and when new work can start. An app from before shows the `why` alone.
+   */
+  week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
   retryTurnId?: string;
 }
 
@@ -2343,6 +2399,13 @@ export interface RequestAction {
    * engine from before it.
    */
   folder?: string;
+  /**
+   * The one file a tool reads, or with `search` the one folder or file it searches: its name, and
+   * the folder it really is in, links followed ("~/Documents"). `asGiven` when the path the call gave
+   * is that place's own. Left out where that can't be told, and by an engine from before it. In the
+   * list (`ShellAsking`) the name and the folder are cut in the middle, with no `asGiven`.
+   */
+  place?: { name: string; folder: string; search?: true; asGiven?: true };
   /** It can be answered with "Always allow": its command, its one file or its tool is exact. */
   exact?: true;
   /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */
@@ -3482,8 +3545,9 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
  * out only when something shown changes; `lookedAt` moving alone sends none. A look that does not
  * finish (cut by its deadline, or failed in a way that says nothing of the sign-in) keeps the state
  * the last finished look gave; with none, or with `not-found` once the program is there but could
- * not be looked at, the row is `unchecked`, and offers neither an install nor a sign-in:
- * `agents.look` is what a person asks next, and `checkFailed` says why it did not finish.
+ * not be looked at, or once an install of it ended well, the row is `unchecked`, and offers neither
+ * an install nor a sign-in: `agents.look` is what a person asks next, and `checkFailed` says why it
+ * did not finish.
  * `unknown`: the program is there and the look finished, but nothing it gave says whether it is
  * signed in. A listed sign-in method, a model list, an answer to a handshake or a model that runs
  * without one never counts as signed in; `not-found` says only that the program was not found.
@@ -3858,6 +3922,8 @@ export interface ShellTask extends Task {
    * `OPEN_REQUESTS_MAX`: a request it doesn't list may still be open.
    */
   openRequests?: ShellOpenRequest[];
+  /** A running turn has an open question that takes a hidden answer, even if it isn't first. */
+  liveHiddenQuestion?: true;
   /**
    * When its last message came that is no routine's run's, neither the routine's message nor what
    * its bot wrote in that run; null for a task that holds nothing else. Absent from an engine
@@ -5098,6 +5164,12 @@ export type ServerFrame =
       briefs?: true;
       /** Brief routines can stay in a chosen chat and respect `deliver.phone: false`. */
       briefRoutines?: true;
+      /**
+       * `checkin.create` and `checkin.update` take `files`, the ids of the files each run is given,
+       * and `checkin.files` says which a chat has. An engine without it ignores them, so an app
+       * offers a routine's files only after this.
+       */
+      routineFiles?: true;
       /**
        * `checkin.create` and `checkin.update` take a `proposal`, the card of a proposed brief they
        * were pressed on, and write its receipt on its line or refuse whole. An engine without it

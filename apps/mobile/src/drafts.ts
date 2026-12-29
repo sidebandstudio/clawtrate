@@ -675,6 +675,25 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     if (missing) loseFiles(saved);
     return true;
   };
+  const secretQuestion = (key: string, id: string) => {
+    const current = state?.get();
+    if (!current || current.connection.gatewayId !== gatewayOf(key)) return undefined;
+    return current.transcripts[taskOf(key)]?.questions
+      .find((card) => card.id === id)
+      ?.questions.some((item) => item.secret);
+  };
+  // Earlier builds could keep a secret answer with just its question id.
+  const protectAnswers = () => {
+    let changed = false;
+    for (const [key, saved] of answers) {
+      const to = answerOf(saved);
+      if (!to || to.secret || !get(key) || !secretQuestion(key, to.answer)) continue;
+      answers.set(key, { ...to, secret: true });
+      changed = true;
+    }
+    return changed;
+  };
+
   const load = () =>
     store.get(item).then((value) => {
       const kept = parse(forgotten ? null : value);
@@ -769,7 +788,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       for (const key of [...order]) if (mergeNew(key)) again = true;
       early.clear();
       read = true;
-      if (again || kept.held.length > 0) void write();
+      if (protectAnswers() || again || kept.held.length > 0) void write();
       notify();
     });
   let reading: Promise<void> | null = null;
@@ -824,7 +843,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         gatewayId: connection.gatewayId,
         gatewayUrl: connection.gatewayUrl,
       };
-    let changed = false;
+    let changed = protectAnswers();
     // Drafts of a connection that has since named its gateway go to that gateway; those of a
     // connection since replaced go with it.
     const mine = `${LOCAL}${connection.target}|`;
@@ -910,10 +929,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       const rows = new Map<string, DraftPreview>();
       for (const key of order) {
         if (gatewayOf(key) !== engineId || /^field:(new|app):/.test(taskOf(key))) continue;
-        // Typed for a secret, the words show only in the box (#5923).
-        const text = answerOf(answers.get(key))?.secret
-          ? "Unsent answer"
-          : bodyOf(chips.get(key) ?? null, get(key)).trim();
+        // An older draft may be private until its question arrives.
+        const to = answerOf(answers.get(key));
+        const text =
+          to && get(key) && (to.secret || secretQuestion(key, to.answer) !== false)
+            ? "Unsent answer"
+            : bodyOf(chips.get(key) ?? null, get(key)).trim();
         if (text || getTaskKeys(key).length)
           rows.set(taskOf(key), { text, at: edited.get(key) ?? 0 });
       }

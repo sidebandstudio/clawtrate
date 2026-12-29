@@ -56,7 +56,10 @@ export function keptEntry(key: string): DraftEntry {
     return { words: "", answers: null };
   }
 }
-/** Of each message box, the words of this window that the browser keeps. */
+/**
+ * Of each message box, what this window had the browser keep, words and what they are for. Another
+ * window's are told from it by either: the same words can be a message there.
+ */
 const ours = new Map<string, string>();
 /** What `words`, drawn in the box of `key`, are for: only where they are the very words kept there. */
 export function drawnFor(key: string, words: string): string | null {
@@ -65,13 +68,14 @@ export function drawnFor(key: string, words: string): string | null {
     ours.delete(key);
     return null;
   }
-  ours.set(key, words);
+  ours.set(key, entryValue(words, kept.answers));
   return kept.answers;
 }
 /** What this window's words at `key` are for has changed. Does nothing where others are kept there. */
 export function keepAnswers(key: string, answers: string | null): void {
   const kept = keptEntry(key);
-  if (kept.words === "" || kept.words !== ours.get(key) || kept.answers === answers) return;
+  if (kept.words === "" || kept.answers === answers) return;
+  if (entryValue(kept.words, kept.answers) !== ours.get(key)) return;
   try {
     putEntry(key, kept.words, answers);
   } catch {
@@ -101,10 +105,13 @@ function putEntry(key: string, words: string, answers: string | null, secret = f
     if (secret || storage().getItem(ENTRY + key) !== null) throw error;
     return storage().setItem(WORDS_ALONE + key, words);
   }
+  ours.delete(key);
   try {
     storage().setItem(ENTRY + key, entryValue(words, answers));
+    ours.set(key, entryValue(words, answers));
   } catch (error) {
-    // What was kept there stays, all of it.
+    // What was kept there stays, all of it. Kept as a message, these are one until they change: the
+    // same words may be another window's message by the time there is room.
     if (answers === null) throw error;
     storage().setItem(ENTRY + key, entryValue(words, null));
   }
@@ -157,7 +164,6 @@ export function writeEntry(
   write(key, text, secret, earlier, (kept) => {
     if (kept) putEntry(key, kept, answers, beside);
     else removeEntry(key);
-    ours.set(key, kept);
   });
 }
 function write(
@@ -281,6 +287,10 @@ export const holdsKept = (key: string): boolean =>
 export const isSecretDraft = (key: string): boolean => (unkept.get(key) ?? Infinity) < Infinity;
 /** Whether this window wrote the words of `key`: it reads any other from the browser each time. */
 export const typedHere = (key: string): boolean => drafts.has(key);
+/** The words of `key` that the browser refused are kept there after all, as another window wrote them. */
+export function keptAfterAll(key: string): void {
+  if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
+}
 /** This window holds no words of its own for `key` any more; what the browser keeps stays. */
 export function letGoTyped(key: string): void {
   drafts.delete(key);

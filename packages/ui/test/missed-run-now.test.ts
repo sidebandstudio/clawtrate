@@ -113,6 +113,7 @@ async function drawn(
       {
         createNodeMock: ({ props }: { props: Record<string, unknown> }) => ({
           focus: () => focused.push(props["data-testid"]),
+          querySelector: () => null,
         }),
       },
     );

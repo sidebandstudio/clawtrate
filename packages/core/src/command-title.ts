@@ -252,7 +252,7 @@ function pathOf({ text, plain }: Word): string | undefined {
 }
 
 /** A name or a path as a title says it, cut to `max` characters, in quotes unless it is a plain one. */
-function inWords(path: string, max: number): string {
+export function inWords(path: string, max: number): string {
   const shown = cutMiddle(shownExactly(path).replace(/\s+/gu, " "), max);
   return /^[\p{L}\p{M}\p{N}_.@+~/-]+$/u.test(shown) ? shown : `\u201c${shown}\u201d`;
 }

@@ -69,6 +69,7 @@ import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
 import { useDraftsFull } from "./draft-copy.ts";
+import { NextRun } from "./NextRun.tsx";
 import {
   givenBack,
   HAND_TO_WORDS,
@@ -78,6 +79,7 @@ import {
   writeDraftHandTo,
   type HandTo,
 } from "./hand-to.ts";
+import { opened } from "./bots/on-top.ts";
 import { askedWhere, waitingComputer } from "./bots/works-on-words.ts";
 import { checkDictated, endWhy, moveWhy, onWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
 import { Glyph } from "./cards/parts.tsx";
@@ -86,6 +88,7 @@ import { pressQuestion } from "./cards/question-press.ts";
 import {
   earlierWords,
   isMixed,
+  keepsOwn,
   mayGo,
   moveEarlier,
   othersWords,
@@ -104,6 +107,7 @@ import {
   draftAnew,
   draftArrived,
   isSecretDraft,
+  keptAfterAll,
   keptDraft,
   letGoTyped,
   markArrived,
@@ -117,6 +121,7 @@ import {
   writeEntry,
 } from "./kept-drafts.ts";
 import { asPressed, cameBack, inOrder } from "./came-back.ts";
+import { pastedFrom } from "./pasted.ts";
 import {
   attachedAs,
   heldOf,
@@ -273,7 +278,7 @@ import { ARTIFACT_WORDS } from "./work/artifact.ts";
 import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { goneLinksNote, useGoneLinks } from "./gone-links.ts";
-import { draggedThread } from "./thread-links.ts";
+import { draggedThread, linkReach, toldApart } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { namedAfter, takesChats } from "./whose.ts";
@@ -633,7 +638,11 @@ export function keepTakenBack(
 
 /** Writes the draft `home`, its files and the passages of `place` once more, as there is room again. */
 export function storeAgain(home: string, place: QuotePlace): void {
-  if (unkeptDrafts().get(home) === Infinity) writeWords(home, readDraft(home), { answers: null });
+  if (unkeptDrafts().get(home) === Infinity) {
+    // The very words are there by now: another window's, which says what they are for.
+    if (keepsOwn(home)) keptAfterAll(home);
+    else writeWords(home, readDraft(home), { answers: null });
+  }
   writeDraftHandTo(home, readDraftHandTo(home));
   writeDraftChips(home, readDraftChips(home));
   writeDraftTasks(home, readDraftTasks(home));
@@ -1475,6 +1484,12 @@ export function Composer({
     [gatewayNow, listedTask],
   );
   const linked = useMemo(() => linksNow(taskKeys), [linksNow, taskKeys]);
+  /** The same detail the chip shows for tasks of one name (#6479). */
+  const detailOf = (row: MenuRow): string | null => {
+    const link = row.kind === "thread" ? parseThreadLinkMarkdown(row.insert)?.link : undefined;
+    const task = link && listedTask(link.key);
+    return task ? toldApart(task, threadLinks!.tasks).detail : null;
+  };
   // Each chip's title as the list last held it, for a chip whose task it no longer holds.
   const [titlesSeen, setTitlesSeen] = useState<Readonly<Record<string, string>>>({});
   useEffect(() => {
@@ -2106,6 +2121,10 @@ export function Composer({
           };
   // Said with the way back, while the words could be the answer from here.
   const saysMessage = !!behind?.answers && handTo === null && holding === null;
+  // The run that words typed now go on in: they answer what it asked. Once it has ended, its question
+  // is answered by a message like any other.
+  const answered = handTo === null && view.mode === "hold" && live?.id === view.answers?.runId;
+  const running = transcript?.running?.runId === runId ? transcript?.running : undefined;
   const boxOf = useRef(draftKey);
   useLayoutEffect(() => {
     // As a stand-in's conversation arrives, the box is drawn once without the words kept there.
@@ -2868,17 +2887,17 @@ export function Composer({
           return;
         }
         if (how === "new-task") {
-          const { key } = await out(
+          // The new task runs on its own; this viewer stays on this one, unless the person opens it.
+          await out(
             bridge.invoke({
               type: "createTask",
               botId: bot.id,
               text: body,
               label: null,
+              aside: true,
               ...links,
             }),
           );
-          // The new task runs on its own; this viewer stays on this one.
-          void bridge.send({ type: "closeSession", key });
           onAnnounce("Started as a new task");
           return;
         }
@@ -3717,10 +3736,9 @@ export function Composer({
   }, [files, ceilings, bridge, setFiles, changeFiles]);
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (event.clipboardData.files.length > 0) {
-      event.preventDefault();
-      addFiles(event.clipboardData.files);
-    }
+    const { files, text } = pastedFrom(event.clipboardData);
+    if (!text) event.preventDefault();
+    if (files.length > 0) addFiles(files);
   };
   const carriesThread = (event: DragEvent<HTMLDivElement>) =>
     event.dataTransfer.types.includes(THREAD_DRAG_TYPE);
@@ -4208,6 +4226,16 @@ export function Composer({
   const showMode = view.modeWord !== null && text.trim().length > 0 && handTo === null;
   const botsById = new Map(bots.map((each) => [each.id, each]));
   const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
+  // Only the engine says what a link lets its reader read; a link it refused lets it read nothing.
+  const reach = engine
+    ? linkReach(
+        toBot ?? bot,
+        taskKeys.flatMap((key) => (refusedLinks[key] ? [] : (listedTask(key) ?? []))),
+        (id) => threadLinks?.bot(id)?.name ?? null,
+        handTo !== null,
+        transcript,
+      )
+    : null;
   // In a team's chat the field names the bot chosen with "@", unless it says messages wait offline.
   const fieldName =
     team !== null && handTo !== null
@@ -4274,36 +4302,44 @@ export function Composer({
                   role="listbox"
                   aria-label={MENU_WORDS.label[picker!.trigger]}
                 >
-                  {shownRows.map((row, index) => (
-                    <li
-                      key={`${row.kind}:${row.insert}`}
-                      id={`composer-menu-${index}`}
-                      role="option"
-                      aria-selected={index === Math.min(active, shownRows.length - 1)}
-                      className="composer-menu-row"
-                      data-testid="composer-menu-row"
-                      data-kind={row.kind}
-                      data-name={row.name}
-                      onPointerDown={(event) => event.preventDefault()}
-                      onClick={() => choose(row)}
-                    >
-                      <span className="composer-menu-name">
-                        {row.botId !== undefined && botsById.has(row.botId) && (
-                          <Avatar bot={botsById.get(row.botId)!} />
+                  {shownRows.map((row, index) => {
+                    const detail = detailOf(row);
+                    return (
+                      <li
+                        key={`${row.kind}:${row.insert}`}
+                        id={`composer-menu-${index}`}
+                        role="option"
+                        aria-selected={index === Math.min(active, shownRows.length - 1)}
+                        className="composer-menu-row"
+                        data-testid="composer-menu-row"
+                        data-kind={row.kind}
+                        data-name={row.name}
+                        onPointerDown={(event) => event.preventDefault()}
+                        onClick={() => choose(row)}
+                      >
+                        <span className="composer-menu-name">
+                          {row.botId !== undefined && botsById.has(row.botId) && (
+                            <Avatar bot={botsById.get(row.botId)!} />
+                          )}
+                          {shown(row)}
+                        </span>
+                        {(row.description || detail) && (
+                          <span
+                            className="composer-menu-description"
+                            data-apart={detail ? "" : undefined}
+                          >
+                            {[row.description, detail].filter(Boolean).join(" · ")}
+                          </span>
                         )}
-                        {shown(row)}
-                      </span>
-                      {row.description && (
-                        <span className="composer-menu-description">{row.description}</span>
-                      )}
-                      <MenuRowTag
-                        row={row}
-                        bot={bot.name}
-                        // A Team chat's own rows say it in their description.
-                        outside={!picksBot && row.kind === "bot" && outsideTeam(row.botId)}
-                      />
-                    </li>
-                  ))}
+                        <MenuRowTag
+                          row={row}
+                          bot={bot.name}
+                          // A Team chat's own rows say it in their description.
+                          outside={!picksBot && row.kind === "bot" && outsideTeam(row.botId)}
+                        />
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
               {atShown?.more && !menuRows?.error && (
@@ -4398,6 +4434,13 @@ export function Composer({
                   // listed with, on its face and its Remove alike. A gateway's chip is as it was.
                   const title =
                     engine && chip.state !== "open" ? (titlesSeen[key] ?? chip.title) : chip.title;
+                  const task = chip.state === "open" ? listedTask(key) : undefined;
+                  const twin = task && toldApart(task, threadLinks!.tasks);
+                  const apart = twin
+                    ? [twin.bot && threadLinks!.bot(task.botId)?.name, twin.detail]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : "";
                   return (
                     <li
                       key={key}
@@ -4413,14 +4456,22 @@ export function Composer({
                           <b title={title}>{title}</b>
                           <span className="thread-link-why">{linkRefusal.reason}</span>
                         </>
-                      ) : chip.state === "open" && key !== taskKey ? (
+                      ) : task && key !== taskKey ? (
+                        // The way to be sure which task it is: its own chat, the draft kept.
                         <button
                           type="button"
                           className="thread-link-open"
-                          aria-label={`Open ${title}`}
-                          onClick={() => threadLinks?.open(chip.botId, key, focusRef.current)}
+                          aria-label={`Open ${title}${apart && `, ${apart}`}`}
+                          title={`Open ${title}. Your draft stays.`}
+                          onClick={() => threadLinks!.open(task.botId, key, focusRef.current)}
                         >
                           <ThreadChipFace chip={{ ...chip, title }} />
+                          {apart && (
+                            <>
+                              <span className="thread-link-state">{apart}</span>
+                              <span className="thread-link-check">Open</span>
+                            </>
+                          )}
                         </button>
                       ) : (
                         <ThreadChipFace chip={{ ...chip, title }} />
@@ -4428,7 +4479,7 @@ export function Composer({
                       <button
                         type="button"
                         className="chip-remove"
-                        aria-label={`Remove ${title}`}
+                        aria-label={`Remove ${title}${apart && `, ${apart}`}`}
                         onClick={() => {
                           setTaskKeys((current) => current.filter((each) => each !== key));
                           setRefusedLinks(({ [key]: _gone, ...rest }) => rest);
@@ -4527,6 +4578,11 @@ export function Composer({
                   );
                 })}
               </ul>
+              {reach && (
+                <p className="attachments-reach" role="status">
+                  {reach}
+                </p>
+              )}
               {linksGoneNote && (
                 <p className="attachments-note" role="status">
                   {linksGoneNote}
@@ -4807,6 +4863,17 @@ export function Composer({
               <ArrowUpIcon />
             </button>
           </div>
+          {(handTo === null || toBot) && (
+            <NextRun
+              bot={toBot ?? bot}
+              taskKey={handTo === null ? taskKey : null}
+              answered={answered}
+              running={handTo === null && live ? { ...running, runId: live.id } : undefined}
+              announce={onAnnounce}
+              onNotice={onNotice}
+              refocus={() => focusRef.current?.focus()}
+            />
+          )}
           {menu && !touch && (
             <Menu label="How to send" entries={menuEntries} onClose={closeMenu} trigger={trigger} />
           )}
@@ -4874,7 +4941,23 @@ export function reachable(element: Element | null): boolean {
   if (element.closest("[inert]")) return false;
   if (!element.checkVisibility()) return false;
   const modal = document.querySelector('[aria-modal="true"]');
-  return !modal || modal.contains(element);
+  if (modal && !modal.contains(element)) return false;
+  if (!document.querySelector("dialog:modal")) return true;
+  return dialogOnTop()?.contains(element) === true;
+}
+
+/**
+ * The dialog opened with `showModal()`, which has no `aria-modal`; of several the one on top: where the
+ * keyboard is, as the browser keeps it there, else the last opened.
+ */
+function dialogOnTop(): Element | undefined {
+  const modals = [...document.querySelectorAll<HTMLDialogElement>("dialog:modal")];
+  if (modals.length < 2) return modals[0];
+  return (
+    document.activeElement?.closest("dialog:modal") ??
+    opened.findLast((dialog) => modals.includes(dialog)) ??
+    modals.at(-1)
+  );
 }
 
 /**
@@ -4887,6 +4970,8 @@ function editField(field: HTMLTextAreaElement, start: number, end: number, words
   if (field.parentElement) field.parentElement.hidden = false;
   if (!reachable(field)) return;
   field.focus();
+  // The edit goes where the keyboard is: never into another field that kept it.
+  if (document.activeElement !== field) return;
   field.setSelectionRange(start, end);
   document.execCommand("insertText", false, words);
 }

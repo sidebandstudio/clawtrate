@@ -82,7 +82,7 @@ export const latestAttempt = (h: string) => `(SELECT latest.id FROM turns AS fir
 
 /** The failed turn's retry, as one JSON object; null with none. */
 const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 'state', state,
-    'why', why, 'retryTurnId', retry_turn_id) FROM retries WHERE retries.turn_id = turns.id)`;
+    'why', why, 'retryTurnId', retry_turn_id, 'week', json(week_json)) FROM retries WHERE retries.turn_id = turns.id)`;
 /** On a retry's own turn, the failed turn it tries again; null on any other. */
 const RETRY_OF = `(SELECT retries.turn_id FROM retries WHERE retries.retry_turn_id = turns.id)`;
 /** The model the turn's latest attempt asked for; null with none. */
@@ -97,7 +97,8 @@ export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handof
   ${RETRY} AS retry_json, ${RETRY_OF} AS retry_of, ${MODEL} AS model,
   (SELECT value FROM meta WHERE key = 'asks-turn:' || turns.id) AS meant_for_json,
   (SELECT value FROM meta WHERE key = CASE turns.status WHEN 'running' THEN 'began-turn:'
-    ELSE 'sent-turn:' END || turns.id) AS runs_on_json FROM turns`;
+    ELSE 'sent-turn:' END || turns.id) AS runs_on_json,
+  (SELECT fast_unavailable FROM tasks WHERE tasks.id = turns.task_id) AS fast_unavailable FROM turns`;
 
 /**
  * How the run a `message_bot` call's message started ended (`WorkItem.targetEnd`), from the handoff
@@ -159,8 +160,14 @@ export const toTurn = (row: Row): Turn => ({
     : { meantFor: JSON.parse(String(row.meant_for_json)) as MeantFor }),
   ...(row.runs_on_json == null
     ? {}
-    : { runsOn: runsOnOf(String(row.task_id), JSON.parse(String(row.runs_on_json)) as SentFor) }),
+    : wordsFor(row, JSON.parse(String(row.runs_on_json)) as SentFor)),
   ...recoveryOfRow(row),
+});
+
+/** A row's `runsOn`, and on the task's running turn, the last it began, its `fast`. */
+const wordsFor = (row: Row, on: SentFor): Pick<Turn, "runsOn" | "fast"> => ({
+  runsOn: runsOnOf(String(row.task_id), on),
+  ...(row.status === "running" && { fast: on.fast && row.fast_unavailable !== 1 }),
 });
 
 /** A row's recovery summary, kept as JSON; nothing when it has none, or one that can't be read. */
@@ -189,6 +196,7 @@ function retryOfRow(row: Row): { retry?: TurnRetry } {
     state: TurnRetry["state"];
     why: string | null;
     retryTurnId: string | null;
+    week: TurnRetry["week"] | null;
   };
   const why = whyOf(kept.state, kept.why);
   return {
@@ -197,6 +205,7 @@ function retryOfRow(row: Row): { retry?: TurnRetry } {
       subscriptionId: kept.subscriptionId,
       state: kept.state,
       ...(why === null ? {} : { why }),
+      ...(kept.week && { week: kept.week }),
       ...(kept.retryTurnId === null ? {} : { retryTurnId: kept.retryTurnId }),
     },
   };
@@ -268,6 +277,20 @@ function serviceOfRow(row: Row): Pick<WorkItem, "service"> {
  */
 const REFUSED = 2;
 
+/**
+ * items.detail_json: the call's detail. On a call of the engine's own whose row says other words than
+ * its bot was told (`ToolRefusal.forPerson`), both, `{ shown, told }`.
+ */
+function detailOf(row: Row): { shown: unknown; told?: string } {
+  const kept = JSON.parse(String(row.detail_json)) as unknown;
+  return row.engine_tool != null && typeof kept === "object" && kept !== null && "told" in kept
+    ? (kept as { shown: unknown; told: string })
+    : { shown: kept };
+}
+
+/** What the bot was told, where the item's row says something else to the person. */
+export const toldOf = (row: Row): string | undefined => detailOf(row).told;
+
 /** A row of `ITEMS`. */
 export const toItem = (row: Row): WorkItem => ({
   id: String(row.id),
@@ -276,7 +299,7 @@ export const toItem = (row: Row): WorkItem => ({
   kind: String(row.kind),
   status: String(row.status),
   title: String(row.title),
-  detail: JSON.parse(String(row.detail_json)) as unknown,
+  detail: detailOf(row).shown,
   ordinal: Number(row.ordinal),
   ...(row.started_task_id == null ? {} : { startedTaskId: String(row.started_task_id) }),
   ...destination(row),
@@ -1263,7 +1286,7 @@ function forgetConversation(db: DatabaseSync, { taskId }: StoredEvent): void {
 }
 
 /** Each changes its rows, then the task's status. */
-const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void> = {
+const projectors: Record<string, Projector> = {
   "turn.queued"(db, event) {
     const messageId = value(event, "messageId");
     const { forwardedAnswer, ordinal } = event.payload;
@@ -1655,7 +1678,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     for (const id of event.payload.messageIds as string[])
       mark.run(event.payload.progress === true ? 1 : null, id, event.taskId);
   },
-  "item.changed"(db, event) {
+  "item.changed"(db, event, { told }) {
     const turnId = value(event, "turnId");
     attemptTo(db, turnId, "accepted", event.occurredAt);
     db.prepare(
@@ -1681,7 +1704,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       value(event, "kind"),
       value(event, "status"),
       value(event, "title"),
-      JSON.stringify(event.payload.detail ?? null),
+      JSON.stringify(
+        told === undefined ? (event.payload.detail ?? null) : { shown: event.payload.detail, told },
+      ),
       event.payload.inputCut === true
         ? "null"
         : event.payload.input === undefined
@@ -1888,8 +1913,8 @@ export const givenLate = (late: string) => `(${late}.from_task IS NOT NULL
 export const TURN_PROJECTORS: Record<string, Projector> = Object.fromEntries(
   Object.entries(projectors).map(([kind, project]) => [
     kind,
-    (db: DatabaseSync, event: StoredEvent) => {
-      project(db, event);
+    (db: DatabaseSync, event: StoredEvent, beside: Payload) => {
+      project(db, event, beside);
       refreshTask(db, event);
     },
   ]),
