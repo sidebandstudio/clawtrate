@@ -3,7 +3,7 @@
 // committed as the person, the runner or the worker commits it.
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Effect, EngineRecord } from "../src/index.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
@@ -269,6 +269,31 @@ describe("#5276: a message sent again when the plan resets", () => {
     e.restart();
     expect(e.ok("message.at-reset.send", { turnId: chat.turnId }, RESET + 1).events).toEqual([]);
     expect(e.messages(chat)).toHaveLength(2);
+  });
+
+  it("#7502: the idle engine checks a reset after waking without waiting out the hours asleep", async () => {
+    const e = engine();
+    const hour = 60 * 60_000;
+    const reset = 3 * hour;
+    const chat = e.stopped({}, ME, reset);
+    expect(e.press(chat).error).toBeNull();
+    vi.useFakeTimers({ now: 2000 });
+    const worker = e.record().startWorker({
+      handlers: { ...retryEffectHandlers(e.record()), "turn.start": async () => undefined },
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(e.retry(chat)).toMatchObject({ state: "scheduled" });
+      // The lid was closed. Only the wall clock advanced. No other work wakes the worker.
+      vi.setSystemTime(reset + hour);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(e.retry(chat)).toMatchObject({ state: "queued" });
+      await vi.advanceTimersByTimeAsync(reset);
+      expect(e.messages(chat)).toHaveLength(2);
+    } finally {
+      await worker.stop();
+      vi.useRealTimers();
+    }
   });
 
   it("#7387: is sent within twelve hours when the engine wasn't running at the reset, and says when; later it isn't", async () => {
