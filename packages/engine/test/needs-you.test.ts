@@ -56,6 +56,25 @@ const read = (record: EngineRecord, kind: string, payload: Record<string, unknow
   record.readers()[kind]?.(payload);
 
 describe("asking", () => {
+  it("#5794: the waiting list preserves each tool name through the last character", () => {
+    const record = testRecord();
+    for (const action of [
+      { kind: "tool", server: "s".repeat(190), tool: "t".repeat(75) },
+      { kind: "tool", tool: "mcp__" + "s".repeat(241) + "__add_note" },
+    ]) {
+      const task = newTask(record);
+      request(record, started(record, task), "a", "approval", "Go?", action);
+      expect(listed(record, task)?.asking?.action).toEqual(action);
+    }
+    const task = newTask(record);
+    request(record, started(record, task), "a", "approval", "Go?", {
+      kind: "tool",
+      server: "s".repeat(600),
+      tool: "WebFetch",
+    });
+    expect(listed(record, task)?.asking?.action).toEqual({ kind: "tool" });
+  });
+
   it("#5833: the list says which file a read is of and where, a long folder by its start and end", () => {
     const record = testRecord();
     const asks = (folder: string) => {

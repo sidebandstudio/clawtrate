@@ -9,6 +9,7 @@ import {
   type AppSession,
   type AppSource,
   type ClawtrateBridge,
+  type ClawtrateState,
 } from "@clawtrate/core";
 import { storage } from "../kept-drafts.ts";
 import { atRisk, dropEntry, extraEntries, extraEntry, keepEntry } from "./entry-copy.ts";
@@ -33,7 +34,7 @@ const open = new Map<string, OpenApp>();
 let made = 0;
 
 // Each window only edits the writes it saw. A new entry in another tab has a key of its own.
-function storeOf(id: string) {
+function storeOf(id: string, pairing?: string) {
   const prefix = `clawtrate.app-writes.${id}:`;
   let seen = new Map<string, string>();
   function stored(key: string) {
@@ -88,8 +89,12 @@ function storeOf(id: string) {
     },
     write(kept: string | null) {
       const next = new Map<string, string>();
-      for (const entry of JSON.parse(kept ?? "[]") as { id: string }[])
-        next.set(prefix + entry.id, JSON.stringify(entry));
+      for (const entry of JSON.parse(kept ?? "[]") as { id: string }[]) {
+        const old = seen.get(prefix + entry.id);
+        // An entry keeps the pairing it was made with.
+        const made = old ? (JSON.parse(old) as { pairing?: string }).pairing : pairing;
+        next.set(prefix + entry.id, JSON.stringify({ ...entry, pairing: made }));
+      }
       for (const key of seen.keys()) {
         if (next.has(key)) continue;
         dropEntry(key);
@@ -133,6 +138,9 @@ function linkOf(bridge: ClawtrateBridge, gatewayId: string, appId: string): AppL
         : bridge.invoke({ type: "setAppValues", ...on(), writeId, ...change }),
   };
 }
+
+/** Whose entries are made here: those of This Mac's own engine have no pairing. */
+const pairingOf = (bridge: ClawtrateBridge) => bridge.getState().connection.pairingId ?? "";
 
 const nameOf = (gatewayId: string, appId: string) => `${gatewayId}.${appId}`;
 
@@ -184,7 +192,8 @@ async function readApp(
 ): Promise<OpenApp> {
   const on = { appId, stamp: { gatewayId, target: bridge.getState().connection.target } };
   const id = nameOf(gatewayId, appId);
-  const store = storeOf(id);
+  const pairing = pairingOf(bridge);
+  const store = storeOf(id, pairing);
   const [source, detail] = await Promise.all([
     bridge.invoke({ type: "readAppSource", ...on, n }),
     bridge.invoke({ type: "readApp", ...on }),
@@ -205,20 +214,108 @@ async function readApp(
     ...(values && { values }),
     ...(trial ? { trial: source.collections } : { store }),
   });
-  session.follow(bridge.getState());
-  const unfollow = bridge.subscribe((state) => session.follow(state));
+  // Pairing again leaves a drawn app running, including one kept by AppsView.
+  // Once its last place lets go, the next connected state stops the old session.
+  function follow(state: ClawtrateState) {
+    const { connection } = state;
+    if (
+      app.places === 0 &&
+      connection.status === "connected" &&
+      connection.gatewayId === gatewayId &&
+      (connection.pairingId ?? "") !== pairing
+    ) {
+      app.stop();
+      return;
+    }
+    session.follow(state);
+  }
+  let unfollow: (() => void) | undefined;
   const app: OpenApp = {
     ...{ key: String(++made), session, keepsValues: values !== undefined, places: 0 },
     sources: new Map([[n, source]]),
     atRisk: () => (trial ? 0 : atRisk(`clawtrate.app-writes.${id}:`)),
     stop() {
-      unfollow();
+      unfollow?.();
       session.close();
       if (open.get(id) === app) open.delete(id);
     },
   };
   if (!trial) open.set(id, app);
+  follow(bridge.getState());
+  if (session.state.status !== "closed") unfollow = bridge.subscribe(follow);
   return app;
+}
+
+/** Whether an earlier start left entries that can go by themselves. */
+function leftToSend(name: string, pairing: string): boolean {
+  const already = open.get(name);
+  if (already && already.session.state.status !== "closed") return false;
+  const kept = JSON.parse(storeOf(name).read() ?? "[]") as {
+    change?: { ops?: unknown };
+    refused?: unknown;
+    pairing?: unknown;
+  }[];
+  return (
+    // Someone else may have used this engine here before. And a page's values are one whole set:
+    // an old one waits until the person opens the page.
+    kept.every((entry) => entry.pairing === pairing && entry.change?.ops !== undefined) &&
+    kept.some(({ refused }) => typeof refused !== "string")
+  );
+}
+
+/** Settles once nothing of the app is on its way: all is in, was refused, or waits for the engine. */
+function settled({ session }: OpenApp): Promise<void> {
+  return new Promise((resolve) => {
+    const look = () => {
+      const { status, connected, pending, unsaved } = session.state;
+      if (connected && (status === "loading" || (status === "ready" && pending > unsaved))) return;
+      stop();
+      resolve();
+    };
+    const stop = session.subscribe(look);
+    look();
+  });
+}
+
+let sending = false;
+/**
+ * Sends the entries an earlier start left waiting, one app after the other, without their page
+ * being opened. What the engine refuses stays kept, and the app shows it once it is opened.
+ */
+export async function sendKeptEntries(bridge: ClawtrateBridge): Promise<void> {
+  if (sending) return;
+  sending = true;
+  const tried = new Set<string>();
+  try {
+    for (;;) {
+      const { connection, apps = [], discovery } = bridge.getState();
+      const { status, gatewayId } = connection;
+      // Until the engine has said which apps it has, the list can be one kept from before.
+      if (status !== "connected" || !gatewayId || discovery.botsRead?.gatewayId !== gatewayId)
+        return;
+      const names = [...extraEntries()].map(([name]) => name);
+      const local = storage();
+      for (let i = 0; i < local.length; i++) names.push(local.key(i) ?? "");
+      const next = apps.find(({ id }) => {
+        const name = nameOf(gatewayId, id);
+        return (
+          !tried.has(name) &&
+          names.some((each) => each.startsWith(`clawtrate.app-writes.${name}:`)) &&
+          leftToSend(name, pairingOf(bridge))
+        );
+      });
+      if (!next) return;
+      tried.add(nameOf(gatewayId, next.id));
+      const app = await openApp(bridge, gatewayId, next.id, next.version, false).catch(() => null);
+      if (!app) continue;
+      await settled(app);
+      drawApp(app, gatewayId, next.id)();
+    }
+  } catch {
+    // Storage may be unavailable.
+  } finally {
+    sending = false;
+  }
 }
 
 /** Says that a place draws the app, until what this returns is called. */

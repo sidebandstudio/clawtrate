@@ -6,9 +6,9 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useClippedText } from "../clipped-text.ts";
 import {
+  chatExample,
   FILL_EXAMPLE,
   FIRST_REQUEST,
-  FIRST_REQUEST_EXAMPLE,
   MAX_FIRST_REQUEST_CHARS,
   requestGiven,
   requestLine,
@@ -20,6 +20,7 @@ import { NOT_NOW } from "./setup-offers.ts";
 
 export function FirstRequestField({
   bot,
+  job,
   request,
   plain,
   count = 1,
@@ -29,6 +30,8 @@ export function FirstRequestField({
 }: {
   /** The new bot's name, as the dialog shows it. */
   bot: string;
+  /** Its job as typed: the example is for that, or for a bot without one. */
+  job: string;
   request: string;
   /** The button beside Create and ask, which sends nothing; Create unless it says more. */
   plain?: string;
@@ -65,7 +68,7 @@ export function FirstRequestField({
             data-size="sm"
             disabled={disabled}
             onClick={() => {
-              flushSync(() => onChange(FIRST_REQUEST_EXAMPLE));
+              flushSync(() => onChange(chatExample(job.trim())));
               // Ready to edit, at its end.
               const filled = field.current;
               if (!filled) return;
