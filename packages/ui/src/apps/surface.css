@@ -46,6 +46,8 @@
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
+  max-height: min(32vh, 12rem);
+  overflow-y: auto;
 }
 .app-surface-bar[data-quiet] p {
   flex: none;

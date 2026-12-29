@@ -1,9 +1,10 @@
-import type { AppSession, AppSummary } from "@clawtrate/core";
+import type { AppCollection, AppSession, AppSummary } from "@clawtrate/core";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { PageSurface } from "../work/InteractivePage.tsx";
 import { pageResult } from "../work/page-values.ts";
 import { drawApp, openAlready, openApp, type OpenApp } from "./open-apps.ts";
+import { reviewLines } from "./words.ts";
 import "./surface.css";
 
 interface SurfaceProps {
@@ -84,6 +85,7 @@ function Surface({ app, trial, height, onHeight, onUnsaved }: SurfaceProps) {
           key={`${running.key}:${shown.n}`}
           name={app.name}
           source={running.sources.get(shown.n)!.source}
+          collections={running.sources.get(shown.n)!.collections}
           session={running.session}
           onUnsaved={onUnsaved}
           {...(trial === undefined &&
@@ -121,6 +123,7 @@ function Failed({ onRetry }: { onRetry: () => void }) {
 function Running({
   name,
   source,
+  collections,
   session,
   result,
   height,
@@ -129,6 +132,7 @@ function Running({
 }: {
   name: string;
   source: string;
+  collections: AppCollection[];
   session: AppSession;
   result?: string;
   height?: number;
@@ -147,6 +151,8 @@ function Running({
   }, [onUnsaved, pending]);
   const waiting = !connected && why === null;
   const count = unsaved === 1 ? "1 entry" : `${unsaved} entries`;
+  const details =
+    state.review && (!waiting || unsaved > 1) ? reviewLines(collections, state.review.items) : [];
   const line = waiting ? `${count} waiting` : `${count} not saved`;
   if (status === "closed")
     return (
@@ -172,6 +178,9 @@ function Running({
         <div className="app-surface-bar" role="group" aria-label={line}>
           <p role="status">
             <b>{line}</b>
+            {details.map((detail, index) => (
+              <span key={index}>{detail}</span>
+            ))}
             {(why || waiting) && <span>{why ?? "Saves when you’re back online"}</span>}
           </p>
           <button
@@ -179,17 +188,17 @@ function Running({
             className="button"
             data-variant="quiet"
             data-size="sm"
-            onClick={() => session.discard()}
+            onClick={() => session.discard(state)}
           >
             Discard
           </button>
-          {connected && (
+          {connected && (status === "failed" || state.review?.canRetry) && (
             <button
               type="button"
               className="button"
               data-variant="primary"
               data-size="sm"
-              onClick={() => session.retry()}
+              onClick={() => session.retry(state)}
             >
               Try again
             </button>
@@ -200,7 +209,12 @@ function Running({
           <p role="status">
             <b>The entries didn’t load</b>
           </p>
-          <button type="button" className="button" data-size="sm" onClick={() => session.retry()}>
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => session.retry(state)}
+          >
             Try again
           </button>
         </div>
