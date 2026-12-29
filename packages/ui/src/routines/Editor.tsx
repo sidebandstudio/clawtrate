@@ -115,6 +115,8 @@ type Sent = { sent: RoutineFields; asked: Asked };
 export type Left = {
   /** The exact copy last kept on disk, before another window could write there. */
   written?: string | undefined;
+  /** Whether that copy has the words as they are now. */
+  stored?: boolean | undefined;
   missingFiles?: boolean;
   pending?: boolean;
   restored?: boolean;
@@ -502,6 +504,7 @@ export function Editor({
     if (asNew && gateway && sheetId) {
       const held: Left = { ...form, missingFiles: needsFiles, save: { status: "idle" } };
       held.written = storeRoutine(gateway, sheetId, held, true);
+      held.stored = held.written !== undefined;
       if (!held.written && !endRoutineDraft(gateway, sheetId))
         return setSave({ status: "refused", error: "Clawtrate couldn’t clear the saved draft." });
       owned.current = held;
@@ -1151,8 +1154,9 @@ export function Editor({
     }
     const written = inDoubt ? undefined : storeRoutine(gateway, sheetId, current);
     current.written = written ?? owned.current?.written;
+    current.stored = inDoubt ? owned.current?.stored : written !== undefined;
     owned.current = current;
-    keepSheet(sheetId, current);
+    keepSheet(sheetId, current, current.stored);
     if (!inDoubt) setUnkept(!written);
   }, [gateway, sheetId, left, form, save, dirty, deleted, needsFiles, replaced, over]);
   const title = mode.mode === "new" ? "New routine" : readOnly ? "Routine" : "Edit routine";

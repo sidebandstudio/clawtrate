@@ -24,14 +24,17 @@ export const sheetKey = (engineId: string, botId: string | null, ...about: strin
 
 export const keptSheet = <T>(key: string): T | null => (kept.get(key) as T | undefined) ?? null;
 
-/** Keeps the sheet as it is now; null once it holds nothing that isn't saved, or it was discarded. */
-export function keepSheet(key: string, held: unknown): void {
+/**
+ * Keeps the sheet as it is now, which the disk may have too (`stored`); null once it holds nothing
+ * that isn't saved, or it was discarded.
+ */
+export function keepSheet(key: string, held: unknown, stored = false): void {
   if (held === null) {
     kept.delete(key);
     const [on, , kind] = JSON.parse(key) as Key;
     if (kind === "routine" || kind === "new-routine") endRoutineDraft(on, key);
   } else kept.set(key, held);
-  holdWords(`sheet ${key}`, held !== null);
+  holdWords(`sheet ${key}`, held !== null, held !== null && stored);
 }
 
 /** An old reply can outlive the editor. The sheet and its disk copy can change independently. */

@@ -19,6 +19,7 @@ import {
 } from "@clawtrate/core";
 import { createElement, useCallback, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { lostWords, whereLost } from "../../../apps/desktop/src/main/lost-words.ts";
 import { openedDraft, openSuggested } from "../src/bots/first-request-window.ts";
 import { recall, remember } from "../src/bots/memory.ts";
 import { ModelPair } from "../src/bots/ModelPair.tsx";
@@ -538,6 +539,29 @@ describe("a routine's sheet", () => {
     expect(page.byId("editor-unkept")).toHaveLength(0);
     await restart();
     expect((await editor(NEW)).value("e-name")).toBe("Early beds");
+  });
+
+  it("#7036: a quit asks about a routine's words only while the disk doesn't have them", async () => {
+    let lost: readonly string[] = [];
+    const stop = followUnsent((_unsent, keys) => (lost = keys), undefined);
+    const where = () => whereLost(lostWords(lost, stateOf()));
+    const page = await editor(EDIT, stateOf(), () => new Promise(() => {}));
+    await page.type("e-text", "Water bed three.");
+    expect(lost).toEqual([]);
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(full);
+    await page.type("e-text", "Water the beds and the pots.");
+    expect(where()).toBe("They're in a routine for Pip.");
+    write.mockRestore();
+    // More than the disk copy may hold is refused before any write.
+    await page.type("e-text", "x".repeat(1024 * 1024));
+    expect(where()).toBe("They're in a routine for Pip.");
+    await page.type("e-text", "Water the pots.");
+    expect(lost).toEqual([]);
+    await page.press("Save changes");
+    expect(lost).toEqual([]);
+    await leaveAll();
+    expect(lost).toEqual([]);
+    stop();
   });
 
   it("#7036: only a complete current list removes an unopened edit after a restart", async () => {
