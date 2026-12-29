@@ -3,14 +3,15 @@
 // result can't open, the status lines and the live region's words. The desktop's palette and the
 // iPhone's search screen both read them from here.
 
-import type {
-  Bot,
-  ClawtrateState,
-  MessageHit,
-  MessageSearch,
-  SearchedTo,
-  Transcript,
-  TranscriptItem,
+import {
+  standsAt,
+  type Bot,
+  type ClawtrateState,
+  type MessageHit,
+  type MessageSearch,
+  type SearchedTo,
+  type Transcript,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import { machineName } from "../format.ts";
 import { messageOf } from "../message-words.ts";
@@ -639,7 +640,8 @@ function notInPlace(
   transcript: Transcript,
   timestamp: number | null,
 ): { status: "earlier" | "missing"; line: string } {
-  const oldest = transcript.items.find((item) => item.timestamp !== null)?.timestamp ?? null;
+  const first = transcript.items.find((item) => item.timestamp !== null);
+  const oldest = first ? standsAt(first) : null;
   const earlier = transcript.hasMore && timestamp !== null && oldest !== null && timestamp < oldest;
   return {
     status: earlier ? "earlier" : "missing",

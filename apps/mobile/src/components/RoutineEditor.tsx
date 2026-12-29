@@ -245,7 +245,7 @@ export function RoutineEditor({
   // Bumped when the draft's words are replaced, so the text fields show the new ones.
   const [written, setWritten] = useState(0);
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
-  const key = useRef(randomId());
+  const tried = useRef<{ key: string; form: string } | null>(null);
   const [save, setSave] = useState<Save>({ status: "idle" });
   const [gone, setGone] = useState(false);
   const [mine, setMine] = useState<{
@@ -363,10 +363,7 @@ export function RoutineEditor({
       setGone(false);
       setOriginal(null);
     }
-    const asked: Asked =
-      !asNew && mode.mode === "edit" && original && against
-        ? { id: mode.routine.id, original, expected: fieldsOf(against) }
-        : { key: key.current };
+    let asked: Asked;
     const currentAttempt = (attempt.current += 1);
     const sentOn = connection.gatewayId;
     setSave({ status: "saving" });
@@ -389,7 +386,10 @@ export function RoutineEditor({
                 check: { status: "idle" },
               },
         );
-      else setSave(result);
+      else {
+        if (result.status === "refused") tried.current = null;
+        setSave(result);
+      }
     };
     if (timerRef.current !== null) clearTimeout(timerRef.current);
     const timer = setTimeout(() => {
@@ -407,22 +407,23 @@ export function RoutineEditor({
         );
     }, ANSWER_MS);
     timerRef.current = timer;
-    const request =
-      !asNew && mode.mode === "edit" && original && against
-        ? send({
-            type: "updateRoutine",
-            id: mode.routine.id,
-            original,
-            edit: fields,
-            expected: { ...fieldsOf(against), updatedAt: against.updatedAt },
-            stamp,
-          })
-        : send({
-            type: "createRoutine",
-            input: { ...fields, botId: draft.botId },
-            key: key.current,
-            stamp,
-          });
+    let request: Promise<RoutineWrite>;
+    if (!asNew && mode.mode === "edit" && original && against) {
+      asked = { id: mode.routine.id, original, expected: fieldsOf(against) };
+      request = send({
+        type: "updateRoutine",
+        ...asked,
+        edit: fields,
+        expected: { ...asked.expected, updatedAt: against.updatedAt },
+        stamp,
+      });
+    } else {
+      const input = { ...fields, botId: draft.botId };
+      const form = JSON.stringify([stamp.gatewayId, input]);
+      if (tried.current?.form !== form) tried.current = { key: randomId(), form };
+      asked = { key: tried.current.key };
+      request = send({ type: "createRoutine", input, key: asked.key, reuseKey: true, stamp });
+    }
     void request
       .then(settle, (error: unknown) => settle({ status: "unknown", error: errorText(error) }))
       .finally(() => {
@@ -448,6 +449,7 @@ export function RoutineEditor({
           ? await send({
               type: "checkRoutineCreate",
               key: asked.key,
+              reuseKey: true,
               input: sent,
               stamp,
             })
@@ -591,8 +593,7 @@ export function RoutineEditor({
           ) : save.check.status === "missing" ? (
             <Text>
               <Text modifiers={strong}>{`${who} has no routine from this form yet.`}</Text> The save
-              may still arrive. Saving again makes a new routine, so if the first save arrives too,
-              there will be two.
+              may still arrive.
             </Text>
           ) : (
             <Text>
@@ -623,10 +624,7 @@ export function RoutineEditor({
             <Button
               testID="routine-editor-save-again"
               label="Save again"
-              onPress={() => {
-                key.current = randomId();
-                submit();
-              }}
+              onPress={() => submit()}
             />
           )}
         </Banner>
