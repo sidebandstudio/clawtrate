@@ -37,6 +37,7 @@ import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { atRest } from "./tasks/at-rest.ts";
+import { saidAfter } from "./tasks/said-after.ts";
 import { chainOf } from "./tasks/chain.ts";
 import {
   giverOf,
@@ -390,6 +391,8 @@ const toMessage = (
 const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";
 const SQL_TASK_CHAIN = "SELECT chain_json FROM tasks WHERE id = ?";
 const SQL_MAIN_TASK = "SELECT * FROM tasks WHERE bot_id = ? AND main = 1";
+const SQL_ON_THEIR_OWN =
+  "SELECT id FROM tasks WHERE bot_id = ? AND (model IS NOT NULL OR effort IS NOT NULL) ORDER BY rowid";
 const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal";
 // Found by the lines' own sources (`import/record.ts`), so no message above them is read.
 const OWN = `task_id = :taskId AND ordinal > COALESCE((SELECT MAX(ordinal) FROM messages
@@ -665,6 +668,10 @@ export function stateView(
       const row = stmt(db, SQL_MAIN_TASK).get(botId);
       return row === undefined ? undefined : toTask(row);
     },
+    tasksOnTheirOwn: (botId) =>
+      stmt(db, SQL_ON_THEIR_OWN)
+        .all(botId)
+        .map((row) => String(row.id)),
     messages(taskId) {
       const rows = stmt(db, SQL_MESSAGES_BY_TASK).all(taskId);
       return toMessages(db, rows);
@@ -854,6 +861,7 @@ export function stateView(
            AND kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed') LIMIT 1`,
       ).get(taskId, sequence) !== undefined,
     atRest: (taskIds, now) => atRest(db, taskIds, now),
+    saidAfter: (sequence, where) => saidAfter(db, sequence, where),
     reactionsOn: (messageIds) =>
       new Map(
         stmt(db, SQL_REACTIONS)

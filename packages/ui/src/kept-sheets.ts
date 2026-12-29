@@ -4,6 +4,7 @@
 // thing. Routines also keep a copy over a quit. An update waits while a sheet may still have
 // something only this window holds, such as files chosen for a routine.
 import { MAX_BOTS, type ClawtrateState } from "@clawtrate/core";
+import { useEffect, useRef } from "react";
 import { draftKeys, letGoTyped, readDraft, removeStoredDraft } from "./kept-drafts.ts";
 import { endRoutineDraft, routinePrefix } from "./routines/kept.ts";
 import { holdWords } from "./unsent-here.ts";
@@ -23,14 +24,17 @@ export const sheetKey = (engineId: string, botId: string | null, ...about: strin
 
 export const keptSheet = <T>(key: string): T | null => (kept.get(key) as T | undefined) ?? null;
 
-/** Keeps the sheet as it is now; null once it holds nothing that isn't saved, or it was discarded. */
-export function keepSheet(key: string, held: unknown): void {
+/**
+ * Keeps the sheet as it is now, which the disk may have too (`stored`); null once it holds nothing
+ * that isn't saved, or it was discarded.
+ */
+export function keepSheet(key: string, held: unknown, stored = false): void {
   if (held === null) {
     kept.delete(key);
     const [on, , kind] = JSON.parse(key) as Key;
     if (kind === "routine" || kind === "new-routine") endRoutineDraft(on, key);
   } else kept.set(key, held);
-  holdWords(`sheet ${key}`, held !== null);
+  holdWords(`sheet ${key}`, held !== null, held !== null && stored);
 }
 
 /** An old reply can outlive the editor. The sheet and its disk copy can change independently. */
@@ -42,6 +46,21 @@ export function finishRoutineSheet(on: string, key: string, draft: object, writt
     letGoTyped(at);
   }
   if (written) removeStoredDraft(at, written);
+}
+
+/**
+ * Keeps a drawn sheet as it is, `held`, until what this gives is called: it was sent or cancelled.
+ * After that it can still be drawn before it goes. With no engine's id there is no key.
+ */
+export function useKeptSheet(key: string | null, held: unknown): () => void {
+  const isOver = useRef(false);
+  useEffect(() => {
+    if (key !== null && !isOver.current) keepSheet(key, held);
+  });
+  return () => {
+    isOver.current = true;
+    if (key !== null) keepSheet(key, null);
+  };
 }
 
 type Key = [engineId: string, botId: string | null, kind: string, id: string];
