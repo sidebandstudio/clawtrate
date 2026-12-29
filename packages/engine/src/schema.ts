@@ -2731,6 +2731,7 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         changed_at INTEGER NOT NULL
       );
       CREATE INDEX widgets_by_bot ON widgets (bot_id);
+      ALTER TABLE devices ADD COLUMN shows_widgets INTEGER NOT NULL DEFAULT 0;
     `,
   },
 ];
