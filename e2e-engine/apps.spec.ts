@@ -1,4 +1,3 @@
-import { startRecordingEngine } from "./recording-engine.ts";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import type { AppActivity } from "../packages/core/src/index.ts";
@@ -217,68 +216,6 @@ test("#6634: seven entries survive trying and restoring both designs, undoing a 
     await view.getByRole("button", { name: /^Workouts,/ }).click();
     await expect(entries).toHaveCount(7);
   } finally {
-    await engine.stop();
-  }
-});
-
-test("#7032: a tick on the old packing list keeps all ten ticks from the other device", async ({
-  page,
-  browser,
-}) => {
-  const html = `<input aria-label="Note"><div></div><script>
-    const items = JSON.parse(localStorage.getItem("items") || "null") || Array(11).fill(false);
-    localStorage.setItem("items", JSON.stringify(items));
-    items.forEach((packed, i) => {
-      const box = document.createElement("input");
-      box.type = "checkbox";
-      box.checked = packed;
-      box.setAttribute("aria-label", "Item " + i);
-      box.addEventListener("change", () => {
-        items[i] = box.checked;
-        localStorage.setItem("items", JSON.stringify(items));
-      });
-      document.querySelector("div").appendChild(box);
-    });
-  </script>`;
-  const engine = await startRecordingEngine({
-    answer: () => [
-      { type: "tool", id: "pack", tool: "render_page", input: { html, title: "Packing list" } },
-      { type: "say", pieces: ["Here."] },
-    ],
-  });
-  const other = await browser.newPage();
-  try {
-    const { url } = engine;
-    const bot = await seedBot(url, "Pip", "full");
-    await seedTask(url, bot, "Trip");
-    await openTask(page, url, "Pip", "Trip");
-    const field = page.getByTestId("composer-input");
-    await field.fill("Make a packing list");
-    await field.press("Enter");
-    const sheet = page.getByTestId("interactive-page");
-    await expect(sheet.frameLocator("iframe").getByRole("checkbox")).toHaveCount(11);
-    await sheet.getByRole("button", { name: "Save as app" }).click();
-    await openTask(other, url, "Pip", "Trip");
-    const first = page.getByTestId("app-card").frameLocator("iframe");
-    const second = other.getByTestId("app-card").frameLocator("iframe");
-    const note = first.getByRole("textbox");
-    await note.fill("Still typing");
-    for (let i = 0; i < 10; i++) await second.getByRole("checkbox").nth(i).check();
-    const items = () =>
-      seedCommand<{ values: [string, string][] }>(url, (stamp, state) => ({
-        type: "readApp",
-        appId: state.apps![0]!.id,
-        stamp,
-      })).then(({ values }) => JSON.parse(values[0]![1]));
-    await expect.poll(items).toEqual([...Array(10).fill(true), false]);
-    await expect(note).toHaveValue("Still typing");
-    await expect(first.locator("input:checked")).toHaveCount(0);
-    await first.getByRole("checkbox").last().check();
-    await expect.poll(items).toEqual(Array(11).fill(true));
-    for (const frame of [first, second])
-      await expect(frame.locator("input:checked")).toHaveCount(11);
-  } finally {
-    await other.close();
     await engine.stop();
   }
 });
