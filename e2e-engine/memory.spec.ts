@@ -102,7 +102,7 @@ test("F-211: reads a bot's stored memory as plain items, with who saved each and
   const memory = await openMemory(page);
   const item = group(page, "Otto remembers").getByRole("listitem").filter({ hasText: original });
   await expect(item.locator("p")).toHaveText(original);
-  await expect(item.locator("small")).toHaveText(/^You · /);
+  await expect(item.locator("small")).toHaveText(/^A person · /);
   await expect(memory.getByText(/\.md\b/)).toHaveCount(0);
   await expect(memory.getByRole("button", { name: "Request admin access" })).toHaveCount(0);
   await expect(item.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
@@ -147,7 +147,7 @@ test("F-454: adds to About you, kept in the profile every bot that uses it share
   await memory.getByRole("button", { name: "Save memory" }).click();
   await expect(
     group(page, "About you").getByRole("listitem").filter({ hasText: known }).locator("small"),
-  ).toHaveText(/^You · /);
+  ).toHaveText(/^A person · /);
   expect(profileFile()).toContain(known);
 });
 

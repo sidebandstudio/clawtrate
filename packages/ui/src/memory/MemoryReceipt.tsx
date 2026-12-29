@@ -9,6 +9,7 @@ import { useContext, useEffect, useState } from "react";
 import { ActionEnvContext } from "../actions/ActionCards.tsx";
 import { useBridgeIfAny } from "../bridge.tsx";
 import { noteMemoryChanged } from "./memory-changes.ts";
+import { memoryWriter } from "./memory-groups.ts";
 import { differsLine, receiptLine, receiptTitle, savedLine } from "./receipt-words.ts";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -64,7 +65,12 @@ function MemoryReceipt({ step, runId }: { step: Run["steps"][number]; runId: str
   const bot = bots.find((each) => each.id === item.botId)?.name ?? "";
   const profileBots = bots.filter((each) => each.usesProfile !== false).map((each) => each.name);
   const now = change.state;
-  const saved = savedLine(change.was, (id) => bots.find((each) => each.id === id)?.name ?? null);
+  const saved = savedLine(
+    change.was,
+    (id) => bots.find((each) => each.id === id)?.name ?? null,
+    undefined,
+    memoryWriter,
+  );
   const differs = differsLine(change);
   const canUndo = now === "done" && !env?.readOnly && state.connection.canManage === true;
   const undo = () => {

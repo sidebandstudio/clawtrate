@@ -1,7 +1,12 @@
 // A bot's memory on the engine, in three groups, and the words for each item's source. Plain
 // functions with no React, so the iPhone's memory screen reads the same groups and words.
 
-import { engineRowTitle, type MemoryEntry, type MemoryFile } from "@clawtrate/core";
+import {
+  engineRowTitle,
+  type MemoryEntry,
+  type MemoryFile,
+  type PersonShown,
+} from "@clawtrate/core";
 import { daysAgo, listDay, rowTime } from "../format.ts";
 
 export const ABOUT_YOU = "About you";
@@ -65,17 +70,27 @@ export function readingStops({ personal, bot, tasks }: MemoryGroups): ReadonlySe
   ]);
 }
 
-/** A bot's name and a conversation's name, by id; null for one the app no longer has. */
+/** A human source records no identity today. Only an explicit writer can name the reader. */
+export function memoryWriter(
+  source: Extract<MemoryEntry["source"], { by: "person" }> & PersonShown,
+): string {
+  if (source.unknown) return "A person";
+  if (source.you) return "You";
+  return source.name?.trim() || (source.owner ? "The owner" : "A person");
+}
+
+/** The writer, and a bot and conversation by id. A missing bot or conversation gives null. */
 export type MemoryNames = {
+  person?: typeof memoryWriter;
   bot: (botId: string) => string | null;
   task: (taskId: string) => string | null;
 };
 
-/** "You", "Pip in Plan the week" or "Earlier", then when it last changed: "You · 5:36 PM". */
+/** Who saved a note and when it last changed, as in "A person · 5:36 PM". */
 export function memorySourceLine(entry: MemoryEntry, names: MemoryNames, now = Date.now()): string {
   const { source } = entry;
   let who: string;
-  if (source.by === "person") who = "You";
+  if (source.by === "person") who = names.person?.(source) ?? "You";
   else if (source.by === "earlier") who = "Earlier";
   else {
     const bot = names.bot(source.botId) ?? "A removed bot";

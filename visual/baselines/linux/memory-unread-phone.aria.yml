@@ -98,7 +98,7 @@
         - button "Forget"
       - listitem:
         - paragraph: Prefers short answers with the steps numbered.
-        - text: You · Fri
+        - text: A person · Fri
         - button "Edit"
         - button "Forget"
     - button "Add something about you": Add

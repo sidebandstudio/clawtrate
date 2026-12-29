@@ -182,7 +182,9 @@ for (const theme of ["dark", "light"] as const) {
         await expect(card.getByRole("status")).toHaveText(
           "Only Otto gets this, from its next run.",
         );
-        await expect(card.locator(".memory-receipt-saved")).toHaveText("You saved this yesterday.");
+        await expect(card.locator(".memory-receipt-saved")).toHaveText(
+          "A person saved this yesterday.",
+        );
         const undo = card.getByRole("button", { name: `Undo: Otto updated ${NOW_TEXT}` });
         await expect(undo).toBeVisible();
         await page.mouse.move(0, 0);
@@ -238,7 +240,7 @@ for (const theme of ["dark", "light"] as const) {
         );
         await expect(card.locator(".memory-receipt-values dd")).toHaveText([
           WAS,
-          "You saved this yesterday.",
+          "A person saved this yesterday.",
           NOW_TEXT,
         ]);
         await expect(card.getByRole("status")).toHaveCount(0);

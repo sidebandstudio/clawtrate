@@ -33,6 +33,7 @@ import {
   conversationLine,
   memoryGroups,
   memorySourceLine,
+  memoryWriter,
   profileOffLine,
   readingStops,
   readsToHere,
@@ -160,6 +161,7 @@ export function useMemoryItems({
   // A missing folder keeps every change shown but unusable, and the page says why.
   const locked = busy || !!missingFolder;
   const names: MemoryNames = {
+    person: memoryWriter,
     bot: (id) => state.bots.find((bot) => bot.id === id)?.name ?? null,
     task: (id) =>
       Object.values(state.tasksByBot)

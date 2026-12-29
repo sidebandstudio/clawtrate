@@ -3,6 +3,7 @@
 
 import type { MemoryChange } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { memoryWriter } from "../src/memory/memory-groups.ts";
 import {
   botList,
   differsLine,
@@ -69,6 +70,17 @@ describe("a memory receipt", () => {
     );
     expect(receiptLine(gone, "Pip", ["Pip"])).toBe(
       "It's been removed since, so there's nothing to undo.",
+    );
+  });
+
+  it("#7154: a correction names a person without claiming that the reader saved the old text", () => {
+    const was = change().was;
+    expect(savedLine(was, () => null, was.updatedAt, memoryWriter)).toBe(
+      "A person saved this today.",
+    );
+    const source = { by: "person", name: "Sam" } as const;
+    expect(savedLine({ ...was, source }, () => null, was.updatedAt, memoryWriter)).toBe(
+      "Sam saved this today.",
     );
   });
 

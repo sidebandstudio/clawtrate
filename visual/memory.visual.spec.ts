@@ -262,7 +262,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await editor.fill(revised);
       await memory.getByRole("button", { name: "Save memory" }).click();
       const item = memory.getByRole("listitem").filter({ hasText: revised });
-      await expect(item.locator("small")).toHaveText("You · 5:40 PM");
+      await expect(item.locator("small")).toHaveText("A person · 5:40 PM");
       await expect(memory.getByText(OLD_ITEM, { exact: true })).toHaveCount(0);
     });
 
@@ -448,7 +448,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await memory.getByRole("button", { name: "Save memory" }).click();
       await expect(
         group(page, "About you").getByRole("listitem").filter({ hasText: "Moving to a new flat" }),
-      ).toContainText("You · 5:40 PM");
+      ).toContainText("A person · 5:40 PM");
       await memory.getByRole("button", { name: "Add something Otto remembers" }).click();
       await memory.getByLabel("Memory text").fill("The archive drive is the blue one.");
       await memory.getByRole("button", { name: "Save memory" }).click();

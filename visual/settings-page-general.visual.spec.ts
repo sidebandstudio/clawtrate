@@ -82,7 +82,7 @@ for (const [size, theme] of [
       await expect(about.getByText("Shared with every bot that uses your profile.")).toBeVisible();
       await expect(about.getByRole("listitem").locator("small")).toHaveText([
         "Pip in Plan the week · 3:10 PM",
-        /^You · /,
+        /^A person · /,
       ]);
       await picture(page, `settings-page-about-you-${theme}-${size.name}.png`);
 

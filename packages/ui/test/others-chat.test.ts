@@ -765,13 +765,13 @@ describe("another person's chat on a shared engine", () => {
       expect(undo(SAMS, change, theirs), change).toBe(true);
   });
 
-  it("#3617: on the bot's memory page the notes of another person's chat are read, with no Edit or Forget", async () => {
+  describe("Another person's chat on the bot's Memory page", () => {
     const connection = { ...engine, ...MANAGES } as ConnectionState;
     const note = (id: string, more: Partial<MemoryEntry>): MemoryEntry => ({
       ...{ id, scope: "task", taskId: KEY, file: `memory/tasks/${KEY}.md`, text: `Note ${id}.` },
       ...{ source: { by: "person" }, updatedAt: T0, ...more },
     });
-    const buttons = async (more: Partial<MemoryEntry>) => {
+    const memory = async (more: Partial<MemoryEntry>) => {
       const state = { ...initialState, connection, bots: [bot] };
       const bridge = {
         info,
@@ -792,12 +792,22 @@ describe("another person's chat on a shared engine", () => {
         );
       });
       expect(JSON.stringify(tree.toJSON())).toContain("Note a.");
+      const shown = words(tree.root);
       const names = tree.root.findAllByType("button").map(words);
       await act(() => tree.unmount());
-      return names.filter((name) => ["Edit", "Forget"].includes(name));
+      return { shown, buttons: names.filter((name) => ["Edit", "Forget"].includes(name)) };
     };
-    expect(await buttons({})).toEqual(["Edit", "Forget"]);
-    expect(await buttons({ cantChange: true })).toEqual([]);
+
+    it("#7154: a note on another person's chat doesn't say the reader wrote it", async () => {
+      const { shown } = await memory({ cantChange: true });
+      expect(shown).toContain("A person · ");
+      expect(shown).not.toContain("You · ");
+    });
+
+    it("#3617: on the bot's memory page the notes of another person's chat are read, with no Edit or Forget", async () => {
+      expect((await memory({})).buttons).toEqual(["Edit", "Forget"]);
+      expect((await memory({ cantChange: true })).buttons).toEqual([]);
+    });
   });
 
   it("#3617: on the bot's Knowledge page a note from another person's chat has no options", async () => {

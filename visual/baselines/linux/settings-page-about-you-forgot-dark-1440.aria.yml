@@ -36,7 +36,7 @@
   - list:
     - listitem:
       - paragraph: Prefers short answers with the steps numbered.
-      - text: You · Fri
+      - text: A person · Fri
       - button "Edit"
       - button "Forget"
   - paragraph: A detail meant for just one bot belongs in its own memory.
