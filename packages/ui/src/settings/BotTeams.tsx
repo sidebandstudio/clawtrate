@@ -30,6 +30,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { composing } from "../held-keys.ts";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
@@ -1112,6 +1113,7 @@ export function BotTeamSheet({
           placeholder="e.g. Real estate"
           autoComplete="off"
           onKeyDown={(event) => {
+            if (composing(event)) return;
             // Return in the name saves nothing: only the button does.
             if (review && step === "roles" && event.key === "Enter") event.preventDefault();
           }}

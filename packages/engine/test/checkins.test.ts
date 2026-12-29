@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { CHECKIN_READERS } from "../src/checkins/reads.ts";
+import { stateView } from "../src/state.ts";
 import {
   BOT_MIN_EVERY_MS,
   createCheckInScheduler,
@@ -137,6 +139,43 @@ const sent = (record: EngineRecord, checkInId: string) =>
   messagesOf(record, checkInId).filter((message) => message.role === "person");
 
 describe("check-ins", () => {
+  it("#7206: listing routines checks for missing files in one indexed query without reading each file list", () => {
+    const path = recordPath();
+    const e = engine(path);
+    const every = { kind: "every", ms: HOUR, anchor: T0 };
+    const plain = create(e, every);
+    const kept = create(e, every);
+    const lost = create(e, every);
+    const db = new DatabaseSync(path);
+    const prepare = vi.spyOn(db, "prepare");
+    try {
+      const add = db.prepare(
+        `INSERT INTO check_in_files (id, check_in_id, ordinal, name, type, size, hash, lost_at)
+         VALUES (?, ?, ?, 'note.txt', 'text/plain', 1, 'hash', ?)`,
+      );
+      add.run("a", kept, 0, null);
+      add.run("b", lost, 0, null);
+      add.run("c", lost, 1, T0);
+      const state = stateView(db);
+      prepare.mockClear();
+      const result = CHECKIN_READERS["checkins.list"]!(db, {}, state);
+      if ("refused" in result) throw new Error(result.refused);
+      const { checkIns } = result.value as { checkIns: ListedCheckIn[] };
+      expect(checkIns.map((row) => row.id).sort()).toEqual([plain, kept, lost].sort());
+      expect(checkIns.filter((row) => row.lostFile).map((row) => row.id)).toEqual([lost]);
+      for (const row of checkIns) expect(row).not.toHaveProperty("files");
+      const queries = prepare.mock.calls.filter(([sql]) => sql.includes("check_in_files"));
+      expect(queries).toHaveLength(1);
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${queries[0]![0]}`).all();
+      expect(plan.map((step) => step.detail).join("\n")).toContain(
+        "SEARCH check_in_files USING INDEX check_in_files_by_check_in",
+      );
+    } finally {
+      prepare.mockRestore();
+      db.close();
+    }
+  });
+
   it("an every whose anchor is past fires at the next multiple and moves on by its interval", async () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 - 3.5 * HOUR });

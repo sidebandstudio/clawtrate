@@ -1951,6 +1951,7 @@ const bot = flagged<Bot>()({
     }),
     { pool: "jobsOn" },
   ),
+  ownModels: object<NonNullable<Bot["ownModels"]>>()({ chats: NUMBER, effort: FLAG }),
   archivedTasks: NUMBER,
   settledMac: list(
     MAX_ARCHIVED_LISTED,

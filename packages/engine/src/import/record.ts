@@ -251,6 +251,17 @@ export interface ImportedBot {
   refused?: string;
 }
 
+/** An import that copied files into a bot; one still running has no end yet. */
+export interface BroughtFiles {
+  product: Product;
+  from: number;
+  to: number;
+}
+
+/** The import a file of the bot last written at `at` came with; undefined for any other time. */
+export const broughtAt = (imports: readonly BroughtFiles[], at: number): BroughtFiles | undefined =>
+  imports.find(({ from, to }) => from <= at && at <= to);
+
 export type LeftItem = { code: string; where: string; count?: number };
 
 const IMPORT_ID_PREFIX = `${REPORT_ID_PREFIX}import:`;
@@ -321,6 +332,8 @@ export interface ImportView {
   broughtAt(taskId: string): number | undefined;
   /** Each file and skill brought into the bot, by name, with its hash as copied. */
   importedFiles(botId: string): Record<string, string>;
+  /** Each import that copied files into the bot there is now: from what, and the time it ran. */
+  broughtFiles(botId: string): BroughtFiles[];
   /** Whether the person is known to have written any of what was brought over into the task. */
   persons(taskId: string): boolean;
   /** Whether the person or the bot said anything in the task here, sent or still waiting. */
@@ -598,6 +611,24 @@ export function importView(db: DatabaseSync): ImportView {
     importedFiles(botId) {
       const rows = db.prepare("SELECT name, hash FROM imported_files WHERE bot_id = ?").all(botId);
       return Object.fromEntries(rows.map((row) => [String(row.name), String(row.hash)]));
+    },
+    broughtFiles(botId) {
+      // A bot deleted before can have had this one's id: its imports ended before this one was made.
+      const rows = db
+        .prepare(
+          `SELECT product, started_at, ended_at FROM imports, json_each(counts_json, '$.bots') AS bot
+           WHERE json_extract(bot.value, '$.botId') = ?1
+             AND (json_extract(bot.value, '$.came.files') > 0
+               OR json_extract(bot.value, '$.came.filesUpdated') > 0)
+             AND (ended_at IS NULL OR ended_at >= (SELECT created_at FROM bots WHERE id = ?1))
+           ORDER BY started_at`,
+        )
+        .all(botId);
+      return rows.map((row) => ({
+        product: String(row.product) as Product,
+        from: Number(row.started_at),
+        to: row.ended_at === null ? Number.MAX_SAFE_INTEGER : Number(row.ended_at),
+      }));
     },
     knownMessages(taskId, sources) {
       const known = new Map<string, string | undefined>();

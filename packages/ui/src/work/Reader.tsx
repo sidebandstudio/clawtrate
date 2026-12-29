@@ -156,6 +156,7 @@ export function Reader({
   announce,
   headingRef,
   heading,
+  dated,
   wide = false,
   onWide = () => {},
   creature = null,
@@ -180,6 +181,8 @@ export function Reader({
   headingRef: React.RefObject<HTMLHeadingElement | null>;
   /** What the head calls it where that isn't the file's name. */
   heading?: string;
+  /** What its head says of when it was last written, where that is more than the time. */
+  dated?: (at: number) => string;
   /** The pane has the whole window, which a PDF's reading view asks for. */
   wide?: boolean;
   /** `asked` when a question about the file was just sent from the reading view. */
@@ -684,7 +687,9 @@ export function Reader({
             {[
               folder || null,
               formatSize(facts?.size ?? null) || null,
-              facts?.updatedAt ? stampTime(facts.updatedAt, now) : null,
+              facts?.updatedAt
+                ? (dated?.(facts.updatedAt) ?? stampTime(facts.updatedAt, now))
+                : null,
             ]
               .filter(Boolean)
               .join(" · ")}

@@ -7,7 +7,13 @@ import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { botListStamp } from "../stamp.ts";
 import type { useDesktopUpdateSnapshot } from "../update-reading.ts";
 import { shownUpdateAction } from "../Updates.tsx";
-import { computerUseShown, computerUseWords, macBots } from "./ComputerUsePage.tsx";
+import {
+  asksForMac,
+  computerUseShown,
+  computerUseWords,
+  macBots,
+  macTasks,
+} from "./ComputerUsePage.tsx";
 import { RowState } from "./parts.tsx";
 import { engineState, UPDATES_PAGE_WORDS } from "./UpdatesPage.tsx";
 
@@ -44,14 +50,15 @@ export function MacUse({ pages }: { pages: ComputerPages }) {
     return null;
   const bots = macBots(state.bots);
   const allowed = bots.filter((bot) => bot.canUseMac).length;
+  const tasks = macTasks(bots, state.tasksByBot).length;
   const W = computerUseWords;
   const line = !bots.length
     ? state.bots.length
       ? W.noneHere
       : W.noBots
     : allowed === 0
-      ? W.asks
-      : `${allowed} ${allowed === 1 ? "bot" : "bots"} can start a session without asking.`;
+      ? (asksForMac(tasks, state.connection.macTaskAccess === true) ?? W.asks)
+      : W.goAheadHere(allowed, tasks);
   return (
     <div className="facts settings-card">
       <OpenRow title={W.section} line={line} open={() => pages.open("computer-use")} />

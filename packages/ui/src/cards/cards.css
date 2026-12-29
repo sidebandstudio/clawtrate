@@ -1599,7 +1599,7 @@
   color: var(--text-muted);
 }
 
-.card .own-answer .icon-button {
+.card .own-answer .icon-button:where(:not([data-variant="quiet"])) {
   background: var(--bg-inverse);
   box-shadow: none;
   color: var(--text-inverse);

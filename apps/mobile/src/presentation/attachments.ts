@@ -115,6 +115,7 @@ export function attachedView(
     error: string | null;
     gone?: true;
     unkept?: "iPhone" | "iPad" | true;
+    engine?: object;
   }>,
   message: { taskKey: string; text: string; steer: boolean; replyToId?: string | null },
   given: SendLimits | null,
@@ -136,7 +137,8 @@ export function attachedView(
       name: chip.name,
       line: refusal ?? (chip.unkept ? ATTACH_WORDS.notKeptIfClosed(chip.unkept) : size(chip.bytes)),
       refused: refusal !== null,
-      picture: !chip.gone && isImageType(chip.mimeType),
+      // One the engine keeps has no copy here to show.
+      picture: !chip.gone && !chip.engine && isImageType(chip.mimeType),
       uri: chip.uri,
     };
   });
