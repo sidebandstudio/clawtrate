@@ -3023,6 +3023,7 @@ export function Shell({
           foldKeys={mac ? "⌘B" : "Ctrl+B"}
           top={railTop}
           aboveList={onePane && !settingsShown && copiedCard}
+          botsPaused={state.engineCopied?.state !== undefined}
           // The engine lets a device in by its one-time code: no device waits for approval.
           unseen={!!cover}
           notice={

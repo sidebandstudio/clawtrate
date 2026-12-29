@@ -51,14 +51,15 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "This Mac, running."
+  - button "This Mac, paused."
   - button "Settings"
 - separator "Sidebar width"
 - main "Routines":
   - button "Back to conversation"
   - heading "Routines" [level=1]
   - button "New routine"
-  - paragraph: Nothing runs on this Mac yet.
+  - text: Nothing runs on this Mac yet.
+  - button "Work here"
   - group "Routine views":
     - button "Schedule" [pressed]
     - button "Calendar"

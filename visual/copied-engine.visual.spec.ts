@@ -33,20 +33,24 @@ async function copied(page: Page, engineCopied: Copied | null = ASKING, query = 
   await openFixture(page, query);
   await says(page, engineCopied);
 }
-async function says(page: Page, engineCopied: Copied | null) {
-  await page.evaluate((engineCopied) => {
-    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-    clawtrateFixture.setState(({ engineCopied: _before, ...state }) => ({
-      ...state,
-      ...(engineCopied && { engineCopied }),
-      connection: {
-        ...state.connection,
-        engine: true,
-        computer: "this Mac",
-        scopes: ["read", "operate", "manage", "owner"],
-      },
-    }));
-  }, engineCopied);
+async function says(page: Page, engineCopied: Copied | null, canManage = true) {
+  await page.evaluate(
+    ({ engineCopied, canManage }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState(({ engineCopied: _before, ...state }) => ({
+        ...state,
+        ...(engineCopied && { engineCopied }),
+        connection: {
+          ...state.connection,
+          engine: true,
+          computer: "this Mac",
+          canManage,
+          scopes: canManage ? ["read", "operate", "manage", "owner"] : ["read", "operate"],
+        },
+      }));
+    },
+    { engineCopied, canManage },
+  );
 }
 const card = (page: Page, which: "asks" | "phones" = "asks") =>
   page.getByTestId(`copied-${which}`).filter({ visible: true });
@@ -105,15 +109,22 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const view = page.getByTestId("routines-view");
       await expect(view.getByTestId("routine-row").first()).toBeVisible();
       const line = view.getByTestId("routines-copied");
-      await expect(line).toHaveText("Nothing runs on this Mac yet.");
+      await expect(line).toContainText("Nothing runs on this Mac yet.");
+      const work = line.getByRole("button", { name: "Work here", exact: true });
+      await expect(work).toBeVisible();
       // What is said of a Mac whose routines run isn't said here.
       await expect(view.getByTestId("routines-local")).toHaveCount(0);
       await picture(page, `copied-routines-${size.name}.png`);
       await says(page, { state: "not-here", from: "first" });
-      await expect(line).toHaveText("Nothing runs on this Mac.");
-      await says(page, { from: "first" });
+      await expect(line).toContainText("Nothing runs on this Mac.");
+      await work.click();
+      expect(await answers(page)).toEqual([true]);
       await expect(line).toHaveCount(0);
       await expect(view.getByTestId("routines-local")).toBeVisible();
+      // A person who cannot answer sees why the schedules are waiting.
+      await says(page, ASKING, false);
+      await expect(line).toHaveText("Nothing runs on this Mac yet.");
+      await expect(work).toHaveCount(0);
     });
 
     test("#7319: after a yes it says that the phones stayed with the other Mac", async ({
@@ -141,9 +152,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .getByRole("button", { name: /^Computers/ })
         .first()
         .click();
+      const status = settings.getByTestId("gateway-state");
+      await expect(status).toHaveText("Paused");
+      await expect(status.locator(".status-dot")).toHaveAttribute("data-status", "idle");
       await settings.getByRole("button", { name: /^This Mac/ }).click();
       const row = settings.getByTestId("copied-off");
-      await expect(row).toContainText("These bots don't work on this Mac.");
+      await expect(row).toContainText("Your bots don't work on this Mac");
+      await expect(row.getByText("Copied from another Mac", { exact: true })).toBeVisible();
+      await expect(settings.getByText("Running", { exact: true })).toHaveCount(0);
+      await expect(settings.getByText("Paused", { exact: true })).toBeVisible();
       await expect(settings.getByTestId("paired-devices-empty")).toBeVisible();
       await picture(page, `copied-off-${size.name}.png`);
       await row.getByRole("button", { name: "Work here", exact: true }).click();
@@ -168,6 +185,21 @@ test.describe("phone", () => {
     expect(asks!.y + asks!.height).toBeLessThanOrEqual(first!.y);
     await picture(page, "copied-list-phone.png");
   });
+});
+
+test("#7319: the sidebar shows Paused with a grey dot until the copied Mac can work", async ({
+  page,
+}) => {
+  await copied(page);
+  const foot = page.getByRole("navigation", { name: "Bots" }).locator(".gateway-pill");
+  await expect(foot).toHaveAccessibleName("This Mac, paused.");
+  await expect(foot.locator(".status-dot")).toHaveAttribute("data-status", "idle");
+  await card(page).getByRole("button", { name: "Not on this Mac" }).click();
+  await expect(card(page)).toHaveCount(0);
+  await expect(foot).toHaveAccessibleName("This Mac, paused.");
+  await says(page, { from: "first" });
+  await expect(foot).toHaveAccessibleName("This Mac, running.");
+  await expect(foot.locator(".status-dot")).toHaveAttribute("data-status", "connected");
 });
 
 test("#7319: while it asks, what is typed stays and Send waits, and a yes sets it free", async ({

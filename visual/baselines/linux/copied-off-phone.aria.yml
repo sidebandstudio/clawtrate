@@ -1,8 +1,8 @@
 - status
-- region "This Mac Your bots":
+- region "This Mac Paused":
   - button "Back to Computers": Computers
-  - heading "This Mac Your bots" [level=3]
-  - text: Copied from another Mac. Running These bots don't work on this Mac.
+  - heading "This Mac Paused" [level=3]
+  - text: Your bots don't work on this Mac Copied from another Mac
   - button "Work here"
   - button "Bring your bots over None found on this Mac yet"
   - heading "Bots" [level=4]

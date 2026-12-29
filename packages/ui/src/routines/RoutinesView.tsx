@@ -66,7 +66,7 @@ import { Pictures } from "../Pictures.tsx";
 import { WorkLinksContext, type WorkLinks } from "../work/links.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
-import { copiedRoutines } from "../CopiedCard.tsx";
+import { CopiedRow, copiedRoutines } from "../CopiedCard.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { WaitingChat } from "./WaitingChat.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
@@ -1394,11 +1394,7 @@ export function RoutinesView({
             />
           </div>
         )}
-        {noneRun !== null && (
-          <p className="r-hint" data-testid="routines-copied">
-            {noneRun}
-          </p>
-        )}
+        {noneRun !== null && <CopiedRow connection={state.connection} line={noneRun} />}
         {deleted && (
           <Note tone="warn" testId="routine-deleted">
             <p role="status">

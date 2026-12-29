@@ -925,7 +925,7 @@ export function MachinePage({
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
   /** Its engine was copied from another Mac, and its bots don't work there. */
-  const copied = live && engineCopied?.state !== undefined && connection.canManage;
+  const copied = live && engineCopied?.state !== undefined;
   const asked = { ask: phoneAsk, onAsked: onPhoneAsked };
   // On this Mac's background bots: what only the engine's own computer can do.
   const { phones, letIn } = notYetOf(connection, botHomes);
@@ -1022,19 +1022,20 @@ export function MachinePage({
     />
   ) : machine.kind === "here" ? (
     <div className="facts settings-card">
-      <div className="settings-card-row">
-        <span className="settings-card-text">
-          <span className="settings-card-title other-wrap">
-            {machine.beside
-              ? `${hereOffOf(machine, connection)}.`
-              : copied
-                ? W.copiedHere
+      {copied ? (
+        <CopiedRow connection={connection} />
+      ) : (
+        <div className="settings-card-row">
+          <span className="settings-card-text">
+            <span className="settings-card-title other-wrap">
+              {machine.beside
+                ? `${hereOffOf(machine, connection)}.`
                 : W.hereOn(here, botsInApp(connection))}
+            </span>
           </span>
-        </span>
-        {hereState}
-      </div>
-      {copied && <CopiedRow connection={connection} />}
+          {hereState}
+        </div>
+      )}
       {live && <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />}
       {live && <BringOverRow name={here} onClose={onClose} />}
       {live && <MoveBotsRow here={here} />}
@@ -1713,7 +1714,7 @@ export function useEngineMachines({
   }, [active, bridge, keptNames]);
   const platform = bridge.info.setup?.platform;
   // The computers that run the bots of the one where they live now, from its engine's shell.
-  const { botHomes, workMachines: work = [], botsElsewhere } = useClawtrateState();
+  const { botHomes, workMachines: work = [], botsElsewhere, engineCopied } = useClawtrateState();
   const here = hereIn(connection, platform, botHomes);
   const machines = machinesOf(connection, found ?? [], platform, botHomes);
   // A work code is offered only by an engine that runs its bots on the computer that joins with it,
@@ -2011,7 +2012,12 @@ export function useEngineMachines({
       <span className="mh-head">
         <Mark machine={shown} />
         <span className="mh-head-name">{name}</span>
-        {shown.current && <span className="mh-tag">{W.yourBots}</span>}
+        {shown.current &&
+          (shown.kind === "here" && engineCopied?.state !== undefined ? (
+            hereState
+          ) : (
+            <span className="mh-tag">{W.yourBots}</span>
+          ))}
       </span>
     ),
     back:

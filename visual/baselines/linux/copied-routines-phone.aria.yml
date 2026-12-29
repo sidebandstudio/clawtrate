@@ -3,7 +3,8 @@
   - button "Back to bots"
   - heading "Routines" [level=1]
   - button "New routine"
-  - paragraph: Nothing runs on this Mac yet.
+  - text: Nothing runs on this Mac yet.
+  - button "Work here"
   - group "Routine views":
     - button "Schedule" [pressed]
     - button "Calendar"

@@ -546,6 +546,7 @@ export function Settings({
   }, []);
 
   const dot = connectionDot(connection, useWait(connection).stage);
+  const botsPaused = connection.status === "connected" && known.engineCopied?.state !== undefined;
   const toNav = (
     <BackTo name="Settings" label="Back to settings" data-b="to-nav" onClick={backToList} />
   );
@@ -659,8 +660,8 @@ export function Settings({
     connection,
     hereState: (
       <span className="settings-state" data-testid="gateway-state">
-        <span className="status-dot" data-status={dot} aria-hidden="true" />
-        {hereWords(connection, dot)}
+        <span className="status-dot" data-status={botsPaused ? "idle" : dot} aria-hidden="true" />
+        {botsPaused ? "Paused" : hereWords(connection, dot)}
       </span>
     ),
     toNav,

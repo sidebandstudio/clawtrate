@@ -24,7 +24,8 @@ export const COPIED_WORDS = {
   phonesLine: "Add them here with a new code.",
   addPhone: "Add a phone",
   close: "Close",
-  off: (on: string) => `These bots don't work on ${on}.`,
+  off: (on: string) => `Your bots don't work on ${on}`,
+  copied: "Copied from another Mac",
   /** On Routines, so no routine there looks as if it ran. */
   noneYet: (on: string) => `Nothing runs on ${on} yet.`,
   none: (on: string) => `Nothing runs on ${on}.`,
@@ -202,25 +203,38 @@ export function CopiedCard({
   );
 }
 
-/** On a computer's page in Settings: its bots don't work there, and the way to change that. */
-export function CopiedRow({ connection }: { connection: ConnectionState }) {
+/** Where the question is out of sight, Settings and Routines offer the same answer. */
+export function CopiedRow({ connection, line }: { connection: ConnectionState; line?: string }) {
   const { going, failed, answer } = useAnswer();
   const { on, yes } = placeOf(connection);
+  const canAnswer =
+    connection.canManage && connection.status === "connected" && !connectionEnded(connection);
   return (
     <>
-      <div className="settings-card-row" data-testid="copied-off">
-        <span className="settings-card-text">
-          <span className="settings-card-title other-wrap">{W.off(on)}</span>
-        </span>
-        <button
-          type="button"
-          className="button"
-          data-variant="primary"
-          aria-disabled={going !== null || undefined}
-          onClick={() => answer(true)}
-        >
-          {yes}
-        </button>
+      <div
+        className={line ? "r-hint copied-routines" : "settings-card-row"}
+        data-testid={line ? "routines-copied" : "copied-off"}
+      >
+        {line ? (
+          <span>{line}</span>
+        ) : (
+          <span className="settings-card-text">
+            <span className="settings-card-title other-wrap">{W.off(on)}</span>
+            <small>{W.copied}</small>
+          </span>
+        )}
+        {canAnswer && (
+          <button
+            type="button"
+            className="button"
+            data-variant={line ? undefined : "primary"}
+            data-size={line ? "sm" : undefined}
+            aria-disabled={going !== null || undefined}
+            onClick={() => answer(true)}
+          >
+            {yes}
+          </button>
+        )}
       </div>
       {failed && (
         <div className="form-error">
