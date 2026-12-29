@@ -51,6 +51,8 @@ import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.ts
 import { hasMacLevel, MAC_LEVEL_WORDS } from "../bots/MacLevel.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
+import { DecideButton } from "./DecideButton.tsx";
+import { cardStands } from "./still.ts";
 
 /**
  * A resolved card's fold, kept by the approval's id. The live drawing and the
@@ -706,7 +708,7 @@ function ComputerActions({
     <>
       <div className="request-actions">
         {!stopOnly && run && (
-          <button
+          <DecideButton
             type="button"
             className="button"
             data-variant="primary"
@@ -714,10 +716,10 @@ function ComputerActions({
             onClick={() => void send("allow-run")}
           >
             Allow for this run
-          </button>
+          </DecideButton>
         )}
         {!stopOnly && card.allowedDecisions.includes("allow-once") && (
-          <button
+          <DecideButton
             type="button"
             className="button"
             data-variant={run ? undefined : "primary"}
@@ -731,22 +733,22 @@ function ComputerActions({
                 : remote
                   ? `Open Settings on ${remote}`
                   : "Open System Settings"}
-          </button>
+          </DecideButton>
         )}
         {consent && !reinstall && always && (
-          <button
+          <DecideButton
             type="button"
             className="button"
             {...off}
             onClick={() => void send("allow-always")}
           >
             Always allow
-          </button>
+          </DecideButton>
         )}
         {consent && card.you?.decline !== false && (
-          <button type="button" className="button" {...off} onClick={() => void send("deny")}>
+          <DecideButton type="button" className="button" {...off} onClick={() => void send("deny")}>
             {reinstall ? "Stop" : "Don't allow"}
-          </button>
+          </DecideButton>
         )}
         {narrows && <ViewOnly bot={narrows} off={off} press={press} />}
       </div>
@@ -780,9 +782,9 @@ function ViewOnly({
     await env.invoke({ type: "setBotMacLevel", botId: bot.id, level: "view", stamp });
   };
   return (
-    <button type="button" className="button" {...off} onClick={() => void press(lower)}>
+    <DecideButton type="button" className="button" {...off} onClick={() => void press(lower)}>
       {MAC_LEVEL_WORDS.view}
-    </button>
+    </DecideButton>
   );
 }
 
@@ -912,6 +914,7 @@ function PendingApproval({
       event.stopPropagation();
       // A held key decides nothing (#5578): the buttons' own repeats are stopped in held-keys.ts.
       if (event.repeat || phase !== "choose" || !mayDecide) return;
+      if (!cardStands(event.currentTarget)) return;
       if (formOpen) {
         if (!daysInvalid) decide("allow-always");
       } else if (view.once) decide("allow-once");
@@ -926,7 +929,7 @@ function PendingApproval({
   const sending = phase === "sending";
   const denySending = card.inFlight.some((each) => each.decision === "deny");
   const denyButton = (
-    <button
+    <DecideButton
       type="button"
       className="button"
       data-size="sm"
@@ -936,7 +939,7 @@ function PendingApproval({
       onClick={() => decide("deny")}
     >
       {denySending ? "Sending…" : (card.declineLabel ?? (view.engine ? "Don't allow" : "Deny"))}
-    </button>
+    </DecideButton>
   );
 
   /** The line where the form's sentence, or the decision's outcome, goes. */
@@ -980,7 +983,7 @@ function PendingApproval({
       </button>
     ) : retrying && chosen ? (
       <>
-        <button
+        <DecideButton
           type="button"
           className="button"
           data-variant="primary"
@@ -988,22 +991,22 @@ function PendingApproval({
           onClick={() => decide(chosen)}
         >
           Try again
-        </button>
+        </DecideButton>
         {chosen === "allow-always" && sendable.has("allow-once") && (
-          <button
+          <DecideButton
             type="button"
             className="button"
             disabled={away}
             onClick={() => decide("allow-once")}
           >
             Allow once instead
-          </button>
+          </DecideButton>
         )}
       </>
     ) : null;
 
   const allowOnce = view.once && sendable.has("allow-once") && (
-    <button
+    <DecideButton
       type="button"
       className="button"
       data-variant="primary"
@@ -1015,10 +1018,10 @@ function PendingApproval({
       {sending && chosen === "allow-once"
         ? "Sending…"
         : allowLabel({ always: sendable.has("allow-always") })}
-    </button>
+    </DecideButton>
   );
   const alwaysAllow = view.always && sendable.has("allow-always") && !sending && (
-    <button
+    <DecideButton
       ref={alwaysButton}
       type="button"
       className="button"
@@ -1029,7 +1032,7 @@ function PendingApproval({
       onClick={() => !sending && (view.engine ? decide("allow-always") : openForm())}
     >
       {view.alwaysAny ?? (view.engine ? "Always allow" : "Always allow…")}
-    </button>
+    </DecideButton>
   );
 
   const failureOrSending = phase !== "choose";
@@ -1221,7 +1224,7 @@ function PendingApproval({
                 {failed ? (
                   afterFailure
                 ) : (
-                  <button
+                  <DecideButton
                     ref={saveButton}
                     type="button"
                     className="button"
@@ -1231,7 +1234,7 @@ function PendingApproval({
                     onClick={() => decide("allow-always")}
                   >
                     {sending && chosen === "allow-always" ? "Sending…" : "Allow and save"}
-                  </button>
+                  </DecideButton>
                 )}
                 {phase !== "unknown" && (
                   <button

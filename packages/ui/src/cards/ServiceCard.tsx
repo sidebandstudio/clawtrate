@@ -6,6 +6,7 @@
 import { waitsForAnswer, type ServiceWaitCard, type ServiceWaitDecision } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { useCardEnv } from "./context.tsx";
+import { DecideButton } from "./DecideButton.tsx";
 import { FileIcon } from "./parts.tsx";
 import {
   lateLine,
@@ -140,7 +141,7 @@ export function ServiceCardView({
   // A press leaves the buttons focusable: turning one off drops the focus it has.
   const off = { disabled: !env.connected, "aria-disabled": busy || undefined };
   const button = (label: string, decision: ServiceWaitDecision, primary = false) => (
-    <button
+    <DecideButton
       type="button"
       className="button"
       {...(primary && { "data-variant": "primary" })}
@@ -148,7 +149,7 @@ export function ServiceCardView({
       onClick={() => void press(decision)}
     >
       {label}
-    </button>
+    </DecideButton>
   );
 
   const card = (title: string, state: string, body: ReactNode) => (
@@ -252,7 +253,7 @@ export function ServiceCardView({
       )}
       {again && (
         <div className="request-actions">
-          <button
+          <DecideButton
             type="button"
             className="button"
             data-variant="primary"
@@ -261,7 +262,7 @@ export function ServiceCardView({
             onClick={() => void press("again")}
           >
             {WORDS.tryAgain}
-          </button>
+          </DecideButton>
         </div>
       )}
       {problem}

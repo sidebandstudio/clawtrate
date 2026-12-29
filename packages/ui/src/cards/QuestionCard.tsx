@@ -8,6 +8,7 @@ import { questionKind, type QuestionCard as Question, type QuestionItem } from "
 import { severalSentences } from "@clawtrate/engine/question-words";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCardEnv } from "./context.tsx";
+import { DecideButton } from "./DecideButton.tsx";
 import { keptAnswers, recordOf } from "./kept-answers.ts";
 import { answeredRows, LETTERS, questionName, questionNote } from "./model.ts";
 import {
@@ -48,6 +49,7 @@ import {
 import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
 import { secretOver } from "./placement.ts";
 import { settlingRaw } from "./raw.ts";
+import { cardStands } from "./still.ts";
 import { useBridge } from "../bridge.tsx";
 import { QuestionText } from "../Markdown.tsx";
 import { shownStamp } from "../stamp.ts";
@@ -386,13 +388,14 @@ function PendingQuestion({
     else if (event.key === "End") move(count - 1);
     else if ((event.key === " " || event.key === "Enter") && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
-      // An answer can go out as it is chosen: a held key chooses none (#5578).
-      if (!event.repeat) choose(item, index);
+      // An answer can go out as it is chosen: a held key chooses none (#5578), nor does one pressed
+      // as the card appeared (#7286).
+      if (!event.repeat && cardStands(event.currentTarget)) choose(item, index);
     } else if (/^[a-d]$/i.test(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey) {
       const letter = LETTERS.indexOf(event.key.toUpperCase() as (typeof LETTERS)[number]);
       if (letter >= 0 && letter < count) {
         event.preventDefault();
-        if (event.repeat) return;
+        if (event.repeat || !cardStands(event.currentTarget)) return;
         optionRefs.current[item.id]?.[letter]?.focus();
         choose(item, letter);
       }
@@ -417,7 +420,7 @@ function PendingQuestion({
       }
       event.preventDefault();
       event.stopPropagation();
-      if (ready && !readOnly && !event.repeat) submit();
+      if (ready && !readOnly && !event.repeat && cardStands(event.currentTarget)) submit();
       return;
     }
     if (event.key === "Escape" && !readOnly) {
@@ -465,7 +468,7 @@ function PendingQuestion({
           )}
         </h2>
         {!readOnly && !answerOnly && (
-          <button
+          <DecideButton
             type="button"
             className="icon-button"
             data-variant="quiet"
@@ -475,7 +478,7 @@ function PendingQuestion({
             onClick={dismiss}
           >
             <CloseIcon />
-          </button>
+          </DecideButton>
         )}
       </header>
       {over && !readOnly && (
@@ -506,7 +509,7 @@ function PendingQuestion({
             >
               {item.options.map((option, index) => (
                 <li key={option.index}>
-                  <button
+                  <DecideButton
                     ref={(element) => {
                       (optionRefs.current[item.id] ??= [])[index] = element;
                     }}
@@ -529,7 +532,7 @@ function PendingQuestion({
                       )}
                     </span>
                     <Glyph state="check" />
-                  </button>
+                  </DecideButton>
                 </li>
               ))}
             </ul>
@@ -561,7 +564,7 @@ function PendingQuestion({
                   }}
                 />
                 {instant && (
-                  <button
+                  <DecideButton
                     type="button"
                     className="icon-button"
                     aria-label={QUESTION_WORDS.sendOwn}
@@ -570,7 +573,7 @@ function PendingQuestion({
                     onClick={() => submit()}
                   >
                     <ArrowUpIcon />
-                  </button>
+                  </DecideButton>
                 )}
               </div>
             )}
@@ -585,7 +588,7 @@ function PendingQuestion({
       )}
       {!instant && !readOnly && !over && (
         <div className="request-actions">
-          <button
+          <DecideButton
             type="button"
             className="button"
             data-variant="primary"
@@ -594,7 +597,7 @@ function PendingQuestion({
             onClick={() => submit()}
           >
             {sendWords(busy, several)}
-          </button>
+          </DecideButton>
           <span className="request-foot question-count">{progressWords(items, drafts)}</span>
         </div>
       )}

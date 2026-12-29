@@ -280,6 +280,14 @@ textarea {
   cursor: default;
 }
 
+/* A deciding button that has only just come to stand here (DecideButton.tsx): plain and readable, not
+   greyed out, until a press on it counts. A main one then takes its own colour. */
+.button[data-arriving][aria-disabled="true"]:not(:disabled),
+.button[data-arriving][aria-disabled="true"]:not(:disabled):hover {
+  background: var(--bg-bubble);
+  color: var(--text);
+}
+
 /* A field of a form has rounded corners, and a button is a pill: what is typed in never looks like
    what is pressed. A search field is a pill too. */
 .input {
