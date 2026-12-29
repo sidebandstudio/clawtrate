@@ -59,6 +59,7 @@ import {
   MODEL_TEXT_MAX_CHARS,
   MODELS_MAX,
 } from "../src/wire/frames.ts";
+import { startReplyCleanup } from "../src/log.ts";
 import { Live } from "../src/turns/live.ts";
 import { PROGRAM_ENDED_WAIT_MS } from "../src/turns/recovery.ts";
 import {
@@ -2349,7 +2350,20 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
         ],
       }),
     );
-    const db = new DatabaseSync(join(at.engineHome, "record.sqlite"), { readOnly: true });
+    await at.send("Write it all out.");
+    for (const [index, length] of [3, 4, 1, 2, cut + 10].entries()) {
+      await settle(async () => {
+        const { messages } = await snapshot(at.me, at.taskId);
+        expect(messages.at(-1)).toMatchObject({ role: "bot", text: expect.any(String) });
+        expect(messages.at(-1)!.text).toHaveLength(length);
+      });
+      at.clock.advance(3000);
+      pauses[index]!.resolve();
+    }
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    // The engine holds the record exclusively. Inspect the saved events only after it closes.
+    await at.running.close();
+    const db = new DatabaseSync(join(at.engineHome, "record.sqlite"));
     onTestFinished(() => db.close());
     const lengths = () =>
       db
@@ -2357,14 +2371,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       FROM events WHERE task_id = ? AND kind = 'bot.message' ORDER BY sequence`)
         .all(at.taskId)
         .map((row) => row.n);
-    await at.send("Write it all out.");
     const written = [3, 4, 5, 1, 2, cut + 10, cut];
-    for (const [index, count] of [1, 2, 4, 5, 6].entries()) {
-      await settle(() => expect(lengths()).toEqual(written.slice(0, count)));
-      at.clock.advance(3000);
-      pauses[index]!.resolve();
-    }
-    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     expect(lengths()).toEqual(written);
     expect(
       db
@@ -2372,6 +2379,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       FROM events WHERE task_id = ? AND kind = 'bot.message' ORDER BY sequence DESC LIMIT 1`)
         .get(at.taskId)?.cut,
     ).toBe(1);
+    onTestFinished(startReplyCleanup(db, at.clock));
     at.clock.advance(2 * 24 * 60 * 60 * 1000);
     // The ordinary reply loses its middle piece. Even the matching prefix of the cut one stays.
     await settle(() => {

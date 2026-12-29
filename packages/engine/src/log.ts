@@ -352,7 +352,7 @@ export function startReplyCleanup(db: DatabaseSync, clock: TurnClock): () => voi
         removed++;
         continue;
       }
-      const row = previous.get(before);
+      const row: Record<string, unknown> | undefined = previous.get(before);
       if (!row) {
         db.prepare("DELETE FROM meta WHERE key = ?").run(progress);
         return false;

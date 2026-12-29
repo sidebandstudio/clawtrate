@@ -688,6 +688,7 @@ const CLIENT_TESTS = [
   "packages/engine/test/retry-and-an-email.test.ts",
   "packages/engine/test/mail-restart.test.ts",
   "packages/engine/test/restart-review.test.ts",
+  "packages/engine/test/follow.test.ts",
   "packages/engine/test/turn-reads.test.ts",
   "packages/engine/test/chat-work.test.ts",
   "packages/engine/test/chat-service-read.test.ts",
