@@ -3184,6 +3184,33 @@ describe("#4760: the window the person closes on a Mac is put away", () => {
     return window;
   }
 
+  it("#7243: a covered chat stays followed unseen when the Mac window comes back", async () => {
+    const away = vi.fn();
+    recorded.session = { apply: async () => undefined, openTasks: () => new Set(), away };
+    const window = await shown();
+    const page = { sender: window.webContents, senderFrame: window.webContents.mainFrame };
+    const { origin } = (await recorded.handlers.get("clawtrate:hello")!(page)) as {
+      origin: string;
+    };
+    const onScreen = recorded.handlers.get("clawtrate:chat-on-screen")!;
+    onScreen(page, null);
+    await recorded.handlers.get("clawtrate:command")!(
+      page,
+      { type: "openSession", key: "plan" },
+      origin,
+    );
+    expect(away).toHaveBeenLastCalledWith(true);
+    onScreen(page, "plan");
+    expect(away).toHaveBeenLastCalledWith(false);
+    onScreen(page, null);
+    expect(away).toHaveBeenLastCalledWith(true);
+    window.close();
+    emit("activate", {}, false);
+    expect(away).toHaveBeenLastCalledWith(true);
+    onScreen(page, "plan");
+    expect(away).toHaveBeenLastCalledWith(false);
+  });
+
   it("#4760: closing keeps the same window, and the Dock icon, a second launch and a link bring it back; a minimized one stays in the Dock", async () => {
     const window = await shown();
     for (const back of [

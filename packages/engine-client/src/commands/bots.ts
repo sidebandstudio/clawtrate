@@ -44,6 +44,7 @@ import {
   BOT_EFFORT_CHANGED,
   BOT_NAME_CHANGED,
   BOT_REPLACED,
+  botNotMadeLine,
   CHOICE_REQUIRED,
   isKnown,
   KNOWN_AGENTS,
@@ -57,6 +58,7 @@ import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL } from "../fold/accounts.ts";
+import { allowedActions } from "../fold/shell.ts";
 import { hiddenIn } from "../fold/record.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
@@ -92,6 +94,15 @@ const asChanged = (error: unknown): never => {
   throw error instanceof EngineRefusal && error.reason === STALE
     ? new Error(CHANGED_SINCE_READ)
     : error;
+};
+/** Never retry a checked removal by name on an engine that cannot check it. */
+export const skillRemovalRefused = (error: unknown): never => {
+  if (error instanceof NotAvailable) {
+    throw new Error(
+      "Update Clawtrate on your bots' machine to check this skill before removing it.",
+    );
+  }
+  return asChanged(error);
 };
 /** An item as it was listed: the engine changes that very one, in that version of its file, or none. */
 const listedAs = ({
@@ -231,7 +242,7 @@ export async function made(
   }
   if (bot?.status !== "ready") {
     throw new Error(
-      bot === undefined ? "The bot was not made." : `The bot was not made (${bot.failure}).`,
+      bot === undefined ? "The bot was not made." : botNotMadeLine(bot.failure, true),
     );
   }
 }
@@ -396,7 +407,9 @@ export const BOT_COMMANDS = {
     const pressed = JSON.stringify(command.action);
     // The page shows this device's own credential hidden: the engine is sent what it keeps, every
     // action that reads as the one pressed, so the bot asks again for all the person sees in it.
-    const kept = (client.bot(botId)?.allowed ?? []).filter(
+    const listed = client.bot(botId);
+    const actions = listed && allowedActions(listed);
+    const kept = (actions ?? []).filter(
       (each) => JSON.stringify(hiddenIn(each, client.hideOwn)) === pressed,
     );
     const remove = kept.length > 0 ? kept : [command.action];
@@ -778,8 +791,17 @@ export const BOT_COMMANDS = {
   },
   async removeBotSkill(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, name } = command;
-    return (await client.call("bot.skill.remove", { botId, name })) as { archived: string };
+    const { botId, name, hash, made } = command;
+    const remove =
+      hash === undefined
+        ? client.call("bot.skill.remove", { botId, name })
+        : client.call("bot.skill.remove-checked", {
+            botId,
+            name,
+            hash,
+            ...(made !== undefined && { made }),
+          });
+    return (await remove.catch(skillRemovalRefused)) as { archived: string };
   },
   async restoreBotSkill(command, { client }) {
     heldTo(client, command.stamp);

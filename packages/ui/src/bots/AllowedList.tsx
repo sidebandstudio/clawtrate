@@ -26,6 +26,7 @@ export function AllowedList({
   testId,
   off,
   onRemove,
+  asks,
   mac,
   from,
 }: {
@@ -35,6 +36,7 @@ export function AllowedList({
   testId: string;
   off: boolean;
   onRemove: (action: AllowedAction) => void;
+  asks?: boolean;
   /** With the computer among them: its row's words, and what takes it away, for who may. */
   mac?: { title: string; off: boolean; onRemove?: () => void } | undefined;
   /** The bot's name, for Remove's label on a page with several bots' lists. */
@@ -61,6 +63,7 @@ export function AllowedList({
       )}
       {allowed.map((action, index) => {
         const row = allowedRow(action);
+        const again = asks && action.kind === "tool" && action.tool === "Read";
         const at = bot.allowedAt?.[index];
         const { on } = action;
         const only = !several
@@ -72,14 +75,23 @@ export function AllowedList({
           <li key={keys[index]} className="b-row">
             <span className="b-row-main">
               <span>{row.title}</span>
-              <small className="b-allowed-call">{row.detail}</small>
+              {again ? (
+                <small>Ask again removes this permission. Other permissions stay.</small>
+              ) : (
+                <small className="b-allowed-call">{row.detail}</small>
+              )}
               {only !== undefined && <small>{only}</small>}
             </span>
             {bot.allowedAt && (
               <span className="b-allowed-at">{at == null ? EARLIER : listDay(at)}</span>
             )}
             <Remove
-              label={`${remove} ${row.title}: ${row.detail}${only === undefined ? "" : ` (${only})`}`}
+              again={!!again}
+              label={
+                again
+                  ? `Ask again before reading files${from ? " for " + from : ""}${only ? " (" + only + ")" : ""}`
+                  : `${remove} ${row.title}: ${row.detail}${only === undefined ? "" : ` (${only})`}`
+              }
               off={off}
               onRemove={() => onRemove(action)}
             />
@@ -126,7 +138,17 @@ export function KeptList({
   );
 }
 
-function Remove({ label, off, onRemove }: { label: string; off: boolean; onRemove: () => void }) {
+function Remove({
+  label,
+  off,
+  onRemove,
+  again,
+}: {
+  label: string;
+  off: boolean;
+  onRemove: () => void;
+  again?: boolean;
+}) {
   return (
     <button
       type="button"
@@ -137,7 +159,7 @@ function Remove({ label, off, onRemove }: { label: string; off: boolean; onRemov
       disabled={off}
       onClick={onRemove}
     >
-      Remove
+      {again ? "Ask again" : "Remove"}
     </button>
   );
 }
