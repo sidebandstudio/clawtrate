@@ -238,7 +238,7 @@ test("F-033: one query searches bots, tasks, messages, files, links, routines an
   // A group is its heading and its results: no line says how search works.
   await expect(palette(page).locator(".s-group-lines")).toHaveCount(0);
   for (const words of [
-    "Titles in this device's task list, which keeps up to 500 tasks",
+    "Titles in this device's task list",
     "Showing the 25 matches the gateway returned, newest first. More indexed messages match.",
     "Only from the",
     "this device has loaded",
@@ -976,7 +976,7 @@ test("F-033: a message that can't be shown in place says why, and the palette st
   const unlisted = options(page, "messages").filter({ hasText: "Old transcode queue" });
   await unlisted.click();
   await expect(group(page, "messages")).toContainText(
-    "This task isn't in this device's task list, which keeps up to 500 tasks.",
+    "This task isn't in this device's task list.",
   );
   await expect(palette(page)).toBeVisible();
   await expect(latest).toHaveCount(0);
