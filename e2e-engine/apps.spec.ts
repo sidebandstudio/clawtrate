@@ -1,4 +1,6 @@
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "@playwright/test";
 import {
   reviewOf,
@@ -10,6 +12,50 @@ import { pickFrom } from "../e2e/pick-from.ts";
 import { openTask } from "./handed.ts";
 import { startScriptEngine } from "./script-engine.ts";
 import { seedBot, seedCommand, seedDelete, seedTask } from "./seed.ts";
+
+test("#7490: a new bot in Ask me first uses the guide and shows its first app without a question or approval", async ({
+  page,
+}) => {
+  let start = "";
+  const engine = await startScriptEngine({
+    answer: (_, session) => {
+      if (session.permissionMode === "ask") start = session.instructions;
+      return undefined;
+    },
+  });
+  try {
+    const bot = await seedBot(engine.url, "Pip");
+    await seedTask(engine.url, bot, "Exercises");
+    await openTask(page, engine.url, "Pip", "Exercises");
+    const field = page.getByTestId("composer-input");
+    await field.fill("Make a workout tracker");
+    await field.press("Enter");
+    await expect(
+      page.getByTestId("app-card").getByRole("button", { name: "Save to Apps" }),
+    ).toBeVisible();
+    expect(start).toContain("list_apps with making:true");
+    expect(start).toContain("Skip shell commands");
+    await expect(page.getByTestId("transcript").getByText("Here’s your tracker.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop Pip" })).toHaveCount(0);
+    // This engine has one turn. Count every request, including ones already answered or closed.
+    await engine.drop();
+    const db = new DatabaseSync(join(engine.home, "record.sqlite"), { readOnly: true });
+    try {
+      expect(db.prepare("SELECT status FROM turns").all()).toEqual([{ status: "finished" }]);
+      expect(db.prepare("SELECT kind, prompt FROM requests").all()).toEqual([]);
+      expect(
+        db.prepare("SELECT engine_tool, engine_title, status FROM items ORDER BY ordinal").all(),
+      ).toEqual([
+        { engine_tool: "list_apps", engine_title: "App guide", status: "completed" },
+        { engine_tool: "make_app", engine_title: "Workouts", status: "completed" },
+      ]);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await engine.stop();
+  }
+});
 
 test("#6634: a saved app shares entries with its chat and keeps them through a redesign, Undo and an engine restart", async ({
   page,

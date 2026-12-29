@@ -205,6 +205,7 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
   const { text } = turn;
   if (text === "Make a workout tracker")
     return [
+      { type: "tool", id: "guide", tool: "list_apps", input: { making: true } },
       {
         type: "tool",
         id: "make-workouts",
@@ -578,7 +579,10 @@ export type ScriptEngine = {
 
 export type ScriptEngineOptions = {
   /** A check's own steps for a turn, or undefined to play the usual script. */
-  answer?: (turn: TurnInput) => ScriptStep[] | undefined;
+  answer?: (
+    turn: TurnInput,
+    session: Parameters<AgentAdapter["openSession"]>[0],
+  ) => ScriptStep[] | undefined;
   /** Its agent steers a running turn with a message sent into it. */
   canSteer?: boolean;
   /** How its agent names a task; without it, it has none and names nothing. */
@@ -615,7 +619,9 @@ export async function startScriptEngine(options: ScriptEngineOptions = {}): Prom
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push(turn);
-          script.push(options.answer?.(turn) ?? scriptOf(turn, asks) ?? scriptFor(turn.text));
+          script.push(
+            options.answer?.(turn, input) ?? scriptOf(turn, asks) ?? scriptFor(turn.text),
+          );
           return session.startTurn(turn);
         },
         async steerTurn(steer) {
