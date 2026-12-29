@@ -12,4 +12,4 @@ export const movingPage = (icon: Buffer): string => smallWindowPage(icon, MOVING
 
 /** Shows it in `win`, made with `movingOptions`, and gives what takes it away. */
 export const showMoving = (win: BrowserWindow, icon: string, ending: () => boolean): (() => void) =>
-  showSmallWindow(win, movingPage, icon, ending);
+  showSmallWindow(win, movingPage, icon, ending).away;

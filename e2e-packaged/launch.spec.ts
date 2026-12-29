@@ -34,14 +34,14 @@ import { checkUniversal } from "../apps/desktop/packaging/mac-slices.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/application-menu.ts";
-import { SLOW_START_MS, STARTING_TITLE } from "../apps/desktop/src/main/starting-window.ts";
+import { STARTING_TITLE } from "../apps/desktop/src/main/starting-window.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { appsAskedOff } from "../packages/engine/src/apps/on.ts";
 import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { RECORD as ENGINE_RECORD } from "../packages/engine/src/record-copy.ts";
-import { ATTEMPT_FILE, CLOSED_MS } from "../packages/engine/src/record-switch.ts";
+import { ATTEMPT_FILE } from "../packages/engine/src/record-switch.ts";
 import { migrateTo, SCHEMA_VERSION } from "../packages/engine/src/schema.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
@@ -1301,8 +1301,7 @@ test("#311: denying the first edit on Windows leaves the file unchanged and tell
 
 test("#5901: a long start shows the small window first, then a chat with every reply in it", async () => {
   test.setTimeout(150_000);
-  // An engine that changes its record keeps closed for a while, longer than a start may take unsaid.
-  expect(CLOSED_MS).toBeGreaterThan(SLOW_START_MS);
+  // A start that changes the record shows it after a second, and keeps it for one at least.
   const dir = realpathSync.native(
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "long-start-")),
   );

@@ -5,12 +5,15 @@ import type { BrowserWindow } from "electron";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  CHANGING_START_MS,
+  SHOWN_MS,
   SLOW_START_MS,
   slowStart,
   STARTING_TEXT,
   STARTING_TITLE,
   startingOptions,
   startingPage,
+  STEP_LINES,
 } from "../src/main/starting-window.ts";
 
 /** A start followed from now, with every window it opened. */
@@ -25,12 +28,17 @@ function followed(hasRecord = true) {
     /** Shown with the keyboard left where it was. */
     quiet: number;
     gone: boolean;
+    /** The line it was last moved to, by name. */
+    line: string | undefined;
   }[] = [];
   let ending = false;
   let inFront = true;
   const open = () => {
     const heard = new Map<string, (event?: unknown) => void>();
-    const one = { heard, shows: 0, quiet: 0, gone: false };
+    const one: (typeof windows)[number] = {
+      ...{ heard, shows: 0, quiet: 0, gone: false },
+      line: undefined,
+    };
     windows.push(one);
     const hear = (name: string, listener: () => void) => heard.set(name, listener);
     return {
@@ -41,7 +49,7 @@ function followed(hasRecord = true) {
       isVisible: () => one.shows + one.quiet > 0,
       isDestroyed: () => one.gone,
       destroy: () => void (one.gone = true),
-      loadURL: () => Promise.resolve(),
+      loadURL: (url: string) => ((one.line = url.split("#")[1]), Promise.resolve()),
     } as unknown as BrowserWindow;
   };
   return {
@@ -97,6 +105,76 @@ describe("the small window while a start takes long", () => {
     // Nothing brings it back.
     long.slow.opened();
     expect(long.windows).toHaveLength(1);
+  });
+
+  it("#5901: the page has a line for each step, and shows only the one its address names", () => {
+    const page = startingPage(Buffer.from("a picture"));
+    const lines = [...page.matchAll(/<span id="(\w+)">([^<]*)<\/span>/gu)].map(([, id, line]) => [
+      id,
+      line,
+    ]);
+    expect(lines).toEqual([
+      ["copying", "Making a copy of your chats"],
+      ["updating", "Updating your chats"],
+      ["checking", "Checking that your chats open"],
+    ]);
+    expect(Object.fromEntries(lines)).toEqual(STEP_LINES);
+    expect(page).toContain(".now span:not(:target) { display: none; }");
+  });
+
+  it("#5901: a start that changes the record shows it after a second, with the step it is at", () => {
+    const { slow, windows, standing } = followed();
+    slow.opened();
+    slow.step("copying");
+    vi.advanceTimersByTime(CHANGING_START_MS - 1);
+    expect(standing()).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(windows.map(({ line }) => line)).toEqual(["copying"]);
+    slow.step("updating");
+    expect(windows[0]!.line).toBe("updating");
+    slow.step("checking");
+    expect(windows[0]!.line).toBe("checking");
+    // Over: no line stays, and the window does.
+    slow.step(null);
+    expect(windows[0]!.line).toBe("");
+    vi.advanceTimersByTime(SLOW_START_MS);
+    expect(standing()).toBe(1);
+    expect(windows).toHaveLength(1);
+  });
+
+  it("#5901: one that begins to change it later shows it at once, and one that never does has no line", () => {
+    const late = followed();
+    late.slow.opened();
+    vi.advanceTimersByTime(CHANGING_START_MS + 1);
+    expect(late.standing()).toBe(0);
+    late.slow.step("copying");
+    expect(late.windows[0]!.line).toBe("copying");
+
+    const plain = followed();
+    plain.slow.opened();
+    vi.advanceTimersByTime(SLOW_START_MS);
+    expect(plain.windows[0]!.line).toBe("");
+  });
+
+  it("#5901: it stands a second at least when the record was changed; any other start waits for nothing", async () => {
+    const { slow } = followed();
+    slow.opened();
+    slow.step("checking");
+    await slow.seen();
+    vi.advanceTimersByTime(CHANGING_START_MS);
+    let seen = false;
+    const wait = slow.seen().then(() => (seen = true));
+    vi.advanceTimersByTime(SHOWN_MS - 1);
+    await Promise.resolve();
+    expect(seen).toBe(false);
+    vi.advanceTimersByTime(1);
+    await wait;
+
+    const plain = followed();
+    plain.slow.opened();
+    vi.advanceTimersByTime(SLOW_START_MS);
+    expect(plain.standing()).toBe(1);
+    await plain.slow.seen();
   });
 
   it("#5901: a first start, with no chats to get ready, shows none however long it takes", () => {

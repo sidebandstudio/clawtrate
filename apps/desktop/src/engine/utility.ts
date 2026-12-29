@@ -19,6 +19,7 @@ import {
   type Engine,
   type LanSetUp,
   type StartEngineOptions,
+  type StartStep,
 } from "@clawtrate/engine";
 import { computerOnPort, type ComputerRequest } from "./computer.ts";
 import { withLoginPath } from "./login-path.ts";
@@ -88,6 +89,12 @@ export interface EngineFileNotRemoved {
   type: "file-not-removed";
 }
 
+/** Sent as a start that changes the record begins each step of it, before the engine listens. */
+export interface EngineStep {
+  type: "start-step";
+  step: StartStep | null;
+}
+
 /** Sent back once no run starts any more, after a `PauseRuns` that is on. */
 export interface RunsPaused {
   type: "runs-paused";
@@ -103,6 +110,7 @@ export interface MainPort {
       | EnginePortTaken
       | EngineHeld
       | EngineFileNotRemoved
+      | EngineStep
       | ComputerRequest
       | RunsPaused,
   ): void;
@@ -259,14 +267,34 @@ export const fileNotRemovedTo =
     }
   };
 
+/** The start's steps, as the main process gets them. A port that throws drops one: the start goes on. */
+const stepTo =
+  (main: MainPort) =>
+  (step: StartStep | null): void => {
+    try {
+      main.postMessage({ type: "start-step", step });
+    } catch {
+      // Nothing reads it any more.
+    }
+  };
+
 function listen(
   start: EngineStart,
   agents: ReadonlyMap<string, AgentAdapter>,
   env: Readonly<Record<string, string>>,
   machine: FromThisComputer,
   log: (line: string) => void,
+  step: (step: StartStep | null) => void,
 ): Promise<Engine> {
-  const options = { home: start.home, ownerSecret: start.secret, agents, env, log, ...machine };
+  const options = {
+    home: start.home,
+    ownerSecret: start.secret,
+    agents,
+    env,
+    log,
+    step,
+    ...machine,
+  };
   if (start.port === undefined) return startEngine(options);
   // Back where it was; elsewhere when another program has taken that port since.
   return startEngine({ ...options, port: start.port }).catch((error: unknown) =>
@@ -313,6 +341,7 @@ export function serveEngine(
           ...(start.useComputer && { computerHost: computerOnPort(main, start.computerActivity) }),
         },
         fileNotRemovedTo(main),
+        stepTo(main),
       );
       // A stop during start-up waits for the start, then closes what it started.
       const stop = () => {
