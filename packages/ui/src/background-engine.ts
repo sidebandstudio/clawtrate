@@ -549,6 +549,14 @@ export const awayWords = (connection: ConnectionState): string =>
   connection.scopes.includes("owner") && botsInApp(connection)
     ? "was asleep or Clawtrate was closed"
     : "was away";
+/**
+ * Why a message promised for a plan's reset didn't go then: the same for a computer asleep, a closed
+ * app and a stopped engine. Another computer than this one is named.
+ */
+export const notRunningWords = ({ computer }: Pick<ConnectionState, "computer">): string =>
+  computer === undefined || ["this Mac", "this PC", "this computer"].includes(computer)
+    ? "Clawtrate wasn't running"
+    : `Clawtrate wasn't running on ${computer}`;
 /** What the foot says while an update of it goes on, the app on it: null else. */
 export const backgroundUpdating = ({
   backgroundEngine: engine,

@@ -583,10 +583,11 @@ describe("turns", () => {
       `turn.began ${second}`,
       `turn.ended ${second}`,
     ]);
+    // Each message stands where it ran, with its answer below it (#6307).
     expect(record.snapshot(one).messages.map((message) => message.text)).toEqual([
       "Hello",
-      "Hello",
       "First",
+      "Hello",
       "Second",
     ]);
   });

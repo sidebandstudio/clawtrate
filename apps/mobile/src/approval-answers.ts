@@ -64,6 +64,7 @@ export async function answerApproval(
           (each) => each.turnId === notice.turnId && each.id === notice.requestId,
         );
         if (request?.status !== "open") return done("gone");
+        if (request.text && notice.decision === "allow-once") return done("card");
         const kind = request.action?.kind;
         done(kind === "command" || kind === "file_change" ? "open" : "card");
       };
