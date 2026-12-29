@@ -5,7 +5,13 @@ import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
-import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import {
+  BOT_MIN_EVERY_MS,
+  nextRun,
+  parseSchedule,
+  shortestGap,
+  type Schedule,
+} from "../checkins/schedule.ts";
 import { cronWords, everyWords, zoneCity } from "../checkins/schedule-words.ts";
 import { soonAfterRun } from "../checkins/bot-changes.ts";
 import { NO_TEAM_FILES, teamChatRefusal, teamRunRefusal } from "../checkins/team-target.ts";
@@ -14,7 +20,7 @@ import { keptFromBot, notSentTo, passGoogleRead } from "../connections/google-mo
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
-import { LAST_SHOWN } from "../tasks/shown.ts";
+import { LAST_SHOWN_AT } from "../tasks/shown.ts";
 import { personBegan, startPastLimit } from "../turns/run-limit.ts";
 import { startPastWeek } from "../turns/week-limit.ts";
 import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
@@ -199,46 +205,6 @@ const filesText = (files: readonly KnownFile[]): string =>
   files.map(({ name }) => JSON.stringify(shownName(name))).join(", ");
 
 /**
- * The values a cron field of numbers (minute or hour) takes, from 0 to `max`. A part it cannot read
- * is taken as every value, so the gap it gives is never longer than the real one.
- */
-function fieldValues(field: string, max: number): number[] {
-  const values = new Set<number>();
-  for (const part of field.split(",")) {
-    const match = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
-    if (match === null) return Array.from({ length: max + 1 }, (_, value) => value);
-    const step = Number(match[4] ?? 1);
-    const from = match[2] === undefined ? 0 : Number(match[2]);
-    const to =
-      match[3] !== undefined ? Number(match[3]) : match[2] === undefined || match[4] ? max : from;
-    for (let value = from; value <= Math.min(to, max); value += Math.max(step, 1))
-      values.add(value);
-  }
-  return [...values].sort((a, b) => a - b);
-}
-
-/**
- * The shortest gap between two runs of the schedule on the clock, in any year: from its minute and
- * hour fields for a cron (a change of the clock is left to the check at each fire).
- */
-function shortestGap(schedule: Schedule): number | undefined {
-  if (schedule.kind === "once") return undefined;
-  if (schedule.kind === "every") return schedule.ms;
-  const [minuteField = "*", hourField = "*"] = schedule.expression.split(" ");
-  const minutes = fieldValues(minuteField, 59);
-  const hours = new Set(fieldValues(hourField, 23));
-  const first = minutes[0] ?? 0;
-  const last = minutes.at(-1) ?? 0;
-  let gap = Infinity;
-  for (let index = 1; index < minutes.length; index++) {
-    gap = Math.min(gap, (minutes[index] as number) - (minutes[index - 1] as number));
-  }
-  // From the last minute of an hour to the first of the next, across midnight too.
-  for (const hour of hours) if (hours.has((hour + 1) % 24)) gap = Math.min(gap, 60 - last + first);
-  return gap === Infinity ? undefined : gap * 60_000;
-}
-
-/**
  * How a line says when a check-in runs, in the words of its card and of Routines. A cron expression
  * they have no words for is said as written.
  */
@@ -291,10 +257,9 @@ export function toolView(
       const own = from === undefined ? [botId] : [botId, from, from, from];
       // Each task with the time it is ordered by: its last message's, else its own making.
       const listed = `WITH listed AS (
-          SELECT tasks.id AS id, tasks.rowid AS row_id, last.created_at AS last_at,
-            COALESCE(last.created_at, tasks.created_at) AS sort_at
-          FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
-            AND last.ordinal = ${LAST_SHOWN}
+          SELECT tasks.id AS id, tasks.rowid AS row_id, ${LAST_SHOWN_AT} AS last_at,
+            COALESCE(${LAST_SHOWN_AT}, tasks.created_at) AS sort_at
+          FROM tasks
           WHERE tasks.bot_id = ? AND tasks.archived_at IS NULL
             ${from === undefined ? "" : reached})`;
       const after = before === undefined ? "" : "WHERE sort_at < ? OR (sort_at = ? AND row_id < ?)";
@@ -1337,13 +1302,5 @@ export const TOOL_READERS: Record<string, Reader> = {
       .prepare("SELECT name, type, size, hash FROM files WHERE id = ? AND task_id = ?")
       .get(String(payload.fileId), String(payload.taskId));
     return { value: row ?? null };
-  },
-  "file.used"(db, payload) {
-    const row = db
-      .prepare(
-        "SELECT 1 FROM files WHERE hash = ?1 UNION ALL SELECT 1 FROM check_in_files WHERE hash = ?1",
-      )
-      .get(String(payload.hash));
-    return { value: row !== undefined };
   },
 };

@@ -46,6 +46,19 @@ const state: AccountsState = {
 };
 
 describe("F-504: the first bot's account and model", () => {
+  it("#7464: starts on an account with a paid plan named, and on one without where there is no other", () => {
+    const [claude, codex] = [
+      account("claude:claude", { namesNoPaidPlan: true }),
+      account("codex:codex"),
+    ];
+    const models = [catalog("claude", "default"), catalog("codex", "default")];
+    const on = (accounts: GatewayAccount[], signedIn: string | null = null) =>
+      firstBotModel({ ...initialAccountsState, accounts, models }, signedIn)?.account.id;
+    expect(on([claude, codex])).toBe("codex:codex");
+    expect(on([claude])).toBe("claude:claude");
+    expect(on([claude, codex], "claude:claude")).toBe("claude:claude");
+  });
+
   describe("#6452: on OpenCode, whose own default isn't always the person's", () => {
     const UNSAID = "OpenCode didn't say what it costs. Its maker may use your chats.";
     const own = (id: string) => catalog("opencode", id);
