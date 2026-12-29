@@ -4911,10 +4911,14 @@ export interface DeviceSummary {
   mayMark?: "alone" | "team";
   /** Beside `mayMark`: it joined once there was a team, and is shown nothing until they say so. */
   waits?: true;
-  /** Beside `mayMark`: it is an iPhone, whose app can't send an email yet. */
+  /**
+   * To that owner alone, of any device: it is an iPhone, by its address for notifications or by the
+   * name its app gave it (#7085). Only beside `mayMark` from an engine before that. Its app can't
+   * send an email yet.
+   */
   iphone?: true;
   /**
-   * Beside `iphone`: whether its app has said, since the engine started, that it can show the code
+   * Beside `iphone` and `mayMark`: whether its app has said, since the engine started, that it can show the code
    * to be marked (`connection.understands` with `markCode`).
    */
   markCode?: boolean;

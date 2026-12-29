@@ -4,6 +4,8 @@
 // puts those it doesn't have back in their box. Nothing kept here is ever sent by itself.
 import {
   attachmentInfoOf,
+  TICK_MS,
+  UNSURE_MS,
   type AttachmentInfo,
   type BridgeCommand,
   type BridgeResultFor,
@@ -380,10 +382,6 @@ const unsaid = new Map<
   string,
   { since: number; connected: number; lasting?: true; giveUp?: () => void }
 >();
-/** An engine that hasn't said it after this long with a connection isn't waited for any more. */
-const UNSURE_MS = 120_000;
-/** Counted by ticks, as the clock on the wall runs on while the computer sleeps. */
-const TICK_MS = 1_000;
 /** What stands under a first request nobody can say of. */
 export const UNKNOWN: Why = { title: "We couldn't confirm this was sent.", reason: null };
 const CHECKING: Why = {

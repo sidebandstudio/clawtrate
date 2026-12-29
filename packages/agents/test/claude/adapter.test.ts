@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import { tempDir } from "../../../../test/temp-dir.ts";
+import { OWN_HOME, tempDir } from "../../../../test/temp-dir.ts";
 import {
   CantAskEveryTimeError,
   ProgramNeedsError,
@@ -315,7 +315,7 @@ describe("the Claude Code adapter, against recordings", () => {
       run: replay.run,
       startProgram: saysVersion(() => ((at.asked += 1), at.version)),
     });
-    const input = { env: { PATH: program.dir }, cwd: "/tmp" };
+    const input = { env: { PATH: program.dir, ...OWN_HOME }, cwd: program.dir };
     const look = () => adapter.look({ ...input, signal: new AbortController().signal });
     const can = () => adapter.capabilities().asksEveryTime;
     /** Another file in the program's place, as an update leaves. */
@@ -478,7 +478,7 @@ describe("the Claude Code adapter, against recordings", () => {
           ? { ended: Promise.resolve({ code: 1, stdout: "" }), stop() {} }
           : saysVersion(() => "2.1.355")(call),
     });
-    const input = { env: { PATH: program.dir }, cwd: "/tmp" };
+    const input = { env: { PATH: program.dir, ...OWN_HOME }, cwd: program.dir };
     const open = (cwd = input.cwd) =>
       adapter.openSession({
         ...input,
@@ -513,8 +513,8 @@ describe("the Claude Code adapter, against recordings", () => {
         managedToolServersPath,
       });
     const input: OpenSessionInput = {
-      env: { PATH: at.dir },
-      cwd: "/tmp",
+      env: { PATH: at.dir, ...OWN_HOME },
+      cwd: at.dir,
       instructions: "",
       model: "claude-sonnet-4-6",
       permissionMode: "ask",
@@ -543,7 +543,7 @@ describe("the Claude Code adapter, against recordings", () => {
           hook_event_name: "PreToolUse",
           session_id: "s",
           transcript_path: "/nowhere",
-          cwd: "/tmp",
+          cwd: at.dir,
           tool_name,
           tool_input,
           tool_use_id: "tool-1",
