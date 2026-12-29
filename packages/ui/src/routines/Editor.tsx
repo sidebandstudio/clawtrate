@@ -56,7 +56,7 @@ import { atStart, machineName } from "../format.ts";
 import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
 import { draftFiles, Files, filesProblem, useNamedFiles } from "./Files.tsx";
-import { ROUTINE_FILES } from "./words.ts";
+import { localRunsLine, ROUTINE_FILES } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
@@ -202,6 +202,7 @@ export function Editor({
 }) {
   const bridge = useBridge();
   const { connection, bots, routines: store } = state;
+  const localRuns = localRunsLine(state);
   // The bots a new routine can be for: the ones the rail lists (F-562).
   const shown = listedBots(state);
   const admin = connection.status === "connected" && connection.canManage;
@@ -1232,6 +1233,7 @@ export function Editor({
               close={onClose}
             />
           )}
+          {mode.mode === "new" && localRuns && <p className="r-hint r-local-runs">{localRuns}</p>}
           {mode.mode === "new" ? (
             <span className="r-foot-hint">Creating it doesn&apos;t run it.</span>
           ) : (

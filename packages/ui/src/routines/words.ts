@@ -1,4 +1,11 @@
-import type { Bot, ConnectionState, Routine, RoutineChatFile, RoutineFile } from "@clawtrate/core";
+import type {
+  Bot,
+  ClawtrateState,
+  ConnectionState,
+  Routine,
+  RoutineChatFile,
+  RoutineFile,
+} from "@clawtrate/core";
 import {
   fullWhen,
   otherZone,
@@ -26,6 +33,19 @@ export const ROUTINE_SAID = {
   /** Undo of a delete after it was purged, an hour on. */
   gone: (name: string, bot: string) => `Couldn't put back ${ofBot(name, bot)}: it's gone for good.`,
 } as const;
+
+/**
+ * What this computer's routines need to run, on the page and in a new one's form: an engine inside
+ * this app runs them only while the app is open. Null for any other engine, and until they are read.
+ */
+export function localRunsLine({
+  connection,
+  routines,
+}: Pick<ClawtrateState, "connection" | "routines">): string | null {
+  if (!connection.scopes.includes("owner") || routines.status !== "loaded") return null;
+  const here = connection.computer ?? "this computer";
+  return `Routines on ${here} run only while Clawtrate is open and ${here} is awake.`;
+}
 
 /** The files a routine keeps, in its editor and on its page. */
 export const ROUTINE_FILES = {
