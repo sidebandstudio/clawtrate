@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { mergePageValues, PAGE_CHANGED } from "../src/index.ts";
+import { mergePageValues, PAGE_CHANGED, type PageValues } from "../src/index.ts";
 
 const conflict = { refused: PAGE_CHANGED };
 
@@ -74,6 +74,33 @@ it("#7032: JSON merges only edits with an unambiguous common base", () => {
     } else expect(JSON.parse(merged[0]![1])).toEqual(expected);
   }
 });
+
+it.each(["one key", "separate keys"])(
+  "#7032: moving a card on a board with %s never duplicates or restores it",
+  (layout) => {
+    function board(a: number[], b: number[], c: number[]): PageValues {
+      const cards = (ids: number[]) => ids.map((id) => ({ id }));
+      const columns = { a: cards(a), b: cards(b), c: cards(c) };
+      return layout === "one key"
+        ? [["board", JSON.stringify(columns)]]
+        : Object.entries(columns).map(([key, list]) => [key, JSON.stringify(list)]);
+    }
+    const empty = board([], [], []);
+    const base = board([1], [], []);
+    const left = board([], [1], []);
+    const right = board([], [], [1]);
+    expect.soft(mergePageValues(left, base, right)).toEqual(conflict);
+    expect.soft(mergePageValues(right, base, left)).toEqual(conflict);
+    expect.soft(mergePageValues(empty, base, left)).toEqual(conflict);
+    expect(mergePageValues(left, base, left)).toEqual(left);
+    expect(mergePageValues(base, base, left)).toEqual(left);
+    expect(mergePageValues(base, base, empty)).toEqual(empty);
+    expect(mergePageValues(empty, empty, base)).toEqual(base);
+    expect(mergePageValues(board([3], [], []), empty, board([], [3], []))).toEqual(
+      board([3], [3], []),
+    );
+  },
+);
 
 it("#7032: a tick stays on its item in a list without ids, in either order", () => {
   const a = { name: "A", done: false };

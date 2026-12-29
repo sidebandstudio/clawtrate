@@ -53,11 +53,16 @@ export function mergePageValues(
   const result = new Map(current);
   const before = new Map(was);
   const after = new Map(set);
-  for (const key of new Set([...before.keys(), ...after.keys()])) {
+  const keys = new Set([...before.keys(), ...after.keys()]);
+  let concurrent = false;
+  const parsed = new Map<string, unknown>();
+  for (const key of keys) {
     const base = before.get(key);
     const mine = after.get(key);
     const theirs = result.get(key);
-    if (base === mine || mine === theirs) continue;
+    if (base === mine) continue;
+    if (base !== theirs) concurrent = true;
+    if (mine === theirs) continue;
     if (base === theirs) {
       if (mine === undefined) result.delete(key);
       else result.set(key, mine);
@@ -65,20 +70,73 @@ export function mergePageValues(
       if (base === undefined || mine === undefined || theirs === undefined)
         return { refused: PAGE_CHANGED };
       try {
-        const merged = merge(parse(base), parse(mine), parse(theirs));
-        result.set(key, JSON.stringify(merged));
+        const merged = merge(parse(base, parsed), parse(mine, parsed), parse(theirs, parsed));
+        const text = JSON.stringify(merged);
+        parsed.set(text, merged);
+        result.set(key, text);
       } catch {
         return { refused: PAGE_CHANGED };
       }
     }
   }
+  // A move between lists can span keys. A missing source mustn't turn it into an extra copy.
+  if (concurrent && set.some(([, text]) => mayHaveItems(text))) {
+    const added = itemChanges(keys, new Map(current), result, parsed);
+    let intended;
+    for (const [id, count] of added) {
+      if (count <= 0) continue;
+      intended ??= itemChanges(keys, before, after, parsed);
+      if (count > (intended.get(id) ?? 0)) return { refused: PAGE_CHANGED };
+    }
+  }
   return pageValuesOf([...result]) ?? { refused: APP_VALUES_BAD };
 }
 
+const mayHaveItems = (text: string) =>
+  text.includes("[") && (text.includes('"id"') || text.includes("\\u"));
+
+function itemChanges(
+  keys: Set<string>,
+  before: Map<string, string>,
+  after: Map<string, string>,
+  parsed: Map<string, unknown>,
+) {
+  const counts = new Map<unknown, number>();
+  for (const [side, change] of [
+    [before, -1],
+    [after, 1],
+  ] as const) {
+    const pending: unknown[] = [];
+    for (const key of keys) {
+      const text = side.get(key);
+      if (!text || before.get(key) === after.get(key) || !mayHaveItems(text)) continue;
+      try {
+        pending.push(parsed.get(text) ?? JSON.parse(text));
+      } catch {
+        // Plain text can also contain brackets and "id".
+      }
+    }
+    while (pending.length) {
+      const value = pending.pop();
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (object(item) && (typeof item.id === "string" || Number.isSafeInteger(item.id)))
+            counts.set(item.id, (counts.get(item.id) ?? 0) + change);
+          if (item && typeof item === "object") pending.push(item);
+        }
+      } else if (object(value)) {
+        for (const key in value) if (typeof value[key] === "object") pending.push(value[key]);
+      }
+    }
+  }
+  return counts;
+}
+
 // Treat JSON as plain text if writing it back would change even an untouched value.
-function parse(text: string): unknown {
+function parse(text: string, parsed: Map<string, unknown>): unknown {
   const value: unknown = JSON.parse(text);
   if (JSON.stringify(value) !== text) throw new Error(PAGE_CHANGED);
+  parsed.set(text, value);
   return value;
 }
 
