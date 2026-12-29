@@ -638,6 +638,8 @@ interface Connection {
   botTeams: boolean;
   /** And the apps, which it asked for too. */
   apps: boolean;
+  /** Earlier clients try to open a chat even for an app with no bot. */
+  appsStay: boolean;
   /** After a whole shell it is sent only the tasks that changed: it asked for that (`follow`). */
   changes: boolean;
   /** Each task it holds as text, while it is sent only what changed; none before the first shell. */
@@ -1273,7 +1275,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           viewer,
         ),
         ...(seesAccounts(connection) && accounts && { connections: accounts }),
-        ...(connection.apps && { apps }),
+        ...(connection.apps &&
+          apps && {
+            apps: connection.appsStay ? apps : apps.filter((app) => app.botId),
+          }),
         // Each subscription with its own sign-in, from the looks of it alone.
         // How much of each is used isn't a Member's to see.
         subscriptions: shell.subscriptions.map(({ home, ...each }) => ({
@@ -2247,6 +2252,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       seesWork(connection),
       connection.botTeams,
       connection.apps,
+      connection.appsStay,
       seesTunnel(connection),
       lan !== undefined && seesLan(connection),
       seesMachines(connection),
@@ -2790,7 +2796,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ? record.readApp(
                 "app.record",
                 { appId, id: refusedFor },
-                { viewer, kinds: connection.kinds },
+                { viewer, kinds: connection.kinds, appsStay: connection.appsStay },
               )
             : undefined;
           return {
@@ -3014,7 +3020,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                   }
                 : isOfApps(kind)
                   ? (given: Payload) => {
-                      const who = { viewer: viewerOf(connection), kinds: connection.kinds };
+                      const who = {
+                        viewer: viewerOf(connection),
+                        kinds: connection.kinds,
+                        appsStay: connection.appsStay,
+                      };
                       const read = record.readApp(kind, given, who);
                       return kind === "app.source" && "value" in read
                         ? compiled(String(given.appId), read.value as KeptAppSource)
@@ -3482,6 +3492,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.shell = true;
       connection.botTeams = frame.botTeams === true;
       connection.apps = APPS_OFF === undefined && frame.apps === true;
+      connection.appsStay = frame.appsStay === true;
       connection.changes = frame.changes === true;
       connection.rows = undefined;
       connection.nth = 0;
@@ -4372,6 +4383,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       shell: false,
       botTeams: false,
       apps: false,
+      appsStay: false,
       changes: false,
       rows: undefined,
       nth: 0,
