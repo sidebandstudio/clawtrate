@@ -1,0 +1,82 @@
+import Foundation
+
+/// A widget as `showWidget` gives it (packages/core/src/widgets.ts): every path filled in, so this
+/// only reads and draws. A block of a kind this build doesn't know draws nothing, and the rest stays.
+struct ShownWidget: Codable {
+  struct Moment: Codable {
+    let at: Double
+    let sizes: [String: ShownBlock]
+  }
+  let name: String
+  let tint: String
+  let fill: String
+  let asOf: Double
+  let staleAt: Double?
+  let moments: [Moment]
+}
+
+struct ShownPoint: Codable, Hashable {
+  let label: String
+  let value: Double
+}
+
+indirect enum ShownBlock: Codable {
+  case stack(row: Bool, items: [ShownBlock], gap: String, align: String, card: Bool)
+  case grid(columns: Int, items: [ShownBlock], gap: String)
+  case space
+  case line
+  case text(String, style: String, tone: String, lines: Int)
+  case icon(symbol: String, tone: String, large: Bool)
+  case meter(part: Double, ring: Bool, steps: Int, text: String?, tone: String)
+  case chart(kind: String, points: [ShownPoint], tone: String, ends: Bool)
+  case time(Date, show: String, style: String, tone: String)
+  case unknown
+
+  private enum Key: String, CodingKey {
+    case type, items, gap, align, card, columns, text, style, tone, lines, symbol, large, part
+    case shape, steps, kind, points, ends, at, show
+  }
+
+  init(from decoder: Decoder) throws {
+    let box = try decoder.container(keyedBy: Key.self)
+    func word(_ key: Key, _ otherwise: String = "") -> String {
+      (try? box.decode(String.self, forKey: key)) ?? otherwise
+    }
+    func yes(_ key: Key) -> Bool { (try? box.decode(Bool.self, forKey: key)) ?? false }
+    let items = (try? box.decode([ShownBlock].self, forKey: .items)) ?? []
+    switch word(.type) {
+    case "column", "row":
+      self = .stack(
+        row: word(.type) == "row", items: items, gap: word(.gap, "small"),
+        align: word(.align, "start"), card: yes(.card))
+    case "grid":
+      self = .grid(
+        columns: (try? box.decode(Int.self, forKey: .columns)) ?? 2, items: items,
+        gap: word(.gap, "small"))
+    case "space": self = .space
+    case "line": self = .line
+    case "text":
+      self = .text(
+        word(.text), style: word(.style, "body"), tone: word(.tone, "plain"),
+        lines: (try? box.decode(Int.self, forKey: .lines)) ?? 1)
+    case "icon":
+      self = .icon(symbol: word(.symbol), tone: word(.tone, "tint"), large: yes(.large))
+    case "meter":
+      self = .meter(
+        part: (try? box.decode(Double.self, forKey: .part)) ?? 0, ring: word(.shape) == "ring",
+        steps: (try? box.decode(Int.self, forKey: .steps)) ?? 1, text: try? box.decode(String.self, forKey: .text), tone: word(.tone, "tint"))
+    case "chart":
+      self = .chart(
+        kind: word(.kind, "line"),
+        points: (try? box.decode([ShownPoint].self, forKey: .points)) ?? [],
+        tone: word(.tone, "tint"), ends: yes(.ends))
+    case "time":
+      self = .time(
+        Date(timeIntervalSince1970: ((try? box.decode(Double.self, forKey: .at)) ?? 0) / 1000),
+        show: word(.show, "left"), style: word(.style, "body"), tone: word(.tone, "plain"))
+    default: self = .unknown
+    }
+  }
+
+  func encode(to encoder: Encoder) throws {}
+}

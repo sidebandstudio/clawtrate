@@ -24,7 +24,8 @@ export const MAX_WIDGET_DATA_BYTES = 8 * 1024;
 export const MAX_WIDGET_BLOCKS = 80;
 export const MAX_WIDGET_DEPTH = 6;
 export const MAX_WIDGET_ROWS = 8;
-export const MAX_WIDGET_POINTS = 60;
+export const MAX_WIDGET_POINTS = 120;
+export const MAX_WIDGET_STEPS = 12;
 /** The most later moments one update may carry. */
 export const MAX_WIDGET_MOMENTS = 24;
 
@@ -104,8 +105,12 @@ export type WidgetTint = (typeof WIDGET_TINTS)[number];
 export const WIDGET_TONES = ["plain", "quiet", "tint", "good", "warn", "bad"] as const;
 export type WidgetTone = (typeof WIDGET_TONES)[number];
 
-export const WIDGET_TEXT_STYLES = ["figure", "title", "body", "note", "label"] as const;
+export const WIDGET_TEXT_STYLES = ["hero", "figure", "title", "body", "note", "label"] as const;
 export type WidgetTextStyle = (typeof WIDGET_TEXT_STYLES)[number];
+
+/** What is behind it: the Home Screen's light or dark, or the widget's own colour. */
+export const WIDGET_FILLS = ["plain", "tint"] as const;
+export type WidgetFill = (typeof WIDGET_FILLS)[number];
 
 export const WIDGET_GAPS = ["none", "small", "medium", "large"] as const;
 export type WidgetGap = (typeof WIDGET_GAPS)[number];
@@ -159,14 +164,16 @@ export type WidgetBlock = Shared &
         type: "meter";
         value: Bound<number>;
         max?: Bound<number>;
-        shape?: "bar" | "ring";
+        /** `steps`: a bar in `max` parts, such as the stops of a parcel. */
+        shape?: "bar" | "ring" | "steps";
         /** In the ring's middle. */
         text?: string;
         tone?: Bound<WidgetTone>;
       }
     | {
         type: "chart";
-        kind?: "line" | "bars";
+        /** `dots`: a square for each day, darker for more, in columns of seven. */
+        kind?: "line" | "bars" | "dots";
         /** Pairs of a label and a number, oldest first, or a path to them. */
         points: string | [string, number][];
         tone?: Bound<WidgetTone>;
@@ -196,6 +203,7 @@ export type WidgetBlock = Shared &
 export interface WidgetDesign {
   name: string;
   tint?: WidgetTint;
+  fill?: WidgetFill;
   /** A layout for each size it can be. `inline` is one line of text beside the clock. */
   sizes: Partial<Record<WidgetSize, WidgetBlock>>;
   /** After so many minutes without new values the widget says how old they are. */
@@ -224,10 +232,18 @@ export type ShownBlock =
   /** `symbol`: its SF Symbol. */
   | { type: "icon"; icon: WidgetIcon; symbol: string; tone: WidgetTone; large?: true }
   /** `part` of 1. */
-  | { type: "meter"; part: number; shape: "bar" | "ring"; text?: string; tone: WidgetTone }
+  | {
+      type: "meter";
+      part: number;
+      shape: "bar" | "ring";
+      /** How many parts the bar is in. */
+      steps?: number;
+      text?: string;
+      tone: WidgetTone;
+    }
   | {
       type: "chart";
-      kind: "line" | "bars";
+      kind: "line" | "bars" | "dots";
       points: { label: string; value: number }[];
       tone: WidgetTone;
       ends?: true;
@@ -243,6 +259,7 @@ export interface ShownMoment {
 export interface ShownWidget {
   name: string;
   tint: WidgetTint;
+  fill: WidgetFill;
   /** When its values were written. */
   asOf: number;
   /** From then on the widget says how old it is. Absent: it never does. */
@@ -427,15 +444,19 @@ function show(
     case "meter": {
       const value = numberOf(given(block.value, scopes), `${at}.value`);
       const max = block.max === undefined ? 1 : numberOf(given(block.max, scopes), `${at}.max`);
+      const shape = oneOf(
+        block.shape,
+        ["bar", "ring", "steps"],
+        size === "circular" ? "ring" : "bar",
+        `${at}.shape`,
+      );
       return {
         type: "meter",
         part: max > 0 ? Math.min(1, Math.max(0, value / max)) : 0,
-        shape: oneOf(
-          block.shape,
-          ["bar", "ring"],
-          size === "circular" ? "ring" : "bar",
-          `${at}.shape`,
-        ),
+        shape: shape === "ring" ? "ring" : "bar",
+        ...(shape === "steps" && {
+          steps: Math.min(MAX_WIDGET_STEPS, Math.max(1, Math.round(max))),
+        }),
         ...(block.text !== undefined && { text: fill(block.text, scopes) }),
         tone: tone("tint"),
       };
@@ -446,7 +467,7 @@ function show(
         return fail(`${at}.points`, 'needs pairs such as ["Mon", 42], oldest first.');
       return {
         type: "chart",
-        kind: oneOf(block.kind, ["line", "bars"], "line", `${at}.kind`),
+        kind: oneOf(block.kind, ["line", "bars", "dots"], "line", `${at}.kind`),
         points: points.slice(-MAX_WIDGET_POINTS).map((point, index) =>
           Array.isArray(point)
             ? {
@@ -567,6 +588,7 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
   return {
     name,
     tint: oneOf<WidgetTint>(design.tint, WIDGET_TINTS, "green", "tint"),
+    fill: oneOf(design.fill, WIDGET_FILLS, "plain", "fill"),
     asOf,
     ...(design.freshMinutes !== undefined && {
       staleAt: asOf + Math.max(5, numberOf(design.freshMinutes, "freshMinutes")) * 60_000,
@@ -577,5 +599,7 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
 
 function smaller(block: ShownBlock): ShownBlock {
   if ("items" in block) return { ...block, items: block.items.map(smaller) };
-  return "style" in block && block.style === "figure" ? { ...block, style: "title" } : block;
+  return "style" in block && (block.style === "hero" || block.style === "figure")
+    ? { ...block, style: "title" }
+    : block;
 }

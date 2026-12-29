@@ -261,7 +261,7 @@ export const SAMPLES: Record<string, { design: WidgetDesign; data: WidgetData }>
             { type: "icon", icon: "box", large: true },
             { type: "space" },
             { type: "text", text: "{where}", style: "title", lines: 2 },
-            { type: "meter", value: "{step}", max: 4 },
+            { type: "meter", value: "{step}", max: 4, shape: "steps" },
             { type: "text", text: "Due {due}", style: "note" },
           ],
         },
@@ -269,7 +269,7 @@ export const SAMPLES: Record<string, { design: WidgetDesign; data: WidgetData }>
           type: "column",
           items: [
             { type: "text", text: "{where}", style: "title" },
-            { type: "meter", value: "{step}", max: 4 },
+            { type: "meter", value: "{step}", max: 4, shape: "steps" },
             { type: "text", text: "Due {due}", style: "note" },
           ],
         },
@@ -281,6 +281,7 @@ export const SAMPLES: Record<string, { design: WidgetDesign; data: WidgetData }>
     design: {
       name: "Lisbon",
       tint: "pink",
+      fill: "tint",
       sizes: {
         small: {
           type: "column",
@@ -293,9 +294,8 @@ export const SAMPLES: Record<string, { design: WidgetDesign; data: WidgetData }>
               ],
             },
             { type: "space" },
-            { type: "text", text: "{days}", style: "figure" },
-            { type: "text", text: "days to go", style: "note" },
-            { type: "text", text: "{todo}", lines: 2 },
+            { type: "text", text: "{days}", style: "hero" },
+            { type: "text", text: "days to go", style: "label" },
           ],
         },
       },
@@ -441,5 +441,39 @@ export const SAMPLES: Record<string, { design: WidgetDesign; data: WidgetData }>
       },
     },
     data: { values: { step: "Second rise", until: NOW + 1 * HOUR + 24 * MINUTE, next: "bake" } },
+  },
+  streak: {
+    design: {
+      name: "Piano",
+      tint: "orchid",
+      sizes: {
+        medium: {
+          type: "row",
+          gap: "large",
+          items: [
+            {
+              type: "column",
+              items: [
+                { type: "icon", icon: "music", large: true },
+                { type: "space" },
+                { type: "text", text: "{streak} days", style: "figure" },
+                { type: "text", text: "{line}", style: "note", lines: 2 },
+              ],
+            },
+            { type: "chart", kind: "dots", points: "{days}" },
+          ],
+        },
+      },
+    },
+    data: {
+      values: {
+        streak: 9,
+        line: "20 minutes left today",
+        days: Array.from({ length: 63 }, (_, day) => [
+          "",
+          day > 53 ? 25 : (day * 7) % 4 === 0 ? 0 : (day * 13) % 40,
+        ]),
+      },
+    },
   },
 };

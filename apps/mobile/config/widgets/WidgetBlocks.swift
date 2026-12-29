@@ -1,0 +1,325 @@
+import Charts
+import SwiftUI
+import WidgetKit
+
+/// The bots' own colours (`AVATAR_COLORS`), a step darker on light so that words in them can be read.
+struct WidgetInk {
+  let tint: String
+  let dark: Bool
+  /// Tinted and clear Home Screens, and the Lock Screen, give their own colour: only weight is left.
+  let plain: Bool
+  /// On the widget's own colour, the same on light and dark.
+  var filled = false
+
+  private static let tints: [String: (light: UInt32, dark: UInt32)] = [
+    "green": (0x1F7A38, 0x58C26F), "blue": (0x2F5FD6, 0x7DA4FF), "orchid": (0x9A3FB8, 0xCF7EE8),
+    "violet": (0x6B49D1, 0xB49AFF), "yellow": (0x8A5B00, 0xF6BD3B), "pink": (0xC2305F, 0xFF7FA7),
+    "sky": (0x0A6E9E, 0x45BDF5), "lime": (0x4C7A10, 0xA5D955),
+  ]
+
+  static func hex(_ value: UInt32) -> Color {
+    Color(
+      red: Double(value >> 16 & 0xFF) / 255, green: Double(value >> 8 & 0xFF) / 255,
+      blue: Double(value & 0xFF) / 255)
+  }
+
+  private var pair: (light: UInt32, dark: UInt32) { Self.tints[tint] ?? Self.tints["green"]! }
+
+  var accent: Color {
+    return Self.hex(dark ? pair.dark : pair.light)
+  }
+
+  func color(_ tone: String) -> Color {
+    if plain { return tone == "quiet" ? .primary.opacity(0.65) : .primary }
+    if filled {
+      switch tone {
+      case "quiet": return .white.opacity(0.82)
+      case "good": return Self.hex(0xC8FFE8)
+      case "warn": return Self.hex(0xFFE3A6)
+      case "bad": return Self.hex(0xFFD5D0)
+      default: return .white
+      }
+    }
+    switch tone {
+    case "quiet": return Self.hex(dark ? 0xB4B6B9 : 0x55575B)
+    case "tint": return accent
+    case "good": return Self.hex(dark ? 0x3EE6C1 : 0x0A6E5C)
+    case "warn": return Self.hex(dark ? 0xF0B45A : 0x935600)
+    case "bad": return Self.hex(dark ? 0xFF8A80 : 0xB3261E)
+    default: return Self.hex(dark ? 0xF3F3F2 : 0x111213)
+    }
+  }
+
+  @ViewBuilder var surface: some View {
+    if filled {
+      Self.hex(pair.light).overlay(
+        LinearGradient(colors: [.clear, .black.opacity(0.22)], startPoint: .top, endPoint: .bottom))
+    } else {
+      Self.hex(dark ? 0x1C1D1F : 0xFFFFFF)
+    }
+  }
+  var card: Color {
+    if plain { return .primary.opacity(0.1) }
+    if filled { return .white.opacity(0.14) }
+    return dark ? .white.opacity(0.07) : .black.opacity(0.045)
+  }
+  var track: Color {
+    if plain { return .primary.opacity(0.2) }
+    if filled { return .white.opacity(0.26) }
+    return dark ? .white.opacity(0.14) : .black.opacity(0.1)
+  }
+}
+
+/// Where a block is drawn: it decides how large its words are.
+enum WidgetPlace: String {
+  case small, medium, large, circular, rectangular, inline
+  var locked: Bool { self == .circular || self == .rectangular || self == .inline }
+}
+
+struct BlockView: View {
+  let block: ShownBlock
+  let ink: WidgetInk
+  let place: WidgetPlace
+
+  private func gap(_ name: String) -> CGFloat {
+    let gaps: [String: CGFloat] = ["none": 0, "small": 5, "medium": 10, "large": 18]
+    return (gaps[name] ?? 5) * (place.locked ? 0.5 : 1)
+  }
+
+  private func font(_ style: String) -> Font {
+    if place.locked {
+      switch style {
+      case "hero", "figure", "title": return .system(size: place == .circular ? 16 : 15, weight: .semibold)
+      case "label": return .system(size: 12, weight: .semibold)
+      case "note": return .system(size: 12)
+      default: return .system(size: 14)
+      }
+    }
+    switch style {
+    case "hero": return .custom("Figtree-SemiBold", size: place == .large ? 68 : 54)
+    case "figure": return .custom("Figtree-SemiBold", size: place == .large ? 40 : 34)
+    case "title": return .custom("Figtree-SemiBold", size: place == .large ? 20 : 17)
+    case "label": return .custom("Figtree-SemiBold", size: 13)
+    case "note": return .custom("Figtree-Regular", size: 12)
+    default: return .custom("Figtree-Medium", size: 14)
+    }
+  }
+
+  var body: some View {
+    switch block {
+    case let .stack(row, items, space, align, card):
+      stack(row: row, items: items, space: gap(space), align: align)
+        .padding(card ? 10 : 0)
+        .background(card ? ink.card : .clear, in: RoundedRectangle(cornerRadius: 12))
+    case let .grid(columns, items, space):
+      Grid(horizontalSpacing: gap(space) * 1.6, verticalSpacing: gap(space)) {
+        ForEach(Array(stride(from: 0, to: items.count, by: max(1, columns))), id: \.self) { start in
+          GridRow {
+            ForEach(start..<min(start + columns, items.count), id: \.self) { index in
+              BlockView(block: items[index], ink: ink, place: place)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+          }
+        }
+      }
+    case .space: Spacer(minLength: 0)
+    case .line: Rectangle().fill(ink.track).frame(height: 1)
+    case let .text(words, style, tone, lines):
+      Text(words).font(font(style)).foregroundStyle(ink.color(tone)).lineLimit(lines)
+        .minimumScaleFactor(style == "figure" || style == "hero" ? 0.5 : style == "title" ? 0.85 : 1)
+        .monospacedDigit()
+        .fixedSize(horizontal: false, vertical: lines > 1)
+    case let .icon(symbol, tone, large):
+      Image(systemName: symbol)
+        .font(.system(size: large ? 24 : place.locked ? 12 : 13, weight: .semibold))
+        .foregroundStyle(ink.color(tone)).widgetAccentable()
+        .frame(width: large || place.locked ? nil : 20)
+        .accessibilityHidden(true)
+    case let .meter(part, ring, steps, text, tone):
+      meter(part, ring: ring, steps: steps, text: text, tone: tone)
+    case let .chart(kind, points, tone, ends):
+      if kind == "dots" { dots(points, ink.color(tone)) } else { chart(kind == "bars", points, ink.color(tone), ends) }
+    case let .time(at, show, style, tone):
+      time(at, show).font(font(style)).foregroundStyle(ink.color(tone)).lineLimit(1)
+        .minimumScaleFactor(0.6).monospacedDigit()
+    case .unknown: EmptyView()
+    }
+  }
+
+  @ViewBuilder
+  private func stack(row: Bool, items: [ShownBlock], space: CGFloat, align: String) -> some View {
+    let inside = ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+      let child = BlockView(block: item, ink: ink, place: place)
+      // Columns side by side share the room, so neither is squeezed by the other's words.
+      if row, item.fills { child.frame(maxWidth: .infinity, alignment: .topLeading) } else { child }
+    }
+    if row {
+      HStack(
+        alignment: align == "start" ? .top : align == "end" ? .bottom : .center, spacing: space
+      ) { inside }
+    } else {
+      VStack(
+        alignment: align == "center" ? .center : align == "end" ? .trailing : .leading,
+        spacing: space
+      ) { inside }
+      .frame(
+        maxWidth: .infinity,
+        alignment: align == "center" ? .center : align == "end" ? .trailing : .leading)
+    }
+  }
+
+  @ViewBuilder
+  private func meter(_ part: Double, ring: Bool, steps: Int, text: String?, tone: String) -> some View {
+    if place == .circular {
+      Gauge(value: part) { EmptyView() } currentValueLabel: { Text(text ?? "") }
+        .gaugeStyle(.accessoryCircularCapacity)
+    } else if ring {
+      let width: CGFloat = place == .rectangular ? 4 : 9
+      ZStack {
+        Circle().stroke(ink.track, lineWidth: width)
+        Circle().trim(from: 0, to: part)
+          .stroke(ink.color(tone), style: StrokeStyle(lineWidth: width, lineCap: .round))
+          .rotationEffect(.degrees(-90)).widgetAccentable()
+        if let text {
+          Text(text).font(font("figure")).foregroundStyle(ink.color("plain")).lineLimit(1)
+            .minimumScaleFactor(0.4).monospacedDigit().padding(width * 1.8)
+        }
+      }
+      .padding(width / 2).aspectRatio(1, contentMode: .fit)
+      .accessibilityElement().accessibilityLabel(text ?? "")
+      .accessibilityValue(Text(part, format: .percent.precision(.fractionLength(0))))
+    } else {
+      HStack(spacing: 3) {
+        ForEach(0..<max(1, steps), id: \.self) { step in
+          let here = min(1, max(0, part * Double(max(1, steps)) - Double(step)))
+          GeometryReader { room in
+            ZStack(alignment: .leading) {
+              Capsule().fill(ink.track)
+              Capsule().fill(ink.color(tone)).widgetAccentable()
+                .frame(width: here > 0 ? max(room.size.height, room.size.width * here) : 0)
+            }
+          }
+        }
+      }
+      .frame(height: place.locked ? 4 : 6)
+      .accessibilityElement()
+      .accessibilityLabel(Text(part, format: .percent.precision(.fractionLength(0))))
+    }
+  }
+
+  private func dots(_ points: [ShownPoint], _ color: Color) -> some View {
+    let high = max(points.map(\.value).max() ?? 1, 0.001)
+    let rows = points.count > 14 ? 7 : 1
+    let columns = Int((Double(points.count) / Double(rows)).rounded(.up))
+    return Grid(horizontalSpacing: 3, verticalSpacing: 3) {
+      ForEach(0..<rows, id: \.self) { row in
+        GridRow {
+          ForEach(0..<columns, id: \.self) { column in
+            let index = column * rows + row
+            let part = index < points.count ? points[index].value / high : 0
+            RoundedRectangle(cornerRadius: rows == 1 ? 5 : 3)
+              .fill(part > 0 ? color.opacity(0.3 + 0.7 * part) : ink.track)
+              .opacity(index < points.count ? 1 : 0)
+              .aspectRatio(1, contentMode: .fit)
+          }
+        }
+      }
+    }
+    .widgetAccentable()
+    .accessibilityElement()
+    .accessibilityLabel(points.last.map { "\($0.label) \($0.value.formatted())" } ?? "")
+  }
+
+  @ViewBuilder
+  private func chart(_ bars: Bool, _ points: [ShownPoint], _ color: Color, _ ends: Bool) -> some View {
+    let rows = Array(points.enumerated())
+    let values = points.map(\.value)
+    let low = values.min() ?? 0
+    let high = values.max() ?? 1
+    let room = max((high - low) * 0.15, 0.5)
+    VStack(spacing: 3) {
+      Chart(rows, id: \.offset) { index, point in
+        if bars {
+          BarMark(x: .value("", index), y: .value("", point.value), width: .ratio(0.62))
+            .foregroundStyle(color.opacity(index == rows.count - 1 ? 1 : 0.45)).cornerRadius(3)
+        } else {
+          AreaMark(x: .value("", index), yStart: .value("", low - room), yEnd: .value("", point.value))
+            .foregroundStyle(
+              .linearGradient(colors: [color.opacity(0.22), color.opacity(0)], startPoint: .top, endPoint: .bottom))
+            .interpolationMethod(.monotone)
+          LineMark(x: .value("", index), y: .value("", point.value))
+            .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            .interpolationMethod(.monotone)
+          if index == rows.count - 1 {
+            PointMark(x: .value("", index), y: .value("", point.value)).foregroundStyle(color)
+              .symbolSize(44)
+          }
+        }
+      }
+      .chartXAxis(.hidden).chartYAxis(.hidden)
+      .chartYScale(domain: bars ? min(0, low)...max(high, 0.001) : (low - room)...(high + room))
+      .chartXScale(domain: bars ? -0.5...(Double(max(1, rows.count)) - 0.5) : 0...(Double(max(1, rows.count - 1)) + 0.12))
+      .widgetAccentable()
+      .accessibilityLabel(points.last.map { "\($0.label) \($0.value.formatted())" } ?? "")
+      if ends, let first = points.first, let last = points.last, points.count > 1 {
+        HStack {
+          Text(first.label)
+          Spacer(minLength: 4)
+          Text(last.label)
+        }
+        .font(font("note")).foregroundStyle(ink.color("quiet")).lineLimit(1)
+      }
+    }
+    .frame(maxWidth: .infinity, minHeight: 24)
+  }
+
+  private func time(_ at: Date, _ show: String) -> Text {
+    switch show {
+    case "ago", "left": return Text(at, style: .relative)
+    case "timer": return Text(at, style: .timer)
+    case "clock": return Text(at, style: .time)
+    default: return Text(at, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
+    }
+  }
+}
+
+extension ShownBlock {
+  /// Whether it takes a share of a row: a column, a grid or a chart, or anything with one inside.
+  var fills: Bool {
+    switch self {
+    case .stack(let row, let items, _, _, _): return !row || items.contains { $0.fills }
+    case .grid, .chart: return true
+    case .meter(_, let ring, _, _, _): return !ring
+    default: return false
+    }
+  }
+}
+
+/// One size of a widget, with the line that says how old it is once its values are.
+struct WidgetFace: View {
+  let block: ShownBlock?
+  let widget: ShownWidget
+  let place: WidgetPlace
+  let ink: WidgetInk
+  let stale: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      if let block {
+        BlockView(block: block, ink: ink, place: place)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge(block))
+      }
+      if stale, !place.locked {
+        Text("From \(Text(Date(timeIntervalSince1970: widget.asOf / 1000), style: .relative)) ago")
+          .font(.custom("Figtree-Regular", size: 11)).foregroundStyle(ink.color("quiet")).lineLimit(1)
+      }
+    }
+  }
+
+  /// A column starts at the top; anything else sits in the middle of the height it leaves.
+  private func edge(_ block: ShownBlock) -> Alignment {
+    if place == .circular { return .center }
+    if case .stack(false, _, _, _, _) = block, !place.locked { return .topLeading }
+    return .leading
+  }
+}
