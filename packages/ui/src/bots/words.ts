@@ -672,6 +672,49 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
 }
 
 /**
+ * The first agent page previews the same choice as New bot. A subscription the person chose, or
+ * one shown while they typed, stays chosen even if it can no longer answer. Without one, start
+ * on a signed-in plan or the only usable account. With several others the person chooses.
+ */
+export function firstBotStart(
+  accounts: AccountsState | null,
+  computer: string,
+  clock: number,
+  {
+    engine = true,
+    signedIn = null,
+    kept = null,
+    gone = false,
+  }: {
+    engine?: boolean;
+    signedIn?: string | null;
+    kept?: string | null;
+    gone?: boolean;
+  } = {},
+) {
+  const candidates =
+    accounts?.accounts.filter((account) => firstBotModel(accounts, account.id)) ?? [];
+  const starting =
+    kept ??
+    (accounts && engine && signedIn === null && !gone
+      ? startingPlan(accounts, computer, clock)
+      : null);
+  const startsOn =
+    kept !== null ||
+    candidates.some((each) => each.id === starting) ||
+    awaitsLook(
+      accounts?.accounts.find((each) => each.id === starting),
+      computer,
+    );
+  const firstPick = signedIn ?? (startsOn ? starting : null);
+  const firstChoice =
+    accounts && !gone && (firstPick !== null || candidates.length <= 1)
+      ? firstBotModel(accounts, firstPick)
+      : null;
+  return { candidates, starting, firstPick, firstChoice };
+}
+
+/**
  * The line under a connected sign-in saying where its account landed: from the read after the
  * sign-in when it has one (`landing`), else from the account list. Not known, because the read that
  * tells where couldn't be had (#1008), it is left unsaid (null): never guessed from the account

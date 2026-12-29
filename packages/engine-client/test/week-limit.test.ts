@@ -61,6 +61,24 @@ describe("a bot's weekly limit in the app", () => {
     await until(other.client, () => limitOf(other, botId) === null);
   });
 
+  it("#7191: a one-week limit put back after its week is refused in the engine's words, and within it keeps its end", async () => {
+    const { address, clock } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const limit = { tokens: 5000, pause: true, once: true };
+    const set = (more: { limit: typeof limit | null; until?: number }) =>
+      me.apply({ type: "setBotWeekLimit", botId, stamp: stamp(me.client), ...more });
+    const ends = (await week(me, botId)).resetsAt;
+    await set({ limit, until: ends });
+    await until(me.client, () => limitOf(me, botId)?.until === ends);
+    await set({ limit: null });
+    await until(me.client, () => limitOf(me, botId) === null);
+    await expect(set({ limit, until: clock.now() })).rejects.toThrow(
+      "That limit was for one week only, and that week is over.",
+    );
+    expect(limitOf(me, botId)).toBeNull();
+  });
+
   it("#4659: a write held to another connection, and one the engine refuses, change nothing", async () => {
     const { address } = await engine([]);
     const me = await peer(address, {

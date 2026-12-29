@@ -277,6 +277,11 @@ const api: DesktopHostApi = {
           ipcRenderer.removeListener("clawtrate:notifications:open", takeChosen);
       };
     },
+    onUnreached(listener) {
+      const unreached = (_event: IpcRendererEvent, homeId: string) => listener(homeId);
+      ipcRenderer.on("clawtrate:notifications:unreached", unreached);
+      return () => ipcRenderer.removeListener("clawtrate:notifications:unreached", unreached);
+    },
   },
   desktopUpdates: {
     get: () => ipcRenderer.invoke("clawtrate:update:get"),
