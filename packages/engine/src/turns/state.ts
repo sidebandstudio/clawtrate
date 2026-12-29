@@ -850,7 +850,8 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId);
       const message = db
         .prepare(
-          "SELECT ordinal FROM messages WHERE turn_id = ? AND role = 'bot' ORDER BY ordinal DESC LIMIT 1",
+          `SELECT ordinal FROM messages WHERE task_id = (SELECT task_id FROM turns WHERE id = ?1)
+             AND turn_id = ?1 AND role = 'bot' ORDER BY ordinal DESC LIMIT 1`,
         )
         .get(turnId);
       return {
@@ -864,7 +865,8 @@ export function turnView(db: DatabaseSync): TurnView {
         .prepare(
           `SELECT 1 FROM turns WHERE id = ? AND (
              EXISTS (SELECT 1 FROM items WHERE items.turn_id = turns.id)
-             OR EXISTS (SELECT 1 FROM messages WHERE messages.turn_id = turns.id
+             OR EXISTS (SELECT 1 FROM messages WHERE messages.task_id = turns.task_id
+               AND messages.turn_id = turns.id
                AND (messages.status <> 'steered' OR messages.handed_at IS NOT NULL))
              OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id)
              OR EXISTS (SELECT 1 FROM handoffs WHERE handoffs.source_turn_id = turns.id))`,
@@ -1901,14 +1903,16 @@ export const isChatNote = (message: string) => `(${message}.role = 'system'
  * person's message handed straight to another bot, an answer an archive set aside, or what was
  * said in a bot team's open chat (`isChatNote`, which has a `from_task` too), or the engine's word
  * on a T3 Code thread, never one a turn began with. The same condition says whose words count in the
- * turn (`turns/speaker.ts`).
+ * turn (`turns/speaker.ts`). A message's turn is in its own task: looked for there, never among
+ * every turn of the record.
  */
 export const givenLate = (late: string) => `(${late}.from_task IS NOT NULL
                OR ${late}.handed_to_json IS NOT NULL
                OR (${late}.line_json IS NOT NULL
                  AND json_extract(${late}.line_json, '$.kind') = 't3-thread')
                OR (${late}.answers_json IS NOT NULL AND ${late}.turn_id IS NULL))
-             AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = ${late}.id)`;
+             AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.task_id = ${late}.task_id
+               AND own.message_id = ${late}.id)`;
 
 export const TURN_PROJECTORS: Record<string, Projector> = Object.fromEntries(
   Object.entries(projectors).map(([kind, project]) => [

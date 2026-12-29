@@ -180,7 +180,8 @@ const HANDED_ENDS_SQL = `SELECT h.task_id, latest.id AS latest_id, CASE
       THEN 'no-reply' END AS ended
   FROM handoffs h LEFT JOIN turns first ON first.id = h.turn_id
   LEFT JOIN turns latest ON latest.id = (SELECT attempt.id FROM turns attempt
-    WHERE attempt.message_id = first.message_id ORDER BY attempt.rowid DESC LIMIT 1)
+    WHERE attempt.task_id = first.task_id AND attempt.message_id = first.message_id
+    ORDER BY attempt.rowid DESC LIMIT 1)
   WHERE h.tool = 'person' AND h.task_id IN (SELECT value FROM json_each(?))`;
 
 /** `HANDED_ENDS_SQL` for the tasks `ids`, a failure on a plan's limit weighed as of now. */
