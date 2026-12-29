@@ -244,6 +244,17 @@
       return el;
     }
     if (sheet.textContent !== styles) sheet.textContent = styles;
+    // A pending write can follow a replacement only if the field was unique on both draws.
+    // Count clean controls too. A clean row can have exactly the same text as the edited one.
+    const previous = nodes;
+    const counts = new Map();
+    if (savingFields.size) {
+      for (const field of nodes.values()) {
+        if (!originalFields.has(field)) continue;
+        const key = fieldKey(field);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    }
     visit(root, 0, false);
     nodes = next;
     // Redrawing a list can change both the position and the id of a field.
@@ -251,16 +262,46 @@
     for (const field of editedFields) {
       if (field.isConnected) continue;
       const key = fieldKey(field);
-      if (!removed.has(key)) removed.set(key, []);
-      removed.get(key).push(originalFields.get(field));
+      const group = removed.get(key);
+      const original = originalFields.get(field);
+      if (!group) removed.set(key, { field, original, matches: [] });
+      else if (group.original !== original) group.original = undefined;
     }
     if (removed.size) {
       for (const field of nodes.values()) {
-        if (!originalFields.has(field) || editedFields.has(field)) continue;
-        const originals = removed.get(fieldKey(field));
-        if (!originals?.length) continue;
-        originalFields.set(field, originals.pop());
-        editedFields.add(field);
+        if (originalFields.has(field)) removed.get(fieldKey(field))?.matches.push(field);
+      }
+      const replacements = new Map();
+      for (const [key, { field, original, matches }] of removed) {
+        if (
+          matches.length === 1 &&
+          counts.get(key) === 1 &&
+          !previous.has(identity.get(matches[0]))
+        )
+          replacements.set(field, matches[0]);
+        // A control whose value changed under the same id can still be unfinished.
+        // It never inherits the answer to a write for the old value.
+        if (!matches.length && field.id) {
+          const changed = document.getElementById(field.id);
+          if (originalFields.has(changed) && changed.type === field.type) matches.push(changed);
+        }
+        // When the rows look alike, keep every possible match marked as edited.
+        for (const match of matches) {
+          if (editedFields.has(match)) continue;
+          originalFields.set(match, original);
+          editedFields.add(match);
+        }
+      }
+      for (const saved of savingFields.values()) {
+        const replacement = replacements.get(saved.field);
+        if (
+          !replacement ||
+          saved.edit !== edits.get(saved.field) ||
+          saved.key !== fieldKey(replacement)
+        )
+          continue;
+        saved.field = replacement;
+        saved.edit = edits.get(replacement);
       }
     }
     checkFields();
@@ -968,7 +1009,7 @@
         if (appWrite && writes <= 50) {
           const field = nodes.get(msg.field);
           if (field && editedFields.has(field) && edits.get(field) === msg.edit)
-            savingFields.set(n, { field, edit: msg.edit });
+            savingFields.set(n, { field, edit: msg.edit, key: fieldKey(field) });
           tell({ appWrite });
         } else worker.postMessage({ appReply: { n, error } });
       }

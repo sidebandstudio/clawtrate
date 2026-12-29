@@ -417,6 +417,84 @@ it("#7011: only a person's edits reach the host, as a flag, until the fields are
   expect(told.at(-1)).toEqual({ edited: false });
 });
 
+const textField = (id: string, value = "") => ({
+  id,
+  value,
+  isConnected: true,
+  localName: "input",
+  type: "text",
+  matches: () => false,
+});
+
+function pageFields(...fields: object[]) {
+  const display = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
+  const runtime = readFileSync(new URL("../../engine/pages/worker.js", import.meta.url), "utf8");
+  const part = (code: string, first: string, last: string) => {
+    const start = code.indexOf(first);
+    const end = code.indexOf(last, start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    return code.slice(start, end);
+  };
+  const flags: boolean[] = [];
+  const writes: number[] = [];
+  const edits = new WeakMap<object, number>();
+  // Run the worker's event dispatch and records API, then the display's write and reply paths.
+  const { input, save, reply, checkFields, redraw } = runInNewContext(
+    [
+      part(display, "  const MAX_APP_OPS", "  const body ="),
+      part(display, "  const originalFields =", "  function draw("),
+      part(runtime, "let told =", "const rectOf ="),
+      "const worker = { postMessage: data => told(data) }; let writes = 0;",
+      "function send(msg) {",
+      part(display, "      if (msg.kept)", "      if (msg.focus)"),
+      "}",
+      "function reply(data) {",
+      part(display, "    if (Array.isArray(data.pins))", "    // Marking and pins"),
+      "}",
+      "function save(data) {",
+      "const node = {dispatchEvent: () => env.app.records('sets').add({done:true}).catch(() => {})};",
+      part(runtime, "  const bubbles = !/^(mouseenter", "\n});"),
+      "}",
+      "function input(target) { edits.set(target,(edits.get(target) ?? 0)+1); editField({isTrusted:true,type:'input',target}); }",
+      "for (const field of nodes.values()) observeField(field);",
+      // Run the display's reconciliation around a draw that replaces the field.
+      "function redraw(...fields) {",
+      "const sheet = {}, styles = '', root = {}, identity = new WeakMap(), next = new Map();",
+      "const document = {getElementById: id => fields.find(field => field.id === id)};",
+      "function visit() {",
+      "  for (const old of nodes.values()) old.isConnected = false;",
+      "  fields.forEach((field, i) => { next.set(i+4,field); identity.set(field,i+4); observeField(field); });",
+      "}",
+      part(display, "    if (sheet.textContent !== styles)", "    looked = false;"),
+      "}",
+      "({ input, save, reply, checkFields, redraw })",
+    ].join("\n"),
+    {
+      asApp: true,
+      nodes: new Map(fields.map((field, i) => [i + 1, field])),
+      edits,
+      TextEncoder,
+      env: { dispatchEvent() {} },
+      lift() {},
+      invalidate() {},
+      HostEvent: Event,
+      kindOf: () => Event,
+      tell: (data: { edited?: boolean; appWrite?: { n: number } }) => {
+        if (data.edited !== undefined) flags.push(data.edited);
+        if (data.appWrite) writes.push(data.appWrite.n);
+      },
+    },
+  ) as {
+    redraw(...fields: object[]): void;
+    input(target: object): void;
+    save(data: object): void;
+    reply(data: object): void;
+    checkFields(): void;
+  };
+  return { input, save, reply, checkFields, redraw, flags, writes };
+}
+
 const redrawBeforeReply = [
   "redrawn text",
   "redrawn while saving",
@@ -437,82 +515,16 @@ const saveCases = [
 it.each(saveCases)(
   "#7011: a field releases the update only after its own write succeeds (%s)",
   (kind) => {
-    const display = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
-    const runtime = readFileSync(new URL("../../engine/pages/worker.js", import.meta.url), "utf8");
-    const part = (code: string, first: string, last: string) => {
-      const start = code.indexOf(first);
-      const end = code.indexOf(last, start);
-      expect(start).toBeGreaterThan(0);
-      expect(end).toBeGreaterThan(start);
-      return code.slice(start, end);
-    };
-    const flags: boolean[] = [];
-    const writes: number[] = [];
     const button = kind === "button" || kind === "redrawn text";
     const choice = kind === "choice" || kind === "different choice on redraw";
     const field = {
-      id: "entry",
-      isConnected: true,
+      ...textField("entry"),
       localName: choice ? "select" : "input",
       type: button ? "text" : choice ? "select-one" : "checkbox",
       checked: false,
-      value: "",
     };
-    const other = { isConnected: true, localName: "input", type: "text", value: "" };
-    const edits = new WeakMap<object, number>();
-    // Run the worker's event dispatch and records API, then the display's write and reply paths.
-    const { input, save, reply, checkFields, redraw } = runInNewContext(
-      [
-        part(display, "  const MAX_APP_OPS", "  const body ="),
-        part(display, "  const originalFields =", "  function draw("),
-        part(runtime, "let told =", "const rectOf ="),
-        "const worker = { postMessage: data => told(data) }; let writes = 0;",
-        "function send(msg) {",
-        part(display, "      if (msg.kept)", "      if (msg.focus)"),
-        "}",
-        "function reply(data) {",
-        part(display, "    if (Array.isArray(data.pins))", "    // Marking and pins"),
-        "}",
-        "function save(data) {",
-        "const node = {dispatchEvent: () => env.app.records('sets').add({done:true}).catch(() => {})};",
-        part(runtime, "  const bubbles = !/^(mouseenter", "\n});"),
-        "}",
-        "function input(target) { edits.set(target,(edits.get(target) ?? 0)+1); editField({isTrusted:true,type:'input',target}); }",
-        "observeField(nodes.get(1)); observeField(nodes.get(2));",
-        // Run the display's reconciliation around a draw that replaces the field.
-        "function redraw(replacement) {",
-        "const sheet = {}, styles = '', root = {}, identity = new WeakMap(), next = new Map([[4, replacement]]);",
-        "const document = {getElementById: id => replacement.id === id ? replacement : null};",
-        "function visit() { nodes.get(1).isConnected = false; identity.set(replacement, 4); observeField(replacement); }",
-        part(display, "    if (sheet.textContent !== styles)", "    looked = false;"),
-        "}",
-        "({ input, save, reply, checkFields, redraw })",
-      ].join("\n"),
-      {
-        asApp: true,
-        nodes: new Map<number, object>([
-          [1, field],
-          [2, other],
-        ]),
-        edits,
-        TextEncoder,
-        env: { dispatchEvent() {} },
-        lift() {},
-        invalidate() {},
-        HostEvent: Event,
-        kindOf: () => Event,
-        tell: (data: { edited?: boolean; appWrite?: { n: number } }) => {
-          if (data.edited !== undefined) flags.push(data.edited);
-          if (data.appWrite) writes.push(data.appWrite.n);
-        },
-      },
-    ) as {
-      redraw(replacement: object): void;
-      input(target: object): void;
-      save(data: object): void;
-      reply(data: object): void;
-      checkFields(): void;
-    };
+    const other = textField("other");
+    const { input, save, reply, checkFields, redraw, flags, writes } = pageFields(field, other);
     field.checked = true;
     field.value = "A";
     input(field);
@@ -547,5 +559,105 @@ it.each(saveCases)(
       checkFields();
       expect(flags.at(-1)).toBe(false);
     }
+  },
+);
+
+it.each(["new id", "swapped ids", "reordered list"])(
+  "#7011: a pending save follows a unique redrawn note (%s)",
+  (change) => {
+    const note = textField("a", "First");
+    const other = textField("b", "Second");
+    const { input, save, redraw, reply, flags } = pageFields(note, other);
+    note.value = "Draft";
+    input(note);
+    save({ type: "input", id: 1, edit: 1 });
+    const moved = textField(
+      change === "new id" ? "c" : change === "swapped ids" ? "b" : "a",
+      "Draft",
+    );
+    redraw(textField(change === "swapped ids" ? "a" : "b", "Second"), moved);
+    expect(flags.at(-1)).toBe(true);
+    reply({ appReply: { n: 1, ids: ["row"] } });
+    expect(flags.at(-1)).toBe(false);
+  },
+);
+
+it("#7011: a moved note keeps its first value until the person restores it", () => {
+  const note = textField("a", "First");
+  const { input, redraw, flags } = pageFields(note, textField("b"));
+  note.value = "Draft";
+  input(note);
+  const moved = textField("c", "Draft");
+  redraw(textField("a"), moved);
+  expect(flags.at(-1)).toBe(true);
+  moved.value = "First";
+  input(moved);
+  expect(flags.at(-1)).toBe(false);
+});
+
+it.each(["equal before", "equal after", "equal both times"])(
+  "#7011: one pending save cannot clear indistinguishable notes (%s)",
+  (when) => {
+    const note = textField("a");
+    const { input, save, redraw, reply, flags } = pageFields(
+      note,
+      textField("b", when === "equal after" ? "Other" : "Draft"),
+    );
+    note.value = "Draft";
+    input(note);
+    save({ type: "input", id: 1, edit: 1 });
+    const left = textField("a", "Draft");
+    const right = textField("b", when === "equal before" ? "Other" : "Draft");
+    redraw(left, right);
+    reply({ appReply: { n: 1, ids: ["row"] } });
+    expect(flags.at(-1)).toBe(true);
+    left.value = "";
+    input(left);
+    expect(flags.at(-1)).toBe(when !== "equal before");
+    right.value = "";
+    input(right);
+    expect(flags.at(-1)).toBe(false);
+  },
+);
+
+it("#7011: saving one unticked box cannot clear three alike after a redraw", () => {
+  const tick = { ...textField("a"), type: "checkbox", checked: true };
+  const { input, save, redraw, reply, flags } = pageFields(tick);
+  tick.checked = false;
+  input(tick);
+  save({ type: "change", id: 1, edit: 1 });
+  const boxes = ["a", "b", "c"].map((id) => ({ ...tick, id }));
+  redraw(...boxes);
+  reply({ appReply: { n: 1, ids: ["row"] } });
+  for (const box of boxes) {
+    expect(flags.at(-1)).toBe(true);
+    box.checked = true;
+    input(box);
+  }
+  expect(flags.at(-1)).toBe(false);
+});
+
+it("#7011: a tick replacing a note with the same id does not inherit its edit", () => {
+  const note = textField("a");
+  const { input, redraw, flags } = pageFields(note);
+  note.value = "Draft";
+  input(note);
+  redraw({ ...note, type: "checkbox", checked: false });
+  expect(flags.at(-1)).toBe(false);
+});
+
+it.each(["new edit", "changed value"])(
+  "#7011: a redrawn note ignores a stale answer after a %s",
+  (change) => {
+    const note = textField("a");
+    const { input, save, redraw, reply, flags } = pageFields(note);
+    note.value = "Draft";
+    input(note);
+    save({ type: "input", id: 1, edit: 1 });
+    if (change === "new edit") input(note);
+    else note.value = "Changed";
+    redraw(textField("b", note.value));
+    reply({ appReply: { n: 1, ids: ["row"] } });
+    expect(flags.at(-1)).toBe(true);
   },
 );
