@@ -404,7 +404,7 @@ describe("a bot brought in from a file, on an engine that knows an agent it does
   it("#7411: a file without a model uses a ready starting subscription or waits", () => {
     const codex = subscription("codex", "codex");
     const claude = subscription("claude", "claude");
-    const work = { ...subscription("work", "claude"), startsHere: true };
+    const work = { ...subscription("work", "claude"), startsHere: true as const };
     const choose = (subscriptions: Shell["subscriptions"]) => {
       const shell = { ...SHELL, subscriptions };
       const client = {
