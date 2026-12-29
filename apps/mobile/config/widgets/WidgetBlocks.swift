@@ -2,14 +2,15 @@ import Charts
 import SwiftUI
 import WidgetKit
 
-/// The bots' own colours (`AVATAR_COLORS`), a step darker on light so that words in them can be read.
+/// The colours of `WIDGET_COLORS` in packages/core/src/widgets.ts.
 struct WidgetInk {
   let tint: String
   let dark: Bool
   /// Tinted and clear Home Screens, and the Lock Screen, give their own colour: only weight is left.
   let plain: Bool
-  /// On the widget's own colour, the same on light and dark.
-  var filled = false
+  /// "tint" is on the widget's own colour, the same on light and dark.
+  var fill = "plain"
+  private var filled: Bool { fill == "tint" && !plain }
 
   private static let tints: [String: (light: UInt32, dark: UInt32)] = [
     "green": (0x1F7A38, 0x58C26F), "blue": (0x2F5FD6, 0x7DA4FF), "orchid": (0x9A3FB8, 0xCF7EE8),
@@ -56,8 +57,11 @@ struct WidgetInk {
         LinearGradient(colors: [.clear, .black.opacity(0.22)], startPoint: .top, endPoint: .bottom))
     } else {
       Self.hex(dark ? 0x1C1D1F : 0xFFFFFF)
+        .overlay(fill == "soft" ? accent.opacity(dark ? 0.13 : 0.1) : .clear)
     }
   }
+  /// Behind a large icon.
+  var badge: Color { filled || plain ? card : accent.opacity(dark ? 0.2 : 0.14) }
   var card: Color {
     if plain { return .primary.opacity(0.1) }
     if filled { return .white.opacity(0.14) }
@@ -76,7 +80,17 @@ enum WidgetPlace: String {
   var locked: Bool { self == .circular || self == .rectangular || self == .inline }
 }
 
+private struct MomentKey: EnvironmentKey { static let defaultValue = Date.now }
+extension EnvironmentValues {
+  /// The moment a timeline entry is drawn for, which is later than when iOS draws it.
+  var widgetMoment: Date {
+    get { self[MomentKey.self] }
+    set { self[MomentKey.self] = newValue }
+  }
+}
+
 struct BlockView: View {
+  @Environment(\.widgetMoment) private var moment
   let block: ShownBlock
   let ink: WidgetInk
   let place: WidgetPlace
@@ -89,7 +103,7 @@ struct BlockView: View {
   private func font(_ style: String) -> Font {
     if place.locked {
       switch style {
-      case "hero", "figure", "title": return .system(size: place == .circular ? 16 : 15, weight: .semibold)
+      case "hero", "figure", "headline", "title": return .system(size: place == .circular ? 16 : 15, weight: .semibold)
       case "label": return .system(size: 12, weight: .semibold)
       case "note": return .system(size: 12)
       default: return .system(size: 14)
@@ -98,6 +112,8 @@ struct BlockView: View {
     switch style {
     case "hero": return .custom("Figtree-SemiBold", size: place == .large ? 68 : 54)
     case "figure": return .custom("Figtree-SemiBold", size: place == .large ? 40 : 34)
+    case "headline":
+      return .custom("Figtree-SemiBold", size: place == .large ? 32 : place == .medium ? 26 : 22)
     case "title": return .custom("Figtree-SemiBold", size: place == .large ? 20 : 17)
     case "label": return .custom("Figtree-SemiBold", size: 13)
     case "note": return .custom("Figtree-Regular", size: 12)
@@ -107,8 +123,8 @@ struct BlockView: View {
 
   var body: some View {
     switch block {
-    case let .stack(row, items, space, align, card):
-      stack(row: row, items: items, space: gap(space), align: align)
+    case let .stack(row, items, space, align, card, list):
+      stack(row: row, items: items, space: gap(space), align: align, list: list && !place.locked)
         .padding(card ? 10 : 0)
         .background(card ? ink.card : .clear, in: RoundedRectangle(cornerRadius: 12))
     case let .grid(columns, items, space):
@@ -126,14 +142,16 @@ struct BlockView: View {
     case .line: Rectangle().fill(ink.track).frame(height: 1)
     case let .text(words, style, tone, lines):
       Text(words).font(font(style)).foregroundStyle(ink.color(tone)).lineLimit(lines)
-        .minimumScaleFactor(style == "figure" || style == "hero" ? 0.5 : style == "title" ? 0.85 : 1)
-        .monospacedDigit()
+        .minimumScaleFactor(style == "figure" || style == "hero" ? 0.5 : style == "title" || style == "headline" ? 0.8 : 1)
         .fixedSize(horizontal: false, vertical: lines > 1)
     case let .icon(symbol, tone, large):
+      let badge = large && !place.locked
       Image(systemName: symbol)
-        .font(.system(size: large ? 24 : place.locked ? 12 : 13, weight: .semibold))
+        .font(.system(size: badge ? 17 : large ? 22 : place.locked ? 12 : 13, weight: .semibold))
         .foregroundStyle(ink.color(tone)).widgetAccentable()
-        .frame(width: large || place.locked ? nil : 20)
+        .frame(width: badge ? 34 : place.locked ? nil : 20, height: badge ? 34 : nil,
+          alignment: badge ? .center : .leading)
+        .background(badge ? ink.badge : .clear, in: RoundedRectangle(cornerRadius: 10))
         .accessibilityHidden(true)
     case let .meter(part, ring, steps, text, tone):
       meter(part, ring: ring, steps: steps, text: text, tone: tone)
@@ -141,21 +159,31 @@ struct BlockView: View {
       if kind == "dots" { dots(points, ink.color(tone)) } else { chart(kind == "bars", points, ink.color(tone), ends) }
     case let .time(at, show, style, tone):
       time(at, show).font(font(style)).foregroundStyle(ink.color(tone)).lineLimit(1)
-        .minimumScaleFactor(0.6).monospacedDigit()
+        .minimumScaleFactor(0.6)
     case .unknown: EmptyView()
     }
   }
 
   @ViewBuilder
-  private func stack(row: Bool, items: [ShownBlock], space: CGFloat, align: String) -> some View {
+  private func stack(row: Bool, items: [ShownBlock], space: CGFloat, align: String, list: Bool)
+    -> some View
+  {
     let inside = ForEach(Array(items.enumerated()), id: \.offset) { _, item in
       let child = BlockView(block: item, ink: ink, place: place)
       // Columns side by side share the room, so neither is squeezed by the other's words.
-      if row, item.fills { child.frame(maxWidth: .infinity, alignment: .topLeading) } else { child }
+      if row, item.fills {
+        child.frame(maxWidth: .infinity, alignment: .topLeading)
+      } else if list {
+        child.frame(maxHeight: item.tall ? 60 : 32)
+      } else {
+        child
+      }
     }
+    let align = place == .circular ? "center" : align
     if row {
+      // Headings side by side stay level once one side reaches from top to bottom.
       HStack(
-        alignment: align == "start" ? .top : align == "end" ? .bottom : .center, spacing: space
+        alignment: align == "start" || items.contains { $0.reaches } ? .top : align == "end" ? .lastTextBaseline : .center, spacing: space
       ) { inside }
     } else {
       VStack(
@@ -185,7 +213,7 @@ struct BlockView: View {
             .minimumScaleFactor(0.4).monospacedDigit().padding(width * 1.8)
         }
       }
-      .padding(width / 2).aspectRatio(1, contentMode: .fit)
+      .padding(width / 2).aspectRatio(1, contentMode: .fit).frame(maxWidth: .infinity)
       .accessibilityElement().accessibilityLabel(text ?? "")
       .accessibilityValue(Text(part, format: .percent.precision(.fractionLength(0))))
     } else {
@@ -230,37 +258,49 @@ struct BlockView: View {
     .accessibilityLabel(points.last.map { "\($0.label) \($0.value.formatted())" } ?? "")
   }
 
-  @ViewBuilder
-  private func chart(_ bars: Bool, _ points: [ShownPoint], _ color: Color, _ ends: Bool) -> some View {
-    let rows = Array(points.enumerated())
+  private func columns(_ values: [Double], _ color: Color) -> some View {
+    let high = max(values.max() ?? 1, 0.001)
+    return GeometryReader { room in
+      HStack(alignment: .bottom, spacing: values.count > 20 ? 2 : 5) {
+        ForEach(Array(values.enumerated()), id: \.offset) { index, value in
+          RoundedRectangle(cornerRadius: values.count > 20 ? 2 : 4)
+            .fill(color.opacity(index == values.count - 1 ? 1 : 0.45))
+            .frame(maxWidth: 28)
+            .frame(height: max(3, room.size.height * max(0, value) / high))
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    }
+  }
+
+  private func line(_ points: [ShownPoint], _ color: Color) -> some View {
     let values = points.map(\.value)
     let low = values.min() ?? 0
     let high = values.max() ?? 1
-    let room = max((high - low) * 0.15, 0.5)
-    VStack(spacing: 3) {
-      Chart(rows, id: \.offset) { index, point in
-        if bars {
-          BarMark(x: .value("", index), y: .value("", point.value), width: .ratio(0.62))
-            .foregroundStyle(color.opacity(index == rows.count - 1 ? 1 : 0.45)).cornerRadius(3)
-        } else {
-          AreaMark(x: .value("", index), yStart: .value("", low - room), yEnd: .value("", point.value))
-            .foregroundStyle(
-              .linearGradient(colors: [color.opacity(0.22), color.opacity(0)], startPoint: .top, endPoint: .bottom))
-            .interpolationMethod(.monotone)
-          LineMark(x: .value("", index), y: .value("", point.value))
-            .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
-            .interpolationMethod(.monotone)
-          if index == rows.count - 1 {
-            PointMark(x: .value("", index), y: .value("", point.value)).foregroundStyle(color)
-              .symbolSize(44)
-          }
-        }
+    let room = max((high - low) * 0.15, 0.001)
+    return Chart(Array(points.enumerated()), id: \.offset) { index, point in
+      AreaMark(x: .value("", index), yStart: .value("", low - room), yEnd: .value("", point.value))
+        .foregroundStyle(
+          .linearGradient(
+            colors: [color.opacity(0.22), color.opacity(0)], startPoint: .top, endPoint: .bottom))
+        .interpolationMethod(.monotone)
+      LineMark(x: .value("", index), y: .value("", point.value))
+        .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+        .interpolationMethod(.monotone)
+      if index == points.count - 1 {
+        PointMark(x: .value("", index), y: .value("", point.value)).foregroundStyle(color)
+          .symbolSize(44)
       }
-      .chartXAxis(.hidden).chartYAxis(.hidden)
-      .chartYScale(domain: bars ? min(0, low)...max(high, 0.001) : (low - room)...(high + room))
-      .chartXScale(domain: bars ? -0.5...(Double(max(1, rows.count)) - 0.5) : 0...(Double(max(1, rows.count - 1)) + 0.12))
-      .widgetAccentable()
-      .accessibilityLabel(points.last.map { "\($0.label) \($0.value.formatted())" } ?? "")
+    }
+    .chartXAxis(.hidden).chartYAxis(.hidden)
+    .chartYScale(domain: (low - room)...(high + room))
+    .chartXScale(domain: 0...(Double(max(1, points.count - 1)) * 1.02))
+  }
+
+  @ViewBuilder
+  private func chart(_ bars: Bool, _ points: [ShownPoint], _ color: Color, _ ends: Bool) -> some View {
+    VStack(spacing: 3) {
+      if bars { columns(points.map(\.value), color) } else { line(points, color) }
       if ends, let first = points.first, let last = points.last, points.count > 1 {
         HStack {
           Text(first.label)
@@ -270,24 +310,64 @@ struct BlockView: View {
         .font(font("note")).foregroundStyle(ink.color("quiet")).lineLimit(1)
       }
     }
-    .frame(maxWidth: .infinity, minHeight: 24)
+    .frame(maxWidth: .infinity, minHeight: 24).widgetAccentable()
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(points.last.map { "\($0.label) \($0.value.formatted())" } ?? "")
+  }
+
+  private func daysAway(_ at: Date) -> Int {
+    let calendar = Calendar.current
+    return calendar.dateComponents(
+      [.day], from: calendar.startOfDay(for: moment), to: calendar.startOfDay(for: at)
+    ).day ?? 0
   }
 
   private func time(_ at: Date, _ show: String) -> Text {
     switch show {
-    case "ago", "left": return Text(at, style: .relative)
-    case "timer": return Text(at, style: .timer)
-    case "clock": return Text(at, style: .time)
-    default: return Text(at, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
+    case "ago", "left": return fromNow(at)
+    case "timer": return Text(at, style: .timer).monospacedDigit()
+    // Figtree has no narrow space, which iOS puts before AM and PM.
+    case "clock":
+      return Text(at.formatted(date: .omitted, time: .shortened).replacing("\u{202F}", with: " "))
+    case "days": return Text(max(0, daysAway(at)), format: .number)
+    case "weekday": return Text(at, format: .dateTime.weekday(.abbreviated))
+    default:
+      switch daysAway(at) {
+      case 0: return Text("Today")
+      case 1: return Text("Tomorrow")
+      default: return Text(at, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
+      }
     }
   }
 }
 
+/// "in 18 minutes", "3 hours ago": kept right by the system. Before iOS 18, "18 min, 20 sec".
+func fromNow(_ at: Date) -> Text {
+  if #available(iOS 18, macOS 15, *) {
+    let format = SystemFormatStyle.DateReference(
+      to: at, allowedFields: [.day, .hour, .minute], maxFieldCount: 1)
+    return Text(TimeDataSource<Date>.currentDate, format: format)
+  }
+  return Text(at, style: .relative)
+}
+
 extension ShownBlock {
+  /// A column that a space pushes apart, so it is as high as the room.
+  var reaches: Bool {
+    guard case .stack(false, let items, _, _, _, _) = self else { return false }
+    return items.contains { if case .space = $0 { true } else { $0.reaches } }
+  }
+
+  /// More than one line high.
+  var tall: Bool {
+    if case .stack(false, let items, _, _, _, _) = self { return items.count > 1 }
+    return false
+  }
+
   /// Whether it takes a share of a row: a column, a grid or a chart, or anything with one inside.
   var fills: Bool {
     switch self {
-    case .stack(let row, let items, _, _, _): return !row || items.contains { $0.fills }
+    case .stack(let row, let items, _, _, _, _): return !row || items.contains { $0.fills }
     case .grid, .chart: return true
     case .meter(_, let ring, _, _, _): return !ring
     default: return false
@@ -310,7 +390,7 @@ struct WidgetFace: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge(block))
       }
       if stale, !place.locked {
-        Text("From \(Text(Date(timeIntervalSince1970: widget.asOf / 1000), style: .relative)) ago")
+        Text("From \(fromNow(Date(timeIntervalSince1970: widget.asOf / 1000)))")
           .font(.custom("Figtree-Regular", size: 11)).foregroundStyle(ink.color("quiet")).lineLimit(1)
       }
     }
@@ -319,7 +399,7 @@ struct WidgetFace: View {
   /// A column starts at the top; anything else sits in the middle of the height it leaves.
   private func edge(_ block: ShownBlock) -> Alignment {
     if place == .circular { return .center }
-    if case .stack(false, _, _, _, _) = block, !place.locked { return .topLeading }
+    if case .stack(false, _, _, _, _, _) = block, !place.locked { return .topLeading }
     return .leading
   }
 }

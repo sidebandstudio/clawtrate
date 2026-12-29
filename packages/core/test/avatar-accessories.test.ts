@@ -473,3 +473,19 @@ describe("every outfit stays inside the circle an avatar is cropped to", () => {
     expect(smallest).toBeGreaterThan(0.6);
   }, 240_000);
 });
+
+it("#7457: every creature is written in the SVG that the iPhone's widgets can read", () => {
+  const problems = new Set<string>();
+  const dressed = AVATAR_HEADWEAR.flatMap((head) =>
+    AVATAR_FACEWEAR.map((face) => ({ head, face, neck: AVATAR_NECKWEAR[0] })),
+  );
+  for (const [index, choice] of everyCreature().entries()) {
+    const worn = { ...choice, ...dressed[index % dressed.length] } as AvatarChoice;
+    for (const each of AVATAR_STATES.flatMap((state) => shapes(worn, state))) {
+      if (each.kind === "path" && !/^M[MLHVQCSAZ\d\s.-]*$/.test(each.d)) problems.add(each.d);
+      if (each.transform && !/^((translate|scale|rotate)\([-\d\s.]+\) ?)+$/.test(each.transform))
+        problems.add(each.transform);
+    }
+  }
+  expect([...problems]).toEqual([]);
+});

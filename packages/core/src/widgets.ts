@@ -3,7 +3,6 @@
 // layout. `showWidget` puts the two together into blocks with no paths left in them
 // (`ShownBlock`), which is all that a screen draws: the widget extension in Swift, and the
 // interface's own preview.
-import { AVATAR_COLOR_NAMES } from "./avatar.ts";
 import { utf8Length } from "./encoding.ts";
 
 export const WIDGET_SIZES = [
@@ -35,24 +34,36 @@ export const WIDGET_ICONS = {
   arrowDown: "arrow.down",
   arrowUp: "arrow.up",
   bag: "bag.fill",
+  bank: "building.columns.fill",
+  basketball: "basketball.fill",
   battery: "battery.75percent",
+  bed: "bed.double.fill",
   bell: "bell.fill",
+  bike: "bicycle",
   bolt: "bolt.fill",
   book: "book.fill",
   box: "shippingbox.fill",
+  brain: "brain.head.profile",
+  briefcase: "briefcase.fill",
   bug: "ladybug.fill",
+  building: "building.2.fill",
+  bus: "bus.fill",
   calendar: "calendar",
+  camera: "camera.fill",
   car: "car.fill",
   cart: "cart.fill",
+  cap: "graduationcap.fill",
   chart: "chart.bar.fill",
   check: "checkmark",
   checkCircle: "checkmark.circle.fill",
+  child: "figure.child",
   circle: "circle",
   clock: "clock.fill",
   cloud: "cloud.fill",
   code: "chevron.left.forwardslash.chevron.right",
   cup: "cup.and.saucer.fill",
   document: "doc.text.fill",
+  dollar: "dollarsign.circle.fill",
   drop: "drop.fill",
   dumbbell: "dumbbell.fill",
   envelope: "envelope.fill",
@@ -61,10 +72,15 @@ export const WIDGET_ICONS = {
   flame: "flame.fill",
   folder: "folder.fill",
   fork: "fork.knife",
+  game: "gamecontroller.fill",
   gift: "gift.fill",
   globe: "globe",
+  headphones: "headphones",
   heart: "heart.fill",
+  hourglass: "hourglass",
   house: "house.fill",
+  key: "key.fill",
+  laptop: "laptopcomputer",
   leaf: "leaf.fill",
   lightbulb: "lightbulb.fill",
   lock: "lock.fill",
@@ -72,6 +88,8 @@ export const WIDGET_ICONS = {
   message: "message.fill",
   moon: "moon.fill",
   music: "music.note",
+  news: "newspaper.fill",
+  paint: "paintbrush.fill",
   paw: "pawprint.fill",
   person: "person.fill",
   people: "person.2.fill",
@@ -84,13 +102,19 @@ export const WIDGET_ICONS = {
   run: "figure.run",
   server: "server.rack",
   snow: "snowflake",
+  soccer: "soccerball",
   sparkle: "sparkles",
   star: "star.fill",
   sun: "sun.max.fill",
   tag: "tag.fill",
   terminal: "terminal.fill",
+  thermometer: "thermometer.medium",
+  tool: "wrench.and.screwdriver.fill",
   train: "tram.fill",
+  tree: "tree.fill",
+  trend: "chart.line.uptrend.xyaxis",
   trophy: "trophy.fill",
+  umbrella: "umbrella.fill",
   wallet: "creditcard.fill",
   warning: "exclamationmark.triangle.fill",
   wifi: "wifi",
@@ -98,18 +122,37 @@ export const WIDGET_ICONS = {
 } as const;
 export type WidgetIcon = keyof typeof WIDGET_ICONS;
 
-export const WIDGET_TINTS = AVATAR_COLOR_NAMES;
-export type WidgetTint = (typeof WIDGET_TINTS)[number];
+/** The bots' first eight colours, each a step darker on light, so that words in it can be read. */
+export const WIDGET_COLORS = {
+  green: { light: "#1f7a38", dark: "#58c26f" },
+  blue: { light: "#2f5fd6", dark: "#7da4ff" },
+  orchid: { light: "#9a3fb8", dark: "#cf7ee8" },
+  violet: { light: "#6b49d1", dark: "#b49aff" },
+  yellow: { light: "#8a5b00", dark: "#f6bd3b" },
+  pink: { light: "#c2305f", dark: "#ff7fa7" },
+  sky: { light: "#0a6e9e", dark: "#45bdf5" },
+  lime: { light: "#4c7a10", dark: "#a5d955" },
+} as const;
+export type WidgetTint = keyof typeof WIDGET_COLORS;
+export const WIDGET_TINTS = Object.keys(WIDGET_COLORS) as WidgetTint[];
 
 /** `tint` is the widget's own colour. `warn` means something needs the person; `bad` went wrong. */
 export const WIDGET_TONES = ["plain", "quiet", "tint", "good", "warn", "bad"] as const;
 export type WidgetTone = (typeof WIDGET_TONES)[number];
 
-export const WIDGET_TEXT_STYLES = ["hero", "figure", "title", "body", "note", "label"] as const;
+export const WIDGET_TEXT_STYLES = [
+  "hero",
+  "figure",
+  "headline",
+  "title",
+  "body",
+  "note",
+  "label",
+] as const;
 export type WidgetTextStyle = (typeof WIDGET_TEXT_STYLES)[number];
 
-/** What is behind it: the Home Screen's light or dark, or the widget's own colour. */
-export const WIDGET_FILLS = ["plain", "tint"] as const;
+/** What is behind it: light or dark with a breath of the widget's colour, with none, or the colour itself. */
+export const WIDGET_FILLS = ["soft", "plain", "tint"] as const;
 export type WidgetFill = (typeof WIDGET_FILLS)[number];
 
 export const WIDGET_GAPS = ["none", "small", "medium", "large"] as const;
@@ -119,9 +162,10 @@ export type WidgetAlign = (typeof WIDGET_ALIGNS)[number];
 
 /**
  * How a time is drawn. iOS keeps `left`, `ago` and `timer` right by itself between updates.
- * `left`: "in 2 hr". `ago`: "3 min ago". `timer`: 1:59:58. `clock`: 9:30 AM. `day`: Tue, Jan 5.
+ * `left`: "in 2 hours". `ago`: "3 minutes ago". `timer`: 1:59:58. `days`: 18, the midnights until
+ * then. `clock`: 9:30 AM. `day`: Today, Tomorrow, then Tue, Jan 5. `weekday`: Tue.
  */
-export const WIDGET_TIMES = ["left", "ago", "timer", "clock", "day"] as const;
+export const WIDGET_TIMES = ["left", "ago", "timer", "days", "clock", "day", "weekday"] as const;
 export type WidgetTime = (typeof WIDGET_TIMES)[number];
 
 export type WidgetValue = string | number | boolean | null | WidgetValue[] | WidgetValues;
@@ -224,6 +268,8 @@ export type ShownBlock =
       gap: WidgetGap;
       align: WidgetAlign;
       card?: true;
+      /** The rows of a list: they take more room when there is some. */
+      list?: true;
     }
   | { type: "grid"; columns: number; items: ShownBlock[]; gap: WidgetGap }
   | { type: "space" }
@@ -312,7 +358,8 @@ const fail = (where: string, what: string): never => {
   throw new WidgetProblem(`${where}: ${what}`);
 };
 
-function fill(text: string, scopes: readonly WidgetValues[]): string {
+function fill(text: unknown, scopes: readonly WidgetValues[], where: string): string {
+  if (typeof text !== "string") return fail(where, "needs words.");
   const filled = text.replace(PATHS, (_, path: string) => words(read(path.trim(), scopes)));
   const letters = Array.from(filled.replace(/\s+/g, " ").trim());
   return letters.length > WIDGET_TEXT_MAX_CHARS
@@ -373,6 +420,7 @@ function show(
   if (!isValues(block as unknown)) return fail(where, "needs a block with a type.");
   if (depth > MAX_WIDGET_DEPTH) return fail(where, `is more than ${MAX_WIDGET_DEPTH} blocks deep.`);
   if (block.when !== undefined) {
+    if (typeof block.when !== "string") return fail(`${where}.when`, "needs a path.");
     const not = block.when.startsWith("!");
     const path = block.when.replace(/^!/, "").replace(WHOLE, "$1").trim();
     if (has(read(path, scopes)) === not) return null;
@@ -421,13 +469,12 @@ function show(
     case "line":
       return { type: block.type };
     case "text": {
-      if (typeof block.text !== "string") return fail(`${at}.text`, "needs words.");
       return {
         type: "text",
-        text: fill(block.text, scopes),
+        text: fill(block.text, scopes, `${at}.text`),
         style: oneOf(block.style, WIDGET_TEXT_STYLES, "body", `${at}.style`),
         tone: tone(block.style === "note" || block.style === "label" ? "quiet" : "plain"),
-        lines: Math.min(6, Math.max(1, Math.floor(block.lines ?? 1))),
+        lines: Math.min(6, Math.max(1, Math.floor(numberOf(block.lines ?? 1, `${at}.lines`)))),
       };
     }
     case "icon": {
@@ -457,7 +504,7 @@ function show(
         ...(shape === "steps" && {
           steps: Math.min(MAX_WIDGET_STEPS, Math.max(1, Math.round(max))),
         }),
-        ...(block.text !== undefined && { text: fill(block.text, scopes) }),
+        ...(block.text !== undefined && { text: fill(block.text, scopes, `${at}.text`) }),
         tone: tone("tint"),
       };
     }
@@ -488,7 +535,13 @@ function show(
       if (rows !== undefined && rows !== null && !Array.isArray(rows))
         return fail(`${at}.each`, `"${block.each}" isn't a list in the values.`);
       const shown = ((rows as WidgetValue[] | null | undefined) ?? [])
-        .slice(0, Math.min(MAX_WIDGET_ROWS, Math.max(1, block.max ?? MAX_WIDGET_ROWS)))
+        .slice(
+          0,
+          Math.min(
+            MAX_WIDGET_ROWS,
+            Math.max(1, numberOf(block.max ?? MAX_WIDGET_ROWS, `${at}.max`)),
+          ),
+        )
         .flatMap((row, index) => {
           const under = [isValues(row) ? row : { it: row }, ...scopes];
           const each = show(block.row, under, size, `${at}[${index}]`, count, depth + 1);
@@ -499,12 +552,12 @@ function show(
           ? null
           : {
               type: "text",
-              text: fill(block.empty, scopes),
+              text: fill(block.empty, scopes, `${at}.empty`),
               style: "note",
               tone: "quiet",
               lines: 2,
             };
-      return { type: "column", items: shown, gap: gap("small"), align: "start" };
+      return { type: "column", items: shown, gap: gap("small"), align: "start", list: true };
     }
     case "time":
       return {
@@ -554,14 +607,21 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
   if (utf8Length(JSON.stringify(data)) > MAX_WIDGET_DATA_BYTES)
     fail("values", `are over ${MAX_WIDGET_DATA_BYTES / 1024} KB. Keep only what is shown.`);
   if (!isValues(data.values)) fail("values", "needs an object.");
-  const sizes = WIDGET_SIZES.filter((size) => design.sizes?.[size] !== undefined);
+  const sizes = WIDGET_SIZES.filter(
+    (size) => isValues(design.sizes) && design.sizes[size] !== undefined,
+  );
   if (sizes.length === 0) fail("sizes", `needs a layout for one of ${WIDGET_SIZES.join(", ")}.`);
   for (const key of Object.keys(design.sizes))
     if (!(WIDGET_SIZES as readonly string[]).includes(key))
       fail(`sizes.${key}`, `isn't one of ${WIDGET_SIZES.join(", ")}.`);
   checkPaths(design.sizes, "sizes");
-  const later = [...(data.later ?? [])]
-    .map((each, index) => ({ ...each, at: widgetMoment(each.at, `later[${index}].at`) }))
+  if (data.later !== undefined && !Array.isArray(data.later)) fail("later", "needs a list.");
+  const later = (data.later ?? [])
+    .map((each: unknown, index) => {
+      const where = `later[${index}]`;
+      if (!isValues(each) || !isValues(each.values)) return fail(where, "needs at and values.");
+      return { values: each.values, at: widgetMoment(each.at, `${where}.at`) };
+    })
     .sort((a, b) => a.at - b.at);
   if (later.length > MAX_WIDGET_MOMENTS)
     fail("later", `has more than ${MAX_WIDGET_MOMENTS} moments.`);
@@ -588,7 +648,7 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
   return {
     name,
     tint: oneOf<WidgetTint>(design.tint, WIDGET_TINTS, "green", "tint"),
-    fill: oneOf(design.fill, WIDGET_FILLS, "plain", "fill"),
+    fill: oneOf(design.fill, WIDGET_FILLS, "soft", "fill"),
     asOf,
     ...(design.freshMinutes !== undefined && {
       staleAt: asOf + Math.max(5, numberOf(design.freshMinutes, "freshMinutes")) * 60_000,
@@ -599,7 +659,7 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
 
 function smaller(block: ShownBlock): ShownBlock {
   if ("items" in block) return { ...block, items: block.items.map(smaller) };
-  return "style" in block && (block.style === "hero" || block.style === "figure")
+  return "style" in block && ["hero", "figure", "headline"].includes(block.style)
     ? { ...block, style: "title" }
     : block;
 }
