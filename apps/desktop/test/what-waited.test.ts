@@ -542,6 +542,29 @@ describe("what still waits when notifications come on again by the clock", () =>
     expect(run.shown).toHaveLength(1);
   });
 
+  it("#7235: late switches and the end of quiet hours give one summary across computers", async () => {
+    const file = Promise.withResolvers<string | null>();
+    const now = at(9, 0, 24);
+    const run = await host({
+      now,
+      startedAway: true,
+      computers: [HOME, OTHER],
+      readFile: () => file.promise,
+    });
+    await run.until(now + 60_000);
+    for (const home of [HOME, OTHER]) {
+      run.has([task(OTTO, { status: "running" })], home);
+      run.has([asks(OTTO)], home);
+    }
+    expect(run.said()).toEqual([]);
+    file.resolve(JSON.stringify({ enabled: true, quiet: NIGHT, quietSaid: at(21) }));
+    await run.until(now + 60_000);
+    await run.until(now + 120_000);
+    expect(run.said()).toEqual(["Clawtrate: 2 things need you on 2 computers."]);
+    run.shown[0]!.press();
+    expect(run.app.opened).toEqual(["list on a"]);
+  });
+
   it("#5081: an end found in a file that was read late is kept as over", async () => {
     const before = await host();
     await before.notifications.setOffFor("device", "hour");

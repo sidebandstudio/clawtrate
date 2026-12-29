@@ -168,7 +168,7 @@ export function NotificationsRow({
     whose === botId ? snapshot && botOffUntil(snapshot, botId) : undefined,
   );
   const { errors, save } = useBotNotificationSaves(host, field.refused);
-  if (!host || !snapshot) return null;
+  if (!host || !snapshot || snapshot.unread) return null;
   const speak = (until: number) =>
     announce(offUntilAnnouncement(`for ${name}`, until, snapshot.clock));
   const pause = (offFor: OffFor) => save(botId, host.setOffFor({ botId }, offFor));
@@ -254,7 +254,7 @@ export function TaskNotificationsRow({
     });
   }, [host, shown, announce, bot.name, refused, clock]);
   const select = useRef<HTMLDivElement>(null);
-  if (!host || !snapshot) return null;
+  if (!host || !snapshot || snapshot.unread) return null;
   const deviceOff = deviceNotifyOff(snapshot);
   const saved = target ? taskNotifyChoice(snapshot, target) : "bot";
   const pending = target && pendingTaskChoice(host, target);

@@ -176,6 +176,7 @@ export function notificationSettings(
     settings: NOTIFICATION_SETTINGS,
     async ask(ask, home): Promise<AppSettingAnswer> {
       let at = await notifications.get();
+      if (at.unread) return { refused: "not-here" };
       if (ask.do === "read") {
         const off = notifications.offIn(home.id);
         const names = home.state.bots.flatMap(({ id, name }) => {
