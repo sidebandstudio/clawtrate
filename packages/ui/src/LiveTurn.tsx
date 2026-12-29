@@ -1126,7 +1126,7 @@ function RunEndingCard({
   const resend =
     connection?.engine && ((!asRan && !retryOn) || available?.kind === "text") ? null : available;
   const retryUpdate =
-    available && (!resend || (!connection.sendsAsRun && !retryError)) ? update : null;
+    available && (!resend || (!connection?.sendsAsRun && !retryError)) ? update : null;
   const tryAgain = (pastWeek = false, omitApp?: string, destination = retryOn) => {
     if (!resend || behind) return;
     beforeRetry();
