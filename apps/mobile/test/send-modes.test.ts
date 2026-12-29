@@ -12,6 +12,7 @@
 
 import {
   AttachmentStore,
+  gatewayStamp,
   toBase64,
   UNSURE_MS,
   type AppSummary,
@@ -57,6 +58,7 @@ import {
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
+import { NOT_KEPT, takeOut } from "../src/take-out.ts";
 import { S, ThemeContext, themeFor, TOUCH } from "../src/theme/index.ts";
 
 type Sheet = {
@@ -1735,6 +1737,37 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     expect(field(drawn).props.value).toBe("Then the backups");
   });
 
+  it("#6319: with two answers lost, the newer message is asked for alone first, so both are back in the order they were written", async () => {
+    const task = await opened();
+    const drawn = await draw(task);
+    await working(drawn, task);
+    await task.start("First of all");
+    await task.start("And this");
+    await settle(() => queued(task).length === 2);
+    const draft = draftKey(task.chat.me.client.state.connection, task.chat.key);
+    task.chat.held.hold((frame) => frame.t === "result");
+    await act(async () => {
+      for (const [at, { id, text }] of task.transcript().outbox.entries()) {
+        const none = { chip: null, taskKeys: [], files: [], quotes: [] };
+        await drawn.drafts.keepEdit(draft, {
+          ...none,
+          id: `e-${id}`,
+          message: id,
+          text,
+          at,
+        });
+      }
+    });
+    const [older, newer] = task.transcript().outbox.map(({ id }) => id);
+    await act(async () => [newer, older].forEach((id) => drawn.drafts.editLost(`e-${id}`)));
+    await settle(() => task.chat.held.waiting().length > 0);
+    expect(of(drawn, "findSent")).toMatchObject([{ edit: newer }]);
+    await act(() => task.chat.held.release());
+    await settle(() => drawn.drafts.lostEdits(draft).length === 0);
+    expect(field(drawn).props.value).toBe("First of all\nAnd this");
+    expect(queued(task)).toEqual([]);
+  });
+
   it("#6526: unanswered for two minutes with a connection, its words come back once as one that may have arrived, and are asked for no more; a late answer puts nothing back again", async () => {
     const task = await opened();
     const asked: Promise<unknown>[] = [];
@@ -1807,6 +1840,47 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     expect(now().runs).toHaveLength(2);
   });
 
+  it("#6319: one Stop and settle took out, with iOS ending the app before its answer, is back in the box once the chat opens, with its file and its quote, once", async () => {
+    const storage = memoryStorage();
+    const task = await opened();
+    const drawn = await draw(task, storage);
+    const { me, session, key, files } = task.chat;
+    const answer = task.transcript().items.find((item) => item.role === "assistant")!.messageId!;
+    await working(drawn, task);
+    const file = files.add({ fileName: "notes.txt", mimeType: "text/plain" }, 5, () =>
+      Buffer.from("notes").toString("base64"),
+    ).id;
+    const { messageId } = await act(() =>
+      session.apply({
+        ...{ type: "sendMessage", key, text: "Is it", mode: "queue", attachmentIds: [file] },
+        quotes: [{ messageId: answer, text: "looks dry", at: 9, comment: "Sure?" }],
+      } as const),
+    );
+    await settle(() => queued(task).length === 1);
+    const connection = me.client.state.connection;
+    const draft = draftKey(connection, key);
+    const settling = gatewayStamp(connection);
+    task.chat.held.hold((frame) => frame.t === "result");
+    const taking = takeOut(drawn.runtime, draft, {
+      ...{ type: "takeBackMessage", key, messageId, replyQuotes: true, settling },
+    }).catch(() => {});
+    await settle(() => answerHeld(task, 0));
+    const back = await relaunch(task, storage, drawn);
+    await taking;
+    await settle(() => texts(back, "composer-notice").length === 1);
+    expect(texts(back, "composer-notice")).toEqual([COMPOSER_WORDS.takenBack]);
+    expect(field(back).props.value).toBe("Is it");
+    expect(back.runtime.attached.get(draft).map((chip) => chip.name)).toEqual(["notes.txt"]);
+    expect(
+      quotesAt({ gatewayId: connection.gatewayId, taskKey: key }).map((each) => [
+        each.text,
+        each.reply?.comment,
+      ]),
+    ).toEqual([["looks dry", "Sure?"]]);
+    expect(back.runtime.client.state.transcripts[key]!.outbox).toEqual([]);
+    expect(back.drafts.lostEdits(draft)).toEqual([]);
+  });
+
   it("#6526: with no room to keep its copy, Edit takes nothing out and says so under the message, and no copy is left to take it out later", async () => {
     const storage = memoryStorage();
     const { set } = storage;
@@ -1819,7 +1893,7 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     await settle(() => queued(task).length === 1);
     await press(one(drawn, "outgoing-takeBackMessage"));
     await settle(() => all(drawn, "outgoing-note").length === 1);
-    expect(texts(drawn, "outgoing-note")).toEqual([SHELF_WORDS.notKept]);
+    expect(texts(drawn, "outgoing-note")).toEqual([NOT_KEPT]);
     expect(takes(task)).toEqual([]);
     expect(queued(task)).toEqual(["Then the backups"]);
     expect(field(drawn).props.value).toBe("");

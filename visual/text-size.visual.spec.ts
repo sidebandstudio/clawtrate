@@ -2,6 +2,46 @@ import { test } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
+
+test("#7450: clicking below a long question keeps the answer field in view", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 450 });
+  await openFixture(page, `scene=run-question&host=mac&${OTTO_DISK}&access=admin&panel=closed`);
+  await onEngine(page);
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => {
+      const key = "agent:otto:disk-space";
+      const chat = state.transcripts[key]!;
+      const questions = chat.questions.map((card) => ({
+        ...card,
+        questions: card.questions.map((item) => ({
+          ...item,
+          options: Array.from({ length: 10 }, (_, index) => ({
+            ...item.options[0]!,
+            index,
+            label: `The last ${index + 2} weeks`,
+          })),
+        })),
+      }));
+      return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, questions } } };
+    });
+  });
+  await settle(page);
+  const card = page.getByTestId("question-card");
+  const field = card.locator("textarea");
+  await expect(card.getByRole("heading")).toBeInViewport();
+  await expect(field).not.toBeInViewport();
+  const chat = page.getByTestId("transcript");
+  await chat.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(field).toBeInViewport({ ratio: 1 });
+  const top = await chat.evaluate((el) => el.scrollTop);
+  await field.click();
+  await settle(page);
+  await expect(field).toBeFocused();
+  await expect(field).toBeInViewport({ ratio: 1 });
+  expect(await chat.evaluate((el) => el.scrollTop)).toBeCloseTo(top, 0);
+});
 
 for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
   test.describe(`short windows, dark ${size.name}`, () => {

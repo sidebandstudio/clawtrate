@@ -177,19 +177,20 @@ function tooSoon(
   const zone = lineZone(schedule);
   const minutes = BOT_MIN_EVERY_MS / 60_000;
   const would = `That would run "${checkIn.name}" at ${clockTime(next, zone)}, `;
-  const sooner = "The person can set a sooner time on the Routines page.";
+  const sooner =
+    checkIn.madeBy === "bot" ? "" : " The person can set a sooner time on the Routines page.";
   const last = state.lastPlannedRun(checkIn.id)?.firedAt;
   if (last !== undefined && isTooSoonAfter(next, last)) {
     return (
       `${would}less than ${minutes} minutes after its last planned run at ${clockTime(last, zone)}. A ` +
-      `routine you change runs no sooner than ${minutes} minutes after its last planned run. ${sooner}`
+      `routine you change runs no sooner than ${minutes} minutes after its last planned run.${sooner}`
     );
   }
   const soon = soonAfterRun(state, checkIn.botId, taskId, next, zone);
   if (soon === undefined) return undefined;
   return (
     `${would}${soon.after}. A routine you change ${soon.within} runs no sooner than ${minutes} ` +
-    `minutes after that run. ${sooner}`
+    `minutes after that run.${sooner}`
   );
 }
 

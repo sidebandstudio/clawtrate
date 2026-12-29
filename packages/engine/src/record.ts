@@ -424,6 +424,14 @@ export class EngineRecord {
     );
   }
 
+  /** The hash of every stored file a chat or a routine holds. */
+  usedFiles(): Set<string> {
+    const rows = this.#db
+      .prepare("SELECT hash FROM files UNION ALL SELECT hash FROM check_in_files")
+      .all();
+    return new Set(rows.map((row) => String(row.hash)));
+  }
+
   /** A read of apps (`apps/reads.ts`), which goes by who asks. */
   readApp(kind: string, payload: Payload, who: AppReadFor): ReturnType<Reader> {
     const db = this.#db;
