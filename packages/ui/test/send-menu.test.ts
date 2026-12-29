@@ -74,6 +74,15 @@ describe("#7273: the rows of the open menu", () => {
     ]);
   });
 
+  it("#7273: a row of the same name about another question or run is over", () => {
+    const about = (id: string): SendRows => ({
+      kind: "hold",
+      rows: [{ ...row("hold", "Send answer", id), about: id }],
+    });
+    expect(drawn(about("q1"), about("q1"))).toEqual([["Send answer", false, "Send answer q1"]]);
+    expect(drawn(about("q1"), about("q2"))).toEqual([["Send answer", true, "closed"]]);
+  });
+
   it("#7273: a row that says something else now is over, and so is a new task no longer offered", () => {
     const asks = (label: string): SendRows => ({ kind: "hold", rows: [row("hold", label, "now")] });
     expect(drawn(asks("Send answer"), asks("Wait"))).toEqual([["Send answer", true, "closed"]]);
@@ -163,7 +172,7 @@ async function box() {
           : (named(name)!.props.onClick as () => void)(),
       ),
     press: (at: number) => act(async () => (rows()[at]!.props.onClick as () => void)()),
-    /** A run that asks begins, from another window, or is stopped there. */
+    /** A run that asks begins, from another window, or its question is answered there and it ends. */
     begins: () =>
       act(async () => {
         await me.apply({ type: "sendMessage", key, mode: "queue", attachmentIds: [], text: "Go." });
@@ -171,9 +180,10 @@ async function box() {
       }),
     ends: () =>
       act(async () => {
-        const { id } = me.client.state.transcripts[key]!.runs[0]!;
-        await me.apply({ type: "stopRun", key, runId: id });
-        await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "cancelled");
+        const [asked] = me.client.state.transcripts[key]!.questions;
+        const answers = { [asked!.questions[0]!.id]: ["Fern"] };
+        await me.apply({ type: "answerQuestion", key, questionId: asked!.id, answers });
+        await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
       }),
   };
 }

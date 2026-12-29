@@ -739,9 +739,9 @@ export const holdsContent = (draft: {
   draft.linked.length > 0;
 
 /**
- * What Escape in the message field does while a run can be stopped. A menu in sight as focus came
- * back to the field (⌘I) takes it first and closes, the composer's own or one left open elsewhere;
- * with the call's sheet open the sheet takes it. Then it stops the run, as ⌘. does, but only from an
+ * What Escape in the message field does. A menu in sight as focus came back to the field (⌘I) takes
+ * it first and closes, the composer's own or one left open elsewhere, also once no run can be
+ * stopped; with the call's sheet open the sheet takes it. Then it stops the run, as ⌘. does, but only from an
  * empty field: Escape also dismisses a mistake, and a draft, files included, keeps the run. A held
  * key's repeats stop nothing, nor does an Escape an input method took (229, as for Enter).
  */
@@ -3520,7 +3520,7 @@ export function Composer({
     const closeShown = event.key === "Escape" ? menuInSight() : undefined;
     const escape =
       event.key === "Escape" &&
-      mayStop &&
+      (mayStop || closeShown !== undefined) &&
       fieldEscape(event.nativeEvent, {
         menu: closeShown !== undefined,
         sheet: call?.sheet === true,
@@ -4152,6 +4152,8 @@ export function Composer({
       onSelect: () => pick("new-task"),
     },
   };
+  // What a pick of the answer is for, and of a message in its place.
+  const pickedFor = [boxAsks, view.queueQuestion].join(" ");
   const sendRows: SendRow[] =
     menu === "send" || view.menu === "idle" || handTo !== null
       ? [
@@ -4166,6 +4168,7 @@ export function Composer({
             ? [
                 {
                   id: "hold" as const,
+                  about: pickedFor,
                   entry: {
                     kind: "radio" as const,
                     label: holdLabel,
@@ -4180,6 +4183,7 @@ export function Composer({
               : [
                   {
                     id: "steer" as const,
+                    about: runId,
                     entry: {
                       kind: "radio" as const,
                       label: sendName("steer"),
@@ -4194,6 +4198,7 @@ export function Composer({
             : [
                 {
                   id: "queue" as const,
+                  about: view.menu === "hold" ? pickedFor : runId,
                   entry: {
                     kind: "radio" as const,
                     label: view.asMessage ? "Send as message" : sendName("queue"),

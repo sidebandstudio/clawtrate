@@ -1662,6 +1662,23 @@ test.describe("steering, queueing and holding", () => {
       );
     });
 
+  test("#7273: with focus back in the box, Escape still closes the Send menu once the run has ended", async ({
+    page,
+  }) => {
+    await open(page, "run-working", "&gateway=on");
+    await field(page).fill("Then send me a");
+    await page.getByRole("button", { name: "How to send: Now" }).click();
+    const menu = page.getByRole("menu", { name: "How to send" });
+    await page.keyboard.press("ControlOrMeta+i");
+    await expect(field(page)).toBeFocused();
+    await setRun(page, { state: "completed", textComplete: true, endedAt: Date.now() });
+    await expect(menu.locator(".menu-item").first()).toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(field(page)).toBeFocused();
+    await expect(field(page)).toHaveValue("Then send me a");
+  });
+
   test("#7273: Escape goes back to the box when what opened the Send menu went with the run", async ({
     page,
   }) => {
