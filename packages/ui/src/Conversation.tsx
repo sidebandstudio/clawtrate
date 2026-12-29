@@ -3676,6 +3676,7 @@ export function Conversation({
           </ServiceWaitsContext.Provider>
           {connection.engine && (
             <WaitingSends
+              bot={bot}
               waiting={waitingSends}
               taskKey={task.key}
               keys={draftKeys}

@@ -347,6 +347,9 @@ export type MacInput =
   | { action: "type"; text: string };
 type MacTarget = { key: string; view: string };
 
+/** Where a retry may run. Null means the engine's own computer. */
+export type RetryTarget = { subscription: string; worksOn: string | null };
+
 /**
  * What a bot's program kept of "Always allow" in the bot's folder: the texts as its settings file
  * has them. `more`: a repository above the folder may hold others.
@@ -746,6 +749,7 @@ export type BridgeCommand =
       pastWeekLimit?: true;
       /** Only while its bot works as this failed run did: on its plan, on its computer. */
       asRun?: string;
+      retryOn?: RetryTarget;
     }
   /** On the engine, that of a run its plan's limit stopped, once the limit resets; or no longer. */
   | { type: "sendAtReset"; key: string; runId: string; cancel?: true }
@@ -758,6 +762,7 @@ export type BridgeCommand =
       pastWeekLimit?: true;
       /** As `sendAgain`'s. */
       asRun?: string;
+      retryOn?: RetryTarget;
     }
   | {
       type: "changeNotRunComputerUse";
@@ -1502,6 +1507,7 @@ export type BridgeCommand =
        * it once. How this press ends says nothing of the one before.
        */
       again?: true;
+      retryOn?: RetryTarget;
       pastWeekLimit?: true;
     }
   /** Undo of a bot the Main Bot made (`bot-requests.ts`): only that bot, only while unwritten to. */
@@ -3924,6 +3930,17 @@ const pastWeekLimitOf = (value: unknown): { pastWeekLimit?: true } =>
 const asRunOf = (value: unknown): { asRun?: string } =>
   value === undefined ? {} : { asRun: id(value, "run id") };
 
+function retryOnOf(value: unknown): { retryOn?: RetryTarget } {
+  if (value === undefined) return {};
+  const { subscription, worksOn } = record(value, "retry destination");
+  return {
+    retryOn: {
+      subscription: id(subscription, "subscription"),
+      worksOn: worksOn === null ? null : id(worksOn, "computer"),
+    },
+  };
+}
+
 function weekLimitOf(value: unknown): WeekLimitAsked {
   const { tokens, pause, once } = (value ?? {}) as Partial<WeekLimitAsked>;
   if (!isWeekTokens(tokens) || typeof pause !== "boolean" || typeof once !== "boolean")
@@ -5669,6 +5686,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.id === undefined ? {} : { id: id(command.id, "message id") }),
         ...(command.kept === true && { kept: true as const }),
         ...(command.again === true && { again: true as const }),
+        ...retryOnOf(command.retryOn),
         ...pastWeekLimitOf(command.pastWeekLimit),
       };
     case "readBotJob":
@@ -6222,6 +6240,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
         ...pastWeekLimitOf(command.pastWeekLimit),
         ...asRunOf(command.asRun),
+        ...retryOnOf(command.retryOn),
       };
     case "retryMessage":
     case "deleteMessage":
@@ -6244,6 +6263,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ...(command.withoutApp !== undefined && { withoutApp: id(command.withoutApp, "app id") }),
           ...pastWeekLimitOf(command.pastWeekLimit),
           ...asRunOf(command.asRun),
+          ...retryOnOf(command.retryOn),
         }),
       };
     case "sendQueuedWith":

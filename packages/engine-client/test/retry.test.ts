@@ -9,6 +9,7 @@ import {
   CHANGED_WHILE_CHOOSING,
   initialState,
   parseBridgeCommand,
+  newSendId,
   sendAgainId,
   sendAgainPrefix,
   validateAttachmentMeta,
@@ -61,7 +62,10 @@ async function sent(turns: ScriptStep[][], start = true, older = false) {
   }
   const me = await peer(address, {
     reshape(frame) {
-      if (older && frame.t === "welcome") delete frame.sendsAsRun;
+      if (older && frame.t === "welcome") {
+        delete frame.sendsAsRun;
+        delete frame.retryTargets;
+      }
     },
   });
   const botId = await bot(me);
@@ -459,6 +463,65 @@ describe("Try again on a turn that failed, on the engine", () => {
     await until(next.client, () => runOf(next, key, copy)?.sentAgain);
     expect(persons(next, key).map(({ id }) => id)).toEqual([messageId, copy, last]);
     await answered(next, key);
+  });
+});
+
+describe("#7395: a retry on the plan and computer shown", () => {
+  const retryOn = { subscription: "codex", worksOn: null };
+  it.each(["sendAgain", "retryNotRun"] as const)(
+    "#7395: %s runs only on the plan and computer it names, and a refusal keeps the message and its file",
+    async (type) => {
+      const start = type === "sendAgain";
+      const s = await sent([...(start ? [FAIL] : []), ANSWER], start);
+      const there = await otherComputer(s.started, s.me);
+      const of = start ? { messageId: s.messageId } : { runId: s.turn.id };
+      const press = parseBridgeCommand({ type, key: s.key, ...of, retryOn });
+      await there.move(s.botId);
+      await expect(s.session.apply(press)).rejects.toThrow(/changed/);
+      const tries = frames(s.me, "message.send").slice(1);
+      expect(tries.length).toBeGreaterThan(0);
+      for (const { payload } of tries) expect(payload).toMatchObject({ retryOn });
+      expect(persons(s.me, s.key).map(({ id }) => id)).toEqual([s.messageId]);
+      expect(frames(s.me, "message.delete")).toEqual([]);
+      expect(there.agent.started).toEqual([]);
+      await there.back(s.botId, "codex");
+      await s.session.apply(press);
+      await answered(s.me, s.key);
+      expect(persons(s.me, s.key)).toHaveLength(start ? 2 : 1);
+      expect(there.agent.started).toEqual([]);
+    },
+  );
+
+  it("#7395: Send again for a first request runs only on the plan and computer it names", async () => {
+    const s = await sent([FAIL, ANSWER]);
+    const there = await otherComputer(s.started, s.me);
+    const press = parseBridgeCommand({
+      type: "sendSetupMessage",
+      key: s.key,
+      id: newSendId(),
+      text: "Read my note",
+      stamp: stamp(s.me.client),
+      again: true,
+      retryOn,
+    });
+    await there.move(s.botId);
+    await expect(s.session.apply(press)).rejects.toThrow(/changed/);
+    expect(frames(s.me, "message.send").at(-1)?.payload).toMatchObject({ retryOn });
+    expect(persons(s.me, s.key).map(({ id }) => id)).toEqual([s.messageId]);
+    expect(there.agent.started).toEqual([]);
+  });
+
+  it("#7395: an engine that doesn't check where a retry runs is sent none", async () => {
+    const s = await sent([FAIL, ANSWER], true, true);
+    await expect(
+      s.session.apply({ type: "sendAgain", key: s.key, messageId: s.messageId, retryOn }),
+    ).rejects.toThrow("Update the engine");
+    expect(frames(s.me, "message.send")).toHaveLength(1);
+    const command = { frame: { kind: "message.send", payload: { retryOn } } } as Parameters<
+      typeof canRepeat
+    >[0];
+    expect(canRepeat(command, initialState.connection)).toBe(false);
+    expect(canRepeat(command, { ...initialState.connection, retryTargets: true })).toBe(true);
   });
 });
 

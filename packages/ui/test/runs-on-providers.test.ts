@@ -82,6 +82,7 @@ const connection: ConnectionState = {
   canOperate: true,
   canManage: true,
   engine: true,
+  retryTargets: true,
   computer: "this Mac",
 };
 
@@ -1100,7 +1101,7 @@ describe("a bot whose subscription is used up", () => {
         ...own[each.id],
       })),
     };
-    const start = { ...initialState, connection, bots: BOTS };
+    const start = { ...initialState, connection, bots: BOTS, workMachines: [] };
     return foldAccounts(start, shell, { gatewayId: "gw", target: 1, connectedAt: 9 }, NOW);
   };
   /** A failed run, on Work unless the record named another subscription or (null) none. */

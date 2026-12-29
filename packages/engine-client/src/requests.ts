@@ -148,6 +148,7 @@ type Support = Pick<
   | "botEdits"
   | "queueSends"
   | "sendsAsRun"
+  | "retryTargets"
 >;
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
@@ -163,6 +164,8 @@ export function canRepeat(
   // A message asked to wait would steer on an engine that ignores `queue`.
   if (kind === "message.send" && payload.queue === true && now.queueSends !== true) return false;
   // One held to its failed run's plan and computer would run wherever its bot is now.
+  if (kind === "message.send" && payload.retryOn !== undefined && now.retryTargets !== true)
+    return false;
   if (kind === "message.send" && payload.asRun !== undefined && now.sendsAsRun !== true)
     return false;
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
