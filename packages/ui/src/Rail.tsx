@@ -192,7 +192,12 @@ import {
 } from "./OtherComputer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
-import { chatLinkUnready, chatLinkWaitsFor, useChatLinkWait } from "./chat-link-ready.ts";
+import {
+  chatLinkUnready,
+  chatLinkWaitsFor,
+  noticeUnready,
+  useChatLinkWait,
+} from "./chat-link-ready.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { chatOn, forgetLastRead } from "./return-place.ts";
 import { dropQuotes } from "./quotes.ts";
@@ -3229,6 +3234,18 @@ export const Rail = memo(function Rail({
         (home) => chatLink?.status === "valid" && home.gatewayId === chatLink.link.gateway,
       )?.name ?? null)
     : LINK_WORDS.here;
+  // A notification whose computer didn't come back in time: said until it does, or is dismissed.
+  const [unreached, setUnreached] = useState<string | null>(null);
+  const unreachedText = unreached === null ? null : noticeUnready(unreached, linkMachines);
+  if (unreached !== null && unreachedText === null) setUnreached(null);
+  const sayUnreached = useEffectEvent((homeId: string) => {
+    const text = noticeUnready(homeId, linkMachines);
+    if (text === null) return;
+    linkNotices.dismiss();
+    setUnreached(homeId);
+    setAnnouncement(text);
+  });
+  useEffect(() => bridge.notifications?.onUnreached?.((homeId) => sayUnreached(homeId)), [bridge]);
   // It stays until the link opens, is refused, dismissed or replaced by a newer one.
   const linkNotice: RailNotice | null =
     chatLink && linkWait === "offered"
@@ -3246,7 +3263,8 @@ export const Rail = memo(function Rail({
         }
       : linkWait === "waiting"
         ? { text: LINK_WORDS.waiting(linkFor ?? null), tone: "info" }
-        : linkNotices.notice;
+        : (linkNotices.notice ??
+          (unreachedText === null ? null : { text: unreachedText, tone: "danger" }));
   // A wait and an offer are each said once by the announcer, where they can be heard: an inert
   // sidebar says the one that came under it as it comes back. A link for another computer is a wait
   // of its own. The line keeps quiet, as a line that comes with its words may not be read.
@@ -3267,6 +3285,7 @@ export const Rail = memo(function Rail({
       quiet={!!linkWait}
       dismiss={() => {
         linkNotices.dismiss();
+        setUnreached(null);
         if (chatLink) heldLink.done(chatLink.id);
       }}
       onHold={linkNotices.hold}

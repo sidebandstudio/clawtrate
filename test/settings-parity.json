@@ -320,6 +320,7 @@
       "notifications.calling",
       "notifications.get",
       "notifications.onOpen",
+      "notifications.onUnreached",
       "notifications.showing",
       "notifications.subscribe",
       "speechLanguage.read",
