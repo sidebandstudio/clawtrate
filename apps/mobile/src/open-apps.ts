@@ -31,6 +31,7 @@ export type OpenApps = {
   hold(appId: string, trial?: AppCollection[]): { opened: Promise<OpenApp>; release(): void };
   /** Settles once this device's engine is there, and rejects only with what the engine said. */
   whenConnected<T>(read: () => Promise<T>): Promise<T>;
+  reload(): Promise<void>;
   forget(): Promise<void>;
 };
 
@@ -65,6 +66,7 @@ export function createOpenApps(
   let reading: Promise<Kept> | null = null;
   let saving = Promise.resolve();
   let waiting = false;
+  let unsaved = false;
   let forgotten = false;
   const stamp = () => gatewayStamp(client.store.get().connection);
   const here = () => client.store.get().connection.status === "connected";
@@ -105,10 +107,12 @@ export function createOpenApps(
     saving = saving
       .then(() => {
         waiting = false;
+        unsaved = false;
         if (!forgotten) return store.set(item, JSON.stringify(kept));
       })
-      // What the Keychain refuses still lives while the app runs.
-      .catch(() => {});
+      .catch(() => {
+        unsaved = true;
+      });
   };
 
   let loaded: Kept | undefined;
@@ -243,6 +247,11 @@ export function createOpenApps(
           leave(appId);
         },
       };
+    },
+    async reload() {
+      await saving;
+      if (unsaved && loaded && !forgotten) save(loaded);
+      return saving;
     },
     async forget() {
       forgotten = true;

@@ -23,7 +23,7 @@ import { OpenAppContext } from "../src/file-links.ts";
 import { createOpenApps } from "../src/open-apps.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { said, transcript } from "./fixtures/run-model.ts";
-import { deferred, memoryStorage, until } from "./fixtures/waits.ts";
+import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
 import { AppHistory } from "../src/screens/AppHistory.tsx";
 import { AppAccess } from "../src/screens/AppAccess.tsx";
 import { AppPages } from "../src/components/AppPages.tsx";
@@ -577,17 +577,44 @@ it("#6634: pinned apps keep the order they were pinned in, whatever changed sinc
   );
 });
 
-it("#6634: a chat and its app share a draft and finish an offline entry after both close", async () => {
-  const keychain = memoryStorage();
-  const state = withApps([app("sets")]);
-  const store = createStore(state);
-  const client = { store };
-  const write = vi.fn(async ({ type }: BridgeCommand) => {
+const appEngine = () =>
+  vi.fn(async ({ type }: BridgeCommand) => {
     if (type === "readApp") return {};
     if (type === "readAppRecords") return { records: [], next: null, changed: 0 };
     if (type === "readAppChanges") return { records: [], removed: [], changed: 0 };
     return { outcome: "taken" };
   });
+
+it("#7841: coming to the front saves only app entries the Keychain refused", async () => {
+  const keychain = memoryStorage();
+  const set = vi.spyOn(keychain, "set");
+  const state = withApps([app("sets")]);
+  const store = createStore(state);
+  const open = createOpenApps(keychain, { store }, appEngine() as Runtime["send"]);
+  const { session } = await open.hold("sets").opened;
+  await sleep(0);
+  store.set(withApps(state.apps!, { status: "reconnecting" }));
+  set.mockClear().mockRejectedValueOnce(new Error("locked"));
+  session
+    .open(() => {})
+    .receive({
+      appWrite: { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 5 } }] },
+    });
+  await sleep(0);
+  expect(session.state.unsaved).toBe(1);
+  expect(keychain.data.get("engine.apps.")).not.toContain("reps");
+  await open.reload();
+  expect(keychain.data.get("engine.apps.")).toContain("reps");
+  await open.reload();
+  expect(set).toHaveBeenCalledTimes(2);
+});
+
+it("#6634: a chat and its app share a draft and finish an offline entry after both close", async () => {
+  const keychain = memoryStorage();
+  const state = withApps([app("sets")]);
+  const store = createStore(state);
+  const client = { store };
+  const write = appEngine();
   const open = createOpenApps(keychain, client, write as Runtime["send"]);
   const chat = open.hold("sets");
   const page = open.hold("sets");
