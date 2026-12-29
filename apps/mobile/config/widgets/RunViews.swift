@@ -61,7 +61,14 @@ struct RunFace: View {
 
   var body: some View {
     Group {
-      if let face = run.face {
+      if let face = run.face, ink.plain {
+        // A tinted Home Screen keeps only how opaque a thing is, which makes a face a blob: so
+        // bright parts are drawn solid and dark ones left open.
+        ink.color("plain").scaleEffect(1.5).aspectRatio(1, contentMode: .fit).mask {
+          BotFace(scene: face).background(Color.black.scaleEffect(1.5)).compositingGroup()
+            .luminanceToAlpha()
+        }
+      } else if let face = run.face {
         BotFace(scene: face)
       } else {
         // A bot with a picture of its own has no creature to draw.
@@ -103,13 +110,17 @@ private struct RunNames: View {
   let run: BotRun
   let ink: WidgetInk
   var size = 17.0
+  /// Whether the state is in words beside the names already.
+  var said = true
 
   var body: some View {
     VStack(alignment: .leading, spacing: 1) {
       Text(run.name).font(.custom("Figtree-SemiBold", size: size))
         .foregroundStyle(ink.color("plain"))
-      Text(run.task ?? run.state.label).font(.custom("Figtree-Medium", size: size - 3))
-        .foregroundStyle(ink.color("quiet"))
+      if let line = run.task ?? (said && run.state != .working ? nil : run.state.label) {
+        Text(line).font(.custom("Figtree-Medium", size: size - 3))
+          .foregroundStyle(ink.color("quiet"))
+      }
     }
     .lineLimit(1).privacySensitive()
   }
@@ -123,13 +134,13 @@ struct RunBanner: View {
   var body: some View {
     HStack(spacing: 14) {
       RunFace(run: run, ink: ink).frame(width: 58, height: 58)
-      RunNames(run: run, ink: ink, size: 18).layoutPriority(1)
+      RunNames(run: run, ink: ink, size: 18, said: run.state != .needsYou).layoutPriority(1)
       Spacer(minLength: 8)
       if run.state == .needsYou {
         Text("Answer").font(.custom("Figtree-SemiBold", size: 15))
-          .foregroundStyle(WidgetInk.hex(0x332105))
+          .foregroundStyle(ink.plain ? ink.color("plain") : WidgetInk.hex(0x332105))
           .padding(.horizontal, 15).padding(.vertical, 8)
-          .background(WidgetInk.hex(0xF0B45A), in: Capsule())
+          .background(ink.plain ? ink.card : WidgetInk.hex(0xF0B45A), in: Capsule())
       } else {
         RunStanding(run: run, ink: ink, size: run.state == .working && !run.stale ? 26 : 16)
           .frame(maxWidth: 104, alignment: .trailing)
@@ -178,9 +189,12 @@ struct RunBoard: View {
       HStack(alignment: .top) {
         RunFace(run: run, ink: ink).frame(width: 62, height: 62)
         Spacer(minLength: 0)
-        RunStanding(run: run, ink: ink, size: 14).frame(maxWidth: 74, alignment: .trailing)
+        if run.state == .working {
+          RunStanding(run: run, ink: ink, size: 14).frame(maxWidth: 74, alignment: .trailing)
+        }
       }
       Spacer(minLength: 0)
+      if run.state != .working { RunStanding(run: run, ink: ink, size: 13) }
       RunNames(run: run, ink: ink)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
