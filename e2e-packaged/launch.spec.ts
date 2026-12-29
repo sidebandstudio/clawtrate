@@ -1508,6 +1508,12 @@ test("#6853: a message's words and file outlive the browser's storage, and a sen
     await expect(transcript.getByText(words, { exact: true })).toHaveCount(1);
     await expect(shown.getByTestId("composer-input")).toHaveValue("");
     await expect(chips(shown)).toHaveCount(0);
+    // The chat shows the words before the engine has them, and quitting then puts them back in the
+    // box. The reply says that they arrived.
+    await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toHaveCount(
+      1,
+      { timeout: 30_000 },
+    );
   });
   // The old storage is back, with the message still in its box.
   const broughtBack = () => {
