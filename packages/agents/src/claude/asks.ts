@@ -61,6 +61,7 @@ import { lookedAtHere, type Reach } from "../there.ts";
 import { ruleRefusal, WRITE_TOOLS, writeOnlyRule } from "../rule-check.ts";
 import {
   type Blocked,
+  type ReadScope,
   type BotRules,
   deniedWords,
   denyingRule,
@@ -121,6 +122,68 @@ export { APPROVAL_PATH_MAX_CHARS } from "../text.ts";
 
 /** Claude Code's tool that reads one file, by its absolute `file_path`. */
 const READ_TOOL = "Read";
+
+type Located = {
+  place: AskedPlace;
+  scope?: ReadScope | "once";
+  readFolders?: string[];
+  externalDisk?: true;
+};
+
+/** The worker checks the file anew for every request. A folder above another disk cannot
+ * speak for it. Keep the id at each depth so a replaced parent stops matching too. */
+function scopeForRead(
+  at: string,
+  home: string,
+  bot: string,
+  look: ReturnType<typeof near>,
+): Omit<Located, "place"> {
+  const once = { scope: "once" } as const;
+  const entry = look.entry(at);
+  if (!entry?.isFile?.() || entry.nlink !== 1n) return once;
+  const folder = dirname(at);
+  const id = (path: string) => {
+    const info = look.entry(path);
+    return info && !info.isSymbolicLink() && info.ino > 0n ? `${info.dev}:${info.ino}` : undefined;
+  };
+  const own = id(systemPath(bot, look));
+  if (!own) return once;
+  const readFolders: string[] = [];
+  let sameDisk = true;
+  for (let part = folder; ; part = dirname(part)) {
+    const key = id(part);
+    if (!key || key === own) return once;
+    if (look.entry(part)?.dev !== entry.dev) sameDisk = false;
+    if (sameDisk) readFolders.push(key);
+    if (part === dirname(part)) break;
+  }
+  const homeDisk = look.entry(home)?.dev;
+  if (homeDisk === undefined) return once;
+  if (homeDisk !== entry.dev) return { ...once, externalDisk: true };
+  if (!readFolders.length) return once;
+  const file = { scope: { kind: "read_file", path: at.split(sep).join("/") } } as const;
+  const here = readFolders[0]!;
+  if (readFolders.length === 1 || dirname(folder) === folder) return file;
+  // Compare identities as well as spellings, including an alternate drive name on Windows.
+  for (let part = home; ; part = dirname(part)) {
+    const key = id(part);
+    if (!key || key === here) return file;
+    if (part === dirname(part)) break;
+  }
+  const directlyHome = id(dirname(folder)) === id(home);
+  for (const name of ["Desktop", "Documents", "Downloads", "Library"]) {
+    const standard = join(home, name);
+    const key = id(systemPath(standard, look));
+    if (
+      key === here ||
+      (directlyHome &&
+        ((!key && !look.missing?.(standard)) ||
+          basename(folder).toLowerCase() === name.toLowerCase()))
+    )
+      return file;
+  }
+  return { scope: { kind: "read_folder", path: folder.split(sep).join("/") }, readFolders };
+}
 
 /** What a bot with rules is refused when it changes one of its settings files. */
 const OWN_SETTINGS_BLOCKED: Blocked = {
@@ -286,7 +349,7 @@ const PLACE_OPTIONAL = new Set(["Glob", "Grep"]);
 const SEARCHES = PLACE_OPTIONAL;
 /** A pattern for names alone, at any depth: one with a folder in it can lead somewhere else. */
 const NAMES_ONLY = /^(?:\*\*\/)?(?!.*\.\.)[^/\\{}[\]~:]+$/u;
-/** What ends the part of a pattern that is a path. On Windows `\` parts names, as `/` does. */
+/** What ends the part of a pattern that is a path. On Windows `` parts names, as `/` does. */
 const WILDCARD = sep === "\\" ? /[*?[{]/u : /[*?[{\\]/u;
 /** The whole folders a pattern starts with: behind its last separator may be half a name. */
 const FOLDERS = sep === "\\" ? /^.*[\\/]/su : /^.*\//su;
@@ -302,9 +365,9 @@ const unsigned = (pattern: string): string =>
   (sep === "\\" ? pattern : pattern.replaceAll("\\", ""))
     .replace(/\[(.)-\1\]/gsu, "$1")
     .replace(/[[\]]/gu, "");
-/** What such signs hold: a set in brackets, ended or not, or the character behind a `\`. */
+/** What such signs hold: a set in brackets, ended or not, or the character behind a ``. */
 const HELD = sep === "\\" ? /\[[!^]?\]?[^\]]*/gu : /\\.|\[[!^]?\]?(?:\\.|[^\]\\])*/gsu;
-/** A pattern, or a choice in its braces, that starts with a `\`: where it leads isn't sure. */
+/** A pattern, or a choice in its braces, that starts with a ``: where it leads isn't sure. */
 const SIGNED = sep === "\\" ? undefined : /^\\|[{,]\\/u;
 /**
  * The patterns that `pattern` stands for, each group in braces spelled out; none for too many, or
@@ -1223,7 +1286,7 @@ export class Asks {
     tool: string,
     input: Record<string, unknown>,
     cwd: string | undefined,
-  ): Promise<AskedPlace | undefined> | undefined {
+  ): Promise<Located | undefined> | undefined {
     const folder = this.#folder;
     const search = SEARCHES.has(tool);
     const path = search ? input.path : input.file_path;
@@ -1234,7 +1297,7 @@ export class Asks {
     if (tool === "Glob" && !(typeof input.pattern === "string" && NAMES_ONLY.test(input.pattern)))
       return undefined;
     const readings = pathReadings(path, cwd ?? folder);
-    const found = lookedAtHere((disk): AskedPlace | undefined => {
+    const found = lookedAtHere((disk): Located | undefined => {
       const look = near(folder, disk);
       if (look.others(readings).length > 0) return undefined;
       const [at, ...more] = new Set(readings.map((each) => systemPath(each, look)));
@@ -1251,9 +1314,9 @@ export class Asks {
       if (at.length > APPROVAL_PATH_MAX_CHARS || !isPlainlyShown(at)) return undefined;
       const asGiven = at === path;
       return {
-        ...{ name, folder: folderIn },
-        ...(search && { search }),
-        ...(asGiven && { asGiven }),
+        place: { name, folder: folderIn, ...(search && { search }), ...(asGiven && { asGiven }) },
+        ...(!search &&
+          (asGiven ? scopeForRead(at, home, folder, look) : { scope: "once" as const })),
       };
     }, this.#reach);
     return found.then(
@@ -1490,7 +1553,7 @@ export class Asks {
     const asked = { turnId };
     this.#placing.add(asked);
     // Any other call's card is up at once.
-    const place = looks && (await looks);
+    const { place, scope, readFolders, externalDisk } = (looks && (await looks)) ?? {};
     // Its turn ended meanwhile: no card is left for anyone to answer.
     if (!this.#placing.delete(asked)) return "no";
     // The bot's own words for a command could take back what this says.
@@ -1501,6 +1564,7 @@ export class Asks {
       !there &&
       !ruleAsked &&
       !toolName.startsWith("mcp__") &&
+      toolName !== READ_TOOL &&
       (lasts ?? exact === true);
     const choices = always
       ? [ALLOW_ONCE, ALWAYS_ALLOW, DECLINE_OPTION]
@@ -1529,7 +1593,14 @@ export class Asks {
                   !this.#kept &&
                   !there &&
                   server === undefined &&
-                  !ruleAsked && { exact }),
+                  !ruleAsked &&
+                  (toolName === READ_TOOL
+                    ? {
+                        readScope: scope ?? "once",
+                        ...(readFolders && { readFolders }),
+                        ...(externalDisk && { externalDisk }),
+                      }
+                    : { exact })),
               },
               itemId: toolUseID,
               ...(within !== undefined && { within }),
@@ -2006,6 +2077,7 @@ function approvalAction(
   // A connector's command argument is part of its input. It cannot inherit a saved shell approval.
   if (toolName.startsWith("mcp__")) return { kind: "tool", tool: toolName };
   const exact = { exact: true } as const;
+  if (toolName === READ_TOOL) return { kind: "tool", tool: toolName, ...exact };
   if (typeof input.command === "string" && input.command.trim() !== "") {
     const reason = typeof input.description === "string" ? oneLine(input.description) : "";
     return {

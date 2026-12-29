@@ -5,7 +5,13 @@ import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
-import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import {
+  BOT_MIN_EVERY_MS,
+  nextRun,
+  parseSchedule,
+  shortestGap,
+  type Schedule,
+} from "../checkins/schedule.ts";
 import { cronWords, everyWords, zoneCity } from "../checkins/schedule-words.ts";
 import { soonAfterRun } from "../checkins/bot-changes.ts";
 import { NO_TEAM_FILES, teamChatRefusal, teamRunRefusal } from "../checkins/team-target.ts";
@@ -14,7 +20,7 @@ import { keptFromBot, notSentTo, passGoogleRead } from "../connections/google-mo
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
-import { LAST_SHOWN } from "../tasks/shown.ts";
+import { LAST_SHOWN_AT } from "../tasks/shown.ts";
 import { personBegan, startPastLimit } from "../turns/run-limit.ts";
 import { startPastWeek } from "../turns/week-limit.ts";
 import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
@@ -173,48 +179,30 @@ const whichFile = ({ name, files }: SameName<KnownFile>, zone: string): string =
     .join("; ") +
   ". Ask the person which one to use, then call this again with its id in files.";
 
-/** The names of the files, as the line in the chat gives them. */
-const filesText = (ids: readonly string[], files: readonly KnownFile[]): string =>
-  ids.map((id) => JSON.stringify(shownName(files.find((file) => file.id === id)!.name))).join(", ");
-/**
- * The values a cron field of numbers (minute or hour) takes, from 0 to `max`. A part it cannot read
- * is taken as every value, so the gap it gives is never longer than the real one.
- */
-function fieldValues(field: string, max: number): number[] {
-  const values = new Set<number>();
-  for (const part of field.split(",")) {
-    const match = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
-    if (match === null) return Array.from({ length: max + 1 }, (_, value) => value);
-    const step = Number(match[4] ?? 1);
-    const from = match[2] === undefined ? 0 : Number(match[2]);
-    const to =
-      match[3] !== undefined ? Number(match[3]) : match[2] === undefined || match[4] ? max : from;
-    for (let value = from; value <= Math.min(to, max); value += Math.max(step, 1))
-      values.add(value);
-  }
-  return [...values].sort((a, b) => a - b);
+/** The files a bot's schedule takes, in order, both when it asks and when it writes. */
+export function scheduleFiles(
+  state: StateView,
+  taskId: string,
+  target: unknown,
+  text: unknown,
+  chosen: unknown,
+): KnownFile[] | { refused: string } | { unsure: SameName<KnownFile> } {
+  const ofTeam = target === "one-task" && state.teamDestination(taskId) !== undefined;
+  const inChat = ofTeam || state.chatService(taskId) !== undefined ? [] : state.chatFiles(taskId);
+  const ids = Array.isArray(chosen) ? chosen.map(String) : [];
+  if (ofTeam && ids.length > 0) return { refused: NO_TEAM_FILES };
+  const byId = new Map(inChat.map((file) => [file.id, file]));
+  if (!ids.every((id) => byId.has(id))) return { refused: FILE_NOT_HERE };
+  const named = namedFiles(words(text) ?? "", inChat);
+  const unsure = named.choose.find(({ files }) => !files.some(({ id }) => ids.includes(id)));
+  if (unsure !== undefined) return { unsure };
+  const selected = new Set([...named.uses.map(({ id }) => id), ...ids]);
+  return [...selected].map((id) => byId.get(id)!);
 }
 
-/**
- * The shortest gap between two runs of the schedule on the clock, in any year: from its minute and
- * hour fields for a cron (a change of the clock is left to the check at each fire).
- */
-function shortestGap(schedule: Schedule): number | undefined {
-  if (schedule.kind === "once") return undefined;
-  if (schedule.kind === "every") return schedule.ms;
-  const [minuteField = "*", hourField = "*"] = schedule.expression.split(" ");
-  const minutes = fieldValues(minuteField, 59);
-  const hours = new Set(fieldValues(hourField, 23));
-  const first = minutes[0] ?? 0;
-  const last = minutes.at(-1) ?? 0;
-  let gap = Infinity;
-  for (let index = 1; index < minutes.length; index++) {
-    gap = Math.min(gap, (minutes[index] as number) - (minutes[index - 1] as number));
-  }
-  // From the last minute of an hour to the first of the next, across midnight too.
-  for (const hour of hours) if (hours.has((hour + 1) % 24)) gap = Math.min(gap, 60 - last + first);
-  return gap === Infinity ? undefined : gap * 60_000;
-}
+/** The names of the files, as the line in the chat gives them. */
+const filesText = (files: readonly KnownFile[]): string =>
+  files.map(({ name }) => JSON.stringify(shownName(name))).join(", ");
 
 /**
  * How a line says when a check-in runs, in the words of its card and of Routines. A cron expression
@@ -269,10 +257,9 @@ export function toolView(
       const own = from === undefined ? [botId] : [botId, from, from, from];
       // Each task with the time it is ordered by: its last message's, else its own making.
       const listed = `WITH listed AS (
-          SELECT tasks.id AS id, tasks.rowid AS row_id, last.created_at AS last_at,
-            COALESCE(last.created_at, tasks.created_at) AS sort_at
-          FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
-            AND last.ordinal = ${LAST_SHOWN}
+          SELECT tasks.id AS id, tasks.rowid AS row_id, ${LAST_SHOWN_AT} AS last_at,
+            COALESCE(${LAST_SHOWN_AT}, tasks.created_at) AS sort_at
+          FROM tasks
           WHERE tasks.bot_id = ? AND tasks.archived_at IS NULL
             ${from === undefined ? "" : reached})`;
       const after = before === undefined ? "" : "WHERE sort_at < ? OR (sort_at = ? AND row_id < ?)";
@@ -340,7 +327,7 @@ export function toolView(
     filesHandedIn: (taskId, turnId) =>
       db
         .prepare(
-          `SELECT files.id, files.name, files.type, files.hash,
+          `SELECT files.id, files.name, files.type, files.hash, files.created_at,
              json_extract(messages.file_json, '$.app') AS app,
              json_extract(messages.file_json, '$.updates') AS updates
            FROM messages JOIN files ON files.id = json_extract(messages.file_json, '$.id')
@@ -353,6 +340,7 @@ export function toolView(
           name: String(row.name),
           type: String(row.type),
           hash: String(row.hash),
+          at: Number(row.created_at),
           ...(row.app == null ? {} : { app: String(row.app) }),
           ...(row.updates == null ? {} : { updates: String(row.updates) }),
         })),
@@ -960,20 +948,10 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const body = words(text) ?? "";
     // A name given is checked as every check-in's is; without one, it is made from the text.
     const name = ownCheckInName(command.payload.name, body);
-    // The files of this chat its words name are kept with it. Of a name two files have, the bot
-    // asks the person which, and says it by its id. One whose runs come to a bot team's chat has none.
-    const ofTeam = target === "one-task" && state.teamDestination(task.id) !== undefined;
-    const inChat =
-      ofTeam || state.chatService(task.id) !== undefined ? [] : state.chatFiles(task.id);
-    const chosen = command.payload.files;
-    const ids = Array.isArray(chosen) ? chosen.map(String) : [];
-    if (ofTeam && ids.length > 0) return { refused: NO_TEAM_FILES };
-    if (!ids.every((id) => inChat.some((file) => file.id === id)))
-      return { refused: FILE_NOT_HERE };
-    const named = namedFiles(body, inChat);
-    const unsure = named.choose.find(({ files }) => !files.some(({ id }) => ids.includes(id)));
-    if (unsure !== undefined) return { refused: whichFile(unsure, lineZone(schedule)) };
-    const files = [...new Set([...named.uses.map(({ id }) => id), ...ids])];
+    const selected = scheduleFiles(state, task.id, target, body, command.payload.files);
+    if ("refused" in selected) return selected;
+    if ("unsure" in selected) return { refused: whichFile(selected.unsure, zone) };
+    const files = selected.map(({ id }) => id);
     const payload = { botId: bot.id, name, text: body, schedule, target, files };
     const runsIn = target === "one-task" ? task.id : null;
     const created = createCheckIn(state, { ...command, payload }, newId, "bot", runsIn);
@@ -1003,7 +981,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       `${bot.name} scheduled the routine "${checkIn.name}", ${howOften(schedule)}` +
       `${checkIn.target === "new-task" ? ", each run in a new task" : ""}: ` +
       `"${cutAtWord(oneLine(body), LINE_TEXT_CHARS)}" Its first run is ${first}.` +
-      (files.length === 0 ? "" : ` Uses ${filesText(files, inChat)}.`);
+      (files.length === 0 ? "" : ` Uses ${filesText(selected)}.`);
     const ordinal = (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1;
     const routineMade = {
       checkInId: checkIn.id,
@@ -1324,13 +1302,5 @@ export const TOOL_READERS: Record<string, Reader> = {
       .prepare("SELECT name, type, size, hash FROM files WHERE id = ? AND task_id = ?")
       .get(String(payload.fileId), String(payload.taskId));
     return { value: row ?? null };
-  },
-  "file.used"(db, payload) {
-    const row = db
-      .prepare(
-        "SELECT 1 FROM files WHERE hash = ?1 UNION ALL SELECT 1 FROM check_in_files WHERE hash = ?1",
-      )
-      .get(String(payload.hash));
-    return { value: row !== undefined };
   },
 };
