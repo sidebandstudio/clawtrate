@@ -1865,7 +1865,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const taskId = given.items?.[0]?.taskId;
       const items = given.items && taskId && withCommands(state, taskId, given.items);
       const held: T = items ? { ...given, items } : given;
-      return accountsClosedTo(state, viewer) ? closedHeld(held, state) : held;
+      return viewer.owner ? held : closedHeld(held, state);
     });
     const called = callsFor(open, to);
     const all = called.messages.some(({ change }) => change !== undefined)
@@ -2026,12 +2026,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     return does === undefined ? payload : { ...payload, does };
   };
+  const closesEvent = (event: StoredEvent, to: Connection): boolean =>
+    event.kind === "item.changed"
+      ? !isOwners(to.scopes ?? [], to.deviceId)
+      : saysAccounts(event) && accountsClosed(to);
   /** An event as the connection is sent it: a request's or a message's with its people now. */
   const eventFor = (
     given: StoredEvent,
     to: Connection,
     viewer = eventViewer(given, to),
-    closed = saysAccounts(given) && accountsClosed(to),
+    closed = closesEvent(given, to),
     labels?: ReturnType<typeof whoseMessages>,
   ) => {
     // What a program says of a command is the engine's alone (`checkins/unread.ts`).
@@ -4198,7 +4202,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ? historyFor(answer.value as Parameters<typeof historyFor>[0], connection)
             : teamChat
               ? teamChatFor(answer.value as TeamChat, connection)
-              : frame.kind === "task.item" && accountsClosed(connection)
+              : frame.kind === "task.item" && !isOwners(scopes, deviceId)
                 ? record.view((state) => closedItem(answer.value as { item: WorkItem }, state))
                 : frame.kind === "messages.search"
                   ? foundFor(answer.value as Parameters<typeof foundFor>[0], connection)
@@ -4774,7 +4778,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const viewer = eventViewer(event, connection);
       const { scopes = [], deviceId } = connection;
       const addressed = event.payload.address !== undefined && isOwners(scopes, deviceId);
-      const closed = saysAccounts(event) && accountsClosed(connection);
+      const closed = closesEvent(event, connection);
       const key = `${closed}:${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${connection.drafts}:${connection.briefOutcomes}:${JSON.stringify(viewer)}`;
       // A call's start, and a change of an app's own setting, say whether it is each person's own. A
       // moved bot's line, a page of a moved chat, and why a run didn't start go by who reads them,
