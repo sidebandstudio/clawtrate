@@ -104,7 +104,7 @@ import { BriefReply } from "./brief/BriefReply.tsx";
 import { drawnBrief } from "./brief/words.ts";
 import { RunNow, type RunNowParts } from "./routines/RunNow.tsx";
 import { failedRunOffer } from "./routines/runnable.ts";
-import { awayWords } from "./background-engine.ts";
+import { notRunningWords } from "./background-engine.ts";
 import { clockTime } from "./format.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
@@ -1034,7 +1034,7 @@ function RunEndingCard({
             : RUNS_ON_WORDS.triedLate(
                 clockTime(triedAt),
                 clockTime(at),
-                `${computer} ${awayWords(connection)}`,
+                notRunningWords(connection),
               )}
         </p>
       </div>
@@ -1174,7 +1174,7 @@ function RunEndingCard({
           : RUNS_ON_WORDS.notTriedAt(
               resetTime!,
               run.atReset?.state === "missed"
-                ? `${computer} ${awayWords(connection)}`
+                ? notRunningWords(connection)
                 : withoutApp
                   ? "the app was removed"
                   : run.atReset?.week

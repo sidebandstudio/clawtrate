@@ -117,10 +117,9 @@ export const RUNS_ON_WORDS = {
     `Trying again at ${time}, if ${computer} is awake`,
   /** Under the first of the two messages that then say the same. */
   triedAt: (time: string) => `Tried again at ${time}`,
-  /** "Tried at 8:12 AM. This Mac was asleep at 3:00 AM.": it went late, and why. */
-  triedLate: (went: string, time: string, why: string) =>
-    `Tried at ${went}. ${why.slice(0, 1).toUpperCase()}${why.slice(1)} at ${time}.`,
-  /** `why`: the computer was away, as a routine's missed run says it, or the bot couldn't run. */
+  /** "Tried at 8:12 AM. Clawtrate wasn't running at 3:00 AM.": it went late, and why. */
+  triedLate: (went: string, time: string, why: string) => `Tried at ${went}. ${why} at ${time}.`,
+  /** `why`: Clawtrate wasn't running then (`notRunningWords`), or the bot couldn't run. */
   notTriedAt: (time: string, why: string) => `Not tried again: ${why} at ${time}.`,
   /** Before the sentence that says why, while that still holds the bot. */
   notTried: (time: string) => `Not tried again at ${time}.`,

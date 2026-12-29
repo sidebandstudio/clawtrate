@@ -285,9 +285,11 @@ describe("a message sent again at its plan's reset", () => {
     const inApp = { scopes: ["owner"] };
     const background = { ...inApp, backgroundEngine: { app: "on" } };
     for (const [on, why] of [
-      [inApp, "this Mac was asleep or Clawtrate was closed"],
-      [background, "this Mac was away"],
-      [{ computer: "studio" }, "studio was away"],
+      [inApp, "Clawtrate wasn't running"],
+      [background, "Clawtrate wasn't running"],
+      [{ computer: "this PC" }, "Clawtrate wasn't running"],
+      [{ computer: undefined }, "Clawtrate wasn't running"],
+      [{ computer: "studio" }, "Clawtrate wasn't running on studio"],
     ] as const) {
       const run = { atReset: { at: RESET, state: "missed" as const } };
       const missed = await drawn({ run, now, on: on as unknown as Partial<ConnectionState> });
@@ -315,11 +317,11 @@ describe("a message sent again at its plan's reset", () => {
     expect(past.words()).not.toContain(said);
   });
 
-  it("#7387: one that went late says when, and that the computer was away at its time", async () => {
+  it("#7387: one that went late says when, and that Clawtrate wasn't running at its time", async () => {
     const triedAt = new Date(2026, 11, 15, 8, 12).getTime();
     for (const [on, why] of [
-      [{ scopes: ["owner"] }, "This Mac was asleep or Clawtrate was closed"],
-      [{ computer: "studio" }, "Studio was away"],
+      [{ scopes: ["owner"] }, "Clawtrate wasn't running"],
+      [{ computer: "studio" }, "Clawtrate wasn't running on studio"],
     ] as const) {
       const note = await drawn({
         run: { atReset: { at: RESET, state: "sent", triedAt } },
