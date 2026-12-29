@@ -50,7 +50,7 @@ export const LEAD_WORDS = {
     ask: {
       title: (lead: string) => `Have ${lead} ask you first?`,
       /** `agent`: the one it runs on, once that is known; else only what every agent asks about. */
-      text: (lead: string, agent?: string) =>
+      text: (lead: string, agent?: string | null) =>
         `${permissionScope(lead)} ${lead} asks before it messages a bot, edits a file or ${asksAboutCommands(agent ?? "", !agent)}.`,
     },
   },
