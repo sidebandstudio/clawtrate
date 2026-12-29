@@ -165,6 +165,9 @@ export async function reach(
   if (!refused || known.code === 0) {
     const failure = sshFailure(proof.stderr);
     if (failure.state === "sign-in-failed") {
+      // An agent or a security key may have asked the person, who said no or wasn't there. Another
+      // try would ask again.
+      if (said.includes(SIGNING_FAILED)) return failure;
       const tried = await box.triedKeys(TRUE_COMMAND, callOptions(TRUE_TIMEOUT_MS, signal));
       const locked =
         tried !== null && isWhole(tried) && tried.code === SSH_FAILED && keyLocked(tried.stderr);
@@ -263,6 +266,8 @@ export function sshFailure(stderr: string): ReachFailure {
   return { state: "ssh-failed", ...(lines.includes(SSH_KEY_REFUSED) && { hostKey: true }) };
 }
 
+/** `ssh`'s own words for a key it had, when the agent or the security key didn't sign with it. */
+const SIGNING_FAILED = "sign_and_send_pubkey: signing failed";
 const KEY_ACCEPTED = "debug1: Server accepts key: ";
 /** `ssh` going on to its next key, or its next way of signing in, with nothing sent for the last. */
 const NEXT_TRY =
