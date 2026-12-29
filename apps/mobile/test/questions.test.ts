@@ -21,7 +21,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { approvalCard } from "../../../packages/engine-client/src/fold/cards.ts";
 import { answerTarget } from "../src/question-drafts.ts";
-import { homeModel, taskRows } from "../src/lists.ts";
+import { homeModel, homeWork, taskRows } from "../src/lists.ts";
 import { accessWords, phoneAccess } from "../src/presentation/access.ts";
 import { composerView } from "../src/presentation/composer.ts";
 import { outgoingRow, spokenState, withOutgoing } from "../src/presentation/outbox.ts";
@@ -249,6 +249,58 @@ describe("an engine's question once it is settled (F-113, F-302)", () => {
     });
     // On a gateway the card stays, folded.
     expect(shape(rowsOf(t))).toEqual(["user", "question:turn-1:route", "user", "bot"]);
+  });
+
+  const secret = { ...card().questions[0]!, secret: true } as const;
+
+  it("#6952: an older engine's private answer is neither a message nor a claim about delivery", () => {
+    const older = engineCard({
+      questions: [secret],
+      status: "answered",
+      answers: { route: ["private"] },
+    });
+    const items = [
+      message("user", "answer:turn-1:route", "private", {
+        answers: { id: older.id, question: QUESTION },
+      }),
+    ];
+    expect(rowsOf(transcript({ questions: [older], items }), ENGINE)).toEqual([]);
+  });
+
+  it("#6952: the private question names the person and reports only confirmed delivery, including in VoiceOver", () => {
+    for (const [delivery, words] of [
+      ["sending", "Sam is answering…"],
+      ["unsure", "Sam’s answer may not have arrived."],
+      ["given", "Sam answered."],
+    ] as const) {
+      const asked = engineCard({
+        questions: [secret],
+        status: "answered",
+        delivery,
+        answers: { route: ["private"] },
+        raw: { kind: "question", answeredBy: { name: "Sam" } },
+      });
+      expect(shape(rowsOf(transcript({ questions: [asked] }), ENGINE))).toEqual([
+        "question:turn-1:route",
+      ]);
+      const lines = settledLines(asked, undefined);
+      expect(lines[0]!.answers).toEqual([]);
+      expect(settledSpoken(lines)).toBe(`${QUESTION} ${words}`);
+    }
+  });
+
+  it("#6952: among several questions only a live one can take a private answer", () => {
+    const old = engineCard({ questions: [secret] });
+    const next = engineCard({ id: "next", runId: "new", questions: [secret], createdAt: 20 });
+    const waiting = run("waiting", {
+      id: "new",
+      pendingCards: [{ kind: "question", id: next.id, since: 20 }],
+    });
+    const t = transcript({ questions: [old, next], runs: [run("stopped"), waiting] });
+    expect(cardToShow(t)).toBe(next.id);
+    expect(answerTarget(t, undefined, old.id, null)).toEqual({ card: next, active: true });
+    expect(answerTarget(t, old.id, null, null)).toEqual({ card: next, active: false });
+    expect(answersHere({ ...t, questions: [old] }, ENGINE, OPENED)).toBe(false);
   });
 
   it("skipped or closed, it leaves nothing; still open, it waits at the end", () => {
@@ -812,6 +864,17 @@ describe("rows while a task waits for an answer (F-292)", () => {
     tasksByBot: { otto: tasks },
   });
   const asking: Task = { ...TASK, status: "waiting", waitingFor: "question", waitingSince: 50 };
+
+  it("#6952: Home directs you only to the open question when a previous run left a private one", () => {
+    const old = card({ questions: [{ ...card().questions[0]!, secret: true }] });
+    const next = card({ id: "next", runId: "new" });
+    const chat = transcript({
+      questions: [old, next],
+      runs: [run("stopped"), run("waiting", { id: "new" })],
+    });
+    const work = homeWork({ ...state([asking]), transcripts: { [KEY]: chat } }, {}, new Map());
+    expect(work.needs.map((row) => row.question)).toEqual([next.id]);
+  });
 
   it("the bot's row and the task's row say it waits for you, as the desktop's do", () => {
     const row = homeModel(state([asking]), {}, 100).rows[0]!;

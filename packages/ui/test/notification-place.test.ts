@@ -176,11 +176,15 @@ async function reopened() {
       },
     },
   } as unknown as ClawtrateBridge;
+  let badge = -1;
+  const onUnreadCount = (count: number) => {
+    badge = count;
+  };
   const draw = () =>
     createElement(BridgeProvider, {
       bridge,
       children: createElement(Shell, {
-        ...{ state: now, info: { readOnly: false }, theme: "dark", bubbles: "on" },
+        ...{ state: now, onUnreadCount, info: { readOnly: false }, theme: "dark", bubbles: "on" },
         ...{ onTheme: () => {}, onBubbles: () => {}, onOpenSettings: () => {} },
       } as never),
     });
@@ -192,14 +196,17 @@ async function reopened() {
     });
   });
   end = () => act(async () => tree.unmount());
-  const changed = () => {
-    now = state();
+  const changed = (next = state()) => {
+    now = next;
     for (const listener of listeners) listener(now);
     tree.update(draw());
   };
   await waitUntil(() => asked === 1, "the earlier page to be asked for");
   return {
     chat,
+    state: now,
+    badge: () => badge,
+    show: (next: ClawtrateState) => act(async () => changed(next)),
     replies: (id: string) =>
       act(async () => {
         items = [...items, said(id)];
@@ -237,4 +244,46 @@ it("#6600: with no notification chosen, the earlier messages bring back the line
   expect(chat.shown()).toContain("reply");
   await earlierPage();
   expect(chat.shown()[0]).toBe("earlier-3");
+});
+
+it("#7119: the Dock keeps another computer's unread reply even when its chat key is open here", async () => {
+  const { state, badge, show } = await reopened();
+  expect(badge()).toBe(0);
+  const main = state.tasksByBot.otto![0]!;
+  const reply = { ...main, unread: true };
+  const other = { ...reply, key: "another", sessionId: "another", isMain: false };
+  const here = {
+    id: "here",
+    name: "This Mac",
+    current: true,
+    connected: true,
+    bots: state.bots,
+    tasksByBot: { otto: [main, other] },
+  };
+  const away = {
+    ...here,
+    id: "studio",
+    name: "Studio",
+    current: false,
+    tasksByBot: { otto: [reply, other] },
+  };
+  const windowOn = (front: "here" | "studio", connected: boolean) => ({
+    ...state,
+    botHomeId: front,
+    tasksByBot: front === "studio" ? away.tasksByBot : here.tasksByBot,
+    botHomes: [
+      { ...here, current: front === "here" },
+      { ...away, current: front === "studio", connected },
+    ],
+  });
+  // One other chat here, plus both chats there. Both bots and both pairs of chats share ids.
+  await show(windowOn("here", true));
+  expect(badge()).toBe(3);
+  await show(windowOn("here", false));
+  expect(badge()).toBe(1);
+  // Opening Studio reads its main chat. Each computer still has one other unread chat.
+  await show(windowOn("studio", true));
+  expect(badge()).toBe(2);
+  await show(windowOn("studio", false));
+  expect(badge()).toBe(1);
 });

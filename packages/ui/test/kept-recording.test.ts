@@ -5,6 +5,7 @@ import {
   MAX_RECORDING_MS,
   RECORDING_KEPT,
   scriptedSpeech,
+  type BridgeCommand,
   type ClawtrateBridge,
   type SpeechServices,
   type SpeechStep,
@@ -12,12 +13,15 @@ import {
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
+import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import type { CallScope } from "../src/Call.tsx";
 import { Composer } from "../src/Composer.tsx";
 import { DICTATION_WORDS } from "../src/dictation.ts";
 import { followUnsent } from "../src/unsent-here.ts";
-import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
+import { SECRET_WORDS } from "../src/secret-draft.ts";
+import { act, create, setUpRailWorld, storage, textOf, type Renderer } from "./rail-harness.ts";
 
 const calling = vi.hoisted(() => ({ scope: null as unknown }));
 vi.mock("../src/Call.tsx", async (original) => ({
@@ -39,16 +43,54 @@ const REFUSED: SpeechStep[] = [
   { after: 0, event: { kind: "failed", message: "Couldn’t reach OpenAI.", kept: true } },
 ];
 
+const event = (sequence: number, kind: string, payload: object) =>
+  ({
+    ...{ sequence, eventId: `e${sequence}`, commandId: `c${sequence}`, taskId: "beds" },
+    ...{ kind, payload, occurredAt: sequence },
+  }) as never;
+/** The bot at work, before it asks. */
+const WORKING = applyEvents(
+  fromSnapshot({
+    ...{ t: "task.snapshot", taskId: "beds", sequence: 0, earlier: false },
+    task: { id: "beds", botId: "ada", title: "Garden", status: "waiting", waitingFor: "question" },
+    ...{ messages: [], turns: [], items: [], requests: [] },
+  } as never),
+  [
+    event(1, "message.sent", {
+      ...{ messageId: "m1", role: "person", text: "Hi", ordinal: 1, startsTurn: "u1" },
+    }),
+    event(2, "turn.began", { turnId: "u1", canSteer: false }),
+  ],
+);
+type Chat = typeof WORKING;
+const asks = (requestId: string, secret: boolean, at = 3) =>
+  event(at, "request.changed", {
+    ...{ turnId: "u1", requestId, kind: "question", prompt: "Which key?" },
+    ...{ options: [], status: "open", ...(secret && { secret }) },
+  });
+const ELSEWHERE = event(4, "request.answered", {
+  ...{ turnId: "u1", requestId: "q1", answer: { text: "Another one" } },
+});
+
 let worlds = 0;
 /** A window with one composer at a time, for the task named, on a host that listens with OpenAI. */
 function world({
   finish = REFUSED,
   again = [WORDS],
+  chat,
 }: {
   finish?: readonly SpeechStep[];
   /** What comes of each Try again, in turn. */
   again?: readonly (readonly SpeechStep[])[];
+  /** What is in the chat `beds`, on an engine. */
+  chat?: Chat;
 } = {}) {
+  const sent: BridgeCommand[] = [];
+  const connection = {
+    ...{ ...initialState.connection, gatewayId: "here", target: 1, connectedAt: 9 },
+    ...{ status: "connected", engine: true, canAnswer: true, canOperate: true },
+  };
+  const state = chat ? ({ ...initialState, connection } as typeof initialState) : initialState;
   const answers = [...again];
   const number = ++worlds;
   const source = scriptedSpeech([{ after: 0, event: { kind: "ready" } }], {
@@ -84,10 +126,13 @@ function world({
     disconnect: async () => null,
   };
   const bridge = {
-    getState: () => initialState,
+    getState: () => state,
     subscribe: () => () => {},
     send: async () => {},
-    invoke: async () => null,
+    invoke: async (command: BridgeCommand) => {
+      if (/^(answerQuestion|sendMessage|createTask)$/.test(command.type)) sent.push(command);
+      return null;
+    },
     info: { kind: "desktop", version: "0.0.0-test" },
     speech: source,
   } as unknown as ClawtrateBridge;
@@ -102,7 +147,7 @@ function world({
         gateway: `engine:${number}`,
         gatewayId: "here",
         taskKey: task,
-        transcript: undefined,
+        transcript: chat && task === "beds" ? transcriptOf(task, chat, 50) : undefined,
         connected: true,
         notesHost: {},
         notices: [],
@@ -144,8 +189,42 @@ function world({
         tree = create(draw(task));
       }),
     go: (task: string) => act(() => tree.update(draw(task))),
+    sent,
+    /** What is in the chat is `now` from here on. */
+    async tell(now: Chat) {
+      chat = now;
+      await act(() => tree.update(draw("beds")));
+      await run(5);
+    },
+    async enter(keys: object = {}) {
+      const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange() {} };
+      const at = { preventDefault() {}, stopPropagation() {}, currentTarget, nativeEvent: {} };
+      const field = found("composer-input")!.props as { onKeyDown(event: object): void };
+      await act(() => field.onKeyDown({ ...at, key: "Enter", ...keys }));
+      await run(5);
+    },
+    /** Discard while it listens. */
+    async giveUp() {
+      const [button] = found("dictation")!.findAll(
+        ({ type, props }) =>
+          type === "button" &&
+          (props["aria-label"] === DICTATION_WORDS.discard ||
+            props.children === DICTATION_WORDS.discard),
+      );
+      await act(() => (button!.props.onClick as () => void)());
+      await run(5);
+    },
+    /** Dictate on this Mac, given up, while the recording waits; then its own service again. */
+    async listenHere() {
+      await this.choose("device");
+      await this.press("dictate");
+      expect(source.listens).toBeGreaterThan(1);
+      await this.giveUp();
+      await this.choose("openai");
+    },
     /** The recording outlives a composer: the next world begins without one. */
     async close() {
+      if (found("dictation")) await this.giveUp();
       if (found("dictate-discard")) await press("dictate-discard");
       await act(() => tree.unmount());
     },
@@ -443,4 +522,93 @@ describe("a recording that waits", () => {
     expect(textOf(at.found("dictation-time")!)).toBe("9:59");
     await at.close();
   });
+});
+
+describe("what a recording was said for", () => {
+  const SAID = "Water bed 3.";
+  const SECRET = applyEvents(WORKING, [asks("q1", true)]);
+  type World = ReturnType<typeof world>;
+  /** What happens between the recording and the Try again that brings its words. */
+  const between: [string, (at: World) => Promise<void>][] = [
+    ["nothing else", async () => {}],
+    ["a Dictate on this Mac", (at) => at.listenHere()],
+    [
+      "a Dictate on this Mac, another chat and one more",
+      async (at) => {
+        await at.listenHere();
+        await at.go("roses");
+        await at.go("beds");
+        await at.listenHere();
+      },
+    ],
+    [
+      "another try that failed and a Dictate on this Mac",
+      async (at) => {
+        await at.press("dictate-again");
+        await at.listenHere();
+      },
+    ],
+  ];
+  const tries = (name: string) => (name.startsWith("another try") ? [REFUSED, WORDS] : [WORDS]);
+
+  it.each(between)(
+    "#7104: a recording for a secret answer stays one once its question has closed, after %s",
+    async (name, happens) => {
+      for (const next of [[], [asks("q2", false, 5)], [asks("q2", true, 5)]]) {
+        storage.clear();
+        const at = world({ chat: SECRET, again: tries(name) });
+        await at.open();
+        await at.fail();
+        await at.tell(applyEvents(SECRET, [ELSEWHERE, ...next]));
+        await happens(at);
+        await at.press("dictate-again");
+        expect(at.text()).toBe(SAID);
+        expect(textOf(at.found("secret-stays")!)).toContain(SECRET_WORDS.closed.title);
+        for (const keys of [{}, { altKey: true }, { shiftKey: true, metaKey: true, ctrlKey: true }])
+          await at.enter(keys);
+        expect([at.sent, at.text()]).toEqual([[], SAID]);
+        expect(JSON.stringify([...storage])).not.toContain(SAID);
+        await at.close();
+        expect(JSON.stringify([...storage])).not.toContain(SAID);
+      }
+    },
+  );
+
+  it.each(between)(
+    "#7104: a recording for a secret answer goes to its question while that is open, after %s",
+    async (name, happens) => {
+      storage.clear();
+      const at = world({ chat: SECRET, again: tries(name) });
+      await at.open();
+      await at.fail();
+      await happens(at);
+      await at.press("dictate-again");
+      expect(JSON.stringify([...storage])).not.toContain(SAID);
+      await at.enter();
+      expect(at.sent).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
+      await at.close();
+    },
+  );
+
+  it.each(
+    between.flatMap(([name, happens]) =>
+      [true, false].map((secret) => ({ name, happens, secret })),
+    ),
+  )(
+    "#7104: a recording said as a message stays one when a question comes (secret: $secret), after $name",
+    async ({ name, happens, secret }) => {
+      storage.clear();
+      const at = world({ chat: WORKING, again: tries(name) });
+      await at.open();
+      await at.fail();
+      await at.tell(applyEvents(WORKING, [asks("q1", secret)]));
+      await happens(at);
+      await at.press("dictate-again");
+      expect(at.text()).toBe(SAID);
+      expect(JSON.stringify([...storage])).toContain(SAID);
+      await at.enter();
+      expect(at.sent).toMatchObject([{ type: "sendMessage", text: SAID }]);
+      await at.close();
+    },
+  );
 });
