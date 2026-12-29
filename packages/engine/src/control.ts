@@ -54,6 +54,7 @@ export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>
   status: CONTROL_DEADLINE_MS * 2,
   "administrator-challenge": CONTROL_DEADLINE_MS * 2,
   "administrator-mark": CONTROL_DEADLINE_MS * 2,
+  "mark-proof": CONTROL_DEADLINE_MS * 2,
   "sharing-off": CONTROL_DEADLINE_MS * 2,
   "lan-on": CONTROL_DEADLINE_MS * 2,
   "lan-off": CONTROL_DEADLINE_MS * 2,
