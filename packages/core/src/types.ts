@@ -2717,6 +2717,7 @@ export type ClawtrateState = {
   botTeams?: BotTeam[];
   /** On an engine that keeps them, the apps this person may see (`apps.ts`), in the order they were made. */
   apps?: AppSummary[];
+  removedAppsWithoutBot?: true;
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**

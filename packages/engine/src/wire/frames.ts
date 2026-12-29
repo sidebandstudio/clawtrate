@@ -4643,6 +4643,7 @@ export interface Shell {
   botTeams?: ShellBotTeam[];
   /** The apps, in the order they were made, to a client that follows the shell with `apps`. */
   apps?: AppSummary[];
+  removedAppsWithoutBot?: true;
   /** The running import's counts, while one runs. */
   import?: ShellImport;
   /** Every subscription, the defaults first, with the limits each last reported. */

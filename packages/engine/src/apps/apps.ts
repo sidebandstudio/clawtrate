@@ -1047,6 +1047,13 @@ export function leaveBotApps(db: DatabaseSync, botId: string): void {
   db.prepare("DELETE FROM app_access WHERE bot_id = ?").run(botId);
 }
 
-/** The apps in use, for the shell. */
-export const shellApps = (db: DatabaseSync): AppSummary[] =>
-  stmt(db, `SELECT ${SUMMARY} ${IN_USE} ORDER BY apps.rowid`).all().map(toSummary);
+// First-bot setup must leave a way back to Recently deleted even when the library is empty.
+export function shellApps(db: DatabaseSync) {
+  const rows = stmt(
+    db,
+    `SELECT ${SUMMARY}, apps.removed_at ${VISIBLE}
+     AND (apps.removed_at IS NULL OR bots.id IS NULL) ORDER BY apps.rowid`,
+  ).all();
+  const apps = rows.filter((row) => row.removed_at === null).map(toSummary);
+  return { apps, ...(apps.length < rows.length && { removedAppsWithoutBot: true as const }) };
+}

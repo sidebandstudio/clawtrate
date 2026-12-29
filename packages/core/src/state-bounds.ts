@@ -2930,6 +2930,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       ),
     }),
   ),
+  removedAppsWithoutBot: FLAG,
   apps: list(
     MAX_APPS,
     object<AppSummary>()({

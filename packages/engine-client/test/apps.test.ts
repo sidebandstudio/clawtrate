@@ -248,6 +248,12 @@ describe("apps, against an engine", () => {
     expect(await me.apply({ type: "exportApp", ...on(me, appId) })).toMatchObject({
       records: [{ id: page.ids()[0], values: { reps: 5 } }],
     });
+    await me.apply({ type: "removeApp", ...on(me, appId) });
+    await until(phone.client, (state) => state.removedAppsWithoutBot);
+    expect(phone.client.state.apps).toEqual([]);
+    await phone.apply({ type: "restoreApp", ...on(phone, appId) });
+    expect(phone.client.state.removedAppsWithoutBot).toBeUndefined();
+    expect(app(phone, appId)?.botId).toBe("");
   });
 
   it("#6634: using a version reloads older sets with the new default and keeps omitted field settings", async () => {

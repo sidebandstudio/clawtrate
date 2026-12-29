@@ -1200,7 +1200,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // Settings can be opened there too: it offers nothing of the engine's to change.
         ...{ cantMakeBots: true, cantRunComputer: true, ownersAlone: true },
       };
-    const { connections: accounts, bots: all, tasks, botTeams, apps, ...shared } = shell;
+    const {
+      connections: accounts,
+      bots: all,
+      tasks,
+      botTeams,
+      apps,
+      removedAppsWithoutBot,
+      ...shared
+    } = shell;
     const managing = seesMachines(connection);
     // Every bot of this shell goes by one answer of each program here, read once.
     const canAsk = managing ? options.canAsk?.() : undefined;
@@ -1278,6 +1286,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(connection.apps &&
           apps && {
             apps: connection.appsStay ? apps : apps.filter((app) => app.botId),
+            ...(connection.appsStay && removedAppsWithoutBot && { removedAppsWithoutBot }),
           }),
         // Each subscription with its own sign-in, from the looks of it alone.
         // How much of each is used isn't a Member's to see.
