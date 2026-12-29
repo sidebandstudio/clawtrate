@@ -539,16 +539,53 @@ describe("the entries an earlier start left waiting", () => {
     expect([...kept]).toEqual(waiting);
   });
 
-  it("#7832: what was set on a page saved as an app waits until it is opened", async () => {
-    values = [["a", "1"]];
-    const app = await open();
-    go(false);
-    app.session.open(() => {}).receive({ kept: [["a", "2"]] });
-    app.stop();
-    go(true);
-    sent = [];
+  it("#7832: a whole page from an older app waits until it is opened", async () => {
+    const entry = { id: "old", pairing, change: { values: [["a", "2"]] }, refused: null };
+    kept.set(`clawtrate.app-writes.eng.${id}:old`, JSON.stringify(entry));
     await sendKeptEntries(bridge);
     expect(sent).toEqual([]);
     expect(kept.size).toBe(1);
   });
+
+  it("#7032: a refused page edit stays held after a restart", async () => {
+    const change = { before: [["a", "1"]], values: [["a", "2"]] };
+    const entry = { id: "held", pairing, change, refused: "Changed." };
+    kept.set(`clawtrate.app-writes.eng.${id}:held`, JSON.stringify(entry));
+    await sendKeptEntries(bridge);
+    expect(sent).toEqual([]);
+    expect([...kept.values()]).toEqual([JSON.stringify(entry)]);
+  });
+
+  it.each([1, 2])(
+    "#7032: an offline page edit and undo go in order under their original ids (%i windows)",
+    async (windows) => {
+      values = [["a", "1"]];
+      const app = await open();
+      await settled();
+      go(false);
+      const frame = app.session.open(() => {});
+      const changed = [["a", "2"]];
+      frame.receive({ kept: changed });
+      frame.receive({ kept: values });
+      app.stop();
+      const [first, second] = [...kept];
+      kept.clear();
+      for (const [key, value] of [second!, first!]) kept.set(key, value);
+      go(true);
+      sent = [];
+      const senders = [sendKeptEntries];
+      if (windows === 2) {
+        vi.resetModules();
+        senders.push((await import("../src/apps/open-apps.ts")).sendKeptEntries);
+      }
+      await Promise.all(senders.map((send) => send(bridge)));
+      const writes = sent.filter((command) => command.type === "setAppValues");
+      expect([...new Map(writes.map((write) => [write.writeId, write])).values()]).toMatchObject([
+        { writeId: first![0].split(":")[1], was: values, set: changed },
+        { writeId: second![0].split(":")[1], was: changed, set: values },
+      ]);
+      expect(kept.size).toBe(0);
+      if (windows === 1) expect(writes).toHaveLength(2);
+    },
+  );
 });

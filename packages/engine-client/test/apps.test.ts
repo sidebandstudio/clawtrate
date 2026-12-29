@@ -645,6 +645,7 @@ describe("apps, against an engine", () => {
     const saved = async () => (await me.apply({ type: "readApp", ...on(me, appId) })).values;
     expect(await saved()).toEqual([]);
     expect(session.values()).toEqual(mine);
+    expect(session.state.review?.canRetry).toBe(false);
     old = false;
     other.sockets.at(-1)!.socket.close();
     await vi.waitFor(() => expect(session.state.connected).toBe(false));
@@ -652,6 +653,7 @@ describe("apps, against an engine", () => {
     await vi.waitFor(() =>
       expect(session.state.connected && session.state.review?.canRetry).toBe(true),
     );
+    expect(session.state.why).toBeNull();
     session.retry(session.state);
     await vi.waitFor(async () => expect(await saved()).toEqual(mine));
   });

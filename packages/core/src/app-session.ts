@@ -186,6 +186,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   const latest = writes.at(-1)?.change;
   let values = options.values && latest && "values" in latest ? latest.values : savedValues;
   let connected = false;
+  let needsPageUpdate = false;
   let closed = false;
   let loaded = false;
   let failed = false;
@@ -207,7 +208,12 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   let state = stateNow();
 
   function waiting(write: Write) {
-    return held(write) || (write.stands === "queued" && (!connected || failed || reading || asked));
+    // A saved page reads between writes. The restart sender must wait for the rest of the queue.
+    return (
+      held(write) ||
+      (write.stands === "queued" &&
+        (!connected || failed || (!options.values && (reading || asked))))
+    );
   }
   function replacement(change: PageChange) {
     // A whole page from an older app has no comparison. Only an explicit retry can replace it.
@@ -219,12 +225,19 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     const stalled = writes.filter(waiting);
     const one =
       stalled.find(retryable) ?? stalled.find((write) => write.stands === "held") ?? stalled[0];
+    const update = one && "values" in one.change && needsPageUpdate;
     const page =
-      one && "values" in one.change && one.refused !== null && one.refused !== PAGE_ENGINE_UPDATE
+      one &&
+      "values" in one.change &&
+      !update &&
+      one.refused !== null &&
+      one.refused !== PAGE_ENGINE_UPDATE
         ? one.change
         : null;
     const next = page && replacement(page);
     let why = pageError ?? one?.refused ?? null;
+    if (update) why = PAGE_ENGINE_UPDATE;
+    else if (connected && why === PAGE_ENGINE_UPDATE) why = null;
     if (page && !page.before) why = "This change was made in an older version of Clawtrate.";
     if (page && !next) why = APP_VALUES_BAD;
     return {
@@ -235,7 +248,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       ...(one && {
         review: {
           id: one.id,
-          canRetry: !reading && !asked && retryable(one) && (!page || !!next),
+          canRetry: !update && !reading && !asked && retryable(one) && (!page || !!next),
           ...(next && { page: { before: savedValues, values: next } }),
           items:
             "ops" in one.change
@@ -611,6 +624,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         connection.status === "connected" &&
         connection.gatewayId === gatewayId &&
         apps !== undefined;
+      if (here) needsPageUpdate = connection.pageEdits === false;
       const app = here ? apps.find(({ id }) => id === appId) : undefined;
       if (here && app === undefined) return end();
       if (

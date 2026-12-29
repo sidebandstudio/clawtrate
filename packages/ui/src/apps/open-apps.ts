@@ -4,6 +4,7 @@
 import {
   countStoredAppWrites,
   createAppSession,
+  hasQueuedAppWrites,
   MAX_APP_WRITES,
   type AppLink,
   type AppSession,
@@ -251,17 +252,10 @@ async function readApp(
 function leftToSend(name: string, pairing: string): boolean {
   const already = open.get(name);
   if (already && already.session.state.status !== "closed") return false;
-  const kept = JSON.parse(storeOf(name).read() ?? "[]") as {
-    change?: { ops?: unknown };
-    refused?: unknown;
-    pairing?: unknown;
-  }[];
-  return (
-    // Someone else may have used this engine here before. And a page's values are one whole set:
-    // an old one waits until the person opens the page.
-    kept.every((entry) => entry.pairing === pairing && entry.change?.ops !== undefined) &&
-    kept.some(({ refused }) => typeof refused !== "string")
-  );
+  const kept = storeOf(name).read();
+  if (!kept || !hasQueuedAppWrites(kept)) return false;
+  // Someone else may have used this engine here before.
+  return JSON.parse(kept).every((entry: { pairing?: unknown }) => entry.pairing === pairing);
 }
 
 /** Settles once nothing of the app is on its way: all is in, was refused, or waits for the engine. */
