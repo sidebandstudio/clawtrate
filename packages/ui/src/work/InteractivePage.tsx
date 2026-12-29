@@ -71,6 +71,7 @@ import {
   type PagePart,
   type PartPlace,
 } from "./page-edits.ts";
+import { OFFERS_SAVE_AS_APP } from "./save-as-app.ts";
 import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
 
 /**
@@ -444,6 +445,7 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
   useEditsTick();
   const othersChat = useContext(CardEnvContext)?.othersChat;
   const keepsApps =
+    OFFERS_SAVE_AS_APP &&
     connection.apps === true &&
     connection.status === "connected" &&
     connection.canManage &&
@@ -475,6 +477,7 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
       latest={versions.at(-1)?.artifactId ?? null}
       transcript={transcript}
       revises={connection.pageRevisions === true}
+      hasApps={connection.apps === true}
       {...(keepsApps && !props.onStop && { onSaveAsApp: saveAsApp })}
     />
   );
@@ -544,6 +547,7 @@ function PageSheet({
   latest,
   transcript,
   revises,
+  hasApps,
   onSaveAsApp,
   ...tools
 }: {
@@ -560,6 +564,8 @@ function PageSheet({
   transcript: Transcript | undefined;
   /** The engine gives a bot the page its edits are for. Without that they can't be applied. */
   revises: boolean;
+  /** The engine has apps. Without them one saved as an app has nowhere to open. */
+  hasApps: boolean;
   /** Makes an app of a version. */
   onSaveAsApp?: (version: string) => Promise<unknown>;
 } & PageTools) {
@@ -660,7 +666,8 @@ function PageSheet({
   const title = titleOf(shownFile);
   const version = shownFile.artifactId;
   // The first version saved is drawn as its app; this is one of the others.
-  const appId = [...earlier, file].find((each) => each.artifactId === version)?.app;
+  const savedAs = [...earlier, file].find((each) => each.artifactId === version)?.app;
+  const appId = hasApps ? savedAs : undefined;
   const result = version === null ? undefined : pageResult(taskKey, version);
   const live = useLiveFrame((visible || expanded) && drawn !== null, expanded, true);
   const inline = useRef<HTMLDivElement>(null);
@@ -680,6 +687,7 @@ function PageSheet({
   // A pick puts the person in the note field, also when it changes nothing: what they type next
   // goes on in the note they were writing.
   const field = useRef<HTMLTextAreaElement>(null);
+  const markButton = useRef<HTMLButtonElement>(null);
   const [picks, setPicks] = useState(0);
   useEffect(() => {
     if (picks > 0) field.current?.focus({ preventScroll: true });
@@ -828,6 +836,7 @@ function PageSheet({
               )}
               {editable && revises && live && drawn !== null && (
                 <button
+                  ref={markButton}
                   type="button"
                   className="icon-button"
                   aria-pressed={marking}
@@ -835,6 +844,13 @@ function PageSheet({
                   title={marking ? PAGE_EDIT_WORDS.done : PAGE_EDIT_WORDS.mark}
                   disabled={run !== null}
                   onClick={() => (marking ? markOff() : setMarking(true))}
+                  onKeyDown={(event) => {
+                    if (!marking || event.key !== "Escape") return;
+                    // Only marking ends: an expanded page stays open.
+                    event.preventDefault();
+                    event.stopPropagation();
+                    markOff();
+                  }}
                 >
                   <EditIcon aria-hidden="true" />
                 </button>
@@ -917,9 +933,10 @@ function PageSheet({
                             part.at ? [{ key: id, id: part.id, ...part.at }] : [],
                           )}
                         onClose={() => {
-                          // While marking, Escape closes the note first, as it does in its field.
+                          // While marking, Escape closes an empty note first, as it does in its field.
                           if (!marking) setExpanded(false);
-                          else if (note && version !== null) dropDraft(version);
+                          else if (note && version !== null && note.text.trim() === "")
+                            dropDraft(version);
                           else markOff();
                         }}
                         onHeight={setHeight}
@@ -978,6 +995,12 @@ function PageSheet({
                   onWrite={(text) => writeDraft(version, text)}
                   onAdd={() => addDraft(version)}
                   onCancel={() => dropDraft(version)}
+                  onEscape={() => {
+                    // Onto the button that ends marking, where the next Escape does that.
+                    field.current?.blur();
+                    dropEmptyDraft(version);
+                    markButton.current?.focus({ preventScroll: true });
+                  }}
                 />
               )}
             </div>

@@ -24,6 +24,7 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  pictureOnly,
   settingsPage,
   settle,
   SIZES,
@@ -295,6 +296,17 @@ async function listed(page: Page, names: string[]) {
       ],
     }));
   }, names);
+}
+
+/** The bot list with these bots too, each with its label. */
+async function named(page: Page, bots: { id: string; name: string; theme: string | null }[]) {
+  await page.evaluate((bots) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: [...state.bots, ...bots.map((bot) => ({ ...state.bots[0]!, ...bot }))],
+    }));
+  }, bots);
 }
 
 const OC_CLAWTRATE = "openclaw-1123456789abcdef";
@@ -1109,6 +1121,61 @@ for (const theme of ["dark", "light"] as const) {
           await expect(opened.getByTestId("bring-here")).not.toContainText("read");
           await expect(opened.getByRole("button", { name: /^Try again/ })).toHaveCount(0);
         });
+
+        test("#6690: a bot whose name is taken stays separate, by its label before and after", async ({
+          page,
+        }) => {
+          const label = "From OpenClaw";
+          const opened = await choose(page, theme, [
+            { ...FOUR[0]!, namesakeLabel: label },
+            ...FOUR.slice(1),
+          ]);
+          await named(page, [{ id: "otto", name: "Otto", theme: null }]);
+          await expect(opened.getByTestId("bring-separate")).toHaveText([
+            "You already have a bot named Otto. This one stays separate, labeled From OpenClaw.",
+          ]);
+          await expect(opened.getByRole("checkbox", { name: "Otto" })).toHaveAccessibleDescription(
+            /This one stays separate/,
+          );
+          await picture(page, name("same-name"));
+
+          await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
+          await running(page, RUNNING);
+          await expect(opened.getByRole("heading", { name: "Bringing 4 bots over" })).toBeVisible();
+          await named(page, [{ id: "otto-2", name: "Otto", theme: label }]);
+          await answers(page, {
+            importResult: {
+              ...DONE,
+              bots: DONE.bots.map((each, at) => (at === 0 ? { ...each, botId: "otto-2" } : each)),
+            },
+          });
+          await running(page, null);
+          await expect(opened.getByRole("heading", { name: "4 bots are here" })).toBeVisible();
+          await expect(opened.getByTestId("bring-separate")).toHaveText([
+            "Separate from your other Otto, labeled From OpenClaw.",
+          ]);
+          await picture(page, name("same-name-here"));
+          // The bots list keeps telling them apart.
+          if (size.name === "1440")
+            await expect(page.locator(".bot-label", { hasText: label })).toHaveCount(1);
+        });
+
+        test("#6690: brought over again, the row names the bot of the two it goes to", async ({
+          page,
+        }) => {
+          // Wren is new: with nothing new found, the first run offers nothing to bring over.
+          const again = [{ ...AGAIN[0]!, botId: "otto-2" }, AGAIN[2]!];
+          const opened = await choose(page, theme, again);
+          await named(page, [
+            { id: "otto", name: "Otto", theme: null },
+            { id: "otto-2", name: "Otto", theme: "From OpenClaw" },
+          ]);
+          await expect(opened.getByTestId("bring-bot")).toHaveText([
+            /Already here as Otto · From OpenClaw · 6 new chats/,
+            /New · 3 chats · 1 skill/,
+          ]);
+          await expect(opened.getByTestId("bring-separate")).toHaveCount(0);
+        });
       }
 
       test("6: what stayed behind, in plain groups", async ({ page }) => {
@@ -1663,6 +1730,48 @@ for (const theme of ["dark", "light"] as const) {
         await line.scrollIntoViewIfNeeded();
         await picture(page, name("conversation"));
       });
+
+      if (theme === "dark")
+        test("#6695: a chat outside Main says where it came from and that its bot can read it", async ({
+          page,
+        }) => {
+          await openFixture(page, OPEN, theme);
+          await onEngine(page);
+          await page.evaluate((task) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state: ClawtrateState) => {
+              const transcript = state.transcripts[task]!;
+              const at = (transcript.items.at(-1)?.timestamp ?? 0) + 60_000;
+              const line = {
+                id: "fresh-start",
+                role: "system" as const,
+                timestamp: at,
+                blocks: [],
+                model: null,
+                messageId: "fresh-start",
+                engineLine: {
+                  kind: "fresh-start" as const,
+                  product: "openclaw" as const,
+                  at,
+                },
+              };
+              return {
+                ...state,
+                transcripts: {
+                  ...state.transcripts,
+                  [task]: { ...transcript, items: [...transcript.items, line] },
+                },
+              };
+            });
+          }, TASK);
+          const line = page.getByTestId("fresh-start");
+          await expect(line).toContainText("Brought over from OpenClaw on");
+          await expect(line).toContainText("Otto can read these messages when you ask.");
+          await expect(line.getByRole("button")).toHaveCount(0);
+          await line.scrollIntoViewIfNeeded();
+          await settle(page);
+          await pictureOnly(page).toHaveScreenshot(name("conversation-read"));
+        });
     });
   }
 }

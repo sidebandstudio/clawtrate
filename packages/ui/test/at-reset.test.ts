@@ -1,16 +1,19 @@
 // The person's message that stopped on a used-up plan, sent again at its reset: the button on the
 // used-up card, the waiting line with Cancel, and what the chat says after.
+import "./english-times.ts";
 import {
   emptyActivity,
   initialState,
   newRun,
   type Bot,
+  type BotWeek,
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
   type Run,
   type Transcript,
+  type WeekLimit,
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -45,24 +48,47 @@ type Given = {
   item?: object;
   later?: Run[];
   now?: number;
-  refuse?: string;
+  refuse?: string | Error;
   /** Another plan the bot can move to, and whether it has. */
   other?: "there" | "moved";
+  /** The bot's weekly limit, and its week as the engine counts it; null for one not read. */
+  limit?: WeekLimit | null;
+  /** The plan isn't marked used up any more. */
+  back?: boolean;
+  week?: Partial<BotWeek> | null;
+  /** On OpenCode, its free models used up: the model its bot has now, and the chat's own if any. */
+  openCode?: { model: string; chats?: string };
 };
 
 /** How the run ended, as the chat draws it, at `now`. */
-async function drawn({ run: more, on, item, later = [], now = NOW, refuse, other }: Given = {}) {
+async function drawn(given: Given = {}) {
+  const {
+    run: more,
+    on,
+    item,
+    later = [],
+    now = NOW,
+    refuse,
+    other,
+    limit,
+    back,
+    week = null,
+    openCode,
+  } = given;
   vi.useFakeTimers({ now });
   onTestFinished(() => void vi.useRealTimers());
-  const run = { ...failed, ...more };
+  const free = openCode && { error: { ...error, subscription: "opencode", free: true as const } };
+  const run = { ...failed, ...free, ...more } as Run;
+  const mine = limit === undefined ? bot : { ...bot, weekLimit: limit };
   const here = { ...connection, ...on };
   const transcript = {
     ...emptyActivity,
     sessionKey: "chat-1",
     items: [{ id: "m1", role: "user", timestamp: 9, blocks: [], model: null, ...item }],
-    ...{ runs: [run, ...later], outbox: [] },
+    ...{ runs: [run, ...later], outbox: [], status: "ready" },
   } as unknown as Transcript;
-  const account = { id: "claude:claude", subscription: "claude", provider: "claude", label: null };
+  const agent = openCode ? "opencode" : "claude";
+  const account = { id: `${agent}:${agent}`, subscription: agent, provider: agent, label: null };
   const work = {
     ...{ ...account, id: "claude:work", subscription: "work", label: "Work" },
     status: "ok" as const,
@@ -70,18 +96,21 @@ async function drawn({ run: more, on, item, later = [], now = NOW, refuse, other
   const state = {
     ...initialState,
     connection: here,
-    bots: [bot],
+    bots: [mine],
     accounts: {
       ...initialState.accounts,
-      accounts: [{ ...account, out: { until: RESET } }, ...(other ? [work] : [])],
+      accounts: [{ ...account, ...(!back && { out: { until: RESET } }) }, ...(other ? [work] : [])],
       bindings: [
         {
-          ...{ botId: "ada", provider: "claude", model: "default" },
+          ...{ botId: "ada", provider: agent, model: openCode?.model ?? "default" },
           account: other === "moved" ? work.id : account.id,
         },
       ],
     },
     transcripts: { "chat-1": transcript },
+    ...(openCode?.chats && {
+      tasksByBot: { ada: [{ key: "chat-1", modelOverride: `opencode/${openCode.chats}` }] },
+    }),
   } as unknown as ClawtrateState;
   const sent: BridgeCommand[] = [];
   const bridge = {
@@ -89,8 +118,12 @@ async function drawn({ run: more, on, item, later = [], now = NOW, refuse, other
     getState: () => state,
     subscribe: () => () => {},
     invoke: (command: BridgeCommand) => {
+      if (command.type === "readBotWeek")
+        return week === null ? Promise.reject(new Error("Away.")) : Promise.resolve(week);
       sent.push(command);
-      return refuse ? Promise.reject(new Error(refuse)) : Promise.resolve();
+      return refuse
+        ? Promise.reject(typeof refuse === "string" ? new Error(refuse) : refuse)
+        : Promise.resolve();
     },
     send: () => {},
   } as unknown as ClawtrateBridge;
@@ -101,7 +134,7 @@ async function drawn({ run: more, on, item, later = [], now = NOW, refuse, other
       children: createElement(CardEnvContext.Provider, {
         value: env as unknown as CardEnv,
         children: createElement(RunEnding, {
-          ...{ run, bot, taskKey: "chat-1" },
+          ...{ run, bot: mine, taskKey: "chat-1" },
           transcript: { ...transcript, runs: [run, ...later] },
         }),
       }),
@@ -110,6 +143,7 @@ async function drawn({ run: more, on, item, later = [], now = NOW, refuse, other
   const focused: unknown[] = [];
   const createNodeMock = ({ props }: { props: Record<string, unknown> }) => ({
     focus: () => void focused.push(props["data-testid"]),
+    querySelector: () => null,
   });
   let tree!: Renderer;
   await act(async () => {
@@ -122,6 +156,13 @@ async function drawn({ run: more, on, item, later = [], now = NOW, refuse, other
     /** The engine's record of the run changes. */
     becomes: (more: Partial<Run>) => act(async () => tree.update(ending({ ...run, ...more }))),
     names: () => buttons().map((node) => spaced(textOf(node))),
+    /** What the card says of the bot's weekly limit, before or after. */
+    ofWeek: () =>
+      tree.root
+        .findAll((node) =>
+          ["week-outlasts", "week-refusal"].includes(String(node.props["data-testid"])),
+        )
+        .map((node) => spaced(textOf(node))),
     words: () => tree.root.findAll((node) => node.type === "p").map((node) => spaced(textOf(node))),
     status: () =>
       tree.root
@@ -180,6 +221,42 @@ describe("a message sent again at its plan's reset", () => {
     const moved = await drawn({ other: "moved" });
     expect(moved.status()).toEqual([]);
     expect(moved.names()).toEqual(["Try again"]);
+  });
+
+  it.each([
+    ["its bot's", { model: "bravo/small" }],
+    ["the chat's own", { model: "opencode/pickle-free", chats: "bravo/small" }],
+  ])(
+    "#5634: with another provider's model chosen, %s, the message can go now, once and only when pressed",
+    async (_, openCode) => {
+      const card = await drawn({ openCode });
+      expect(card.names()).toEqual(["Try again", TRY, "View in Providers"]);
+      expect(card.sent).toEqual([]);
+      await card.press("Try again");
+      expect(card.sent).toMatchObject([{ type: "retryNotRun", key: "chat-1", runId: "run-1" }]);
+    },
+  );
+
+  it.each(["Try again", TRY])("#5634: beside each other, a refused %s says why", async (name) => {
+    const card = await drawn({ openCode: { model: "bravo/small" }, refuse: "Not now." });
+    await card.press(name);
+    expect(card.words()).toContain("Not now.");
+  });
+
+  it("#5634: it can go now while it waits for the reset too", async () => {
+    const atReset = { at: RESET, state: "waiting" as const };
+    const card = await drawn({ run: { atReset }, openCode: { model: "bravo/small" } });
+    expect(card.names()).toEqual(["Cancel", "Try again", "View in Providers"]);
+    await card.press("Try again");
+    expect(card.sent).toMatchObject([{ type: "retryNotRun", key: "chat-1", runId: "run-1" }]);
+  });
+
+  it.each([
+    ["one of its free models", { model: "opencode/other-free" }],
+    ["a free one in this chat", { model: "bravo/small", chats: "opencode/pickle-free" }],
+    ["none", { model: "default" }],
+  ])("#5634: with %s chosen, it can only go at the reset", async (_, openCode) => {
+    expect((await drawn({ openCode })).names()).toEqual([TRY, "View in Providers"]);
   });
 
   it("#5276: a refused press says the engine's words, and stays", async () => {
@@ -261,5 +338,119 @@ describe("a message sent again at its plan's reset", () => {
     const not = await drawn({ run: { atReset: { at: RESET, state: "not-sent" } }, now });
     expect(not.words()).toContain("Not tried again: Ada couldn't run at 7:20 PM.");
     expect(not.names()).toContain("Try again");
+  });
+});
+
+describe("#6472: a message to go again at the reset, for a bot paused for the week", () => {
+  // The run stopped on a Monday, so the pause ends on the next one.
+  const FROM = new Date(2026, 11, 14).getTime();
+  const MONDAY = new Date(2026, 11, 21).getTime();
+  const limit: WeekLimit = { tokens: 1000, pause: true, held: true };
+  const week = { from: FROM, resetsAt: MONDAY, used: 1250, unreported: 0, partly: 0 };
+  const WEDNESDAY = new Date(2026, 11, 23, 12).getTime();
+  const nextWeek = { ...week, from: MONDAY, resetsAt: new Date(2026, 11, 28).getTime() };
+  const PAUSED =
+    "Ada has reached its weekly limit across all its subscriptions and is paused until Mon, Dec 21, 12:00 AM, so it can't try again at 7:20 PM unless that limit changes.";
+  const waiting = { atReset: { at: RESET, state: "waiting" as const } };
+  const stopped = {
+    atReset: { at: RESET, state: "not-sent" as const, week: { tokens: 1000, resetsAt: MONDAY } },
+  };
+  const later = RESET + 60_000;
+
+  it("#6472: says before the press that the pause outlasts the reset, with Change limit, and still offers the press", async () => {
+    const card = await drawn({ limit, week });
+    expect(card.ofWeek()).toEqual([PAUSED]);
+    expect(card.names()).toEqual(["Change limit", TRY, "View in Providers"]);
+    await card.press(TRY);
+    expect(card.sent).toEqual([{ type: "sendAtReset", key: "chat-1", runId: "run-1" }]);
+    const waits = await drawn({ limit, week, run: waiting });
+    expect(waits.ofWeek()).toEqual([PAUSED]);
+    expect(waits.names()).toEqual(["Cancel", "Change limit", "View in Providers"]);
+    // Also on the card it has once its plan isn't marked used up any more, before the reset.
+    const back = await drawn({ limit, week, run: waiting, back: true });
+    expect(back.ofWeek()).toEqual([`${PAUSED}Change limit`]);
+  });
+
+  it.each<[string, Pick<Given, "limit" | "week">]>([
+    ["no limit", { limit: null, week }],
+    ["an engine with no weekly limits", {}],
+    ["one that only warns", { limit: { ...limit, pause: false }, week }],
+    ["one its agent can't be held to", { limit: { ...limit, held: false }, week }],
+    ["tokens left", { limit, week: { ...week, used: 999 } }],
+    ["a week that turns by the reset", { limit, week: { ...week, resetsAt: RESET } }],
+    ["a week not read", { limit, week: null }],
+  ])("#6472: says nothing before the press with %s", async (_, given) => {
+    const card = await drawn(given);
+    expect(card.ofWeek()).toEqual([]);
+    expect(card.names()).toEqual([TRY, "View in Providers"]);
+  });
+
+  it("#6472: someone who may not change the limit is told who can", async () => {
+    const card = await drawn({ limit, week, on: { canManage: false } });
+    expect(card.ofWeek()).toEqual([
+      `${PAUSED} Only an Owner or a Manager can change a bot's limit.`,
+    ]);
+    const after = await drawn({ limit, week, run: stopped, now: later, on: { canManage: false } });
+    expect(after.ofWeek()[0]).toMatch(/Only an Owner or a Manager can change a bot's limit\.$/);
+    expect(after.names()).not.toContain("Send once anyway");
+    expect(after.names()).not.toContain("Try again");
+  });
+
+  it("#6472: stopped by it, says so with the date, and Send once anyway sends that one past it", async () => {
+    // Also before the week is read, from what the engine recorded.
+    for (const read of [week, null]) {
+      const card = await drawn({ limit, week: read, run: stopped, now: later });
+      expect(card.ofWeek()).toEqual([
+        "Not tried again at 7:20 PM. Ada has used its 1,000 tokens this week across all its subscriptions. New work can start on Mon, Dec 21, 12:00 AM.Change limitSend once anyway",
+      ]);
+      expect(card.words().join(" ")).not.toContain("couldn't run");
+      expect(card.names()).not.toContain("Try again");
+      await card.press("Send once anyway");
+      expect(card.sent).toHaveLength(1);
+      expect(card.sent[0]).toMatchObject({ key: "chat-1", pastWeekLimit: true });
+    }
+  });
+
+  it.each<[string, Pick<Given, "limit" | "week" | "now">]>([
+    ["the week turned", { limit, week, now: MONDAY }],
+    ["the bot is full again in a later week", { limit, week: nextWeek, now: WEDNESDAY }],
+    ["the limit was removed", { limit: null, week }],
+    ["it was raised past what was used", { limit: { ...limit, tokens: 2000 }, week }],
+    ["it was raised, with the week not read", { limit: { ...limit, tokens: 2000 }, week: null }],
+  ])("#6472: once %s it says what stopped it then, with Try again", async (_, given) => {
+    const card = await drawn({ run: stopped, now: later, ...given });
+    expect(card.ofWeek()).toEqual([]);
+    expect(card.words().join(" ")).toMatch(
+      /Not tried again: Ada had reached its weekly limit at .*7:20 PM\./,
+    );
+    expect(card.names()).toContain("Try again");
+  });
+
+  it("#6472: a limit raised too little still holds it", async () => {
+    const raised = { ...limit, tokens: 1100 };
+    const card = await drawn({ limit: raised, week, run: stopped, now: later });
+    expect(card.ofWeek()[0]).toContain(
+      "Ada has used its 1,100 tokens this week across all its subscriptions.",
+    );
+    expect(card.names()).toContain("Send once anyway");
+  });
+
+  it("#5634: beside Try again now, Change limit leads; refused at the limit, the refusal's buttons take its place", async () => {
+    const refusal = Object.assign(new Error("Ada has used its tokens this week."), {
+      weekLimit: { botId: "ada", botName: "Ada", tokens: 1000, resetsAt: MONDAY, mayChange: true },
+    });
+    const card = await drawn({ limit, week, openCode: { model: "bravo/small" }, refuse: refusal });
+    expect(card.ofWeek()).toEqual([PAUSED]);
+    expect(card.names()).toEqual(["Change limit", "Try again", TRY, "View in Providers"]);
+    await card.press("Try again");
+    expect(card.names()).toEqual(["Change limit", "Send once anyway", TRY, "View in Providers"]);
+  });
+
+  it("#6472: another reason is said as before, at the limit too", async () => {
+    const run = { atReset: { at: RESET, state: "not-sent" as const } };
+    const card = await drawn({ limit, week, run, now: later });
+    expect(card.words()).toContain("Not tried again: Ada couldn't run at 7:20 PM.");
+    expect(card.ofWeek()).toEqual([]);
+    expect(card.names()).toContain("Try again");
   });
 });

@@ -142,6 +142,27 @@ it("#6491: shows the run's own report only inside its disclosure and keeps Copy 
   expect(missing).toContain("Copy run id");
 });
 
+it("#6788: the details name the model asked for only where it isn't the one reported, and never as the one used", () => {
+  const words = (more: Partial<Run>) =>
+    draw(false, [], { ...run, reportedEffort: null, ...more })
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .replaceAll("&#x27;", "'");
+  const asked = { model: "opencode/fern-1:free" };
+  expect(words({ asked: { ...asked, unrecorded: true } })).toContain(
+    "Asked for: opencode/fern-1:free · The model used wasn't recorded",
+  );
+  const both = words({ model: "moss-2", reportedEffort: "low", asked });
+  expect(both).toContain("moss-2 · low effort · Asked for: opencode/fern-1:free ");
+  expect(both).not.toContain("recorded");
+  expect(words({ asked })).toMatch(/Asked for: opencode\/fern-1:free (?!· The model)/);
+  expect(words({ model: "moss-2" })).not.toContain("Asked for");
+  // The task's effort now isn't this run's.
+  expect(words({ asked })).not.toContain("medium");
+  // With commands hidden there is no such line at all.
+  expect(draw(true, [], { ...run, asked })).not.toContain("Asked for");
+});
+
 /** A `remember` the engine recorded; `existed` when it found the item already there. */
 const remembered = (id: string, title: string, existed?: true): Step => ({
   ...step(id, "done"),

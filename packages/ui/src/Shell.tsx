@@ -44,6 +44,7 @@ import { couldnt } from "./task-menu.ts";
 import { makesBots, makesBotsSomewhere } from "./whose.ts";
 import { StudioNotice } from "./appearance/designer/StudioNotice.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
+import { modalOver } from "./bots/on-top.ts";
 import { Conversation } from "./Conversation.tsx";
 import { DOCK_FROM, ONE_PANE_BELOW, useElementWidth, useMainLayout } from "./layout.ts";
 import {
@@ -108,6 +109,7 @@ import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
+import { setChatOpener, type ChatOpener } from "./memory/source-chat.ts";
 import { leaveTaskModelRequest, setTaskModelOpener } from "./task-model-request.ts";
 import { waitingLine, waitingMachine, workPlace } from "./bots/works-on-words.ts";
 import { NewBot } from "./bots/NewBot.tsx";
@@ -182,11 +184,11 @@ import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { OpenAppContext } from "./apps/AppCard.tsx";
 import { AppChatEdge } from "./apps/AppChat.tsx";
 import { AppsView } from "./apps/AppsView.tsx";
-import type { AppRequest } from "./apps/NewApp.tsx";
+import { useAppRequest } from "./apps/app-request.ts";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
 import { BriefShellContext, type BriefShell } from "./brief/BriefReply.tsx";
-import { botListStamp, shownStamp } from "./stamp.ts";
+import { botListStamp, sameShown, shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
@@ -247,6 +249,7 @@ import { isSecretDraft, wordKeys } from "./kept-drafts.ts";
 import { availableScreen, engineMachine, hereOf } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
+import { forgetRemovedSheets } from "./kept-sheets.ts";
 import { addedInUse, onSavedMachine, useHeldChatLink, useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { openFoldsAround } from "./folds.ts";
@@ -325,8 +328,6 @@ export function Shell({
 }) {
   const [routines, setRoutinesAlone] = useState<RoutinesNav | null>(null);
   const [apps, setApps] = useAppsNav(read);
-  // A notification can open a chat while the person is describing a new app.
-  const [appRequest, setAppRequest] = useState<AppRequest | null>(null);
   // One page has the main pane: opening Routines, or the chat by closing it, leaves Apps.
   const setRoutines = useCallback(
     (next: RoutinesNav | null) => {
@@ -400,12 +401,13 @@ export function Shell({
   const verifiedId = state.connection.status === "connected" ? state.connection.gatewayId : null;
   if (verifiedId !== null && verifiedId !== lastVerified) {
     if (lastVerified !== null) {
-      setAppRequest(null);
       setRoutinesMount((n) => n + 1);
       if (routines !== null) setRoutines(ROUTINES_HOME);
     }
     setLastVerified(verifiedId);
   }
+  // A notification can open a chat while the person is describing a new app.
+  const [appRequest, setAppRequest] = useAppRequest(lastVerified);
   // Closing Routines lets the view's late replies go as well: one opened again is a new mount.
   const [routinesWasOpen, setRoutinesWasOpen] = useState(false);
   if ((routines !== null) !== routinesWasOpen) {
@@ -504,7 +506,7 @@ export function Shell({
     const mac = isMac();
     const onKey = (event: KeyboardEvent) => {
       const keys = foldKeys.current;
-      if (keys.inert || !isFoldKey(event, mac)) return;
+      if (keys.inert || !isFoldKey(event, mac) || modalOver()) return;
       event.preventDefault();
       if (!event.repeat) keys.fold();
     };
@@ -721,6 +723,8 @@ export function Shell({
     /** The chat the result is in, and whether it has been shown: leaving it then ends the way back. */
     at: string;
     shown: boolean;
+    /** Left to look at a task its draft links: the way back goes on writing it. */
+    draft?: boolean;
   } | null>(null);
   // On another machine, confirmed: what "Show in chat" or a search said, and a message still to be
   // shown, go; a reveal begun on the machine before does nothing from then on, even back there.
@@ -922,6 +926,21 @@ export function Shell({
       endGone(allRead, read.bots);
     if (allRead && allRead === gatewayId) endRequests(allRead, read.bots);
   }, [allRead, gatewayId, read.bots]);
+  const { botTeams: teamsRead, routines: routinesRead } = read;
+  useEffect(
+    () => forgetRemovedSheets(read),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Only as what it reads changes.
+    [
+      read.connection.gatewayId,
+      read.connection.status,
+      read.connection.saved,
+      read.connection.hello,
+      allRead,
+      read.bots,
+      teamsRead,
+      routinesRead,
+    ],
+  );
   const offersOn = offerScope(state.connection);
   useEffect(() => {
     if (offersOn) dropTakenOffers(offersOn, state.transcripts);
@@ -1023,6 +1042,16 @@ export function Shell({
     !hereChosen &&
     info.kind === "desktop" &&
     state.connection.scopes.includes("owner");
+  // Skip for now closes the page, not a sign-in on this computer that waits: FirstRun stays, out of
+  // sight, with what it started, and home shows the wait. One by code ends with its step.
+  const skipped =
+    interactive &&
+    engineAgents.length > 0 &&
+    firstRunOn &&
+    agentsPage === false &&
+    state.connection.scopes.includes("owner");
+  const [signInSlot, setSignInSlot] = useState<HTMLElement | null>(null);
+  const [signInWaits, setSignInWaits] = useState(false);
   const ranOnMachine = addedMachine?.results.keepRunning;
   const lingerCommand = (ranOnMachine as { lingerCommand?: unknown } | undefined)?.lingerCommand;
   const deletingOpen = deleting !== null;
@@ -1262,7 +1291,7 @@ export function Shell({
       const key = event.key.toLowerCase();
       if (event.shiftKey && key === "e") {
         // The floating panel cannot take focus through a modal, such as Import theme.
-        if (document.querySelector("dialog[open]")) return;
+        if (modalOver()) return;
         event.preventDefault();
         if (event.repeat) return;
         if (themePanel.get().open) themePanel.forward();
@@ -1270,6 +1299,12 @@ export function Shell({
         return;
       }
       if (event.shiftKey ? key !== "y" : key !== "k") return;
+      // Adjust theme and Import theme let the chooser open and keep unfinished edits.
+      const modal = modalOver();
+      if (modal) {
+        const editing = modal.matches("dialog.ap-adjust") || modal.querySelector(".ap-dialog");
+        if (!event.shiftKey || !editing) return;
+      }
       event.preventDefault();
       if (!event.repeat) openPalette(event.shiftKey ? "themes" : "search");
     };
@@ -1284,7 +1319,8 @@ export function Shell({
         (event.metaKey || event.ctrlKey) &&
         !event.shiftKey &&
         !event.altKey &&
-        event.key.toLowerCase() === "n"
+        event.key.toLowerCase() === "n" &&
+        !modalOver()
       ) {
         event.preventDefault();
         openNewBot();
@@ -1295,14 +1331,17 @@ export function Shell({
   }, [canOpenNewBot, inert, shellDialogOpen, openNewBot]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === "/") {
+      const command = event.metaKey || event.ctrlKey;
+      const drawerKey = drawerKeys && (event.key === "Escape" || event.key === "Tab");
+      if (event.defaultPrevented || (!command && !drawerKey) || modalOver()) return;
+      if (command && event.key === "/") {
         event.preventDefault();
         setShortcuts((open) => (open ? false : "all"));
-      } else if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
+      } else if (command && event.key === "\\") {
         event.preventDefault();
         togglePanel();
       } else if (
-        (event.metaKey || event.ctrlKey) &&
+        command &&
         event.key === "[" &&
         backLinkRef.current &&
         !panelRef.current?.contains(document.activeElement)
@@ -1313,7 +1352,6 @@ export function Shell({
       } else if (event.key === "Escape" && drawerKeys && !wideShown && !deletingOpen) {
         closePane.current();
       } else if (event.key === "Tab" && drawerKeys && !deletingOpen && panelRef.current) {
-        // (The delete dialog, opened from the drawer, keeps Tab and Escape to itself.)
         // The drawer keeps focus inside itself, between the controls Tab can reach: a disabled one
         // (a select still loading) is never its first or last stop.
         const items = [
@@ -1355,13 +1393,20 @@ export function Shell({
     setAtHide({ key: hiddenTask.key, updatedAt: hiddenTask.updatedAt, onCall: true });
   // Only tasks of the bots the sidebar lists (F-562): a count always has something to open.
   // This window's own call: its replies are heard, so they count for nothing, hidden or not.
-  const badge = badgeCount(
-    listedTasksOf(state, selection.kept),
-    selection.unreadSeen,
-    conversationVisible ? (task?.key ?? null) : null,
-    atHide,
-    calling,
-  );
+  const countHere = () =>
+    badgeCount(
+      listedTasksOf(state, selection.kept),
+      selection.unreadSeen,
+      conversationVisible ? (task?.key ?? null) : null,
+      atHide,
+      calling,
+    );
+  // Bot and chat keys can be the same on two computers. Only this one has the window's read marks.
+  let badge = botHomes ? 0 : countHere();
+  for (const home of botHomes ?? []) {
+    if (!home.connected) continue;
+    badge += home.current ? countHere() : badgeCount(listedTasksOf(home), {}, null);
+  }
   useEffect(() => {
     onUnreadCount?.(badge);
   }, [badge, onUnreadCount]);
@@ -1766,7 +1811,7 @@ export function Shell({
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || historyKeys.current.blocked) return;
       const step = historyKeyStep(event, mac, holdsText(document.activeElement));
-      if (step === 0) return;
+      if (step === 0 || modalOver()) return;
       // ⌘[ goes back to the file first while "Back to <file>" is offered (the handler above).
       if (
         mac &&
@@ -2075,6 +2120,18 @@ export function Shell({
   if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const chatShown = !paneCovered && !settingsShown && (!onePane || view === "detail");
+  /** Where the reader is now, for a way back; null on a screen that is no chat. */
+  const readerNow = useCallback(() => {
+    const scroller = mainRef.current?.querySelector<HTMLElement>(".transcript");
+    return chatShown && !agentsPageOpen && bot && task && scroller
+      ? {
+          botId: bot.id,
+          task,
+          listed: (state.tasksByBot[bot.id] ?? []).some((each) => each.key === task.key),
+          place: placeIn(scroller),
+        }
+      : null;
+  }, [chatShown, agentsPageOpen, bot, task, state.tasksByBot]);
   const openFromSearch = useCallback(
     (target: SearchTarget, term = "", pressed = true) => {
       // A setting is no list of results to go back to: the next search starts empty.
@@ -2142,16 +2199,7 @@ export function Shell({
       if (target.kind === "message") {
         // Where the reader is, read before the chat changes. From a result whose way back still
         // shows, it stays the one from before it; from a screen that is no chat, there is none.
-        const scroller = mainRef.current?.querySelector<HTMLElement>(".transcript");
-        const from =
-          chatShown && !agentsPageOpen && bot && task && scroller
-            ? {
-                botId: bot.id,
-                task,
-                listed: (state.tasksByBot[bot.id] ?? []).some((each) => each.key === task.key),
-                place: placeIn(scroller),
-              }
-            : null;
+        const from = readerNow();
         setLeft(
           (now) =>
             from && { ...(now?.at === from.task.key ? now : from), at: target.key, shown: false },
@@ -2231,6 +2279,46 @@ export function Shell({
       scopeHere,
       openBring,
     ],
+  );
+  // From a memory to the chat a bot saved it in (#6696), as Search opens a message.
+  const chatOpener = useRef<ChatOpener | null>(null);
+  const shownNow = JSON.stringify([
+    ...[taskKey, botHomeId, settingsShown, routinesOpen],
+    ...[state.connection.target, state.connection.gatewayId],
+  ]);
+  const shownLast = useRef(shownNow);
+  const chatAskedFrom = useRef<() => boolean>(() => false);
+  useLayoutEffect(() => {
+    shownLast.current = shownNow;
+    chatOpener.current = {
+      begin: () => {
+        chatAskedFrom.current = focusUnmoved();
+        const newest = choose();
+        return () => newest() && shownLast.current === shownNow;
+      },
+      open: ({ botId, key, messageId, said }) => {
+        // The keyboard goes to the chat, unless it went somewhere else meanwhile.
+        const follows = chatAskedFrom.current();
+        if (follows) (document.activeElement as HTMLElement | null)?.blur();
+        openFromSearch(
+          messageId === null
+            ? { kind: "task", botId, key, latest: true }
+            : { kind: "message", botId, key, messageId, said },
+          "",
+          follows,
+        );
+      },
+      done: briefShell.closeTask,
+    };
+  });
+  useEffect(
+    () =>
+      setChatOpener({
+        begin: () => chatOpener.current!.begin(),
+        open: (chat) => chatOpener.current!.open(chat),
+        done: (key) => chatOpener.current!.done(key),
+      }),
+    [],
   );
   const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
   const [commandsShown] = useShowCommands();
@@ -2406,6 +2494,8 @@ export function Shell({
             closeOpened(mainRef.current);
             // Where it is drawn, the chat goes back to the place at once; else it opens there.
             returnTo(left.task.key, left.place);
+            // Taken before the chat shows again, which ends it (#6488).
+            const caret = left.draft ? takeCaret(chatOn(scopeHere, left.task.key)) : null;
             flushSync(() => {
               setLeft(null);
               setReveal(null);
@@ -2414,7 +2504,15 @@ export function Shell({
                 selection.selectTask(left.botId, left.task.key, left.listed ? null : left.task);
             });
             // Within the press, never later: the chat takes focus, and its unsent words stay.
-            const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
+            if (caret) {
+              const conversation = mainRef.current?.querySelector(".conversation") ?? null;
+              resumeDraft(messageBox(mainRef.current), caret, conversation);
+              return;
+            }
+            const shown =
+              mainRef.current?.querySelector<HTMLElement>(
+                left.draft ? ".composer-input" : ".transcript",
+              ) ?? null;
             if (canFocus(shown)) shown.focus({ preventScroll: true });
           },
         }
@@ -2562,14 +2660,28 @@ export function Shell({
       gatewayId: (tasksRead ?? shownStamp(state.connection)).gatewayId,
       tasks: listedThreads(listed, state.tasksByBot),
       open: (botId, key, from) => {
+        const look = from !== undefined;
         if (taskKey !== null && key !== taskKey) {
           // A secret answer is in its own draft alone: nothing of it is kept for the way back.
           const secret = isSecretDraft(draftHome(`${scopeHere ?? ""}|${taskKey}`));
           const box = secret ? null : (from ?? messageBox(mainRef.current));
-          leaveDraft(chatOn(scopeHere, taskKey), box, !!from);
+          leaveDraft(chatOn(scopeHere, taskKey), box, look);
         }
-        openLinked(botId, key);
-        openDetail();
+        if (!look) {
+          openLinked(botId, key);
+          openDetail();
+          return;
+        }
+        const reader = readerNow();
+        flushSync(() => {
+          setLeft(reader && { ...reader, at: key, shown: false, draft: true });
+          openLinked(botId, key);
+          openDetail();
+          navigatedTo.current = null;
+        });
+        // The chip pressed went with its chat: the one opened takes the keyboard, to be read.
+        const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
+        if (canFocus(shown)) shown.focus({ preventScroll: true });
       },
       bot: (botId) => state.bots.find((each) => each.id === botId) ?? null,
       engine: state.connection.engine === true,
@@ -2582,6 +2694,7 @@ export function Shell({
       state.bots,
       openLinked,
       openDetail,
+      readerNow,
       scopeHere,
       taskKey,
     ],
@@ -2827,6 +2940,7 @@ export function Shell({
       // An Escape an input method took (ending its composition), or one held down, is not a press
       // to give the window back: the composer floats over the view, and leaves those alone too.
       if (event.isComposing || event.keyCode === 229 || event.repeat) return;
+      if (modalOver()) return;
       event.preventDefault();
       setWorkWide(false);
     };
@@ -3085,6 +3199,7 @@ export function Shell({
                 narrow={onePane || layout === "narrow"}
                 phone={onePane}
                 openBot={bot?.id ?? null}
+                openChat={task}
                 reading={{ shown: windowShown, kept: selection.keptUnread, read: readNow }}
                 onUnsaved={setRoutineUnsaved}
               />
@@ -3200,9 +3315,15 @@ export function Shell({
                                   !firstRunOn
                                     ? null
                                     : engineAgents.length > 0
-                                      ? () => setAgentsPage({ open: null, first: true })
+                                      ? () => {
+                                          // One waits: its bots live here, so the page opens on it.
+                                          if (skipped && signInWaits) setHereChosen(true);
+                                          setAgentsPage({ open: null, first: true });
+                                        }
                                       : openNewBot
                                 }
+                                signInSlot={skipped ? setSignInSlot : undefined}
+                                signInWaits={skipped && signInWaits}
                                 firstConversation={
                                   firstConversation?.botId === bot?.id &&
                                   firstConversation?.target === firstTarget
@@ -3425,12 +3546,23 @@ export function Shell({
               }}
             />
           )}
-          {agentsPageOpen && !whereFirst && (
+          {((agentsPageOpen && !whereFirst) || skipped) && (
             <FirstRun
-              // What the page pressed for one computer says nothing of the next.
-              key={`${state.connection.target}:${agentsPage ? `open:${agentsPage.open}` : "first"}`}
+              // What the page pressed for one computer says nothing of the next. The first run is
+              // one page through Skip for now and Resume.
+              key={`${state.connection.target}:${agentsPage && !agentsPage.first ? `open:${agentsPage.open}` : "first"}`}
+              home={skipped ? { slot: signInSlot, onWaiting: setSignInWaits } : undefined}
               agents={engineAgents}
               accounts={state.accounts.accounts}
+              firstAccounts={
+                firstRunOn &&
+                state.accounts.status === "ready" &&
+                state.accounts.modelsStatus === "ready" &&
+                accountRead &&
+                sameShown(accountRead, state.connection)
+                  ? state.accounts
+                  : null
+              }
               computer={state.connection.computer ?? "this computer"}
               away={!state.connection.scopes.includes("owner")}
               hello={state.connection.hello}

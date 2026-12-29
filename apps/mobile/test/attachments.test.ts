@@ -1969,6 +1969,44 @@ describe("files and the end of the app, on the engine", () => {
     expect(third.pickers.swept.at(-1)).toEqual(["f", []]);
   });
 
+  it("#6319: a waiting message's file the engine keeps goes ahead in the box by the engine's id, is back there after iOS ends the app, and goes again under that id with nothing read here", async () => {
+    const storage = memoryStorage();
+    const first = await launch(storage);
+    first.attached.add(A, [chosen(first.pickers, "shelf.png", "image/png", SHOT)]);
+    const plan = {
+      id: "engine-file-1",
+      fileName: "plan.png",
+      mimeType: "image/png",
+      sizeBytes: 12,
+    };
+    first.attached.putBack(A, [plan]);
+    expect(first.attached.get(A).map((chip) => chip.name)).toEqual(["plan.png", "shelf.png"]);
+    // Nothing of it is here to show.
+    const view = attachedView(first.attached.get(A), { taskKey: A, text: "", steer: false }, null);
+    expect(view.rows.map((row) => row.picture)).toEqual([false, true]);
+    await until(
+      () => (keptFiles(storage) as Record<string, unknown[]> | undefined)?.[A]?.length === 2,
+    );
+    expect(keptFiles(storage)).toEqual({
+      [A]: [
+        ["engine-file-1", "plan.png", "image/png", 12, expect.any(Number), 1],
+        ["1", "shelf.png", "image/png", SHOT.length, expect.any(Number)],
+      ],
+    });
+    const second = await launch(storage);
+    expect(second.attached.get(A).map((chip) => [chip.name, chip.engine])).toEqual([
+      ["plan.png", plan],
+      ["shelf.png", undefined],
+    ]);
+    // Only the copy on the phone is looked for in its folder.
+    expect(second.pickers.swept).toEqual([["f", ["1"]]]);
+    second.attached.remove(A, second.attached.get(A)[1]!.key);
+    const given = await second.attached.send(A, async (ids, engineFiles) => ({ ids, engineFiles }));
+    expect(given).toEqual({ ids: ["engine-file-1"], engineFiles: [plan] });
+    expect(second.pickers.reads).toEqual([]);
+    expect(second.attached.get(A)).toEqual([]);
+  });
+
   it("#6052: a message held with its files when iOS ends the app is back in the box with its words and files; once the engine has them, their copies go", async () => {
     const storage = memoryStorage();
     const { chat, drawn, mine } = await onEngine(

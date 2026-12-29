@@ -16,13 +16,14 @@ const sources = readdirSync(src, { recursive: true, encoding: "utf8" })
   });
 
 const WRITES =
-  /(?<!function )(?:[\w$.?]+(?:\(\))?\??\.setItem|\bhost\.write|\bwritePreference|\bwriteIdSet|\bkeepWords|\bkeptAnswers|\bwriteDraft|\busePageDraft|\bdeviceSwitch|\bindexedDB\.open)(?:<[^()]*>)?\(\s*[^,()]*(?:\([^()]*\))?/g;
+  /(?<!function )(?:[\w$.?]+(?:\(\))?\??\.setItem|\bhost\.write|\bwritePreference|\bwriteIdSet|\bkeepWords|\bkeptAnswers|\bwriteDraft|\bwriteEntry|\busePageDraft|\bdeviceSwitch|\bindexedDB\.open)(?:<[^()]*>)?\(\s*[^,()]*(?:\([^()]*\))?/g;
 /** Each call that keeps something, as its file, what it calls and the name it gives. */
 const writes = sources.flatMap(({ file, code }) =>
   (code.match(WRITES) ?? []).map((call) => `${file} ${call.replace(/\(\s+/, "(").trim()}`),
 );
 
 const COPIED = [
+  "apps/open-apps.ts storage().setItem(key",
   "Composer.tsx localStorage.setItem(key",
   "bots/BotKnowledge.tsx usePageDraft(DRAFT",
   "bots/BotSkills.tsx usePageDraft(EDIT_DRAFT",
@@ -34,26 +35,31 @@ const COPIED = [
   "bots/bot-forms.ts keepWords(keyOf(on, id)",
   "bots/forget-typed.ts writeDraft(key",
   "bots/page-drafts.ts writeDraft(key",
+  "apps/app-request.ts keepWords(keyOf(on)",
   'cards/LateQuestionCard.tsx keptAnswers<Answers>("late-question"',
   'cards/QuestionCard.tsx keptAnswers<Drafts>("question"',
   "cards/kept-answers.ts keepWords(at(key)",
-  "draft-answers.ts storage().setItem(keptAt(key)",
   "draft-chips.ts localStorage.setItem(keptAt(key)",
   "kept-drafts.ts writeDraft(WORDS + key",
-  "secret-draft.ts writeDraft(key",
-  "Composer.tsx writeDraft(now",
-  "Composer.tsx writeDraft(was",
+  "routines/kept.ts writeDraft(at",
+  "secret-draft.ts writeEntry(key",
+  "Composer.tsx writeEntry(now",
+  "Composer.tsx writeEntry(was",
   "Messages.tsx writeDraft(draftKey",
   "work/InteractivePage.tsx writeDraft(version",
   // These read which question a draft answers, by a name that two modules use.
+  "Composer.tsx keptAnswers(home",
   "Composer.tsx keptAnswers(now",
   "Composer.tsx keptAnswers(was",
   "draft-answers.ts keptAnswers(key",
   "draft-why.ts storage().setItem(keptAt(key)",
   "hand-to.ts localStorage.setItem(keptAt(key)",
-  "kept-drafts.ts storage().setItem(`clawtrate.draft.${key}`",
+  "kept-drafts.ts storage().setItem(name",
+  "kept-drafts.ts storage().setItem(ENTRY + key",
+  "kept-drafts.ts storage().setItem(WORDS_ALONE + key",
   "kept-drafts.ts storage().setItem(arrivedMark(key)",
   'kept-drafts.ts storage().setItem(partAt("-app", key)',
+  'kept-drafts.ts storage().setItem(partAt("-hand-to", key)',
   "kept-drafts.ts store.setItem(arrivedMark(from)",
   "kept-drafts.ts store.setItem(partAt(part, from)",
   "kept-drafts.ts store.setItem(partAt(part, to)",
@@ -74,9 +80,6 @@ const COPIED = [
 const LEFT_OUT = {
   "What was typed, for no engine: a theme's description. The copy has only what is one engine's.": [
     "appearance/designer/session.ts keepWords(TYPED",
-  ],
-  "Entries made in an app while it was offline: not yet (#6940).": [
-    "apps/open-apps.ts storage().setItem(key",
   ],
   "A draft an old version kept under an address: nobody can say whose it is. And what became of it.":
     [
@@ -146,20 +149,26 @@ it("#6853: all that is kept on this device is named here, as in the copy or with
 /** Names in the browser's storage as the app writes them, each kind once. */
 const NAMES = {
   copied: [
-    ...["", "-answers", "-app", "-arrived", "-chips", "-engine-files", "-file-order", "-files"],
-    ...["-hand-to", "-held-files", "-private-files", "-quotes", "-tasks", "-why"],
+    ...["", "-app", "-arrived", "-chips", "-engine-files", "-entry", "-file-order", "-files"],
+    ...["-hand-to", "-held-files", "-private-files", "-quotes", "-tasks", "-unread-files", "-why"],
   ].map((part) => `clawtrate.draft${part}.engine:e1|t1`),
   "copied, of its own shape": [
     "clawtrate.draft-sending.engine:e1|t1|s1",
     'clawtrate.draft.["engine:e1","wren","t1","m1"]',
     "clawtrate.draft.engine:e1|knowledge:wren",
+    'clawtrate.draft.engine:e1|routine-form|["e1","wren","routine","r1"]',
+    "clawtrate.draft.kept/engine:e1|new-app",
     "clawtrate.draft.kept/engine:e1|new-bot|f1",
     "clawtrate.draft.kept/engine:e1|t1|page-edits",
     'clawtrate.draft.kept/engine:e1|t1|quote-comment|["s1","m1",0,4,false]',
     "clawtrate.instructions-draft.e1\nwren",
+    "clawtrate.app-writes.e1.gym:w1",
   ],
   "left out": [
-    "clawtrate.app-writes.e1.gym:w1",
+    "clawtrate.app-writes..gym:w1",
+    "clawtrate.app-writes.ws://sample.invalid.gym:w1",
+    "clawtrate.app-writes.e1.:w1",
+    "clawtrate.app-writes.e1.gym:",
     "clawtrate.draft-copy-id",
     "clawtrate.draft-decided.ws://sample.invalid/ws|t1",
     "clawtrate.draft.ws://sample.invalid/ws|t1",

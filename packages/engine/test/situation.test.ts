@@ -99,6 +99,23 @@ describe("the text a bot's session starts with", () => {
     }
   });
 
+  it("#7001: tells a bot on OpenCode, and no other, that the person is asked before every command", () => {
+    const every =
+      "In asks-first mode you don't need to ask before reading anything, outside your folder " +
+      "too. Before you change anything or run any command, the person is asked first. In " +
+      "asks-first mode you can't change your own settings files.";
+    const told = (agent?: string) =>
+      buildSituation({ ...FACTS, permissions: "ask", ...(agent !== undefined && { agent }) });
+    expect(count(told("opencode"), every)).toBe(1);
+    expect(told("opencode")).not.toContain("a command that changes something");
+    for (const agent of ["codex", "claude", "copilot", undefined]) {
+      expect(count(told(agent), ASKS_FIRST_TEXT), agent).toBe(1);
+      expect(told(agent), agent).not.toContain("any command");
+    }
+    const full = buildSituation({ ...FACTS, permissions: "full-access", agent: "opencode" });
+    expect(full).not.toContain("asks-first");
+  });
+
   it("#4168: tells a Codex bot in ask, and no other, what a call declined without a word may mean", () => {
     expect(CODEX_DECLINED_TEXT).toBe(
       "A call to a clawtrate tool that is declined without a word from Clawtrate may have been " +
@@ -167,10 +184,11 @@ describe("the text a bot's session starts with", () => {
 
   it("#6570: tells a bot once to work out figures with a command and to check another bot's, and one that may run none only to copy exactly", () => {
     expect(FIGURES_TEXT).toBe(
-      "When an answer needs arithmetic, work it out with a command, never in your head: every " +
-        "line and the total. Show the lines with the answer. Copy codes and names exactly as they " +
-        "are written. When another bot gives you numbers from a file you have, run the " +
-        "calculation yourself before you pass them on, and say so if they differ.",
+      "Work out small sums yourself. Use a command only for long calculations or many numbers, " +
+        "and then for every line and the total, never in your head. Show the lines with the " +
+        "answer. Copy codes and names exactly as they are written. When another bot gives you " +
+        "numbers from a file you have, run the calculation yourself before you pass them on, and " +
+        "say so if they differ.",
     );
     const text = buildSituation(FACTS);
     expect(count(text, FIGURES_TEXT)).toBe(1);
@@ -183,6 +201,18 @@ describe("the text a bot's session starts with", () => {
     const heldNote = buildTurnNote({ ...before, runsCommands: false });
     expect(lines(heldNote)).toContain(COPY_TEXT);
     expect(heldNote).not.toContain("with a command");
+  });
+
+  it("#6994: tells a bot to work out small sums itself, on each agent told to use a command for long ones", () => {
+    const small =
+      "Work out small sums yourself. Use a command only for long calculations or many numbers";
+    for (const agent of ["codex", "opencode", "kiro"]) {
+      const text = buildSituation({ ...FACTS, agent, permissions: "ask" });
+      expect(count(text, small), agent).toBe(1);
+      expect(text, agent).toContain("for every line and the total, never in your head");
+    }
+    // Claude Code is told of no command for sums, small or long.
+    expect(buildSituation({ ...FACTS, agent: "claude" })).not.toContain("Use a command");
   });
 
   it("leaves out what it does not know, and says so in one line when the bot is alone", () => {

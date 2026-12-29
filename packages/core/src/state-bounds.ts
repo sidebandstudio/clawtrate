@@ -105,11 +105,13 @@ import {
 import {
   BRIEF_READS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
+  MAX_ROUTINE_FILES,
   MAX_ROUTINES,
   type BriefDelivery,
   type BriefRead,
   MAX_ROUTINE_RUN_TEXT_CHARS,
   type Routine,
+  type RoutineFile,
   type RoutineSchedule,
   type RoutinesState,
 } from "./routines.ts";
@@ -735,6 +737,8 @@ export const RUN: Bound = flagged<Run>()({
   phase: NAME,
   model: NAME,
   reportedEffort: text(9), // The longest level, "minimal", with its quotes.
+  // At most 100 characters, none of them escaped (`askedOf` in the engine's client), and its quotes.
+  asked: object<NonNullable<Run["asked"]>>()({ model: text(102), unrecorded: FLAG }),
   text: text(MAX_RUN_TEXT_CHARS),
   textSource: ENUM,
   textItemId: ID,
@@ -780,7 +784,14 @@ export const RUN: Bound = flagged<Run>()({
   recovery: runRecovery,
   anchorKeyed: FLAG,
   retryFiles: ENUM,
-  atReset: object<NonNullable<Run["atReset"]>>()({ at: NUMBER, state: ENUM }),
+  atReset: object<NonNullable<Run["atReset"]>>()({
+    at: NUMBER,
+    state: ENUM,
+    week: object<NonNullable<NonNullable<Run["atReset"]>["week"]>>()({
+      tokens: NUMBER,
+      resetsAt: NUMBER,
+    }),
+  }),
   retryGatewayChanged: FLAG,
   computerUseGatewayChanged: FLAG,
   computerUseReadback: ENUM,
@@ -820,10 +831,13 @@ export const RUN: Bound = flagged<Run>()({
   turnLimit: NUMBER,
   retry: object<NonNullable<Run["retry"]>>()({ attempt: NUMBER, of: NUMBER, reason: NAME }),
 });
+/** The engine's id of a file, a UUID with its two quotes. */
+const FILE_ID = id(38);
 const attachmentInfo = object<OutgoingAttachmentInfo>()({
   fileName: text(MAX_FILE_NAME_CHARS),
   mimeType: text(MAX_FILE_NAME_CHARS),
   sizeBytes: NUMBER,
+  fileId: FILE_ID,
 });
 const replyQuote = object<ReplyQuote>()({
   messageId: ID,
@@ -832,6 +846,7 @@ const replyQuote = object<ReplyQuote>()({
   comment: text(MAX_QUOTE_CHARS * 6 + 2),
   cut: FLAG,
   from: NAME,
+  tags: FLAG,
 });
 const person = object<PersonShown>()({ name: NAME, owner: FLAG, you: FLAG, unknown: FLAG });
 /**
@@ -1084,6 +1099,7 @@ const sentAttachment = object<SentAttachment>()({
   fileName: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
+  fileId: FILE_ID,
 });
 const sentLink = object<SentThreadLink>()({ key: ID, title: NAME, state: ENUM });
 // Each id with its two quotes, as bounds count JSON characters.
@@ -1632,6 +1648,9 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   outbox: list(MAX_OUTBOX, OUTGOING),
   questions: list(MAX_PENDING_QUESTIONS_PER_TASK + MAX_SETTLED_QUESTION_COUNT, QUESTION),
   approvals: list(MAX_PENDING_APPROVAL_COUNT + MAX_SETTLED_APPROVAL_COUNT, APPROVAL),
+  running: object<NonNullable<Transcript["running"]>>()({
+    ...{ runId: ID, subscription: ID, worksOn: ID, fast: FLAG },
+  }),
   approvalAccess: ENUM,
   approvalSources: map(3, 16, ENUM),
   steerAliases: map(MAX_STEER_ALIAS_COUNT, MAX_ID_CHARS, ID),
@@ -1713,6 +1732,7 @@ const connection = object<ConnectionState>()({
   gatewayRequestedScopes: list(MAX_SCOPES, NAME),
   canOperate: FLAG,
   replyQuotes: FLAG,
+  quoteTags: FLAG,
   savedAnswers: NUMBER,
   signInAttempts: FLAG,
   pushKinds: FLAG,
@@ -1725,6 +1745,7 @@ const connection = object<ConnectionState>()({
   routineRestore: FLAG,
   sendsAtReset: FLAG,
   routineGuards: FLAG,
+  routineFiles: FLAG,
   checksBots: FLAG,
   macComputer: FLAG,
   macAccessOnly: FLAG,
@@ -1751,6 +1772,7 @@ const connection = object<ConnectionState>()({
   canApprove: FLAG,
   canManage: FLAG,
   deviceId: ID,
+  pairingId: ID,
   pairing,
   error: connectionError,
   retryAt: NUMBER,
@@ -1931,6 +1953,7 @@ const bot = flagged<Bot>()({
     }),
     { pool: "jobsOn" },
   ),
+  ownModels: object<NonNullable<Bot["ownModels"]>>()({ chats: NUMBER, effort: FLAG }),
   archivedTasks: NUMBER,
   settledMac: list(
     MAX_ARCHIVED_LISTED,
@@ -2066,14 +2089,25 @@ const askedOf = {
  * client), so a task has room for the longest of them and not for all.
  */
 const askedAction = union<TaskAskingAction, "kind">("kind")({
-  command: object<Omit<TaskAskingAction, "paths" | "tool">>()({ ...askedOf, command: askedCall }),
-  file_change: object<Omit<TaskAskingAction, "command" | "tool">>()({
+  command: object<Omit<TaskAskingAction, "paths" | "tool" | "place">>()({
+    ...askedOf,
+    command: askedCall,
+  }),
+  file_change: object<Omit<TaskAskingAction, "command" | "tool" | "place">>()({
     ...askedOf,
     paths: list(4, askedCall),
   }),
-  tool: object<Omit<TaskAskingAction, "command" | "paths">>()({ ...askedOf, tool: askedCall }),
+  tool: object<Omit<TaskAskingAction, "command" | "paths">>()({
+    ...askedOf,
+    tool: askedCall,
+    place: object<NonNullable<TaskAskingAction["place"]>>()({
+      name: askedCall,
+      folder: askedCall,
+      search: FLAG,
+    }),
+  }),
   // Access to places: Codex names those it would write in.
-  access: object<Omit<TaskAskingAction, "command" | "tool">>()({
+  access: object<Omit<TaskAskingAction, "command" | "tool" | "place">>()({
     ...askedOf,
     paths: list(4, askedCall),
   }),
@@ -2113,6 +2147,7 @@ const task = flagged<Task>()({
   // The engine lists at most 16 and leaves the list out past it. Each id is told apart by the same
   // digest as `asking.requestId`.
   openRequests: list(MAX_OPEN_REQUEST_IDS, id(MAX_ASKING_ID_CHARS)),
+  liveHiddenQuestion: FLAG,
   serviceWaits: list(
     MAX_SERVICE_WAITS,
     object<TaskServiceWait>()({
@@ -2227,6 +2262,7 @@ const limitWindow = object<LimitWindow>()({
   usedPercent: NUMBER,
   resetAt: NUMBER,
   readAt: NUMBER,
+  readAtShared: FLAG,
 });
 const providerLimit = object<ProviderLimit>()({
   provider: usageId,
@@ -2545,15 +2581,34 @@ const routine = object<Routine>()({
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   waitsFor: ID,
+  waitsOn: ENUM,
+  waitsIn: NAME,
+  waitsDue: NUMBER,
+  waitsTurn: ID,
+  runsToCome: NUMBER,
   waitingSessionKey: ID,
   waitingOnHelper: FLAG,
   madeBy: ENUM,
   pausedReason: ENUM,
   unconfirmedTeam: FLAG,
   importedFrom: ENUM,
+  movedHere: FLAG,
   purpose: ENUM,
   reads: list(BRIEF_READS.length, object<BriefRead>()({ kind: ENUM })),
   deliver: object<BriefDelivery>()({ chat: FLAG, phone: FLAG }),
+  files: list(
+    MAX_ROUTINE_FILES,
+    object<RoutineFile>()({
+      // Both file ids are engine UUIDs. The source id lets a lost save reply be matched.
+      id: id(38),
+      from: id(38),
+      // At most 255 UTF-8 bytes, all double quotes in the longest JSON encoding.
+      name: text(255 * 2 + 2),
+      type: text("application/vnd.clawtrate.page".length + 2),
+      size: scalar(8), // At most 32 MiB per file.
+      lost: scalar(4), // Only true, or absent.
+    }),
+  ),
   cantReword: FLAG,
   whose: object<NonNullable<Routine["whose"]>>()({ name: NAME, owner: FLAG }),
   runningAt: NUMBER,

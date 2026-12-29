@@ -3,13 +3,27 @@ import { headSequence, prunedThrough } from "../log.ts";
 import { AT_REST, MAX_TASKS_AT_ONCE, quietSince } from "../tasks/at-rest.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { afterValues, noBriefSql, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
-import type { Payload, Reader } from "../types.ts";
-import { MAX_MESSAGE_COMMAND_ID_CHARS, routineRunReason } from "../wire/frames.ts";
+import { chatPerson, isTheirs, routinePerson, type Writer } from "../devices/writes.ts";
+import type { Payload, Reader, StateView } from "../types.ts";
+import {
+  MAX_MESSAGE_COMMAND_ID_CHARS,
+  type ChatFile,
+  type FilesForRoutine,
+  FILES_TO_CHOOSE_MAX,
+  MAX_MESSAGE_FILES,
+  NAMED_FILES_MAX,
+  SAME_NAME_MAX,
+  routineRunReason,
+} from "../wire/frames.ts";
+import { MAX_LANES } from "../worker.ts";
+import { CHECKIN_TEXT_MAX_BYTES } from "./commands.ts";
+import { chatFiles, heldFiles, namedFiles, type KnownFile } from "./files.ts";
 import {
   BY_HAND,
   REMOVED_KEEP_MS,
   toCheckIn,
   toRun,
+  wholeCheckIn,
   type CheckIn,
   type CheckInRun,
   type HistoryRun,
@@ -45,13 +59,19 @@ const listed = (checkIn: CheckIn): ShownCheckIn => {
 
 const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
 
+// Both lists need only the warning. The files themselves go with checkin.get.
+const LIST_COLUMNS = `check_ins.*, EXISTS (
+  SELECT 1 FROM check_in_files WHERE check_in_id = check_ins.id AND lost_at IS NOT NULL
+) AS lost_file`;
+
 /** A check-in's row as a list gives it, its text cut to a preview. */
 const inList = (row: Record<string, unknown>): ListedCheckIn => {
   const { text: whole, ...rest } = listed(toCheckIn(row));
-  return { ...rest, preview: cutAtWord(oneLine(whole), PREVIEW_MAX_CHARS) };
+  const lost = row.lost_file === 1 ? { lostFile: true as const } : {};
+  return { ...rest, ...lost, preview: cutAtWord(oneLine(whole), PREVIEW_MAX_CHARS) };
 };
 
-/** A turn's status as a run tells it: a queued turn is still under way. */
+/** A turn's status as a run tells it: a queued turn is still under way, and says `waitsOn`. */
 const STATES: Record<string, RunTurn["state"]> = {
   queued: "running",
   running: "running",
@@ -63,6 +83,28 @@ const STATES: Record<string, RunTurn["state"]> = {
 /** How much of a reply a run keeps for its preview, read before it is cut at a word. */
 const REPLY_READ_CHARS = 4 * PREVIEW_MAX_CHARS;
 
+/** Whether the turn `each` asks `kind` of a person, or anything with none, and isn't being stopped. */
+const asks = (each: string, kind?: string): string =>
+  `(${each}.stop_requested = 0 AND EXISTS (SELECT 1 FROM requests
+     WHERE turn_id = ${each}.id AND status = 'open'${kind ? ` AND kind = '${kind}'` : ""}))`;
+
+/**
+ * What a queued turn waits for (`RunTurn.waitsOn`). A turn that waits for a person takes no place, and
+ * what was sent after a message that asks the person where it goes (`meantFor`) goes ahead of it.
+ */
+const WAITS_ON = `CASE WHEN status <> 'queued' THEN NULL
+  WHEN EXISTS (SELECT 1 FROM turns AS ahead WHERE ahead.task_id = turns.task_id
+    AND ahead.status = 'running' AND ${asks("ahead", "approval")}) THEN 'approval'
+  WHEN EXISTS (SELECT 1 FROM turns AS ahead WHERE ahead.task_id = turns.task_id
+    AND ahead.status = 'running' AND ${asks("ahead")}) THEN 'answer'
+  WHEN EXISTS (SELECT 1 FROM turns AS ahead WHERE ahead.task_id = turns.task_id
+    AND (ahead.status = 'running' OR (ahead.status = 'queued' AND ahead.rowid < turns.rowid
+      AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'asks-turn:' || ahead.id))))
+    THEN 'work'
+  WHEN (SELECT COUNT(*) FROM turns AS other WHERE other.status = 'running'
+    AND NOT ${asks("other")}) >= ${MAX_LANES} THEN 'place'
+  ELSE 'start' END`;
+
 /**
  * The turns of `ids` that are still kept, read in one statement, by id. Each has the opening of
  * its bot's last reply, cut as a task's preview is, when it has one with words.
@@ -71,7 +113,7 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
   const rows = db
     .prepare(
       `SELECT id, status, started_at, ended_at, failure_kind, failure_message,
-         CASE WHEN status = 'queued' THEN works_on END AS waits_for,
+         CASE WHEN status = 'queued' THEN works_on END AS waits_for, ${WAITS_ON} AS waits_on,
          status = 'running' AND stop_requested = 0 AND EXISTS (
            SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
          ) AS waiting,
@@ -93,6 +135,9 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
         state: STATES[String(row.status)] as RunTurn["state"],
         ...(row.waiting === 1 ? { waiting: true } : {}),
         ...(row.waits_for === null ? {} : { waitsFor: String(row.waits_for) }),
+        ...(row.waits_on === null
+          ? {}
+          : { waitsOn: String(row.waits_on) as NonNullable<RunTurn["waitsOn"]> }),
         ...(row.failure_kind === null ? {} : { failureKind: String(row.failure_kind) }),
         ...(row.failure_message === null
           ? {}
@@ -104,6 +149,21 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
       },
     ]),
   );
+}
+
+/**
+ * How many starts and ends the turns of a check-in's runs still have ahead: two for a queued one, one
+ * for one that runs. It changes each time any of them begins or ends, however many there are.
+ */
+function turnsToCome(db: DatabaseSync, checkInId: string): number {
+  const row = db
+    .prepare(
+      `SELECT SUM(CASE WHEN status = 'queued' THEN 2 ELSE 1 END) AS ahead FROM turns
+       WHERE ended_at IS NULL AND EXISTS (SELECT 1 FROM check_in_runs
+         WHERE check_in_id = ? AND turn_id = turns.id)`,
+    )
+    .get(checkInId);
+  return Number(row?.ahead ?? 0);
 }
 
 /** A run's row, read with `BY_HAND AS by_hand`. */
@@ -128,7 +188,75 @@ function withTurns<T extends CheckInRun>(
   }));
 }
 
+/** Whether the file is one of the bot's that is `writer`'s own. */
+function isOwnFile(state: StateView, fileId: string, botId: string, writer: Writer): boolean {
+  const from = state.storedFile(fileId)?.taskId;
+  const routine = state.keptFile(fileId)?.checkInId ?? "";
+  const made = state.checkIn(routine) ?? state.removedCheckIn(routine);
+  const of = from === undefined ? made : state.task(from);
+  if (of?.botId !== botId) return false;
+  const person = from === undefined ? routinePerson(state, of) : chatPerson(state, from);
+  return !state.team() || isTheirs(writer, person);
+}
+
+/**
+ * `held` of a `checkin.files` read by `writer`: of the files `shown` it and those of `files` that are
+ * the writer's own, in whoever's chat it asks.
+ */
+export function heldOfRead(
+  state: StateView,
+  payload: Payload,
+  writer: Writer,
+  shown: readonly ChatFile[] = [],
+): FilesForRoutine["held"] {
+  const botId = state.task(text(payload, "taskId") ?? "")?.botId;
+  if (botId === undefined) return undefined;
+  const asked = Array.isArray(payload.files) ? payload.files.slice(0, MAX_MESSAGE_FILES) : [];
+  const given = asked.map(String).filter((id) => isOwnFile(state, id, botId, writer));
+  const routine = state.checkIn(text(payload, "checkInId") ?? "");
+  const runsIn = routine?.target === "one-task" ? routine.taskId : null;
+  return heldFiles(state, botId, [...new Set([...shown.map(({ id }) => id), ...given])], runsIn);
+}
+
+const inChat = ({ hash: _, ...file }: KnownFile): ChatFile => file;
+
 export const CHECKIN_READERS: Record<string, Reader> = {
+  /**
+   * The files of the chat `taskId` that a routine saying `text` would be given, and those it could
+   * be: the person confirms them, and `checkin.create` names them by id. None of a chat from Slack
+   * or Discord. `held` also looks at `files`, those chosen so far, for the routine `checkInId` or a
+   * new one.
+   */
+  "checkin.files"(db, payload, state) {
+    const taskId = text(payload, "taskId");
+    const words = payload.text ?? "";
+    if (taskId === undefined || typeof words !== "string") return { refused: "Bad read." };
+    if (Buffer.byteLength(words) > CHECKIN_TEXT_MAX_BYTES) return { refused: "Bad read." };
+    if (db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskId) === undefined)
+      return { refused: "That task does not exist." };
+    const service = db.prepare("SELECT 1 FROM messages WHERE task_id = ? AND via IS NOT NULL");
+    const files = service.get(taskId) === undefined ? chatFiles(db, taskId) : [];
+    const { uses, choose } = namedFiles(words, files);
+    const value: FilesForRoutine = { uses: uses.slice(0, NAMED_FILES_MAX).map(inChat), choose: [] };
+    let room = FILES_TO_CHOOSE_MAX;
+    for (const { name, files: same } of choose.slice(0, NAMED_FILES_MAX - value.uses.length)) {
+      const shown = same.slice(0, Math.min(SAME_NAME_MAX, room)).map(inChat);
+      // One alone would look like the only file of its name.
+      if (shown.length < 2) break;
+      room -= shown.length;
+      const more = same.length - shown.length;
+      value.choose.push({ name, files: shown, ...(more > 0 && { more }) });
+    }
+    const more = uses.length + choose.length - value.uses.length - value.choose.length;
+    if (more > 0) value.more = more;
+    // The chat is the asker's own (`server.ts` answers for any other).
+    const person = chatPerson(state, taskId);
+    const shown = [...value.uses, ...value.choose.flatMap((each) => each.files)];
+    const held = heldOfRead(state, payload, { owner: person === null, person }, shown);
+    if (held !== undefined) value.held = held;
+    return { value };
+  },
+
   /** The routine made by this create alone. Missing or refused commands prove nothing. */
   "checkin.created"(db, payload) {
     const commandId = text(payload, "commandId");
@@ -155,7 +283,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const deleting = botId !== null && payload.forDelete === true;
     const rows = db
       .prepare(
-        `SELECT * FROM check_ins WHERE removed_at IS NULL AND (:bot IS NULL OR bot_id = :bot${deleting ? ` OR (${HELPER_ROUTINES})` : ""})
+        `SELECT ${LIST_COLUMNS} FROM check_ins WHERE removed_at IS NULL AND (:bot IS NULL OR bot_id = :bot${deleting ? ` OR (${HELPER_ROUTINES})` : ""})
            AND (? IS NULL OR created_at > ? OR (created_at = ? AND id > ?))
          ORDER BY created_at, id LIMIT ?`,
       )
@@ -189,7 +317,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     if ((since as number) < prunedThrough(db)) return { refused: "That is no longer kept." };
     const rows = db
       .prepare(
-        `SELECT check_ins.*, came.sequence AS came_at FROM (
+        `SELECT ${LIST_COLUMNS}, came.sequence AS came_at FROM (
            SELECT MAX(sequence) AS sequence, CASE kind
                WHEN 'checkin.created' THEN json_extract(payload_json, '$.checkIn.id')
                ELSE json_extract(payload_json, '$.checkInId') END AS id
@@ -213,13 +341,14 @@ export const CHECKIN_READERS: Record<string, Reader> = {
         ? undefined
         : db.prepare("SELECT * FROM check_ins WHERE id = ? AND removed_at IS NULL").get(checkInId);
     if (row === undefined) return { refused: "That routine does not exist." };
-    return { value: listed(toCheckIn(row)) };
+    return { value: listed(wholeCheckIn(db)(row)) };
   },
 
   /**
    * A page of one check-in's runs, newest first; `next` is the cursor of the page after, or null.
    * A cursor that is not one of this check-in's runs is refused. Each run has its turn as the
    * turn's row says now, all read at once, or null when it started none or the turn is gone.
+   * `toCome`, while any of its runs is under way, is what `turnsToCome` says of all of them.
    */
   "checkin.runs"(db, payload) {
     const checkInId = text(payload, "checkInId");
@@ -253,7 +382,14 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const runs: ListedRun[] = withTurns(db, rows.slice(0, pages.limit).map(runIn));
     const last = runs.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
-    return { value: { runs, next: more ? { at: last.firedAt, id: last.id } : null } };
+    const toCome = turnsToCome(db, checkInId);
+    return {
+      value: {
+        runs,
+        next: more ? { at: last.firedAt, id: last.id } : null,
+        ...(toCome > 0 && { toCome }),
+      },
+    };
   },
 
   /**

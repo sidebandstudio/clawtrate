@@ -12,10 +12,13 @@ import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { canOperate } from "./access.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { providerName, ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
+import { canChangeBots } from "./bots/line-words.ts";
 import { modelsOf } from "./bots/words.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
 import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
+import { useWeekOutlasts, WeekStopped } from "./usage/WeekRetry.tsx";
+import { WEEK_LIMIT_WORDS } from "./usage/week-limit-words.ts";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AgentUpdate, FirstRun } from "./setup/FirstRun.tsx";
 import {
@@ -40,7 +43,9 @@ import {
   type ComputerUseChange,
   isPersonsOwn,
   isTerminal,
+  parseModelRef,
   refusedWeekLimit,
+  rowAt,
   type Bot,
   type OutgoingMessage,
   type Run,
@@ -54,6 +59,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -482,10 +488,15 @@ export const RunEnding = memo(function RunEnding(props: {
 }) {
   const bots = useClawtrateSelector((s) => s.bots);
   const { run, transcript } = props;
-  const routineId = transcript.items.find((item) => item.id === run.anchorItemId)?.routineId;
+  const routineId = transcript.items[rowAt(transcript.items, run.anchorItemId)]?.routineId;
+  const week = run.atReset?.week;
   const card =
     routineId === undefined ? (
-      <RunEndingCard {...props} />
+      week === undefined ? (
+        <RunEndingCard {...props} />
+      ) : (
+        <WeekStoppedRunEnding {...props} week={week} />
+      )
     ) : (
       <RoutineRunEnding {...props} routineId={routineId} />
     );
@@ -512,9 +523,14 @@ function RoutineRunEnding({
   const env = useContext(CardEnvContext);
   const { run, transcript } = props;
   // The line of a later run that didn't happen, in the same chat, has the button.
-  const later = transcript.items
-    .slice(transcript.items.findIndex((item) => item.id === run.anchorItemId) + 1)
-    .some((item) => item.missedRun?.routineId === routineId);
+  const { items } = transcript;
+  const later = useMemo(
+    () =>
+      items
+        .slice(rowAt(items, run.anchorItemId) + 1)
+        .some((item) => item.missedRun?.routineId === routineId),
+    [items, run.anchorItemId, routineId],
+  );
   return (
     <RunNow
       routineId={routineId}
@@ -534,6 +550,50 @@ function RoutineRunEnding({
   );
 }
 
+/** How a run ended whose message its bot's weekly limit stopped at the plan's reset (#6472). */
+function WeekStoppedRunEnding({
+  week,
+  ...props
+}: Omit<Parameters<typeof RunEndingCard>[0], "runNow" | "weekHolds"> & {
+  week: Parameters<typeof WeekStopped>[0]["week"];
+}) {
+  const now = useNowUntil([week.resetsAt]);
+  return (
+    <WeekStopped bot={props.bot} week={week} now={now}>
+      {(holds) => <RunEndingCard {...props} weekHolds={holds} />}
+    </WeekStopped>
+  );
+}
+
+/** Under a card whose message waits for the reset: that its bot's weekly pause outlasts it. */
+function WeekOutlasts({
+  botId,
+  atReset,
+  now,
+  announce,
+}: {
+  botId: string;
+  atReset: AtReset;
+  now: number;
+  announce: (text: string) => void;
+}) {
+  const { words, button, after } = useWeekOutlasts({
+    ...{ botId, at: atReset.at, now, announce },
+    fallbackFocus: atReset.button,
+  });
+  return (
+    <div className="turn-error-reason">
+      {words && (
+        <div className="reset-wait" data-testid="week-outlasts">
+          <span>{words}</span>
+          {button}
+        </div>
+      )}
+      {after}
+    </div>
+  );
+}
+
 /**
  * How a run ended, where the transcript says more than its text: the stop
  * note, a finish that beat Stop, a time limit, or a failed turn's card.
@@ -544,6 +604,7 @@ function RunEndingCard({
   transcript,
   taskKey,
   runNow,
+  weekHolds = false,
 }: {
   run: Run;
   bot: Bot;
@@ -551,6 +612,8 @@ function RunEndingCard({
   taskKey: string;
   /** On a routine's run, in place of every way to send its message again. */
   runNow?: RunNowParts;
+  /** The weekly limit that stopped its message at the plan's reset holds its bot still. */
+  weekHolds?: boolean;
 }) {
   const bridge = useBridge();
   const announce = useAnnounce();
@@ -569,6 +632,10 @@ function RunEndingCard({
   // Another person's chat: nothing is sent again there, nor put away for everyone.
   const othersChat = useClawtrateSelector(
     (s) => s.tasksByBot[bot.id]?.find((task) => task.key === taskKey)?.cantWrite === true,
+  );
+  // The model this chat has of its own, before its bot's.
+  const chatsModel = useClawtrateSelector(
+    (s) => s.tasksByBot[bot.id]?.find((task) => task.key === taskKey)?.modelOverride,
   );
   // The failed call the turn ended on stands above the card with its reason (#3339).
   const reasonInView = useReasonInView(run.id);
@@ -622,7 +689,7 @@ function RunEndingCard({
   ]);
   // While the limit refuses it, Try again would only be refused again: the refusal's own buttons
   // stand in its place.
-  const refusing = useStillRefused(atLimit?.refused, bots, now);
+  const refusing = useStillRefused(atLimit?.refused, bots, now) || weekHolds;
   const [computerUseResult, setComputerUseResult] = useState<ComputerUseChange | null>(null);
   const [changingComputerUse, setChangingComputerUse] = useState(false);
   // The latest Computer Use press: a failed Put back or Turn it back on says so while still off.
@@ -707,7 +774,7 @@ function RunEndingCard({
   // that takes theirs.
   const elses = othersChat || isElses(transcript, run.anchorItemId) || !takesChats(bot);
   // Only the person's own message goes again: never another bot's, nor its bot's own brief.
-  const asked = transcript.items.find((item) => item.id === run.anchorItemId);
+  const asked = transcript.items[rowAt(transcript.items, run.anchorItemId)];
   const persons = asked && isPersonsOwn(asked, []) ? asked.id : null;
   // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
   // on it: a press then would be kept and go later, without a press.
@@ -1064,6 +1131,29 @@ function RunEndingCard({
       />
     );
   const refusedAtLimit = refusedOver(tryAgain);
+  // Stopped at the plan's reset by its bot's weekly limit: why, until when, and what gets past it,
+  // as a press of Try again would say. It stays drawn once that is over, for the notice of a change.
+  const stoppedAt = resend === null || atLimit ? undefined : run.atReset?.week;
+  const mayChange = connection !== undefined && canChangeBots(connection);
+  const stoppedAtReset = stoppedAt && (
+    <WeekLimitRefusal
+      at={{
+        refused: { botId: bot.id, botName: bot.name, ...stoppedAt, mayChange },
+        reason: `${WEEK_LIMIT_WORDS.reached(
+          bot.name,
+          bot.weekLimit?.tokens ?? stoppedAt.tokens,
+          stoppedAt.resetsAt,
+        )}${mayChange ? "" : ` ${WEEK_LIMIT_WORDS.managers}`}`,
+      }}
+      title={RUNS_ON_WORDS.notTried(resetTime!)}
+      stands={weekHolds}
+      announce={announce}
+      fallbackFocus={retryRef}
+      disabled={retrying || behind}
+      onSend={() => tryAgain(true)}
+      onOver={() => {}}
+    />
+  );
   // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
   // like, and how the gateway ended this run, with the same repairs.
   const askHelp = openHelp && (
@@ -1203,11 +1293,13 @@ function RunEndingCard({
         botName={bot.name}
         used={used}
         binding={binding}
+        model={parseModelRef(chatsModel)?.model ?? binding.model}
         accounts={accounts}
         connection={connection}
         help={askHelp}
         runNow={runNow}
         atReset={atReset}
+        announce={announce}
         retry={
           resend
             ? {
@@ -1422,13 +1514,19 @@ function RunEndingCard({
         </p>
       )}
       {atReset && <WaitsForReset atReset={atReset} now={now} className="turn-error-reason" />}
-      {(run.atReset?.state === "missed" || run.atReset?.state === "not-sent") && (
+      {atReset?.waiting && (
+        <WeekOutlasts botId={bot.id} atReset={atReset} now={now} announce={announce} />
+      )}
+      {(run.atReset?.state === "missed" ||
+        (run.atReset?.state === "not-sent" && !(stoppedAt && weekHolds))) && (
         <p className="turn-error-reason" data-testid="not-tried-at-reset">
           {RUNS_ON_WORDS.notTriedAt(
             resetTime!,
             run.atReset.state === "missed"
               ? `${connection.computer ?? "this computer"} ${awayWords(connection)}`
-              : `${bot.name} couldn't run`,
+              : run.atReset.week
+                ? WEEK_LIMIT_WORDS.hadReached(bot.name)
+                : `${bot.name} couldn't run`,
           )}
         </p>
       )}
@@ -1526,6 +1624,7 @@ function RunEndingCard({
         (turnBackOn && canManage)) && (
         <div className="turn-error-actions">
           {refusedAtLimit}
+          {stoppedAtReset}
           {connectAccount && (
             <button
               type="button"

@@ -1,7 +1,7 @@
 // The words the account screens use (docs/design/bots.md, sections 4 to 11),
 // from the engine's state. Pure functions; nothing here reads the gateway.
 
-import { asksNotYetLine } from "@clawtrate/engine/ask-words";
+import { asksAboutCommands, asksNotYetLine } from "@clawtrate/engine/ask-words";
 import { PLAN_SERVICES } from "@clawtrate/engine/subscription-name";
 import {
   accountWord,
@@ -46,8 +46,15 @@ export const worksFreeLine = (computer: string | undefined): string =>
     computer && computer !== "this computer" ? computer : "the computer this bot runs on"
   } without checking with you.`;
 
-export const askFirstLine = (name: string): string =>
-  `${name} asks you before it changes anything or runs a command that changes something.`;
+/**
+ * What a bot on `agent` asks about while Ask before changes is on. `isNew`: it isn't made yet. With
+ * no agent given, only what every agent asks about.
+ */
+export const askFirstLine = (name: string, agent?: string | null, isNew = false): string =>
+  `${name} asks you before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
+/** After it, where the bot's apps are and it changes their entries with no card. */
+export const APPS_UNASKED =
+  "It can change entries in its apps without asking. You can undo that under What changed.";
 /** The same line with the switch off. */
 export const neverAsksLine = (name: string): string =>
   `${name} can change or delete files and run commands without checking with you.`;
@@ -553,6 +560,9 @@ export function defaultAccount(accounts: AccountsState): string | null {
   return at > 0 ? primary.slice(at + 1) : null;
 }
 
+/** The programs that run a bot with no model chosen (`CHOICE_REQUIRED` in the engine's frames). */
+export const PICKS_ITS_MODEL: ReadonlySet<string | null> = new Set(["claude", "codex"]);
+
 /** The models the gateway lists for a provider. */
 export function modelsOf(accounts: AccountsState, provider: string) {
   return accounts.models.filter((model) => model.provider === provider);
@@ -659,6 +669,49 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
     if (choice) return choice;
   }
   return null;
+}
+
+/**
+ * The first agent page previews the same choice as New bot. A subscription the person chose, or
+ * one shown while they typed, stays chosen even if it can no longer answer. Without one, start
+ * on a signed-in plan or the only usable account. With several others the person chooses.
+ */
+export function firstBotStart(
+  accounts: AccountsState | null,
+  computer: string,
+  clock: number,
+  {
+    engine = true,
+    signedIn = null,
+    kept = null,
+    gone = false,
+  }: {
+    engine?: boolean;
+    signedIn?: string | null;
+    kept?: string | null;
+    gone?: boolean;
+  } = {},
+) {
+  const candidates =
+    accounts?.accounts.filter((account) => firstBotModel(accounts, account.id)) ?? [];
+  const starting =
+    kept ??
+    (accounts && engine && signedIn === null && !gone
+      ? startingPlan(accounts, computer, clock)
+      : null);
+  const startsOn =
+    kept !== null ||
+    candidates.some((each) => each.id === starting) ||
+    awaitsLook(
+      accounts?.accounts.find((each) => each.id === starting),
+      computer,
+    );
+  const firstPick = signedIn ?? (startsOn ? starting : null);
+  const firstChoice =
+    accounts && !gone && (firstPick !== null || candidates.length <= 1)
+      ? firstBotModel(accounts, firstPick)
+      : null;
+  return { candidates, starting, firstPick, firstChoice };
 }
 
 /**

@@ -117,6 +117,7 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
     ...(bot.weekLimit !== undefined && { weekLimit: bot.weekLimit && { ...bot.weekLimit } }),
     ...(bot.usedAt !== undefined && { usedAt: bot.usedAt }),
     ...(bot.checkIns ? { routinesOn: bot.checkIns } : {}),
+    ...(bot.ownModels !== undefined && { ownModels: { ...bot.ownModels } }),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     ...(bot.settledMac !== undefined && {
       settledMac: bot.settledMac.map(({ id, title, createdAt }) => ({
@@ -229,6 +230,15 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
               ? { paths: [...action.paths] }
               : {}),
             ...(kind === "tool" && words(action.tool) ? { tool: action.tool } : {}),
+            ...(kind === "tool" && words(action.place?.name) && words(action.place.folder)
+              ? {
+                  place: {
+                    name: action.place.name,
+                    folder: action.place.folder,
+                    ...(action.place.search === true && { search: true as const }),
+                  },
+                }
+              : {}),
           },
         }),
     ...(asking.ownerOnly === true && { ownerOnly: true }),
@@ -317,6 +327,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
     ...(asking === undefined ? {} : { asking }),
     ...openRequestsOf(task),
+    ...(task.status === "waiting" &&
+      task.liveHiddenQuestion === true && { liveHiddenQuestion: true }),
     ...starterOf(task),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),

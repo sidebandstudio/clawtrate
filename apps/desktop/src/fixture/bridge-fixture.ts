@@ -928,6 +928,7 @@ export function createFixtureBridge(
         briefRoutines: false,
         routineGuards: false,
         routineRestore: routineParams.remove === "keep",
+        routineFiles: !!routineParams.files,
       },
     };
   if (accountParams.openclaw)
@@ -1099,7 +1100,11 @@ export function createFixtureBridge(
     (botId) => state.bots.find((bot) => bot.id === botId)?.name,
   );
   const outside = outsideList(now, routineParams);
-  const routineCommand = routineCommands(now, routineParams, outside);
+  const routineCommand = routineCommands(now, routineParams, outside, (id) => {
+    const file = files.get(id);
+    if (file === undefined) throw new Error("No such file.");
+    return file;
+  });
   const briefCommand = briefCommands(options.briefTurnOn ?? null, routineParams, outside);
   const references = referenceCommands(
     Date.now,
@@ -1400,7 +1405,7 @@ export function createFixtureBridge(
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
     if (command.type === "readChatFile") {
       // After a deferred step, so a test can hold a file's read and see it loading.
-      const read = botPageAnswer(command) ?? botFileAnswer(command);
+      const read = botPageAnswer(command) ?? botFileAnswer(command, state.transcripts[command.key]);
       return new Promise((resolve) => deferred(() => resolve(read), 0));
     }
     // The samples are no engine's record: a check that shows an exchange answers it itself.

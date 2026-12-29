@@ -1,10 +1,12 @@
 import type { AppSummary, ChatFile, GatewayStamp } from "@clawtrate/core";
 import { createContext, useContext, useState } from "react";
+import { isMembers } from "../access.ts";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { useLiveFrame } from "../work/live-frame.ts";
 import { useOnScreen } from "../work/PageFrame.tsx";
 import { AppSurface } from "./AppSurface.tsx";
 import { AppTile } from "./AppTile.tsx";
+import { APP_WORDS } from "./words.ts";
 
 /** Opens an app in Apps. Given by the window that has a place for it. */
 export const OpenAppContext = createContext<((appId: string) => void) | null>(null);
@@ -31,19 +33,27 @@ export function useSaving(): [string | null, boolean, (work: () => Promise<unkno
   ];
 }
 
-/** An app a bot made, live in the chat it was made in. */
+/**
+ * An app a bot made, live in the chat it was made in. On an engine whose version has no apps, one
+ * made before keeps its name and says so.
+ */
 export function AppCard({ file }: { file: ChatFile }) {
-  const { app, known } = useClawtrateSelector(
-    ({ apps }) => ({ app: apps?.find(({ id }) => id === file.app), known: apps !== undefined }),
+  const { app, known, off } = useClawtrateSelector(
+    ({ apps, connection }) => ({
+      app: apps?.find(({ id }) => id === file.app),
+      known: apps !== undefined,
+      off: connection.status === "connected" && connection.apps !== true,
+    }),
     shallowEqual,
   );
-  if (app) return <LiveCard app={app} />;
-  if (!known) return null;
+  // Back on an engine without apps, the list from before stays until the next one comes.
+  if (app && !off) return <LiveCard app={app} />;
+  if (!known && !off) return null;
   return (
     <div className="app-card" data-testid="app-card">
       <div className="app-card-head">
         <span className="app-card-name">{file.name.replace(/\.html?$/i, "")}</span>
-        <span className="app-card-note">Removed</span>
+        <span className="app-card-note">{off ? "Not available in this version" : "Removed"}</span>
       </div>
     </div>
   );
@@ -53,9 +63,10 @@ function LiveCard({ app }: { app: AppSummary }) {
   const bridge = useBridge();
   const openApp = useContext(OpenAppContext);
   const beside = useContext(BesideAppContext) === app.id;
-  const { mayKeep, ...stamp } = useClawtrateSelector(
+  const { mayKeep, member, ...stamp } = useClawtrateSelector(
     ({ connection }) => ({
       mayKeep: connection.status === "connected" && connection.canManage,
+      member: connection.status === "connected" && isMembers(connection),
       gatewayId: connection.gatewayId,
       target: connection.target,
     }),
@@ -104,6 +115,7 @@ function LiveCard({ app }: { app: AppSummary }) {
           </button>
         )}
       </div>
+      {!beside && !app.saved && member && <p className="app-card-who">{APP_WORDS.whoSaves}</p>}
       {/* Keep a mounted frame and its unfinished edits when the chat moves beside the app. */}
       <div className="app-card-page" ref={watch} hidden={beside}>
         {live ? (

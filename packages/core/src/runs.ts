@@ -25,7 +25,8 @@ import { filePathsOf } from "./file-paths.ts";
 import type { ReferenceRead } from "./memory.ts";
 import { neverRan, notRunCause, startSeen } from "./not-run.ts";
 import { steersInto } from "./no-reply.ts";
-import type { MessageFile, Transcript, TranscriptItem } from "./types.ts";
+import { personRowFrom, rowAt } from "./row-places.ts";
+import type { MessageFile, Transcript, TranscriptItem, WeekLimitRefused } from "./types.ts";
 import { capId, digestOf, extendDigest, jsonLength, sameDigest, type Digest } from "./bounds.ts";
 import {
   MAX_CLOSED_CARDS_PER_RUN,
@@ -570,8 +571,14 @@ export type Run = {
    * On the engine, on a run its plan's limit stopped, once the person asked for its message to go
    * again at the reset, `at`: it waits, went (`sent`), or didn't, as the engine wasn't running then
    * (`missed`) or its bot couldn't run (`not-sent`). None once anything else ended the wait.
+   * `week`: on `not-sent`, the weekly limit that held its bot then, and when new work can start;
+   * not there for any other reason, or from an engine that doesn't say.
    */
-  atReset?: { at: number; state: "waiting" | "sent" | "missed" | "not-sent" };
+  atReset?: {
+    at: number;
+    state: "waiting" | "sent" | "missed" | "not-sent";
+    week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
+  };
   /** The direct address now answers as another gateway. This run's message stays here. */
   retryGatewayChanged?: true;
   /** A Computer Use change from this card belongs to the previous gateway. */
@@ -593,6 +600,13 @@ export type Run = {
   model: string | null;
   /** An engine run's own effort. Null when the program gave none, absent on legacy runs. */
   reportedEffort?: string | null;
+  /**
+   * On the engine, the model this run asked its agent for as it began, never the bot's or task's
+   * now. Not there when it asked for the agent's own pick, nor when `model`, the one reported, is
+   * the same. `unrecorded`: it ended with no model on the record as the one used, which is not
+   * proof that the agent said none.
+   */
+  asked?: { model: string; unrecorded?: true };
   /** Reply text streaming right now. The durable transcript owns it after the run. */
   text: string;
   /** Which projection the text comes from. The map says a run's text arrives as one or the other. */
@@ -1061,7 +1075,13 @@ export type OutgoingMessage = {
   gatewayId?: string;
 };
 
-export type OutgoingAttachmentInfo = { fileName: string; mimeType: string; sizeBytes: number };
+export type OutgoingAttachmentInfo = {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  /** As `SentAttachment.fileId`, once the engine has the message. */
+  fileId?: string;
+};
 
 /**
  * One option of a question. `index` is its place in the gateway's list and
@@ -4229,19 +4249,14 @@ export function saidErrorRow(run: Run): string | undefined {
 /**
  * The person's message that comes after a run's anchor, under which the run's ending is drawn: by
  * where the anchor stands in the transcript, since the anchor may be another session's message,
- * an assistant row (#645). An anchor the transcript doesn't show keeps the earlier rule (the user
- * message after it among the person's own). Null: the ending goes last.
+ * an assistant row (#645). For an anchor the transcript doesn't show, the first of the person's
+ * messages it does. Null: the ending goes last.
  */
 export function userMessageAfter(
   items: ReadonlyArray<{ id: string; role: string }>,
   anchor: string,
 ): string | null {
-  const at = items.findIndex((item) => item.id === anchor);
-  if (at < 0) {
-    const users = items.filter((item) => item.role === "user").map((item) => item.id);
-    return users[users.indexOf(anchor) + 1] ?? null;
-  }
-  return items.slice(at + 1).find((item) => item.role === "user")?.id ?? null;
+  return items[personRowFrom(items, rowAt(items, anchor) + 1)]?.id ?? null;
 }
 
 /**
@@ -4289,8 +4304,8 @@ export function cutRow(
 ): { kind: "echo" | "incomplete"; itemId: string } | null {
   if (run.state !== "stopped" && run.state !== "failed") return null;
   const group = items.slice(
-    items.findIndex((item) => item.id === run.anchorItemId) + 1,
-    at === null ? undefined : items.findIndex((item) => item.id === at),
+    rowAt(items, run.anchorItemId) + 1,
+    at === null ? undefined : rowAt(items, at),
   );
   const last = [...group]
     .reverse()

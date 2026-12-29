@@ -74,4 +74,34 @@ it("#6448: a draft's local file list goes to disk at once when files are added o
   page.setItem("clawtrate.draft-file-order.engine:e1|t1", '["a","b"]');
   page.removeItem("clawtrate.draft-file-order.engine:e1|t1");
   expect(told.slice(5)).toEqual([true, true]);
+  // So does what is kept of a file that could not be read (#6648).
+  page.setItem("clawtrate.draft-unread-files.engine:e1|t1", '[{"id":"c"}]');
+  page.removeItem("clawtrate.draft-unread-files.engine:e1|t1");
+  expect(told.slice(7)).toEqual([true, true]);
+});
+
+it("#7036: the desktop copy gets a routine's first change, continued typing, Save and discard promptly", () => {
+  class Storage {
+    setItem() {}
+    removeItem() {}
+  }
+  const page = new Storage() as unknown as globalThis.Storage;
+  vi.stubGlobal("Storage", Storage);
+  vi.stubGlobal("localStorage", page);
+  const told: boolean[] = [];
+  followStorageWrites((now) => told.push(now));
+  const key = 'clawtrate.draft.engine:e1|routine-form|["e1","wren","routine","r1"]';
+  vi.useFakeTimers();
+  try {
+    page.setItem(key, "a");
+    page.setItem(key, "ab");
+    vi.advanceTimersByTime(1000);
+    page.setItem(key, "abc");
+    page.setItem(key, '{"pending":true}');
+    page.removeItem(key);
+    page.setItem(key, "d");
+    expect(told).toEqual([true, false, true, true, true, true]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

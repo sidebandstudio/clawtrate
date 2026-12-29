@@ -65,6 +65,11 @@ export type BotDeleteRead = BotDeleteReview & {
   confirm: ConfirmTarget;
   /** The gateway lists the bot now. */
   listed: boolean;
+  /**
+   * On an engine: how far in its record this read goes, to send back with the delete, which then
+   * takes no message that came later.
+   */
+  seen?: number;
   /** The gateway's default bot, Clawtrate's Main Bot: never deleted from Clawtrate. */
   main: boolean;
   /**
@@ -72,6 +77,17 @@ export type BotDeleteRead = BotDeleteReview & {
    * are its tasks and leave the app with it. Shown only: a delete isn't held to them.
    */
   leads?: { team: string; chats: number }[];
+  /**
+   * Who waits for the bot's answer as this was read, each named by its id's bot now, on an engine
+   * that says so. `chat`: a person's message went on to the bot from that bot's chat, which waits.
+   * `team`: whose chat it was asked in. Shown only, as `leads` is.
+   */
+  waiting?: { bot: string; by: "bot" | "chat"; team: string | null }[];
+  /**
+   * On an engine with apps, how many saved ones the bot made and the names of the first few, which
+   * go with it. Absent when it has none. Shown only, as `leads` is.
+   */
+  apps?: { count: number; names: string[] };
   /** The bot's own routines, on an engine. Shown only, as `leads` is. */
   routines?: BotRoutinesNow;
   /** Deleted with its folder kept, `restoreBot` can put the bot back. Absent when it can't. */
@@ -136,6 +152,8 @@ export type ChangedReason =
   | "shared"
   /** Anything else the dialog showed. */
   | "changed"
+  /** Someone wrote to the bot, or it did, after the dialog read it (`BotDeleteRead.seen`). */
+  | "messages"
   /** Removing files was asked for a bot whose folder can't be offered for removal. */
   | "files";
 

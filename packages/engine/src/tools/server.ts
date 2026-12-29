@@ -94,6 +94,7 @@ import { RUN_SETTING_TOOLS } from "./run-settings.ts";
 import { ACCESS_TOOLS } from "./access-settings.ts";
 import { ASKED_BOT_TOOLS } from "./asked-bots.ts";
 import { removeSubscription, SETTING_CHANGE_TOOLS } from "./change-setting.ts";
+import { APPS_OFF } from "../apps/on.ts";
 import { APP_TOOLS } from "./apps.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
@@ -123,7 +124,13 @@ import {
 
 export const MCP_PATH = "/mcp";
 /** What may leave a stored file that nothing holds. */
-const SWEPT_AFTER = new Set(["task.deleted", "bot.purged", "turn.cancelled", "file.dropped"]);
+const SWEPT_AFTER = new Set([
+  "task.deleted",
+  "bot.purged",
+  "turn.cancelled",
+  "file.dropped",
+  "checkin.purged",
+]);
 /** A request's body is read up to this many bytes; a longer one is answered 413. */
 export const MAX_TOOL_REQUEST_BYTES = 256 * 1024;
 /**
@@ -152,7 +159,7 @@ export const TOOLS: readonly Tool[] = [
   messageTask,
   scheduleCheckIn,
   ...ROUTINE_TOOLS,
-  ...APP_TOOLS,
+  ...(APPS_OFF === undefined ? APP_TOOLS : []),
   makeBot,
   listBotTeams,
   proposeBotTeam,
@@ -353,6 +360,8 @@ export interface ToolEndpointOptions {
   /** The store in `home`, when the engine shares it; else the endpoint opens it. */
   files?: FileStore;
   clock?: { now(): number };
+  /** The engine's log, told why a page's temporary browser failed. */
+  log?: (line: string) => void;
 }
 
 /** A task that the engine's Mac is held for now, and each change of it. */
@@ -419,6 +428,7 @@ interface Grant {
           existed?: true;
           refused?: true;
           refusedFiles?: FilesRefused;
+          forPerson?: string;
           placed?: (itemId: string) => void;
         }
       >
@@ -609,9 +619,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
 
   // A turn's end ends what waits on it, and so does a Stop of it: an answer given meanwhile is a
   // message, not one for a call being cut off. A question it asked stays open. The files of a deleted
-  // task, a purged bot, a cancelled message and a dropped file go.
+  // task, a purged bot or routine, a cancelled message and a dropped file go, and those a routine is
+  // given no more.
   const unsubscribe = record.subscribe((event) => {
-    if (SWEPT_AFTER.has(event.kind)) sweepFiles();
+    if (
+      SWEPT_AFTER.has(event.kind) ||
+      (event.payload.files !== undefined && event.kind === "checkin.changed")
+    )
+      sweepFiles();
     if (event.kind === "computer.changed" && event.payload.on === false) {
       const { botId, taskId } = event.payload;
       if (taskId === undefined) computer?.revoke(botId);
@@ -713,6 +728,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.help === undefined ? {} : { help: options.help }),
     checks,
     now: () => clock.now(),
+    ...(options.log === undefined ? {} : { log: options.log }),
     ...(options.skills === undefined ? {} : { skills: options.skills() }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
@@ -966,6 +982,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let placed: ((itemId: string) => void) | undefined;
         let refused: true | undefined;
         let refusedFiles: FilesRefused | undefined;
+        let forPerson: string | undefined;
         let isError = false;
         const settled = grant.elsewhere ? undefined : saysUnderWay(extra);
         const notHandedOff = () => {
@@ -1079,7 +1096,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             if (!done && (asking || ruleAsked || must)) {
               unheld = false;
               unasked = !ruleAsked && !must && tool.allowed?.(input, call) === true;
-              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
+              if (!unasked) {
+                // No await between confirmation and the synchronous write of a schedule.
+                const confirm = await askPerson(tool, input, call, held, ruleAsked);
+                approved = confirm();
+              }
             }
           }
           heldToTeam();
@@ -1101,6 +1122,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             text = error.message;
             title = error.title;
             placed = error.placed;
+            forPerson = error.forPerson;
             // It refuses only before it starts a task, so the message went to no bot. When that is
             // how its card ended, the card says it.
             if (tool === messageBot && !(error instanceof NotAllowed)) {
@@ -1136,6 +1158,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           ...(!isError && existed === true ? { existed } : {}),
           ...(refused === true ? { refused } : {}),
           ...(refusedFiles === undefined ? {} : { refusedFiles }),
+          ...(forPerson === undefined ? {} : { forPerson }),
         };
         if (claim !== undefined && Object.keys(titled).length > 0)
           grant.onCall?.({ ...claim, tool: tool.name, ...titled });
@@ -1238,6 +1261,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         ({ method, params }) =>
           method === "tools/call" && params?._meta?.progressToken !== undefined,
       );
+    if (streams && !response.shouldKeepAlive) {
+      // The transport explicitly asks for keep-alive on progress streams. Set a header so
+      // Node merges writeHead through setHeader, and keep this reply's connection policy.
+      response.setHeader("Connection", "close");
+      const setHeader = response.setHeader.bind(response);
+      response.setHeader = (name, value) =>
+        setHeader(name, name.toLowerCase() === "connection" ? "close" : value);
+    }
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: !streams });
     response.once("close", () => void server.close().catch(() => {}));
     await server.connect(transport);

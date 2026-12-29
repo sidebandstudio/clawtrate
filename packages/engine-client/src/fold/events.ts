@@ -269,8 +269,11 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
   };
 }
 
-/** The word for what a turn runs on (`Turn.runsOn`), when the engine gives it. */
-const runsOnOf = ({ runsOn }: Payload) => (typeof runsOn === "string" ? { runsOn } : {});
+/** The word for what a turn runs on (`Turn.runsOn`) and its speed, when the engine gives them. */
+const runsOnOf = ({ runsOn, fast }: Payload) => ({
+  ...(typeof runsOn === "string" && { runsOn }),
+  ...(typeof fast === "boolean" && { fast }),
+});
 
 /** A waiting turn that no longer asks where to go. */
 function asksNoMore({ meantFor: _, ...turn }: Turn): Turn {
@@ -361,6 +364,26 @@ const retryNow = (record: TaskRecord, { payload }: StoredEvent, now: Partial<Tur
 
 const deliveryIn = ({ payload }: StoredEvent) =>
   payload.delivery as NonNullable<AgentRequest["delivery"]>;
+
+/** The record without the message. What was passed over above it now stands above the one after it. */
+function withoutMessage(record: TaskRecord, messageId: string): TaskRecord {
+  const at = record.messages.findIndex(({ id }) => id === messageId);
+  if (at === -1) return record;
+  const messages = record.messages.filter(({ id }) => id !== messageId);
+  const above = record.skipped?.find(({ below }) => below === messageId);
+  const next = messages[at]?.id;
+  if (above === undefined || next === undefined) return { ...record, messages };
+  // With something passed over above that one too, the two are one place, from the older on.
+  const tooLarge = record.skipped!.some(
+    (each) => each.tooLarge && (each === above || each.below === next),
+  );
+  const skipped = record.skipped!.flatMap((each) => {
+    if (each !== above) return each.below === next ? [] : [each];
+    const { tooLarge: _, ...from } = above;
+    return [{ ...from, below: next, ...(tooLarge && { tooLarge: true as const }) }];
+  });
+  return { ...record, messages, skipped };
+}
 
 const editRequest = (
   record: TaskRecord,
@@ -906,7 +929,13 @@ export const PROJECT: Record<string, Projector> = {
   "turn.ended"(record, event) {
     const { payload } = event;
     const turnId = text(payload, "turnId");
-    const over = ({ ranModel: _model, ranEffort: _effort, runsOn: _on, ...turn }: Turn) => turn;
+    const over = ({
+      ranModel: _model,
+      ranEffort: _effort,
+      runsOn: _on,
+      fast: _fast,
+      ...turn
+    }: Turn) => turn;
     const ended = editTurn(record, turnId, (turn) => ({
       ...over(asksNoMore(turn)),
       status: payload.status as Turn["status"],
@@ -922,7 +951,11 @@ export const PROJECT: Record<string, Projector> = {
         ? { failureDetail: payload.failureDetail }
         : {}),
       ...ranOn(payload, turn),
-      ...runReport(payload.ranModel, payload.ranEffort),
+      ...runReport(
+        payload.ranModel,
+        payload.ranEffort,
+        ranOn(payload, turn).subscriptionId !== undefined,
+      ),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,
       ...recoveryBy(payload, turn),
@@ -980,6 +1013,9 @@ export const PROJECT: Record<string, Projector> = {
     retryNow(record, event, {
       state: "cancelled",
       why: text(event.payload, "why") as RetryWhy,
+      ...(event.payload.week !== undefined && {
+        week: event.payload.week as NonNullable<TurnRetry["week"]>,
+      }),
     }),
   "turn.cancelled"(record, event) {
     const turnId = text(event.payload, "turnId");
@@ -997,11 +1033,7 @@ export const PROJECT: Record<string, Projector> = {
             const { answeredAt: _, answeredBy: __, ...open } = request;
             return { ...open, status: "open", answer: null };
           });
-    return {
-      ...reopened,
-      turns,
-      messages: record.messages.filter((message) => message.id !== messageId),
-    };
+    return { ...withoutMessage(reopened, messageId), turns };
   },
   "message.steered"(record, event) {
     const { payload } = event;
@@ -1229,6 +1261,7 @@ export const PROJECT: Record<string, Projector> = {
         ...(typeof payload.text === "string" ? { text: payload.text } : {}),
         ...(payload.textCut === true ? { textCut: true as const } : {}),
         ...(payload.secret === true ? { secret: true as const } : {}),
+        ...(payload.optionsOnly === true ? { optionsOnly: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
         ...(payload.byOwner === true ? { byOwner: true as const } : {}),
         ...(payload.t3Code === "send" || payload.t3Code === "start"

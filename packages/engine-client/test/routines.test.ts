@@ -5,16 +5,20 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ScriptStep } from "@clawtrate/agents";
 import {
+  AttachmentStore,
   fieldsOf,
   reviewOf,
   type NewRoutine,
   type Routine,
   type RoutineFields,
+  type RoutineFile,
   type RoutineSchedule,
+  validateAttachmentMeta,
 } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { openRecord } from "../../engine/src/record.ts";
-import { createEngineSession, RETRY_FIRST_MS } from "../src/index.ts";
+import { createEngineSession, EngineRefusal, RETRY_FIRST_MS } from "../src/index.ts";
+import { canRepeat } from "../src/requests.ts";
 import { runOutcome } from "../../ui/src/routines/schedule.ts";
 import { deleteGuard } from "../../ui/src/routines/words.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
@@ -33,6 +37,16 @@ function withoutFileTurns(me: Peer, key: string) {
     ),
   });
   return record;
+}
+
+/** The host's store, with ids of its own. */
+class HostStore extends AttachmentStore {
+  constructor() {
+    super({ newId: randomUUID, maxTotalBytes: 1024 * 1024 });
+  }
+  override check(meta: { fileName: unknown; mimeType: unknown }) {
+    return validateAttachmentMeta(meta.fileName, meta.mimeType);
+  }
 }
 
 const HOURLY: RoutineSchedule = {
@@ -61,6 +75,134 @@ const writes = (me: Peer) =>
     .filter((frame) => frame.t === "command" && String(frame.kind).startsWith("checkin."));
 
 describe("routines on the engine", () => {
+  it("#7206: a changed routine and a running one refresh alone, while Undo and a new connection read all details", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const refresh = () => me.apply({ type: "refreshRoutines" });
+    const row = (id: string) => ({
+      id,
+      changeId: id,
+      name: id,
+      botId: "bot",
+      preview: "Look at…",
+      enabled: true,
+      pausedReason: null,
+      target: "new-task",
+      taskId: null,
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+      lastStatus: "sent",
+      lastRunAt: 100,
+      nextRunAt: 200,
+      lastError: null,
+      madeBy: "person",
+    });
+    const rows = [row("kept"), row("edited"), row("busy")];
+    let missing = false;
+    let running = true;
+    const details: string[] = [];
+    const runs: string[] = [];
+    const read = me.client.read.bind(me.client);
+    vi.spyOn(me.client, "read").mockImplementation(async (kind, payload) => {
+      if (kind === "checkins.list") return { checkIns: rows, next: null };
+      const id = String(payload?.checkInId);
+      if (kind === "checkin.get") {
+        details.push(id);
+        if (missing && id === "edited") throw new EngineRefusal("That routine does not exist.");
+        const item = rows.find((each) => each.id === id)!;
+        return { ...item, text: "Look at " + item.changeId };
+      }
+      if (kind === "checkin.runs") {
+        runs.push(id);
+        const state = id === "busy" && running ? "running" : "done";
+        return { runs: [{ turn: { state }, taskId: id }], next: null };
+      }
+      return read(kind, payload);
+    });
+    const checked = (...ids: string[]) => {
+      expect(details.splice(0)).toEqual(ids);
+      expect(runs.splice(0)).toEqual(ids);
+    };
+    await refresh();
+    checked("kept", "edited", "busy");
+    expect(listed(me)[2]?.lastTurn).toBe("running");
+    rows[1]!.changeId = "new words";
+    running = false;
+    await refresh();
+    checked("edited", "busy");
+    expect(listed(me)[1]?.text).toBe("Look at new words");
+    expect(listed(me)[2]?.lastTurn).toBe("done");
+    await refresh();
+    checked();
+
+    // The schedule can run again without changing the routine's instructions.
+    rows[0]!.lastRunAt++;
+    await refresh();
+    checked("kept");
+
+    // Gone when its details were asked for, then put back before the next list.
+    rows[1]!.changeId = "put back";
+    missing = true;
+    await refresh();
+    expect(details.splice(0)).toEqual(["edited"]);
+    expect(runs).toHaveLength(0);
+    missing = false;
+    await refresh();
+    checked("edited");
+    expect(listed(me)[1]?.text).toBe("Look at put back");
+
+    vi.spyOn(me.client, "command").mockResolvedValueOnce({ made: ["restored"], sequence: 1 });
+    await me.apply({
+      type: "restoreRoutine",
+      id: "edited",
+      listedOn: listedOn(me),
+      stamp: stamp(me.client),
+    });
+    checked("kept", "edited", "busy");
+    me.client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, hello: state.connection.hello + 1 },
+    }));
+    await refresh();
+    checked("kept", "edited", "busy");
+  });
+
+  it("#7206: a routine with earlier runs to come is read again while another one changes", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const row = (id: string) => ({
+      ...{ id, changeId: id, name: id, botId: "bot", preview: "Look", enabled: true },
+      ...{ pausedReason: null, target: "new-task", taskId: null, madeBy: "person" },
+      ...{ schedule: { kind: "every", ms: 3_600_000, anchor: 0 }, lastStatus: "sent" },
+      ...{ lastRunAt: 100, nextRunAt: 200, lastError: null },
+    });
+    const rows = [row("queued"), row("edited")];
+    let toCome: number | undefined = 2;
+    const read = me.client.read.bind(me.client);
+    vi.spyOn(me.client, "read").mockImplementation(async (kind, payload) => {
+      if (kind === "checkins.list") return { checkIns: rows, next: null };
+      const id = String(payload?.checkInId);
+      if (kind === "checkin.get") return { ...rows.find((each) => each.id === id)!, text: "Look" };
+      if (kind === "checkin.runs")
+        return {
+          runs: [{ turn: { state: "done" }, taskId: id }],
+          next: null,
+          ...(id === "queued" && toCome !== undefined && { toCome }),
+        };
+      return read(kind, payload);
+    });
+    const refresh = () => me.apply({ type: "refreshRoutines" });
+    await refresh();
+    expect(listed(me)[0]).toMatchObject({ lastTurn: "done", runsToCome: 2 });
+    for (const left of [1, undefined]) {
+      toCome = left;
+      rows[1]!.changeId += " again";
+      await refresh();
+      expect(listed(me)[0]?.runsToCome).toBe(left);
+    }
+  });
+
   it("#6708: a delete is told the bot's reports that stop and when each is due, and Undo after that leaves the missed run past", async () => {
     // One turn: the other bot's report, which goes on running.
     const { address, clock } = await engine([[{ type: "say", pieces: ["Done."] }]]);
@@ -705,6 +847,107 @@ describe("routines on the engine", () => {
     // An anchor the draft names is held to.
     const anchored = { ...routine(botId), schedule: { ...HOURLY, anchorMs: 5 } };
     expect(await check(anchored)).toEqual({ status: "missing" });
+  });
+
+  it("#6571: a routine is saved with the files confirmed for it, and a lost answer is settled by those alone", async () => {
+    const { address } = await engine([]);
+    const store = new HostStore();
+    const me = await peer(address, { policy: { attachments: store } });
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Stock" });
+    const hold = (text: string) =>
+      store.add({ fileName: "Delivery.xlsx", mimeType: "text/plain" }, text.length, () =>
+        Buffer.from(text).toString("base64"),
+      ).id;
+    const room = store.available();
+    const add = (text: string) =>
+      me.apply({
+        type: "addRoutineFile",
+        ...{ key, attachmentId: hold(text), stamp: stamp(me.client) },
+      });
+    const first = await add("first");
+    const second = await add("other");
+    expect(first).toMatchObject({ name: "Delivery.xlsx", size: 5 });
+    expect(store.available()).toBe(room);
+
+    // The write goes; the connection drops as it is read back.
+    const input = { ...routine(botId), files: [first] };
+    me.cut.after = (frame) => frame.kind === "checkin.get";
+    const saving = me.apply({
+      type: "createRoutine",
+      ...{ input, key: "draft-files", stamp: stamp(me.client) },
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.client.disconnect();
+    expect(await saving).toMatchObject({ status: "unknown" });
+    me.cut.after = null;
+    await me.client.connect({ url: address });
+    await connected(me.client);
+    const check = (files: RoutineFile[]) =>
+      me.apply({
+        type: "checkRoutineCreate",
+        ...{ input: { ...input, files }, key: "draft-files", stamp: stamp(me.client) },
+      });
+    // Its namesake of the same size is not what was saved.
+    expect(await check([second])).toEqual({ status: "missing" });
+    const found = await check([first]);
+    if (found.status !== "matches") throw new Error("not found");
+    const made = found.routine;
+    expect(made.files).toMatchObject([{ from: first.id, name: "Delivery.xlsx" }]);
+
+    const save = async (current: Routine, edit: Partial<RoutineFields>) => {
+      const original = fieldsOf(current);
+      const { files: _, ...said } = original;
+      const saved = await me.apply({
+        type: "updateRoutine",
+        ...{ id: made.id, original, edit: { ...said, ...edit }, stamp: stamp(me.client) },
+        expected: { ...original, updatedAt: null },
+      });
+      if (saved.status !== "saved") throw new Error(saved.status);
+      return saved.routine;
+    };
+    // An editor that says nothing of the files leaves them; another choice replaces them.
+    const named = await save(made, { name: "Stock" });
+    expect(named.files).toEqual(made.files);
+    const swapped = await save(named, { files: [second] });
+    expect(swapped.files).toMatchObject([{ from: second.id }]);
+    expect(await save(swapped, { files: [] })).not.toHaveProperty("files");
+  });
+
+  it("#6571: an engine that keeps no files is sent none, and no routine is made without them", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address, {
+      reshape: (frame) => {
+        if (frame.t === "welcome") delete frame.routineFiles;
+      },
+    });
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    expect(me.client.state.connection.routineFiles).toBe(false);
+    const file: RoutineFile = { id: "f-1", name: "Delivery.xlsx", type: "", size: 5 };
+    const create = (files?: RoutineFile[]) =>
+      me.apply({
+        type: "createRoutine",
+        ...{ input: { ...routine(botId), ...(files && { files }) }, key: "draft-old" },
+        stamp: stamp(me.client),
+      });
+    const before = writes(me).length;
+    expect(await create([file])).toEqual({ status: "not-sent", reason: "changed" });
+    expect(writes(me)).toHaveLength(before);
+    const made = await create();
+    if (made.status !== "saved") throw new Error("not saved");
+    const original = fieldsOf(made.routine);
+    expect(
+      await me.apply({
+        type: "updateRoutine",
+        ...{ id: made.routine.id, original, edit: { ...original, files: [file] } },
+        ...{ expected: { ...original, updatedAt: null }, stamp: stamp(me.client) },
+      }),
+    ).toEqual({ status: "not-sent", reason: "changed" });
+    expect(canRepeat({ frame: { kind: "checkin.create", payload: { files: ["f-1"] } } }, {})).toBe(
+      false,
+    );
   });
 
   it("F-190: older files and pictures at a shared tick need evidence of which run sent them", async () => {

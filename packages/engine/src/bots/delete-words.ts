@@ -12,6 +12,29 @@ export const TASKS_STAY = "Its tasks and routines stay on this computer's disk";
 /** The bot's one folder: what the engine's `BOT_OWN_FILES` and `BOT_OWN_FOLDERS` name. */
 export const FOLDER_LINE = "Its folder, with its job, instructions, memory, skills and files";
 
+/** An app's name, in quotes where it could read as part of the line it stands in. */
+const appName = (name: string): string =>
+  /[,.:;“”"]|\b(?:and|more)\b/i.test(name) ? `“${name}”` : name;
+
+/**
+ * The saved apps the bot made, for the person who deletes it. They leave Apps with the bot whether
+ * its folder goes or stays, and Undo brings them back with it.
+ */
+export function appsGoLine({ count, names }: { count: number; names: string[] }): string {
+  const goes =
+    count === 1
+      ? "Its app goes too, with everything kept in it"
+      : `Its ${count} apps go too, with everything kept in them`;
+  const more = count > names.length ? ` and ${count - names.length} more` : "";
+  return `${goes}: ${names.map(appName).join(", ")}${more}.`;
+}
+
+/** The same on a bot's card, which everyone in the chat reads: how many, and no names. */
+export const appsOnCardLine = (count: number): string =>
+  count === 1
+    ? "The app it made, with everything kept in it"
+    : `The ${count} apps it made, with everything kept in them`;
+
 export const saidElsewhereLine = (name: string): string => `What ${name} said in other bots' tasks`;
 
 /**

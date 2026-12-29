@@ -33,10 +33,12 @@ export function pictureAlt(picture: ChatPicture): string {
 
 function Picture({
   taskKey,
+  openTask,
   picture,
   thumbnail = false,
 }: {
   taskKey: string;
+  openTask: string;
   picture: ChatPicture;
   /** Drawn small, in the row under "Looked at …" (F-682). */
   thumbnail?: boolean;
@@ -77,6 +79,7 @@ function Picture({
     };
   }, [bridge, drawnOn, taskKey, picture.artifactId, picture.sizeBytes, attempt]);
 
+  const { name } = pictureFile(picture);
   // Not drawn here: the file it is, a row that saves or opens it as any file the bot handed over.
   if (shown.status === "file")
     return (
@@ -117,6 +120,22 @@ function Picture({
         <OpenablePicture
           url={shown.url}
           alt={pictureAlt(picture)}
+          name={picture.alt && name}
+          original={
+            picture.sizeBytes !== null && isReducedPictureSize(picture.sizeBytes)
+              ? {
+                  ...{ taskKey: openTask, fileId: picture.artifactId, name, shown: drawnOn.stamp },
+                  read: (stamp, offset) =>
+                    bridge.invoke({
+                      type: "readChatPicture",
+                      key: taskKey,
+                      artifactId: picture.artifactId,
+                      stamp,
+                      offset,
+                    }),
+                }
+              : undefined
+          }
           withMore={!thumbnail}
           onError={() =>
             setShown({ status: "failed", message: "This device couldn't draw the picture." })
@@ -154,7 +173,15 @@ function Picture({
  * label): one quiet line under the reply that opens to them, small, in a row that wraps. Closed
  * whenever the chat is drawn again: nothing about it is kept. They are read only once opened.
  */
-function LookedAt({ taskKey, pictures }: { taskKey: string; pictures: ChatPicture[] }) {
+function LookedAt({
+  taskKey,
+  openTask,
+  pictures,
+}: {
+  taskKey: string;
+  openTask: string;
+  pictures: ChatPicture[];
+}) {
   const [open, setOpen] = useState(false);
   const words = lookedAtWords(pictures.length);
   return (
@@ -174,6 +201,7 @@ function LookedAt({ taskKey, pictures }: { taskKey: string; pictures: ChatPictur
             <Picture
               key={`${picture.artifactId}:${index}`}
               taskKey={taskKey}
+              openTask={openTask}
               picture={picture}
               thumbnail
             />
@@ -186,9 +214,18 @@ function LookedAt({ taskKey, pictures }: { taskKey: string; pictures: ChatPictur
 
 /**
  * Pictures of a bot's turn, in the order its messages gave them: those it made or sent full size,
- * then, under them, the line of those it only looked at.
+ * then, under them, the line of those it only looked at. `openTask` is the task the page has open,
+ * where that isn't the bot's own: an answer in a team's chat.
  */
-export function Pictures({ taskKey, pictures }: { taskKey: string; pictures: ChatPicture[] }) {
+export function Pictures({
+  taskKey,
+  openTask = taskKey,
+  pictures,
+}: {
+  taskKey: string;
+  openTask?: string;
+  pictures: ChatPicture[];
+}) {
   if (pictures.length === 0) return null;
   const shown = pictures.filter((picture) => !picture.lookedAt);
   const looked = pictures.filter((picture) => picture.lookedAt);
@@ -197,11 +234,16 @@ export function Pictures({ taskKey, pictures }: { taskKey: string; pictures: Cha
       {shown.length > 0 && (
         <div className="pictures">
           {shown.map((picture, index) => (
-            <Picture key={`${picture.artifactId}:${index}`} taskKey={taskKey} picture={picture} />
+            <Picture
+              key={`${picture.artifactId}:${index}`}
+              taskKey={taskKey}
+              openTask={openTask}
+              picture={picture}
+            />
           ))}
         </div>
       )}
-      {looked.length > 0 && <LookedAt taskKey={taskKey} pictures={looked} />}
+      {looked.length > 0 && <LookedAt taskKey={taskKey} openTask={openTask} pictures={looked} />}
     </>
   );
 }

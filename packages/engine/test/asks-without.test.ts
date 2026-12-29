@@ -78,8 +78,8 @@ function engine(...turns: ScriptStep[][]) {
 }
 
 const BY_ITSELF =
-  "Ada can answer by itself and read most files on the computer it runs on. " +
-  "It asks before it changes files or runs a command.";
+  "With Ask before changes on, Ada can answer by itself and read most files on the computer it " +
+  "runs on, and asks before it changes files or runs a command.";
 const HELPERS =
   "While Ada asks before changes, it can't hand parts of its work to helper agents on OpenCode.";
 
@@ -91,6 +91,20 @@ it("#6641: says what a bot does by itself and when it asks once, in the first ch
   await e.write(second);
   expect(e.said(second)).toEqual([BY_ITSELF]);
   expect(e.said(first)).toEqual([]);
+});
+
+it("#6994: the line an older chat keeps promises asking only with the setting on, so it holds once that is off", async () => {
+  const e = engine(without("helpers"), []);
+  const taskId = await e.chat();
+  await e.write(taskId);
+  await e.command("bot.update", { botId: "ada", permissions: "full" });
+  await e.write(taskId);
+  const [line, ...more] = e.said(taskId);
+  expect(more).toEqual([]);
+  expect(line).toMatch(
+    /^With Ask before changes on, Ada can .*, and asks before it changes files/u,
+  );
+  expect(line).not.toContain("It asks");
 });
 
 it("#6641: never says it in a chat that a routine or another bot began, also once a person writes there", async () => {

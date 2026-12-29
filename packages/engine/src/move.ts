@@ -18,6 +18,7 @@ import { existsSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { checkAskFirst, checkRules } from "@clawtrate/agents";
+import { APPS_OFF } from "./apps/on.ts";
 import { ANOTHER_COMPUTER, botMovedLine, type CantAskYet } from "./bots/ask-words.ts";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { BotError, hashText, isDeviceName, isOwnName, PLAIN_NAME } from "./bots/files.ts";
@@ -42,6 +43,7 @@ import {
 } from "./bots/references.ts";
 import { FOLDER_UNCHECKED, recheckFolder } from "./bots/work.ts";
 import type { CheckIn } from "./checkins/state.ts";
+import { isOfTeam } from "./checkins/team-target.ts";
 import { isGoogleReads, markGoogleReadIn, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
 import { staysAside } from "./library/rows.ts";
@@ -51,7 +53,7 @@ import type { Decider, NewEvent, Payload, Projector } from "./types.ts";
 import { compareVersions, VERSION_PATTERN } from "./version.ts";
 import { isRunsADay } from "./turns/run-limit.ts";
 import { isWeekLimitAsked, weekLimitKept, type KeptWeekLimit } from "./turns/week-limit.ts";
-import { AGENT_NAMES, isOffered, PERMISSIONS } from "./wire/frames.ts";
+import { AGENT_NAMES, isOffered, PERMISSIONS, type RoutineFile } from "./wire/frames.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
 // These words stay as they are: the home's go on the wire, where a machine of any version matches
@@ -71,9 +73,14 @@ export const NOT_OURS = "That bot isn't one this engine can move.";
 /** Until a subscription on a machine is recorded, a machine runs only its agent's own sign-in. */
 export const OTHER_SIGN_IN =
   "That bot runs on another sign-in of its agent, and a bot moved to another engine can only run on its agent's own sign-in here.";
-/** Its apps' records are in this engine's record alone, and a move would leave them behind. */
+/**
+ * Its apps' records are in this engine's record alone, and a move would leave them behind. With apps
+ * off (`apps/on.ts`) the person can't see or delete one, so it names none.
+ */
 export const HAS_APPS =
-  "Apps can't move with this bot. To move it, delete all its apps for good, including those in chats and those you recently removed.";
+  APPS_OFF === undefined
+    ? "Apps can't move with this bot. To move it, delete all its apps for good, including those in chats and those you recently removed."
+    : "This bot can't move. It keeps something that this version of Clawtrate doesn't show, and a move would leave that behind.";
 /** Its folder is neither here nor where `work` runs it. */
 export const FOLDER_GONE = "That bot's folder isn't on this computer.";
 /** Its folder couldn't go where `work` runs the home's bots, such as to another disk. */
@@ -317,7 +324,10 @@ export interface MovingRoutine {
   text: string;
   schedule: unknown;
   target: string;
-  /** On here: on, or paused only because this engine dropped its bot in an earlier try. */
+  /**
+   * On here: on, or paused only because this engine dropped its bot in an earlier try. Never one of a
+   * bot team's chat: the team stays here, so it lands off until a person there turns it on.
+   */
   on: boolean;
   /** The task its runs go to, for one whose runs stay in one task. */
   task?: string;
@@ -326,6 +336,8 @@ export interface MovingRoutine {
   deliver?: unknown;
   /** As a task's (`MovingTask`). */
   googleRead?: GoogleRead[];
+  /** The files it keeps, without their bytes: each is to be chosen again where it arrives. */
+  files?: Pick<RoutineFile, "name" | "type" | "size">[];
 }
 
 /** One of this engine's bots as a move takes it. */
@@ -483,13 +495,13 @@ function tasksOf(record: EngineRecord, botId: string, at: number): MovingTask[] 
   ];
 }
 
-const routineOf = (each: CheckIn, googleRead: GoogleRead[]): MovingRoutine => ({
+const routineOf = (each: CheckIn, googleRead: GoogleRead[], ofTeam: boolean): MovingRoutine => ({
   from: each.id,
   name: each.name,
   text: each.text,
   schedule: each.schedule,
   target: each.target,
-  on: each.enabled || each.pausedReason === "bot-removed",
+  on: !ofTeam && (each.enabled || each.pausedReason === "bot-removed"),
   ...(each.taskId !== null && { task: each.taskId }),
   ...(each.purpose === "brief" && {
     purpose: each.purpose,
@@ -497,6 +509,7 @@ const routineOf = (each: CheckIn, googleRead: GoogleRead[]): MovingRoutine => ({
     deliver: each.deliver,
   }),
   ...marked(googleRead),
+  ...(each.files && { files: each.files.map(({ name, type, size }) => ({ name, type, size })) }),
 });
 
 /** The bot's settings as they go, with its picture file as base64 while its folder is here. */
@@ -708,7 +721,8 @@ export function ownBots(options: {
     const routines = listed.flatMap(({ id }) =>
       record.view((state) => {
         const each = state.checkIn(id);
-        return each === undefined ? [] : [routineOf(each, state.googleReadIn(id))];
+        if (each === undefined) return [];
+        return [routineOf(each, state.googleReadIn(id), isOfTeam(state, each))];
       }),
     );
     const digest = createHash("sha256");
@@ -1436,7 +1450,7 @@ export function moveLander(options: {
         if (!isObject(routine) || !isKey(routine.from)) break;
         onlyOnce(routine.from);
         const { name, text, schedule, target, task, purpose, reads, deliver } = routine;
-        const { googleRead } = routine;
+        const { googleRead, files } = routine;
         if (googleRead !== undefined && !isGoogleReads(googleRead)) break;
         // The task its runs go to, while it is one of the bot's open ones here.
         const taskId = isKey(task) ? taskOf(task) : undefined;
@@ -1453,6 +1467,7 @@ export function moveLander(options: {
           source: from,
           ...(open && { taskId }),
           ...(purpose === "brief" && { purpose, reads, deliver }),
+          ...(files !== undefined && { lostFiles: files }),
         });
         const made = record.view((state) => state.checkInOfSource(from));
         if (googleRead !== undefined && made !== undefined)

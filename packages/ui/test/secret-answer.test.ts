@@ -14,7 +14,7 @@ import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, followDraft, keepTakenBack } from "../src/Composer.tsx";
 import { sayWhy, whyBack } from "../src/draft-why.ts";
-import { readDraft } from "../src/kept-drafts.ts";
+import { ENTRY, entryOf, entryValue, readDraft } from "../src/kept-drafts.ts";
 import {
   earlierWords,
   mayGo,
@@ -38,7 +38,16 @@ const kept = () => [...storage.values()].join();
 /** The words kept as a draft, and those of messages that are on their way or wait for the box. */
 const under = (start: string) =>
   [...storage].flatMap(([name, value]) => (name.startsWith(start) ? [value] : [])).join();
-const draft = () => under("clawtrate.draft.");
+const draft = () =>
+  [...storage]
+    .flatMap(([name, value]) =>
+      name.startsWith(ENTRY)
+        ? [entryOf(value).words]
+        : name.startsWith("clawtrate.draft.")
+          ? [value]
+          : [],
+    )
+    .join();
 const sends = () => under("clawtrate.draft-sending.");
 /** Another chat of the engine's, which a message can link. */
 const LISTED: ThreadLinks = {
@@ -120,6 +129,7 @@ async function box(
 ) {
   storage.clear();
   const sent: BridgeCommand[] = [];
+  const queries: string[] = [];
   const notices: { title: string; reason: string | null }[] = [];
   let connected = true;
   let takenBack = "";
@@ -131,11 +141,21 @@ async function box(
   const bridge = {
     ...{ getState: () => state, subscribe: () => () => {} },
     info: { kind: "desktop", ...(askable && { engine: true }) },
-    speech: scriptedSpeech([{ after: 0, event: { kind: "ready" } }], {
-      onFinish: () => [{ after: 0, event: { kind: "words", text: KEY, final: true } }],
-    }),
+    speech: scriptedSpeech(
+      [
+        { after: 0, event: { kind: "ready" } },
+        { after: 0, event: { kind: "words", text: KEY, final: false } },
+      ],
+      {
+        onFinish: () => [{ after: 0, event: { kind: "words", text: KEY, final: true } }],
+      },
+    ),
     invoke: (command: BridgeCommand) => {
       const { type } = command;
+      if (type === "readComposerMenu") {
+        queries.push(command.query ?? "");
+        return Promise.resolve([]);
+      }
       if (type === "linkTasks")
         return Promise.resolve(linking).then(() =>
           command.keys.map((key) => ({ link: { gateway: "e1", key }, title: "" })),
@@ -243,7 +263,7 @@ async function box(
     /** Whether the line that a question waits stands over the box too. */
     asksAbove: () => found("needs-you") !== undefined,
     /** Another window of the app writes the chat's draft. */
-    elsewhere: (words: string) => void storage.set(`clawtrate.draft.${home}`, words),
+    elsewhere: (words: string) => void storage.set(ENTRY + home, entryValue(words, null)),
     /** The chat is left and opened again, as it is now. */
     async reopen() {
       await act(() => tree.unmount());
@@ -259,6 +279,23 @@ async function box(
       act(() => {
         connected = now;
         tree.update(draw(record));
+      }),
+    queries,
+    props: () => found("composer-input")!.props,
+    heard: () => textOf(found("dictation-words")!),
+    echoes: () =>
+      tree.root.findAll(
+        (node) =>
+          typeof node.type === "string" &&
+          [textOf(node), node.props.title, node.props["aria-label"]].some(
+            (value) => typeof value === "string" && value.includes(KEY),
+          ),
+      ).length,
+    reveals: () => tree.root.findAllByProps({ "aria-label": "Show answer" }).length,
+    toggle: (name: string) =>
+      act(() => {
+        const button = tree.root.findAllByProps({ "aria-label": name })[0]!;
+        (button.props.onClick as () => void)();
       }),
     value: () => field().value,
     type: (value: string) =>
@@ -294,6 +331,86 @@ async function box(
     end: () => act(() => tree.unmount()),
   };
 }
+
+it("#7038: the box offers to show a retained answer after its question closes, until cleared", async () => {
+  const record = asked(true);
+  const on = await box(record);
+  expect(on.reveals()).toBe(0);
+  await on.type(KEY);
+  expect(on.reveals()).toBe(1);
+  await on.show(applyEvents(record, [skipped]));
+  expect(on.canSend()).toBe(false);
+  await on.toggle("Show answer");
+  expect(on.value()).toBe(KEY);
+  expect(on.props().style).toBeUndefined();
+  await on.type("");
+  expect(on.reveals()).toBe(0);
+  await on.end();
+});
+
+it("#7038: secret answers stay masked through corrections, refusal, a new question and Undo", async () => {
+  const record = asked(true);
+  const on = await box(record);
+  const mask = { WebkitTextSecurity: "disc" };
+  expect(on.props()).toMatchObject({ style: mask, autoComplete: "off", spellCheck: false });
+  await on.type(KEY);
+  await on.toggle("Show answer");
+  const words = KEY + "\nnext line";
+  await on.typeOver(words);
+  expect(on.props().style).toBeUndefined();
+  expect(on.props().spellCheck).toBe(false);
+  await on.send();
+  expect(on.sent()).toMatchObject([{ type: "answerQuestion", answers: { answer: [words] } }]);
+  await on.refuse();
+  expect(on.value()).toBe(words);
+  expect(on.echoes()).toBe(0);
+  expect(on.props().style).toMatchObject(mask);
+  await on.toggle("Show answer");
+  await on.show(applyEvents(record, [skipped, again(true)]));
+  expect(on.props().style).toMatchObject(mask);
+  await on.show(applyEvents(record, [skipped, again(false)]));
+  expect(on.props().style).toMatchObject(mask);
+  await on.toggle("Show answer");
+  await on.clear();
+  expect(on.props().style).toBeUndefined();
+  expect(on.props().spellCheck).toBeUndefined();
+  await on.undo(words);
+  expect(on.props().style).toMatchObject(mask);
+  expect(on.echoes()).toBe(0);
+  await on.end();
+});
+
+it("#7038: the suggestion menu never gets secret words, even on Undo after the question closes", async () => {
+  for (const prefix of ["@", "/"]) {
+    const record = asked(true);
+    const on = await box(record);
+    await on.type(prefix + KEY);
+    await on.show(applyEvents(record, [skipped]));
+    await on.clear();
+    await on.undo(prefix + KEY);
+    expect(on.queries).toEqual([]);
+    await on.end();
+    const plain = await box(asked(false));
+    await plain.type(prefix + "example");
+    expect(plain.queries).toEqual(["example"]);
+    await plain.end();
+  }
+});
+
+it("#7038: Dictate hides the live secret even after its question closes and keeps ordinary words visible", async () => {
+  for (const secret of [false, true]) {
+    const record = asked(secret);
+    const on = await box(record);
+    await on.press("dictate");
+    await on.show(applyEvents(record, [skipped]));
+    expect(on.heard()).toBe(secret ? "" : KEY);
+    await on.press("dictation-done");
+    await settle();
+    expect(on.value()).toBe(KEY);
+    if (secret) expect(on.props().style).toMatchObject({ WebkitTextSecurity: "disc" });
+    await on.end();
+  }
+});
 
 it("#4124: a secret answer typed in the message box is never stored, nor when it is refused after its question went", async () => {
   for (const goes of [false, true]) {
@@ -732,7 +849,8 @@ const ALIKE = [
   ["ok", "book a table, ok"],
 ] as const;
 /** The message is all that is kept. */
-const onlyKept = (message: string) => expect([...storage.values()].join("\n")).toBe(message);
+const onlyKept = (message: string) =>
+  expect([...storage.values()].join("\n")).toBe(entryValue(message, null));
 
 it("#4124: a message that comes back while a secret is typed stays whole", async () => {
   for (const engine of [true, false])
@@ -892,7 +1010,7 @@ it("#4124: a secret answer refused once a message was begun stands alone in the 
   await on.type(BEGUN);
   expect(draft()).toBe(BEGUN);
   await on.refuse();
-  expect([on.value(), on.says(), kept()]).toEqual([KEY, CLOSED, BEGUN]);
+  expect([on.value(), on.says(), kept()]).toEqual([KEY, CLOSED, entryValue(BEGUN, null)]);
   await on.clear();
   expect([on.value(), on.says(), draft()]).toEqual([BEGUN, null, BEGUN]);
   await on.end();

@@ -4,6 +4,7 @@
 // packages/ui), and the next start gives them back to a storage that isn't the one they came from. Both have an id.
 import {
   isCopiedDraft,
+  isStoredAppWrite,
   type DraftChange,
   type DraftCopy,
   type DraftCopyHost,
@@ -31,6 +32,8 @@ const NAME = "words";
 const ASIDE = "words.aside-";
 /** As much as a page's storage holds, in characters. */
 const MAX_CHARS = 5 * 1024 * 1024;
+/** Which question a draft answered, as versions before #6864 kept it apart from the words. Nothing reads it now. */
+const RETIRED = "clawtrate.draft-answers.";
 /** How soon a write that failed is tried again. */
 const AGAIN_MS = 5_000;
 /** How often, and how many times, a start looks again at a file another program holds. */
@@ -66,13 +69,17 @@ export function allDraftsOf(raw: unknown): All | null {
   return drafts.every(isEntry) ? { id, drafts, aside: aside === true } : null;
 }
 
-/** What the file says; null for one that isn't whole. */
+/** What the file says; null for one that isn't whole. What is `RETIRED` is left out. */
 function parsed(text: string): DraftCopy | null {
   const end = text.indexOf("\n");
   try {
     const { sha256 } = JSON.parse(text.slice(0, end)) as { sha256?: unknown };
     const body = text.slice(end + 1);
-    const all = sha256 === digestOf(body) ? allDraftsOf(JSON.parse(body)) : null;
+    if (sha256 !== digestOf(body)) return null;
+    const raw = JSON.parse(body) as { drafts: unknown[] };
+    const isKept = (each: unknown) =>
+      !(Array.isArray(each) && typeof each[0] === "string" && each[0].startsWith(RETIRED));
+    const all = allDraftsOf({ ...raw, drafts: raw.drafts.filter(isKept) });
     return all && all.id !== null ? { id: all.id, drafts: all.drafts } : null;
   } catch {
     return null;
@@ -166,8 +173,13 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
   };
   const later = typedOnDisk(write);
   const set = ({ name, value }: DraftChange) => {
-    if (value !== null) return void drafts.set(name, value);
-    if (drafts.delete(name)) isStale = true;
+    if (value === null) {
+      if (drafts.delete(name)) isStale = true;
+      return;
+    }
+    // An app entry may now be refused. Restoring its earlier copy would send it again.
+    if (isStoredAppWrite(name) && drafts.has(name) && drafts.get(name) !== value) isStale = true;
+    drafts.set(name, value);
   };
 
   read();

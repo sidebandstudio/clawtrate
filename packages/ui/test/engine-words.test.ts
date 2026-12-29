@@ -510,7 +510,7 @@ describe("each changed line, on the engine and on a gateway", () => {
     } as BotDeleteOutcome;
     const lines = resultView("Otto", answered, "this Mac")!.lines.map((line) => line.text);
     expect(lines).toEqual([
-      "Otto is no longer on this Mac.",
+      "Otto is no longer listed on this Mac.",
       "This Mac couldn't clear its task records.",
       "What is left has to be handled on this Mac.",
     ]);

@@ -1,7 +1,8 @@
-import type { Nodes } from "mdast";
+import type { Nodes, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { readReplyTags } from "../reply-tags.ts";
 
 /** What starts apart from the words before it: a block, or a table's cell. */
 const APART = new Set<Nodes["type"]>(["paragraph", "heading", "tableCell", "code"]);
@@ -34,14 +35,18 @@ function lostUnderscores(markdown: string, words: string): boolean {
 /**
  * A message's words as the chat draws them, read from its Markdown as the chat reads it: code as
  * it is written, and no Markdown marks, list bullets, link addresses or name of a code block's
- * language. Null when the parser can't read it, or read emphasis into a long token.
+ * language. Null when the parser can't read it, or read emphasis into a long token. `typed`: a
+ * person's own message, which the chat draws with every tag they typed.
  */
-export function drawnWords(markdown: string): string | null {
+export function drawnWords(markdown: string, typed = false): string | null {
   const stack: Nodes[] = [];
   try {
-    stack.push(
-      fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }),
-    );
+    const tree: Root = fromMarkdown(markdown, {
+      extensions: [gfm()],
+      mdastExtensions: [gfmFromMarkdown()],
+    });
+    if (!typed) readReplyTags(tree, markdown);
+    stack.push(tree);
   } catch {
     // Deeply nested Markdown can exhaust the parser's stack.
     return null;
@@ -52,13 +57,15 @@ export function drawnWords(markdown: string): string | null {
     if (APART.has(node.type)) words += " ";
     if (node.type === "text" || node.type === "inlineCode" || node.type === "code")
       words += node.value;
+    else if (node.type === "html" && typed) words += node.value;
     else if (node.type === "break" || node.type === "html") words += " ";
     else if (node.type === "image" || node.type === "imageReference") words += node.alt ?? "";
     if (!("children" in node)) continue;
     const blocks = HOLDS_BLOCKS.has(node.type);
     for (let i = node.children.length - 1; i >= 0; i--) {
       const child = node.children[i]!;
-      const page = blocks && child.type === "html" && !NOT_SHOWN.test(child.value);
+      const page =
+        blocks && child.type === "html" && (typed || !NOT_SHOWN.test(child.value.trim()));
       stack.push(page ? { type: "code", value: child.value } : child);
     }
   }
