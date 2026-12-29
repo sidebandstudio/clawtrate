@@ -1,6 +1,6 @@
 import { gatewayStamp, initialState, type AppOp } from "@clawtrate/core";
 import { expect, it } from "vitest";
-import { appsCommand, appsScene } from "../src/fixture/apps.ts";
+import { appsCommand, appsScene } from "./fixture-apps.ts";
 
 it("#7139: the fixture refuses a stale Delete and a Delete from another collection", async () => {
   let state = appsScene(
