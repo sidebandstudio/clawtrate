@@ -199,6 +199,11 @@ async function open(
     onCreated,
     radio,
     button,
+    /** Each Sign in, by what is heard of it. */
+    signIns: () =>
+      tree.root
+        .findAll((node) => node.type === "button" && textOf(node) === "Sign in")
+        .map((node) => node.props["aria-label"] ?? "Sign in"),
     press,
     choose: (id: string) => press(radio(id)),
     /** Whether a row can be chosen, and what is heard of it. */
@@ -386,7 +391,8 @@ describe("New bot goes by each subscription's own sign-in", () => {
       expect(dialog.chosen()).toEqual([WORK]);
       expect(dialog.create().props.disabled).toBe(true);
       expect(dialog.text()).toContain("Codex · Work hasn't been checked yet");
-      expect(dialog.button("Sign in")).toBeUndefined();
+      // Only Codex's own, which is signed out, has Sign in.
+      expect(dialog.signIns()).toEqual(["Sign in to Codex"]);
       await dialog.press(dialog.button("Check again")!);
       expect(dialog.looksAsked().at(-1)).toMatchObject({ fresh: true, named: true });
       // That look failed: nothing new is known.

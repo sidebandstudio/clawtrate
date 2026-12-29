@@ -140,6 +140,8 @@ export function AccountChoices({
   engine?: {
     computer: string;
     onSetUp?: ((agent: EngineAgentKind) => void) | undefined;
+    /** The way to sign an account in, for one that is signed out. */
+    signIn?: ((account: GatewayAccount) => (() => void) | undefined) | undefined;
     installs?: readonly EngineAgentKind[];
   } | null;
 }) {
@@ -255,6 +257,7 @@ export function AccountChoices({
               const line = accountLine(account, accounts, bots, now);
               const onSetUp = setUp(account);
               const why = unready(account);
+              const onSignIn = why === null || onSetUp ? undefined : engine?.signIn?.(account);
               const state =
                 account.freeModels === "offered" && why !== null && !onSetUp
                   ? `${why}. ${OWNER_DOES}`
@@ -272,14 +275,14 @@ export function AccountChoices({
               // On the engine, its agent's logo beside it; a gateway's rows draw none.
               const agent = engine ? engineAgentLogo(account.provider) : null;
               return (
-                <li key={account.id} className={onSetUp && "b-choice-set-up"}>
+                <li key={account.id} className={(onSetUp ?? onSignIn) && "b-choice-set-up"}>
                   {radio(
                     account.id,
                     <AccountText
                       account={account}
                       title={title}
-                      // Where Set up takes the state's place, that it isn't there is its line.
-                      sub={onSetUp && isMissing(account) ? why : sub}
+                      // Where a button takes the state's place, the state is its line.
+                      sub={onSignIn || (onSetUp && isMissing(account)) ? why : sub}
                       accounts={accounts}
                       bots={bots}
                       now={now}
@@ -287,7 +290,19 @@ export function AccountChoices({
                     name,
                     state,
                     agent && <AgentLogo logo={agent} className="b-agent-logo" />,
-                    onSetUp !== undefined,
+                    onSetUp !== undefined || onSignIn !== undefined,
+                  )}
+                  {onSignIn && (
+                    <button
+                      type="button"
+                      className="button"
+                      data-size="sm"
+                      disabled={disabled}
+                      aria-label={`Sign in to ${title ?? uncheckedAgent(account)}`}
+                      onClick={onSignIn}
+                    >
+                      Sign in
+                    </button>
                   )}
                   {onSetUp && (
                     <button
