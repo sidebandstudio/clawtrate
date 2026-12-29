@@ -326,6 +326,7 @@ export function AvatarPicker({
 }) {
   const { choice } = draft;
   const file = useRef<HTMLInputElement>(null);
+  const choosePicture = useRef<HTMLButtonElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // Each file chosen is one attempt. Only the latest one may finish: a newer file, a creature
   // chosen meanwhile, or the picker going away makes an earlier one's result count for nothing.
@@ -477,6 +478,7 @@ export function AvatarPicker({
           type="button"
           className="button"
           data-size="sm"
+          ref={choosePicture}
           onClick={() => file.current?.click()}
         >
           {draft.upload ? "Choose another picture" : "Use your own picture"}
@@ -487,7 +489,11 @@ export function AvatarPicker({
             className="button"
             data-variant="quiet"
             data-size="sm"
-            onClick={() => set(choice)}
+            onClick={() => {
+              // This button goes away with the upload. Keep focus beside it.
+              choosePicture.current?.focus();
+              set(choice);
+            }}
           >
             Use the creature
           </button>
