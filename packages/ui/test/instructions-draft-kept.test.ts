@@ -136,6 +136,23 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     expect(button("Cancel")!.props.disabled).toBe(true);
   });
 
+  it("#6988: instructions there is no room to keep are among what a quit loses, until they are kept", async () => {
+    await open();
+    const { followUnsent } = await import("../src/unsent-here.ts");
+    let lost: readonly string[] = [];
+    const page = new EventTarget() as Document;
+    const stop = followUnsent((_unsent, now) => void (lost = now), page);
+    const setItem = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
+    await type("Plans my week.");
+    expect(lost).toEqual(["engine:engine-a|instructions:pip"]);
+    setItem.mockRestore();
+    await type("Plans my whole week.");
+    expect(lost).toEqual([]);
+    stop();
+  });
+
   it("F-739: Save drops the kept draft once the save is read back", async () => {
     await open();
     await type("Plans my week.");

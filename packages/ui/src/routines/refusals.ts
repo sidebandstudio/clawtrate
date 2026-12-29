@@ -75,12 +75,13 @@ export type RunNote =
   /** Sent and never settled: whether a run started isn't known. */
   | { status: "unknown"; error: string };
 
-export function runNoteWords(note: RunNote, paused: boolean): string {
+export function runNoteWords(note: RunNote, paused: boolean, wait?: string): string {
   switch (note.status) {
     case "starting":
       return paused ? "Starting a run. It stays paused." : "Starting…";
     case "already":
-      return "Already running";
+      // The engine also refuses a second start while the first is still queued.
+      return wait ?? "Already running";
     case "failed":
       return `Couldn't start a run: ${note.error}`;
     case "unknown":

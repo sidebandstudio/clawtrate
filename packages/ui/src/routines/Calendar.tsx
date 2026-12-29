@@ -185,7 +185,10 @@ export function Calendar({
   const from = strip[0]!;
   const to = addDays(strip.at(-1)!, 1);
   const revision = routines
-    .map((each) => `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitingSessionKey}`)
+    .map(
+      (each) =>
+        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitsOn}:${each.runsToCome}:${each.waitingSessionKey}`,
+    )
     .join(",");
   const bridge = useBridge();
   const { connection, workMachines } = useClawtrateState();

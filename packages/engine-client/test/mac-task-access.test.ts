@@ -92,3 +92,45 @@ it.each(["check_again", "allow_once"])(
       expect(optionFor(request, lasting)).toBeUndefined();
   },
 );
+
+it.each(["accessibility", "recording"] as const)(
+  "#7175: only Open System Settings opens %s and Don't allow ends the wait",
+  async (permission) => {
+    const opened: string[] = [];
+    const host: ComputerHost = {
+      async perform(action) {
+        if (action.action === "settings") opened.push(action.permission);
+        if (!opened.length) return { status: permission };
+        return action.action === "screenshot"
+          ? { status: "picture", width: 160, height: 90, png: "AAAA" }
+          : { status: "ready" };
+      },
+      close() {},
+    };
+    const { address } = await engine(
+      [[{ type: "tool", id: "look", tool: "computer", input: { action: "screenshot" } }]],
+      { computerHost: host },
+    );
+    const me = await peer(address);
+    const botId = await bot(me, "Fern", "Counts the beds.", "full");
+    await me.apply({ type: "setBotComputer", botId, on: true, stamp: stamp(me.client) });
+    const press = async (decision: "deny" | "allow-once") => {
+      const { key } = await me.apply({ type: "createTask", botId, text: "Look", label: null });
+      const card = await until(me.client, (state) => state.transcripts[key]?.approvals[0]);
+      expect(card.action?.computer).toBe(permission);
+      await me.apply({
+        type: "resolveApproval",
+        key,
+        approvalId: card.id,
+        decision,
+        expiresInDays: null,
+      });
+      await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+      return me.client.record(key)?.requests[0]?.status;
+    };
+    expect(await press("deny")).toBe("skipped");
+    expect(opened).toEqual([]);
+    expect(await press("allow-once")).toBe("answered");
+    expect(opened).toEqual([permission]);
+  },
+);

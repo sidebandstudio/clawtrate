@@ -43,6 +43,7 @@ import {
 } from "./bots/references.ts";
 import { FOLDER_UNCHECKED, recheckFolder } from "./bots/work.ts";
 import { skippedThrough, type CheckIn, type ListedCheckIn } from "./checkins/state.ts";
+import { isOfTeam } from "./checkins/team-target.ts";
 import { isGoogleReads, markGoogleReadIn, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
 import { staysAside } from "./library/rows.ts";
@@ -324,7 +325,10 @@ export interface MovingRoutine {
   schedule: unknown;
   skipThrough?: number;
   target: string;
-  /** On here: on, or paused only because this engine dropped its bot in an earlier try. */
+  /**
+   * On here: on, or paused only because this engine dropped its bot in an earlier try. Never one of a
+   * bot team's chat: the team stays here, so it lands off until a person there turns it on.
+   */
   on: boolean;
   /** The task its runs go to, for one whose runs stay in one task. */
   task?: string;
@@ -492,7 +496,7 @@ function tasksOf(record: EngineRecord, botId: string, at: number): MovingTask[] 
   ];
 }
 
-function routineOf(each: CheckIn, googleRead: GoogleRead[]): MovingRoutine {
+function routineOf(each: CheckIn, googleRead: GoogleRead[], ofTeam: boolean): MovingRoutine {
   const skipThrough = skippedThrough(each);
   return {
     from: each.id,
@@ -501,7 +505,7 @@ function routineOf(each: CheckIn, googleRead: GoogleRead[]): MovingRoutine {
     schedule: each.schedule,
     ...(skipThrough !== undefined && { skipThrough }),
     target: each.target,
-    on: each.enabled || each.pausedReason === "bot-removed",
+    on: !ofTeam && (each.enabled || each.pausedReason === "bot-removed"),
     ...(each.taskId !== null && { task: each.taskId }),
     ...(each.purpose === "brief" && {
       purpose: each.purpose,
@@ -726,7 +730,7 @@ export function ownBots(options: {
       record.view((state) => {
         const each = state.checkIn(id);
         if (each === undefined) return [];
-        const routine = routineOf(each, state.googleReadIn(id));
+        const routine = routineOf(each, state.googleReadIn(id), isOfTeam(state, each));
         // The other computer receives one cutoff, so it cannot see a gap after a clock change.
         if (
           routine.skipThrough !== undefined &&

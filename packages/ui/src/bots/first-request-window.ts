@@ -1,6 +1,7 @@
 // Create attempts and first requests held by this window. The shared Create command and words
 // in first-request.ts also run on devices without browser storage or window locks.
 import {
+  MADE_THEN_REMOVED,
   newSendId,
   randomId,
   withModelsOf,
@@ -22,6 +23,7 @@ import type { SetupAsk } from "./setup-ask.ts";
 import {
   createRefusedWords,
   choiceGoneAwayWords,
+  NOT_CHECKED,
   requestText,
   requestGiven,
   createOutcome,
@@ -263,11 +265,64 @@ export async function createBecame(
 }
 
 /**
+ * Asks the engine which bot the Create `id` made, with a name no bot can have: an engine that never
+ * had it makes none, now or when it still comes, for the id then has its answer.
+ */
+export const closeCreate = (id: string, provider: string, stamp: GatewayStamp) => ({
+  ...{ type: "createBot" as const, name: " ", avatar: null, account: null },
+  ...{ provider, model: "default", effort: null, permissions: "ask" as const },
+  ...{ stamp, commandId: id },
+});
+
+/**
+ * Ends a Create whose answer was lost and whose subscription's look ended with no result (#7012):
+ * the bot it made, or why it made none, now or later. Null when the engine hasn't said, or when
+ * `unchecked` no longer holds: what the look found can come after its answer. Then it stands.
+ */
+export async function endLost(
+  bridge: Pick<ClawtrateBridge, "getState" | "invoke">,
+  attempt: CreateAttempt,
+  first: boolean,
+  unchecked: () => boolean,
+): Promise<{ made: CreatedBot } | { refused: string } | null> {
+  const became = await createBecame(bridge, attempt);
+  if (typeof became === "object") return became;
+  const { gatewayId, target } = bridge.getState().connection;
+  if (became === "later" || gatewayId !== attempt.on || !attemptStands(attempt, first)) return null;
+  const { ending: _, ...before } = attempt;
+  if (!attempt.ending) {
+    if (!unchecked()) return null;
+    keep({ ...attempt, ending: true }, first);
+  }
+  const { id, choices } = attempt;
+  const stamp = { gatewayId, target };
+  try {
+    return { made: await bridge.invoke(closeCreate(id, choices.provider, stamp)) };
+  } catch (error) {
+    const outcome = createOutcome(error);
+    const said = error instanceof Error ? error.message : String(error);
+    if (outcome === "refused") {
+      // Only a refusal the engine kept closes the id: one it couldn't write down doesn't.
+      const kept = await bridge
+        .invoke({ type: "readBotMade", commandId: id, stamp })
+        .catch(() => ({ kind: "unread" }) as const);
+      if (!["refused", "removed", "older"].includes(kept.kind)) return null;
+      return { refused: said.includes(MADE_THEN_REMOVED) ? said : NOT_CHECKED };
+    }
+    // It never left: the Create may still go as it was pressed.
+    if (outcome === "not-sent" && !attempt.ending && attemptStands(attempt, first))
+      keep(before, first);
+    return null;
+  }
+}
+
+/**
  * Whether a Create can be finished: its choices can still be sent, or its bot was made already, so
  * nothing has to be (`madeAlready`).
  */
 export const canFinish = (attempt: CreateAttempt, accounts: AccountsState, computer: string) =>
-  attempt.made !== undefined || choicesUsable(attempt.choices, accounts, computer);
+  attempt.made !== undefined ||
+  (!attempt.ending && choicesUsable(attempt.choices, accounts, computer));
 
 /**
  * The bot a Create made, where its choices can't be sent any more: the answer it had stands for
