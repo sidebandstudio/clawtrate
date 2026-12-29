@@ -1923,7 +1923,16 @@ test("F-778: a quote and comment reach the agent once and survive a reconnect", 
     (state) => state.transcripts[key]!.items.find((item) => item.quotes)?.quotes,
   );
   expect(quotes).toEqual([
-    { messageId, at: 6, text: "from the", comment: "Keep this line", from: "Tern", cut: false },
+    // The offset counts visible tags even when the selected words contain none.
+    {
+      messageId,
+      at: 6,
+      text: "from the",
+      comment: "Keep this line",
+      from: "Tern",
+      cut: false,
+      tags: true,
+    },
   ]);
   await openTask(page, "Tern", "Reply quote");
   const sent = transcript(page).locator(".quoted-passage");

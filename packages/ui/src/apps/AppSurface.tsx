@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { PageSurface } from "../work/InteractivePage.tsx";
 import { pageResult } from "../work/page-values.ts";
+import { onEntryCopy } from "./entry-copy.ts";
 import { drawApp, openAlready, openApp, type OpenApp } from "./open-apps.ts";
 import { reviewLines } from "./words.ts";
 import "./surface.css";
@@ -87,6 +88,7 @@ function Surface({ app, trial, height, onHeight, onUnsaved }: SurfaceProps) {
           source={running.sources.get(shown.n)!.source}
           collections={running.sources.get(shown.n)!.collections}
           session={running.session}
+          atRisk={running.atRisk}
           onUnsaved={onUnsaved}
           {...(trial === undefined &&
             !running.keepsValues && { result: pageResult("app", app.id) })}
@@ -125,6 +127,7 @@ function Running({
   source,
   collections,
   session,
+  atRisk,
   result,
   height,
   onHeight,
@@ -134,6 +137,7 @@ function Running({
   source: string;
   collections: AppCollection[];
   session: AppSession;
+  atRisk: () => number;
   result?: string;
   height?: number;
   onHeight?: (height: number) => void;
@@ -149,8 +153,10 @@ function Running({
     onUnsaved?.(pending);
     return () => onUnsaved?.(0);
   }, [onUnsaved, pending]);
-  const waiting = !connected && why === null;
-  const count = unsaved === 1 ? "1 entry" : `${unsaved} entries`;
+  const lost = useSyncExternalStore(onEntryCopy, atRisk, atRisk);
+  const waiting = !lost && !connected && why === null;
+  const total = lost ? Math.max(lost, pending) : unsaved;
+  const count = total === 1 ? "1 entry" : `${total} entries`;
   const details =
     state.review && (!waiting || unsaved > 1) ? reviewLines(collections, state.review.items) : [];
   const line = waiting ? `${count} waiting` : `${count} not saved`;
@@ -174,7 +180,7 @@ function Running({
           onHeight={(next) => onHeight?.(next)}
         />
       </div>
-      {unsaved > 0 ? (
+      {total > 0 ? (
         <div
           key={state.review?.id}
           className="app-surface-bar"
@@ -182,8 +188,17 @@ function Running({
           role="group"
           aria-label={line}
         >
-          <p role="status">
+          <p role={lost ? "alert" : "status"}>
             <b>{line}</b>
+            {lost > 0 && (
+              <span>
+                {lost < total
+                  ? `Quitting now will lose ${lost === 1 ? "1 entry" : `${lost} entries`}.`
+                  : lost === 1
+                    ? "Quitting now will lose this entry."
+                    : "Quitting now will lose these entries."}
+              </span>
+            )}
             {details.map((detail, index) => (
               <span key={index}>{detail}</span>
             ))}
@@ -194,18 +209,20 @@ function Running({
                 <span>Discard this change, then check the entry before deleting it.</span>
               )}
           </p>
-          <button
-            type="button"
-            className="button"
-            data-variant="quiet"
-            data-size="sm"
-            onClick={(event) => {
-              if (event.detail <= 1) session.discard(state);
-            }}
-          >
-            Discard
-          </button>
-          {connected && (status === "failed" || state.review?.canRetry) && (
+          {unsaved > 0 && (
+            <button
+              type="button"
+              className="button"
+              data-variant="quiet"
+              data-size="sm"
+              onClick={(event) => {
+                if (event.detail <= 1) session.discard(state);
+              }}
+            >
+              Discard
+            </button>
+          )}
+          {connected && unsaved > 0 && (status === "failed" || state.review?.canRetry) && (
             <button
               type="button"
               className="button"

@@ -846,6 +846,7 @@ const replyQuote = object<ReplyQuote>()({
   comment: text(MAX_QUOTE_CHARS * 6 + 2),
   cut: FLAG,
   from: NAME,
+  tags: FLAG,
 });
 const person = object<PersonShown>()({ name: NAME, owner: FLAG, you: FLAG, unknown: FLAG });
 /**
@@ -1519,6 +1520,7 @@ const item = flagged<TranscriptItem>()({
   id: ID,
   role: ENUM,
   timestamp: NUMBER,
+  wentAt: NUMBER,
   blocks: list(MAX_BLOCKS_PER_ITEM, block, { pool: "blocks" }),
   model: NAME,
   pictures: list(MAX_PICTURES_PER_ITEM, picture, { pool: "pictures" }),
@@ -1590,6 +1592,7 @@ const item = flagged<TranscriptItem>()({
     answer: object<NonNullable<HandedTo["answer"]>>()({
       messageId: BRIEF_ID,
       at: NUMBER,
+      theirId: BRIEF_ID,
     }),
   }),
 });
@@ -1731,6 +1734,7 @@ const connection = object<ConnectionState>()({
   gatewayRequestedScopes: list(MAX_SCOPES, NAME),
   canOperate: FLAG,
   replyQuotes: FLAG,
+  quoteTags: FLAG,
   savedAnswers: NUMBER,
   signInAttempts: FLAG,
   pushKinds: FLAG,
@@ -1770,6 +1774,7 @@ const connection = object<ConnectionState>()({
   canApprove: FLAG,
   canManage: FLAG,
   deviceId: ID,
+  pairingId: ID,
   pairing,
   error: connectionError,
   retryAt: NUMBER,
@@ -1950,6 +1955,7 @@ const bot = flagged<Bot>()({
     }),
     { pool: "jobsOn" },
   ),
+  ownModels: object<NonNullable<Bot["ownModels"]>>()({ chats: NUMBER, effort: FLAG }),
   archivedTasks: NUMBER,
   settledMac: list(
     MAX_ARCHIVED_LISTED,
