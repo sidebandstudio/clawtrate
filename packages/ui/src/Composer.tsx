@@ -66,8 +66,10 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
+import { requireKeptEdit } from "./edit-waiting.ts";
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
+import { useAnswerMask } from "./answer-mask.tsx";
 import { useDraftsFull } from "./draft-copy.ts";
 import { NextRun } from "./NextRun.tsx";
 import {
@@ -331,15 +333,15 @@ const isLooking = (key: string) => [...looking].some((each) => draftHome(each) =
 /** The stand-ins whose conversation arrived in this window, each with that conversation's key. */
 const listedAs = new Map<string, string>();
 /**
+ * What words are said for, as Dictate is pressed: the question they are the secret answer to, and the
+ * one the box was for as it began, which words that find the box empty answer. Null for a message.
+ */
+type SaidFor = { answers: string | null; begun: string | null };
+/**
  * The recording that waits for a draft while its composer isn't drawn. One at most, as the host
  * holds one.
  */
-let keptRecording: {
-  home: string;
-  line: KeptLine;
-  answers: string | null;
-  begun: string | null;
-} | null = null;
+let keptRecording: ({ home: string; line: KeptLine } & SaidFor) | null = null;
 /** The composers drawn for each draft key, told when its words or tasks are written for them. */
 const draftReaders = new Map<string, Set<() => void>>();
 function onDraftWritten(key: string, read: () => void): () => void {
@@ -1539,11 +1541,13 @@ export function Composer({
   const speech = useSpeechOn(bridge.speech) ? bridge.speech : undefined;
   const [dictating, setDictating] = useState<DictationView>(OFF);
   const doneRef = useRef<HTMLButtonElement>(null);
-  // `begun`: the question the box was for as it began, which words that find the box empty answer.
   const dictatedAt = useRef({
     ...{ start: 0, end: 0, answers: null as string | null, begun: null as string | null },
     field: null as HTMLTextAreaElement | null,
   });
+  // The same of the recording that waits, which stays with it: a Dictate on this device meanwhile
+  // is for what is asked by then.
+  const recordedFor = useRef<SaidFor>({ answers: null, begun: null });
   // A queued Edit or a refused send can come back after listening starts. Move the selection
   // with the draft it belongs to, before a speech result or a task switch can use it.
   const restoreWords = useCallback(
@@ -1900,7 +1904,7 @@ export function Composer({
     if (keptRecording && draftHome(keptRecording.home) === draftHome(now.current)) {
       dictation.restore(keptRecording.line);
       const { answers, begun } = keptRecording;
-      at.current = { ...at.current, answers, begun };
+      recordedFor.current = { answers, begun };
       keptRecording = null;
     }
     return () => {
@@ -1912,8 +1916,7 @@ export function Composer({
         keptRecording = {
           home: listedAs.get(now.current) ?? now.current,
           line: left.kept,
-          answers: at.current.answers,
-          begun: at.current.begun,
+          ...recordedFor.current,
         };
       if (!words) return;
       const home = draftHome(now.current);
@@ -2046,14 +2049,13 @@ export function Composer({
   }, [onCall, dictation]);
   const callDisabled = call !== null && !onCall && (call.offer.disabled || !connected);
   const callReason = call?.offer.disabled ? call.offer.reason : null;
-  /** The words go where the caret is now, as the secret answer they are being said for, if any. */
-  const markCaret = (answers = secretNow.current) => {
+  /** The words go where the caret is now, as what they are said for. */
+  const markCaret = (said: SaidFor) => {
     const field = focusRef.current;
     dictatedAt.current = {
-      ...dictatedAt.current,
       start: field?.selectionStart ?? text.length,
       end: field?.selectionEnd ?? text.length,
-      answers,
+      ...said,
       field,
     };
   };
@@ -2067,8 +2069,12 @@ export function Composer({
       if (keptRecording) return setKeptElsewhere(true);
     }
     setKeptElsewhere(false);
-    markCaret();
-    dictatedAt.current.begun = draftAnswers(draftHome(draftNow.current));
+    const said = {
+      answers: secretNow.current,
+      begun: draftAnswers(draftHome(draftNow.current)),
+    };
+    markCaret(said);
+    if (!kept) recordedFor.current = said;
     dictation.clearLine();
     dictation.start();
   };
@@ -2185,6 +2191,12 @@ export function Composer({
   // Said from the moment its question goes, until the box is empty. While one still asks, whatever
   // keeps every message back is why Send waits.
   const secretTo = secretAnswerTo(draftKey);
+  // An answer can outlive its question, including after a refusal or Undo.
+  const privateAnswer = secretTo ?? secret;
+  const { mask, hide: hideAnswer } = useAnswerMask(
+    JSON.stringify([draftKey, secret, boxAsks, privateAnswer]),
+    answering || listening,
+  );
   const secretAsks = transcript?.questions.some(
     // On the engine only the run that asked takes it.
     ({ id, status, runId: by }) =>
@@ -2451,6 +2463,15 @@ export function Composer({
         ? appId
         : apps?.find((each) => each.id === restoredApp)?.id;
   const app = handTo ? undefined : tagged;
+  // A command waiting for a lookup belongs to these words in this box. Leaving the chat
+  // or replacing the words retires it, even if the same command is typed again.
+  const commandVersion = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      commandVersion.current++;
+    },
+    [draftKey, text],
+  );
   /**
    * The one send operation: Enter, Send and the menu all come here. The send
    * takes the draft and its files at once, so the field is free for the next
@@ -2476,6 +2497,13 @@ export function Composer({
       if (how === "new-task" && (handTo !== null || !newTasks)) return;
       // This box's own, once it hands its message off, says so (`goes`).
       if (isLooking(draftKey) && !submitting.current) return;
+      const version = commandVersion.current;
+      // A write can already have reached the draft before React draws it.
+      const sameCommand = () =>
+        version === commandVersion.current &&
+        draftHome(draftKey) === home &&
+        readDraft(home) === text &&
+        isSecretDraft(home) === secretly;
       const look = async <T,>(read: Promise<T>): Promise<T> => {
         looking.add(draftKey);
         try {
@@ -2507,6 +2535,7 @@ export function Composer({
           ? themeCommandOf(text)
           : undefined;
       const themeSubscriptions = theme ? await look(themeCommand.check()) : null;
+      if (theme && !sameCommand()) return;
       if (theme && themeSubscriptions !== null) {
         // One question at a time: the box holds its words until it ends.
         if (themeCommand.asking) return;
@@ -2515,8 +2544,10 @@ export function Composer({
           after: transcript?.items.at(-1)?.id ?? null,
           text,
         });
+        if (!here.current || draftNow.current !== draftKey) return;
+        if ("failure" in end && !end.inChat) onNotice({ title: end.failure, reason: null });
+        if (!sameCommand()) return;
         if ("answered" in end || "opened" in end) setText("", { answers: null });
-        else if ("failure" in end && !end.inChat) onNotice({ title: end.failure, reason: null });
         focusRef.current?.focus();
         return;
       }
@@ -2543,6 +2574,7 @@ export function Composer({
       if (how === "hold" && !quoteOnly && question !== null && handTo === null) {
         takeDraft();
         const words = text;
+        hideAnswer();
         setAnswering(true);
         setText("", { answers: null });
         const failed = await pressQuestion(
@@ -2626,7 +2658,7 @@ export function Composer({
         const read = { type: "readComposerMenu", key: taskKey, trigger: "/" } as const;
         rows = await look(bridge.invoke(read).catch(() => null));
         // A page's edits may have gone meanwhile.
-        if (goes()) return;
+        if (!sameCommand() || goes()) return;
         const refusal =
           quotesRefusal(tokens, quotes, text, rows) ??
           tasksRefusal(tokens, linked.length, text, rows);
@@ -3019,6 +3051,7 @@ export function Composer({
       missingFiles,
       tokens,
       handTo,
+      hideAnswer,
       secretStays,
       linked,
       engine,
@@ -3276,10 +3309,14 @@ export function Composer({
     menuRows.rows !== null &&
     menuRows.loading;
   const pickerOpen =
+    privateAnswer === null &&
     picker !== null &&
     !queryTooLong &&
     (menuLoading || (menuRows !== null && menuRows.error !== null) || shownRows.length > 0);
   const watchCaret = (value: string, caret: number) => {
+    // A menu query goes to the engine. Undo may just have put a secret back, before the next render.
+    if (privateAnswer !== null || isSecretDraft(draftHome(draftNow.current)))
+      return setPicker(null);
     // An "@" query goes on past a space only while it continues the open "@" menu and the list may
     // still hold a match: before it is read, while it may hold more than was read, or while a row
     // read matches. A read that completed with nothing matching closes the menu, the words kept. A
@@ -3562,10 +3599,10 @@ export function Composer({
       !event.altKey &&
       !command(event) &&
       !event.nativeEvent.isComposing &&
-      text === "" &&
-      tokens.length === 0 &&
-      files.length === 0 &&
-      quotes.length === 0
+      boxEmpty &&
+      handTo === null &&
+      !app &&
+      readingFile === null
     ) {
       // A sent message not in history yet is the newest; one on the shelf keeps its own Edit.
       const shelf = shelfMessages(transcript);
@@ -3630,8 +3667,9 @@ export function Composer({
     // focus comes here with words in the field: sending them takes a new press.
     if (event.repeat) return;
     if (event.shiftKey && command(event)) void sendAs("new-task");
-    // Where the engine steers, Option-Enter can't queue: it sends as Enter does.
-    else if (event.altKey && decided !== "steer") void sendAs(view.asMessage ? "send" : "queue");
+    // At rest or where the engine only steers, Option-Enter sends as Enter does.
+    else if (event.altKey && view.menu !== "idle" && decided !== "steer")
+      void sendAs(view.asMessage ? "send" : "queue");
     else void sendAs(view.mode);
   };
 
@@ -3748,11 +3786,18 @@ export function Composer({
         else changeFiles(settled);
       };
       handing.current.add(key);
+      // The host keeps a file for the computer in front. One read as another came there waits with
+      // its draft: the composer drawn once its chat is open again hands it over.
+      const { botHomeId } = bridge.getState();
       void file
         .arrayBuffer()
-        .then((data) => bridge.attach({ name: file.name, type: chip.mimeType, data }))
+        .then((data) =>
+          bridge.getState().botHomeId === botHomeId
+            ? bridge.attach({ name: file.name, type: chip.mimeType, data })
+            : null,
+        )
         .then(
-          (info) => settle({ info, file: null, error: null }, info),
+          (info) => info && settle({ info, file: null, error: null }, info),
           (error: unknown) =>
             settle({ error: error instanceof Error ? error.message : String(error) }),
         );
@@ -4258,6 +4303,12 @@ export function Composer({
     [trigger],
   );
 
+  const answerMask = mask(
+    privateAnswer,
+    text,
+    undefined,
+    holding !== null ? holdingId : missingFiles.length ? missingId : undefined,
+  );
   const showMode = view.modeWord !== null && text.trim().length > 0 && handTo === null;
   const botsById = new Map(bots.map((each) => [each.id, each]));
   const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
@@ -4658,7 +4709,11 @@ export function Composer({
           )}
           {dictating.phase !== "off" && (
             <DictationBar
-              view={dictating}
+              view={
+                privateAnswer !== null || dictatedAt.current.answers !== null
+                  ? { ...dictating, words: "" }
+                  : dictating
+              }
               doneRef={doneRef}
               onDone={finishDictation}
               onDiscard={() => dictation?.discard()}
@@ -4694,9 +4749,7 @@ export function Composer({
               value={text}
               placeholder={fieldName}
               aria-label={fieldName}
-              aria-describedby={
-                holding !== null ? holdingId : missingFiles.length ? missingId : undefined
-              }
+              {...answerMask.field}
               data-testid="composer-input"
               readOnly={themeCommand.asking || undefined}
               onChange={(event) => {
@@ -4709,6 +4762,7 @@ export function Composer({
                 const over = selected.current?.of === text ? selected.current.from : null;
                 selected.current = null;
                 const how = (event.nativeEvent as InputEvent | undefined)?.inputType;
+                if (value === "") hideAnswer();
                 setText(value, {
                   answers: secretNow.current,
                   // Undo or Redo.
@@ -4725,7 +4779,7 @@ export function Composer({
                 if (picker) watchCaret(field.value, field.selectionStart ?? field.value.length);
               }}
               onBlur={() => setPicker(null)}
-              aria-autocomplete="list"
+              aria-autocomplete={privateAnswer === null ? "list" : undefined}
               aria-controls={pickerOpen ? "composer-menu" : undefined}
               aria-expanded={pickerOpen}
               aria-activedescendant={
@@ -4736,6 +4790,7 @@ export function Composer({
               onKeyDown={onFieldKey}
               onPaste={onPaste}
             />
+            {answerMask.control}
             {holding !== null && (
               <span id={holdingId} hidden>
                 {holding}
@@ -4948,7 +5003,7 @@ export function Composer({
                 openSettings={undefined}
                 again={kept.kept.sent}
                 onAgain={() => {
-                  markCaret(dictatedAt.current.answers ?? undefined);
+                  markCaret(recordedFor.current);
                   dictation?.again();
                 }}
                 onDiscard={() => dictation?.drop()}
@@ -5260,7 +5315,10 @@ export function ShelfRow({
     let kept: KeptEdit | null = null;
     let back: TakenBack;
     try {
-      if (engine && keep) kept = keep(await bridge.invoke({ ...taking, look: true }));
+      if (engine) {
+        const copy = await bridge.invoke({ ...taking, look: true });
+        kept = requireKeptEdit(keep?.(copy));
+      }
       back = await bridge.invoke({ ...taking, ...(kept && { editId: kept.id }) });
     } catch (error) {
       // It may be out of the chat already: its copy stays, to be asked for.

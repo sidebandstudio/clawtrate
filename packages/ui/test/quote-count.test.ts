@@ -12,6 +12,7 @@ import { findRanges } from "../src/Find.tsx";
 import { Markdown } from "../src/Markdown.tsx";
 import { ReplyFiles } from "../src/ReplyFiles.tsx";
 import { passage, QuoteNavigation, SentReplyQuotes } from "../src/ReplyQuotes.tsx";
+import { foundWords } from "../src/search/found.tsx";
 import { htmlOfSelection } from "../src/rich-copy.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { cutBlocks } from "../src/work/code-lines.ts";
@@ -351,4 +352,12 @@ describe("what the count says of a reply", () => {
     for (const words of ["notes (/srv", "crew (crew@example.org) and", "print plan.pdf, ask"])
       expect(findRanges(md, words), words).toHaveLength(1);
   });
+});
+
+it("#7024: Search marks a phrase across bold text in the opened reply", () => {
+  const { unit } = drawn("The **final** invoice is due.");
+  vi.stubGlobal("getComputedStyle", () => ({ display: "inline" }));
+  const [range] = foundWords(unit, "final invoice");
+  expect(range?.startContainer.nodeValue).toBe("final");
+  expect(range?.endContainer.nodeValue?.slice(0, range.endOffset)).toBe(" invoice");
 });
