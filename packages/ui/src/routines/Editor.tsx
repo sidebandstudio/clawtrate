@@ -68,14 +68,14 @@ import {
 } from "./draft.ts";
 import { RoutineSummary } from "./RoutineSummary.tsx";
 import { useKeyedRead } from "./read.ts";
-import { inTeamChat } from "./runnable.ts";
+import { inTeamChat, localRunsLine } from "./runnable.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
 import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
 import { draftFiles, Files, filesProblem, useNamedFiles } from "./Files.tsx";
-import { localRunsLine, ROUTINE_FILES } from "./words.ts";
+import { ROUTINE_FILES } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =

@@ -73,7 +73,7 @@ import { STARTED_BY_HAND, History } from "./History.tsx";
 import { RECOVERY } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { useRunReview } from "./RunReview.tsx";
-import { canManage, failedRunOffer } from "./runnable.ts";
+import { canManage, failedRunOffer, localRunsLine } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
@@ -99,7 +99,6 @@ import {
   CAME_OFF,
   deleteGuard,
   folderWaitWords,
-  localRunsLine,
   nextRunWords,
   nextRunZoneWords,
   omittedWords,

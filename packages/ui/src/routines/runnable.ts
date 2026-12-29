@@ -16,6 +16,19 @@ export function canManage(connection: ConnectionState): boolean {
 }
 
 /**
+ * What this computer's routines need to run, on the page and in a new one's form: an engine inside
+ * this app runs them only while the app is open. Null for any other engine, and until they are read.
+ */
+export function localRunsLine({
+  connection,
+  routines,
+}: Pick<ClawtrateState, "connection" | "routines">): string | null {
+  if (!connection.scopes.includes("owner") || routines.status !== "loaded") return null;
+  const here = connection.computer ?? "this computer";
+  return `Routines on ${here} run only while Clawtrate is open and ${here} is awake.`;
+}
+
+/**
  * The bot whose routines Make routine starts in this chat (#5961): its own bot, listed, for someone
  * who may make routines. Null in a bot team's chat, whose messages a routine of one bot would lose.
  */
