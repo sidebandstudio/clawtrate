@@ -1159,6 +1159,7 @@ export const Rail = memo(function Rail({
   onFold,
   foldKeys = "⌘B",
   top,
+  aboveList,
   notice,
   unseen = false,
   onOpenSettings,
@@ -1224,6 +1225,8 @@ export const Rail = memo(function Rail({
   foldKeys?: string;
   /** The one-pane layout's brand and update button, at the start of the top band (titlebar.md). */
   top?: ReactNode;
+  /** A question that stays above the scrolling list in one pane. */
+  aboveList?: ReactNode;
   /** A quiet line above the gateway row: the devices asking to use this gateway (setup-effortless.md §5). */
   notice?: ReactNode;
   /** The bots are there but this app can't see them (another computer out of reach): no empty line. */
@@ -3729,6 +3732,7 @@ export const Rail = memo(function Rail({
           )}
         </div>
       </div>
+      {aboveList}
       <OnscreenContext.Provider value={observeOnscreen}>
         <ul
           className="bot-list"

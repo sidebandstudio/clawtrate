@@ -35,7 +35,9 @@ async function on(
   serial: string | undefined,
   more: Partial<StartEngineOptions> = {},
 ) {
-  const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Done."] }]] });
+  // The old home can resume both queued messages in the same session.
+  const reply = [{ type: "say", pieces: ["Done."] }] as const;
+  const agent = new ScriptedAgent({ turns: [reply, reply] });
   let looks = 0;
   Object.assign(agent, { look: async () => ((looks += 1), { found: true, signedIn: true }) });
   const engine = await startEngine({
@@ -278,14 +280,15 @@ it("#7319: a no is kept over a restart and can be changed, for an engine with no
 
 it("#7319: a restart, another disk or folder, a repaired Mac and a Mac nobody can tell ask nothing", async () => {
   const { home, engineId } = await oldHome();
-  for (const [what, at, serial] of [
-    ["a restart", home, OLD_MAC],
-    ["a repair of the same disk", home, NEW_MAC],
-    ["a restart after it", home, NEW_MAC],
-    ["a serial number that can't be read", copyOf(home), undefined],
-    ["a new disk", copyOf(home), NEW_MAC],
+  for (const [what, moved, serial] of [
+    ["a restart", false, OLD_MAC],
+    ["a repair of the same disk", false, NEW_MAC],
+    ["a restart after it", false, NEW_MAC],
+    ["a serial number that can't be read", true, undefined],
+    ["a new disk", true, NEW_MAC],
   ] as const) {
-    const { engine } = await on(at, serial);
+    // Copy only after the repair has recorded the new computer.
+    const { engine } = await on(moved ? copyOf(home) : home, serial);
     const peer = await owner(engine.port);
     const shell = await shellOf(peer);
     expect([shell.copied, shell.copiedFrom], what).toEqual([undefined, undefined]);
@@ -415,7 +418,18 @@ it("#7319: a copy with no window takes a free port when the usual one is taken, 
   await expect(serve(home, OLD_MAC)).rejects.toThrow(PortTakenError);
   const first = await serve(copy, NEW_MAC);
   expect(first.engine.port).not.toBe(defaultPort);
-  expect((await shellOf(await owner(first.engine.port))).copied).toBe("asking");
+  // The standalone engine makes its own owner secret. Ask its local control socket.
+  const stdout = new PassThrough();
+  await runStatus({
+    argv: ["--home", copy, "--json"],
+    personHome: home,
+    platform: process.platform,
+    stdout,
+  });
+  expect(JSON.parse(String(stdout.read()))).toMatchObject({
+    port: first.engine.port,
+    copied: "asking",
+  });
   await first.end();
   await expect(serve(copy, NEW_MAC, ["--port", String(defaultPort)])).rejects.toThrow(
     PortTakenError,
@@ -476,14 +490,22 @@ it("#7319: only the folders that came with the home count as the ones they were,
 });
 
 it("#7319: a home that is another folder on the same Mac is the same engine: what waited in it runs", async () => {
-  const { home, engineId, token } = await oldHome();
+  const { home, engineId, token, taskId } = await oldHome();
   const moved = copyOf(home);
   const { engine, given } = await on(moved, OLD_MAC);
   expect(engine.engineId).toBe(engineId);
   const phone = await connect(engine.port);
   phone.send({ t: "hello", protocol: 1, credential: token });
   expect((await phone.next()).t).toBe("welcome");
-  await expect.poll(() => given().join("\n")).toContain("Post the news");
+  const peer = await owner(engine.port);
+  await expect
+    .poll(async () => {
+      const { turns } = await snapshotOf(peer, taskId);
+      return (turns as Frame[]).map(({ status }) => status);
+    })
+    .toEqual(["finished", "finished"]);
+  expect(given().join("\n")).toContain("Post the news");
+  expect(given().join("\n")).toContain("And tell Sam");
   await engine.close();
   expect(rows(moved, "SELECT id FROM turns WHERE failure_message IS NOT NULL")).toEqual([]);
   expect(routines(moved)["Send the report"]).not.toMatchObject({ last: "skipped-missed" });

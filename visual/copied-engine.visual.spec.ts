@@ -15,7 +15,8 @@ import {
 } from "./fixture.ts";
 import { onEngine } from "./routines-helpers.ts";
 
-const MAIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
+// Paired phones stay with the original engine, even when it had one.
+const MAIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed&paired=none`;
 const ASKS = "Clawtrate was copied to this Mac. Should your bots work here now?";
 
 type Fixture = {
@@ -143,6 +144,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settings.getByRole("button", { name: /^This Mac/ }).click();
       const row = settings.getByTestId("copied-off");
       await expect(row).toContainText("These bots don't work on this Mac.");
+      await expect(settings.getByTestId("paired-devices-empty")).toBeVisible();
       await picture(page, `copied-off-${size.name}.png`);
       await row.getByRole("button", { name: "Work here", exact: true }).click();
       await expect(row).toHaveCount(0);
@@ -175,14 +177,15 @@ test("#7319: while it asks, what is typed stays and Send waits, and a yes sets i
   const field = page.getByTestId("composer-input");
   await field.fill("Water the beds");
   const send = page.getByRole("button", { name: /^Send/ });
-  await expect(send).toHaveAttribute("aria-disabled", "true");
+  await expect(send).toBeDisabled();
+  await expect(send).toHaveAccessibleDescription("Choose above first.");
   await field.press("Enter");
   await expect(field).toHaveText("Water the beds");
   await expect(page.getByText("Choose above first.", { exact: true }).first()).toBeAttached();
   await card(page).getByRole("button", { name: "Work here", exact: true }).click();
   await expect(page.getByTestId("copied-asks")).toHaveCount(0);
   await expect(field).toHaveText("Water the beds");
-  await expect(send).not.toHaveAttribute("aria-disabled", "true");
+  await expect(send).toBeEnabled();
 });
 
 test("#7319: an answer that wasn't kept says so, and can be given again", async ({ page }) => {

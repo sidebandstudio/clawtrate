@@ -3022,11 +3022,11 @@ export function Shell({
           onFold={() => foldKeys.current.fold()}
           foldKeys={mac ? "⌘B" : "Ctrl+B"}
           top={railTop}
+          aboveList={onePane && !settingsShown && copiedCard}
           // The engine lets a device in by its one-time code: no device waits for approval.
           unseen={!!cover}
           notice={
             <>
-              {onePane && !settingsShown && copiedCard}
               {!railHidden && !joinedAbove && joined.notice}
               {!railHidden && studioNotice}
               {cover && onePane ? (
