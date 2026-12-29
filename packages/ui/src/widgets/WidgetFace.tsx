@@ -4,6 +4,7 @@ import {
   type WidgetSize,
   type WidgetTime,
   WIDGET_COLORS,
+  widgetPart,
 } from "@clawtrate/core";
 import type { CSSProperties, ReactNode } from "react";
 import { WIDGET_ICON_PATHS } from "./icons.ts";
@@ -214,12 +215,13 @@ function Block({ block, now }: { block: ShownBlock; now: number }): ReactNode {
         </span>
       );
     case "meter": {
+      const part = widgetPart(block, now);
       if (block.shape === "ring")
         return (
           <span className="widget-ring" data-tone={block.tone}>
             <svg viewBox="0 0 100 100" aria-hidden="true">
               <circle cx="50" cy="50" r="46" />
-              <circle cx="50" cy="50" r="46" pathLength={1} strokeDasharray={`${block.part} 1`} />
+              <circle cx="50" cy="50" r="46" pathLength={1} strokeDasharray={`${part} 1`} />
             </svg>
             <span ref={shrink}>{block.text}</span>
           </span>
@@ -231,13 +233,11 @@ function Block({ block, now }: { block: ShownBlock; now: number }): ReactNode {
           data-fills
           data-tone={block.tone}
           role="img"
-          aria-label={`${Math.round(block.part * 100)}%`}
+          aria-label={`${Math.round(part * 100)}%`}
         >
           {Array.from({ length: steps }, (_, step) => (
             <i key={step}>
-              <b
-                style={{ width: `${Math.min(1, Math.max(0, block.part * steps - step)) * 100}%` }}
-              />
+              <b style={{ width: `${Math.min(1, Math.max(0, part * steps - step)) * 100}%` }} />
             </i>
           ))}
         </span>

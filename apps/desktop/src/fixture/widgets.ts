@@ -53,7 +53,13 @@ export function widgetsScene(scene: string, state: ClawtrateState, now: number):
     },
     timer: {
       ...SAMPLES.timer!,
-      data: { values: { ...SAMPLES.timer!.data.values, until: now + 84 * MINUTE } },
+      data: {
+        values: {
+          ...SAMPLES.timer!.data.values,
+          since: now - 36 * MINUTE,
+          until: now + 84 * MINUTE,
+        },
+      },
       ask: "Make a timer for my bread dough.",
       reply: "It counts down to the end of the second rise.",
     },
