@@ -294,18 +294,19 @@ export function changeFailed(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   const name = refusalClass(text) ?? (error instanceof Error ? error.name : "");
   const words = refusalWords(text);
-  const fault =
-    words === "failed" ||
-    words.startsWith("It isn't known whether this was done.") ||
-    /^(?:Type|Range|Reference|Syntax)Error$/.test(name);
+  const fault = words === "failed" || /^(?:Type|Range|Reference|Syntax)Error$/.test(name);
   return fault || answerLost(error) ? ACCESS_WORDS.unknown : words;
 }
 
-/** The change went, and its answer never came: whether it was made isn't known. */
+/** Whether the change was made isn't known: its answer never came, or the engine can't tell. */
 export function answerLost(error: unknown): boolean {
   const text = error instanceof Error ? error.message : String(error);
   const name = refusalClass(text) ?? (error instanceof Error ? error.name : "");
-  return name === "OutcomeUnknownError" || /didn't confirm|Lost the preview host/.test(text);
+  return (
+    name === "OutcomeUnknownError" ||
+    refusalWords(text).startsWith("It isn't known whether this was done.") ||
+    /didn't confirm|Lost the preview host/.test(text)
+  );
 }
 
 /** What an attempt was, as its row names it. */
