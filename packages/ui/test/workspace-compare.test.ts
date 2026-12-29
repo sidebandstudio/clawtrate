@@ -9,7 +9,7 @@ import {
 } from "@clawtrate/core";
 import { FILE_GONE } from "@clawtrate/engine/wire";
 import { createElement } from "react";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { stampTime } from "../src/format.ts";
 import { FilesTab } from "../src/work/FilesTab.tsx";
 import { COMPARE_WORDS } from "../src/work/ReaderCompare.tsx";
@@ -276,6 +276,41 @@ it("#6743: a file edited while it was open is compared as it is now, on the side
     expect(pane.sides()).toEqual([`− ${IN("paths.md", 20)}`, `+ ${IN("beds.md", 30)}`]);
     expect(pane.lines()).toEqual(["del Gravel", "add Squash"]);
   }
+});
+
+it("#7381: Copy and Save take the open file as compared, even after Swap, then the file shown on close", async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  vi.stubGlobal("isSecureContext", true);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const held = folder();
+  const pane = await library(held);
+  await pane.press(/^Parcel's workspace/);
+  await pane.press(/^plans/);
+  await pane.press(/^beds\.md, .*changed/);
+  const original = held["plans/beds.md"]!.text;
+  const compared = "Beans\r\nSquash\r\n";
+  held["plans/beds.md"] = { text: compared, at: at(30) };
+  await pane.press(/^Compare beds\.md with another file$/);
+  await pane.press(/^paths\.md/);
+  await pane.press(/^Swap/);
+  expect(pane.sides()[0]).toBe(`− ${IN("beds.md", 30)}`);
+  held["plans/beds.md"] = { text: "Changed again", at: at(40) };
+  const take = async () => {
+    await pane.press(/^Copy the text of beds\.md$/);
+    await pane.press(/^Save beds\.md$/);
+  };
+  await take();
+  await pane.press(/^Close comparison$/);
+  expect(pane.content()).toContain("Peas");
+  await take();
+  expect(writeText.mock.calls).toEqual([[compared], [original]]);
+  expect(pane.saved).toEqual([
+    { name: "beds.md", text: compared },
+    { name: "beds.md", text: original },
+  ]);
 });
 
 it("#6743: a file removed while it was open, or once it was listed, is said to be gone as the pane says it", async () => {

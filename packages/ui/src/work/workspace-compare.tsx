@@ -88,6 +88,7 @@ type Stage =
   | {
       kind: "ready";
       request: ArtifactRequest;
+      opened: Shown;
       content: Content;
       others: readonly CompareChoice[];
       more: boolean;
@@ -115,6 +116,8 @@ export function useWorkspaceCompare({
   sent: SentToCompare | undefined;
   bodyRef: RefObject<HTMLDivElement | null>;
 }): {
+  /** The open file as read for this comparison, whichever side it is on. */
+  opened: Shown | null;
   button: ReactNode;
   /** The comparison, in the body's place while it shows. */
   view: ReactNode;
@@ -142,7 +145,7 @@ export function useWorkspaceCompare({
 
   const kind = shown?.kind === "text" ? comparisonKind(name, null) : null;
   if (!sent || botId === undefined || taskKey === null || !shown || kind === null)
-    return { button: null, view: null, rootRef, table: false };
+    return { opened: null, button: null, view: null, rootRef, table: false };
 
   const start = async () => {
     generation.current += 1;
@@ -206,7 +209,7 @@ export function useWorkspaceCompare({
           : { phase: chosen.content, changedAt: chosen.read.facts.updatedAt };
       },
     };
-    setStage({ kind: "ready", request, content, others, more: found.more, work });
+    setStage({ kind: "ready", opened: now, request, content, others, more: found.more, work });
   };
   const close = () => {
     generation.current += 1;
@@ -227,7 +230,7 @@ export function useWorkspaceCompare({
     </button>
   );
   const table = stage?.kind === "ready" && stage.content.table !== null;
-  if (stage === null) return { button, view: null, rootRef, table };
+  if (stage === null) return { opened: null, button, view: null, rootRef, table };
   const view =
     stage.kind === "ready" ? (
       <ReaderCompare
@@ -261,5 +264,5 @@ export function useWorkspaceCompare({
         </div>
       </div>
     );
-  return { button, view, rootRef, table };
+  return { opened: stage.kind === "ready" ? stage.opened : null, button, view, rootRef, table };
 }
