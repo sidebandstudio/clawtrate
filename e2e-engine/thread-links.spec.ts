@@ -3,8 +3,8 @@
 // link the engine refuses says why on its own chip.
 
 import { expect, test, type Page } from "@playwright/test";
-import { LINK_OWN_TASK, LINK_TOO_MANY } from "../packages/engine/src/wire/frames.ts";
-import { THREAD_STATE_WORDS } from "../packages/ui/src/thread-links.ts";
+import { LINK_OWN_TASK } from "../packages/engine/src/wire/frames.ts";
+import { THREAD_STATE_WORDS, tooManyLinks } from "../packages/ui/src/thread-links.ts";
 import { seedArchive, seedBot, seedConnection, seedDelete, seedTask } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
@@ -119,7 +119,7 @@ test("a link the engine refuses marks its own chip, and the words and chips stay
   await expect(page.getByTestId("transcript-turn")).toHaveCount(0);
 });
 
-test("a refusal of the whole list is the send's error, and marks no chip", async ({ page }) => {
+test("more chats than one message links are said in the message box, and mark no chip", async ({ page }) => {
   const botId = await seedBot(URL, "Rowan");
   const beds: string[] = [];
   for (let n = 1; n <= 9; n += 1) beds.push(await seedTask(URL, botId, `Bed ${n}`));
@@ -129,10 +129,11 @@ test("a refusal of the whole list is the send's error, and marks no chip", async
   await openTask(page, "Rowan", "Plan");
   await expect(chips(page)).toHaveCount(9);
   await send(page, "All of them");
-  await expect(page.getByRole("group", { name: "Notifications" })).toContainText(LINK_TOO_MANY);
+  await expect(page.locator(".attachments-note")).toHaveText(tooManyLinks(9)!);
   await expect(chips(page)).toHaveCount(9);
   await expect(chips(page).and(page.locator('[data-tone="danger"]'))).toHaveCount(0);
   await expect(field(page)).toHaveValue("All of them");
+  await expect(page.getByTestId("transcript-turn")).toHaveCount(0);
 });
 
 test('"Start as new task" with an archived chip makes no task, and the chip says why', async ({

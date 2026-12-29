@@ -330,7 +330,7 @@ test.describe("what the composer keeps of a task: its key", () => {
     expect(await sentTexts(page)).toEqual(["What did it find?"]);
   });
 
-  test("a send reads the draft and the list again after its wait; a task added once it went stays", async ({
+  test("a send reads the list again after its wait and links what was there as Send was pressed; a chat added since stays", async ({
     page,
   }) => {
     // A quote behind a command typed by hand: the send first reads the "/" list, held here, and
@@ -354,6 +354,8 @@ test.describe("what the composer keeps of a task: its key", () => {
     });
     await page.getByTestId("ask-about-this").click();
     await dropData(page, link("Certificate", "agent:otto:cert-renewal"));
+    await dropData(page, link("Weekly backup check", "agent:otto:backup-check"));
+    await expect(page.getByTestId("thread-chip")).toHaveCount(2);
     await field(page).fill("/zz Which is it?");
     await page.evaluate(() => {
       const w = window as unknown as {
@@ -377,9 +379,9 @@ test.describe("what the composer keeps of a task: its key", () => {
         name,
       );
     await page.keyboard.press("Enter");
-    // While the "/" list is read: one task added, and the first one leaves the list.
-    await dropData(page, link("Weekly backup check", "agent:otto:backup-check"));
-    await expect(page.getByTestId("thread-chip")).toHaveCount(2);
+    // While the "/" list is read: one more added, and the first one leaves the list.
+    await dropData(page, link("Router firmware", "agent:otto:router-firmware"));
+    await expect(page.getByTestId("thread-chip")).toHaveCount(3);
     await page.locator(".show-all").click();
     const cert = row(page, "Certificate renewal warning");
     await cert.focus();
@@ -387,9 +389,10 @@ test.describe("what the composer keeps of a task: its key", () => {
     await page.getByRole("menu").getByRole("menuitem", { name: "Settle" }).click();
     await expect(cert).toHaveCount(0);
     await release("lookup");
-    // Once the message has gone, another is added.
-    await expect(page.locator('[data-testid="thread-chip"]:not([data-state])')).toHaveCount(0);
-    await dropData(page, link("Router firmware", "agent:otto:router-firmware"));
+    // The message goes with the one still listed; the one added since waits for the next.
+    await expect(page.locator('[data-testid="thread-chip"]:not([data-state])')).toHaveText([
+      "Router firmware",
+    ]);
     await release("message");
     await expect.poll(() => sentTexts(page)).toHaveLength(1);
     const [text] = await sentTexts(page);
@@ -514,7 +517,7 @@ for (const size of [WIDE, PHONE]) {
       await expect(
         page
           .getByRole("option")
-          .filter({ has: page.locator(".composer-menu-tag", { hasText: /^Task$/ }) })
+          .filter({ has: page.locator(".composer-menu-tag", { hasText: /^Chat$/ }) })
           .first(),
       ).toBeVisible();
       await settle(page);
