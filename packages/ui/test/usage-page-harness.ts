@@ -55,6 +55,7 @@ export async function openUsage({
   asks = null,
   week,
   weekLimit = null,
+  saveLimit,
   work = [],
 }: {
   accounts: GatewayAccount[];
@@ -67,6 +68,7 @@ export async function openUsage({
   week?: Partial<BotWeek>;
   /** Every bot's weekly limit; none unless given. */
   weekLimit?: WeekLimit | null;
+  saveLimit?: Promise<void>;
   /** What each finished run went to; no work unless given. */
   work?: WorkCounts["rows"];
 }) {
@@ -107,6 +109,7 @@ export async function openUsage({
   const ask = asks === null ? null : { account: asks };
   const asked: BridgeCommand[] = [];
   const answers: Record<string, unknown> = {
+    setBotWeekLimit: saveLimit,
     readWorkCounts: { since: 0, rows: work },
     readBotWeek: {
       ...{ limit: null, used: 0, reached: false, counted: 0, unreported: 0, partly: 0, going: 0 },

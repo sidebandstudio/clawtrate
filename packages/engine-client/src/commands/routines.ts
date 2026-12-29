@@ -436,9 +436,13 @@ export async function listAll(client: EngineClient, botId?: string, forDelete = 
 }
 
 /** The first `MAX_ROUTINES` of those listed, each read whole, and how many more there are. */
-async function wholeOf(client: EngineClient, listed: readonly { id: string }[]) {
+async function wholeOf(
+  client: EngineClient,
+  listed: readonly { id: string }[],
+  reuse?: ReadonlyMap<string, Routine>,
+) {
   const shown = listed.slice(0, MAX_ROUTINES);
-  const whole = await Promise.all(shown.map((each) => wholeOne(client, each.id)));
+  const whole = await Promise.all(shown.map(({ id }) => reuse?.get(id) ?? wholeOne(client, id)));
   const routines = whole.filter((each) => each !== null);
   return { routines, omitted: Math.max(0, listed.length - MAX_ROUTINES) };
 }
@@ -525,18 +529,23 @@ async function withLast(
 
 const listedOn = (client: EngineClient) => client.state.connection.hello;
 
+/** Whether its last run is under way, or an earlier one that is still to come. */
+const underWay = ({ lastTurn, runsToCome }: Routine) =>
+  lastTurn === "running" || runsToCome !== undefined;
+
 /**
- * Reads the list into `state.routines`; a read asked for while one runs goes again after it. Each
- * check-in is read whole again only when the list changed since the last read on this connection;
- * one with a run under way is read again until all have ended, which changes no list. A
- * rebuild (`fresh`) reads every one whole again, in a read that starts after it is asked for: a
- * read from before a change can match the last list while the screen's list has moved on.
+ * On the same connection a routine can keep its details while its list row stays the same.
+ * Its runs can go on and end without changing that row, so follow them until they end. A rebuild
+ * reads everything again in a read that starts after it was requested.
  */
 function lister(client: EngineClient) {
   let reading: Promise<void> | null = null;
   let again = false;
-  let seen = "";
+  let rebuild = false;
+  let seen = new Map<string, string>();
   const read = async (): Promise<void> => {
+    const fresh = rebuild;
+    rebuild = false;
     const on = listedOn(client);
     if (client.state.routines.listedOn !== on)
       client.store.update((state) => ({
@@ -545,12 +554,31 @@ function lister(client: EngineClient) {
       }));
     try {
       const listed = await listAll(client);
-      const now = `${on}\n${JSON.stringify(listed)}`;
-      if (now === seen && client.state.routines.status === "loaded") return settle(on);
-      const { routines, omitted } = await wholeOf(client, listed);
       if (listedOn(client) !== on) return;
-      // A list with one it could not read whole is not kept as seen: the next read reads all again.
-      seen = routines.length + omitted === listed.length ? now : "";
+      const current = client.state.routines;
+      const now = new Map(listed.map((row) => [row.id, JSON.stringify(row)]));
+      const reuse = new Map<string, Routine>();
+      if (!fresh && current.listedOn === on && current.status === "loaded") {
+        if (
+          // A detail read can lose a race with a delete. Retry rows missing from the screen.
+          current.routines.length + current.omitted === listed.length &&
+          seen.size === listed.length &&
+          [...seen].every(([id, row], i) => id === listed[i]?.id && row === now.get(id))
+        )
+          return settle(on);
+        for (const routine of current.routines) {
+          // Older engines can omit the change id that distinguishes edits past the preview.
+          if (
+            routine.change !== undefined &&
+            !underWay(routine) &&
+            seen.get(routine.id) === now.get(routine.id)
+          )
+            reuse.set(routine.id, routine);
+        }
+      }
+      const { routines, omitted } = await wholeOf(client, listed, reuse);
+      if (listedOn(client) !== on) return;
+      seen = now;
       client.store.update((state) => ({
         ...state,
         routines: {
@@ -575,9 +603,7 @@ function lister(client: EngineClient) {
   };
   /** The listed routines with a run under way, read again. */
   const settle = async (on: number): Promise<void> => {
-    const running = client.state.routines.routines.filter(
-      (each) => each.lastTurn === "running" || each.runsToCome !== undefined,
-    );
+    const running = client.state.routines.routines.filter(underWay);
     if (running.length === 0) return;
     const fresh = await Promise.all(running.map((each) => wholeOne(client, each.id)));
     if (listedOn(client) !== on) return;
@@ -592,11 +618,11 @@ function lister(client: EngineClient) {
     }));
   };
   return (fresh = false): Promise<void> => {
-    if (fresh) seen = "";
+    if (fresh) rebuild = true;
     if (reading !== null) {
       again = true;
       // A rebuild waits for the read that goes after this one.
-      return fresh ? reading.then(() => refresh(client)) : reading;
+      return fresh ? reading.then(() => reading ?? undefined) : reading;
     }
     reading = read().finally(() => {
       reading = null;
