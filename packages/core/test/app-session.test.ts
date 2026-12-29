@@ -1114,6 +1114,21 @@ describe("an app that was a page", () => {
     },
   );
 
+  it("#7032: a cleared field keeps Refresh in view while focus holds the old page", async () => {
+    const { session, engine, page: here } = await opened({}, { values: [] });
+    here.frame.receive({ edited: true });
+    engine.values = [["packed", "10"]];
+    session.follow(known(1));
+    await settled();
+    expect(session.state.canRefresh).toBe(true);
+    here.frame.receive({ editing: true });
+    here.frame.receive({ edited: false });
+    expect(session.state).toMatchObject({ canRefresh: true, valuesVersion: 0 });
+    here.frame.receive({ editing: false });
+    expect(session.state).toMatchObject({ canRefresh: false, valuesVersion: 1 });
+    expect(session.values()).toEqual(engine.values);
+  });
+
   it.each([false, true])(
     "#7032: a restart keeps a pending page write after a refresh offer (pressed %s)",
     async (pressed) => {

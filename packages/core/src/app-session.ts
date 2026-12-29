@@ -176,13 +176,14 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   function waiting(write: Write) {
     return held(write) || (write.stands === "queued" && (!connected || failed || reading || asked));
   }
-  function stateNow(): AppSessionState {
+  function stateNow(offered = false): AppSessionState {
     const stalled = writes.filter(waiting);
     return {
       status: closed ? "closed" : failed ? "failed" : loaded ? "ready" : "loading",
       connected,
       valuesVersion,
-      canRefresh: changedElsewhere && [...frames].some((frame) => frame.edited),
+      // Clearing a field can leave focus in it. Keep the offer until the page actually refreshes.
+      canRefresh: changedElsewhere && (offered || [...frames].some((frame) => frame.edited)),
       pending: writes.length - (active?.taken ? 1 : 0),
       unsaved: stalled.length,
       why: failed
@@ -203,7 +204,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     return shown(record);
   };
   const tell = () => {
-    const next = stateNow();
+    const next = stateNow(state.canRefresh);
     if (JSON.stringify(next) === JSON.stringify(state)) return;
     state = next;
     for (const listener of listeners) listener();

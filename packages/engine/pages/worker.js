@@ -1126,14 +1126,20 @@ env.addEventListener("message", ({ data }) => {
     cancelable: true,
     ...data.props,
   });
-  savingField = data.type === "input" || data.type === "change";
+  const toggle =
+    data.type === "click" &&
+    node.closest('input[type="checkbox"],input[type="radio"],[role="switch"]');
+  savingField = !!toggle || data.type === "input" || data.type === "change";
   try {
     node.dispatchEvent(event);
     if (bubbles && !event.cancelBubble)
       env.dispatchEvent(Object.assign(new HostEvent(data.type, { cancelable: true }), data.props));
   } finally {
     // Only writes made during this dispatch belong to the field, never one after an await.
-    if (savingField) sendGiven(data.id, data.edit);
+    // Native toggles click just before the browser sends input and advances the edit number.
+    if (toggle)
+      sendGiven(nodeId(toggle), toggle.localName === "input" ? (data.edit ?? 0) + 1 : undefined);
+    else if (savingField) sendGiven(data.id, data.edit);
     savingField = false;
     lift();
     // Mouse movement can be frequent even on a static page. Mutations already

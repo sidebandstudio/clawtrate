@@ -225,8 +225,15 @@ test("#7032: a tick on the old packing list keeps all ten ticks from the other d
   page,
   browser,
 }) => {
-  const html = `<input aria-label="Note"><button>Save note</button><div></div><script>
-    const field = document.querySelector("input");
+  const html = `<input id="note" aria-label="Note"><button>Save note</button><button id="redraw">Redraw</button><div></div><script>
+    let field = document.querySelector("input");
+    document.getElementById("redraw").onclick = () => {
+      const next = field.cloneNode();
+      next.value = field.value;
+      next.setAttribute("data-redrawn", "yes");
+      field.replaceWith(next);
+      field = next;
+    };
     field.value = localStorage.getItem("note") || "";
     document.querySelector("button").onclick = () => localStorage.setItem("note",field.value);
     const items = JSON.parse(localStorage.getItem("items") || "null") || Array(11).fill(false);
@@ -236,7 +243,7 @@ test("#7032: a tick on the old packing list keeps all ten ticks from the other d
       box.type = "checkbox";
       box.checked = packed;
       box.setAttribute("aria-label", "Item " + i);
-      box.addEventListener("change", () => {
+      box.addEventListener(i === 0 ? "click" : "change", () => {
         items[i] = box.checked;
         localStorage.setItem("items", JSON.stringify(items));
       });
@@ -282,6 +289,10 @@ test("#7032: a tick on the old packing list keeps all ten ticks from the other d
     await expect(
       page.getByText("What you typed and didn't save goes when you refresh."),
     ).toBeVisible();
+    await first.getByText("Redraw").click();
+    await expect(note).toHaveAttribute("data-redrawn", "yes");
+    await expect(note).toHaveValue("Still typing");
+    await expect(changed).toBeVisible();
     await expect(first.locator("input:checked")).toHaveCount(0);
     await first.getByRole("checkbox").last().check();
     await expect.poll(items).toEqual(Array(11).fill(true));
@@ -298,6 +309,8 @@ test("#7032: a tick on the old packing list keeps all ten ticks from the other d
     await second.getByRole("checkbox").first().uncheck();
     await expect(changed).toBeVisible();
     await note.clear();
+    await expect(note).toBeFocused();
+    await expect(changed).toBeVisible();
     await note.blur();
     await expect(changed).toBeHidden();
     await expect(first.locator("input:checked")).toHaveCount(10);

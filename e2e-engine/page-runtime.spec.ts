@@ -794,6 +794,56 @@ export default function App() {
   </main>;
 }`;
 
+for (const id of ["note", ""]) {
+  test(`#7032: redrawing the form keeps the edit and its first value by ${id ? "id" : "place"}`, async ({
+    page,
+  }) => {
+    const html = `<form><input id="${id}" value="First"></form><button type="button">Redraw</button>
+      <script>document.querySelector("button").onclick = () => {
+        const field = document.querySelector("input");
+        const form = document.createElement("form");
+        const next = field.cloneNode();
+        next.value = field.value;
+        next.setAttribute("aria-label", "Redrawn");
+        if (field.id) form.appendChild(document.createElement("input"));
+        form.appendChild(next);
+        document.querySelector("form").replaceWith(form);
+      }</script>`;
+    const app = await mount(page, { html }, [], { app: { connected: true } });
+    const host = page.locator("body");
+    await app.getByRole("textbox").fill("Still typing");
+    await app.getByRole("button").click();
+    const next = app.getByLabel("Redrawn");
+    await expect(next).toHaveValue("Still typing");
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "true");
+    await next.fill("First");
+    await expect(host).toHaveAttribute("data-edited", "false");
+  });
+}
+
+for (const control of ["checkbox", "radio", "switch"]) {
+  test(`#7032: a ${control} that saves itself on click is clean`, async ({ page }) => {
+    const toggle =
+      control === "switch"
+        ? '<button role="switch" aria-checked="false"><span>Pack</span></button>'
+        : `<input type="${control}">`;
+    const html = `${toggle}<script>
+      const field = document.querySelector("input,button");
+      field.onclick = () => {
+        if (field.localName === "button") field.setAttribute("aria-checked","true");
+        localStorage.setItem("packed", String(field.checked || field.getAttribute("aria-checked")));
+      };
+    </script>`;
+    const app = await mount(page, { html }, [], { app: { connected: true } });
+    const host = page.locator("body");
+    await (control === "switch" ? app.locator("span") : app.locator("input")).click();
+    await expect(host).toHaveAttribute("data-kept", '[["packed","true"]]');
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "false");
+  });
+}
+
 for (const control of ["textarea", "select"]) {
   test(`#7032: saving the same text in another field leaves the ${control} unsaved`, async ({
     page,
