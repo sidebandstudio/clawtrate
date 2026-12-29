@@ -2431,6 +2431,15 @@ export function Composer({
         ? appId
         : apps?.find((each) => each.id === restoredApp)?.id;
   const app = handTo ? undefined : tagged;
+  // A command waiting for a lookup belongs to these words in this box. Leaving the chat
+  // or replacing the words retires it, even if the same command is typed again.
+  const commandVersion = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      commandVersion.current++;
+    },
+    [draftKey, text],
+  );
   /**
    * The one send operation: Enter, Send and the menu all come here. The send
    * takes the draft and its files at once, so the field is free for the next
@@ -2456,6 +2465,13 @@ export function Composer({
       if (how === "new-task" && (handTo !== null || !newTasks)) return;
       // This box's own, once it hands its message off, says so (`goes`).
       if (isLooking(draftKey) && !submitting.current) return;
+      const version = commandVersion.current;
+      // A write can already have reached the draft before React draws it.
+      const sameCommand = () =>
+        version === commandVersion.current &&
+        draftHome(draftKey) === home &&
+        readDraft(home) === text &&
+        isSecretDraft(home) === secretly;
       const look = async <T,>(read: Promise<T>): Promise<T> => {
         looking.add(draftKey);
         try {
@@ -2487,6 +2503,7 @@ export function Composer({
           ? themeCommandOf(text)
           : undefined;
       const themeSubscriptions = theme ? await look(themeCommand.check()) : null;
+      if (theme && !sameCommand()) return;
       if (theme && themeSubscriptions !== null) {
         // One question at a time: the box holds its words until it ends.
         if (themeCommand.asking) return;
@@ -2495,8 +2512,10 @@ export function Composer({
           after: transcript?.items.at(-1)?.id ?? null,
           text,
         });
+        if (!here.current || draftNow.current !== draftKey) return;
+        if ("failure" in end && !end.inChat) onNotice({ title: end.failure, reason: null });
+        if (!sameCommand()) return;
         if ("answered" in end || "opened" in end) setText("", { answers: null });
-        else if ("failure" in end && !end.inChat) onNotice({ title: end.failure, reason: null });
         focusRef.current?.focus();
         return;
       }
@@ -2606,7 +2625,7 @@ export function Composer({
         const read = { type: "readComposerMenu", key: taskKey, trigger: "/" } as const;
         rows = await look(bridge.invoke(read).catch(() => null));
         // A page's edits may have gone meanwhile.
-        if (goes()) return;
+        if (!sameCommand() || goes()) return;
         const refusal =
           quotesRefusal(tokens, quotes, text, rows) ??
           tasksRefusal(tokens, linked.length, text, rows);
