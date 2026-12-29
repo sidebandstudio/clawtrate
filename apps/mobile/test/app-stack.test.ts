@@ -230,6 +230,7 @@ vi.mock("../src/screens/Home.tsx", () => ({
     onNewTask,
     onProfile,
     onSettings,
+    onSessionEnded,
   }: ComponentProps<typeof Home>) => {
     const rail = useVerticalBar();
     const navBar = useNavBar();
@@ -253,6 +254,7 @@ vi.mock("../src/screens/Home.tsx", () => ({
         apps,
         onPin: () => apps?.onOpen("workouts"),
         onSettings,
+        onSessionEnded,
         onNew: () => onNewTask("spruce"),
         onProfile: () => onProfile("spruce"),
       },
@@ -428,6 +430,7 @@ vi.mock("../src/screens/Search.tsx", () => ({
       onBack: onCancel,
       onPress: () => onOpen({ kind: "task", key: first.key, botId: first.botId }),
       onBot: () => onOpen({ kind: "bot", botId: first.botId }),
+      onApp: () => onOpen({ kind: "app", id: workouts.id }),
       onMessage: () =>
         onOpen({
           kind: "message",
@@ -594,6 +597,7 @@ const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
     },
     engine: true,
     drafts: createDrafts(memoryStorage()),
+    openApps: { waitingEntries: async () => 0 },
     work,
     send: native.send,
     redact: (s: string) => s,
@@ -1206,7 +1210,7 @@ describe("F-207: a tapped notification", () => {
     expect(machines.get().map(machineLabel)).toEqual(["studio", "mini", "Machine"]);
   });
 
-  it("#2074: the active computer's session ended and its deletion and Forget both fail: the other saved one still opens from that screen", async () => {
+  function endedAndOther() {
     const machines = createStore<readonly Runtime[]>([]);
     const ended = pair(machines, 1);
     const store = createStore<ClawtrateState>({
@@ -1224,6 +1228,24 @@ describe("F-207: a tapped notification", () => {
     Object.assign(ended.engineSession!, { forget });
     const other = pair(machines, 2);
     machines.set([ended, other]);
+    return { machines, ended, other, forget };
+  }
+
+  it("#6613: Home opens the ended computer's setup and forget choices", async () => {
+    const { ended, other } = endedAndOther();
+    native.base = other;
+    const { root } = await draw();
+    const homes = host(root, "Home");
+    expect(homes[0]!.props.onSessionEnded).toBeUndefined();
+    expect(homes[1]!.props.engineId).toBe(ended.engineSession!.engineId);
+    await press(homes[1]!, "onSessionEnded");
+    const choices = host(root, "Button").map((button) => button.props.testID);
+    expect(choices).toContain("engine-ended-scan");
+    expect(choices).toContain("forget-computer");
+  });
+
+  it("#2074: the active computer's session ended and its deletion and Forget both fail: the other saved one still opens from that screen", async () => {
+    const { machines, ended, other, forget } = endedAndOther();
     native.base = ended;
     const { root } = await draw();
     const button = (testID: string) =>
@@ -2042,6 +2064,43 @@ const bar = (root: ReactTestInstance) =>
   host(root, "Bar").flatMap((each) => (each.props as BarProps).items);
 const pressBar = (root: ReactTestInstance, id: string) =>
   act(async () => (host(root, "Bar")[0]!.props as BarProps).onItemPress({ nativeEvent: { id } }));
+
+it.each([false, true])(
+  "#7785: Home, Search and Recently deleted work with no bots (open Duo: %s)",
+  async (duo) => {
+    if (duo) native.shape = openDuo;
+    const renderer = await engineHome([{ ...workouts, botId: "", taskId: null }]);
+    const { root } = renderer;
+    const state = client.store.get();
+    const stamp = { gatewayId: "garden", target: 1, connectedAt: 2 };
+    client.store.set({
+      ...state,
+      bots: [],
+      tasksByBot: {},
+      connection: { ...state.connection, ...stamp },
+      discovery: { ...state.discovery, botsRead: stamp, tasksRead: stamp },
+    });
+    await act(async () => renderer.update(createElement(App, {})));
+    const home = () => host(root, "Home")[0]!;
+    expect(home().props.firstBot.first).toBeNull();
+    expect(home().props.onNewBot).toBeDefined();
+    await press(home(), "onSearch");
+    await press(host(root, "Search")[0]!, "onApp");
+    expect(shown(root, "AppPage").props.id).toBe("workouts");
+    if (duo) await pressBar(root, "section-bots");
+    else {
+      await back(root);
+      await back(root);
+    }
+    client.store.set({ ...client.store.get(), apps: [], removedAppsWithoutBot: true });
+    await act(async () => renderer.update(createElement(App, {})));
+    expect(home().props.firstBot.first).toBeNull();
+    if (duo) await pressBar(root, "section-apps");
+    else await act(async () => home().props.apps.onAll());
+    await press(host(root, "Apps")[0]!, "onDeleted");
+    expect(shown(root, "AppHistory").props.page).toBe("Recently deleted");
+  },
+);
 
 it("#6634: Home opens the apps and an app, and each Back returns the way it came", async () => {
   const { root } = await engineHome([workouts, books]);

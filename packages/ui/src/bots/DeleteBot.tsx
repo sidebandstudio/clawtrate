@@ -23,6 +23,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useBridge } from "../bridge.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
 import { atStart, engineMachine } from "../format.ts";
+import { isListed, leavesHere } from "../gone-chat.ts";
 import { CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
@@ -38,6 +39,7 @@ import {
   folderOption,
   keepsHeading,
   leadLine,
+  listUnread,
   mainBotLine,
   newestOnly,
   removesHeading,
@@ -216,7 +218,7 @@ export function DeleteBot({
       (error: unknown) => {
         if (!live.current || !newest()) return;
         setPhase({ at: "result", read: facts, outcome, checkError: message(error) });
-        setSaid(`Couldn't read the gateway's bot list: ${message(error)}`);
+        setSaid(`${listUnread(on)}: ${message(error)}`);
       },
     );
   };
@@ -252,6 +254,7 @@ export function DeleteBot({
     const name = nameOf(facts);
     const tasks = bridge.getState().tasksByBot[bot.id] ?? [];
     setPhase({ at: "deleting", read: facts });
+    const stays = leavesHere(facts.stamp.gatewayId, [bot.id]);
     bridge
       .invoke({
         type: "deleteBot",
@@ -260,6 +263,7 @@ export function DeleteBot({
         deleteFiles,
         reviewed: reviewOf(facts),
         typed: typed.trim(),
+        ...(facts.seen !== undefined && { seen: facts.seen }),
       })
       .then(
         (outcome) => {
@@ -273,7 +277,10 @@ export function DeleteBot({
             for (const key of keys) taskDeleted(gatewayId, key, bot.id);
             const back = undo && outcome.kind === "answered" && live.current;
             (back ? forgetBotLater : forgetBot)(gatewayId, bot.id, keys);
-          }
+          } else if (outcome.kind === "not-sent") {
+            // Its folder can be refused once the bot has left the list: that was this press.
+            stays(isListed(bridge.getState()));
+          } else if (outcome.kind !== "unconfirmed") stays();
           if (!live.current) return;
           if (outcome.kind === "not-sent") {
             // The host's word that nothing went out: back to the confirmation, with why.
@@ -434,7 +441,7 @@ export function DeleteBot({
         {phase.finishing && <li>Asking the gateway to finish removing {name}…</li>}
         {phase.checkError && (
           <li data-tone="warn">
-            Couldn&apos;t read the gateway&apos;s bot list: {phase.checkError}
+            {listUnread(on)}: {phase.checkError}
           </li>
         )}
         {phase.finishError && (

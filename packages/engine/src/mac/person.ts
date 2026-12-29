@@ -189,7 +189,10 @@ export function personWatch(read: ReadInputUse) {
       await look(signal);
       return !last || (last.idle >= QUIET_MS && !dropping());
     },
-    /** Whether the person did anything after `time`, or a session opened or closed. */
-    since: (time: number) => Math.max(personAt ?? 0, changes.at(-1) ?? 0) > time,
+    /**
+     * Whether the person did anything from `time` on, or a session opened or closed after it. In that
+     * very millisecond nobody can say which came first, and what they did may not be in the picture.
+     */
+    since: (time: number) => (personAt ?? -1) >= time || (changes.at(-1) ?? -1) > time,
   };
 }

@@ -573,6 +573,7 @@ function Screens({
   const selectTask = (target: SearchTarget | { botId: string; key?: string }, from?: WorkList) => {
     const latest = client.store.get();
     setPaneSearching(false);
+    if ("kind" in target && target.kind === "app") return openApp(target.id);
     setKeptBot((before) => keptAfterOpening(latest, before, target.botId));
     const enter =
       !split && from === undefined && nav.getCurrentRoute()?.name !== "bot" ? goTo : open;
@@ -1592,7 +1593,7 @@ function Screens({
                       covered={!focused}
                       onCancel={() => navigation.goBack()}
                       onOpen={(target: SearchTarget) => {
-                        if (duo) return selectTask(target);
+                        if (duo || target.kind === "app") return selectTask(target);
                         if (target.kind === "bot") {
                           setKeptBot(keptAfterOpening(state, keptBot, target.botId));
                           return push(mainRoute(state, target.botId, "search"));
@@ -2166,6 +2167,9 @@ function OtherHome({
   return (
     <Home
       embedded
+      onSessionEnded={
+        state.connection.error?.code === DEVICE_SESSION_ENDED ? () => open(HOME) : undefined
+      }
       state={state}
       seen={seen}
       now={now}
@@ -2250,7 +2254,8 @@ export function App() {
         .then(async (words) => {
           // Woken for the answer alone: the socket goes again, so the engine notifies the phone.
           if (AppState.currentState !== "active") machine.away?.(true);
-          if (words !== null) await answers.couldNot(notice, words);
+          if (words !== null && (!machine.push || (await machine.push.allowsApprovalNote(notice))))
+            await answers.couldNot(notice, words);
         })
         .catch(() => {});
     };

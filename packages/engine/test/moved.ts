@@ -70,7 +70,7 @@ export async function removeUnfinished(record: EngineRecord) {
  */
 export async function moveTo(
   home: { record: EngineRecord; botsRoot: string; working?: true; now?: () => number },
-  from: Awaited<ReturnType<typeof otherComputer>>,
+  from: { record: EngineRecord; botsRoot: string; botId: string; now?: () => number },
   computer: string | null = "MacBook",
   change: (body: Payload) => void | Promise<void> = () => {},
 ) {
@@ -90,7 +90,7 @@ export async function moveTo(
     undefined,
     true,
     true,
-    MOVED_LIMITS,
+    [...MOVED_LIMITS, "routineSkip"],
   );
   const { botId } = moved!;
   const chats = new Map(

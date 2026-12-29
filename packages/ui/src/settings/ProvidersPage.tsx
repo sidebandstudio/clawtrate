@@ -290,7 +290,7 @@ export function ProviderRow({
 
 /**
  * Each bot with its label and what it runs on. Pressing one opens the sheet its own settings open,
- * which moves it from its next task; one that works on another computer says so, and is changed
+ * which moves it from the next message on; one that works on another computer says so, and is changed
  * there, from its own settings.
  */
 function BotRows({
