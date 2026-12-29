@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { sendAgainPrefix } from "@clawtrate/core";
 import { readMeta, writeMeta } from "../schema.ts";
+import { PENDING_EFFECT, RUNNING_EFFECT } from "../effects.ts";
 import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
@@ -38,6 +39,7 @@ import { keepRunUse } from "./use.ts";
 import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { STILL_ASKS } from "./still-asks.ts";
+import { forgetAgain } from "./again-kept.ts";
 import { runsOnOf } from "./runs-on.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
@@ -148,7 +150,7 @@ export const toTurn = (row: Row): Turn => ({
   resetsAt: orNull(row.resets_at, Number),
   ...(row.subscription_id == null ? {} : { subscriptionId: String(row.subscription_id) }),
   ...(row.model == null ? {} : { model: String(row.model) }),
-  ...runReport(row.ran_model, row.ran_effort),
+  ...runReport(row.ran_model, row.ran_effort, row.subscription_id != null),
   stopReason: row.stop_reason === "limit" ? "limit" : null,
   handed: row.handed === 1,
   ...handoffsOfRow(row),
@@ -358,6 +360,7 @@ function keptDetails(
   | "address"
   | "ruleAsked"
   | "secret"
+  | "optionsOnly"
   | "delivery"
   | "unanswered"
   | "byOwner"
@@ -371,7 +374,7 @@ function keptDetails(
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
   const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
   const { delivery, unanswered, byOwner, t3Code, stopAsking, files, toBot, ...kinds } = more;
-  const { routineTarget, ...action } = kinds;
+  const { routineTarget, optionsOnly, ...action } = kinds;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -381,6 +384,7 @@ function keptDetails(
     ...(typeof address === "string" ? { address } : {}),
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
     ...(secret === true ? { secret: true as const } : {}),
+    ...(optionsOnly === true ? { optionsOnly: true as const } : {}),
     ...(delivery == null ? {} : { delivery: delivery as NonNullable<AgentRequest["delivery"]> }),
     ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
@@ -407,6 +411,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     address,
     ruleAsked: ruleAsked === true ? true : undefined,
     secret: payload.secret === true ? true : undefined,
+    optionsOnly: payload.optionsOnly === true ? true : undefined,
     delivery: undefined,
     unanswered: undefined,
     accountsClosed: undefined,
@@ -806,7 +811,7 @@ export function turnView(db: DatabaseSync): TurnView {
       db
         .prepare(
           `${TURNS} WHERE status = 'running' OR (status = 'queued' AND NOT EXISTS (
-             SELECT 1 FROM effects WHERE effects.kind = 'turn.start' AND effects.status = 'pending'
+             SELECT 1 FROM effects WHERE effects.kind = 'turn.start' AND ${PENDING_EFFECT}
                AND json_extract(effects.payload_json, '$.turnId') = turns.id))
            ORDER BY rowid`,
         )
@@ -850,7 +855,8 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId);
       const message = db
         .prepare(
-          "SELECT ordinal FROM messages WHERE turn_id = ? AND role = 'bot' ORDER BY ordinal DESC LIMIT 1",
+          `SELECT ordinal FROM messages WHERE task_id = (SELECT task_id FROM turns WHERE id = ?1)
+             AND turn_id = ?1 AND role = 'bot' ORDER BY ordinal DESC LIMIT 1`,
         )
         .get(turnId);
       return {
@@ -864,7 +870,8 @@ export function turnView(db: DatabaseSync): TurnView {
         .prepare(
           `SELECT 1 FROM turns WHERE id = ? AND (
              EXISTS (SELECT 1 FROM items WHERE items.turn_id = turns.id)
-             OR EXISTS (SELECT 1 FROM messages WHERE messages.turn_id = turns.id
+             OR EXISTS (SELECT 1 FROM messages WHERE messages.task_id = turns.task_id
+               AND messages.turn_id = turns.id
                AND (messages.status <> 'steered' OR messages.handed_at IS NOT NULL))
              OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id)
              OR EXISTS (SELECT 1 FROM handoffs WHERE handoffs.source_turn_id = turns.id))`,
@@ -918,7 +925,7 @@ export function turnView(db: DatabaseSync): TurnView {
     givingAtStop: () =>
       db
         .prepare(
-          `SELECT payload_json FROM effects WHERE status = 'running' AND dies_with_agent = 0
+          `SELECT payload_json FROM effects WHERE ${RUNNING_EFFECT} AND dies_with_agent = 0
              AND kind IN ('turn.steer', 'request.respond') ORDER BY rowid`,
         )
         .all()
@@ -959,9 +966,9 @@ export function turnView(db: DatabaseSync): TurnView {
           `SELECT waits.id, waits.message_id,
              (SELECT rowid FROM messages WHERE id = waits.message_id) >
                (SELECT rowid FROM messages WHERE id = ?) AS later,
-             json_extract(start.payload_json, '$.now') = 1 AS now
-           FROM turns AS waits JOIN effects AS start ON start.kind = 'turn.start'
-             AND start.status = 'pending' AND json_extract(start.payload_json, '$.turnId') = waits.id
+             json_extract(effects.payload_json, '$.now') = 1 AS now
+           FROM turns AS waits JOIN effects ON effects.kind = 'turn.start'
+             AND ${PENDING_EFFECT} AND json_extract(effects.payload_json, '$.turnId') = waits.id
            WHERE waits.task_id = ? AND waits.status = 'queued'
              AND waits.works_on IS (SELECT works_on FROM turns WHERE id = ?)
            ORDER BY waits.rowid`,
@@ -1318,7 +1325,12 @@ const projectors: Record<string, Projector> = {
   "turn.began"(db, event) {
     // The subscription it runs on, kept whatever the bot runs on later, and, for a named one, the
     // folder it was confirmed on then: what a retry of this turn may run in.
-    const { subscriptionId } = event.payload;
+    const { subscriptionId, ordinal } = event.payload;
+    // A message that waited while others ran takes the place where it runs.
+    if (typeof ordinal === "number")
+      db.prepare(
+        "UPDATE messages SET ordinal = ? WHERE id = (SELECT message_id FROM turns WHERE id = ?)",
+      ).run(ordinal, value(event, "turnId"));
     db.prepare(
       `UPDATE turns SET status = 'running', started_at = ?, can_steer = ?, subscription_id = ?
        WHERE id = ?`,
@@ -1368,7 +1380,7 @@ const projectors: Record<string, Projector> = {
     db.prepare(
       `UPDATE effects SET status = 'pending', attempt_count = MAX(attempt_count - 1, 0),
          available_at = ?, updated_at = ?
-       WHERE kind = 'turn.start' AND status = 'running'
+       WHERE kind = 'turn.start' AND ${RUNNING_EFFECT}
          AND json_extract(payload_json, '$.turnId') = ?`,
     ).run(event.occurredAt, event.occurredAt, turnId);
   },
@@ -1464,7 +1476,7 @@ const projectors: Record<string, Projector> = {
     if (event.payload.failureKind === "process-ended")
       db.prepare(
         `UPDATE effects SET available_at = MAX(available_at, ?), updated_at = ?
-         WHERE kind = 'turn.start' AND status = 'pending' AND task_id = ?
+         WHERE kind = 'turn.start' AND ${PENDING_EFFECT} AND task_id = ?
            AND EXISTS (SELECT 1 FROM turns WHERE id = ? AND started_at IS NOT NULL)`,
       ).run(event.occurredAt + PROGRAM_ENDED_WAIT_MS, event.occurredAt, event.taskId, turnId);
     // One whose agent never had its message stays held for when that is sent again (`heldRun`).
@@ -1519,6 +1531,7 @@ const projectors: Record<string, Projector> = {
          (SELECT json_extract(answers_json, '$.turnId'), json_extract(answers_json, '$.requestId')
           FROM messages WHERE id = ?)`,
     ).run(messageId);
+    forgetAgain(db, "SELECT ? AS id", messageId);
     db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.
     db.prepare("DELETE FROM files WHERE message_id = ?").run(messageId);
@@ -1550,11 +1563,13 @@ const projectors: Record<string, Projector> = {
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "queuedTurnId"));
     dropSentFor(db, value(event, "queuedTurnId"));
     db.prepare(
-      `UPDATE messages SET status = 'steered', turn_id = ?, calls_before = ?, handed_at = NULL
+      `UPDATE messages SET status = 'steered', turn_id = ?, calls_before = ?, handed_at = NULL,
+         ordinal = COALESCE(?, ordinal)
        WHERE id = ?`,
     ).run(
       value(event, "turnId"),
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
+      typeof event.payload.ordinal === "number" ? event.payload.ordinal : null,
       value(event, "messageId"),
     );
   },
@@ -1568,7 +1583,7 @@ const projectors: Record<string, Projector> = {
       db.prepare(
         `UPDATE effects
          SET payload_json = json_set(payload_json, '$.now', json('true')), updated_at = ?
-         WHERE kind = 'turn.start' AND status = 'pending'
+         WHERE kind = 'turn.start' AND ${PENDING_EFFECT}
            AND json_extract(payload_json, '$.turnId') = ?`,
       ).run(event.occurredAt, value(event, "turnId"));
     for (const turnId of event.payload.behind as string[]) {
@@ -1579,7 +1594,7 @@ const projectors: Record<string, Projector> = {
       db.prepare(
         `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
            updated_at = ?, last_error = 'Moved behind a message sent now.'
-         WHERE kind = 'turn.start' AND status = 'pending'
+         WHERE kind = 'turn.start' AND ${PENDING_EFFECT}
            AND json_extract(payload_json, '$.turnId') = ?`,
       ).run(event.occurredAt, event.occurredAt, turnId);
     }
@@ -1620,7 +1635,7 @@ const projectors: Record<string, Projector> = {
       db.prepare(
         `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
            updated_at = ?, last_error = 'Started again with its machine.'
-         WHERE kind = 'turn.start' AND status = 'pending'
+         WHERE kind = 'turn.start' AND ${PENDING_EFFECT}
            AND json_extract(payload_json, '$.turnId') = ?`,
       ).run(event.occurredAt, event.occurredAt, turnId);
     }
@@ -1901,14 +1916,16 @@ export const isChatNote = (message: string) => `(${message}.role = 'system'
  * person's message handed straight to another bot, an answer an archive set aside, or what was
  * said in a bot team's open chat (`isChatNote`, which has a `from_task` too), or the engine's word
  * on a T3 Code thread, never one a turn began with. The same condition says whose words count in the
- * turn (`turns/speaker.ts`).
+ * turn (`turns/speaker.ts`). A message's turn is in its own task: looked for there, never among
+ * every turn of the record.
  */
 export const givenLate = (late: string) => `(${late}.from_task IS NOT NULL
                OR ${late}.handed_to_json IS NOT NULL
                OR (${late}.line_json IS NOT NULL
                  AND json_extract(${late}.line_json, '$.kind') = 't3-thread')
                OR (${late}.answers_json IS NOT NULL AND ${late}.turn_id IS NULL))
-             AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = ${late}.id)`;
+             AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.task_id = ${late}.task_id
+               AND own.message_id = ${late}.id)`;
 
 export const TURN_PROJECTORS: Record<string, Projector> = Object.fromEntries(
   Object.entries(projectors).map(([kind, project]) => [

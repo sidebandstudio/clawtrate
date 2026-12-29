@@ -14,11 +14,22 @@
 const ENTER = "button, summary, input";
 const SPACE = "button, summary, input:is([type='checkbox'], [type='radio'])";
 
+type Key = { isComposing?: boolean; keyCode?: number };
+
+/** Safari can end composition just before the key that accepts a suggestion, marked 229. */
+export function composing(event: Key & { nativeEvent?: Key }): boolean {
+  return (
+    (event.nativeEvent ?? event).isComposing === true ||
+    event.keyCode === 229 ||
+    event.nativeEvent?.keyCode === 229
+  );
+}
+
 /** Whether this is a held key's repeat that the browser would make a press of. */
 export function pressesAgain(
   event: Pick<KeyboardEvent, "key" | "repeat" | "isComposing" | "keyCode" | "target">,
 ): boolean {
-  if (!event.repeat || event.isComposing || event.keyCode === 229) return false;
+  if (!event.repeat || composing(event)) return false;
   const pressed = event.key === "Enter" ? ENTER : event.key === " " ? SPACE : null;
   return pressed !== null && (event.target as Partial<Element> | null)?.matches?.(pressed) === true;
 }

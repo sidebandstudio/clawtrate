@@ -18,6 +18,8 @@ import {
   type EngineLine,
   type InterSessionMessage,
   isDrawnPictureSize,
+  isReducedPictureSize,
+  isShownPictureType,
   isTerminal,
   type MessageReaction,
   type LimitLowered,
@@ -29,6 +31,7 @@ import {
   MAX_SHOWN_NAME_CHARS,
   MAX_STEP_BODY_CHARS,
   MAX_TEAM_STOPPED,
+  NO_SUCH_TASK,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
   type PersonShown,
@@ -36,6 +39,7 @@ import {
   type Run,
   sendAgainPrefix,
   type SentThreadLink,
+  standsAt,
   storedRunPrefix,
   type TaskCall,
   type TaskStatus,
@@ -71,7 +75,7 @@ import { earlierFrom, onAttempt, type ShownMessage, type TaskRecord } from "./re
 import { type Messaged, recoveryReplies, type ReplyInfo, runOf } from "./runs.ts";
 
 /** The words a transcript has for a task the engine does not have. */
-export const NO_SUCH_TASK = "This task no longer exists.";
+export { NO_SUCH_TASK };
 
 /** How long what `sendAgainPrefix` gives is, the same for every message. */
 const SEND_AGAIN_PREFIX_CHARS = sendAgainPrefix("").length;
@@ -84,7 +88,13 @@ const ROLES: Record<string, TranscriptItem["role"]> = {
 
 /** The files a person sent with a message, as a screen draws them. */
 const attachmentsOf = (message: Message) =>
-  message.files.map((file) => ({ fileName: file.name, mimeType: file.type, sizeBytes: file.size }));
+  message.files.map((file) => ({
+    fileName: file.name,
+    mimeType: file.type,
+    sizeBytes: file.size,
+    // Only for a picture drawn from a smaller copy: any other is held whole as it is drawn.
+    ...(isShownPictureType(file.type) && isReducedPictureSize(file.size) && { fileId: file.id }),
+  }));
 
 /**
  * The threads a person linked in a message, each as the engine served it: a message folded from
@@ -666,7 +676,11 @@ function handedOfItem(
       state,
       ...(end !== undefined && { end }),
       ...(answer !== undefined && {
-        answer: { messageId: answer.id, at: answer.createdAt },
+        answer: {
+          messageId: answer.id,
+          at: answer.createdAt,
+          ...(answer.fromMessage !== undefined && { theirId: answer.fromMessage }),
+        },
       }),
     },
   };
@@ -742,9 +756,24 @@ export function madeRoutine({
 }
 
 /**
+ * When the bot was given a person's message: told to a turn, or as its own began (`startedAt`). One
+ * told and not given yet goes by when this client heard so. Without that, it stands no earlier than
+ * the row above it, which came while it waited.
+ */
+function wentTo(
+  { handed, handedAt, toldAt }: ShownMessage,
+  startedAt: number | undefined,
+  above: TranscriptItem | undefined,
+): number | undefined {
+  const waits = handed === false && above ? (standsAt(above) ?? undefined) : undefined;
+  return handedAt ?? toldAt ?? startedAt ?? waits;
+}
+
+/**
  * `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's.
  * `answer`: the question it answers and the answer's words (`answerOf`). `handedAnswer`: the answer
- * that came back to a message sent straight to another bot (`handedAnswers`).
+ * that came back to a message sent straight to another bot (`handedAnswers`). `went`: when the
+ * bot was given it (`wentTo`).
  */
 function itemOf(
   message: Message,
@@ -752,12 +781,15 @@ function itemOf(
   followsCall: string | undefined,
   answer: ReturnType<typeof answerOf> = null,
   handedAnswer?: Message,
+  went?: number,
 ): TranscriptItem {
+  const wentAt = went !== undefined && went > message.createdAt ? went : undefined;
   const known = items.get(message);
   if (
     known !== undefined &&
     (known.brief === true) === brief &&
     known.followsCall === followsCall &&
+    known.wentAt === wentAt &&
     alike(known.answers, answer?.answers) &&
     known.handedTo?.answer?.messageId === handedAnswer?.id
   )
@@ -774,6 +806,7 @@ function itemOf(
     id: message.id,
     role,
     timestamp: line?.kind === "run-stopped" ? null : message.createdAt,
+    ...(wentAt !== undefined && { wentAt }),
     blocks: [
       bot
         ? { kind: "text", text: message.text, messageId: message.id }
@@ -869,7 +902,7 @@ function inTime(shown: TranscriptItem[], more: readonly TranscriptItem[]): Trans
   for (const each of more) {
     const at = all.findIndex(
       (item) =>
-        item.timestamp !== null && each.timestamp !== null && item.timestamp > each.timestamp,
+        item.timestamp !== null && each.timestamp !== null && standsAt(item)! > each.timestamp,
     );
     all.splice(at === -1 ? all.length : at, 0, each);
   }
@@ -1237,7 +1270,7 @@ function gaveBack(
     requests.some(
       (request) =>
         drawnAs(request) === "question" &&
-        (steer === undefined || request.createdAt >= steer.createdAt),
+        (steer === undefined || request.createdAt >= (steer.handedAt ?? steer.createdAt)),
     )
   );
 }
@@ -1489,12 +1522,15 @@ function staticFoldOf(
   const listedIndex = listedIndexOf(tasks);
 
   const waiting = new Map<string, Turn>();
+  const startedAt = new Map<string, number>();
   // The runs here without their steps, by their id and by the message that started each.
   const stepless = new Map<string, string>();
   const steplessTold = new Set<string>();
   for (let i = 0; i < record.turns.length; i += 1) {
     const turn = record.turns[i]!;
     if (turn.status === "queued") waiting.set(turn.messageId, turn);
+    if (turn.startedAt !== null && turn.retryOf === undefined)
+      startedAt.set(turn.messageId, turn.startedAt);
     if (turn.stepsLeftOut) stepless.set(turn.id, turn.id).set(turn.messageId, turn.id);
   }
   // An engine that names none of them ends the chat there, which `earlierLimit` says.
@@ -1574,6 +1610,7 @@ function staticFoldOf(
         followsOf(turnIndexes.callsByTurn, message),
         answerOf(turnIndexes.requestByKey, message),
         handed.get(message.id),
+        wentTo(message, startedAt.get(message.id), shown.at(-1)),
       );
       shown.push(item);
       drawn.add(item.id);

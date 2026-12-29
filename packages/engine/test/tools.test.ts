@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import {
   chmodSync,
   existsSync,
@@ -11,7 +12,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { duplexPair, type Duplex } from "node:stream";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import {
   ASK_FIRST_TOOLS,
@@ -99,6 +100,7 @@ import { asksFirst, DECLINED } from "../src/tools/asking.ts";
 import { RULED_OUT as COMPUTER_RULED_OUT } from "../src/tools/computer.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 import type { DirectCall } from "../src/server.ts";
+import { startToolProxy, type ToolRequest } from "../src/tool-proxy.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
@@ -402,6 +404,122 @@ const raw = (port: number, headers: string) =>
   );
 
 describe("tools for agents", () => {
+  // Use the engine's own tools on both paths, with a local stand-in for the machine link.
+  async function toolPath(path: "engine" | "proxy") {
+    const e = await engine();
+    const { taskId, input } = await e.working();
+    const turnId = e.record.snapshot(taskId).turns[0]!.id;
+    const grant = e.tools.grant("ada", taskId, { elsewhere: path === "proxy", receipts: true })!;
+    const forwarded: Promise<unknown>[] = [];
+    const here = { e, taskId, turnId, input, grant, forwarded };
+    if (path === "engine") return { ...here, server: grant.toolServer };
+    const send = async ({ headers, body }: ToolRequest) => {
+      const reply = await fetch(grant.toolServer.url, {
+        method: "POST",
+        headers: {
+          ...headers,
+          authorization: `Bearer ${grant.toolServer.bearerToken}`,
+          [CALL_TURN_HEADER]: turnId,
+        },
+        body,
+      });
+      const contentType = reply.headers.get("content-type");
+      return {
+        status: reply.status,
+        body: await reply.text(),
+        ...(contentType && { contentType }),
+      };
+    };
+    const proxy = await startToolProxy(
+      (request) => {
+        const result = send(request);
+        forwarded.push(result);
+        return result;
+      },
+      () => turnId,
+    );
+    onTestFinished(() => proxy.close());
+    return { ...here, server: proxy.server };
+  }
+
+  it.each(["engine", "proxy"] as const)(
+    "#7051: the %s closes each tool reply so the next call cannot reuse an idle connection",
+    async (path) => {
+      const { server, taskId } = await toolPath(path);
+      for (const progress of [false, true]) {
+        const params = {
+          name: "read_task",
+          arguments: {},
+          ...(progress && { _meta: { progressToken: 1 } }),
+        };
+        const reply = await fetch(server.url, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${server.bearerToken}`,
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
+        });
+        expect(await reply.text()).toContain(taskId);
+        if (path === "engine" && progress)
+          expect(reply.headers.get("content-type")).toContain("text/event-stream");
+        expect(reply.headers.get("connection")).toBe("close");
+      }
+    },
+  );
+
+  it.each(["engine", "proxy"] as const)(
+    "#7051: losing the %s reply after a task starts leaves exactly one new task",
+    async (path) => {
+      const { e, server, taskId, turnId, input, grant, forwarded } = await toolPath(path);
+      // Break the program's connection as soon as the new task is committed, before the reply.
+      const host = new URL(server.url).host;
+      const started = channel("http.server.request.start");
+      let current: IncomingMessage | undefined;
+      const watch = (message: unknown) => {
+        const { request } = message as { request: IncomingMessage };
+        if (request.headers.host === host) current = request;
+      };
+      started.subscribe(watch);
+      const stop = e.record.subscribe((event) => {
+        if (event.kind === "task.created") current?.socket.destroy();
+      });
+      onTestFinished(() => {
+        stop();
+        started.unsubscribe(watch);
+      });
+
+      const start = { handoff: "background", message: "Write the notes" };
+      const agent = new ScriptedAgent({
+        turns: [[{ type: "tool", id: "start", tool: "start_task", input: start }]],
+      });
+      const session = await agent.openSession({ ...input, toolServer: server });
+      onTestFinished(() => session.close());
+      const events: AgentEvent[] = [];
+      const done = Promise.withResolvers<void>();
+      session.subscribe((event) => {
+        events.push(event);
+        if (event.type === "turn_ended") done.resolve();
+      });
+      await session.startTurn({ turnId, text: "Start a task", files: [] });
+      await done.promise;
+      // Let the proxy finish forwarding both the original call and its cancellation.
+      await Promise.all(forwarded);
+      e.release();
+      await e.worker.drain();
+      expect(grant.ran?.()).toBe(1);
+      expect(
+        e.record.shell().tasks.filter((task) => task.startedBy?.taskId === taskId),
+      ).toHaveLength(1);
+      expect(events.findLast((event) => event.type === "work_item")).toMatchObject({
+        status: "failed",
+        detail: expect.stringMatching(/^fetch failed: .+/),
+      });
+      expect(JSON.stringify(events)).not.toContain(server.bearerToken);
+    },
+  );
+
   it("F-141 keeps computer use out of an ordinary launch", async () => {
     const e = await engine();
     const { token } = await e.working();

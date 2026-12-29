@@ -46,9 +46,11 @@ type Facts = {
   other?: RunsOn | undefined;
   /** Whether the engine keeps a waiting message as it was sent; left out by one from before. */
   waitsAsSent?: boolean | undefined;
+  /** Codex's own is signed out. */
+  signedOut?: boolean | undefined;
 };
 
-function stateOf({ moss, listed, main, other, waitsAsSent }: Facts): ClawtrateState {
+function stateOf({ moss, listed, main, other, waitsAsSent, signedOut }: Facts): ClawtrateState {
   const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
   const connection = {
     ...initialState.connection,
@@ -82,7 +84,8 @@ function stateOf({ moss, listed, main, other, waitsAsSent }: Facts): ClawtrateSt
     })),
     agents: [
       {
-        ...{ agent: "codex", state: "ready", canInstall: true, canSignIn: true, lookedAt: 9 },
+        ...{ agent: "codex", state: signedOut ? "not-signed-in" : "ready" },
+        ...{ canInstall: true, canSignIn: true, lookedAt: 9 },
         ...{ installCommand: null, installing: false, installUnfinished: false, signingIn: false },
         ...{ lastSignIn: null, modelsListed: true, models: [] },
       },
@@ -188,6 +191,20 @@ it("#6725: before a removal, the job still running, its subscription and where n
   expect(asks()).toEqual([]);
   expect(at.asked).toEqual([]);
   expect(textOf(runsOnRow())).toBe("Runs onCodex · Desk");
+});
+
+it("#7368: before a removal, that the subscription its bots move to is signed out", async () => {
+  const at = await mount({ moss: "desk", listed: ["codex", "desk"], signedOut: true });
+  const moves = "Moss moves to Codex. Codex is signed out, so it waits until you sign in.";
+  expect(page()).toContain(moves);
+  await press("Remove…");
+  expect(asks()).toEqual([`Remove Codex · Desk? ${moves} ${FOLDERS}`]);
+  await at.becomes({ main: DESK });
+  expect(asks()[0]).toContain(
+    "New work for Moss goes to Codex. Codex is signed out, so it waits until you sign in.",
+  );
+  await at.becomes({ main: undefined, signedOut: false });
+  expect(asks()).toEqual([`Remove Codex · Desk? Moss moves to Codex. ${FOLDERS}`]);
 });
 
 it("#6725: once removed, Providers and Runs on keep the running job apart from the bot's new subscription until it ends", async () => {
