@@ -1,0 +1,10 @@
+- status
+- region "Bot teams":
+  - button "Back to settings": Settings
+  - heading "Bot teams" [level=3]
+  - button "Describe a team"
+  - heading "No bot teams" [level=4]
+  - paragraph: A team needs at least two bots. Make a new bot first.
+  - button "New bot"
+  - status
+- status

@@ -1,6 +1,7 @@
 // Settings › Bot teams on the engine (#4322): `teams=<scene>` gives the fixture an engine that
 // keeps bot teams, and answers the page's commands as the engine would, short of the engine.
 //   none        no team yet
+//   one-bot     no team yet, and only Pip
 //   one         Real estate: Pip leads Otto and Marlow, with a goal and an example task
 //   many        as one, with Release check after it
 //   lead-gone   as one, after Pip was removed
@@ -22,6 +23,7 @@ import {
 
 const SCENES = [
   "none",
+  "one-bot",
   "one",
   "many",
   "lead-gone",
@@ -93,6 +95,7 @@ export function botTeamsScene(scene: BotTeamsScene, state: ClawtrateState): Claw
   // The gateway's own unnamed bot isn't an engine's.
   const bots = state.bots
     .filter((bot) => bot.id !== "main" && !(gone && bot.id === "pip"))
+    .filter((bot) => scene !== "one-bot" || bot.id === "pip")
     .map((bot) =>
       scene === "asks" && bot.id === "pip" ? { ...bot, permissions: "ask" as const } : bot,
     );
@@ -107,7 +110,11 @@ export function botTeamsScene(scene: BotTeamsScene, state: ClawtrateState): Claw
       ...{ botTeams: true, botTeamProposals: true, botTeamOpen: true },
     },
     botTeams:
-      scene === "none" || scene === "crowd" ? [] : scene === "many" ? [homes, RELEASE] : [homes],
+      scene === "none" || scene === "one-bot" || scene === "crowd"
+        ? []
+        : scene === "many"
+          ? [homes, RELEASE]
+          : [homes],
   };
 }
 

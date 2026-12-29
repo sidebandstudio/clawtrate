@@ -51,6 +51,10 @@
   text-wrap: balance;
 }
 
+.sp-teams-none p + .button {
+  margin-top: 10px;
+}
+
 /* More than one team: which is shown. */
 .sp-team-choice {
   display: flex;
