@@ -605,7 +605,8 @@ export interface StateView
    */
   personSpokeIn(turnId: string, after?: number): boolean;
   /**
-   * The bot's run that failed last, across its tasks, and whether one that began later finished.
+   * The bot's run that failed last, or that Clawtrate stopped at its time limit, across its tasks,
+   * and whether one that began later finished.
    * `same`: one begun later on that run's own model and subscription finished or is still going.
    */
   newestFailed(botId: string): { id: string; since: boolean; same: boolean } | undefined;

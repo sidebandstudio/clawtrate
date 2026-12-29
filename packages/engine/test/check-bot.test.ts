@@ -132,6 +132,40 @@ it("#1649: a run that failed last week is told by its date and time, and not as 
   expect(said).not.toMatch(/today|the time is/iu);
 });
 
+it("#7340: a bot points to the reason in the chat without repeating it", async () => {
+  const e = bench();
+  const line = "Codex took a step without checking with Clawtrate first, so this run was stopped.";
+  e.fails(e.runs("kit"), { failureKind: "other", failureMessage: line });
+  const ask = e.runs("ada");
+  const said = await e.look(ask);
+  expect(said).toContain(": the chat it ran in shows the reason.");
+  expect(said).not.toContain(line);
+  expect(said).not.toContain("didn't say why");
+  // With none kept, there is nothing to show.
+  e.clock.at += 1000;
+  e.fails(e.runs("kit"), { failureKind: "other", failureMessage: null });
+  expect(await e.look(ask)).toContain(": Codex didn't say why.");
+});
+
+it("#7340: a time limit counts ahead of an older failure and a manual stop does not", async () => {
+  const e = bench();
+  e.fails(e.runs("kit"), { failureKind: "busy" });
+  e.clock.at += 1000;
+  const long = e.runs("kit");
+  e.commit("turn.limit", { turnId: long });
+  e.commit("turn.end", { turnId: long, status: "stopped" });
+  const said = await e.look(e.runs("ada"));
+  expect(said).toContain("Its newest run that was cut short, ");
+  expect(said).toContain(": Clawtrate stopped it at its time limit.");
+  expect(said).not.toMatch(/busy|nothing is wrong|Try again/u);
+
+  const other = bench();
+  const turnId = other.runs("kit");
+  other.commit("turn.stop", { turnId });
+  other.commit("turn.end", { turnId, status: "stopped" });
+  expect(await other.look(other.runs("ada"))).toContain(CHECK_BOT_WORDS.well);
+});
+
 it("#1649: a bot that can't start a run at all is told as wrong, by its reason, with no run that failed", async () => {
   const told = async (bots: string) => {
     const e = bench({ bots: `UPDATE bots SET ${bots} WHERE id = 'kit';` });
