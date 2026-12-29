@@ -412,6 +412,37 @@ describe("#7366: a notification chosen while its computer reconnects", () => {
       expect(app.forward()).toBe(1);
     },
   );
+
+  it("#7366: one whose chat is gone brings the window alone, which opens nothing pressed before it", async () => {
+    const B = "agent:marlow:b";
+    const clients = new Map([
+      ["there", { state: state([task(A), task(B)], "other"), handlingEvent: () => true }],
+    ]);
+    const app = await host({
+      homes: {
+        homeClients: () => clients,
+        useBotHome(id) {
+          app.engineNow({ ...clients.get(id)!.state, botHomeId: id });
+          return true;
+        },
+      },
+    });
+    const there = (next: NoticeState) => {
+      clients.get("there")!.state = next;
+      app.notifications.update({ ...next, botHomeId: "there" }, false);
+    };
+    there(state([task(A), task(B)], "other"));
+    there(state([task(A, { status: "failed" }), task(B, { status: "failed" })], "other"));
+    expect(app.shown).toHaveLength(2);
+    for (const { events } of app.shown) events.shown();
+    app.shown[0]!.events.chosen();
+    expect(app.forward()).toBe(1);
+    // The window is still opening when the second is pressed, and its chat was deleted.
+    there(state([task(A, { status: "failed" })], "other"));
+    app.shown[1]!.events.chosen();
+    expect(app.forward()).toBe(2);
+    expect(app.notifications.take()).toBeNull();
+  });
 });
 
 describe("a notification clicked while its computer reconnects", () => {

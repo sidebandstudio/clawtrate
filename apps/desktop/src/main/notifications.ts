@@ -826,8 +826,11 @@ export function startNotifications(options: {
   /** Opens what `notice` is about, or waits a moment for its computer to be back. */
   const openNotice = (notice: RequestNotice) => {
     if (reconnects(notice)) return chooseOnceRead(notice);
-    // Its chat is gone: nothing opens, and the window still comes.
-    if (!stopped && !canOpen(notice)) options.comeForward?.();
+    // Its chat is gone: nothing opens, also none chosen before it, and the window still comes.
+    if (!stopped && !canOpen(notice)) {
+      pending = null;
+      options.comeForward?.();
+    }
     choose(targetOf(notice), notice.homeId);
   };
   /** What waits opens if it still asks, on the same engine; a computer removed ends the wait. */
