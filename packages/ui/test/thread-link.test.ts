@@ -11,10 +11,18 @@ import {
   type SentThreadLink,
   type Task,
 } from "@clawtrate/core";
+import { MAX_MESSAGE_LINKS } from "@clawtrate/engine/wire";
 import { Markdown } from "../src/Markdown.tsx";
 import { linkOffered } from "../src/task-menu.ts";
 import { ThreadLinksContext, type ThreadLinks } from "../src/ThreadLink.tsx";
-import { linkReach, listedThreads, toldApart, type LinkingItem } from "../src/thread-links.ts";
+import {
+  linkReach,
+  listedThreads,
+  MAX_LINKED_CHATS,
+  toldApart,
+  tooManyLinks,
+  type LinkingItem,
+} from "../src/thread-links.ts";
 
 const GATEWAY = "0123456789abcdef".repeat(4);
 const KEY = "agent:pip:dashboard:5e1f0c2a-7b3d-4e8f-9a6b-1c2d3e4f5a6b";
@@ -238,15 +246,15 @@ describe("two tasks of one name", () => {
     ];
     const labels = words(pair);
     expect(labels).toEqual([
-      [false, "Task 1 of 2"],
-      [false, "Task 2 of 2"],
+      [false, "Chat 1 of 2"],
+      [false, "Chat 2 of 2"],
     ]);
     expect(words([...pair].reverse())).toEqual([...labels].reverse());
     expect(words(pair.map((item) => ({ ...item, updatedAt: null })))).toEqual(labels);
     const other = task("c", "pip", "Orders", at(27, 9));
     expect(words([...pair, other])).toEqual([
-      [false, "Task 1 of 3"],
-      [false, "Task 2 of 3"],
+      [false, "Chat 1 of 3"],
+      [false, "Chat 2 of 3"],
       [false, "Updated 9:00 AM"],
     ]);
   });
@@ -272,10 +280,42 @@ describe("what a link lets the bot it is sent to read", () => {
 
   it("#6479: another bot's task is named with its later messages and its end", () => {
     expect(reach([{ botId: "pip" }])).toBe(
-      "Sending this link may let Mira read Pip's task, including later messages. You can unlink it.",
+      "Sending this link may let Mira read Pip's chat, including later messages. You can unlink it.",
     );
     expect(reach([{ botId: "pip" }, { botId: "otto" }, { botId: "mira" }])).toBe(
-      "Sending these links may let Mira read other bots' tasks, including later messages. You can unlink them.",
+      "Sending these links may let Mira read other bots' chats, including later messages. You can unlink them.",
+    );
+  });
+
+  it("#7262: another person's chat is named as theirs on an engine several people share", () => {
+    const people = { sam: { name: "Sam" }, kit: { name: "Kit" }, owner: { owner: true as const } };
+    const shared = (...whose: (keyof typeof people | null)[]) =>
+      linkReach(
+        { id: "mira", name: "Mira" },
+        whose.map((who, at) => ({
+          ...{ key: `task-${at}`, botId: "pip" },
+          ...(who && { whose: people[who] }),
+        })),
+        (id) => names[id] ?? null,
+        false,
+      );
+    const one = (chat: string) =>
+      `Sending this link may let Mira read ${chat}, including later messages. You can unlink it.`;
+    expect(shared("sam")).toBe(one("Sam's chat with Pip"));
+    expect(shared("owner")).toBe(one("the owner's chat with Pip"));
+    expect(shared(null)).toBe(one("Pip's chat"));
+    const more = (chats: string) =>
+      `Sending these links may let Mira read ${chats}, including later messages. You can unlink them.`;
+    expect(shared("sam", null)).toBe(more("other bots' chats, also Sam's"));
+    expect(shared("sam", "kit", "sam")).toBe(more("other bots' chats, also Sam's and Kit's"));
+    expect(shared(null, null)).toBe(more("other bots' chats"));
+  });
+
+  it("#7262: a draft that links more than one message can says how many to remove, by the engine's own limit", () => {
+    expect(MAX_LINKED_CHATS).toBe(MAX_MESSAGE_LINKS);
+    expect(tooManyLinks(MAX_LINKED_CHATS)).toBeNull();
+    expect(tooManyLinks(MAX_LINKED_CHATS + 2)).toBe(
+      "One message can link 8 chats. Remove 2 to send it.",
     );
   });
 
@@ -297,7 +337,7 @@ describe("what a link lets the bot it is sent to read", () => {
     // Settled when that message was served, and in the list again: that link reaches it again too.
     expect(after({ ...own, links: link("archived") })).toBeNull();
     const line = reach([{ botId: "pip" }]);
-    expect(line).toContain("may let Mira read Pip's task");
+    expect(line).toContain("may let Mira read Pip's chat");
     expect(after({ ...own, links: link("unlinked") })).toBe(line);
     expect(after({ ...own, links: [{ key: "task-9", title: "Plan", state: "open" }] })).toBe(line);
     // What gives this chat's bot nothing: a copy of a message to another bot, a bot's or a
@@ -321,10 +361,10 @@ describe("what a link lets the bot it is sent to read", () => {
       });
     // Said although this chat links it: that is for this chat's own bot.
     expect(handed([{ botId: "pip" }])).toBe(
-      "Sending this link may let Otto read Pip's task, including later messages.",
+      "Sending this link may let Otto read Pip's chat, including later messages.",
     );
     expect(handed([{ botId: "pip" }, { botId: "mira" }])).toBe(
-      "Sending these links may let Otto read other bots' tasks, including later messages.",
+      "Sending these links may let Otto read other bots' chats, including later messages.",
     );
   });
 
@@ -333,7 +373,7 @@ describe("what a link lets the bot it is sent to read", () => {
     expect(reach([{ botId: "mira" }], reader)).toBeNull();
     for (const task of [{ botId: "pip" }, { botId: "pip", startedByBot: "mira" }]) {
       expect(reach([task], reader)).toBe(
-        "Mira can only read its own tasks while working on another computer. A link to another bot's task works once it's back.",
+        "Mira can only read its own chats while working on another computer. A link to another bot's chat works once it's back.",
       );
     }
   });

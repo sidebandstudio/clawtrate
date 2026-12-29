@@ -182,7 +182,7 @@ const isOver = (message: OutgoingMessage, engine: boolean) =>
  */
 export function restartWaitingMessages(
   state: Outboxes & Partial<Pick<ClawtrateState, "connection">>,
-  here: { files: number; passages: number } = { files: 0, passages: 0 },
+  here: { files: number; passages: number; page?: boolean } = { files: 0, passages: 0 },
   isKept: (id: string) => boolean = () => false,
 ) {
   const engine = state.connection?.engine === true;
@@ -246,6 +246,7 @@ export function restartWaitingMessages(
         ? "1 passage chosen with Ask about this hasn't been sent yet. Restarting discards it."
         : `${here.passages} passages chosen with Ask about this haven't been sent yet. Restarting discards them.`,
     );
+  if (here.page) warnings.push("Restarting may discard changes in an app or on a page.");
   return warnings.join(" ");
 }
 

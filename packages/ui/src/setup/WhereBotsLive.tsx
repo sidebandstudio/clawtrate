@@ -178,7 +178,7 @@ export function MachinesList({
               </Mark>
               <div className="fr-grow">
                 <p className="fr-name">{away}</p>
-                <p className="fr-line">{W.gatewayThere}</p>
+                <p className="fr-line">{W.gatewayHere}</p>
               </div>
               <Button primary onClick={() => (match ? onUse(away) : onAdd(away))}>
                 {W.choose(away)}
