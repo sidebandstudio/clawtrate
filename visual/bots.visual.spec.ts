@@ -758,7 +758,7 @@ test("F-426: a bot row shows the most urgent state of its tasks; opening a done-
   await expect(otto.locator(".presence")).toHaveAttribute("data-state", "working");
   await expect(backup).not.toHaveAttribute("data-state");
   // Leaving it keeps it cleared.
-  await tasks.getByRole("button", { name: /^Show \d+ more$/ }).click();
+  await tasks.getByRole("button", { name: /^Show \d+ more/ }).click();
   await tasks.getByText("Router firmware").click();
   await expect(otto).toHaveAccessibleName(/^Otto, working,/);
 });

@@ -144,6 +144,64 @@ describe("the rail's structure", () => {
     await act(async () => tree.unmount());
   });
 
+  it("#7426: Show more and folded Hidden bots say that a reply waits behind them", async () => {
+    storage.clear();
+    const labels = ["One", "Two", "Three", "Four", "Five"];
+    const { address } = await engine(
+      [...labels, "Hidden"].map(() => [{ type: "say", pieces: ["Done."] }]),
+    );
+    const me = await peer(address);
+    const otto = await bot(me, "Otto");
+    const pip = await bot(me, "Pip");
+    const chat = async (botId: string, label: string) => {
+      const { key } = await me.apply({ type: "createTask", botId, text: label, label });
+      const of = () => me.client.state.tasksByBot[botId]?.find((task) => task.key === key);
+      await until(me.client, () => of()?.status === "done");
+      return { key, unread: () => of()?.unread === true };
+    };
+    const chats = [];
+    for (const label of labels) chats.push(await chat(otto, label));
+    const away = await chat(pip, "Hidden");
+    const mark = async ({ key, unread: is }: (typeof chats)[number], unread: boolean) => {
+      await me.apply({ type: "markTask", key, unread, opened: false });
+      await until(me.client, () => is() === unread);
+    };
+    // Main and three pinned chats fill what is shown.
+    for (const each of chats) await mark(each, false);
+    await mark(away, false);
+    for (const { key } of chats.slice(0, 3)) await me.apply({ type: "pinTask", key, pinned: true });
+    await until(
+      me.client,
+      (state) => state.tasksByBot[otto]!.filter((task) => task.pinned).length === 3,
+    );
+    const tree = await drawRail(me, {
+      sidebar: { status: "ok", prefs: { pins: [], hidden: [pip], order: [], sections: [] } },
+    });
+    await pressBot(tree, otto);
+    const more = () => byClass(tree.root, "task task-more show-all")[0]!;
+    const folded = () => byClass(tree.root, "hidden-toggle")[0]!;
+    const marked = (row: Instance) => byClass(row, "unread-dot").length;
+    expect(textOf(more())).toBe("Show 2 more");
+    expect([more().props["aria-label"], marked(more())]).toEqual([undefined, 0]);
+    expect([folded().props["aria-label"], marked(folded())]).toEqual([undefined, 0]);
+
+    await act(async () => {
+      await mark(chats[4]!, true);
+      await mark(away, true);
+    });
+    expect([more().props["aria-label"], marked(more())]).toEqual(["Show 2 more, unread", 1]);
+    expect([folded().props["aria-label"], marked(folded())]).toEqual(["Hidden bots, 1, unread", 1]);
+
+    // Open, each row has its own mark.
+    await press(more());
+    await press(folded());
+    expect([textOf(more()), more().props["aria-label"], marked(more())]).toEqual([
+      ...["Show less", undefined, 0],
+    ]);
+    expect([folded().props["aria-label"], marked(folded())]).toEqual([undefined, 0]);
+    await act(async () => tree.unmount());
+  });
+
   it("F-767: opens a bot where it was left: the task it had open, else its main conversation", async () => {
     storage.clear();
     const { address } = await engine([[{ type: "say", pieces: ["Checked."] }]]);

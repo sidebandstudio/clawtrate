@@ -832,7 +832,8 @@ function TaskRows({
       : wholeRuns
         ? placed(under.runs)
         : shortRuns;
-    const more = under.runs.length - shortRuns.length;
+    const later = under.runs.filter((run) => !shortRuns.includes(run));
+    const more = later.length;
     return [
       {
         key: `routine:${under.id}`,
@@ -862,7 +863,7 @@ function TaskRows({
               key: `more:${under.id}`,
               under,
               row: () =>
-                moreRow(wholeRuns, more, (byKey) => {
+                moreRow(wholeRuns, more, later.some(unreadHere), (byKey) => {
                   selection.toggleShowAll(allKey);
                   if (byKey) focusNew(placed(under.runs));
                 }),
@@ -887,7 +888,15 @@ function TaskRows({
     drawn.filter((row) => row.cut).map((row) => row.key),
     (key) => !unfolded || closed.has(key),
   );
-  const hidden = rows.length - shortRows.length + ofRoutines.length - shortRoutines.length;
+  const behind = [
+    ...rows.filter((row) => !shortRows.includes(row)),
+    ...ofRoutines.filter((row) => !shortRoutines.includes(row)),
+  ];
+  const hidden = behind.length;
+  /** A reply waits behind "Show more", where only the bot's own dot would tell of it. */
+  const hiddenUnread = behind.some((row) =>
+    "task" in row ? unreadHere(row.task) : "runs" in row && row.runs.runs.some(unreadHere),
+  );
   useTaskMoves(list, JSON.stringify(drawn.map((row) => row.key)));
   /** "Show more" moves to the end. By key, continue at the first of `rows` newly shown. */
   const focusNew = (next: readonly { key: string }[]) => {
@@ -912,15 +921,22 @@ function TaskRows({
   const gatewayRow = (routine: Routine) => (
     <RoutineRow routine={routine} now={now} onOpen={(id, at) => onOpenRoutineRun?.(id, at)} />
   );
-  const moreRow = (whole: boolean, more: number, onToggle: (byKey: boolean) => void) => (
+  const moreRow = (
+    whole: boolean,
+    more: number,
+    unread: boolean,
+    onToggle: (byKey: boolean) => void,
+  ) => (
     <button
       type="button"
       className="task task-more show-all"
       aria-expanded={whole}
+      aria-label={!whole && unread ? `Show ${more} more, unread` : undefined}
       onClick={(event) => onToggle(!whole && event.detail === 0)}
     >
       <ChevronIcon />
       <span className="task-title">{whole ? "Show less" : `Show ${more} more`}</span>
+      {!whole && unread && <span className="unread-dot" />}
     </button>
   );
   const taskRow = (task: Task, under?: RoutineGroup): ReactNode => {
@@ -1080,7 +1096,7 @@ function TaskRows({
       ))}
       {unfolded && hidden > 0 && (
         <li>
-          {moreRow(all, hidden, (byKey) => {
+          {moreRow(all, hidden, hiddenUnread, (byKey) => {
             selection.toggleShowAll(place);
             if (byKey) focusNew(layout(true));
           })}
@@ -3414,17 +3430,21 @@ export const Rail = memo(function Rail({
     );
   };
 
+  const summaryOf = (bot: Bot) => {
+    const away = awayFrom(bot);
+    return away
+      ? summarize(away.tasksByBot[bot.id] ?? [], {}, null)
+      : summarize(tasksByBot[bot.id] ?? [], selection.seen, onScreenKey, selection.unreadSeen);
+  };
+  /** Folded, the hidden bots say that one of them has something to read. */
+  const hiddenUnread = !showHidden && combined.hidden.some((bot) => summaryOf(bot).unread);
+
   const renderRow = (bot: Bot, place: DragGroup | "section" | "hidden" | "search") => {
     const home = homes.get(bot);
     const away = awayFrom(bot);
     const offline = home && !home.connected;
     const tasks = (away?.tasksByBot ?? tasksByBot)[bot.id] ?? [];
-    const summary = away
-      ? summarize(tasks, {}, null)
-      : withRoutine(
-          summarize(tasks, selection.seen, onScreenKey, selection.unreadSeen),
-          runningRoutine(bot.id),
-        );
+    const summary = away ? summaryOf(bot) : withRoutine(summaryOf(bot), runningRoutine(bot.id));
     const selected = !away && bot.id === openBot?.id;
     const unfolded = selection.isOpen(bot.id, home);
     const group =
@@ -3851,13 +3871,18 @@ export const Rail = memo(function Rail({
                         type="button"
                         className="hidden-toggle"
                         aria-expanded={showHidden}
-                        aria-label={pictures ? `Hidden bots, ${combined.hidden.length}` : undefined}
+                        aria-label={
+                          pictures || hiddenUnread
+                            ? `Hidden bots, ${combined.hidden.length}${hiddenUnread ? ", unread" : ""}`
+                            : undefined
+                        }
                         title={pictures ? "Hidden bots" : undefined}
                         onClick={() => setShowHidden((open) => !open)}
                       >
                         <ChevronIcon />
                         Hidden bots
                         <span className="hidden-count">{combined.hidden.length}</span>
+                        {hiddenUnread && <span className="unread-dot" />}
                       </button>
                       {inline &&
                         !showHidden &&

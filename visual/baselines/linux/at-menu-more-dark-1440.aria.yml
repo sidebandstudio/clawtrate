@@ -28,7 +28,7 @@
               - button "Disk almost full on the media box"
               - button "Settle Disk almost full on the media box"
             - listitem:
-              - button "Show 62 more"
+              - button "Show 62 more, unread": Show 62 more
             - listitem:
               - button "Settled"
         - listitem:
