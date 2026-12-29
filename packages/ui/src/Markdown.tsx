@@ -188,7 +188,10 @@ const componentsFor = (reply: boolean): Components => ({
       return <span data-generated="">{children}</span>;
     const link = href ? parseThreadLink(href) : null;
     const label = node ? textOf(node as Node) : "";
-    if (link) return <ThreadLinkChip link={link} title={label} />;
+    if (link) {
+      const chip = <ThreadLinkChip link={link} title={label} />;
+      return reply ? <span data-counted={label}>{chip}</span> : chip;
+    }
     if (!href) return <>{children}</>;
     const after =
       typeof (node as Node | undefined)?.properties?.dataAfter === "string"
@@ -209,7 +212,8 @@ const componentsFor = (reply: boolean): Components => ({
       const shownLabel = label.replace(/^mailto:/i, "");
       return address && address !== shownLabel ? (
         <>
-          {children} ({address})
+          {children}
+          <span data-counted=""> ({address})</span>
         </>
       ) : (
         <>{children}</>
@@ -262,7 +266,7 @@ const componentsFor = (reply: boolean): Components => ({
     return <ReplyCodeBlock text={text} language={language} preview={previewOf} page={page} />;
   },
   // Transcripts are untrusted; never load remote images from them.
-  img: ({ alt }) => <span>{alt ? `[image: ${alt}]` : "[image]"}</span>,
+  img: ({ alt }) => <span data-counted="">{alt ? `[image: ${alt}]` : "[image]"}</span>,
 });
 
 const plainComponents = componentsFor(false);
