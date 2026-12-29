@@ -91,7 +91,11 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
     ...(listed && bot.arriving === true && { arriving: true }),
     ...(listed &&
       apps.length > 0 && {
-        apps: { count: apps.length, names: apps.slice(0, APPS_NAMED).map((app) => app.name) },
+        apps: {
+          count: apps.length,
+          names: apps.slice(0, APPS_NAMED).map((app) => app.name),
+          stay: client.state.connection.appsStay === true,
+        },
       }),
     // One that failed may have no folder to put back.
     ...(listed &&

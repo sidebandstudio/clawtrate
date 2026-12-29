@@ -142,7 +142,7 @@ type PageApp = Pick<KeptApp, "id" | "botId" | "taskId" | "fileId"> & {
 };
 
 export interface AppView {
-  /** An app in use: neither it nor its bot is removed. */
+  /** An app in use, even if its bot has gone. */
   app(id: unknown): KeptApp | undefined;
   removedApp(id: unknown): PageApp | undefined;
   /** Why no other app can be made: the removed ones count, as they are kept. */
@@ -175,9 +175,12 @@ const json = <T>(value: unknown): T => JSON.parse(String(value)) as T;
 const orNull = <T>(value: unknown, as: (value: unknown) => T): T | null =>
   value == null ? null : as(value);
 
-const SUMMARY = `apps.id, apps.bot_id, apps.name, apps.icon, apps.tint, apps.saved, apps.task_id,
+// Keep the links for Undo, but expose neither until the bot is back.
+const SUMMARY = `apps.id, COALESCE(bots.id, '') AS bot_id, apps.name, apps.icon, apps.tint, apps.saved,
+  CASE WHEN bots.id IS NOT NULL THEN apps.task_id END AS task_id,
   apps.pinned_at, apps.opened_at, apps.version, apps.proposed, apps.changed, apps.updated_at`;
-const VISIBLE = `FROM apps JOIN bots ON bots.id = apps.bot_id WHERE bots.status <> 'removed'`;
+const VISIBLE = `FROM apps LEFT JOIN bots ON bots.id = apps.bot_id AND bots.status <> 'removed'
+  WHERE (bots.id IS NOT NULL OR apps.saved = 1)`;
 const IN_USE = `${VISIBLE} AND apps.removed_at IS NULL`;
 const DETAIL = `SELECT ${SUMMARY}, apps.collections_json, apps.record_count, apps.file_id ${IN_USE}`;
 export const REMOVED = `SELECT ${SUMMARY}, apps.removed_at, apps.record_count, apps.file_id ${VISIBLE} AND apps.removed_at IS NOT NULL`;
@@ -265,7 +268,7 @@ export const appView = (db: DatabaseSync): AppView => {
     appsFor: (botId) =>
       stmt(
         db,
-        `${DETAIL} AND (apps.bot_id = ?1
+        `${DETAIL} AND (bots.id = ?1
            OR EXISTS (SELECT 1 FROM app_access WHERE app_id = apps.id AND app_access.bot_id = ?1))
          ORDER BY apps.bot_id <> ?1, apps.updated_at DESC`,
       )
@@ -301,7 +304,7 @@ export const appView = (db: DatabaseSync): AppView => {
     lastAppVersion: (id) =>
       Number(one("SELECT MAX(n) AS n FROM app_versions WHERE app_id = ?", id)?.n),
     appLevel(app, botId) {
-      if (app.botId === botId) return "change";
+      if (app.botId && app.botId === botId) return "change";
       const row = one(
         "SELECT level FROM app_access WHERE app_id = ? AND bot_id = ?",
         app.id,
@@ -1044,12 +1047,23 @@ export function leaveTaskApps(db: DatabaseSync, taskId: string): void {
   db.prepare("UPDATE apps SET task_id = NULL WHERE task_id = ?").run(taskId);
 }
 
-/** A bot deleted for good takes its apps, and its access to others: a bot made later has neither. */
-export function forgetBotApps(db: DatabaseSync, botId: string): void {
-  db.prepare("DELETE FROM apps WHERE bot_id = ?").run(botId);
+export function leaveBotApps(db: DatabaseSync, botId: string): void {
+  const gone = db
+    .prepare("DELETE FROM apps WHERE bot_id = ? AND saved = 0 RETURNING id")
+    .all(botId);
+  for (const { id } of gone) forgetGoogleReadIn(db, String(id));
+  // The file id still marks a page that keeps values after its file is gone.
+  db.prepare("UPDATE apps SET bot_id = '', task_id = NULL WHERE bot_id = ?").run(botId);
   db.prepare("DELETE FROM app_access WHERE bot_id = ?").run(botId);
 }
 
-/** The apps in use, for the shell. */
-export const shellApps = (db: DatabaseSync): AppSummary[] =>
-  stmt(db, `SELECT ${SUMMARY} ${IN_USE} ORDER BY apps.rowid`).all().map(toSummary);
+// First-bot setup must leave a way back to Recently deleted even when the library is empty.
+export function shellApps(db: DatabaseSync) {
+  const rows = stmt(
+    db,
+    `SELECT ${SUMMARY}, apps.removed_at ${VISIBLE}
+     AND (apps.removed_at IS NULL OR bots.id IS NULL) ORDER BY apps.rowid`,
+  ).all();
+  const apps = rows.filter((row) => row.removed_at === null).map(toSummary);
+  return { apps, ...(apps.length < rows.length && { removedAppsWithoutBot: true as const }) };
+}

@@ -988,6 +988,8 @@ export function Shell({
     firstGateway !== null &&
     state.discovery.status === "ready" &&
     !state.discovery.partial &&
+    !state.removedAppsWithoutBot &&
+    !state.apps?.some((app) => app.saved) &&
     (state.bots.length === 0 ||
       (state.bots.length === 1 &&
         onlyBot?.id === "main" &&

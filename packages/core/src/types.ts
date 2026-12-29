@@ -211,6 +211,8 @@ export type ConnectionState = {
   askFirst?: { tools: string[]; on: Record<string, string[]> };
   /** The engine keeps apps (its welcome's `apps`). False on an engine from before. */
   apps?: boolean;
+  /** Deleting a bot keeps its saved apps on this engine. */
+  appsStay?: boolean;
   engineStartId?: string;
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
@@ -2721,6 +2723,7 @@ export type ClawtrateState = {
   botTeams?: BotTeam[];
   /** On an engine that keeps them, the apps this person may see (`apps.ts`), in the order they were made. */
   apps?: AppSummary[];
+  removedAppsWithoutBot?: true;
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**
