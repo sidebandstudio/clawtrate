@@ -845,7 +845,7 @@ function PendingApproval({
   const sendable: ReadonlySet<ApprovalDecision> =
     elsewhere || notHere || others
       ? new Set(mayDecline ? ["deny"] : [])
-      : sendableDecisions(card, whole !== null && fullOpen, env.connection);
+      : sendableDecisions(card, whole !== null && fullOpen, env.connection, view.readScope);
   const name = env.bot?.name ?? "The bot";
   // Without approval access nothing here decides: no button, no shortcut, no command.
   const away = env.connection.engine === true && !env.connected;
@@ -867,6 +867,7 @@ function PendingApproval({
         key: env.taskKey,
         approvalId: card.id,
         decision,
+        ...(decision === "allow-always" && view.readScope && { readScope: view.readScope }),
         expiresInDays: decision === "allow-always" && view.form.days ? daysValue : null,
         shownDigest: decision !== "deny" && whole ? whole.digest : null,
       })
@@ -1024,6 +1025,7 @@ function PendingApproval({
       className="button"
       aria-expanded={view.engine ? undefined : formOpen}
       data-decision="allow-always"
+      data-read={view.readScope?.kind}
       disabled={away}
       aria-disabled={sending || undefined}
       onClick={() => !sending && (view.engine ? decide("allow-always") : openForm())}

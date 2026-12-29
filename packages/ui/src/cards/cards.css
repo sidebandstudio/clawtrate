@@ -1192,6 +1192,15 @@
   padding: 0 16px;
 }
 
+.card .request-actions .button[data-read] {
+  height: auto;
+  min-height: 36px;
+  max-width: 100%;
+  padding-block: var(--space-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .card .request-foot {
   margin: 10px 0 0;
   font-size: var(--text-sm);
