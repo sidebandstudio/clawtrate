@@ -1,6 +1,7 @@
 import { AppTag } from "./apps/AppChat.tsx";
 import {
   atMenuRows,
+  mentionRows,
   computerOn,
   isPersonsOwn,
   isSpeechService,
@@ -112,6 +113,7 @@ import {
   letGoTyped,
   markArrived,
   moveKept,
+  needsRecipient,
   readDraft,
   readDraftApp,
   returnDraftApp,
@@ -1274,11 +1276,12 @@ export function Composer({
   );
   // The bot chosen with "@" at the very start, which the message goes to instead of this task's: kept
   // with the draft and written where it is now, as its words are.
+  const [chooseBot, setChooseBot] = useState(() => needsRecipient(draftKey));
   const [chosenTo, setHandToState] = useState(() => readDraftHandTo(draftKey));
   const setHandTo = useCallback(
-    (next: HandTo | null) => {
+    (next: HandTo | null, picked = false) => {
       const home = homeToWrite();
-      writeDraftHandTo(home, next);
+      writeDraftHandTo(home, next, picked);
       draftWritten(home);
     },
     [homeToWrite],
@@ -1405,6 +1408,7 @@ export function Composer({
       const words = readDraft(draftKey);
       setTextState((current) => (current === words ? current : words));
       setRestoredApp(readDraftApp(draftKey));
+      setChooseBot(needsRecipient(draftKey));
       const goesTo = readDraftHandTo(draftKey);
       setHandToState((current) => (current?.botId === goesTo?.botId ? current : goesTo));
       setTokensState(readDraftChips(draftKey));
@@ -2120,7 +2124,7 @@ export function Composer({
             placeholder: `Message ${bot.name}`,
           };
   // Said with the way back, while the words could be the answer from here.
-  const saysMessage = !!behind?.answers && handTo === null && holding === null;
+  const saysMessage = !chooseBot && !!behind?.answers && handTo === null && holding === null;
   // The run that words typed now go on in: they answer what it asked. Once it has ended, its question
   // is answered by a message like any other.
   const answered = handTo === null && view.mode === "hold" && live?.id === view.answers?.runId;
@@ -2305,6 +2309,7 @@ export function Composer({
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
   const hasContent = holdsContent({ text, files, tokens, quotes, linked });
   const ready =
+    !chooseBot &&
     !bot.missingFolder &&
     !bot.needsSubscription &&
     !refused &&
@@ -2448,6 +2453,7 @@ export function Composer({
   const newTasks = takesChats(bot) && !app;
   const sendAs = useCallback(
     async (how: SendMode | "new-task", quoteOnly = false, pastWeek = false, asAnswer = false) => {
+      if (chooseBot) return;
       const question = (asAnswer ? behind : view)?.answers ?? null;
       const home = draftHome(draftNow.current);
       if (!mayGo(home, quoteOnly ? "send" : how, handTo === null ? question : null)) {
@@ -2983,6 +2989,7 @@ export function Composer({
       focusRef,
       reading,
       ready,
+      chooseBot,
       holding,
       engineAway,
       hasContent,
@@ -3228,9 +3235,24 @@ export function Composer({
       : menuRows?.rows && menuRows.trigger === "@" && picksBot && picker
         ? teamAtRows(menuRows.rows, openChat.botIds, team!.members, bots, picker.query)
         : menuRows?.rows;
+  // The ordinary @ list leaves out this chat's own bot. Here it too is a choice.
+  const choices =
+    chooseBot && picker?.trigger === "@" && listedRows
+      ? [
+          ...mentionRows([bot], null),
+          ...listedRows.filter(
+            (row) =>
+              row.kind === "bot" &&
+              row.botId !== bot.id &&
+              handToOffered &&
+              !tokens.length &&
+              bots.some((each) => each.id === row.botId && takesChats(each)),
+          ),
+        ]
+      : listedRows;
   const matchedRows =
-    picker && !queryTooLong && menuRows?.trigger === picker.trigger && listedRows
-      ? listedRows.filter((row) => {
+    picker && !queryTooLong && menuRows?.trigger === picker.trigger && choices
+      ? choices.filter((row) => {
           // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
           if (row.attach && detaching !== null) return false;
           return matches(row, picker.query);
@@ -3325,11 +3347,12 @@ export function Composer({
     }
     const caret = focusRef.current?.selectionStart ?? text.length;
     // In a team's open chat a bot named anywhere is the one that answers; its lead does unnamed.
-    if (picksBot && row.kind === "bot") {
-      setText(`${text.slice(0, picker.start)}${text.slice(caret).trimStart()}`);
+    if ((picksBot || chooseBot) && row.kind === "bot") {
+      const rest = text.slice(caret);
+      setText(text.slice(0, picker.start) + (chooseBot ? rest : rest.trimStart()));
       caretAt.current = picker.start;
       const to = row.botId === bot.id ? null : { ...row, botId: row.botId! };
-      setHandTo(to);
+      setHandTo(to, true);
       setPicker(null);
       onAnnounce(to === null ? TEAM_BOX_WORDS.answers(bot.name) : goesToLine(to));
       focusRef.current?.focus();
@@ -3947,6 +3970,15 @@ export function Composer({
         >
           <CloseIcon />
         </button>
+      </div>,
+    );
+  }
+  if (chooseBot) {
+    rows.push(
+      <div className="shelf-row" data-wrap="" key="choose-bot">
+        <span className="shelf-text" role="status">
+          These words come from two drafts. Choose who gets them.
+        </span>
       </div>,
     );
   }

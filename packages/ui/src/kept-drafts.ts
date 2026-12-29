@@ -88,6 +88,8 @@ export function keepAnswers(key: string, answers: string | null): void {
  */
 function takeIn(key: string): void {
   if (storage().getItem(WORDS_ALONE + key) === null) return;
+  // Keep the hold before an edit leaves just one entry, even if the app ends between writes.
+  if (needsRecipient(key)) storage().setItem(partAt("-hand-to", key), "null");
   storage().setItem(ENTRY + key, entryValue(keptEntry(key).words, null));
   storage().removeItem(WORDS_ALONE + key);
 }
@@ -123,6 +125,8 @@ function removeEntry(key: string): void {
     // No room to put them in one: both go, first the one that can be an answer.
   }
   for (const name of [ENTRY, WORDS_ALONE]) storage().removeItem(name + key);
+  if (storage().getItem(partAt("-hand-to", key)) === "null")
+    storage().removeItem(partAt("-hand-to", key));
 }
 /** The keys that start with `start` of the drafts kept here and in the browser. */
 export function draftKeys(start: string): string[] {
@@ -212,6 +216,20 @@ const PARTS = [
   "-held-files",
 ] as const;
 const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${part}.${key}`;
+
+/** Two versions left words for one box. Its one saved recipient can't speak for both.
+ * A stored null in place of the bot means the person still has to pick one with @. */
+export function needsRecipient(key: string): boolean {
+  try {
+    if (storage().getItem(partAt("-hand-to", key)) === "null") return true;
+    const older = storage().getItem(WORDS_ALONE + key);
+    if (!older) return false;
+    const newer = entryOf(storage().getItem(ENTRY + key) ?? "").words;
+    return !!newer && newer !== older;
+  } catch {
+    return false;
+  }
+}
 
 // An empty id keeps this draft untagged even beside an app. Only null inherits the app.
 const draftApps = new Map<string, string | null>();
