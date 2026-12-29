@@ -145,6 +145,7 @@ export const OWNERS_KINDS: ReadonlySet<string> = new Set([
   "subscription.add.undo",
   "setting.undo",
   "checkin.claim",
+  "widget.remove",
   "bot.kept-always.remove",
   "device.owner.unmark",
 ]);

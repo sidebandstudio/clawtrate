@@ -1181,7 +1181,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       clock.now(),
       tools?.computer !== undefined,
       connection.apps,
-      connection.widgets,
+      seesWidgets(connection),
     ),
   ): ShellFrame => {
     if (isUnclaimed(connection))
@@ -1267,7 +1267,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(seesAccounts(connection) && accounts && { connections: accounts }),
         ...(connection.botTeams && { botTeams }),
         ...(connection.apps && { apps }),
-        ...(connection.widgets && { widgets }),
+        ...(seesWidgets(connection) && { widgets }),
         // Each subscription with its own sign-in, from the looks of it alone.
         // How much of each is used isn't a Member's to see.
         subscriptions: shell.subscriptions.map(({ home, ...each }) => ({
@@ -1330,6 +1330,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(person !== null && { person }),
     };
   };
+  const seesWidgets = ({ widgets, scopes = [], deviceId }: Connection): boolean =>
+    widgets && isOwners(scopes, deviceId);
   /** Whether the connection is of a device marked as the owner's. */
   const isOwnersDevice = ({ scopes = [], deviceId }: Connection): boolean =>
     deviceId !== undefined && isOwners(scopes, deviceId);
@@ -2220,7 +2222,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       seesWork(connection),
       connection.botTeams,
       connection.apps,
-      connection.widgets,
+      seesWidgets(connection),
       seesTunnel(connection),
       lan !== undefined && seesLan(connection),
       seesMachines(connection),
@@ -2368,7 +2370,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           clock.now(),
           tools?.computer !== undefined,
           followers.some((each) => each.apps),
-          followers.some((each) => each.widgets),
+          followers.some(seesWidgets),
         );
         for (const connection of followers) texts.push(nextShell(connection, shell));
       } catch {
@@ -2473,7 +2475,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!peopleManaged && PEOPLE_REQUESTS.has(kind))
       return { t: "result", id, ok: false, reason: PEOPLE_OFF };
     // With no team yet there is no role to go by, and none of these is anyone's but the owner's.
-    if (PEOPLE_REQUESTS.has(kind) && role === undefined && !isOwners(scopes, deviceId))
+    if (
+      (PEOPLE_REQUESTS.has(kind) || kind === "widget.remove") &&
+      role === undefined &&
+      !isOwners(scopes, deviceId)
+    )
       return { t: "result", id, ok: false, reason: OWNER_DOES };
     const person = deviceId === undefined ? null : devices.person(deviceId);
     // A new grant is the local owner's alone. The owner's credential through another host or a

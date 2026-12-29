@@ -18,10 +18,10 @@ Keep the name within ${WIDGET_NAME_MAX_CHARS} characters, the design within ${MA
 
 \`design\`: { "name": "Next up", "tint": "blue", "sizes": { "small": block, "medium": block, … }, "freshMinutes": 60 }
 \`values\`: an object of your own shape. A design reads it with paths: "{next.title}", "{steps.today}". A path only reads: no sums, no conditions, no formats. Work out words such as "Up 15 lb" yourself and give them as a value.
-\`later\` (optional): [ { "at": "2027-01-05T10:00:00-05:00", "values": { … } } ] for what you already know will change, such as the meeting after this one. Each is laid over the values before it, group by group (a list is replaced whole), and takes over by itself at that time. For what comes round each day, give a moment for each.
+\`later\` (optional): [ { "at": "2027-01-05T10:00:00-05:00", "values": { … } } ] for what you already know will change, such as the meeting after this one. Each is laid over the values before it, group by group (a list is replaced whole), and takes over by itself at that time. Up to ${MAX_WIDGET_MOMENTS}. For what comes round each day, give the next week.
 
 \`tint\` (the widget's one colour): ${WIDGET_TINTS.join(", ")}.
-\`fill\`: "soft" (the default) is light or dark with a breath of the tint. "tint" puts the whole widget on the colour with white words: for one big number, a countdown or a word, not for lists or charts. "plain" has no colour behind it. It counts for every size.
+\`fill\`: "soft" (the default) is light or dark with a breath of the tint. "tint" puts the whole widget on the colour with white words: for one big number, a countdown or a sentence, not for lists or charts. "plain" has no colour behind it. It counts for every size.
 \`freshMinutes\`: after so long without new values the widget says how old they are. Set it a little above how often you update, and leave it out when old values are no worse, such as a countdown.
 
 ## Sizes
@@ -29,17 +29,17 @@ Give small and medium unless the person asked for one, and rectangular too when 
 - small: 138 × 138 points inside. One figure or one thing, and at most two short lines beside it. Across fit about 17 letters in body, 20 in note, 14 in title, 7 in figure, 4 in hero. A line that is too long shrinks a little, then is cut.
 - medium: 332 × 138. The small one's thing on the left, and what it hangs on at the right: a chart, or 3 to 4 rows of one line. Room for 6 lines of body from top to bottom.
 - large: 332 × 350. A heading line, one sentence or figure, then one or two groups. Room for about 14 lines. Only when there is that much to say.
-- circular (Lock Screen): one ring with its text, or an icon over one short text. rectangular: three short lines, or two and a bar. inline: one text or time.
+- circular (Lock Screen): one ring with its text, or an icon over one short text. rectangular: three short lines, or two and a bar. inline: nothing but one text or one time block. Lock Screen words have no colour. About 22 letters fit in a rectangular line, 6 in a circular.
 
 ## Blocks
 Every block may have \`when\`: "{path}" to draw only while that value has something, or "!{path}" for the opposite. 0, false, "" and an empty list are nothing.
 - { "type": "column" | "row", "items": [blocks], "gap": "none" | "small" | "medium" | "large", "align": "start" | "center" | "end", "card": true } — \`card\` puts it on a soft fill; only in large, at most two.
 - { "type": "space" } takes the room left over. In a column it pushes what is after it to the bottom, in a row to the right.
-- { "type": "text", "text": "{best} lb", "style": …, "tone": …, "lines": 2 }. Styles: hero (one short number, fills a small), figure (the main number), title (the main words), body, label (a small bold heading), note (small and quiet).
-- { "type": "time", "at": "{next.at}", "show": "left" | "ago" | "timer" | "days" | "clock" | "day" | "weekday", "style": …, "tone": … } — left "in 18 minutes", ago "3 hours ago", timer 1:23:45, days 18 (the number alone, for a countdown in hero or figure), clock 9:30 AM, day Today, Tomorrow or Fri, Jan 8, weekday Fri. The iPhone counts by itself, so never write a countdown, "today" or "tomorrow" into a value. \`at\` is an ISO time with its zone. "left" and "ago" are up to 15 letters: give them a line of their own in a small.
+- { "type": "text", "text": "{best} lb", "style": …, "tone": …, "lines": 2 }. Styles: hero (one short number, fills a small), figure (the main number), headline (a whole sentence as the main thing, up to 4 lines), title (the main words), body, label (a small bold heading), note (small and quiet).
+- { "type": "time", "at": "{next.at}", "show": "left" | "ago" | "timer" | "days" | "clock" | "day" | "weekday", "style": …, "tone": … } — left "in 18 minutes", ago "3 hours ago", timer 1:23:45, days 18 (midnights until then, 0 on the day; the number alone, for a countdown in hero or figure), clock 9:30 AM, day Today, Tomorrow or Fri, Jan 8, weekday Fri. The iPhone counts by itself, so never write a countdown, "today" or "tomorrow" into a value. \`at\` is an ISO time with its zone. "left" and "ago" are up to 15 letters: give them a line of their own in a small.
 - { "type": "icon", "icon": "dumbbell", "large": true } — a path works too. \`large\` is a badge for the top of a widget, in place of the icon and label.
 - { "type": "meter", "value": "{spent}", "max": "{budget}", "shape": "bar" | "ring" | "steps", "text": "{left}" } — \`text\` only in a ring's middle. steps: a bar in \`max\` parts (up to ${MAX_WIDGET_STEPS}), for stages.
-- { "type": "chart", "points": "{weeks}", "kind": "line" (the default) | "bars" | "dots", "ends": true } — points are [["Nov 10", 195], …], oldest first. dots: one square a day, darker for more, 7 to 14 in one row, or 21 to 112 in columns of seven. \`ends\` writes the first and last label below. A chart takes all the room it gets.
+- { "type": "chart", "points": "{weeks}", "kind": "line" (the default) | "bars" | "dots", "ends": true } — points are [["Nov 10", 195], …], oldest first. dots: one square a day, darker for more, 7 to 14 in one row, or 21 to 112 in columns of seven (56 or more fill half a medium). The most is darkest. \`ends\` writes the first and last label below. A chart takes all the room it gets.
 - { "type": "list", "each": "today", "max": 4, "row": block, "empty": "Nothing else today" } — inside \`row\` a path starts at that row: "{title}". A row of plain words is "{it}". Elsewhere "{buses.0.at}" reads the first. Rows spread out to fill the height by themselves. \`max\` drops the rest without a word, so say how many there are beside the heading.
 - { "type": "grid", "columns": 2, "items": [blocks] }, { "type": "line" }
 

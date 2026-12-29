@@ -26,6 +26,15 @@ it("#7457: a bot makes, reads and updates a widget live and a phone catches up a
   const botId = await bot(me);
   const { code } = (await me.client.call("device.code.create", {})) as { code: string };
   const phone = await peer(e.address, { pair: { code, name: "iPhone" } });
+  await connected(phone.client);
+  expect(phone.client.state.widgets).toBeUndefined();
+  const [device] = (await me.client.read("devices.list", {})) as { id: string }[];
+  const { code: shown } = (await phone.client.call("device.owner.ask", {})) as { code: string };
+  await me.client.call("device.owner.set", {
+    deviceId: device!.id,
+    ownerDevice: true,
+    code: shown,
+  });
   const { key } = await me.apply({ type: "createTask", botId, text: "Next up", label: null });
   const made = await until(phone.client, ({ widgets }) => widgets?.[0]);
   expect(made).toEqual({
@@ -83,8 +92,11 @@ it("#7457: a bot makes, reads and updates a widget live and a phone catches up a
   expect(phone.client.state.widgets).toEqual([
     { ...changed, widget: { ...changed.widget, tint: "blue" } },
   ]);
+  await me.client.call("device.owner.set", { deviceId: device!.id, ownerDevice: false });
+  await until(phone.client, ({ widgets }) => widgets === undefined);
+  await expect(phone.client.command("widget.remove", { widgetId: made.id })).rejects.toThrow();
   await me.apply({ type: "removeWidget", widgetId: made.id, stamp: stamp(me.client) });
-  await until(phone.client, ({ widgets }) => widgets?.length === 0);
+  await until(me.client, ({ widgets }) => widgets?.length === 0);
 });
 
 it("#7457: old clients get no widgets, old engines get no new fields, and clients cannot write as a bot", async () => {
