@@ -43,6 +43,20 @@ export function cleanText(value: string, max: number): string {
   return [...seen].slice(0, max).join("").trim();
 }
 
+/** Keep questions in one batch distinct even when both their words and headings repeat. */
+export function questionPrompts(
+  questions: readonly { header: unknown; question: string }[],
+): string[] {
+  const words = questions.map(({ question }) => question);
+  if (new Set(words).size === words.length) return words;
+  const prompts = questions.map(({ header, question }) => {
+    const title = typeof header === "string" ? oneLine(header) : "";
+    return title ? `${title} — ${question}` : question;
+  });
+  if (new Set(prompts).size === prompts.length) return prompts;
+  return prompts.map((prompt, index) => `${index + 1} of ${prompts.length} · ${prompt}`);
+}
+
 /** The longest file path an approval names; a longer one is cut in the middle. */
 export const APPROVAL_PATH_MAX_CHARS = 1024;
 

@@ -23,8 +23,10 @@ vi.mock("react-dom", async (original) => ({
 }));
 setUpRailWorld();
 
-const ONE = "An app made here that you haven't saved goes too, with everything kept in it.";
-const SEVERAL = "Apps made here that you haven't saved go too, with everything kept in them.";
+const ONE =
+  "1 app made here that you haven't saved goes too, with everything kept in it. Saved apps stay in Apps.";
+const SEVERAL =
+  "2 apps made here that you haven't saved go too, with everything kept in them. Saved apps stay in Apps.";
 
 it("#6634: the question before a delete says one or several unsaved apps go too, and nothing for none", () => {
   const body = (apps?: number) => deleteQuestion("Lifts", "Otto", true, "this Mac", apps).body;
@@ -33,7 +35,7 @@ it("#6634: the question before a delete says one or several unsaved apps go too,
   for (const none of [undefined, 0]) expect(body(none)).toHaveLength(2);
   // In someone else's chat the app was theirs to save.
   expect(deleteQuestion("Lifts", "Otto", false, "this Mac", 2, true).body[1]).toBe(
-    "Apps made here that haven't been saved go too, with everything kept in them.",
+    "2 apps made here that haven't been saved go too, with everything kept in them. Saved apps stay in Apps.",
   );
 });
 
@@ -118,6 +120,7 @@ async function chats(theirs = false) {
     const [heading] = tree.root.findAllByProps({ id: "rail-dialog-title" });
     return heading && textOf(heading);
   };
+  const dialog = () => tree.root.findAll(({ props }) => props.role === "dialog");
   const question = async (key: string) => {
     await ask(key);
     await waitUntil(() => title() !== undefined, "the question");
@@ -136,6 +139,7 @@ async function chats(theirs = false) {
     kept,
     ask,
     title,
+    dialog,
     names,
     focused,
     question,
@@ -169,7 +173,7 @@ it("#6634: Delete on a chat names the apps nobody saved, which then go with it, 
 it("#6634: Delete on another person's chat says that its app hasn't been saved, not that you haven't", async () => {
   const s = await chats(true);
   expect((await s.question(s.one)).slice(1)).toEqual([
-    "An app made here that hasn't been saved goes too, with everything kept in it.",
+    "1 app made here that hasn't been saved goes too, with everything kept in it. Saved apps stay in Apps.",
   ]);
   await s.close();
 });
@@ -227,5 +231,32 @@ it("#6634: a question that takes another's place starts with its own focus, on C
   await s.ask(s.two);
   await waitUntil(() => s.title() === s.names.two, "the second question");
   expect(s.focused).toEqual(["Cancel", "Cancel"]);
+  await s.close();
+});
+
+it("#7342: an app made while the question stands is asked about, and goes only then", async () => {
+  const s = await chats();
+  const apply = s.me.apply.bind(s.me);
+  // The bot made the second one after the question was drawn: at first the engine told of one.
+  let first = true;
+  s.me.apply = (async (command: Parameters<typeof apply>[0]) => {
+    const said = await apply(command);
+    if (command.type !== "waitingToSettle" || !first) return said;
+    first = false;
+    return { ...(said as object), unsavedApps: 1 };
+  }) as typeof apply;
+  const words = () =>
+    s.dialog().map((each) => each.findAll(({ type }) => type === "p").map(textOf))[0]!;
+  expect((await s.question(s.two)).slice(1)).toEqual([ONE]);
+  await s.press("Delete");
+  await waitUntil(() => words().includes(SEVERAL), "the question with both");
+  expect(s.title()).toBe(s.names.two);
+  expect(words()[0]).toBe("The apps made here have changed since you looked.");
+  expect(s.focused).toEqual(["Cancel", "Cancel"]);
+  const left = () => s.me.client.state.apps!.filter((app) => app.taskId === s.two).length;
+  expect(left()).toBe(2);
+  await s.press("Delete");
+  await waitUntil(() => left() === 0, "both apps to go with their chat");
+  expect(s.title()).toBeUndefined();
   await s.close();
 });
