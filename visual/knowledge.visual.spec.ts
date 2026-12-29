@@ -176,7 +176,9 @@ for (const size of sizes)
         await addFile(page);
         await pane.getByRole("textbox", { name: "Or paste text" }).fill("Take the 9:15 train.");
         await pane.getByRole("button", { name: "Remember for Otto" }).click();
-        await expect(has).toContainText("trip.txt isn't in Otto's files. The memory is still here.");
+        await expect(has).toContainText(
+          "trip.txt isn't in Otto's files. The memory is still here.",
+        );
 
         await pane.getByRole("radio", { name: /^About you/ }).click();
         await addFile(page, "seat.txt");

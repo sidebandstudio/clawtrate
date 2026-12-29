@@ -48,12 +48,13 @@ export const giveButton = (use: ReferenceUse, bot: string) =>
       ? `Remember for ${bot}`
       : `Save steps for ${bot}`;
 /** What is said once it is given; a file goes with the next message. */
-export const givenLine = (use: ReferenceUse, bot: string) =>
-  use === "file"
-    ? `Added to ${bot}'s files. ${bot} gets it with your next message.`
-    : use === "memory"
-      ? `Saved to ${bot}'s memory.`
-      : `Saved as one of ${bot}'s skills.`;
+export function givenLine(use: ReferenceUse, bot: string, personal: boolean): string {
+  if (use === "file") return `Added to ${bot}'s files. ${bot} gets it with your next message.`;
+  if (use === "steps") return `Saved as one of ${bot}'s skills.`;
+  return personal
+    ? "Saved to About you for every bot that uses your profile."
+    : `Saved to ${bot}'s memory.`;
+}
 
 /** What each way can and can't do, said under it. */
 export const useLimit = (use: ReferenceUse, bot: string) =>
@@ -104,6 +105,8 @@ export const REMOVE_FILE = "Remove file";
 export const REMOVE_MEMORY = "Remove memory";
 export const REMOVE_STEPS = "Remove steps";
 export const REMOVE_THIS_MEMORY = "Remove this memory?";
+export const REMOVE_FROM_PROFILE =
+  "Remove this from About you for every bot that uses your profile?";
 
 /** What removing a file does, and what it leaves: what was remembered from it is its own. */
 export function removeFileLine(bot: string, remembered: number): string {
@@ -129,9 +132,9 @@ export const notRemovedLine = (name: string, bot: string, missing: boolean) =>
   `${name} changed, so it wasn't removed.${missing ? "" : ` It's still in ${bot}'s files.`}`;
 /** The same for a memory: something in its file changed, a link's address for one. */
 export const MEMORY_NOT_REMOVED = "Memory changed, so nothing was removed. Check it and try again.";
-/** A memory whose file was removed: said under it, so it isn't taken for the file. */
-export const fileGoneLine = (file: string) =>
-  `${file} was removed. This stays until you remove it.`;
+/** Picking a file for a memory needn't have added the file itself. */
+export const fileGoneLine = (file: string, bot: string) =>
+  `${file} isn't in ${bot}'s files. The memory is still here.`;
 
 /** A read of a file that failed, and what the person can do. */
 export const fileGoneTitle = (file: string, bot: string) => `${file} isn't in ${bot}'s files now.`;

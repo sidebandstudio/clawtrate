@@ -227,7 +227,9 @@ test("#3857: a trip file given to a bot answers the train time, opens as given, 
   await confirm.getByRole("button", { name: "Remove file" }).click();
   await expect(row(page, "trip.txt")).toHaveCount(0);
   expect(existsSync(join(folder, "references", "trip.txt"))).toBe(false);
-  await expect(remembered).toContainText("trip.txt isn't in Otto's files. The memory is still here.");
+  await expect(remembered).toContainText(
+    "trip.txt isn't in Otto's files. The memory is still here.",
+  );
   await picture(page, "7-removed", has(page));
 
   // The next session is told it has no file now, and the answer doesn't claim it checked one.
