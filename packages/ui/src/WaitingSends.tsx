@@ -13,6 +13,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
+import { useRetryUpdate } from "./bots/retry-update.tsx";
 import { retryPlace, retryTarget } from "./bots/retry-target.ts";
 import {
   composedText,
@@ -127,6 +128,7 @@ function WaitingRow({
   const machines = useClawtrateSelector((s) => s.workMachines);
   const binding = accounts.bindings.find((each) => each.botId === bot.id);
   const retryOn = retryTarget(connection, bot, binding, machines);
+  const update = useRetryUpdate(connection, machines);
   const [refusal, setRefusal] = useState<string | null>(null);
   const { copied, copy } = useCopied();
   const [links, setLinks] = useState<readonly LinkedThread[]>([]);
@@ -237,6 +239,7 @@ function WaitingRow({
             {refusal} {retryPlace(retryOn, binding, accounts.accounts, machines, connection)}
           </span>
         )}
+        {unsure && update && <span>{update}</span>}
         {unsure && retryOn && (
           <button
             type="button"

@@ -1269,6 +1269,23 @@ describe("what goes with an app's chat and bot", () => {
 });
 
 describe("a page kept as an app", () => {
+  it("#7850: a removed page stays read-only outside its person's chat when its bot is gone", async () => {
+    const s = await appSetUp();
+    const id = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page(),
+      source: "<p>Budget</p>",
+    });
+    s.ok("app.remove", { appId: id });
+    addPerson(s.db, "sam");
+    await s.settled("bot.remove", { botId: "pip" });
+    const other = { viewer: { owner: false, person: "sam" } };
+    expect(s.read("apps.removed", {}, other)).toMatchObject({
+      apps: [{ id, botId: "", taskId: null, readOnly: true }],
+    });
+    expect(s.read("apps.removed", {})).not.toHaveProperty("apps.0.readOnly");
+  });
+
   it("#7785: a saved page still loads, takes values and exports them after its bot and folder go", async () => {
     const s = await appSetUp();
     const fileId = s.page();

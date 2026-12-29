@@ -175,6 +175,7 @@ export function UsedUp({
   help,
   retry,
   retryAfterMove,
+  retryUpdate,
   atReset = null,
   notTried = null,
   runNow,
@@ -194,6 +195,7 @@ export function UsedUp({
   help?: ReactNode;
   retry: Retry | null;
   retryAfterMove?: MoveRetry | undefined;
+  retryUpdate?: ReactNode;
   atReset?: AtReset | null;
   /** The try promised for the reset that didn't happen, and why; null for none. */
   notTried?: string | null;
@@ -351,6 +353,9 @@ export function UsedUp({
         <p className="fr-line" id={endsId} data-testid="move-ends-tries">
           {ends}
         </p>
+      )}
+      {retryUpdate && (movedTo !== undefined || offFree) && (
+        <p className="fr-line">{retryUpdate}</p>
       )}
       {canRetry && retry.atLimit}
       {runNow?.under}

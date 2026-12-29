@@ -253,6 +253,13 @@ describe("a message sent again at its plan's reset", () => {
     ]);
   });
 
+  it("#7860: after leaving a used-up plan an older engine needs an update to retry", async () => {
+    const card = await drawn({ other: "moved", on: { retryTargets: false, sendsAsRun: true } });
+    expect(card.names()).not.toContain("Try again");
+    expect(card.words()).toContain("Update the engine to try this again.");
+    expect(card.sent).toEqual([]);
+  });
+
   it("#7417: after Use Codex instead, Try again names Codex, and an older engine gets none", async () => {
     const moved = { other: "moved", instead: true } as const;
     const card = await drawn(moved);

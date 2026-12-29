@@ -1437,7 +1437,8 @@ export type TaskLine =
    * one line) from what it ran on (`from`) to `to`, with its `set_bot_model` tool, in the one
    * `bot.update` the bot's settings send. `bot.runs-on.undo` naming `changeId` puts `from` back
    * while the bot still runs on `to` and no newer change of it stands; `undone` once it has.
-   * `replacedBy` is the engine's own, as on `run-setting-changed`.
+   * `replacedBy` is the engine's own, as on `run-setting-changed`. `chats` is never sent: what each
+   * chat of the bot had of its own that went back to the bot's with a change of agent, for Undo.
    */
   | {
       kind: "runs-on-changed";
@@ -1448,6 +1449,7 @@ export type TaskLine =
       to: RunsOnLine;
       undone: boolean;
       replacedBy?: string;
+      chats?: { taskId: string; model: string | null; effort: string | null }[];
     }
   /**
    * `subscription-checked`: the agent `agent`'s subscription was signed in while the task's bot

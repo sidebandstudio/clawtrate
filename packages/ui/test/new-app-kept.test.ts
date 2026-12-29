@@ -349,9 +349,9 @@ const sample = (id: string): AppSummary => ({
   updatedAt: 1,
 });
 
-it("#7050: the last two apps keep their forms through Back, a chat and switching apps", async () => {
+it("#7050: an unfinished form survives Back and a chat alongside the two most recent unedited apps", async () => {
   const window = await start();
-  await window.list(["garden", "expenses", "trips"].map(sample));
+  await window.list(["garden", "expenses", "trips", "recipes"].map(sample));
   await window.openApps("garden");
   await act(async () =>
     (window.page("garden")!.props.onChange as (event: object) => void)({
@@ -368,7 +368,12 @@ it("#7050: the last two apps keep their forms through Back, a chat and switching
   expect(window.page("garden")?.props.value).toBe("tomatoes");
   expect(window.page("garden")?.props.disabled).toBe(false);
   await window.openApps("trips");
+  expect(window.page("expenses")?.props.disabled).toBe(true);
+  expect(window.page("garden")?.props.value).toBe("tomatoes");
+  await window.openApps("recipes");
   expect(window.page("expenses")).toBeUndefined();
+  expect(window.page("trips")?.props.disabled).toBe(true);
+  expect(window.page("recipes")?.props.disabled).toBe(false);
   expect(window.page("garden")?.props.value).toBe("tomatoes");
   expect(isKept("tomatoes")).toBe(false);
 });

@@ -405,6 +405,23 @@ describe("#686: a not-run line sits only under the message its run is known to h
     });
   });
 
+  it("#7860: without a connection a retained retry still shows its card without an update prompt", () => {
+    const { run, transcript } = reloaded([userRow("run-a", "Hi", 1), failedRow("run-a", 2)]);
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: { getState: () => ({ bots: [], tasksByBot: {} }) } as unknown as ClawtrateBridge,
+        children: createElement(RunEndingCard, {
+          run: { ...run, retryFiles: "held" },
+          bot: { id: "otto", name: "Otto" } as Bot,
+          transcript,
+          taskKey: KEY,
+        }),
+      }),
+    );
+    expect(html).toContain(">Try again</button>");
+    expect(html).not.toContain("Update the engine to try this again.");
+  });
+
   it("F-480 #988: a dropped retry copy keeps its files from being resent as text alone", () => {
     const { run, transcript } = reloaded([
       userRow("run-a", "Back up the photos.", 1),

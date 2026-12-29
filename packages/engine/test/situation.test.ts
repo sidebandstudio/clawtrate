@@ -85,37 +85,36 @@ describe("the text a bot's session starts with", () => {
     expect(text.endsWith(`${ENGINE_RULES}\nThe tools text.`)).toBe(true);
   });
 
-  it("tells a bot in ask that it may read without asking, and only a bot in ask", () => {
-    expect(ASKS_FIRST_TEXT).toBe(
-      "In asks-first mode you don't need to ask before reading anything, outside your folder " +
-        "too. Before you change anything or run a command that changes something, the person " +
-        "is asked first. In asks-first mode you can't change your own settings files.",
-    );
-    const asking = buildSituation({ ...FACTS, permissions: "ask" });
-    expect(count(asking, ASKS_FIRST_TEXT)).toBe(1);
-    // Ahead of the engine's rules, which follow it.
-    expect(asking.indexOf(ASKS_FIRST_TEXT)).toBeLessThan(asking.indexOf(ENGINE_RULES));
-    for (const permissions of ["full-access", "read-only", undefined] as const) {
-      const text = buildSituation({ ...FACTS, ...(permissions ? { permissions } : {}) });
-      expect(text).not.toContain("asks-first");
+  it("#7490: only a bot in ask is told to use its read tool and skip the shell for supplied notes", () => {
+    expect(ASKS_FIRST_TEXT).toContain("Skip shell commands");
+    expect(ASKS_FIRST_TEXT).toContain("use your read tool if available");
+    expect(ASKS_FIRST_TEXT).not.toContain("outside your folder too");
+    expect(ASKS_FIRST_TEXT).toContain("can't change your own settings files");
+    for (const agent of ["claude", "codex", "opencode"]) {
+      const asking = buildSituation({ ...FACTS, agent, permissions: "ask" });
+      expect(count(asking, "Skip shell commands"), agent).toBe(1);
+      expect(asking, agent).toContain("use your read tool if available");
+      expect(asking, agent).not.toContain("outside your folder too");
+      expect(asking.indexOf("Skip shell commands")).toBeLessThan(asking.indexOf(ENGINE_RULES));
+      for (const permissions of ["full-access", "read-only", undefined] as const) {
+        const text = buildSituation({ ...FACTS, agent, ...(permissions && { permissions }) });
+        expect(text).not.toContain("asks-first");
+        expect(text).not.toContain("Skip shell commands");
+      }
     }
   });
 
-  it("#7001: tells a bot on OpenCode, and no other, that the person is asked before every command", () => {
-    const every =
-      "In asks-first mode you don't need to ask before reading anything, outside your folder " +
-      "too. Before you change anything or run any command, the person is asked first. In " +
-      "asks-first mode you can't change your own settings files.";
+  it("#7001: only OpenCode is told to treat every command as requiring approval", () => {
+    const every = "Treat every command and change as requiring approval.";
     const told = (agent?: string) =>
       buildSituation({ ...FACTS, permissions: "ask", ...(agent !== undefined && { agent }) });
     expect(count(told("opencode"), every)).toBe(1);
-    expect(told("opencode")).not.toContain("a command that changes something");
     for (const agent of ["codex", "claude", "copilot", undefined]) {
       expect(count(told(agent), ASKS_FIRST_TEXT), agent).toBe(1);
-      expect(told(agent), agent).not.toContain("any command");
+      expect(told(agent), agent).not.toContain(every);
     }
     const full = buildSituation({ ...FACTS, permissions: "full-access", agent: "opencode" });
-    expect(full).not.toContain("asks-first");
+    expect(full).not.toContain(every);
   });
 
   it("#4168: tells a Codex bot in ask, and no other, what a call declined without a word may mean", () => {
@@ -816,7 +815,7 @@ describe("a bot through the engine", () => {
     expect(shown).not.toContain("Today is");
   });
 
-  it("tells a bot in asks-first mode what it may read without asking, and a bot in full nothing", async () => {
+  it("#7490: both modes get the app guide, only an asking bot gets the reading advice", async () => {
     const e = await engineWith(3);
     const asking = await e.bot("Ada", "Keeps the books.", { permissions: "ask" });
     const full = await e.bot("Bo", "Keeps the calendar.", { permissions: "full" });
@@ -831,6 +830,8 @@ describe("a bot through the engine", () => {
     expect(count(first ?? "", ASKS_FIRST_TEXT)).toBe(1);
     // These bots run on Codex.
     expect(count(first ?? "", CODEX_DECLINED_TEXT)).toBe(1);
+    for (const text of [first, second]) expect(text).toContain("list_apps with making:true");
+    expect(second).not.toContain("Skip shell commands");
     expect(second).not.toContain("asks-first");
     expect(second).not.toContain(CODEX_DECLINED_TEXT);
   });
