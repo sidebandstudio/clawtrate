@@ -94,16 +94,19 @@ import {
   FILE_GONE,
   FILE_NOT_ALLOWED,
   FILE_UNREADABLE,
+  fullDiskLine,
   hasForbiddenControlCharacter,
   INSTRUCTIONS_CONTROL_REFUSED,
   INSTRUCTIONS_MAX_BYTES,
   KNOWN_AGENTS,
+  ROOM_THEN_AGAIN,
   SOUL_CONTROL_REFUSED,
   SOUL_MAX_BYTES,
   type ContextPart,
   type FolderEntry,
   type MemoryScope,
 } from "../wire/frames.ts";
+import { isFull } from "../record-copy.ts";
 import { readSkills, skillMarks, skillsChanged, type SkillMarks } from "./learned.ts";
 import { trashFolder, type FolderGone, type TrashPlace } from "./trash.ts";
 import {
@@ -253,6 +256,8 @@ function guard<T>(what: string, run: () => T): T {
     return run();
   } catch (error) {
     if (error instanceof BotError) throw error;
+    if (isFull(error))
+      throw new BotError("disk-full", asMessage(`${fullDiskLine(false)} ${ROOM_THEN_AGAIN}`));
     const code = codeOf(error);
     throw new BotError("unavailable", `${what}: ${typeof code === "string" ? code : "failed"}`);
   }

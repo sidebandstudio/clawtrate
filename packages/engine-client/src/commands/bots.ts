@@ -44,6 +44,7 @@ import {
   BOT_EFFORT_CHANGED,
   BOT_NAME_CHANGED,
   BOT_REPLACED,
+  botNotMadeLine,
   CHOICE_REQUIRED,
   isKnown,
   KNOWN_AGENTS,
@@ -231,7 +232,7 @@ export async function made(
   }
   if (bot?.status !== "ready") {
     throw new Error(
-      bot === undefined ? "The bot was not made." : `The bot was not made (${bot.failure}).`,
+      bot === undefined ? "The bot was not made." : botNotMadeLine(bot.failure, true),
     );
   }
 }

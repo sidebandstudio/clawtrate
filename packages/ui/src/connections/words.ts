@@ -289,8 +289,7 @@ const OVER_IPC = /^Error invoking remote method '[^']*': (?:(\w+)(?: \[\w+\])?: 
 /**
  * What a change that failed says: the refusal's own words, or that no answer came. The desktop app
  * passes only an error's words, after Electron's own, so the words decide too. A fault of the
- * program's own says nothing a person can use, and the engine calls one of its own only `failed`:
- * both are told as no answer.
+ * program's own says nothing a person can use: it is told as no answer, as a bare `failed` is.
  */
 export function changeFailed(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
