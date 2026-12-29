@@ -378,6 +378,27 @@ describe("app history", () => {
     await press("app-undo-4");
     expect(send).toHaveBeenCalledWith({ type: "undoAppChange", appId: sets.id, change: 4, stamp });
     expect(vi.mocked(Alert.alert).mock.lastCall?.[0]).toBe("This entry has changed since then.");
+    expect(byId("app-undo-4")).toHaveLength(1);
+    expect(byId("app-undo-3")).toHaveLength(1);
+    send.mockRejectedValueOnce(new Error("Already undone")).mockResolvedValueOnce({
+      changes: [{ ...change, undoable: false }],
+      next: 4,
+    });
+    await press("app-undo-4");
+    expect(byId("app-undo-4")).toHaveLength(0);
+    expect(byId("app-earlier")).toHaveLength(1);
+  });
+
+  it("#7033: a refusal after closing history stays off the next screen", async () => {
+    const pending = deferred<void>();
+    send
+      .mockResolvedValueOnce({ changes: [change], next: null })
+      .mockReturnValueOnce(pending.promise);
+    await history("What changed");
+    await press("app-undo-4");
+    await act(async () => view.unmount());
+    await act(async () => pending.reject(new Error("Already undone")));
+    expect(Alert.alert).not.toHaveBeenCalled();
   });
 
   it("#7033: Undo reloads the engine's changes even for an operator who cannot manage apps", async () => {

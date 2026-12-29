@@ -2,6 +2,7 @@ import {
   gatewayStamp,
   type AppActivity,
   type AppDetail,
+  type BridgeCommand,
   type ClawtrateState,
   type RemovedApp,
 } from "@clawtrate/core";
@@ -19,7 +20,7 @@ import {
   scrollContentBackground,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alert, View } from "react-native";
 import { activityValue, entryFacts, verb, who } from "../../../../packages/ui/src/apps/words.ts";
 import { clockTime, listDay } from "../../../../packages/ui/src/format.ts";
@@ -85,17 +86,37 @@ export function AppHistory({
   }, [send, redact, connected, connectedAt, gatewayId, target, version, appId, page, reads]);
 
   const stamp = gatewayStamp(state.connection);
-  const run = async (action: () => Promise<void>) => {
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const run = async (
+    command: Extract<
+      BridgeCommand,
+      { type: "undoAppChange" | "useAppVersion" | "restoreApp" | "purgeApp" }
+    >,
+  ) => {
     setBusy(true);
     try {
-      await action();
-      if (preview !== null) onClose();
+      await send(command);
+      if (!mounted.current) return;
+      if (command.type === "useAppVersion") onClose();
       else refresh();
     } catch (error) {
+      if (!mounted.current) return;
       Alert.alert(refusalWords(error, redact), undefined, undefined, {
         userInterfaceStyle: scheme,
       });
-      refresh();
+      if (command.type === "undoAppChange") {
+        const latest = await send({ type: "readAppActivity", appId: command.appId, stamp }).catch(
+          () => null,
+        );
+        if (latest?.changes.some((row) => row.change === command.change))
+          setData((current) => (current === data ? latest : current));
+      } else refresh();
     } finally {
       setBusy(false);
     }
@@ -110,14 +131,7 @@ export function AppHistory({
           text: W.purge,
           style: "destructive",
           onPress: () =>
-            void run(() =>
-              send({
-                type: "purgeApp",
-                appId: app.id,
-                removedAt: app.removedAt,
-                stamp,
-              }),
-            ),
+            void run({ type: "purgeApp", appId: app.id, removedAt: app.removedAt, stamp }),
         },
       ],
       { userInterfaceStyle: scheme },
@@ -168,7 +182,7 @@ export function AppHistory({
                         `app-restore-${app.id}`,
                         W.restore,
                         name,
-                        () => void run(() => send({ type: "restoreApp", appId: app.id, stamp })),
+                        () => void run({ type: "restoreApp", appId: app.id, stamp }),
                       )}
                       {button(`app-purge-${app.id}`, W.purge, name, () => purge(app))}
                     </>
@@ -219,10 +233,7 @@ export function AppHistory({
                         `app-undo-${change}`,
                         W.undo,
                         name,
-                        () =>
-                          void run(() =>
-                            send({ type: "undoAppChange", appId: appId!, change, stamp }),
-                          ),
+                        () => void run({ type: "undoAppChange", appId: appId!, change, stamp }),
                       )}
                   </VStack>
                 );
@@ -309,7 +320,7 @@ export function AppHistory({
                 disabled={busy}
                 testID="app-use-design"
                 onPress={() =>
-                  void run(() => send({ type: "useAppVersion", appId: data.id, n: preview, stamp }))
+                  void run({ type: "useAppVersion", appId: data.id, n: preview, stamp })
                 }
               />
             )}
