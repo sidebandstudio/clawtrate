@@ -43,6 +43,7 @@ const routine = {
   textCut: false,
   target: "isolated",
   enabled: true,
+  schedule: { kind: "cron", expr: "0 8 * * *", tz: null, everyMs: null, at: null, name: null },
   lastStatus: "skipped",
   lastSkip: "missed",
   runningAt: null,

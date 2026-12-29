@@ -73,14 +73,13 @@
           - text: Morning digest Marlow · Weekdays
         - switch "Morning digest, Marlow, runs on schedule" [checked]
         - button "More for Morning digest, Marlow"
-  - region "Paused":
-    - heading "Paused" [level=2]
+  - region "No next run":
+    - heading "No next run" [level=2]
     - list:
       - listitem:
-        - button "Plan the week, Pip, paused, Once, Nov 16, 2026 at 4:40 PM, didn't run at its bot's daily run limit":
+        - button "Plan the week, Pip, Once, Nov 16, 2026 at 4:40 PM, no next run, didn't run at its bot's daily run limit":
           - time: 4:40 PM
           - text: Plan the week Pip · Once, Nov 16, 2026
-        - switch "Plan the week, Pip, runs on schedule"
         - button "More for Plan the week, Pip"
         - status:
           - text: "Didn't run: its bot had reached its daily run limit."

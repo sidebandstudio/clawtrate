@@ -139,7 +139,7 @@ export const zoneOf = (routine: Pick<Routine, "schedule">) =>
   routineZone(routine.schedule) ?? viewerZone();
 
 /** "today at 8:00 AM", "Dec 15 at 8:00 AM", in `tz`. */
-const whenAt = (ms: number, now: number, tz: string) =>
+export const whenAt = (ms: number, now: number, tz: string) =>
   when(ms, now, tz).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1");
 
 /** `whenAt` in the routine's zone, named where it isn't the viewer's. */
@@ -237,8 +237,23 @@ export function teamHoldWords(routine: Routine, hold: keyof typeof TEAM_HOLD): s
   return `Paused. ${(stopped && routine.lastError) || `${why} ${next}`}`;
 }
 
+/**
+ * A one-time routine whose time has passed: nothing is left to resume, so it isn't called paused.
+ * One the engine holds for its team keeps the words of that.
+ */
+export const isOver = (routine: Routine, now: number): boolean =>
+  !routine.enabled &&
+  routine.schedule.kind === "at" &&
+  routine.schedule.at !== null &&
+  Date.parse(routine.schedule.at) <= now &&
+  teamHold(routine) === null;
+
+/** What the page of a paused routine says, and its editor in place of a next run. */
+export const PAUSED = "Paused. It won't run until resumed.";
+
 /** The next time the gateway reported, in the routine's zone. */
 export function nextRunWords(routine: Routine, now: number): string {
+  if (isOver(routine, now)) return "None scheduled";
   if (!routine.enabled) return "None while paused";
   if (routine.nextRunAt !== null) return fullWhen(routine.nextRunAt, now, zoneOf(routine));
   return routine.schedule.kind === "at" && routine.lastRunAt !== null
