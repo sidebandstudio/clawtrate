@@ -488,6 +488,8 @@ export type SendLimits = {
   files: number;
 };
 
+export type ReadScope = { kind: "read_file"; path: string } | { kind: "read_folder"; path: string };
+
 /**
  * One action a bot does without asking, from an approval the person answered "Always allow": a
  * command by its exact text, a change of one file by its exact path, or a tool by its exact name.
@@ -495,6 +497,7 @@ export type SendLimits = {
  * engine's own.
  */
 export type AllowedAction = (
+  | ReadScope
   | { kind: "command"; command: string }
   | { kind: "file_change"; path: string }
   | { kind: "tool"; tool: string }

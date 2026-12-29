@@ -419,6 +419,16 @@ function changeRecord(collections: AppCollection[], record: KeptRecord) {
   return JSON.stringify({ ...record, defaulted });
 }
 
+/** History shows the defaults at the time of the edit. Undo compares both versions as read today. */
+export function undoRefusal(app: KeptApp, { before, after }: KeptAppChange): string | undefined {
+  if (before === null) return undefined;
+  if (after === null) return app.recordCount >= MAX_APP_RECORDS ? APP_RECORDS_FULL : undefined;
+  const collection = collectionOf(app.collections, before);
+  return isDeepStrictEqual(filled(collection, before.values), filled(collection, after.values))
+    ? APP_UNDO_GONE
+    : undefined;
+}
+
 /** One change of a write, before it has its number. */
 type Written = Omit<KeptAppChange, "change" | "at" | "by">;
 
@@ -771,13 +781,14 @@ export const APP_DECIDERS: Record<string, Decider> = {
         refusedKind: "app-record-changed",
       };
     }
+    const refused = undoRefusal(app, undone);
+    if (refused !== undefined) return { refused };
     const by = personOf(state, command);
     if (before === null)
       return written(app, by, [{ op: "remove", before: after, after: null }], app.recordCount - 1);
     const back = { ...before, revision: revision + 1, updatedAt: at, updatedBy: by };
     if (after !== null)
       return written(app, by, [{ op: "update", before: after, after: back }], app.recordCount);
-    if (app.recordCount >= MAX_APP_RECORDS) return { refused: APP_RECORDS_FULL };
     return written(app, by, [{ op: "add", before: null, after: back }], app.recordCount + 1);
   },
 

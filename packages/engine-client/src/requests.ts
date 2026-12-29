@@ -13,6 +13,8 @@ import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
 import { MARK_WORDS } from "@clawtrate/engine/mark-words";
 import {
   ASK_END_KINDS,
+  FAULT_LINE,
+  FAULT_UNKNOWN,
   isConnectionRefusal,
   LINK_ARCHIVED,
   LINK_GONE,
@@ -84,6 +86,13 @@ const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "app-record-changed"
     ? kind
     : undefined;
+
+/**
+ * What the engine said of a request that failed. One from before `FAULT_LINE` says "failed" alone,
+ * and may have kept a write all the same: only a read changed nothing.
+ */
+const saidOf = (reason: string, t: Request["t"]): string =>
+  reason !== "failed" ? reason : t === "read" ? FAULT_LINE : FAULT_UNKNOWN;
 
 /** What has become of a task a link is refused for, by the engine's own sentence for it. */
 export const linkStateOf = (reason: string): RefusedLinkState | undefined =>
@@ -400,7 +409,7 @@ export function createRequests(prefix: string, support: () => Support = () => ({
           frame.t === "result" && frame.kind === "week-limit" ? refusedWeekLimit(frame) : null;
         return entry.reject(
           new EngineRefusal(
-            frame.reason,
+            saidOf(frame.reason, entry.frame.t),
             taskId,
             linkStateOf(frame.reason),
             kind,

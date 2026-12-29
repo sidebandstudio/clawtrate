@@ -10,6 +10,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
   type AllowedAction,
+  type ReadScope,
   askKindOf,
   ASKS_HELD,
   isAboutOffers,
@@ -307,6 +308,8 @@ function allowedIn(row: Row): Pick<BotRow, "allowed" | "allowedAt"> {
   const kept = listOf<AllowedAction>(row.allowed_json).flatMap((action, n) =>
     action.kind === "tool" && isAboutOffers(action.tool) ? [] : [{ action, at: at[n] ?? null }],
   );
+  for (const item of listOf<{ action: AllowedAction; at: number | null }>(row.reads_json))
+    if (scopedRead(item.action)) kept.push(item);
   return { allowed: kept.map(({ action }) => action), allowedAt: kept.map((each) => each.at) };
 }
 
@@ -382,12 +385,16 @@ const ARRIVING = `(arrived IS NOT 1 AND source LIKE '${MACHINE_SOURCE}%' AND NOT
   SELECT 1 FROM machines_ended AS ended
   WHERE bots.source LIKE '${MACHINE_SOURCE}' || ended.id || ':%')) AS arriving`;
 
+// Keep scoped grants out of the list a previous engine displays and rewrites.
+const READ_KEY =
+  "'allowed-reads:' || bots.bot_sequence || ':' || bots.created_at || ':' || bots.id";
+
 /** A bot's usual columns. Reads that need its agent's list ask for it separately. */
 const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac, mac_view_only, mac_level_change,
   uses_profile, closed_to_json, rules_json, ask_first_json, allowed_json, allowed_at_json, kept_always_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev, instructions_rev, works_on, subscription_chosen, arrival_unconfirmed, arrived, ${ARRIVING}, runs_a_day, arrival_join,
   week_tokens, week_pause, week_until, week_told_at, week_told_tokens, week_skipped_at, week_skipped_tokens,
-  week_uncounted_at`;
+  week_uncounted_at, (SELECT value FROM meta WHERE key = ${READ_KEY}) AS reads_json`;
 
 /** A tool report, as `tools_json` keeps it. */
 export interface BotTools {
@@ -445,7 +452,25 @@ export function listBotRows(db: DatabaseSync, botsRoot?: string): BotRow[] {
     .map((row) => toBot(row, botsRoot));
 }
 
+const scopedRead = (
+  action: AllowedAction,
+): action is ReadScope & { on?: string; folderId?: string } =>
+  action.kind === "read_folder" || action.kind === "read_file";
+
 export const toShellBot = (row: BotRow): ShellBot => {
+  const allowed = row.allowed.filter((action) => !scopedRead(action));
+  const reads = row.allowed.flatMap((action, i) =>
+    scopedRead(action)
+      ? [
+          {
+            kind: action.kind,
+            path: action.path,
+            ...(action.on !== undefined && { on: action.on }),
+            at: row.allowedAt[i] ?? null,
+          },
+        ]
+      : [],
+  );
   const { id, name, label, picture, agent, model, effort, fast, permissions, subscription } = row;
   const { createdAt, status, failure, nameBy, previousName, renameId, commandsRev, pictureRev } =
     row;
@@ -479,13 +504,16 @@ export const toShellBot = (row: BotRow): ShellBot => {
           ),
         }),
     ...(row.askFirst.length > 0 && { askFirst: row.askFirst }),
-    ...(row.allowed.length === 0
+    ...(reads.length > 0 && { allowedReads: reads }),
+    ...(allowed.length === 0
       ? {}
       : {
-          allowed: row.allowed.map(({ on: _, ...action }) => action),
-          allowedAt: row.allowed.map((_, at) => row.allowedAt[at] ?? null),
-          ...(row.allowed.some(({ on }) => on !== undefined) && {
-            allowedOn: row.allowed.map(({ on }) => on ?? null),
+          allowed: allowed.map(({ on: _, ...action }) => action),
+          allowedAt: row.allowed.flatMap((each, at) =>
+            scopedRead(each) ? [] : [row.allowedAt[at] ?? null],
+          ),
+          ...(allowed.some(({ on }) => on !== undefined) && {
+            allowedOn: allowed.map(({ on }) => on ?? null),
           }),
         }),
     ...(row.keptAlways.length === 0 ? {} : { keptAlways: row.keptAlways }),
@@ -1776,6 +1804,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const allowing = "allowed" in payload;
       const allowed = allowing ? checkAllowed(payload.allowed, row.allowed) : [];
       if ("refused" in allowed) return { refused: allowed.refused };
+      // An older app sends the visible list back whole. It never saw the scoped reads.
+      if ("allowed" in command.payload)
+        for (const read of row.allowed.filter(scopedRead))
+          if (!allowed.some((entry) => sameAllowed(entry, read))) allowed.push(read);
       const kept = { kind: "bot.allowed", payload: { botId: row.id, allowed } };
       const recordOnly = [
         ...(ruling ? [ruled] : []),
@@ -2541,15 +2573,26 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     // One already on the list keeps its time; one just answered takes this event's.
     const before = toBot(row);
     const allowedAt = allowed.map((action) => {
-      const at = before.allowed.findIndex((each) => sameAllowed(each, action));
+      const at = before.allowed.findIndex(
+        (each) =>
+          sameAllowed(each, action) &&
+          (action.kind !== "read_folder" ||
+            (each.kind === "read_folder" && each.folderId === action.folderId)),
+      );
       return at === -1 ? event.occurredAt : (before.allowedAt[at] ?? null);
     });
     const kept = (list: unknown[]) => (list.length === 0 ? null : JSON.stringify(list));
     db.prepare("UPDATE bots SET allowed_json = ?, allowed_at_json = ? WHERE id = ?").run(
-      kept(allowed),
-      kept(allowedAt),
+      kept(allowed.filter((action) => !scopedRead(action))),
+      kept(allowedAt.filter((_, i) => !scopedRead(allowed[i]!))),
       botId,
     );
+    const key = `allowed-reads:${before.botSequence}:${before.createdAt}:${before.id}`;
+    const reads = allowed.flatMap((action, i) =>
+      scopedRead(action) ? [{ action, at: allowedAt[i] }] : [],
+    );
+    if (reads.length) writeMeta(db, key, JSON.stringify(reads));
+    else if (row.reads_json != null) db.prepare("DELETE FROM meta WHERE key = ?").run(key);
   },
   /** A `bot.update` naming `closedTo`, an id taken off a list, or the copy of a closed bot. */
   "bot.closed"(db, event) {
@@ -2691,6 +2734,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
          FROM bots WHERE id = ?
        ON CONFLICT (bot_id) DO UPDATE SET rev = excluded.rev`,
     ).run(id);
+    db.prepare(`DELETE FROM meta WHERE key = (SELECT ${READ_KEY} FROM bots WHERE id = ?)`).run(id);
     db.prepare("DELETE FROM bots WHERE id = ?").run(id);
     // It leaves its teams: a bot made later under its id is in none.
     leaveBotTeams(db, id);

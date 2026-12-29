@@ -444,7 +444,15 @@ describe("apps, against an engine", () => {
     expect(phone.reps()).toEqual([6]);
     other.hold.when = null;
     for (const { deliver } of other.hold.frames.splice(0)) deliver();
-    phone.session.retry();
+    // Delivering the change starts a fresh read. Try again waits for the comparison it shows.
+    await vi.waitFor(() => {
+      expect(app(other, appId)?.changed).toBe(2);
+      expect(phone.session.state.review).toMatchObject({
+        canRetry: true,
+        items: [{ now: { values: { reps: 6 } }, op: { set: { reps: 7 } } }],
+      });
+    });
+    phone.session.retry(phone.session.state);
     await vi.waitFor(() => expect(mac.reps()).toEqual([7]));
     await vi.waitFor(() => expect(phone.session.state.unsaved).toBe(0));
   });
