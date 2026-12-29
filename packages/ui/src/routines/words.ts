@@ -1,6 +1,7 @@
 import type { Bot, ConnectionState, Routine } from "@clawtrate/core";
 import {
   fullWhen,
+  otherZone,
   routineZone,
   scheduleWords,
   viewerZone,
@@ -102,6 +103,31 @@ export const zoneOf = (routine: Pick<Routine, "schedule">) =>
 /** "today at 8:00 AM", "Dec 15 at 8:00 AM", in `tz`. */
 const whenAt = (ms: number, now: number, tz: string) =>
   when(ms, now, tz).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1");
+
+/** `whenAt` in the routine's zone, named where it isn't the viewer's. */
+export function ownWhen(ms: number, now: number, routine: Routine): string {
+  return [whenAt(ms, now, zoneOf(routine)), otherZone(routine)].filter(Boolean).join(" ");
+}
+
+/** Two runs of a routine with one time of day are at least this far apart, as the clocks change. */
+const RUNS_APART_MS = 23 * 60 * 60_000;
+
+/**
+ * A one-time routine turns off after a miss. Pausing a repeating one hides its old miss.
+ * The engine names one time it was due and when it found nothing had run since. Where another run
+ * could have been due in between, both times are said, and no other time is made up.
+ */
+export function missedWords(routine: Routine, now: number): string | null {
+  if (routine.lastSkip !== "missed" || !(routine.enabled || routine.schedule.kind === "at"))
+    return null;
+  // An engine from before it kept the time names none.
+  const { lastDueAt: due, lastRunAt: found, schedule } = routine;
+  if (due === undefined) return "Missed its last run.";
+  const onceADay = schedule.kind !== "cron" || !scheduleWords(schedule).written;
+  if (found === null || found <= due || (onceADay && found - due < RUNS_APART_MS))
+    return `Didn't run ${ownWhen(due, now, routine)}.`;
+  return `Didn't run between ${whenAt(due, now, zoneOf(routine))} and ${ownWhen(found, now, routine)}.`;
+}
 
 /**
  * When a routine runs next, for a list or a sentence that says no schedule: "tomorrow at 8:15 AM",

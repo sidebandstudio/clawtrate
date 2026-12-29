@@ -97,6 +97,24 @@ describe("asking", () => {
     expect(asks("cat notes.md", said)?.action).not.toHaveProperty("folder");
   });
 
+  it("#6653: the list names a read outside the bot's folder over the bot's words", () => {
+    const record = testRecord();
+    const said = { reason: "Read the notes", botReason: true };
+    for (const [command, folder, title] of [
+      [String.raw`cat "D:\Public\example.txt"`, ".", String.raw`Run cat “D:\Public\example.txt”?`],
+      [
+        "cd /work/other && ls && cat /work/fern/notes.md",
+        "/work/fern",
+        "Run ls /work/other and 1 more?",
+      ],
+    ] as const) {
+      const taskId = newTask(record);
+      const action = { kind: "command", command, folder, ...said };
+      request(record, started(record, taskId), "a", "approval", command, action);
+      expect(listed(record, taskId)?.asking?.title).toBe(title);
+    }
+  });
+
   it("#3783: the task list looks up open requests without scanning past answers", () => {
     const path = recordPath();
     const record = testRecord(path);

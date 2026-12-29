@@ -14,7 +14,7 @@ import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, followDraft, keepTakenBack } from "../src/Composer.tsx";
 import { sayWhy, whyBack } from "../src/draft-why.ts";
-import { readDraft } from "../src/kept-drafts.ts";
+import { ENTRY, entryOf, entryValue, readDraft } from "../src/kept-drafts.ts";
 import {
   earlierWords,
   mayGo,
@@ -38,7 +38,16 @@ const kept = () => [...storage.values()].join();
 /** The words kept as a draft, and those of messages that are on their way or wait for the box. */
 const under = (start: string) =>
   [...storage].flatMap(([name, value]) => (name.startsWith(start) ? [value] : [])).join();
-const draft = () => under("clawtrate.draft.");
+const draft = () =>
+  [...storage]
+    .flatMap(([name, value]) =>
+      name.startsWith(ENTRY)
+        ? [entryOf(value).words]
+        : name.startsWith("clawtrate.draft.")
+          ? [value]
+          : [],
+    )
+    .join();
 const sends = () => under("clawtrate.draft-sending.");
 /** Another chat of the engine's, which a message can link. */
 const LISTED: ThreadLinks = {
@@ -243,7 +252,7 @@ async function box(
     /** Whether the line that a question waits stands over the box too. */
     asksAbove: () => found("needs-you") !== undefined,
     /** Another window of the app writes the chat's draft. */
-    elsewhere: (words: string) => void storage.set(`clawtrate.draft.${home}`, words),
+    elsewhere: (words: string) => void storage.set(ENTRY + home, entryValue(words, null)),
     /** The chat is left and opened again, as it is now. */
     async reopen() {
       await act(() => tree.unmount());
@@ -732,7 +741,8 @@ const ALIKE = [
   ["ok", "book a table, ok"],
 ] as const;
 /** The message is all that is kept. */
-const onlyKept = (message: string) => expect([...storage.values()].join("\n")).toBe(message);
+const onlyKept = (message: string) =>
+  expect([...storage.values()].join("\n")).toBe(entryValue(message, null));
 
 it("#4124: a message that comes back while a secret is typed stays whole", async () => {
   for (const engine of [true, false])
@@ -892,7 +902,7 @@ it("#4124: a secret answer refused once a message was begun stands alone in the 
   await on.type(BEGUN);
   expect(draft()).toBe(BEGUN);
   await on.refuse();
-  expect([on.value(), on.says(), kept()]).toEqual([KEY, CLOSED, BEGUN]);
+  expect([on.value(), on.says(), kept()]).toEqual([KEY, CLOSED, entryValue(BEGUN, null)]);
   await on.clear();
   expect([on.value(), on.says(), draft()]).toEqual([BEGUN, null, BEGUN]);
   await on.end();

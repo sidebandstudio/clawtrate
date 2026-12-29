@@ -780,7 +780,14 @@ export const RUN: Bound = flagged<Run>()({
   recovery: runRecovery,
   anchorKeyed: FLAG,
   retryFiles: ENUM,
-  atReset: object<NonNullable<Run["atReset"]>>()({ at: NUMBER, state: ENUM }),
+  atReset: object<NonNullable<Run["atReset"]>>()({
+    at: NUMBER,
+    state: ENUM,
+    week: object<NonNullable<NonNullable<Run["atReset"]>["week"]>>()({
+      tokens: NUMBER,
+      resetsAt: NUMBER,
+    }),
+  }),
   retryGatewayChanged: FLAG,
   computerUseGatewayChanged: FLAG,
   computerUseReadback: ENUM,
@@ -2227,6 +2234,7 @@ const limitWindow = object<LimitWindow>()({
   usedPercent: NUMBER,
   resetAt: NUMBER,
   readAt: NUMBER,
+  readAtShared: FLAG,
 });
 const providerLimit = object<ProviderLimit>()({
   provider: usageId,
@@ -2546,6 +2554,7 @@ const routine = object<Routine>()({
   lastTurn: ENUM,
   waitsFor: ID,
   waitingSessionKey: ID,
+  waitingOnHelper: FLAG,
   madeBy: ENUM,
   pausedReason: ENUM,
   unconfirmedTeam: FLAG,

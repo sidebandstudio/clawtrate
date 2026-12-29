@@ -2032,6 +2032,11 @@ export interface TurnRetry {
   subscriptionId: string;
   state: "scheduled" | "queued" | "cancelled";
   why?: RetryWhy;
+  /**
+   * With `not-runnable`, when it was its bot's weekly limit that refused the message at its time:
+   * that limit, and when new work can start. An app from before shows the `why` alone.
+   */
+  week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
   retryTurnId?: string;
 }
 

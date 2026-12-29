@@ -67,6 +67,7 @@ import { WorkLinksContext, type WorkLinks } from "../work/links.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
+import { WaitingChat } from "./WaitingChat.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
 import { STARTED_BY_HAND, History } from "./History.tsx";
 import { RunNow } from "./RunNow.tsx";
@@ -560,7 +561,11 @@ function Page({
                     <ChevronIcon className="icon r-chevron" />
                   </button>
                   {run.waiting && run.sessionKey && (
-                    <OpenChat waiting onClick={() => onOpenTask(routine.botId, run.sessionKey!)} />
+                    <WaitingChat
+                      botId={run.waitingSessionKey ? null : routine.botId}
+                      taskKey={run.waitingSessionKey ?? run.sessionKey}
+                      onOpenTask={onOpenTask}
+                    />
                   )}
                 </li>
               );
@@ -661,7 +666,9 @@ function RunView({
   const chatState =
     key === null ? null : { key, mark: task?.unreadMarker ?? null, unread: !!task?.unread };
   const read = useReadRun(chatState, first, readIt, connected, reading);
-  const waiting = read.status === "ready" && read.value.status === "kept" && read.value.waiting;
+  const direct = read.status === "ready" && read.value.status === "kept" && read.value.waiting;
+  const helper = !direct && run.turn === "running" && run.waiting && run.waitingSessionKey;
+  const waiting = direct || !!helper;
   const chat = key !== null && (
     <OpenChat waiting={!!waiting} onClick={() => onOpenTask(routine.botId, key)} />
   );
@@ -688,7 +695,7 @@ function RunView({
       {waiting && (
         <div className="r-run-status" role="status">
           <strong>Waiting for you</strong>
-          {chat}
+          {helper ? <WaitingChat botId={null} taskKey={helper} onOpenTask={onOpenTask} /> : chat}
         </div>
       )}
       {unsent ? (

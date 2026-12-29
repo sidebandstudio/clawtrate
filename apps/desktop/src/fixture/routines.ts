@@ -263,6 +263,8 @@ export function fixtureRoutineList(now: number, params: RoutineParams): Routine[
       text: "Summarise the notes I added yesterday, and list anything I need to answer today.",
       nextRunAt: nextWeekday8(now),
       lastRunAt: lastDigest,
+      // As long as its run took (`run`).
+      lastEndedAt: lastDigest + 2_600,
       lastStatus: "ok",
       runningAt: params.state === "running" ? now - 2 * MINUTE : null,
     }),

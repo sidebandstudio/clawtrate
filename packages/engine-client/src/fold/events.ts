@@ -980,6 +980,9 @@ export const PROJECT: Record<string, Projector> = {
     retryNow(record, event, {
       state: "cancelled",
       why: text(event.payload, "why") as RetryWhy,
+      ...(event.payload.week !== undefined && {
+        week: event.payload.week as NonNullable<TurnRetry["week"]>,
+      }),
     }),
   "turn.cancelled"(record, event) {
     const turnId = text(event.payload, "turnId");

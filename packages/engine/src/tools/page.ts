@@ -149,6 +149,7 @@ export const previewPage = defineTool({
         check: values.check ?? "",
       },
       context.signal,
+      context.log,
     );
   },
 });

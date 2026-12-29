@@ -21,6 +21,7 @@ import { CHANGED_SINCE } from "./refusals.ts";
 import { running } from "./runnable.ts";
 import { RunReviewCard, useRunReview } from "./RunReview.tsx";
 import { runOutcome } from "./schedule.ts";
+import { WaitingChat } from "./WaitingChat.tsx";
 import { newRunWords, RUN_CHATS } from "./words.ts";
 
 const NO_TASKS: readonly Task[] = [];
@@ -49,12 +50,13 @@ const ended = (run: RoutineRun) =>
  * What the record says of the run `runId`, in the words its row in Runs has, and announced once it
  * ends or waits for the person. Null without that very run's record: another run's is never told as
  * its own. An ending, once read, stays; anything else is told only while its next read is on its way.
+ * `helper`: the chat of the bot it asked, while that is what waits for the person.
  */
 function useNewRun(
   runs: Read<RoutineRuns> | undefined,
   runId: string | null,
   announce: (text: string) => void,
-): string | null {
+): { words: string; helper: string | undefined } | null {
   const { workMachines } = useClawtrateState();
   const [last, setLast] = useState<RoutineRun | null>(null);
   const found =
@@ -72,10 +74,15 @@ function useNewRun(
   useEffect(() => {
     if (told !== null) announce(told);
   }, [told, announce]);
-  return words;
+  return words === null
+    ? null
+    : { words, helper: run?.waiting ? run.waitingSessionKey : undefined };
 }
 
-/** A run its press started, as Routines says it, with the chat it is in when that isn't this one. */
+/**
+ * A run its press started, as Routines says it, with the chat it is in when that isn't this one, or
+ * the one of its helper's that waits for the person, wherever the run is.
+ */
 function StartedRun({
   routine,
   started,
@@ -87,7 +94,7 @@ function StartedRun({
   routine: Routine;
   started: Started;
   /** What that run's own record says of it (`useNewRun`). */
-  recorded: string | null;
+  recorded: ReturnType<typeof useNewRun>;
   chat: string | undefined;
   /** On the failed run's page, which has the way to that run's chat too: each says whose it is. */
   onPage: boolean;
@@ -98,7 +105,7 @@ function StartedRun({
     : routine.lastRunAt === started.last.lastRunAt && routine.lastStatus === started.last.lastStatus
       ? "Queued"
       : null;
-  const said = recorded ?? (now && `${now} ${routine.name}`);
+  const said = recorded?.words ?? (now && `${now} ${routine.name}`);
   const elsewhere = onOpen && chat !== undefined;
   if (!said && !elsewhere) return null;
   return (
@@ -107,7 +114,9 @@ function StartedRun({
       data-testid="missed-run-started"
     >
       {said}
-      {elsewhere && (
+      {onOpen && recorded?.helper ? (
+        <WaitingChat botId={null} taskKey={recorded.helper} onOpenTask={onOpen} />
+      ) : elsewhere ? (
         <button
           type="button"
           className={onPage ? "button" : "button engine-line-run"}
@@ -117,7 +126,7 @@ function StartedRun({
         >
           {onPage ? RUN_CHATS.started : "Open chat"}
         </button>
-      )}
+      ) : null}
     </p>
   );
 }

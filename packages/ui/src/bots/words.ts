@@ -1,7 +1,7 @@
 // The words the account screens use (docs/design/bots.md, sections 4 to 11),
 // from the engine's state. Pure functions; nothing here reads the gateway.
 
-import { asksNotYetLine } from "@clawtrate/engine/ask-words";
+import { asksAboutCommands, asksNotYetLine } from "@clawtrate/engine/ask-words";
 import { PLAN_SERVICES } from "@clawtrate/engine/subscription-name";
 import {
   accountWord,
@@ -46,8 +46,12 @@ export const worksFreeLine = (computer: string | undefined): string =>
     computer && computer !== "this computer" ? computer : "the computer this bot runs on"
   } without checking with you.`;
 
-export const askFirstLine = (name: string): string =>
-  `${name} asks you before it changes anything or runs a command that changes something.`;
+/**
+ * What a bot on `agent` asks about while Ask before changes is on. `isNew`: it isn't made yet. With
+ * no agent given, only what every agent asks about.
+ */
+export const askFirstLine = (name: string, agent?: string | null, isNew = false): string =>
+  `${name} asks you before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
 /** The same line with the switch off. */
 export const neverAsksLine = (name: string): string =>
   `${name} can change or delete files and run commands without checking with you.`;
