@@ -2,13 +2,8 @@
 // one is made anew, and what lasts when the last place goes.
 import type { AppSource, BridgeCommand, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  drawApp,
-  forgetAppWrites,
-  openAlready,
-  openApp,
-  pendingAppWrites,
-} from "../src/apps/open-apps.ts";
+import { drawApp, openAlready, openApp, pendingAppWrites } from "../src/apps/open-apps.ts";
+import { forgetAppWrites } from "../src/kept-drafts.ts";
 
 const kept = new Map<string, string>();
 Object.assign(globalThis, {

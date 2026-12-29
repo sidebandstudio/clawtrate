@@ -13,9 +13,9 @@ import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 import { BackIcon, CloseIcon } from "../icons.tsx";
+import { forgetAppWrites } from "../kept-drafts.ts";
 import { browserDownload, hostSave } from "../work/download.ts";
 import { AppTile } from "./AppTile.tsx";
-import { forgetAppWrites } from "./open-apps.ts";
 import { activityValue, entryFacts } from "./words.ts";
 
 export type HistoryPage = "Designs" | "What changed" | "Export" | "Recently deleted";
