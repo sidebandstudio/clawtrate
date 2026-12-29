@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RunLimit, RunsUsedLine } from "../src/bots/RunLimit.tsx";
+import { TellInRail } from "../src/newest-change.ts";
 import { runsUsedWords } from "../src/bots/run-limit-words.ts";
 import { requestBotSettings, settlement } from "../src/bots/settings-request.ts";
 import type * as SettingsRequest from "../src/bots/settings-request.ts";
@@ -51,7 +52,9 @@ async function card(runsADay: number | null, admin = true) {
   let used = 7;
   let resetsAt = MIDNIGHT;
   const read = vi.fn<() => Promise<BotRuns>>(() => Promise.resolve({ runsADay, used, resetsAt }));
+  const told: string[] = [];
   const props = {
+    botId: "otto",
     name: "Otto",
     runsADay,
     admin,
@@ -63,8 +66,11 @@ async function card(runsADay: number | null, admin = true) {
         saves.push({ to, answer, refuse: (words) => reject(new Error(words)) }),
       ),
   };
+  const tell = ({ text }: { text: string }) => void told.push(text);
+  const drawn = () =>
+    createElement(TellInRail.Provider, { value: tell }, createElement(RunLimit, props));
   await act(() => {
-    tree = create(createElement(RunLimit, props));
+    tree = create(drawn());
   });
   const find = (test: (node: Instance) => boolean) => tree!.root.findAll(test)[0];
   const toggle = () => find((node) => node.props.role === "switch")!;
@@ -72,6 +78,9 @@ async function card(runsADay: number | null, admin = true) {
   const text = (node: Instance | undefined) => [node?.props.children].flat().join("");
   return {
     saves,
+    told,
+    /** The person goes to another page. */
+    away: () => act(() => tree!.update(createElement("div"))),
     read,
     field,
     toggle,
@@ -81,7 +90,10 @@ async function card(runsADay: number | null, admin = true) {
       resetsAt += 24 * HOUR;
     },
     draw: (more: Partial<typeof props>) =>
-      act(() => tree!.update(createElement(RunLimit, Object.assign(props, more)))),
+      act(() => {
+        Object.assign(props, more);
+        tree!.update(drawn());
+      }),
     press: () => act(() => (toggle().props.onClick as () => void)()),
     type: (value: string) =>
       act(() => (field()!.props.onChange as (event: unknown) => void)({ target: { value } })),
@@ -179,6 +191,78 @@ describe("a bot's daily run limit in its settings", () => {
     await e.answer(() => e.saves[0]!.refuse("That bot does not exist."));
     expect(e.error()).toBe("That bot does not exist.");
     expect(e.toggle().props["aria-checked"]).toBe(true);
+  });
+
+  it("#7306: a number that isn't saved stays in its field with why, and Escape puts the saved one back", async () => {
+    const e = await card(20);
+    await e.type("30");
+    await e.key("Enter");
+    expect(e.field()!.props.value).toBe("30");
+    await e.answer(() => e.saves[0]!.refuse("No room."));
+    expect(e.field()!.props.value).toBe("30");
+    expect(e.error()).toBe("No room.");
+    // Entered again, it is tried again.
+    await e.key("Enter");
+    expect(e.saves.map(({ to }) => to)).toEqual([30, 30]);
+    expect(e.error()).toBe("");
+    await e.answer(() => e.saves[1]!.refuse("No room."));
+    await e.key("Escape");
+    expect(e.field()!.props.value).toBe("20");
+    expect(e.error()).toBe("");
+    expect(e.told).toEqual([]);
+  });
+
+  it("#7306: a number typed since stays as it is when the one before isn't saved", async () => {
+    const e = await card(20);
+    await e.type("30");
+    await e.key("Enter");
+    await e.type("4");
+    await e.answer(() => e.saves[0]!.refuse("No room."));
+    expect(e.field()!.props.value).toBe("4");
+  });
+
+  it.each([
+    ["before", [0, 1]],
+    ["after", [1, 0]],
+  ])(
+    "#7306: turned off right after a number, the number's failure %s that is saved says nothing",
+    async (_, order) => {
+      const e = await card(20);
+      await e.type("30");
+      await e.leave();
+      await e.press();
+      for (const at of order) {
+        const { answer, refuse } = e.saves[at]!;
+        await e.answer(at === 0 ? () => refuse("No room.") : answer);
+        if (at === 1) await e.draw({ runsADay: null });
+      }
+      expect(e.toggle().props["aria-checked"]).toBe(false);
+      expect(e.error()).toBe("");
+      expect(e.told).toEqual([]);
+    },
+  );
+
+  it("#7306: a change that fails once the person is on another page is told there, but for one a later change replaced", async () => {
+    const e = await card(20);
+    await e.type("30");
+    await e.leave();
+    await e.away();
+    await e.answer(() => e.saves[0]!.refuse("No room."));
+    expect(e.told).toEqual(["Couldn't change Otto's daily run limit. No room."]);
+
+    await e.draw({});
+    await e.type("40");
+    await e.leave();
+    await e.away();
+    // Back on it, another number is typed before the first is answered.
+    await e.draw({});
+    await e.type("50");
+    await e.leave();
+    await e.answer(() => e.saves[1]!.refuse("No room."));
+    expect(e.error()).toBe("");
+    await e.answer(e.saves[2]!.answer);
+    expect(e.saves.map(({ to }) => to)).toEqual([30, 40, 50]);
+    expect(e.told).toHaveLength(1);
   });
 
   it("#4319: the count is read again after a run and when the next day starts, and is amber at the limit", async () => {

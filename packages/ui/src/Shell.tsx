@@ -83,6 +83,7 @@ import {
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
 import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
+import { TellInRail } from "./newest-change.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import { useChatCovered } from "./open-over-window.ts";
 import type { NeedsYouRow } from "./needs-you/words.ts";
@@ -2962,7 +2963,7 @@ export function Shell({
     );
 
   return (
-    <>
+    <TellInRail.Provider value={themeNotice.tell}>
       <div
         className="shell"
         data-notice-slot={noticeSlot || undefined}
@@ -3663,6 +3664,6 @@ export function Shell({
           </SettingsSlotsContext.Provider>
         )}
       </div>
-    </>
+    </TellInRail.Provider>
   );
 }

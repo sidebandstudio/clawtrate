@@ -8,6 +8,7 @@ import { TimerIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { machineName } from "../format.ts";
 import { ABOUT_YOU } from "../memory/memory-groups.ts";
+import { useNewestChange } from "../newest-change.ts";
 import { unmarkedChangeWords } from "../others-chat-words.ts";
 import { ABOUT_YOU_ROW_LINE, factsWord } from "./AboutYouPage.tsx";
 import { AboutYouIcon } from "./page-icons.tsx";
@@ -67,8 +68,13 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   const minutes = state.turnLimitMinutes ?? 50;
   // On the engine the limit is the engine's, for every turn whichever device started it.
   const engine = state.connection.engine === true;
+  // While a change goes, what was typed last shows; then what is so.
+  const [going, setGoing] = useState<{ to: number } | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, change } = useNewestChange(
+    "turn-limit",
+    "change how long a reply may run",
+  );
   // With a team it is the owner's to change: anyone else is shown it, and whose it is. A device
   // nobody marked is shown how to mark it.
   const { onlyReads } = state.connection;
@@ -83,10 +89,17 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
     }
     setError(null);
     setDraft(null);
-    if (next === minutes) return;
-    void send({ type: "setTurnLimit", minutes: next }).then(
-      () => announce(`Replies stop after ${next} minutes`),
-      (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)),
+    if (next === (going?.to ?? minutes)) return;
+    const mine = { to: next };
+    setGoing(mine);
+    change(
+      async () => {
+        await send({ type: "setTurnLimit", minutes: next });
+        announce(`Replies stop after ${next} minutes`);
+      },
+      () => setGoing((held) => (held === mine ? null : held)),
+      // What was typed stays with its error, but for a number typed since.
+      () => setDraft((typed) => typed ?? draft),
     );
   };
   return (
@@ -126,7 +139,7 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
               min={1}
               max={1440}
               step={1}
-              value={draft ?? String(minutes)}
+              value={draft ?? String(going?.to ?? minutes)}
               data-testid="turn-limit"
               // Its unit is part of its name: "minutes" beside it is hidden from a screen reader.
               aria-labelledby="turn-limit-label turn-limit-unit"
