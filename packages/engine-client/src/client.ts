@@ -648,6 +648,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         ? options.device.token
         : null;
   let pair = "pair" in options ? options.pair : null;
+  let pairing = "device" in options ? { pairingId: options.device.id } : {};
   /** An engine from before the wait refused `waits` or `here` in a hello: a code is given without. */
   let plainHello = false;
   /** Whether the socket in use said `waits`, and `here`, in its hello. */
@@ -658,7 +659,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let joinWaiting = false;
   /** Whether this client speaks for a device session, not the owner. */
   const device = !("credential" in options);
-  const store = createStore<ClawtrateState>(initialState);
+  const initialConnection = () => ({ ...initialState.connection, ...pairing });
+  const store = createStore<ClawtrateState>({ ...initialState, connection: initialConnection() });
   const makeHide = (secret: string | null) =>
     secret ? (text: string) => withoutOwn(text, secret) : (text: string) => text;
   let hideOwn = makeHide(credential);
@@ -1038,6 +1040,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       case "welcome": {
         if (pair !== null && frame.device !== undefined && "pair" in options) {
           pair = null;
+          pairing = { pairingId: frame.device.id };
           credential = frame.device.token;
           hideOwn = makeHide(credential);
           options.onPaired({ ...frame.device });
@@ -1117,7 +1120,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           const { join: _waited, needsUnreadMark: _older, ...was } = state.connection;
           return {
             ...state,
-            connection: welcomed(was, frame, clock.now(), fileLimits, shown, here === false),
+            connection: {
+              ...welcomed(was, frame, clock.now(), fileLimits, shown, here === false),
+              ...pairing,
+            },
             transcripts,
           };
         });
@@ -1897,7 +1903,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       address = url;
       attempt = 0;
       // A wait for a yes belongs to the dial it came on.
-      const { join: _waited, ...was } = (fresh ? initialState : store.get()).connection;
+      const { join: _waited, ...was } = fresh ? initialConnection() : store.get().connection;
       update((state) => ({
         ...(fresh ? { ...initialState, transcripts: openTranscripts() } : state),
         connection: {
@@ -1954,7 +1960,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       update(() => ({
         ...initialState,
         transcripts: openTranscripts(),
-        connection: { ...initialState.connection, status: "disconnected", target: target + 1 },
+        connection: { ...initialConnection(), status: "disconnected", target: target + 1 },
       }));
     },
     stop() {

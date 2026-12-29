@@ -928,7 +928,16 @@ export function Shell({
   useEffect(
     () => forgetRemovedSheets(read),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Only as what it reads changes.
-    [read.connection.gatewayId, allRead, read.bots, teamsRead, routinesRead.removed],
+    [
+      read.connection.gatewayId,
+      read.connection.status,
+      read.connection.saved,
+      read.connection.hello,
+      allRead,
+      read.bots,
+      teamsRead,
+      routinesRead,
+    ],
   );
   const offersOn = offerScope(state.connection);
   useEffect(() => {

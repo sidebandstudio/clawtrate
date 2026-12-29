@@ -181,7 +181,7 @@ const sorted = (days: Iterable<number>) =>
   [...new Set([...days].map((day) => day % 7))].sort((a, b) => a - b);
 
 /** Whether `tz` names a time zone this device knows (an IANA name such as "Europe/London"). */
-function knownZone(tz: string): boolean {
+export function knownZone(tz: string): boolean {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
     return true;
