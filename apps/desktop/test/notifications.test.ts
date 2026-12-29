@@ -219,6 +219,7 @@ async function host(
     homes?: Parameters<typeof startNotifications>[0]["homes"];
     ownEngine?: string;
     openedWith?: string;
+    initial?: NoticeState;
   } = {},
 ) {
   const clock = { at: options.at ?? CLOCK };
@@ -228,7 +229,7 @@ async function host(
   const written: string[] = [];
   let chosen = 0;
   // The engine's state as it is now: the last one the host was given.
-  let now = state([]);
+  let now = options.initial ?? state([]);
   const notifications = startNotifications({
     system: options.system ?? {
       show(text, events) {
@@ -2838,6 +2839,38 @@ describe("notifications across launches on macOS", () => {
       expect(app.chosen()).toBe(1);
       expect(app.armed()).toEqual([]);
     }
+  });
+
+  it.each([true, false])(
+    "#7279: launching from an answered question leaves the chat alone even if another waits (already read: %s)",
+    async (read) => {
+      const center = notificationCenter();
+      const first = await launch(center);
+      ask(first);
+      center.end(first.notifications.stop());
+      const openedWith = center.click(QUESTION);
+      const answered = state([{ ...askingFor(A, "q2"), openRequests: ["q2"] }]);
+      const app = await launch(center, { openedWith, initial: read ? answered : unread() });
+      expect(app.chosen()).toBe(0);
+      app.notifications.update(answered, false);
+      expect(app.chosen()).toBe(0);
+      expect(app.notifications.take()).toBeNull();
+    },
+  );
+
+  it("#7279: an answer after launch but before the window takes the notification cancels the opening", async () => {
+    const center = notificationCenter();
+    const first = await launch(center);
+    ask(first);
+    center.end(first.notifications.stop());
+    const app = await launch(center, {
+      openedWith: center.click(QUESTION),
+      initial: unread(),
+    });
+    app.notifications.update(state([askingFor(A, "q1")]), false);
+    expect(app.chosen()).toBe(1);
+    app.notifications.update(state([ended(A)]), false);
+    expect(app.notifications.take()).toBeNull();
   });
 
   it("#3938: the notification the app was opened with opens its request", async () => {

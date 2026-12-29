@@ -787,8 +787,12 @@ export function startNotifications(options: {
   };
   const chooseOnceRead = (notice: RequestNotice) => {
     if (stopped) return;
-    if (canOpen(notice)) return choose(targetOf(notice), notice.homeId);
     dropChoice();
+    if (canOpen(notice)) {
+      const state = stateOf(notice);
+      if (state && !requestSettled(notice, state)) choose(targetOf(notice), notice.homeId);
+      return;
+    }
     waitingChoice = { notice, timer: options.setTimer(dropChoice, MAX_CHOICE_WAIT_MS) };
   };
   const openWaitingChoice = () => {
@@ -1611,6 +1615,7 @@ export function startNotifications(options: {
       pending = null;
       const state = options.current();
       if (homeId && state.botHomeId !== homeId) return null;
+      if (mac && requestSettled(target, state)) return null;
       return noticeStillOpens(target, state) ? target : null;
     },
     /**
