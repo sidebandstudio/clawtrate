@@ -266,9 +266,12 @@ export function Editor({
   // ones. With the fields it was edited from, so only what the person changed is restored.
   const [mine, setMine] = useState<Mine | null>(left?.mine ?? null);
   const [gateway, setGateway] = useState(connection.gatewayId);
-  // The host's target as the editor opened: a Connect, Disconnect or switch since refuses a save.
+  // An SSH reconnect can give the same engine a new target. Never follow another engine.
   const [openedTarget] = useState(connection.target);
-  const stamp = { gatewayId: gateway, target: openedTarget };
+  const stamp = {
+    gatewayId: gateway,
+    target: gateway !== null && connection.gatewayId === gateway ? connection.target : openedTarget,
+  };
   // The hello that was current when the editor opened: a later one is another
   // connection, whose identity cannot be told from this draft's gateway's.
   const [openedAt] = useState(connection.connectedAt);
@@ -333,7 +336,14 @@ export function Editor({
   // Save pressed before the chat was looked at: with nothing new found it goes on, else the person
   // sees the files first. It stands for this very draft, here and now (`endsPress`).
   const [pressed, setPressed] = useState<Pressed | "look" | null>(null);
-  const pressedOn = JSON.stringify([mode.mode, id, fileChat, gateway, connection.connectedAt]);
+  const pressedOn = JSON.stringify([
+    mode.mode,
+    id,
+    fileChat,
+    stamp.target,
+    gateway,
+    connection.connectedAt,
+  ]);
   const [adding, setAdding] = useState(false);
   const problemsAt = (at: number, asNew: boolean): Problems => {
     const file = filesProblem(files, asNew);

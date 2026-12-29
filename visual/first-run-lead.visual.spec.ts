@@ -3,7 +3,7 @@
 // its agents' rows are given in the order a setup brings them.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState, EngineAgent } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, picture, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, picture, SIZES, THEMES } from "./fixture.ts";
 
 const row = (
   agent: EngineAgent["agent"],
@@ -120,3 +120,75 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await asked()).toEqual(["signInAgent", "stopAgentSignIn"]);
     });
   });
+
+for (const size of [
+  { name: "900", width: 900, height: 560 },
+  ...SIZES.filter(({ phone }) => phone),
+])
+  for (const theme of THEMES)
+    test.describe(`First setup at ${size.name} in ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test(`#6452: the first agent replaces the introduction and the setup button stays in view (${theme}, ${size.name})`, async ({
+        page,
+      }) => {
+        await openFixture(page, "scene=first-bot&access=admin&accounts=none", theme);
+        await agents(page, [row("claude", "ready"), row("codex", "ready")]);
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => {
+            const { gatewayId, target, connectedAt } = state.connection;
+            return {
+              ...state,
+              accounts: {
+                ...state.accounts,
+                status: "ready",
+                modelsStatus: "ready",
+                readOn: { gatewayId, target, connectedAt },
+                accounts: ["claude", "codex"].map((provider) => ({
+                  id: `${provider}:${provider}`,
+                  provider,
+                  label: null,
+                  type: null,
+                  status: "ok",
+                  expiresAt: null,
+                  kind: "subscription" as const,
+                  made: null,
+                  keptBy: null,
+                  logoutSupported: false,
+                  plan: provider === "claude" ? "max" : "plus",
+                })),
+                models: ["claude", "codex"].map((provider) => ({
+                  provider,
+                  id: "default",
+                  name: null,
+                  available: true,
+                  levels: [],
+                  defaultLevel: null,
+                })),
+              },
+            };
+          });
+        });
+        const shown = page.getByTestId("first-run");
+        const line = shown.locator(".fr-hero > p");
+        await expect(line).toHaveText(
+          "Your first bot runs on Claude Code, with Claude Max. Clawtrate keeps its chats on this Mac.",
+        );
+        await expect(line).toBeInViewport({ ratio: 1 });
+        await expect(shown.getByRole("button", { name: "Set up your first bot" })).toBeInViewport({
+          ratio: 1,
+        });
+        await picture(shown, `engine-first-run-answer-${theme}-${size.name}.png`);
+        if (size.name === "900")
+          expect(
+            await line.evaluate((node) =>
+              Math.round(
+                node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight),
+              ),
+            ),
+          ).toBeLessThanOrEqual(2);
+      });
+    });

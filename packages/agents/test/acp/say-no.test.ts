@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { RequestEvent } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
+import { OpenAsks, permissionAsk } from "../../src/acp/asks.ts";
 import { COPILOT } from "../../src/acp/copilot.ts";
 import { KIRO } from "../../src/acp/kiro.ts";
 import type { AcpAgent } from "../../src/acp/launch.ts";
@@ -111,7 +112,7 @@ it("#6832: options that aren't one yes and one no stay the agent's own, and no o
       .of("request")
       .at(-1)!
       .options.map(({ id }) => id),
-  ).toEqual(["once", "decline", "reject"]);
+  ).toEqual(["once", "decline:choice", "reject"]);
   void acp.ask("session/request_permission", asks("c2"), 2);
   await flush();
   for (const optionId of ["once", "reject", "always", "constructor", "allow_always"])
@@ -122,6 +123,23 @@ it("#6832: options that aren't one yes and one no stay the agent's own, and no o
   await session.respond({ requestId: "acp:1", answer: { optionId: "reject" } });
   expect(acp.sent.at(-1)).toMatchObject({ id: 1, result: selected("reject") });
   expect(asked.at(-1)).toEqual([REPLY, WORDS]);
+});
+
+const ALWAYS = { optionId: "always", name: "Always", kind: "allow_always" };
+const NEVER = { optionId: "never", name: "Never", kind: "reject_always" };
+it.each<[string, (typeof ONCE)[], unknown]>([
+  ["its no for this once", [ONCE, ALWAYS, NEVER, REJECT], selected("reject")],
+  ["no answer when its only no is for good", [ONCE, NEVER], CANCELLED],
+  ["no answer when a yes has a no's id", [ONCE, { ...ALWAYS, optionId: "decline" }], CANCELLED],
+  ["no answer when a no for good has it", [ONCE, { ...NEVER, optionId: "decline" }], CANCELLED],
+])("#5890: closing a permission with an agent's own options sends %s", (_, options, sent) => {
+  const open = new OpenAsks();
+  const ask = permissionAsk(asks("c1", options), "OpenCode");
+  const [asked] = open.add(1, ask, "t1");
+  expect(asked!.options.map(({ label }) => label)).toEqual(options.map(({ name }) => name));
+  const { event, reply } = open.answer("acp:1", { optionId: "decline" });
+  expect([event.status, reply]).toEqual(["answered", { id: 1, result: sent }]);
+  expect(open.waitsOn("c1")).toBe(false);
 });
 
 it("#6832: a yes and a no under one id can't be told apart, so only a no is offered", async () => {
