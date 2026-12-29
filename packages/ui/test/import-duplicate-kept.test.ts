@@ -40,7 +40,7 @@ const OTHER = on({ gatewayId: "e2", connectedAt: 3, target: 3, computer: "attic"
 const NOTE =
   "Clawtrate is now connected to another computer. What you typed stays here. Go back to studio to finish.";
 
-async function show(which: "import" | "duplicate", start = on()) {
+async function show(which: "import" | "duplicate", start = on(), partial?: "made" | "removed") {
   let connection = start;
   const sent: BridgeCommand[] = [];
   const closed: (string | null)[] = [];
@@ -51,13 +51,17 @@ async function show(which: "import" | "duplicate", start = on()) {
   const accounts: AccountsState = {
     ...{ ...initialAccountsState, status: "ready", modelsStatus: "ready", readOn: stamp() },
   };
+  const bots = [{ id: "wren", createdAt: 1, botSequence: 5 }];
   const bridge = {
-    getState: () => ({ ...initialState, connection }),
+    getState: () => ({ ...initialState, connection, bots }),
     subscribe: () => () => {},
     send: async () => {},
     attach: async () => ({ id: "file-1" }),
     invoke: async (command: BridgeCommand) => {
       sent.push(command);
+      if (partial && command.type === "importBot")
+        return { kind: "made", plan: { botId: "wren", name: "Wren" }, notAdded: ["trip.txt"] };
+      if (command.type === "readBotMade") return { kind: partial, botId: "wren" };
       if (command.type === "readBotCopy") return { name: "Wren", stamp: stamp() };
       if (command.type === "checkBotImport")
         return { model: "none", effort: "none", defaultModel: null };
@@ -113,6 +117,7 @@ async function show(which: "import" | "duplicate", start = on()) {
       const file = writeBotFile({
         ...{ writtenBy: null, name: "Wren", label: null, picture: null, model: null },
         ...{ effort: null, job: "Keeps my list.", instructions: {} },
+        ...(partial && { references: [{ name: "trip.txt", text: "Garden." }] }),
       });
       const picked = new File([new Uint8Array(file)], "wren.json");
       await call("import-input", "onChange", { target: { files: [picked], value: "" } });
@@ -124,6 +129,37 @@ async function show(which: "import" | "duplicate", start = on()) {
   };
 }
 type Shown = Awaited<ReturnType<typeof show>>;
+
+it.each(["made", "removed", "elsewhere"] as const)(
+  "#7247: Open checks the partial import again when the result is %s",
+  async (result) => {
+    const page = await show(
+      "import",
+      on({ importFileTarget: true }),
+      result === "made" ? "made" : "removed",
+    );
+    await page.choose();
+    await page.press("import-add");
+    expect(page.text()).toContain("Knowledge page");
+    if (result === "elsewhere") await page.now(OTHER);
+    else {
+      await page.press("import-open");
+      const made = page.sent.find((command) => command.type === "importBot");
+      expect(page.sent.at(-1)).toMatchObject({
+        type: "readBotMade",
+        commandId: made?.commandId,
+        stamp: { gatewayId: "e1" },
+      });
+    }
+    if (result === "made") expect(page.closed).toEqual(["wren"]);
+    else {
+      expect(page.closed).toEqual([]);
+      expect(page.text()).toContain("trip.txt");
+      expect(page.text()).not.toContain("Knowledge page");
+      expect(page.all("import-open")).toHaveLength(0);
+    }
+  },
+);
 
 const JOB = "Waters the beds. Asks before it goes near the roses.";
 /** Each dialog with something typed in it, what holds that, and its button. */

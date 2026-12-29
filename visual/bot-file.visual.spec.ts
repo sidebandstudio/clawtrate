@@ -59,10 +59,17 @@ const giveFiles = (page: Page, files: Given[], left: string[] = [], unsure = fal
       };
       w.clawtrateFixture.setState((state) => ({
         ...state,
-        connection: { ...state.connection, engine: true, computer: "this Mac" },
+        connection: {
+          ...state.connection,
+          engine: true,
+          computer: "this Mac",
+          importFileTarget: true,
+        },
       }));
       const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
       w.clawtrateFixture.invoke = (async (command: BridgeCommand) => {
+        if (command.type === "readBotMade" && left.length && !unsure)
+          return { kind: "made", botId: "wren" };
         if (command.type === "readBotReference")
           return files.find((file) => file.name === command.name);
         const answer = (await invoke(command as never)) as { kind?: string };
@@ -76,6 +83,11 @@ const giveFiles = (page: Page, files: Given[], left: string[] = [], unsure = fal
               ...(imported && { imported }),
             })),
           };
+        if (command.type === "importBot" && answer.kind === "made" && left.length > 0)
+          w.clawtrateFixture.setState((state) => ({
+            ...state,
+            bots: state.bots.map((bot) => (bot.id === "wren" ? { ...bot, botSequence: 5 } : bot)),
+          }));
         return command.type === "importBot" && answer.kind === "made" && left.length > 0
           ? { ...answer, notAdded: left, ...(unsure ? { unsure } : {}) }
           : answer;

@@ -1916,6 +1916,7 @@ const bot = flagged<Bot>()({
   isDefault: FLAG,
   ownerless: FLAG,
   createdAt: NUMBER,
+  botSequence: NUMBER,
   renameId: ID,
   permissions: ENUM,
   routinesOn: NUMBER,
