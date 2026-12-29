@@ -92,3 +92,22 @@ describe("the window's bridge to the app", () => {
     },
   );
 });
+
+describe("a command the main process refuses", () => {
+  it("#6619: reaches every screen with the engine's words alone, its class as its name", async () => {
+    const { api } = await windowOn("darwin");
+    const refused = vi.fn(async () => {
+      throw new Error(
+        "Error invoking remote method 'clawtrate:command': EngineRefusal: Kiro: sign in first.",
+      );
+    });
+    const bridge = await createDesktopBridge({ ...api, send: refused });
+    const command = { type: "refreshAccounts", fresh: true } as const;
+    for (const ask of [() => bridge.invoke(command), () => bridge.send(command)])
+      await expect(ask()).rejects.toMatchObject({
+        name: "EngineRefusal",
+        message: "Kiro: sign in first.",
+      });
+    expect(refused).toHaveBeenCalledTimes(2);
+  });
+});

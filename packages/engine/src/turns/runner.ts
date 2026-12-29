@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { folderHolds } from "./retry.ts";
 import { atStart, mayGoAgain, PROGRAM_ENDED_WAIT_MS, startsLater } from "./recovery.ts";
+import { runsFast } from "./runs-fast.ts";
 import { isAbsolute, join, sep } from "node:path";
 import {
   asksHeld,
@@ -134,6 +135,7 @@ import {
 } from "../wire/frames.ts";
 import type { LimitReads } from "../subscriptions/limit-reads.ts";
 import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers.ts";
+import { APP_GONE } from "../apps/apps.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import {
   canAskEveryTime,
@@ -787,7 +789,8 @@ function choiceFor(
   const asked = task.fast ?? bot.fast ?? false;
   const entry = entryFor(models, model);
   const listed = there === undefined || models !== null;
-  const fast = asked && (listed ? entry?.fast === true : there.hasSpeedOption);
+  const fast =
+    asked && runsFast({ listed, fast: entry?.fast, speedOption: there?.hasSpeedOption }) === true;
   return {
     choice: {
       ...(model === undefined ? {} : { model }),
@@ -1329,7 +1332,7 @@ interface Running {
   /** Makes each report's command id. */
   count: number;
   session?: Held;
-  /** Confirmed for this prompt only, after any settings changed. */
+  /** Confirmed for this prompt only, after any settings changed. With no model, it is unknown. */
   settings?: Extract<AgentEvent, { type: "turn_settings" }>;
   /** The agent has answered: its subscription is in use. */
   answered: boolean;
@@ -2903,7 +2906,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Agents that require a model confirm it separately for each prompt. Their opening
     // settings still describe the session, even when the prompt runs on something else.
     const report = (held.report ??= { agentSessionId: id });
-    if (!isKnown(held.agent) || runsWithoutModel(held.agent)) {
+    if (held.agent === "claude") {
+      // The model its reply came from, which says nothing of a later run's. An engine on another
+      // computer from before it said each turn's says only this.
+      const turn = active.get(taskId);
+      if (model !== undefined && turn?.session === held)
+        turn.settings ??= { type: "turn_settings", turnId: turn.id, model };
+    } else if (!isKnown(held.agent) || runsWithoutModel(held.agent)) {
       if (model !== undefined) report.model = model;
       if (effort !== undefined) report.effort = effort;
     }
@@ -3288,6 +3297,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.ownerOnly === true ? { ownerOnly: true } : {}),
           ...(event.ruleAsked === true ? { ruleAsked: true } : {}),
           ...(event.secret === true ? { secret: true } : {}),
+          ...(event.optionsOnly === true ? { optionsOnly: true } : {}),
           ...(event.unanswered === true ? { unanswered: true } : {}),
         });
         return;
@@ -3845,6 +3855,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     watchHeld();
   };
 
+  const appGone = (message: Message) =>
+    message.app !== undefined && record.view((state) => state.app(message.app) === undefined);
+
   const run = async (turn: Running): Promise<void> => {
     const { queuedTask, messages, waiting, attempt } = record.view((state) => ({
       queuedTask: state.task(turn.taskId),
@@ -3859,6 +3872,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const message = messages.find((each) => each.id === queued?.messageId);
     // Stopped or cancelled while it waited.
     if (queuedTask === undefined || message === undefined) return;
+    if (appGone(message)) return finish(turn, "failed", { kind: "other" }, APP_GONE);
     // Sent for a machine bots work on: it runs there or nowhere, on the subscription it was sent
     // for, never one chosen here. While that machine isn't linked, the turn waits queued, holding
     // no running slot, until the machine is back (`machine.back`) or the person cancels it.
@@ -4269,6 +4283,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // came into the record decides, never how it reads: a task a bot started, a bot's message and
       // a check-in's run are never the person's command.
       const command = record.view((state) => isCommand(state, message, task.botId));
+      // The app could have gone while the program was starting.
+      if (appGone(message)) return finish(turn, "failed", { kind: "other" }, APP_GONE);
       const elsewhere = worksElsewhere(held.machine);
       const onlyAnswers = message.via !== undefined && work === undefined;
       const changed = changedText(held.given, held.text);
@@ -4651,7 +4667,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         }
         const stirred = turn.stirred;
         try {
+          // Let the steer take its own turn below if its app went away.
+          const message = record.view((state) => state.message(messageId));
           if (
+            message !== undefined &&
+            !appGone(message) &&
             !turn.ended &&
             !turn.stopRequested &&
             !turn.delegated &&
@@ -4660,22 +4680,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ) {
             // A steer carries its message's files and links into the turn: both agents take them
             // mid-turn.
-            const message = record.view((state) => state.message(messageId));
-            const steered = message === undefined ? [] : given(turn, message, givenBefore);
-            const links = turnLinks(record, held, message?.links ?? []);
-            const quoted = withQuotes(text, message?.quotes);
+            const steered = given(turn, message, givenBefore);
+            const links = turnLinks(record, held, message.links);
+            const quoted = withQuotes(text, message.quotes);
             const botId = record.view((state) => state.task(turn.taskId)?.botId);
             // A command keeps its words as written here too. The program runs none mid-turn, but a
             // message it doesn't take gets a turn of its own.
             const words = guardMark(
-              message === undefined ||
-                (botId !== undefined && record.view((state) => isCommand(state, message, botId)))
+              botId !== undefined && record.view((state) => isCommand(state, message, botId))
                 ? quoted
                 : record.view((state) => withRepliedPage(state, message, quoted)),
             );
             const input = {
               // A steer that answers an earlier run, or said on a call, carries its turn's notes.
-              text: [message && lateNote(message, turn.id), message?.call && SPOKEN_NOTE, words]
+              text: [lateNote(message, turn.id), message.call && SPOKEN_NOTE, words]
                 .filter((part) => part)
                 .join("\n\n"),
               ...(steered.length > 0 && { files: steered }),

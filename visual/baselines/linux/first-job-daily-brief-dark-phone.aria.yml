@@ -17,7 +17,6 @@
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
     - text: When I ask for a daily brief, start with decisions and deadlines. Use the tasks, routines and notes I’ve made available. Link back to the source of each item, point out anything you couldn’t check and finish with what can wait. Ask before setting up a recurring brief.
-  - paragraph: It can change or delete files and run commands without asking.
   - radiogroup "Subscription":
     - list:
       - listitem:
@@ -51,7 +50,8 @@
         - checkbox "Keeper Ask it about its computer’s disks, logs and backups"
         - text: Keeper Ask it about its computer’s disks, logs and backups
   - contentinfo:
-    - paragraph: It can change or delete files and run commands on this Mac without checking with you.
+    - status: This bot can change or delete files and run commands without asking.
+    - button "Ask me first"
     - button "Create bot"
   - status
 - status
