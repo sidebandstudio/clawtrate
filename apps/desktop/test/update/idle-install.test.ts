@@ -13,7 +13,7 @@ import {
   until,
 } from "../../../../packages/engine-client/test/engine.ts";
 import { RUNS_PAUSED_MS } from "../../../../packages/engine/src/start.ts";
-import { restartQuestion, stoppedBotIds } from "../../src/main/menu-bar.ts";
+import { quitAsker, restartQuestion, stoppedBotIds } from "../../src/main/menu-bar.ts";
 import { cameBackClosed, closedForUpdate, opensWindow } from "../../src/main/login-item.ts";
 import { asksForPassword } from "../../src/main/mac-install.ts";
 import { createSendsGoing } from "../../src/main/sends-going.ts";
@@ -678,6 +678,25 @@ describe("#4317: the update service", () => {
       return { installer, steps, pauseRuns, looks };
     }
 
+    /** Restart to Update's question as the app asks it, each dialog it shows answered `answer`. */
+    function restartAsks(
+      own: () => ReturnType<typeof engine>,
+      answer: "keep" | "stop" | "cancel",
+      shown: (message: string) => void,
+    ) {
+      const askQuit = quitAsker({
+        now: () => ({ own: own(), background: null }),
+        show({ message }) {
+          shown(message);
+          return ["keep", "stop", "cancel"].indexOf(answer);
+        },
+        caughtUp: async () => {},
+        quit: () => {},
+        stayed: () => {},
+      });
+      return restartQuestion(own, () => askQuit(true), askQuit.losses);
+    }
+
     it.each(["cancel", "keep", "stop"] as const)(
       "#7165: a manual restart pauses starts before asking, and %s leaves only a real quit paused",
       async (choice) => {
@@ -685,10 +704,16 @@ describe("#4317: the update service", () => {
         const service = await waiting(installer, "darwin", { pauseRuns });
         const { state, revision } = service.get();
         if (state.kind !== "verified") throw new Error(state.kind);
-        await service.askRestart(state.offerId, revision, () => {
-          steps.push("asked");
-          return choice;
-        });
+        const own = engine([task("running")]);
+        await service.askRestart(
+          state.offerId,
+          revision,
+          restartAsks(
+            () => own,
+            choice,
+            () => void steps.push("asked"),
+          ),
+        );
         expect(steps.slice(0, 2)).toEqual(["starts only", "asked"]);
         if (choice === "cancel") {
           expect(steps).toEqual(["starts only", "asked", "let go"]);
@@ -718,7 +743,7 @@ describe("#4317: the update service", () => {
       });
       const work = engine([task("running")]);
       let current = engine([]);
-      const ask = vi.fn(() => "cancel" as const);
+      const shown: string[] = [];
       const phases: string[] = [];
       const service = await waiting(installer, "darwin", {
         pauseRuns: async (on, startsOnly) => {
@@ -731,10 +756,14 @@ describe("#4317: the update service", () => {
       await service.askRestart(
         state.offerId,
         revision,
-        restartQuestion(() => current, ask),
+        restartAsks(
+          () => current,
+          "cancel",
+          (message) => void shown.push(message),
+        ),
       );
       expect(handed).toEqual(["defer"]);
-      expect(ask).toHaveBeenCalledOnce();
+      expect(shown).toEqual(["Fern is still working. Quit and stop it?"]);
       expect(phases).toEqual(["starts", "starts", "starts", "release"]);
     });
 
