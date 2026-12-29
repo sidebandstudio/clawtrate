@@ -92,6 +92,29 @@
   let logs = 0;
   // Whether the host opened the page as an app, and what it has written since the last tick.
   let asApp = false;
+  let synced = false;
+  let idle;
+  let editing = false;
+  let pointerDown = false;
+
+  // Blur can be the start of a click. Wait for the worker to handle that click and flush storage.
+  function edit(type) {
+    if (type === "pointerdown") pointerDown = true;
+    if (type === "pointerup" || type === "pointercancel") pointerDown = false;
+    if (!editing) tell({ editing: true });
+    editing = true;
+    clearTimeout(idle);
+    idle = setTimeout(() => {
+      if (
+        pointerDown ||
+        document.activeElement?.matches(
+          "textarea,select,input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset])",
+        )
+      )
+        return;
+      worker?.postMessage({ idle });
+    }, 100);
+  }
   let writes = 0;
   // The host gives the page a place of one size, which it fills and scrolls in.
   let fills = false;
@@ -573,7 +596,17 @@
         }
         const target = event.target;
         const id = identity.get(target);
-        if (!id || !worker) return;
+        if (!worker) return;
+        if (
+          asApp &&
+          /^(focusin|focusout|pointerdown|pointerup|pointercancel|keydown|click|input|change)$/.test(
+            type,
+          )
+        ) {
+          if (type !== "focusin" && type !== "focusout") synced = false;
+          edit(type);
+        }
+        if (!id) return;
         const props = {};
         for (const key of [
           "key",
@@ -771,6 +804,8 @@
   }
   function start(data) {
     asApp = typeof data.app === "object" && data.app !== null;
+    // A page that writes on startup must not bounce between two devices on every refresh.
+    synced = data.app?.synced === true;
     fills = data.fills === true;
     // The page, and what a component draws it in, reach every edge of the place, however little
     // they have to show. A rule of the page's own wins. Its end scrolls clear of what a phone draws
@@ -885,7 +920,11 @@
         settled = true;
         lookAgain();
       }
-      if (msg.kept) {
+      if (editing && msg.idle === idle) {
+        editing = false;
+        tell({ editing: false });
+      }
+      if (msg.kept && !synced) {
         const kept = pageValuesOf(msg.kept);
         if (kept) tell({ kept });
       }

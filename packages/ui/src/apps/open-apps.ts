@@ -119,6 +119,7 @@ function linkOf(bridge: ClawtrateBridge, gatewayId: string, appId: string): AppL
     stamp: { gatewayId, target: bridge.getState().connection.target },
   });
   return {
+    values: async () => (await bridge.invoke({ type: "readApp", ...on() })).values!,
     records: (after) =>
       bridge.invoke({ type: "readAppRecords", ...on(), ...(after !== undefined && { after }) }),
     changes: (after) => bridge.invoke({ type: "readAppChanges", ...on(), after }),

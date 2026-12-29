@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import { CHAT_SERVICES, type ChatServiceName } from "./chat-service.ts";
+import type { PageWrite } from "./page-merge.ts";
 import type { AppExportFile } from "./app-export.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
 import type { StatePatch } from "./state-patch.ts";
@@ -2199,14 +2200,7 @@ export type BridgeCommand =
    * same one, with the same `ops`, it lands once.
    */
   | { type: "writeApp"; appId: string; writeId: string; ops: AppOp[]; stamp: GatewayStamp }
-  /** Sets the whole of `AppDetail.values`; the last one wins. `writeId` as for `writeApp`. */
-  | {
-      type: "setAppValues";
-      appId: string;
-      writeId: string;
-      values: PageValues;
-      stamp: GatewayStamp;
-    }
+  | ({ type: "setAppValues"; appId: string; writeId: string; stamp: GatewayStamp } & PageWrite)
   /** Takes back one change of its records (`AppChange.change`). */
   | { type: "undoAppChange"; appId: string; change: number; stamp: GatewayStamp }
   /** Runs version `n` from now on: an earlier one, or the one proposed. Its records stay. */
@@ -6966,7 +6960,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
-        values: givenValues(command.values),
+        ...("was" in command || "set" in command
+          ? { was: givenValues(command.was), set: givenValues(command.set) }
+          : { values: givenValues(command.values) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoAppChange":

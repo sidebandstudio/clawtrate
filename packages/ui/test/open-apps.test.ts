@@ -284,7 +284,7 @@ describe("the apps open in a window", () => {
     await open();
     await settled();
     expect(sent.filter(({ type }) => type === "setAppValues")).toMatchObject([
-      { values: [["a", "3"]] },
+      { was: [["a", "1"]], set: [["a", "3"]] },
     ]);
   });
 

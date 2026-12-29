@@ -16,13 +16,26 @@ import {
   type AppWriteOutcome,
   type PageValues,
 } from "./apps.ts";
+import { PAGE_CHANGED, type PageWrite } from "./page-merge.ts";
 import { randomId } from "./bytes.ts";
 import { asRecord } from "./mapping.ts";
 import type { ClawtrateState } from "./types.ts";
 
-export type AppWriteChange = { ops: AppOp[] } | { values: PageValues };
+export type AppWriteChange = { ops: AppOp[] } | PageWrite;
+type StoredChange = { ops: AppOp[] } | { values: PageValues; before?: PageValues };
+
+function outgoing(change: StoredChange): AppWriteChange {
+  if ("ops" in change || !change.before) return change;
+  const before = new Map(change.before);
+  const after = new Map(change.values);
+  return {
+    was: change.before.filter(([key, value]) => after.get(key) !== value),
+    set: change.values.filter(([key, value]) => before.get(key) !== value),
+  };
+}
 
 export interface AppLink {
+  values(): Promise<PageValues>;
   records(after?: string): Promise<AppRecordsPage>;
   changes(after: number): Promise<AppChangesRead>;
   write(writeId: string, change: AppWriteChange): Promise<AppWriteOutcome>;
@@ -45,7 +58,7 @@ export type AppToPage =
   | { appReply: { n: number; ids: string[] } | { n: number; error: string } };
 
 export interface AppFrame {
-  receive(said: { appWrite?: unknown; kept?: unknown }): void;
+  receive(said: { appWrite?: unknown; kept?: unknown; editing?: boolean }): void;
   /** The frame is gone, or starts again: nothing more is told to it. What it wrote goes on. */
   close(): void;
 }
@@ -54,7 +67,7 @@ export interface AppSessionState {
   /** `closed`: the app was removed, or this person may not see it any more. */
   status: "loading" | "ready" | "failed" | "closed";
   connected: boolean;
-  /** Restart a saved page with values() when a discard changes this number. */
+  /** Restart a saved page with values() when a new snapshot changes this number. */
   valuesVersion: number;
   /** All unconfirmed writes, including those still on their way. */
   pending: number;
@@ -102,7 +115,7 @@ const CLOSED = "This app isn't available any more.";
 
 interface Write {
   id: string;
-  change: AppWriteChange;
+  change: StoredChange;
   /** Storage can return separate entries in any order. */
   order: number;
   stands: "queued" | "going" | "held" | "blocked";
@@ -133,6 +146,9 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   let writes: Write[] = restored(store?.read() ?? null);
   let savedValues = options.values ?? [];
   let valuesVersion = 0;
+  let updatedAt: number | undefined;
+  let editing = 0;
+  let conflict: string | null = null;
   const latest = writes.at(-1)?.change;
   let values = options.values && latest && "values" in latest ? latest.values : savedValues;
   let connected = false;
@@ -164,7 +180,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       unsaved: stalled.length,
       why: failed
         ? "The records didn’t load"
-        : (stalled.find(({ refused }) => refused !== null)?.refused ?? null),
+        : (stalled.find(({ refused }) => refused !== null)?.refused ?? conflict),
     };
   }
   const keep = (record: AppRecord): PageRecord => {
@@ -219,13 +235,38 @@ export function createAppSession(options: AppSessionOptions): AppSession {
 
   // Updates carry their old fields. Only a removal can mistake a restored record for
   // the one we saw when their revisions match.
-  function removalSnapshot(change: AppWriteChange) {
+  function removalSnapshot(change: StoredChange) {
     if ("values" in change) return;
     const prior = change.ops.filter((op) => op.op === "remove").map(({ id }) => records.get(id));
     return prior.some(Boolean) ? JSON.stringify(prior) : undefined;
   }
 
+  function showSaved() {
+    if (
+      editing ||
+      writes.length ||
+      asked ||
+      failed ||
+      JSON.stringify(values) === JSON.stringify(savedValues)
+    )
+      return;
+    values = savedValues;
+    valuesVersion++;
+    tell();
+  }
+
   async function refresh() {
+    if (options.values && !trial) {
+      const latest = await link.values();
+      if (closed) return;
+      savedValues = latest;
+      if (!loaded) {
+        loaded = true;
+        send({ appRecords: { changed: [], removed: [] } });
+      }
+      showSaved();
+      return;
+    }
     let reset = false;
     do {
       if (reload) loaded = false;
@@ -323,6 +364,8 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   async function drain() {
     while (connected && !reading && !failed) {
       if (asked) {
+        // A page read after the reply includes both this edit and any it merged with.
+        if (options.values && active && !active.taken) return;
         asked = false;
         reading = true;
         tell();
@@ -362,7 +405,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       const said: AppWriteOutcome = landed(write)
         ? { outcome: "taken" }
         : await link
-            .write(write.id, write.change)
+            .write(write.id, outgoing(write.change))
             .catch((): AppWriteOutcome => ({ outcome: "unknown" }));
       if (closed) break;
       if (said.outcome === "taken") {
@@ -373,12 +416,18 @@ export function createAppSession(options: AppSessionOptions): AppSession {
           asked = true;
         } else {
           active = undefined;
-          savedValues = write.change.values;
+          asked = true;
           settle(write);
         }
         continue;
       }
       active = undefined;
+      if ("values" in write.change && said.outcome === "refused" && said.why === PAGE_CHANGED) {
+        conflict = PAGE_CHANGED;
+        asked = true;
+        settle(write);
+        continue;
+      }
       if (write.refused !== null) write.stands = "held";
       else if (
         (said.outcome === "unknown" && !write.again) ||
@@ -401,10 +450,10 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     }
   }
 
-  const missingEntry = (change: AppWriteChange) =>
+  const missingEntry = (change: StoredChange) =>
     "ops" in change && change.ops.some((op) => op.op === "update" && !records.has(op.id));
 
-  function write(change: AppWriteChange, reply: Write["reply"]): void {
+  function write(change: StoredChange, reply: Write["reply"]): void {
     if (trial) {
       if ("ops" in change) tryHere(change.ops);
       return reply();
@@ -502,10 +551,17 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         apps !== undefined;
       const app = here ? apps.find(({ id }) => id === appId) : undefined;
       if (here && app === undefined) return end();
-      if (app && (!connected || app.changed !== newest || start !== connection.engineStartId)) {
+      if (
+        app &&
+        (!connected ||
+          app.changed !== newest ||
+          (options.values && app.updatedAt !== updatedAt) ||
+          start !== connection.engineStartId)
+      ) {
         reload ||= start !== connection.engineStartId;
         start = connection.engineStartId;
         newest = app.changed;
+        updatedAt = app.updatedAt;
         failed = false;
         asked = !(trial && loaded);
       }
@@ -523,6 +579,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     },
     open(tellFrame) {
       let open = true;
+      let focused = false;
       const say = (message: AppToPage) => {
         if (open) tellFrame(message);
       };
@@ -538,16 +595,31 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         });
       }
       return {
-        receive({ appWrite, kept }) {
+        receive({ appWrite, kept, editing: busy }) {
           if (!open || closed) return;
+          if (options.values && busy !== undefined && focused !== busy) {
+            focused = busy;
+            editing += busy ? 1 : -1;
+            if (!busy && !reading) showSaved();
+          }
           const next = kept === undefined ? null : pageValuesOf(kept);
-          if (next !== null && options.values !== undefined) {
+          if (next && options.values && JSON.stringify(next) !== JSON.stringify(values)) {
+            // Coalesce offline edits against the original page, even after a restart.
+            const last = writes.at(-1);
+            let before = values;
+            if (
+              last &&
+              (last.stands === "queued" || last.stands === "blocked") &&
+              "values" in last.change &&
+              last.change.before &&
+              !last.again
+            ) {
+              before = last.change.before;
+              writes.pop();
+            }
             values = next;
-            // It is the whole of them: one not on its way yet has nothing left to say.
-            writes = writes.filter(
-              ({ change, stands }) => "ops" in change || stands === "going" || stands === "held",
-            );
-            write({ values: next }, () => {});
+            conflict = null;
+            write({ values: next, before }, () => {});
           }
           if (appWrite === undefined) return;
           const { n, ops } = asRecord(appWrite) ?? {};
@@ -571,8 +643,13 @@ export function createAppSession(options: AppSessionOptions): AppSession {
           );
         },
         close() {
+          if (!open) return;
           open = false;
           frames.delete(say);
+          if (focused) {
+            editing--;
+            if (!closed && !reading) showSaved();
+          }
         },
       };
     },
@@ -663,7 +740,9 @@ function restored(kept: string | null): Write[] {
     .slice(0, MAX_APP_WRITES)
     .flatMap((each: unknown): Write[] => {
       const { id, order, change, refused, seen } = asRecord(each) ?? {};
-      const { ops, values } = asRecord(change) ?? {};
+      const { ops, values, before } = asRecord(change) ?? {};
+      const base = pageValuesOf(before);
+      if (before !== undefined && !base) return [];
       const [set, kept] = [appOpsOf(ops), pageValuesOf(values)];
       if (typeof id !== "string" || (set === null && kept === null)) return [];
       return [
@@ -673,7 +752,7 @@ function restored(kept: string | null): Write[] {
           order: typeof order === "number" ? order : 0,
           stands: typeof refused === "string" ? "held" : "queued",
           refused: typeof refused === "string" ? refused : null,
-          change: set ? { ops: set } : { values: kept! },
+          change: set ? { ops: set } : { values: kept!, ...(base && { before: base }) },
         },
       ];
     })

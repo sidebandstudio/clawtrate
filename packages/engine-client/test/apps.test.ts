@@ -8,6 +8,7 @@ import {
   type AppToPage,
   type ChatFile,
   type PageRecord,
+  type PageValues,
 } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { RETRY_FIRST_MS } from "../src/index.ts";
@@ -79,8 +80,9 @@ const add = (id: string, reps = 5) =>
   ({ op: "add", id, collection: "sets", values: { lift: "Squat", reps } }) as const;
 
 /** The app open on a device, and what its page has. */
-function open(me: Peer, appId: string) {
+function open(me: Peer, appId: string, values?: PageValues) {
   const link: AppLink = {
+    values: async () => (await me.apply({ type: "readApp", ...on(me, appId) })).values!,
     records: (after) =>
       me.apply({ type: "readAppRecords", ...on(me, appId), ...(after && { after }) }),
     changes: (after) => me.apply({ type: "readAppChanges", ...on(me, appId), after }),
@@ -90,7 +92,7 @@ function open(me: Peer, appId: string) {
         : me.apply({ type: "setAppValues", ...on(me, appId), writeId, ...change }),
   };
   const gatewayId = me.client.state.connection.gatewayId!;
-  const session = createAppSession({ appId, gatewayId, link });
+  const session = createAppSession({ appId, gatewayId, link, ...(values && { values }) });
   session.follow(me.client.state);
   const stop = me.client.store.subscribe(() => session.follow(me.client.state));
   onTestFinished(() => {
@@ -110,6 +112,7 @@ function open(me: Peer, appId: string) {
   let n = 0;
   return {
     session,
+    frame,
     records,
     replies,
     say: (op: object) => frame.receive({ appWrite: { n: ++n, ops: [op] } }),
@@ -335,6 +338,66 @@ describe("apps, against an engine", () => {
     });
     expect(result).toEqual({ outcome: "refused", why: expect.any(String) });
   });
+
+  it.each(["one key", "many keys"])(
+    "#7032: both orders of the packing list survive with %s, including offline",
+    async (kind) => {
+      const { me, address, key } = await setUp();
+      await me.apply({ type: "openSession", key });
+      const file = await until(me.client, ({ transcripts }) =>
+        transcripts[key]?.items.flatMap((item) => item.files ?? []).at(0),
+      );
+      const list = (ten: boolean, one: boolean): PageValues => {
+        const items = [...Array<boolean>(10).fill(ten), one];
+        return kind === "one key"
+          ? [["list", JSON.stringify(items)]]
+          : items.map((item, i) => [String(i), String(item)]);
+      };
+      const values = list(false, false);
+      const { appId } = await me.apply({
+        type: "savePageAsApp",
+        key,
+        artifactId: file.artifactId!,
+        values,
+        stamp: stamp(me.client),
+      });
+      const other = await peer(address);
+      await until(other.client, ({ apps }) => apps);
+      const first = open(me, appId, values);
+      const second = open(other, appId, values);
+      const both = async (expected: PageValues) =>
+        vi.waitFor(() => {
+          for (const { session } of [first, second]) {
+            expect(session.state.pending).toBe(0);
+            expect(session.values()).toEqual(expected);
+          }
+        });
+      await vi.waitFor(() => expect(first.session.state.status).toBe("ready"));
+      first.frame.receive({ editing: true });
+      second.frame.receive({ kept: list(true, false) });
+      await vi.waitFor(() => expect(second.session.state.pending).toBe(0));
+      expect(first.session.values()).toEqual(values);
+      first.frame.receive({ kept: list(false, true) });
+      first.frame.receive({ editing: false });
+      await both(list(true, true));
+
+      other.sockets.at(-1)!.socket.close();
+      await vi.waitFor(() => expect(second.session.state.connected).toBe(false));
+      second.frame.receive({ kept: list(false, true) });
+      first.frame.receive({ kept: list(true, false) });
+      await vi.waitFor(() => expect(first.session.state.pending).toBe(0));
+      other.clock.advance(RETRY_FIRST_MS);
+      await both(values);
+
+      first.frame.receive({ editing: true });
+      second.frame.receive({ kept: [...values, ["note", "home"]] });
+      await vi.waitFor(() => expect(second.session.state.pending).toBe(0));
+      first.frame.receive({ kept: [...values, ["note", "away"]] });
+      first.frame.receive({ editing: false });
+      await both([...values, ["note", "home"]]);
+      expect(first.session.state.why).toContain("changed elsewhere");
+    },
+  );
 
   it("#6634: a page saved as an app has what was set on it, and its file names the app", async () => {
     const { me, key, address } = await setUp();

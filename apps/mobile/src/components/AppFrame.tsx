@@ -225,7 +225,7 @@ function Page({
     pending.current = {};
     const input = {
       ...{ source: toBase64(utf8Bytes(source.source)), title, version, fills: !inline },
-      ...{ app: { connected: session.state.connected }, kept },
+      ...{ app: { connected: session.state.connected, synced: valuesVersion > 0 }, kept },
     };
     run(`open(${JSON.stringify(input)})`);
     return () => {
@@ -248,7 +248,7 @@ function Page({
   }, [ready, started, trouble, version]);
   const waiting = !connected && why === null;
   const notSaved = unsaved > 0 ? W.unsaved(unsaved, waiting) : null;
-  const said = trouble ?? notSaved;
+  const said = trouble ?? notSaved ?? why;
   useEffect(() => {
     if (show !== null && said !== null) AccessibilityInfo.announceForAccessibility(said);
   }, [said, show]);
@@ -283,7 +283,8 @@ function Page({
       frame.current = session.open((told) =>
         run(`tell(${JSON.stringify(told)}, ${JSON.stringify(version)})`),
       );
-    } else if (data.appWrite !== undefined) frame.current?.receive({ appWrite: data.appWrite });
+    } else if (typeof data.editing === "boolean") frame.current?.receive({ editing: data.editing });
+    else if (data.appWrite !== undefined) frame.current?.receive({ appWrite: data.appWrite });
     else if (kept) {
       if (pending.current) pending.current.kept = kept;
       else keep(kept);
@@ -359,6 +360,8 @@ function Page({
           onPress={() => session.retry()}
         />
       </Line>
+    ) : why ? (
+      <Line text={why} />
     ) : connected ? null : (
       <Txt
         testID="app-not-connected"

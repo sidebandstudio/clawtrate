@@ -15,6 +15,8 @@
 //   failing   as proposed, and every change to an app is refused
 import {
   APP_RECORDS_PAGE,
+  mergePageValues,
+  PAGE_CHANGED,
   gatewayStamp,
   sameStamp,
   type AppAccess,
@@ -358,9 +360,16 @@ function answer(
       void change({ changed: app.changes.length });
       return Promise.resolve(outcome);
     }
-    case "setAppValues":
-      app.values = command.values;
+    case "setAppValues": {
+      const values =
+        "values" in command
+          ? command.values
+          : mergePageValues(app.values ?? [], command.was, command.set);
+      if (!values) return Promise.resolve({ outcome: "refused", why: PAGE_CHANGED });
+      app.values = values;
+      void change({ updatedAt: listed!.updatedAt + 1 });
       return Promise.resolve({ outcome: "taken" });
+    }
     case "readApp":
       return Promise.resolve({
         ...listed!,

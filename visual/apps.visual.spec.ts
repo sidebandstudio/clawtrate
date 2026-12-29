@@ -332,7 +332,7 @@ test.describe("Apps, what isn't in", () => {
       .poll(() => sent(page))
       .toMatchObject([
         { type: "savePageAsApp", values: [["deposit", "on"]] },
-        { type: "setAppValues", values: [["deposit", "off"]] },
+        { type: "setAppValues", was: [["deposit", "on"]], set: [["deposit", "off"]] },
       ]);
   });
 });

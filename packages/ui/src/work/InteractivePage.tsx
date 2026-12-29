@@ -265,7 +265,10 @@ export function PageSurface({
                 source,
                 runtime: runtime!.worker,
                 kept,
-                ...(app && { app: { connected: app.state.connected }, fills }),
+                ...(app && {
+                  app: { connected: app.state.connected, synced: app.state.valuesVersion > 0 },
+                  fills,
+                }),
               }),
           dark: styles.colorScheme === "dark",
           theme: {
@@ -309,6 +312,10 @@ export function PageSurface({
           app?.open((message) =>
             frame.contentWindow?.postMessage({ openPage: true, ...message }, "*"),
           ) ?? null;
+        return;
+      }
+      if (typeof data.editing === "boolean") {
+        records?.receive({ editing: data.editing });
         return;
       }
       if (data.appWrite) {

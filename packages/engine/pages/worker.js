@@ -1049,6 +1049,7 @@ env.addEventListener("unhandledrejection", (event) => failed(event, event.reason
 env.addEventListener("message", ({ data }) => {
   const interaction = /^(pointerdown|mousedown|click|keydown|input|change)$/.test(data.type);
   if (asApp && (data.ping || interaction)) env.pageApp.checkDay?.();
+  if (data.idle) return send({ idle: data.idle });
   if (data.ping) {
     send({ pong: true });
     return;

@@ -204,6 +204,10 @@ function Running({
             Try again
           </button>
         </div>
+      ) : why ? (
+        <div className="app-surface-bar">
+          <p role="status">{why}</p>
+        </div>
       ) : (
         !connected && (
           <div className="app-surface-bar" data-quiet="">

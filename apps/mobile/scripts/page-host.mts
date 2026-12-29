@@ -73,6 +73,8 @@ const host = (frame: string, worker: string) => `(() => {
         "*",
       );
       if (page.app) tell({ opened: true, version: page.version });
+    } else if (page.app && typeof data.editing === "boolean") {
+      tell({ editing: data.editing, version: page.version });
     } else if (page.app && data.appWrite) {
       tell({ appWrite: data.appWrite, sent: Date.now(), version: page.version });
     } else if (data.error) tell({ error: true, version: page.version });

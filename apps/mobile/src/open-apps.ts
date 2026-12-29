@@ -141,6 +141,7 @@ export function createOpenApps(
   follow();
 
   const linkTo = (appId: string): AppLink => ({
+    values: async () => (await send({ type: "readApp", appId, stamp: stamp() })).values!,
     records: (after) =>
       send({
         type: "readAppRecords",
@@ -153,7 +154,7 @@ export function createOpenApps(
       send({
         ...("ops" in change
           ? { type: "writeApp", ops: change.ops }
-          : { type: "setAppValues", values: change.values }),
+          : { type: "setAppValues", ...change }),
         appId,
         writeId,
         stamp: stamp(),

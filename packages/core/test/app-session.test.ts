@@ -3,6 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createAppSession,
+  mergePageValues,
+  type PageValues,
   initialState,
   MAX_APP_OPS,
   type AppChangesRead,
@@ -31,7 +33,7 @@ function fakeEngine(rows: Record<string, AppRecord["values"]> = {}) {
     pageSize: 200,
     keptFrom: 0,
     writes: [] as { id: string; change: AppWriteChange }[],
-    values: null as unknown,
+    values: [] as PageValues,
     /** What the next call of each kind does in place of answering, once. */
     next: {} as Partial<Record<keyof AppLink, () => Promise<unknown> | undefined>>,
     get changed() {
@@ -74,6 +76,7 @@ function fakeEngine(rows: Record<string, AppRecord["values"]> = {}) {
     return act?.();
   };
   const link: AppLink = {
+    values: async () => engine.values,
     async records(after) {
       const other = await instead("records");
       if (other) return other as AppRecordsPage;
@@ -105,6 +108,8 @@ function fakeEngine(rows: Record<string, AppRecord["values"]> = {}) {
       if (before) return before;
       let answer: AppWriteOutcome = { outcome: "taken" };
       if ("values" in change) engine.values = change.values;
+      else if ("was" in change)
+        engine.values = mergePageValues(engine.values, change.was, change.set)!;
       else for (const op of change.ops) if (answer.outcome === "taken") answer = engine.take(op);
       answers.set(id, answer);
       return answer;
@@ -171,6 +176,7 @@ async function opened(
   more: Partial<AppSessionOptions> = {},
 ) {
   const { engine, link } = fakeEngine(rows);
+  engine.values = more.values ?? [];
   const session = createAppSession({ appId: "app", gatewayId: "g", link, ...more });
   const follow = (connected = true) => session.follow(known(engine.changed, connected));
   const here = page(session);
@@ -1002,7 +1008,7 @@ describe("what a page writes", () => {
 });
 
 describe("an app that was a page", () => {
-  it("#6634: the last of what is set on it goes to the engine, whole", async () => {
+  it("#6634: successive edits keep the values they started from", async () => {
     const { page: here, engine, session, follow } = await opened({}, { values: [["a", "1"]] });
     expect(session.values()).toEqual([["a", "1"]]);
     let answer = (_: undefined) => {};
@@ -1014,8 +1020,8 @@ describe("an app that was a page", () => {
     answer(undefined);
     await settled();
     expect(engine.writes.map(({ change }) => change)).toEqual([
-      { values: [["a", "2"]] },
-      { values: [["a", "4"]] },
+      { was: [["a", "1"]], set: [["a", "2"]] },
+      { was: [["a", "2"]], set: [["a", "4"]] },
     ]);
     follow(false);
     here.frame.receive({ kept: [["a", "5"]] });
@@ -1024,6 +1030,52 @@ describe("an app that was a page", () => {
     follow();
     await settled();
     expect([engine.values, session.values(), session.state.unsaved]).toEqual([[], [], 0]);
+  });
+
+  it("#7032: a reopened page sends only offline edits and still delivers an older whole-page write", async () => {
+    let kept: string | null = null;
+    const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
+    const initial: PageValues = [
+      ["list", "[false,false]"],
+      ["note", "home"],
+      ["old", "x"],
+    ];
+    const first = await opened({}, { values: initial, store });
+    first.follow(false);
+    first.page.frame.receive({
+      kept: [
+        ["list", "[true,false]"],
+        ["note", "home"],
+      ],
+    });
+    first.session.close();
+    const again = await opened(
+      {},
+      {
+        values: [
+          ["list", "[false,true]"],
+          ["note", "away"],
+          ["old", "x"],
+        ],
+        store,
+      },
+    );
+    expect(again.engine.writes[0]?.change).toEqual({
+      was: [
+        ["list", "[false,false]"],
+        ["old", "x"],
+      ],
+      set: [["list", "[true,false]"]],
+    });
+    expect(again.session.values()).toEqual([
+      ["list", "[true,true]"],
+      ["note", "away"],
+    ]);
+    expect(kept).toBeNull();
+    kept = JSON.stringify([{ id: "older", change: { values: initial } }]);
+    const older = await opened({}, { values: [], store });
+    expect(older.engine.values).toEqual(initial);
+    expect(kept).toBeNull();
   });
 
   it("#6634: discarding returns the page to the last values the engine took", async () => {
