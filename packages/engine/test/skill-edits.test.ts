@@ -238,14 +238,14 @@ describe("a bot's own skills, changed from its settings", () => {
   });
 
   it.each([
-    ["one place", [".claude/skills"]],
-    ["the other place", [".agents/skills"]],
-    ["both places", [".claude/skills", ".agents/skills"]],
+    ["one place", [join(".claude", "skills")]],
+    ["the other place", [join(".agents", "skills")]],
+    ["both places", [join(".claude", "skills"), join(".agents", "skills")]],
   ])(
     "#7432: a skill installed where the agents' programs look is removed from %s, whole, and Undo puts it in the bot's skills",
     (_, places) => {
       const { folder, call } = setUp();
-      const all = ["skills", ".claude/skills", ".agents/skills"];
+      const all = ["skills", join(".claude", "skills"), join(".agents", "skills")];
       const has = () => all.map((place) => existsSync(join(folder, place, "notes/SKILL.md")));
       for (const place of places) {
         mkdirSync(join(folder, place, "notes/scripts"), { recursive: true });

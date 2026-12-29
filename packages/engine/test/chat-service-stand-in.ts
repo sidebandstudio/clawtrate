@@ -44,7 +44,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { expect, onTestFinished, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
-import { tempDir } from "../../../test/temp-dir.ts";
+import { OWN_HOME, tempDir } from "../../../test/temp-dir.ts";
 import type { ChatServiceConfig } from "../src/chat/service-config.ts";
 import type { GoogleOptions } from "../src/connections/accounts.ts";
 import { startEngine, type ServerClock } from "../src/index.ts";
@@ -652,7 +652,7 @@ function talk(peer: Peer) {
       ).filter(({ isMain }) => !isMain),
     /** A task as it is now. */
     snapshot: (taskId: string) =>
-      new Promise<Pick<Snapshot, "messages" | "turns">>((resolve) => {
+      new Promise<Pick<Snapshot, "messages" | "turns" | "items">>((resolve) => {
         answers.set(`task ${taskId}`, (frame) => resolve(frame as never));
         peer.send({ t: "follow", stream: "task", taskId });
         peer.send({ t: "unfollow", stream: "task", taskId });
@@ -732,7 +732,7 @@ export async function chatEngine(
     home,
     ownerSecret: SECRET,
     agents: new Map([["codex", agent]]),
-    env: {},
+    env: OWN_HOME,
     clock,
     ...(pushUrl !== undefined && { pushUrl }),
     ...(google !== undefined && { google }),

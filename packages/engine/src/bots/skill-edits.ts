@@ -5,7 +5,13 @@
 // engine's links to it and a skill removed from there; nothing outside the bot's folder is opened.
 import { readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { addSkillFile, linkAfterSkillEdit, ownSkillFiles, readBotFile } from "./index.ts";
+import {
+  addSkillFile,
+  linkAfterSkillEdit,
+  ownSkillFiles,
+  readBotFile,
+  skillMade,
+} from "./index.ts";
 import { asMessage, BotError, entryAt, isNewPlainName, walk } from "./files.ts";
 import { undoLearned } from "./learned.ts";
 import { joinSkill } from "./skill-file.ts";
@@ -85,6 +91,29 @@ export function addSkill(
   linkAfterSkillEdit(root, id, noLinkAt);
 }
 
+/** The steps as the person saw them, with the folder's identity where the disk gives it. */
+export type ListedSkillRemoval = { hash: string; made?: string };
+
+export function skillToArchive(
+  root: string,
+  id: string,
+  name: string,
+  listed?: ListedSkillRemoval,
+) {
+  const [path] = isSkillName(name) ? ownSkillFiles(root, id, [name]) : [];
+  if (path === undefined) throw new BotError("not-found", "that bot has no such skill");
+  const { hash } = readBotFile(root, id, path);
+  if (hash === null) throw new BotError("not-found", "that bot has no such skill");
+  if (
+    listed &&
+    (listed.hash !== hash ||
+      (listed.made !== undefined && listed.made !== skillMade(root, id, path)))
+  ) {
+    throw new BotError("changed", "the skill changed");
+  }
+  return { path, hash };
+}
+
 /**
  * Archives the bot's skill `name` at `at`, as Undo of a made skill does: its folder to
  * `archive/skills/<name>-<time>`, and the engine's links to it go. It is the one in `skills/`, or one
@@ -92,14 +121,19 @@ export function addSkill(
  * other of those places goes too, archived a millisecond after it. Answers the name of the first
  * one's folder there, which `restoreSkill` takes.
  */
-export function removeSkill(root: string, id: string, name: string, at: number): string {
-  const [first] = isSkillName(name) ? ownSkillFiles(root, id, [name]) : [];
-  if (first === undefined) throw new BotError("not-found", "that bot has no such skill");
+export function removeSkill(
+  root: string,
+  id: string,
+  name: string,
+  at: number,
+  listed?: ListedSkillRemoval,
+): string {
+  const { path: first, hash: firstHash } = skillToArchive(root, id, name, listed);
   const others = agentSkillFiles(join(root, id)).filter(
     (path) => path !== first && path.split("/")[2] === name,
   );
   const copies = [first, ...others].map((path) => {
-    const { hash } = readBotFile(root, id, path);
+    const hash = path === first ? firstHash : readBotFile(root, id, path).hash;
     if (hash === null) throw new BotError("not-found", "that bot has no such skill");
     return { path, change: "made" as const, hash, before: null };
   });
