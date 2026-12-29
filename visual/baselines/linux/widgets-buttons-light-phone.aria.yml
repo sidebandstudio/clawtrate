@@ -1,0 +1,34 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Dinner widget. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Dinner widget" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:35 PM
+    - group "You":
+      - paragraph: Make a widget with tonight’s dinner.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Tap a button on it to change the dinner or ask for the shopping list.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group: Made the widget Dinner
+    - 'region "Widget: Dinner"':
+      - text: Dinner On your iPhone, add a Clawtrate widget and pick Dinner
+      - button "Remove"
+      - figure "Medium":
+        - text: Medium
+        - group "Dinner, medium": Tonight 25 min Miso salmon with greens Swap it Shopping list
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- status
