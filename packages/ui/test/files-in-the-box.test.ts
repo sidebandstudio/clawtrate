@@ -290,11 +290,23 @@ it("#7449: Up restores a picture-only message with its original bytes and sends 
     bytes: 3,
     transfer: { data: "YWJj", chunks: 1, id: null },
   });
+  host.answer = async () => ({ messageId: "m1" });
   const at = await box(engineId(), host, { text: "", attachments: [photo] });
+  await at.add(photo.fileName, "abc", photo.mimeType);
+  await at.press();
+  host.store.release(host.holds());
   await at.press("ArrowUp");
   await until(() => host.holds().length === 1, "the picture held again");
   expect(host.store.get(host.holds())[0]!.content).toBe("YWJj");
-  expect(host.messages()).toEqual([]);
+  expect(host.messages()).toHaveLength(1);
+  expect(host.sent).toContainEqual(
+    expect.objectContaining({
+      type: "readSentPicture",
+      key: "t1",
+      messageKey: "m1",
+      index: 0,
+    }),
+  );
   await at.close();
 });
 
@@ -303,8 +315,13 @@ it("#7449: a late picture read cannot replace a file chosen again", async () => 
   const read = Promise.withResolvers<unknown>();
   host.picture = () => read.promise;
   const photo = { fileName: "bed.png", mimeType: "image/png", sizeBytes: 3 };
+  host.answer = async () => ({ messageId: "m1" });
   const at = await box(engineId(), host, { text: "Look", attachments: [photo] });
+  await at.add(photo.fileName, "abc", photo.mimeType);
+  await at.press();
+  host.store.release(host.holds());
   await at.press("ArrowUp");
+  expect(host.sent.some(({ type }) => type === "readSentPicture")).toBe(true);
   await at.add("bed.png", "new", photo.mimeType);
   await act(async () =>
     read.resolve({
@@ -315,8 +332,21 @@ it("#7449: a late picture read cannot replace a file chosen again", async () => 
     }),
   );
   await settled();
-  expect(host.handed).toBe(1);
+  expect(host.handed).toBe(2);
   expect(at.chips()).toHaveLength(1);
+  await at.close();
+});
+
+it("#7449: Up names a picture of unknown origin without reading or keeping it", async () => {
+  const host = hostOf();
+  const photo = { fileName: "older.png", mimeType: "image/png", sizeBytes: 3 };
+  const at = await box(engineId(), host, { text: "Look", attachments: [photo] });
+  await at.press("ArrowUp");
+  expect(at.chips()[0]).toContain(photo.fileName);
+  await at.press();
+  expect(host.messages()).toEqual([]);
+  expect(host.sent.some(({ type }) => type === "readSentPicture")).toBe(false);
+  expect(JSON.stringify([...kept])).not.toContain(photo.fileName);
   await at.close();
 });
 

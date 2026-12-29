@@ -187,6 +187,7 @@ import {
   endPrivate,
   filesBack,
   markPrivate,
+  PRIVATE_FILE,
   movePrivate,
   privateSent,
 } from "./private-files.ts";
@@ -1356,6 +1357,33 @@ export function Composer({
     [gateway, draftTask],
   );
   useEffect(() => keepFiles(gateway, draftTask, files), [gateway, draftTask, files]);
+  // After a restart a private name comes only from the message, never from the draft on disk.
+  useEffect(() => {
+    if (
+      !transcript ||
+      !files.some((file) => file.recalled && file.besideSecret && file.name === PRIVATE_FILE)
+    )
+      return;
+    const names = new Map<string, string>();
+    for (const { key, recalled: sourceFile, name, besideSecret } of files) {
+      if (!sourceFile || !besideSecret || name !== PRIVATE_FILE) continue;
+      const { message, index } = sourceFile;
+      const source =
+        transcript.outbox.find((row) => row.id === message) ??
+        transcript.items.find(
+          (row) =>
+            row.messageId === message || row.idempotencyKey === message || row.id === message,
+        );
+      const found = source?.attachments?.[index]?.fileName;
+      if (found && found !== name) names.set(key, found);
+    }
+    if (names.size)
+      setFiles((current) =>
+        current.map((file) =>
+          names.has(file.key) ? { ...file, name: names.get(file.key)! } : file,
+        ),
+      );
+  }, [files, setFiles, transcript]);
   const changeFiles = useCallback(
     (change: (current: Attached[]) => Attached[]) => {
       const home = homeToWrite();
@@ -1787,6 +1815,14 @@ export function Composer({
     },
     [restoreWords, setText, setHandTo],
   );
+  // A missing private mark proves nothing once a run ends. Only this box knows which
+  // originals it sent without a secret. Keep no names or bytes for recall.
+  const lastFiles = useRef<{
+    draft: string;
+    sendId: string;
+    messageId?: string;
+    ordinary: boolean[];
+  } | null>(null);
   // One submit sends once: while a send is on its way, another does nothing.
   const submitting = useRef(false);
   // What came back while the box handed something off goes in once that is out.
@@ -3173,6 +3209,16 @@ export function Composer({
           return;
         }
         for (const listener of [...sentListeners]) listener(taskKey);
+        lastFiles.current =
+          engine && taken.length
+            ? {
+                draft: draftKey,
+                sendId,
+                ordinary: taken
+                  .filter((file) => file.info)
+                  .map((file) => !file.besideSecret && !file.onEngine),
+              }
+            : null;
         const answer = await out(
           bridge.invoke({
             type: "sendMessage",
@@ -3188,6 +3234,8 @@ export function Composer({
           }),
         );
         // It went, whatever its answer says: without the engine's id, Edit goes by `sendId` alone.
+        if (lastFiles.current?.sendId === sendId && answer?.messageId)
+          lastFiles.current.messageId = answer.messageId;
         if (marks) privateSent(draftHome(draftKey), sendId, answer?.messageId);
         // The reading view gives way to this conversation, at its latest message, where the reply
         // comes, with the composer's focus there: the view it was asked from, only while that
@@ -3873,6 +3921,13 @@ export function Composer({
         if (sent?.length) {
           // Sent ids can't be reused. Each place blocks Send until recovered, replaced or removed.
           const messageKey = pending ? pending.id : (item?.idempotencyKey ?? item?.messageId);
+          const sendId = pending ? (pending.idempotencyKey ?? pending.id) : item?.idempotencyKey;
+          const local = lastFiles.current;
+          const known =
+            local?.draft === draftKey &&
+            (sendId !== undefined
+              ? local.sendId === sendId
+              : local.messageId !== undefined && local.messageId === item?.messageId);
           const attachments = sent.map(({ fileName, mimeType, sizeBytes }) => ({
             id: randomId(),
             fileName,
@@ -3881,11 +3936,17 @@ export function Composer({
           }));
           const saved =
             engine && messageKey
-              ? filesBack(draftKey, pending?.id ?? item?.messageId ?? messageKey, { attachments })
+              ? filesBack(draftKey, pending?.id ?? item?.messageId ?? messageKey, {
+                  attachments,
+                  ...(sendId && { sendId }),
+                })
               : attachments;
-          const chips = saved.map((info): Attached => ({
+          const chips = saved.map((info, index): Attached => ({
             ...attachedAs(info),
-            ...(secretNow.current !== null && { besideSecret: true as const }),
+            ...((secretNow.current !== null || !known || !local?.ordinary[index]) && {
+              besideSecret: true as const,
+            }),
+            recalled: { message: messageKey ?? item?.id ?? "", index },
             info: null,
             missing: "sent",
           }));
@@ -3895,7 +3956,7 @@ export function Composer({
             const shown = shownStamp(connection);
             const restore = async () => {
               for (const [index, chip] of chips.entries()) {
-                if (!isDrawnPictureSize(chip.mimeType, chip.bytes)) continue;
+                if (chip.besideSecret || !isDrawnPictureSize(chip.mimeType, chip.bytes)) continue;
                 const picture = await recalledPicture(
                   bridge,
                   taskKey,
