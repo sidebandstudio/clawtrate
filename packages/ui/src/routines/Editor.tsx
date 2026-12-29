@@ -6,10 +6,10 @@
 
 import {
   changedFields,
+  sameSchedule,
   fieldsOf,
   listedBots,
   randomId,
-  sameSchedule,
   type ClawtrateState,
   type Routine,
   type RoutineFields,
@@ -17,7 +17,6 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useNowUntil } from "../bots/UsedUp.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { focusUnmoved } from "../chat-focus.ts";
@@ -26,6 +25,7 @@ import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog, focusInside } from "../bots/Dialog.tsx";
 import { Note, Select } from "../bots/parts.tsx";
+import { useNowUntil } from "../bots/UsedUp.tsx";
 import {
   draftOf,
   AT_A_TIME,
@@ -54,14 +54,13 @@ import {
 import { RoutineSummary } from "./RoutineSummary.tsx";
 import { useKeyedRead } from "./read.ts";
 import { inTeamChat } from "./runnable.ts";
-import { nextRunWords, runTimeWords } from "./words.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
 import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
 import { draftFiles, Files, filesProblem, useNamedFiles } from "./Files.tsx";
-import { ROUTINE_FILES } from "./words.ts";
+import { nextRunWords, ROUTINE_FILES, runTimeWords } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
@@ -132,8 +131,6 @@ function Preview({
   on,
   engine,
   edit,
-  routine,
-  current,
   clearsSkip,
 }: {
   draft: Draft;
@@ -141,25 +138,34 @@ function Preview({
   on: string;
   engine: boolean;
   edit: PreviewEdit | undefined;
-  routine: Routine | undefined;
-  current: number;
   clearsSkip: boolean;
 }) {
+  const routine = edit?.current;
   const skipAt = routine?.skipAt;
-  const saved = routine && sameSchedule(routine.schedule, scheduleOf(draft)) ? routine : undefined;
+  const current = useNowUntil([skipAt]);
+  const schedule = scheduleOf(draft);
+  const pending = routine?.skipAction === "undo" && skipAt !== undefined;
+  const unchanged = routine && sameSchedule(routine.schedule, schedule);
+  // Save mine anyway writes only fields changed since opening. A name-only edit
+  // keeps the other device's schedule and its pending skip.
+  const keeping = unchanged || (edit && sameSchedule(edit.original.schedule, schedule));
+  const saved =
+    unchanged && (pending || (routine.enabled && !routine.gated && schedule.kind === "every"))
+      ? routine.nextRunAt
+      : undefined;
   const { text, hasNext } =
-    saved && saved.nextRunAt === null
-      ? { text: `Next run · ${nextRunWords(saved, current)}`, hasNext: true }
-      : nextRunLine(draft, now, on, engine, edit, saved?.nextRunAt ?? undefined);
+    pending && keeping && (!unchanged || saved === null)
+      ? { text: `Next run · ${nextRunWords(routine, current)}`, hasNext: true }
+      : nextRunLine(draft, now, on, engine, edit, saved ?? undefined);
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
       <ClockIcon />
       <span>
         {text}
-        {routine?.skipAction === "undo" && skipAt !== undefined && (
+        {pending && (
           <>
             <br />
-            {saved
+            {keeping
               ? `Skipping · ${runTimeWords(routine, skipAt, current)}`
               : clearsSkip
                 ? "Saving this schedule clears the skip."
@@ -418,9 +424,8 @@ export function Editor({
   const over = () => {
     if (gateway !== null) keepSheet(keptAs(gateway, target), null);
   };
-  const previewed = changed ?? kept;
-  const previewNow = useNowUntil([previewed?.skipAt]);
-  const guard = previewed && skipGuard(connection, previewed);
+  const current = changed ?? live ?? accepted;
+  const guard = current && skipGuard(connection, current);
   const set = (change: Partial<Draft>) => setDraft((each) => ({ ...each, ...change }));
 
   const focusField = (field: keyof Problems) => {
@@ -515,8 +520,8 @@ export function Editor({
             original,
             edit: fields,
             expected: { ...fieldsOf(against), updatedAt: against.updatedAt },
-            ...guard,
             stamp,
+            ...guard,
           })
         : bridge.invoke({
             type: "createRoutine",
@@ -858,15 +863,12 @@ export function Editor({
     </label>
   );
 
-  const current = changed ?? live ?? accepted;
   const edit = !deleted && original && current ? { original, current } : undefined;
   const preview = (
     <Preview
       draft={draft}
       now={checkedAt ?? now}
       on={on}
-      routine={previewed}
-      current={previewNow}
       engine={engine}
       edit={edit}
       clearsSkip={!!guard}

@@ -315,10 +315,6 @@
   overflow: visible;
 }
 
-.r-next [role="alert"] {
-  flex-basis: 100%;
-}
-
 .r-older {
   margin: var(--space-3) 4px 0;
 }

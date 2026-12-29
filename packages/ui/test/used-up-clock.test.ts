@@ -12,7 +12,7 @@ import {
 } from "../src/bots/UsedUp.tsx";
 import { act, create, type Renderer } from "./rail-harness.ts";
 
-it("a skipped run offers Undo again after the clock moves back across its time", async () => {
+it("#6513: a skipped run offers Undo again after the clock moves back across its time", async () => {
   const slot = 100_000;
   vi.useFakeTimers({ now: slot - 1000 });
   onTestFinished(() => void vi.useRealTimers());

@@ -128,6 +128,15 @@ describe("F-353: times in a zone", () => {
   });
 });
 
+it("#6513: the engine calendar leaves out a skipped cron time after the clock goes back", () => {
+  const skipAt = zonedTime(2026, 11, 20, 8, 0, NY);
+  const daily = routine({ schedule: schedule({ expr: "0 8 * * *", tz: NY }), skipAt });
+  const tomorrow = zonedTime(2026, 11, 21, 8, 0, NY);
+  expect(occurrences(daily, NOW, tomorrow + 1, true)).toEqual([daily.nextRunAt, tomorrow]);
+  expect(hasOccurrence(daily, skipAt, tomorrow, true)).toBe(false);
+  expect(hasOccurrence(daily, skipAt, tomorrow + 1, true)).toBe(true);
+});
+
 describe("F-197: occurrences", () => {
   const week = [NOW, NOW + 7 * 86_400_000] as const;
   it("follow the cron schedule in the routine's zone", () => {

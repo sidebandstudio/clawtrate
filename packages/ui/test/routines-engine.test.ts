@@ -5,6 +5,7 @@ import {
   initialState,
   type Bot,
   type BotTeam,
+  type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -16,13 +17,13 @@ import {
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { act, create, setUpRailWorld, type Renderer } from "./rail-harness.ts";
 import { editorEntry } from "../src/others-chat-words.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Editor } from "../src/routines/Editor.tsx";
 import { ENGINE_TARGETS, skipGuard } from "../src/routines/draft.ts";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { runOutcome } from "../src/routines/schedule.ts";
-import { act, create, setUpRailWorld, type Renderer } from "./rail-harness.ts";
 
 // A read answers at once with what a test gives for its key; any other stays loading, as it does
 // on the server renderer, which runs no effects.
@@ -172,10 +173,20 @@ describe("an open routine page with a skip", () => {
   const TICK = 30_000;
 
   /** The page of a routine skipped at `slot`, on a device whose clock is `ahead` of the engine's. */
-  async function open(at: number, ahead: number) {
+  async function open(at: number, ahead: number, list = false) {
+    vi.stubGlobal("innerWidth", 1200);
+    vi.stubGlobal("innerHeight", 900);
+    onTestFinished(() => void vi.unstubAllGlobals());
     vi.useFakeTimers({ now: at });
     onTestFinished(() => void vi.useRealTimers());
-    const job = { ...routine("garden", "Garden", true), nextRunAt: slot + 3_600_000, skipAt: slot };
+    const job = {
+      ...routine("garden", "Garden", true),
+      nextRunAt: slot + 3_600_000,
+      skipAt: slot,
+      change: "v1",
+    };
+    let nav: RoutinesNav = { ...ROUTINES_HOME, routine: list ? null : job.id };
+    const writes: BridgeCommand[] = [];
     const read = (): ClawtrateState => {
       const skipAction = Date.now() - ahead >= slot ? "skip" : "undo";
       return stateOf([{ ...job, skipAction }], {
@@ -188,8 +199,18 @@ describe("an open routine page with a skip", () => {
       getState: () => engine.state,
       subscribe: () => () => {},
       send: () => new Promise(() => {}),
-      invoke: ({ type }: { type: string }) => {
-        if (type !== "refreshRoutines") return new Promise(() => {});
+      invoke: (command: BridgeCommand) => {
+        if (command.type === "setRoutineSkip") {
+          writes.push(command);
+          job.nextRunAt += 3_600_000;
+          job.change = "v2";
+          engine.state = read();
+          return Promise.resolve({
+            status: "conflict",
+            current: engine.state.routines.routines[0],
+          });
+        }
+        if (command.type !== "refreshRoutines") return new Promise(() => {});
         engine.asked += 1;
         const { error, state } = engine;
         engine.state =
@@ -205,8 +226,8 @@ describe("an open routine page with a skip", () => {
         children: createElement(RoutinesView, {
           state: engine.state,
           owner: "engine",
-          nav: { ...ROUTINES_HOME, routine: job.id },
-          onNav: () => {},
+          nav,
+          onNav: (next: RoutinesNav) => void (nav = next),
           onClose: () => {},
           onOpenTask: () => {},
           narrow: false,
@@ -220,10 +241,15 @@ describe("an open routine page with a skip", () => {
     });
     onTestFinished(() => act(() => tree.unmount()));
     const button = (label: string) =>
-      tree.root.findAll(({ type, props }) => type === "button" && props.children === label)[0];
+      tree.root.findAll(
+        ({ type, props }) => type === "button" && (props["aria-label"] ?? props.children) === label,
+      )[0];
     return {
       engine,
       button,
+      writes,
+      alert: () =>
+        tree.root.findAll(({ props }) => props["data-testid"] === "switch-note")[0]?.props.children,
       stale: () =>
         tree.root.findAll(({ props }) => props["data-testid"] === "routines-stale").length > 0,
       async pass(ms: number) {
@@ -233,11 +259,36 @@ describe("an open routine page with a skip", () => {
         }
       },
       async press(label: string) {
-        await act(() => (button(label)!.props.onClick as () => void)());
+        const currentTarget = { getBoundingClientRect: () => ({ right: 320, bottom: 100 }) };
+        await act(() =>
+          (button(label)!.props.onClick as (event: unknown) => void)({ currentTarget }),
+        );
         await act(() => tree.update(page()));
       },
     };
   }
+
+  it("#6513: Undo expires in an open row menu without sending the new choice", async () => {
+    const { button, pass, press, writes } = await open(slot - 1000, 0, true);
+    await press("More for Garden, Otto");
+    expect(button("Undo skip")).toBeDefined();
+    await pass(1000);
+    expect(button("Undo skip")).toBeUndefined();
+    expect(button("Skip next run")).toBeUndefined();
+    expect(writes).toEqual([]);
+  });
+
+  it("#6513: a stale menu choice shows the changed time and waits for another press", async () => {
+    const { press, writes, alert } = await open(slot + 1000, 0, true);
+    await press("More for Garden, Otto");
+    await press("Skip next run");
+    expect(writes).toMatchObject([
+      { id: "garden", slot: slot + 3_600_000, skip: true, ifChange: "v1" },
+    ]);
+    expect(alert()).toContain("Check the new time");
+    await press("Skip next run");
+    expect(writes[1]).toMatchObject({ slot: slot + 7_200_000, ifChange: "v2" });
+  });
 
   it("#6513: on a fast device clock, Undo gives way to Skip once the engine reaches the time", async () => {
     const { engine, button, pass } = await open(slot - 1000, 5 * 60_000);
@@ -277,6 +328,29 @@ describe("an open routine page with a skip", () => {
 });
 
 describe("the Routines page on the engine", () => {
+  it("#6513: the list and page name the skipped time and the next run even for a Member", () => {
+    const now = new Date(2026, 6, 15, 9);
+    vi.useFakeTimers({ now });
+    onTestFinished(() => void vi.useRealTimers());
+    const job = {
+      ...routine("garden", "Garden", true),
+      skipAt: new Date(2026, 6, 15, 10).getTime(),
+      nextRunAt: new Date(2026, 6, 15, 11).getTime(),
+      skipAction: "undo" as const,
+    };
+    const connection = { gatewayId: "engine", routineSkip: true, canManage: false };
+    const state = stateOf([job], { connection });
+    const list = view(state);
+    expect(list).toMatch(/aria-label="Garden,[^"]*11:00 AM[^"]*skipping[^"]*10:00 AM/iu);
+    expect(list).toMatch(/Skipping[^<]*10:00 AM/u);
+    const page = view(state, { routine: job.id });
+    expect(page).toContain("Skipping");
+    expect(page).toContain("10:00 AM");
+    expect(page).toContain("11:00 AM");
+    expect(page).not.toContain(">Undo<");
+    expect(page).not.toContain("Skip next run");
+  });
+
   it("shows the list, its switches and New routine", () => {
     const engine = draw();
     expect(engine).toContain("New routine");
@@ -287,7 +361,7 @@ describe("the Routines page on the engine", () => {
     expect(engine.match(/data-testid="routine-row"/g)).toHaveLength(2);
   });
 
-  it("only an owner can replace the pending skip when editing the schedule", () => {
+  it("#6513: only an owner can replace the pending skip when editing the schedule", () => {
     const job = {
       ...routine("garden", "Garden", true),
       change: "latest",
@@ -299,11 +373,11 @@ describe("the Routines page on the engine", () => {
     });
     const manager = { ...connection, scopes: ["read", "operate", "manage"] };
     expect(skipGuard(manager, job)).toBeUndefined();
-    expect(skipGuard(connection, job)).toEqual({ ifChange: job.change });
+    expect(skipGuard(connection, job)).toEqual({ clearSkipAt: job.skipAt });
     expect(skipGuard(connection, { ...job, skipAction: "skip" })).toBeUndefined();
   });
 
-  it("offers one skip or its Undo only to a manager on a current list of repeating routines", () => {
+  it("#6513: offers one skip or its Undo only to a manager on a current list of repeating routines", () => {
     const connection = { gatewayId: "engine", routineSkip: true };
     const job = { ...routine("garden", "Garden", true), skipAction: "skip" as const };
     const nav = { routine: job.id };
@@ -339,7 +413,7 @@ describe("the Routines page on the engine", () => {
     expect(view(state, nav)).not.toContain("Skip next run");
   });
 
-  it("keeps the recorded hourly start in the editor after a skip and after Undo", () => {
+  it("#6513: keeps the recorded hourly start in the editor after a skip and after Undo", () => {
     vi.useFakeTimers({ now: new Date(2026, 6, 15, 9, 37) });
     onTestFinished(() => void vi.useRealTimers());
     const at = new Date(2026, 6, 15, 10).getTime();

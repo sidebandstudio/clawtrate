@@ -180,6 +180,27 @@ export function useRoutineActions(
     [bridge, bots, announce, tell, listedOn, gatewayId, target, connectedAt],
   );
 
+  const [skipping, setSkipping] = useState<Record<string, boolean>>({});
+  const setSkip = async (command: Extract<BridgeCommand, { type: "setRoutineSkip" }>) => {
+    const { id, skip } = command;
+    if (skipping[id]) return;
+    setSkipping((all) => assign(all, id, true));
+    putNote(id, null);
+    try {
+      const result = await bridge.invoke(command);
+      const reason =
+        result.status === "conflict"
+          ? "The routine changed. Check the new time before deciding."
+          : switchNote(skip ? "skip this run" : "undo the skip", result);
+      putNote(id, reason);
+      if (result.status === "refused") void bridge.invoke({ type: "refreshRoutines" });
+    } catch (error) {
+      putNote(id, `Not confirmed. ${errorText(error)}`);
+    } finally {
+      setSkipping((all) => assign(all, id, null));
+    }
+  };
+
   /** The run it started, or null when none did. */
   const runNow = useCallback(
     async (
@@ -239,7 +260,7 @@ export function useRoutineActions(
 
   const clearRun = useCallback((id: string) => putRun(id, null), []);
 
-  return { pending, notes, runs, setEnabled, runNow, clearRun };
+  return { pending, notes, runs, setEnabled, runNow, clearRun, skipping, setSkip };
 }
 
 export type RoutineActions = ReturnType<typeof useRoutineActions>;
@@ -374,48 +395,6 @@ export function SwitchNoteLine({ note }: { note: string | undefined }) {
     <p className="r-hint r-run-note" role="alert" data-testid="switch-note" data-tone="danger">
       {note}
     </p>
-  );
-}
-
-export function SkipRun({
-  command,
-}: {
-  command: Extract<BridgeCommand, { type: "setRoutineSkip" }>;
-}) {
-  const bridge = useBridge();
-  const [pending, setPending] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  const send = async () => {
-    if (pending) return;
-    setPending(true);
-    setNote(null);
-    try {
-      const result = await bridge.invoke(command);
-      setNote(switchNote(command.skip ? "skip this run" : "undo the skip", result));
-      if (result.status === "refused") void bridge.invoke({ type: "refreshRoutines" });
-    } catch (error) {
-      setNote(`Not confirmed. ${errorText(error)}`);
-    } finally {
-      setPending(false);
-    }
-  };
-  return (
-    <>
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        aria-disabled={pending}
-        onClick={() => void send()}
-      >
-        {command.skip ? "Skip next run" : UNDO}
-      </button>
-      {note && (
-        <span className="r-hint" role="alert">
-          {note}
-        </span>
-      )}
-    </>
   );
 }
 
@@ -795,6 +774,7 @@ function ZoneDialog({
             (each) =>
               each.id === job.id &&
               each.skipAt === job.skipAt &&
+              each.skipAction === job.skipAction &&
               job.change === each.change,
           ),
       )

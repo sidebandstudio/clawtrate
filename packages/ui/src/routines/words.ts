@@ -230,6 +230,8 @@ export function teamHoldWords(routine: Routine, hold: keyof typeof TEAM_HOLD): s
   const { why, next } = TEAM_HOLD[hold];
   const stopped = routine.lastStatus === "error" && routine.lastFailure === "not-started";
   return `Paused. ${(stopped && routine.lastError) || `${why} ${next}`}`;
+}
+
 export function runTimeWords(routine: Routine, at: number, now: number): string {
   const timeZone = zoneOf(routine);
   const time = fullWhen(at, now, timeZone);

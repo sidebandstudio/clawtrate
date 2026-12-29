@@ -300,7 +300,7 @@ function scheduled(
     while (out.length < limit) {
       at = nextRun({ kind: "cron", expression: schedule.expr!, timeZone: tz }, at);
       if (at === null || at >= to) break;
-      if (at >= from) out.push(at);
+      if (at >= from && at !== skipAt) out.push(at);
     }
     return out;
   }

@@ -35,10 +35,10 @@ export const MAX_NAME_CHARS = 80;
 
 /** Only the owner can replace a skip, and only the version the schedule preview showed. */
 export function skipGuard(connection: ConnectionState, routine: Routine) {
-  if (routine.skipAction !== "undo" || !routine.change) return;
+  if (routine.skipAction !== "undo" || routine.skipAt === undefined || !routine.change) return;
   if (!connection.routineSkip || !connection.routineGuards) return;
   if (connection.scopes.includes("owner") || connection.ownersDevice)
-    return { ifChange: routine.change };
+    return { clearSkipAt: routine.skipAt };
 }
 
 export type WhenKind = "daily" | "weekdays" | "weekly" | "days" | "every" | "once";

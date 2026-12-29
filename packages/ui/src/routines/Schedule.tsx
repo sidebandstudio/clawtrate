@@ -29,6 +29,7 @@ import {
   missedWords,
   ordered,
   ownWhen,
+  runTimeWords,
   TEAM_HOLD,
   teamHold,
   waitingSince,
@@ -175,6 +176,11 @@ const skippedOnce = (routine: Routine) =>
   routine.schedule.kind === "at" &&
   (routine.lastSkip === "run-limit" || routine.lastSkip === "plan-out");
 
+const skippingTime = (routine: Routine, now: number) =>
+  routine.skipAction === "undo" && routine.skipAt !== undefined
+    ? runTimeWords(routine, routine.skipAt, now)
+    : null;
+
 /** A row's line under its name: who, how often, and what is happening now. */
 function RowLine({
   routine,
@@ -239,7 +245,9 @@ export function rowLabel(
   const waiting = routine.waitingSessionKey ? ", waiting for you" : "";
   const missed = missedWords(routine, now);
   const made = routine.madeBy === "bot" ? `, made by ${bot}` : "";
-  if (routine.runningAt !== null) return `${routine.name}, ${bot}, running`;
+  const skip = skippingTime(routine, now);
+  const pending = skip ? `, skipping ${skip}` : "";
+  if (routine.runningAt !== null) return `${routine.name}, ${bot}, running${pending}`;
   const how = cadence(routine, clock);
   if (!routine.enabled) {
     const skipped = missed
@@ -251,7 +259,7 @@ export function rowLabel(
           : "";
     // A one-time one is off once it is sent, and its run may still wait or go on.
     const runs = runningNow(routine) ? `, ${(wait ?? "Running now").toLowerCase()}` : "";
-    return `${routine.name}, ${bot}${waiting}, paused, ${how}${runs}${skipped}${made}`;
+    return `${routine.name}, ${bot}${waiting}, paused, ${how}${runs}${skipped}${pending}${made}`;
   }
   const said = missed ?? doneToday(routine, now);
   const last = said ? spoken(said) : lastWords(routine, now, wait).toLowerCase();
@@ -261,7 +269,7 @@ export function rowLabel(
       : clock.next === null
         ? ", no next run"
         : `, next run ${clock.next}`;
-  return `${routine.name}, ${bot}${waiting}, ${how}${next}, ${last}${made}`;
+  return `${routine.name}, ${bot}${waiting}, ${how}${next}${pending}, ${last}${made}`;
 }
 
 function Mark({ routine, wait }: { routine: Routine; wait: string | undefined }) {
@@ -391,6 +399,7 @@ export function ScheduleList({
               const owner = ownerOf(routine.botId);
               const clock = rowClock(routine, now);
               const { time, zone, local } = clock;
+              const skip = skippingTime(routine, now);
               const since = waitingSince(routine, owner, now);
               const hold = teamHold(routine);
               const wait = awayWait(machines, routine);
@@ -442,6 +451,7 @@ export function ScheduleList({
                           {routine.name}
                         </span>
                         <RowLine routine={routine} bot={owner.name} now={now} wait={wait} />
+                        {skip && <span className="r-row-line r-row-zone">Skipping {skip}</span>}
                         {time && zone && (
                           <span className="r-row-line r-row-zone">
                             {zone}

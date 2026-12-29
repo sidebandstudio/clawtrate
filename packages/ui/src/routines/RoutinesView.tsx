@@ -43,7 +43,6 @@ import {
   routineEntries,
   RunAtLimit,
   RunNoteLine,
-  SkipRun,
   SwitchNoteLine,
   useRoutineActions,
   type RoutineActions,
@@ -933,7 +932,11 @@ export function RoutinesView({
   const routine = nav.routine
     ? [...store.routines, ...fromBot].find((each) => each.id === nav.routine)
     : undefined;
-  const now = useNowUntil([routine?.skipAt, routine?.nextRunAt]);
+  const now = useNowUntil([
+    routine?.nextRunAt,
+    ...store.routines.map((each) => each.skipAt),
+    ...fromBot.map((each) => each.skipAt),
+  ]);
   const bot = routine ? ownerOf(bots, routine.botId) : undefined;
   // A rail row names its run by when it started; once the routine's runs have it, it is bound.
   const named = nav.run !== null && !isRun(nav.run) ? nav.run.runAt : null;
@@ -1232,42 +1235,70 @@ export function RoutinesView({
   const team = useTeamCheck(state, live, now);
   const said = live && heldNotes(live, team.check, actions.notes[live.id], actions.runs[live.id]);
   const { connection } = state;
-  const skipping = routine?.skipAction === "undo";
-  const slot = skipping ? routine.skipAt : routine?.nextRunAt;
-  // Only the engine's clock can retire Skip and Undo, and it can be ahead of this one or behind:
-  // ask each time `now` moves, every 30 seconds. After a failed read, Try again or a reconnect does.
+  // Only the engine's clock can retire Undo. Keep pending skips current in the list as well.
   const recheck =
-    connection.status === "connected" && store.status === "loaded" && routine?.skipAction
+    fromOwner &&
+    connection.routineSkip &&
+    store.status === "loaded" &&
+    (routine?.skipAction ||
+      menu?.routine.skipAction ||
+      listed.some((job) => job.skipAction === "undo"))
       ? now
       : null;
   useEffect(() => {
     if (recheck !== null) void bridge.invoke({ type: "refreshRoutines" });
   }, [bridge, recheck, routine?.id]);
-  const skipRun = fromOwner &&
-    admin &&
-    connection.routineSkip &&
-    store.status === "loaded" &&
-    store.listedOn === connection.hello &&
-    routine &&
-    (routine.enabled || skipping) &&
-    !deleted &&
-    routine.purpose !== "brief" &&
-    (routine.schedule.kind === "every" || routine.schedule.kind === "cron") &&
-    routine.skipAction &&
-    slot != null && (
-      <SkipRun
-        key={JSON.stringify([listKey, routine.id])}
-        command={{
-          type: "setRoutineSkip",
-          id: routine.id,
-          slot,
-          skip: !skipping,
-          ifChange: routine.change ?? null,
-          listedOn: store.listedOn,
-          stamp: gatewayStamp(connection),
-        }}
-      />
-    );
+  const skipCommand = (row: Routine) => {
+    const skip = row.skipAction === "skip";
+    const slot = skip ? row.nextRunAt : row.skipAt;
+    if (
+      !fromOwner ||
+      !admin ||
+      !connection.routineSkip ||
+      store.status !== "loaded" ||
+      store.listedOn !== connection.hello ||
+      !row.skipAction ||
+      (skip && !row.enabled) ||
+      slot == null ||
+      row.purpose === "brief" ||
+      (row.schedule.kind !== "every" && row.schedule.kind !== "cron")
+    )
+      return null;
+    return {
+      type: "setRoutineSkip" as const,
+      id: row.id,
+      slot,
+      skip,
+      ifChange: row.change ?? null,
+      listedOn: store.listedOn,
+      stamp: gatewayStamp(connection),
+    };
+  };
+  // A tick can move the next time or end Undo without changing the edit revision.
+  if (menu?.routine.skipAction) {
+    const row = listed.find((job) => job.id === menu.routine.id);
+    if (
+      !row ||
+      !admin ||
+      row.change !== menu.routine.change ||
+      row.skipAction !== menu.routine.skipAction ||
+      row.skipAt !== menu.routine.skipAt ||
+      row.nextRunAt !== menu.routine.nextRunAt
+    )
+      setMenu(null);
+  }
+  const choice = live && skipCommand(live);
+  const skipRun = choice && (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      aria-disabled={!!actions.skipping[choice.id]}
+      onClick={() => void actions.setSkip(choice)}
+    >
+      {choice.skip ? "Skip next run" : UNDO}
+    </button>
+  );
   const openMain = (botId: string) =>
     onOpenTask(botId, botMainConversationKey(botId, state.tasksByBot[botId]));
   // The list is complete for a bot's usual zone only when nothing of the engine's is left out.
@@ -1323,6 +1354,7 @@ export function RoutinesView({
     });
   };
   const rowEntries = (routine: Routine): MenuEntry[] => {
+    const choice = skipCommand(routine);
     const item = (label: string, icon: ReactNode, act: () => void, tone?: "danger"): MenuEntry => ({
       kind: "item",
       label,
@@ -1349,6 +1381,22 @@ export function RoutinesView({
               },
             },
           ]),
+      ...(choice
+        ? [
+            {
+              kind: "item" as const,
+              label: choice.skip ? "Skip next run" : "Undo skip",
+              icon: <ClockIcon />,
+              note: runTimeWords(routine, choice.slot, now),
+              disabled: !!actions.skipping[routine.id],
+              onSelect: () => {
+                setMenu(null);
+                onNav({ ...nav, routine: routine.id, run: null });
+                void actions.setSkip(choice);
+              },
+            },
+          ]
+        : []),
       item("Duplicate", <CopyIcon />, () => duplicate(routine)),
       item("Delete routine", <TrashIcon />, () => remove(routine), "danger"),
     ];
