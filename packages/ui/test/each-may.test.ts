@@ -4,6 +4,7 @@
 import {
   emptyActivity,
   initialState,
+  unreadEvidence,
   type Bot,
   type BotTeam,
   type ClawtrateBridge,
@@ -393,7 +394,21 @@ function chat(
     accounts: {
       ...initialState.accounts,
       bindings: [
-        { botId: "ada", provider: "codex", account: "codex:codex", model: null, effort: null },
+        {
+          botId: bot.id,
+          primary: "codex/default@codex:codex",
+          provider: "codex",
+          model: "default",
+          account: "codex:codex",
+          mode: "account",
+          fallbacks: null,
+          suffixLost: false,
+          accountMissing: false,
+          effort: null,
+          order: null,
+          evidence: unreadEvidence,
+          fallbacksUnwritten: false,
+        },
       ],
     },
     bots: [bot],
