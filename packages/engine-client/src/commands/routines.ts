@@ -17,6 +17,7 @@ import {
   onlyOthers,
   randomId,
   ROUTINE_FAILURES,
+  RUN_WAITS,
   sameStamp,
   savedAs,
   utf8Length,
@@ -38,6 +39,7 @@ import {
   type RoutineTeamChange,
   type RoutineTeamCheck,
   type RoutineWrite,
+  type RunWait,
 } from "@clawtrate/core";
 import { PLAN_SKIPPED, routineRunReason, WEEK_SKIPPED } from "@clawtrate/engine/wire";
 import { scheduleOf, type Schedule } from "../schedule.ts";
@@ -93,6 +95,8 @@ export interface CheckIn {
   madeBy: "person" | "bot" | "import";
   /** For one the import brought over: the product it came from. */
   importedFrom?: "openclaw" | "hermes";
+  /** What it was made from, for one the import or a move brought. */
+  sourceId?: string | null;
   /** A brief's, on an engine that keeps briefs; absent on every other routine. */
   purpose?: "brief";
   reads?: BriefRead[];
@@ -118,6 +122,8 @@ type Turn = {
   waitsFor?: string;
   /** It finished with no brief posted, in a brief routine's run; absent where that isn't known. */
   noBrief?: true;
+  /** Not begun yet: what it waits for (`RunWait`); absent from an engine before it said so. */
+  waitsOn?: string;
   /** The opening of the bot's last reply in the turn; absent from an engine before it kept one. */
   reply?: string;
 } | null;
@@ -139,6 +145,8 @@ interface CheckInRun {
 type HistoryRun = CheckInRun & { botId: string; name: string };
 export type Cursor = { at: number; id: string };
 export type Page<K extends string, T> = Record<K, T[]> & { next: Cursor | null };
+/** One check-in's runs, with what its turns still have ahead, from an engine that says it. */
+type RunsPage = Page<"runs", CheckInRun> & { toCome?: number };
 
 /** A routine's schedule as the engine keeps it; a cron with no zone runs in this computer's. */
 function engineSchedule(schedule: RoutineSchedule, now: number): Schedule {
@@ -228,8 +236,29 @@ const turnOf = (turn: Turn) =>
     ? {}
     : { state: turn.noBrief ? ("no-brief" as const) : turn.state };
 /** The computer a run that hasn't begun waits for, as a routine or a run says it. */
-const waitOf = (turn: Turn): { waitsFor?: string } =>
-  turn?.waitsFor === undefined ? {} : { waitsFor: turn.waitsFor };
+const waitOf = (turn: Turn): Pick<RoutineRun, "waitsFor" | "waitsOn"> => ({
+  ...(turn?.waitsFor === undefined ? {} : { waitsFor: turn.waitsFor }),
+  // One a newer engine names otherwise hasn't begun either.
+  ...(turn?.waitsOn === undefined
+    ? {}
+    : { waitsOn: RUN_WAITS.find((each) => each === turn.waitsOn) ?? "start" }),
+});
+/**
+ * `shown`, a routine or its run, with where `run` waits to begin: its chat's title here, and when it
+ * was due. Run now's was due at no time of its own.
+ */
+function waitIn<T extends { waitsOn?: RunWait }>(client: EngineClient, shown: T, run?: CheckInRun) {
+  if (shown.waitsOn === undefined || run === undefined) return shown;
+  const chat = Object.values(client.state.tasksByBot)
+    .flat()
+    .find((task) => task.key === run.taskId);
+  const due = run.manual ? undefined : dueOf(run);
+  return {
+    ...shown,
+    ...(chat?.title && { waitsIn: chat.title }),
+    ...(due !== undefined && { waitsDue: due }),
+  };
+}
 
 /** A brief's purpose, reads and delivery, as `checkin.get` gave them; none for any other. */
 function briefFieldsOf(checkIn: CheckIn): Pick<Routine, "purpose" | "reads" | "deliver"> {
@@ -286,6 +315,9 @@ const pauseOf = ({ pausedReason }: CheckIn): Pick<Routine, "pausedReason"> =>
     ? { pausedReason }
     : {};
 
+/** How the source of a routine begins that came with its bot from another computer (`move.ts`). */
+const MOVED_FROM = "machine:";
+
 /** A check-in as a routine, with the turn its last run started. */
 export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
   const cut = checkIn.text.length > MAX_ENGINE_ROUTINE_TEXT_BYTES;
@@ -321,6 +353,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     ...pauseOf(checkIn),
     ...(checkIn.unconfirmedTeam === true && { unconfirmedTeam: true as const }),
     ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
+    ...(checkIn.sourceId?.startsWith(MOVED_FROM) && { movedHere: true as const }),
     ...briefFieldsOf(checkIn),
     ...(checkIn.files === undefined ? {} : { files: checkIn.files }),
     ...(checkIn.cantReword === true && { cantReword: true as const }),
@@ -456,38 +489,45 @@ async function runMade(
 async function wholeOne(client: EngineClient, id: string): Promise<Routine | null> {
   const checkIn = await readOne(client, id);
   if (checkIn === null) return null;
-  return withLast(checkIn, client.read.bind(client));
+  return withLast(client, checkIn, client.read.bind(client));
 }
 
 /** Keep a review's follow-up read on the same connection as its instructions. */
-async function withLast(checkIn: CheckIn, read: EngineClient["readNow"]): Promise<Routine> {
+async function withLast(
+  client: EngineClient,
+  checkIn: CheckIn,
+  read: EngineClient["readNow"],
+): Promise<Routine> {
   const { id } = checkIn;
   // A run missed or not started names when it was due, from the run itself.
-  if (checkIn.lastStatus === "skipped-missed" || checkIn.lastStatus === "failed") {
-    const { runs } = (await read("checkin.runs", { checkInId: id, limit: 1 })) as Page<
-      "runs",
-      CheckInRun
-    >;
-    return withDue(routineOf(checkIn), checkIn.lastStatus, runs[0]);
-  }
-  if (!["sent", "skipped-busy", "skipped-away"].includes(checkIn.lastStatus ?? ""))
+  const unsent = checkIn.lastStatus === "skipped-missed" || checkIn.lastStatus === "failed";
+  if (!unsent && !["sent", "skipped-busy", "skipped-away"].includes(checkIn.lastStatus ?? ""))
     return routineOf(checkIn);
-  const { runs } = (await read("checkin.runs", {
+  const newest = unsent
+    ? ((await read("checkin.runs", { checkInId: id, limit: 1 })) as RunsPage).runs[0]
+    : undefined;
+  const { runs, toCome } = (await read("checkin.runs", {
     checkInId: id,
     sentOnly: true,
     limit: 1,
-  })) as Page<"runs", CheckInRun>;
+  })) as RunsPage;
   const last = runs[0];
-  const routine = routineOf(
-    checkIn,
-    checkIn.lastStatus === "sent" || last?.turn?.state === "running" ? last?.turn : null,
+  const routine: Routine = waitIn(
+    client,
+    routineOf(
+      checkIn,
+      checkIn.lastStatus === "sent" || last?.turn?.state === "running" ? last?.turn : null,
+    ),
+    last,
   );
+  if (routine.waitsOn !== undefined && last?.turnId != null) routine.waitsTurn = last.turnId;
+  if (toCome !== undefined) routine.runsToCome = toCome;
   const waiting = last && waitingChat(last);
   if (last && waiting) {
     routine.waitingSessionKey = waiting;
     if (waiting !== last.taskId) routine.waitingOnHelper = true;
   }
-  return routine;
+  return unsent ? withDue(routine, checkIn.lastStatus!, newest) : routine;
 }
 
 const listedOn = (client: EngineClient) => client.state.connection.hello;
@@ -495,7 +535,7 @@ const listedOn = (client: EngineClient) => client.state.connection.hello;
 /**
  * Reads the list into `state.routines`; a read asked for while one runs goes again after it. Each
  * check-in is read whole again only when the list changed since the last read on this connection;
- * one whose last run's turn was running is read again until it ends, which changes no list. A
+ * one with a run under way is read again until all have ended, which changes no list. A
  * rebuild (`fresh`) reads every one whole again, in a read that starts after it is asked for: a
  * read from before a change can match the last list while the screen's list has moved on.
  */
@@ -540,9 +580,11 @@ function lister(client: EngineClient) {
       }));
     }
   };
-  /** The listed routines whose last run's turn was running, read again. */
+  /** The listed routines with a run under way, read again. */
   const settle = async (on: number): Promise<void> => {
-    const running = client.state.routines.routines.filter((each) => each.lastTurn === "running");
+    const running = client.state.routines.routines.filter(
+      (each) => each.lastTurn === "running" || each.runsToCome !== undefined,
+    );
     if (running.length === 0) return;
     const fresh = await Promise.all(running.map((each) => wholeOne(client, each.id)));
     if (listedOn(client) !== on) return;
@@ -722,8 +764,11 @@ const cursors = new WeakMap<EngineClient, Map<string, Cursor>>();
 /** A History page's cursor by where it starts, per client and bot, for `readRoutineHistory`. */
 const historyCursors = new WeakMap<EngineClient, Map<string, Cursor>>();
 
-const historyRunOf = (run: HistoryRun): RoutineHistoryRun => ({
-  ...runOf(run),
+/** A run as the screens show it, with what it waits for and where. */
+const shownRun = (client: EngineClient, run: CheckInRun): RoutineRun =>
+  waitIn(client, runOf(run), run);
+const historyRunOf = (client: EngineClient, run: HistoryRun): RoutineHistoryRun => ({
+  ...shownRun(client, run),
   name: run.name,
   botId: run.botId,
 });
@@ -745,7 +790,7 @@ async function reviewRoutine(client: EngineClient, id: string, stamp: GatewaySta
       stale()
     )
       return null;
-    const routine = await withLast(detail, client.readNow.bind(client));
+    const routine = await withLast(client, detail, client.readNow.bind(client));
     if (stale()) return null;
     if (
       !routine.cantReword &&
@@ -778,11 +823,12 @@ export const ROUTINE_COMMANDS = {
     const after = command.offset === 0 ? null : byStart.get(`${command.id}\n${command.offset}`);
     if (after === undefined) throw new EngineRefusal("Read the newest runs first.");
     const page = await runsPage(client, command.id, after, MAX_ROUTINE_RUNS);
-    if (page.next === null) return { runs: page.runs.map(runOf), nextOffset: null };
+    const runs = page.runs.map((run) => shownRun(client, run));
+    if (page.next === null) return { runs, nextOffset: null };
     const nextOffset = command.offset + page.runs.length;
     if (byStart.size >= 64) byStart.clear();
     byStart.set(`${command.id}\n${nextOffset}`, page.next);
-    return { runs: page.runs.map(runOf), nextOffset };
+    return { runs, nextOffset };
   },
   async readOldRuns(command, { client }) {
     const old = await client.read("checkin.runs.old", { checkInId: command.id });
@@ -818,7 +864,7 @@ export const ROUTINE_COMMANDS = {
       limit: MAX_ROUTINE_RUNS,
       ...(after === null ? {} : { after }),
     })) as Page<"runs", HistoryRun>;
-    const runs = page.runs.map(historyRunOf);
+    const runs = page.runs.map((run) => historyRunOf(client, run));
     if (page.next === null) return { runs, nextOffset: null };
     const nextOffset = command.offset + page.runs.length;
     if (byStart.size >= 64) byStart.clear();
@@ -843,7 +889,7 @@ export const ROUTINE_COMMANDS = {
       do {
         const page = await runsPage(client, id, after, 200, due);
         for (const run of page.runs) {
-          const shown = runOf(run);
+          const shown = shownRun(client, run);
           const at = shown.dueAt ?? shown.runAt;
           if (at >= command.from && at < command.to) runs.push(shown);
           if (runs.length >= MAX_CALENDAR_RUNS) return { runs, partial: true, ids };
