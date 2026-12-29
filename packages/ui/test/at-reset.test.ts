@@ -30,7 +30,13 @@ const bot = { id: "ada", name: "Ada" } as Bot;
 const connection = {
   ...initialState.connection,
   ...{ status: "connected" as const, engine: true as const, computer: "this Mac" },
-  ...{ canOperate: true, canManage: true, sendsAtReset: true, gatewayId: "engine-a" },
+  ...{
+    canOperate: true,
+    canManage: true,
+    sendsAtReset: true,
+    retryTargets: true,
+    gatewayId: "engine-a",
+  },
 };
 const error = {
   message: "Used up.",
@@ -93,9 +99,10 @@ async function drawn(given: Given = {}) {
     ...{ ...account, id: "claude:work", subscription: "work", label: "Work" },
     status: "ok" as const,
   };
-  const state = {
+  let state = {
     ...initialState,
     connection: here,
+    workMachines: [],
     bots: [mine],
     accounts: {
       ...initialState.accounts,
@@ -153,6 +160,19 @@ async function drawn(given: Given = {}) {
   const spaced = (text: string) => text.replace(/\s/gu, " ");
   return {
     ...{ sent, focused },
+    moveAgain: () =>
+      act(async () => {
+        const third = { ...work, id: "claude:third", subscription: "third", label: "Studio" };
+        state = {
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: [...state.accounts.accounts, { ...state.accounts.accounts[1]!, ...third }],
+            bindings: state.accounts.bindings.map((binding) => ({ ...binding, account: third.id })),
+          },
+        };
+        tree.update(ending({ ...run }));
+      }),
     /** The engine's record of the run changes. */
     becomes: (more: Partial<Run>) => act(async () => tree.update(ending({ ...run, ...more }))),
     names: () => buttons().map((node) => spaced(textOf(node))),
@@ -208,6 +228,20 @@ describe("a message sent again at its plan's reset", () => {
     await card.press(CLOSE);
     expect(card.sent).toEqual([]);
     expect(card.names()).toEqual([expect.stringMatching(/. · Trying again at 7:20 PM$/)]);
+  });
+
+  it("#7395: Try again names the bot's plan and computer, and isn't there on an engine that can't check them", async () => {
+    const card = await drawn({ other: "moved", refuse: "The setup changed." });
+    await card.press("Try again");
+    expect(card.sent).toMatchObject([{ retryOn: { subscription: "work", worksOn: null } }]);
+    await card.moveAgain();
+    expect(card.words().join(" ")).toContain("Studio");
+    expect(card.words().join(" ")).toContain("The setup changed.");
+    expect(card.sent).toHaveLength(1);
+    await card.press("Try again");
+    expect(card.sent[1]).toMatchObject({ retryOn: { subscription: "third", worksOn: null } });
+    const old = await drawn({ other: "moved", on: { retryTargets: false } });
+    expect(old.names()).not.toContain("Try again");
   });
 
   it("#5276: a move to another plan can be made while it waits; then nothing waits and Try again stands", async () => {

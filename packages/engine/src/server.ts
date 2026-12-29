@@ -2531,6 +2531,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "result", id, ok: false, reason: "reserved id" };
     const needs = commandScope(kind);
     if (needs === undefined) return { t: "result", id, ok: false, reason: "unknown command" };
+    // Only who can see the computers may name one.
+    if (kind === "message.send" && payload.retryOn !== undefined && !seesMachines(connection))
+      return { t: "result", id, ok: false, reason: "not allowed" };
     if (!(theirs ?? scopes.includes(needs)))
       return { t: "result", id, ok: false, reason: "not allowed" };
     const refused =
@@ -4033,6 +4036,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       askFirst: { tools: [...ASK_FIRST_TOOLS], on: ASKS_HELD },
       queueSends: true,
       sendsAsRun: true,
+      ...(seesMachines(connection) && { retryTargets: true as const }),
       waitsAsSent: true,
       ...(given.includes("operate") && { handTo: {} }),
       botTeams: { proposals: true, open: true },

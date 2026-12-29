@@ -21,6 +21,7 @@ import {
 } from "./bots/runs-on-words.ts";
 import { canChangeBots } from "./bots/line-words.ts";
 import { modelsOf } from "./bots/words.ts";
+import { retryPlace, retryTarget } from "./bots/retry-target.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
 import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
@@ -793,6 +794,14 @@ function RunEndingCard({
   const behind =
     connection?.engine === true &&
     (connection.status !== "connected" || !transcriptInSync(connection, transcript));
+  const binding = connection?.engine
+    ? accounts.bindings.find((each) => each.botId === bot.id)
+    : undefined;
+  const retryOn = retryTarget(connection, bot, binding, programs.workMachines);
+  const retryHere =
+    retryError &&
+    connection &&
+    retryPlace(retryOn, binding, accounts.accounts, programs.workMachines, connection);
   // What a restart did to the run, from the record; an earlier engine's restart stop says only
   // `restarted`, and is drawn as it was.
   const restart = restartNoteOf(run, bot.name);
@@ -803,14 +812,23 @@ function RunEndingCard({
     // A run with no message of its own here (one a history window began inside) has nothing to send.
     // Only a run whose message never reached its agent offers to send it again.
     const again = restart === undefined || restart.sendAgain;
-    const messageId = again && !elses && !runNow && !run.sentAgain ? persons : null;
+    const messageId =
+      again && !elses && !runNow && !run.sentAgain && (!connection?.engine || retryOn)
+        ? persons
+        : null;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
     const sendAgain = (pastWeek = false) => {
       if (behind || !messageId) return;
       beforeRetry();
       const past = pastWeek && { pastWeekLimit: true as const };
       goAgain(messageId, () =>
-        bridge.invoke({ type: "sendAgain", key: taskKey, messageId, ...past }),
+        bridge.invoke({
+          type: "sendAgain",
+          key: taskKey,
+          messageId,
+          ...past,
+          ...(retryOn && { retryOn }),
+        }),
       );
     };
     return (
@@ -856,7 +874,11 @@ function RunEndingCard({
             </p>
           )}
           {handoffs.length > 0 && <HandoffList lines={handoffs} />}
-          {retryError && <p data-testid="retry-error">Couldn't send it again: {retryError}</p>}
+          {retryError && (
+            <p data-testid="retry-error">
+              Couldn't send it again: {retryError} {messageId && retryHere}
+            </p>
+          )}
           {atLimit && (
             <WeekLimitRefusal
               at={atLimit}
@@ -954,11 +976,6 @@ function RunEndingCard({
   if (folderExplains(folderWords(bot), run.error?.message)) return null;
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
-  // On the engine, what the bot runs on now.
-  const binding =
-    connection?.engine === true
-      ? accounts.bindings.find((each) => each.botId === bot.id)
-      : undefined;
   // On the engine, a turn its subscription's moved or changed folder stopped, as the record says:
   // the engine's own line, which opens the subscription the turn was to run on under Providers.
   const homeChanged =
@@ -1029,7 +1046,7 @@ function RunEndingCard({
   // what the engine holds: what this device still holds of it doesn't matter there. Once the copy
   // is in the chat, it isn't offered again (`Run.sentAgain`).
   const again = connection?.engine === true ? persons : null;
-  const resend: Resend | null =
+  const available: Resend | null =
     elses || runNow || run.sentAgain
       ? null
       : again === null
@@ -1054,7 +1071,7 @@ function RunEndingCard({
     limited &&
     connection?.sendsAtReset === true &&
     connection.canOperate &&
-    resend !== null &&
+    available !== null &&
     asked?.via === undefined &&
     transcript.runs.at(-1)?.id === run.id;
   // One that waits stands until the engine says what became of it: by this clock its time may have
@@ -1093,13 +1110,23 @@ function RunEndingCard({
     connection?.engine === true &&
     (run.error?.kind === "not-found" ||
       run.error?.kind === "not-signed-in" ||
-      run.error?.kind === "auth-required");
+      run.error?.kind === "auth-required" ||
+      // Where computers are private, only the engine can identify the failed run's destination.
+      (programs.workMachines === undefined &&
+        connection.sendsAsRun === true &&
+        run.state === "failed" &&
+        run.error?.subscription !== undefined &&
+        binding !== undefined &&
+        binding.account === `${binding.provider}:${run.error.subscription}`));
+  // On the engine an immediate retry always names where it runs. One at a reset has its own check.
+  const resend =
+    connection?.engine && ((!asRan && !retryOn) || available?.kind === "text") ? null : available;
   const tryAgain = (pastWeek = false, omitApp?: string) => {
     if (!resend || behind) return;
     beforeRetry();
     const past = {
       ...(pastWeek && { pastWeekLimit: true as const }),
-      ...(asRan && { asRun: run.id }),
+      ...(asRan ? { asRun: run.id } : retryOn && { retryOn }),
       ...(omitApp && { withoutApp: omitApp }),
     };
     const go = (): Promise<unknown> =>
@@ -1119,7 +1146,7 @@ function RunEndingCard({
               ...past,
             })
           : resend.kind === "retained"
-            ? bridge.invoke({ type: "retryNotRun", key: taskKey, runId: resend.runId })
+            ? bridge.invoke({ type: "retryNotRun", key: taskKey, runId: resend.runId, ...past })
             : bridge.invoke({
                 type: "sendMessage",
                 key: taskKey,
@@ -1617,7 +1644,7 @@ function RunEndingCard({
       )}
       {retryError && (
         <p className="turn-error-reason" data-testid="retry-error">
-          Couldn't send it again: {retryError}
+          Couldn't send it again: {retryError} {resend && !asRan && retryHere}
         </p>
       )}
       {run.retryGatewayChanged && (
