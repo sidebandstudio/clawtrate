@@ -33,6 +33,7 @@ import {
   MAX_APP_VERSIONS,
   MAX_APPS,
   type AppChangesRead,
+  type AppExport,
   type AppRecord,
 } from "../src/wire/frames.ts";
 import { MAX_CLIENT_FRAME_BYTES } from "../src/wire/protocol.ts";
@@ -659,6 +660,19 @@ describe("a version", () => {
 });
 
 describe("undo", () => {
+  it("#6984: only the add that undoes a removal is marked as restored", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.add(appId, "a");
+    s.write(appId, { op: "remove", id: "a", revision: 1 });
+    s.ok("app.undo", { appId, change: 2 });
+    expect(s.activity(appId).changes.map(({ op, restored }) => [op, restored])).toEqual([
+      ["add", true],
+      ["remove", undefined],
+      ["add", undefined],
+    ]);
+  });
+
   it("#6634: takes back an add, an update and a remove, each once nothing changed since", async () => {
     const s = await appSetUp();
     const appId = s.make();
@@ -1191,6 +1205,21 @@ it("#6634: an app of a bot the reader's app can't show isn't there", async () =>
   expect(s.answer("app.get", { appId }, who)).toEqual({ refused: APP_GONE });
   s.ok("app.remove", { appId });
   expect(s.read("apps.removed", {}, who)).toEqual({ apps: [] });
+});
+
+it("#6984: export pages follow creation time and break ties by id, leaving record pages by id", async () => {
+  const s = await appSetUp();
+  const appId = s.make();
+  s.add(appId, "z");
+  s.write(appId, add("b"), add("a"));
+  s.add(appId, "c");
+  s.write(appId, set("z", { weight: 80 }, { weight: null }));
+  const first = s.read<AppExport>("app.export", { appId, limit: 2 });
+  const second = s.read<AppExport>("app.export", { appId, after: first.next, limit: 2 });
+  expect(first.records.map((r) => r.id)).toEqual(["z", "a"]);
+  expect(second.records.map((r) => r.id)).toEqual(["b", "c"]);
+  expect(second.next).toBeNull();
+  expect(s.records(appId, { after: "a" }).records.map((r) => r.id)).toEqual(["b", "c", "z"]);
 });
 
 it("#6634: an export has the app with its first page, and every entry", async () => {

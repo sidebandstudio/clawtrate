@@ -168,6 +168,28 @@ test("#4124: the answer to a question marked secret is never in the browser's st
   await expect(box).toHaveValue("");
 });
 
+test("#6447: an answer to a question marked secret shows who answered and when, and its words are neither on the page nor in its storage", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Hazel");
+  await page.goto(own.url);
+  await asks(page, "Hazel", "Please ask for the gate key");
+  await ownAnswer(page).fill("made-up-gate-key");
+  await ownAnswer(page).press("Enter");
+  const answered = async () => {
+    await expect(card(page)).toHaveAttribute("data-state", "answered");
+    await expect(card(page)).toContainText("You answered");
+    await expect(card(page).locator("time")).toHaveCount(1);
+    await expect(page.locator("body")).not.toContainText("made-up-gate-key");
+    expect(await kept(page)).not.toContain("made-up-gate-key");
+  };
+  await expect(page.getByText("The gate is open.").first()).toBeVisible();
+  await answered();
+  await page.reload();
+  await openBot(page, "Hazel");
+  await answered();
+});
+
 test("#4124: a change typed over a bot's own skill is there after Undo, and never in a later skill of its name", async ({
   page,
 }) => {

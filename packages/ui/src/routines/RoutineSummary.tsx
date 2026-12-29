@@ -252,7 +252,13 @@ export function RoutineSummary({
         type="button"
         className="link-button"
         disabled={disabled}
-        onClick={() => leave(() => requestBotSettings(bot.id, rule ? "rules" : "ask-first"))}
+        // In a chat nothing else closes the form.
+        onClick={() =>
+          leave(() => {
+            close?.();
+            requestBotSettings(bot.id, rule ? "rules" : "ask-first");
+          })
+        }
       >
         Bot settings
       </button>

@@ -193,6 +193,12 @@ export const FIRST_RUN_WORDS = {
   stopUnconfirmed: "Sign-in may still be running.",
   stopUnconfirmedLine: "Couldn't confirm that it stopped, so check again or cancel it again.",
   signInDidnt: "Sign-in didn't finish.",
+  /** Under that, after the person's own Cancel. */
+  youCancelledIt: "You cancelled it.",
+  /** On home, after Skip for now: the same as the page says, by the program's name. */
+  stoppingFor: (name: string) => `Stopping ${name}'s sign-in…`,
+  mayStillRunFor: (name: string) => `${name}'s sign-in may still be running.`,
+  youCancelled: (name: string) => `You cancelled ${name}'s sign-in.`,
   /** One the page itself starts: Try again opens the sign-in for `account`. */
   signInDidntOpens: (account: string) =>
     `Try again. Your browser opens a page where you sign in with your ${account}.`,
@@ -243,6 +249,8 @@ export const FIRST_RUN_WORDS = {
   again: "What your bots run on",
   done: "Done",
   skip: "Skip for now",
+  /** Home's button after Skip for now, while a sign-in waits. */
+  resume: "Resume",
   set: "You're set.",
   start: "Set up your first bot",
 };

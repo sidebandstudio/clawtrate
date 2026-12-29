@@ -100,7 +100,7 @@ export const BRING_WORDS = {
     } Routines arrive paused. ${keysStay(PRODUCT_NAMES[product])}`,
   /** Behind the "i" after the footnote. */
   footnoteMore: (where: string) =>
-    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agents on ${where}.`,
+    `A bot's instructions, picture, memory and skills with their files come with it. Its other files, such as a CSV or PDF, stay where they are. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agents on ${where}.`,
   bring: (n: number) => `Bring ${many(n, "bot")} over`,
   bringNew: "Bring over what's new",
   bringing: (n: number) => `Bringing ${many(n, "bot")} over`,
@@ -136,12 +136,20 @@ export const BRING_WORDS = {
   /** Past what the engine lists in one run: counted, not listed. */
   notListed: (n: number) => (n === 1 ? "1 more isn't listed." : `${n} more aren't listed.`),
   alreadyHere: "Already here",
+  /** The same while another bot here has its name: by the name and label it has here. */
+  alreadyHereAs: (name: string) => `Already here as ${name}`,
   nothingNew: "nothing new",
   /** In the list, while a bot's note or file is there and can't be opened. */
   cantBeRead: (n: number) => `${many(n, "file")} can't be read`,
   /** At a bot that is here without them, beside Try again. */
   notRead: (n: number) =>
     `${many(n, "file")} couldn't be read. Check that your user can open ${n === 1 ? "it" : "them"}, then press Try again.`,
+  /** Before the press, at a bot whose name another bot here has: `label` is the one it gets. */
+  willBeSeparate: (name: string, label: string) =>
+    `You already have a bot named ${name}. This one stays separate, labeled ${label}.`,
+  /** The same once it is here, with the label it has now, if any. */
+  isSeparate: (name: string, label: string | null) =>
+    `Separate from your other ${name}${label === null ? "" : `, labeled ${label}`}.`,
   newChats: (n: number) => many(n, "new chat"),
   mayBeIncomplete: "may be incomplete",
   isNew: "New",
@@ -315,6 +323,11 @@ export const LEFT_GROUPS: readonly {
     title: "Pictures and files inside messages",
     line: "The messages came over without them.",
     codes: ["messagePictures", "messageFiles"],
+  },
+  {
+    title: "Other files in a bot's folder",
+    line: "They stay where they are. Copy the ones your bot needs by hand.",
+    codes: ["filesBeside"],
   },
   {
     title: "Links to files kept elsewhere",

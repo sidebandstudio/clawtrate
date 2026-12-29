@@ -579,6 +579,41 @@ describe("#4657: the engine's rules for View only", () => {
     expect(await calling).toMatchObject({ error: false });
   }, 60_000);
 
+  it("#6668: a View only bot gets its picture only once Accessibility is on, and typing is refused before and after", async () => {
+    let on = false;
+    const host = mac();
+    host.perform.mockImplementation(async ({ action }) => {
+      if (!on) return { status: "accessibility" };
+      return action === "screenshot" ? PICTURE : { status: action === "check" ? "ready" : "sent" };
+    });
+    const e = await engineOn(host);
+    await e.level("view");
+    await e.set(true);
+    const { use, taskId } = await e.working();
+    const TYPE = { action: "type", text: "Hello" };
+    const refused = await use(TYPE);
+    expect(refused).toMatchObject({ error: true });
+    expect(refused.said).toContain("You can only look at studio.");
+    let pictures = 0;
+    const calling = use(LOOK).finally(() => (pictures += 1));
+    const card = await e.card(taskId);
+    expect(card).toMatchObject({ action: { kind: "access", computer: "accessibility" } });
+    // Back from System Settings with it still off: the same card waits, and there is no picture.
+    await e.answer(card, "allow_once");
+    await waitFor(() =>
+      expect(
+        host.perform.mock.calls.filter(([{ action }]) => action === "check").length,
+      ).toBeGreaterThan(1),
+    );
+    expect(pictures).toBe(0);
+    expect(await e.status(taskId, card)).toBe("open");
+    on = true;
+    expect(await calling).toMatchObject({ error: false });
+    expect(await use(TYPE)).toEqual(refused);
+    expect(host.perform.mock.calls.some(([{ action }]) => action === "type")).toBe(false);
+    expect(await e.now()).toEqual([true, "view"]);
+  }, 60_000);
+
   it("#4657: the person's own hands stay on the Mac through both changes, and the bot's waiting click is not sent", async () => {
     const mine = vi.fn<ComputerHost["perform"]>(async ({ action }) =>
       action === "screenshot" ? PICTURE : { status: "sent" },

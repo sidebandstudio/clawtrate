@@ -1521,11 +1521,13 @@ export function Chat({
     setOwn(active ? { draftKey, id, waitingId } : null);
     const words = drafts.get(draftKey);
     // The box's message waits aside while it answers, and comes back in front of a message.
+    const question = transcript?.questions.find((card) => card.id === id);
     const parks =
       active &&
       words !== "" &&
-      drafts.questionId(draftKey) === null &&
-      drafts.separateFor(draftKey) !== id;
+      (question?.questions.some((item) => item.secret)
+        ? drafts.questionId(draftKey) !== id
+        : drafts.questionId(draftKey) === null && drafts.separateFor(draftKey) !== id);
     const aside = [drafts.aside(draftKey), parks ? words : ""].filter(Boolean).join("\n");
     drafts.set(
       draftKey,
@@ -1562,6 +1564,7 @@ export function Chat({
     createLast<{
       connected: boolean;
       closed: boolean;
+      engine: boolean;
       canApprove: boolean;
       current: boolean;
       quick: ReadonlySet<string>;
@@ -1581,6 +1584,7 @@ export function Chat({
     () => ({
       connected: online,
       closed: state.connection.status === "disconnected",
+      engine: state.connection.engine === true,
       canApprove: state.connection.engine === true && state.connection.canApprove,
       current,
       quick,

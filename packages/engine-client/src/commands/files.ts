@@ -17,6 +17,7 @@ import {
   type OutgoingAttachment,
   type OutgoingAttachmentInfo,
   type RefusedFiles,
+  type RoutineFile,
   type SentPictureRead,
   unansweredSend,
 } from "@clawtrate/core";
@@ -105,8 +106,13 @@ function dropLost(client: EngineClient, uploadId: string, engineId: string | nul
   check();
 }
 
-/** One file put in the task, in order from its first byte: the engine's id for it. */
-async function put(client: EngineClient, taskId: string, file: OutgoingAttachment) {
+/** One file put in the task, in order from its first byte: the engine's id for it. `routine`: for a routine's save. */
+async function put(
+  client: EngineClient,
+  taskId: string,
+  file: OutgoingAttachment,
+  routine = false,
+) {
   const { fileName: name, mimeType: type, content } = file;
   const engineId = client.state.connection.gatewayId;
   try {
@@ -115,6 +121,7 @@ async function put(client: EngineClient, taskId: string, file: OutgoingAttachmen
       name,
       size: sizeOf(content),
       type,
+      ...(routine && { routine }),
     });
     const { uploadId } = begun as { uploadId: string };
     for (let at = 0; at < content.length; at += PIECE_CHARS) {
@@ -128,6 +135,27 @@ async function put(client: EngineClient, taskId: string, file: OutgoingAttachmen
     return (await ended).fileId;
   } catch (error) {
     throw refusalOf(error, name);
+  }
+}
+
+/**
+ * A file this host holds, put in the task for a routine to be saved with: the engine's id for it. The
+ * host lets its copy go; one no save names is removed by the engine after an hour.
+ */
+export async function putForRoutine(
+  { client, policy }: Viewer,
+  taskId: string,
+  attachmentId: string,
+): Promise<RoutineFile> {
+  const store = policy.attachments;
+  if (store === undefined) throw new Error(NO_FILES);
+  if (store.missing([attachmentId]).length > 0) throw new Error(FILE_NOT_KEPT);
+  const file = store.get([attachmentId])[0]!;
+  try {
+    const id = await put(client, taskId, file, true);
+    return { id, name: file.fileName, type: file.mimeType, size: sizeOf(file.content) };
+  } finally {
+    store.release([attachmentId]);
   }
 }
 

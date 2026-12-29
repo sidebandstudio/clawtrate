@@ -3,8 +3,7 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import type { ChatDelivery, ChatGot, ChatStarted } from "@clawtrate/core";
 import { expect, vi } from "vitest";
-import type { Session } from "../../src/listener/gateway.ts";
-import { startListener, type Listener } from "../../src/listener/listener.ts";
+import { startListener, type Listener, type Resume } from "../../src/listener/listener.ts";
 import { engineKey, type StandInEngine } from "../stand-ins.ts";
 import { APP, createWorld, FACE, ORIGIN } from "../world.ts";
 import { AGAIN, createGatewayStandIn, LOGIN, ME } from "./gateway-stand-in.ts";
@@ -47,11 +46,15 @@ export async function createServer({
     opened,
     listen(
       given: {
-        session?: Session | null;
+        session?: Resume | null;
         key?: typeof privateKey;
         login?: string;
         /** Where something else stands in the service's place. */
         port?: number;
+        /** In place of the short waits. */
+        pause?: () => Promise<unknown>;
+        /** How far its own clock is behind. */
+        behind?: number;
       } = {},
     ) {
       const listener = startListener({
@@ -73,10 +76,10 @@ export async function createServer({
         // Waits are written down, and are short.
         pause: (ms) => {
           pauses.push(ms);
-          return new Promise((resolve) => setTimeout(resolve, 20));
+          return given.pause?.() ?? new Promise((resolve) => setTimeout(resolve, 20));
         },
         random: () => 0.5,
-        now: world.now,
+        now: () => world.now() - (given.behind ?? 0),
         log: (line) => void world.lines.push(line),
         session: given.session ?? null,
       });

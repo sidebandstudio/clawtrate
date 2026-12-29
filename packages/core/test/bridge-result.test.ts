@@ -143,7 +143,7 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
                             }
                           ? RoutineWrite
                           : C extends { type: "readRoutine" }
-                            ? Routine | null
+                            ? (Routine & { runGuard?: string }) | null
                             : C extends { type: "runRoutineNow" }
                               ? RoutineRunNow
                               : C extends { type: "removeRoutine" }

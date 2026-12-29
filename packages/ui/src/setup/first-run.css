@@ -322,6 +322,26 @@
   flex: 1;
 }
 
+/* Sign-ins that wait, or that the person cancelled, over Get started on home. */
+.fr-home {
+  display: grid;
+  flex-basis: 100%;
+  justify-items: center;
+}
+
+.fr-home:empty {
+  display: none;
+}
+
+.fr-home .fr-acts {
+  justify-content: center;
+  margin: 0 0 var(--space-2);
+}
+
+.fr-home .fr-state {
+  white-space: normal;
+}
+
 /* Other ways, under a step's button: its words level with the step's. */
 .b-disclosure.fr-other {
   margin: 8px 0 0 -6px;

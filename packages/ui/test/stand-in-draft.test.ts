@@ -3,7 +3,7 @@
 // passages, and goes under a draft kept there already.
 import { describe, expect, it, vi } from "vitest";
 import { draftHome, followDraft } from "../src/Composer.tsx";
-import { readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { entryValue, readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { attachedAs, keepFiles, keptFilesOf } from "../src/kept-files.ts";
 import { addQuote, bindQuotes, quotesAt } from "../src/quotes.ts";
 
@@ -95,7 +95,9 @@ describe("#3784: a new bot's stand-in draft follows its main conversation", () =
     try {
       expect(followDraft(scope, gatewayId, STAND_IN, LISTED)).toBe(true);
       expect(readDraft(`${scope}|${LISTED}`)).toBe("Water the beds");
-      expect(kept.get(`clawtrate.draft.${scope}|${LISTED}`)).toBe("Water the beds");
+      expect(kept.get(`clawtrate.draft-entry.${scope}|${LISTED}`)).toBe(
+        entryValue("Water the beds", null),
+      );
       expect(kept.has(`clawtrate.draft.${scope}|${STAND_IN}`)).toBe(false);
     } finally {
       vi.unstubAllGlobals();

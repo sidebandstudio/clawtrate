@@ -13,12 +13,15 @@ import {
   type Task,
 } from "@clawtrate/core";
 import {
+  useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type AnimationEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import { scrollToMessage } from "../reading-line.ts";
 import { Avatar, type FaceState } from "../Avatar.tsx";
@@ -201,6 +204,23 @@ export function BotMessageCardView({
   const first = firstLineOf(card.text);
   const openExchange = useContext(WorkLinksContext)?.openExchange;
   const { ref, open } = useOpenWhile(waiting, env.taskKey, `messaged:${card.id}`);
+  // The way beside the folded line went with the keyboard on it: the line has it.
+  const wayLeft = useRef(false);
+  const beside = useCallback(
+    (way: HTMLButtonElement | null) => () => {
+      // Still on the page here.
+      if (document.activeElement === way) wayLeft.current = true;
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    if (!wayLeft.current) return;
+    wayLeft.current = false;
+    // Moved on already, it is left where it went.
+    const now = document.activeElement;
+    if (now !== null && now !== document.body && now.isConnected) return;
+    ref.current?.querySelector<HTMLElement>(":scope > summary")?.focus({ preventScroll: true });
+  });
   const [exchange, setExchange] = useState<CardExchange | null>(null);
   const { asked, reply, more = false } = exchange ?? {};
   // Said of a folded card too, so it opens on this and not on a line the answer then replaces.
@@ -325,18 +345,20 @@ export function BotMessageCardView({
   };
 
   const canNavigate = canOpen || (task !== null && env.openTask !== null);
-  const openButton = canNavigate && (
-    <button
-      type="button"
-      className="button"
-      data-size="sm"
-      title={task ? undefined : `Open in ${recipient.name}`}
-      aria-label={task ? `Open ${task.title}` : `Open this message in ${recipient.name}'s task`}
-      onClick={(event) => openTheirs(event.currentTarget)}
-    >
-      {task ? `Open ${task.title}` : `Open in ${recipient.name}`}
-    </button>
-  );
+  const openButton = (way?: Ref<HTMLButtonElement>) =>
+    canNavigate && (
+      <button
+        ref={way}
+        type="button"
+        className="button"
+        data-size="sm"
+        title={task ? undefined : `Open in ${recipient.name}`}
+        aria-label={task ? `Open ${task.title}` : `Open this message in ${recipient.name}'s task`}
+        onClick={(event) => openTheirs(event.currentTarget)}
+      >
+        {task ? `Open ${task.title}` : `Open in ${recipient.name}`}
+      </button>
+    );
 
   // One short line in the conversation, centred, that names the recipient; opened, the exchange.
   // While the message is in flight the recipient's Clawling works and a sweep crosses the line;
@@ -403,7 +425,7 @@ export function BotMessageCardView({
               Show the approval
             </button>
           )}
-          {openButton}
+          {openButton()}
           {more && openExchange && recipient.id !== null && (
             <button
               type="button"
@@ -464,7 +486,7 @@ export function BotMessageCardView({
   return (
     <div className="peer-line peer-send">
       {receipt}
-      {shortcut && openButton}
+      {shortcut && openButton(beside)}
     </div>
   );
 }

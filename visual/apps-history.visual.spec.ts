@@ -1,5 +1,10 @@
 import { test, type Page } from "@playwright/test";
-import type { AppActivity, BridgeCommand, RemovedApp } from "../packages/core/src/index.ts";
+import type {
+  AppActivity,
+  AppDetail,
+  BridgeCommand,
+  RemovedApp,
+} from "../packages/core/src/index.ts";
 import { rail, sent, setState, surface, view } from "./apps-helpers.ts";
 import { contextFor, expect, openFixture, picture, SIZES, THEMES } from "./fixture.ts";
 
@@ -319,6 +324,36 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
 
 test.describe("app history reads", () => {
   test.use(contextFor(SIZES[0]!));
+
+  test("#6984: Export names the whole app and each collection even when labels match", async ({
+    page,
+  }) => {
+    await openFixture(page, "apps=some");
+    await work(page);
+    await page.evaluate(() => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command) => {
+        const result = await invoke(command);
+        if (command.type !== "readApp") return result;
+        const app = result as AppDetail;
+        const sets = { ...app.collections[0]!, label: app.name };
+        return { ...app, collections: [sets, { ...sets, key: "other" }] };
+      };
+    });
+    await open(page, "Export…");
+    await expect(history(page).getByRole("strong")).toHaveText([
+      "Whole app and entries",
+      "1. Entries in Workouts",
+      "2. Entries in Workouts",
+    ]);
+    for (const name of [
+      "Save JSON Whole app and entries Workouts",
+      "Save CSV 1. Entries in Workouts",
+      "Save CSV 2. Entries in Workouts",
+    ])
+      await expect(history(page).getByRole("button", { name, exact: true })).toBeVisible();
+  });
 
   test("#6634: Export counts stored changes even when the app fails to load", async ({ page }) => {
     await openFixture(page, "apps=refused");

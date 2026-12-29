@@ -1,11 +1,11 @@
 // Which question the words in a message box answer (#6328). Only what was begun in an empty box
 // while a question stood open answers it. All else is a message: words that stood there as the
 // question came, and words that came back. It is kept beside the draft until the box is empty, so
-// it holds after the chat was left and after a restart. With nothing kept, the words are a message.
+// it holds after the chat was left and after a restart: in one value with the words, as
+// `kept-drafts.ts` writes them (`writeWords`). With nothing kept, the words are a message.
 // The answer to a question that asks for a secret isn't kept here but in `secret-draft.ts`.
 import { useCallback, useSyncExternalStore } from "react";
-import { onDropped, storage, typedHere } from "./kept-drafts.ts";
-import { keepsOwn } from "./secret-draft.ts";
+import { drawnFor, keepAnswers, keptEntry, onDropped, typedHere } from "./kept-drafts.ts";
 
 /** Over words that are a message while a question could take them as its answer. */
 export const MEANT_WORDS = {
@@ -13,8 +13,6 @@ export const MEANT_WORDS = {
   answer: "Send as the answer",
 } as const;
 
-// Named as a draft's parts are, so it goes with its chat, its bot or its computer (`dropDrafts`).
-const keptAt = (key: string) => `clawtrate.draft-answers.${key}`;
 /** What this window knows of the drafts it holds; null for a message. */
 const here = new Map<string, string | null>();
 /** Of each empty box drawn here, the question that what is put in it next answers. */
@@ -34,13 +32,7 @@ export function draftAnswers(key: string): string | null {
   return known !== undefined ? known : keptAnswers(key);
 }
 /** The same of the words the browser keeps for `key`, another window's too. */
-export function keptAnswers(key: string): string | null {
-  try {
-    return storage().getItem(keptAt(key));
-  } catch {
-    return null;
-  }
-}
+export const keptAnswers = (key: string): string | null => keptEntry(key).answers;
 /** The same, followed as it changes. */
 export function useDraftAnswers(key: string): string | null {
   const read = () => draftAnswers(key);
@@ -51,51 +43,40 @@ export function useDraftAnswers(key: string): string | null {
   return useSyncExternalStore(follow, read, read);
 }
 
-function store(key: string, question: string | null): void {
-  // Only beside the words it is for: with these refused, what is kept there is for the words there.
-  if (!keepsOwn(key)) return;
-  try {
-    if (storage().getItem(keptAt(key)) === question) return;
-    // Taken away first: refused, it leaves none for words it wasn't for.
-    storage().removeItem(keptAt(key));
-    if (question !== null) storage().setItem(keptAt(key), question);
-  } catch {
-    // Storage may be full or unavailable: it holds in this window, and after a restart the words
-    // are a message.
-  }
-}
-/** The draft of `key`, written already, answers `question`, or is a message. */
-export function setDraftAnswers(key: string, question: string | null): void {
+/** Words are written for the draft of `key`, in one with what they are for: `question`, or a message. */
+export function wroteAnswers(key: string, question: string | null): void {
   empty.delete(key);
   here.set(key, question);
-  store(key, question);
   tell();
 }
-/**
- * Keeps it once more: as the words are written, since another window may have kept its own there
- * meanwhile, and as the storage has room again.
- */
+/** The draft of `key` answers `question`, or is a message, with its words as they were. */
+export function setDraftAnswers(key: string, question: string | null): void {
+  keepAnswers(key, question);
+  wroteAnswers(key, question);
+}
+/** Keeps it once more, as the storage has room again. */
 export function storeDraftAnswers(key: string): void {
   const known = here.get(key);
-  if (known !== undefined) store(key, known);
+  if (known !== undefined) keepAnswers(key, known);
 }
 
 /** The box of `key` is drawn empty while `question` could be answered from it. */
 export function boxEmptied(key: string, question: string | null): void {
-  if (here.get(key)) store(key, null);
+  if (here.get(key)) keepAnswers(key, null);
   here.delete(key);
   if (empty.has(key) && empty.get(key) === question) return;
   empty.set(key, question);
   tell();
 }
 /**
- * Something is in the box of `key`: it is for what the box was for while it was empty. Of words the
- * box was drawn with, what is kept with them then holds, whatever another window keeps later.
+ * Something is in the box of `key`, and `words` in its field. What was put there is for what the box
+ * was for while it was empty. Of words the box was drawn with, what is kept with those very words
+ * holds, whatever another window keeps later.
  */
-export function boxBegun(key: string): void {
+export function boxBegun(key: string, words: string): void {
   const question = empty.get(key);
-  if (question !== undefined) setDraftAnswers(key, question);
-  else if (!here.has(key)) here.set(key, draftAnswers(key));
+  if (question !== undefined && (words === "" || typedHere(key))) setDraftAnswers(key, question);
+  else if (question !== undefined || !here.has(key)) wroteAnswers(key, drawnFor(key, words));
 }
 /** The box of `key` is no longer drawn. Words not written here are read again, and this with them. */
 export function boxLeft(key: string): void {
@@ -103,17 +84,6 @@ export function boxLeft(key: string): void {
   if (!typedHere(key)) here.delete(key);
 }
 
-/**
- * The draft of `from` was written at `to` (`followDraft`), put in with what else is for the
- * questions `beside`: together they are an answer only where each is, to the same one.
- */
-export function moveDraftAnswers(
-  from: string,
-  to: string,
-  beside: readonly (string | null)[],
-): void {
-  const question = draftAnswers(from);
-  const same = beside.every((each) => each === question);
-  setDraftAnswers(from, null);
-  setDraftAnswers(to, same ? question : null);
-}
+/** What words put together are for: an answer only where each is, to the same question. */
+export const together = (first: string | null, ...others: (string | null)[]): string | null =>
+  others.every((each) => each === first) ? first : null;

@@ -112,7 +112,10 @@ type Scene =
   | "stopped"
   | "working"
   | "secret"
-  | "secret-closed";
+  | "secret-closed"
+  | "secret-given"
+  | "secret-lost"
+  | "secret-over";
 
 /** Otto's long turn as the engine client folds it: up to the second question, or past it. */
 function folded(scene: Scene): Transcript {
@@ -174,6 +177,19 @@ function folded(scene: Scene): Transcript {
   } else if (scene === "secret-closed") {
     // Answered on another device, while the turn goes on.
     events.push(...answered("q2", { text: "made-up-key-1" }, "a2", "made-up-key-1"));
+  } else if (scene === "secret-given" || scene === "secret-lost" || scene === "secret-over") {
+    const which = { turnId: "u1", requestId: "q2" };
+    events.push(event("request.answered", { ...which, answer: null, delivery: "sending" }));
+    events.push(
+      event(
+        "request.delivery",
+        scene === "secret-given"
+          ? { ...which, delivery: "given" }
+          : { ...which, delivery: "not-given", reopened: true },
+      ),
+    );
+    if (scene === "secret-over")
+      events.push(event("turn.ended", { turnId: "u1", status: "stopped" }));
   } else if (scene === "queued") {
     events.push(person("m2", "Send the plan", { startsTurn: "u2" }));
   } else if (scene === "stopped") {
@@ -334,6 +350,29 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(input).toHaveValue("");
       await expect(input).toBeFocused();
     });
+
+    for (const [scene, state, words] of [
+      ["given", "answered", "You answered"],
+      ["lost", "pending", "The answer didn't reach Otto. Answer again."],
+      [
+        "over",
+        "pending",
+        "The answer didn't reach Otto. Otto has to ask again before you can answer.",
+      ],
+    ] as const) {
+      test(`#6447: the card of a secret question says what became of its answer, ${scene}`, async ({
+        page,
+      }) => {
+        await onScene(page, `secret-${scene}`, "dark");
+        const card = transcript(page).getByTestId("question-card");
+        await expect(card).toHaveAttribute("data-state", state);
+        await expect(card).toContainText(words);
+        await expect(card.getByRole("textbox")).toHaveCount(scene === "lost" ? 1 : 0);
+        // Nothing over the box sends the person to one that takes no answer.
+        if (scene !== "lost") await expect(page.getByTestId("needs-you")).toHaveCount(0);
+        await shoot(page, `engine-question-secret-${scene}-dark-${size.name}.png`);
+      });
+    }
 
     test("#4124: with a message begun before a secret was asked for, the box says what to remove, and Clear brings the message back", async ({
       page,

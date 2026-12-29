@@ -9,6 +9,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import type { ComputerHost } from "../src/computer.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { withArchivedTasks } from "../src/tasks/state.ts";
+import { RULED_OUT } from "../src/tools/computer.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const PICTURE = { status: "picture", width: 160, height: 90, png: "AAAA" } as const;
@@ -160,7 +161,8 @@ async function studio(from: From, home = join(tempDir("engine-run-"), "home"), p
     return () => go();
   };
   return {
-    ...{ me, desk, app, welcome, bots, home, close, pictures, hold, port: engine.port },
+    ...{ me, desk, app, welcome, bots, home, close, pictures, hold },
+    ...{ computerHost, port: engine.port },
     ...{ task, record, ask, card, answer, ended, allowed, canUse, end, shell },
   };
 }
@@ -356,6 +358,99 @@ it("#6463: the welcome says that one task's access can be ended, to an app that 
     macComputer: true,
     macTaskAccess: true,
   });
+});
+
+/** The id of the option a card offers under `label`. */
+const offered = (card: Frame, label: string) =>
+  String((card.options as Frame[]).find((each) => each.label === label)!.id);
+
+it("#6630: a rule set while an app that didn't open waits refuses the press, and the run may go on once it is gone", async () => {
+  const s = await studio("local");
+  const botId = s.bots.Ada;
+  await send(s.me, "call", "computer.set", { botId, on: true });
+  vi.mocked(s.computerHost.perform).mockResolvedValueOnce({ status: "unopened" });
+  const go = s.hold();
+  const taskId = await s.task();
+  await s.ask(taskId);
+  const card = await vi.waitFor(async () => {
+    const [request] = (await s.record(taskId)).requests;
+    expect(request).toMatchObject({ status: "open", action: { macBlocked: "unopened" } });
+    return request!;
+  });
+  const rules = (deny: string[] | null) =>
+    send(s.me, "command", "bot.update", { botId, rules: deny && { deny } });
+  expect(await rules(["mcp__clawtrate__computer"])).toMatchObject({ ok: true });
+  expect(await s.answer(card, offered(card, "Check again"))).toMatchObject({ ok: true });
+  await vi.waitFor(async () =>
+    expect((await s.record(taskId)).messages.at(-1)?.text).toBe(RULED_OUT),
+  );
+  expect(s.pictures()).toBe(1);
+  // The same run, after its rules allow the Mac again.
+  expect(await rules(null)).toMatchObject({ ok: true });
+  go();
+  expect(await s.ended(taskId, 1)).toEqual({ said: SAW, cards: 1 });
+  expect(s.pictures()).toBe(2);
+});
+
+it("#6630: a run that was refused its press still leaves the Mac to another task that has it since", async () => {
+  const s = await studio("local");
+  for (const botId of Object.values(s.bots))
+    await send(s.me, "call", "computer.set", { botId, on: true });
+  const perform = vi.mocked(s.computerHost.perform);
+  perform.mockResolvedValueOnce({ status: "unopened" });
+  const go = s.hold();
+  const [one, other] = [await s.task(), await s.task("Bo")];
+  await s.ask(one);
+  const card = await vi.waitFor(async () => {
+    const [request] = (await s.record(one)).requests;
+    expect(request).toMatchObject({ status: "open", action: { macBlocked: "unopened" } });
+    return request!;
+  });
+  const rules = (deny: string[] | null) =>
+    send(s.me, "command", "bot.update", { botId: s.bots.Ada, rules: deny && { deny } });
+  await rules(["mcp__clawtrate__computer"]);
+  await s.answer(card, offered(card, "Check again"));
+  await vi.waitFor(async () => expect((await s.record(one)).messages.at(-1)?.text).toBe(RULED_OUT));
+  await rules(null);
+  const picture = Promise.withResolvers<typeof PICTURE>();
+  perform.mockImplementationOnce(() => picture.promise);
+  await s.ask(other);
+  await vi.waitFor(() => expect(s.pictures()).toBe(2));
+  // The first run's next call needs no press, so only the check as it takes the Mac can hold it.
+  go();
+  expect((await s.ended(one, 1)).said).toBe("studio is already in use.");
+  expect(s.pictures()).toBe(2);
+  expect(perform.mock.lastCall![1].aborted).toBe(false);
+  picture.resolve(PICTURE);
+  expect(await s.ended(other, 1)).toEqual({ said: SAW, cards: 0 });
+});
+
+it("#6630: access removed from a task settled while it waited isn't given back by its request, and it asks anew", async () => {
+  const s = await studio("local");
+  const taskId = await s.task();
+  await s.ask(taskId);
+  await s.answer(await s.card(taskId, 1), "allow_once");
+  await s.ended(taskId, 1);
+  vi.mocked(s.computerHost.perform).mockResolvedValueOnce({ status: "unopened" });
+  await s.ask(taskId);
+  const waits = await vi.waitFor(async () => {
+    const request = (await s.record(taskId)).requests[1];
+    expect(request).toMatchObject({ status: "open", action: { macBlocked: "unopened" } });
+    return request!;
+  });
+  const pictures = s.pictures();
+  expect(await send(s.me, "command", "task.archive", { taskId, stop: true })).toMatchObject({
+    ok: true,
+  });
+  expect(settledOf(await s.shell())).toEqual([taskId]);
+  expect(await s.end(taskId)).toMatchObject({ ok: true });
+  expect(await s.answer(waits, offered(waits, "Check again"))).toMatchObject({ ok: false });
+  expect(settledOf(await s.shell())).toBeUndefined();
+  await send(s.me, "command", "task.restore", { taskId });
+  expect(await s.allowed()).toEqual([]);
+  await s.ask(taskId);
+  await s.card(taskId, 3);
+  expect(s.pictures()).toBe(pictures);
 });
 
 it("#6608: a settled task's access goes with the bot's switch, a higher level and the task, and a late Remove gives none", async () => {
