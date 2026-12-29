@@ -56,6 +56,7 @@ import { lastUpdateOf } from "./update-status.ts";
 import { updateStarter, type StartUpdate } from "./update-calls.ts";
 import { defaultWorkHome, runWorkCommand } from "./work.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
+import { APPS_OFF } from "./apps/on.ts";
 import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
 import { ENGINE_PROTOCOL } from "./wire/frames.ts";
 import { administratorsGroup, sudoTerminal } from "./devices/sudo-check.ts";
@@ -409,7 +410,8 @@ async function workCommand(argv: readonly string[]): Promise<void> {
 /**
  * What `--version` prints: one line a person reads, or with `json` one JSON object. Its `team` is
  * the signing team `update` checks on macOS, or null for a build given none, which skips that check.
- * A build given a feed other than the release's says it: `feed` in the object, and in the line.
+ * A build given a feed other than the release's says it: `feed` in the object, and in the line. One
+ * packaged without apps says `"apps":"off"` in the object.
  */
 export function versionText(json: boolean, feed: string = ENGINE_FEED): string {
   const otherFeed = feed === DEFAULT_FEED ? undefined : feed;
@@ -421,6 +423,7 @@ export function versionText(json: boolean, feed: string = ENGINE_FEED): string {
       schema: SCHEMA_VERSION,
       team,
       ...(MAC_COMPUTER_LINK && { computerLink: 1 }),
+      ...(APPS_OFF !== undefined && { apps: "off" }),
     };
     return `${JSON.stringify(otherFeed === undefined ? said : { ...said, feed: otherFeed })}\n`;
   }

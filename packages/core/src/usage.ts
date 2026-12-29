@@ -269,6 +269,8 @@ export type LimitWindow = {
   resetAt: number | null;
   /** On the engine: when this window's figure was last reported. */
   readAt?: number;
+  /** On an older record: `readAt` is when anything of the subscription was last seen, not this. */
+  readAtShared?: true;
 };
 
 /** The stand-in label of a window the gateway didn't name. */

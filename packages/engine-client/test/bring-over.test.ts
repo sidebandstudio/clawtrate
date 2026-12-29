@@ -175,6 +175,23 @@ describe("bringing bots over through the client", () => {
     expect(found.hits).toEqual([]);
   });
 
+  it("#6695: a chat outside Main, found by search, says where it was brought over from", async () => {
+    const { me, result } = await broughtOver();
+    const botId = result.bots[0]!.botId!;
+    const { hits } = await me.apply({ type: "searchMessages", query: "Hi again", botId });
+    const chat = me.client.state.tasksByBot[botId]!.find((task) => !task.isMain)!;
+    expect(hits.map((hit) => hit.sessionKey)).toEqual([chat.key]);
+    await me.apply({ type: "openSession", key: chat.key });
+    const items = await until(me.client, (state) => {
+      const shown = state.transcripts[chat.key];
+      return shown?.status === "ready" && shown.items.length > 0 && shown.items;
+    });
+    expect(items.flatMap(({ engineLine }) => engineLine ?? [])).toEqual([
+      { kind: "fresh-start", product: "openclaw", at: expect.any(Number) },
+    ]);
+    expect(items.at(-1)?.engineLine).toBeDefined();
+  });
+
   it("F-751: one Undo removes both bots of a run across two agents", async () => {
     const made = makeHome();
     const { address } = await engine([], {

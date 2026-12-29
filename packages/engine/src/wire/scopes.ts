@@ -99,6 +99,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.restore": "manage",
   "checkin.line.undo": "manage",
   "checkin.run": "operate",
+  "checkin.run.reviewed": "operate",
   // A call is the task's messages, said instead of typed: what sends a message starts and ends one.
   "call.start": "operate",
   "call.settle": "operate",
@@ -172,6 +173,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.list": "read",
   "checkin.get": "read",
   "checkin.created": "manage",
+  "checkin.files": "manage",
   // What became of a bot.create or a bot.duplicate, by its command's exact id.
   "bot.created": "manage",
   "checkin.removed": "read",

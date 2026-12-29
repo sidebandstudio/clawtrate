@@ -36,7 +36,7 @@ import {
   ReplyFileLink,
   unhandedFileLink,
 } from "./ReplyFiles.tsx";
-import { replyMarkup, replyPageOf } from "./reply-markup.ts";
+import { replyMarkup, replyPageOf, typedMarkup } from "./reply-markup.ts";
 import { nestingOf } from "./work/artifact.ts";
 
 // A diagram's reader, loaded only when a document has one (F-639).
@@ -228,7 +228,8 @@ const componentsFor = (reply: boolean): Components => ({
   // numbered, cut when long, with Copy (#1370). Markdown's Preview is drawn as a reply is.
   pre: ({ node, children }) => {
     const code = (node as Node | undefined)?.children?.find((child) => child.type === "element");
-    if (code?.tagName !== "code") return <pre>{children}</pre>;
+    // A block of tags in a person's own message (`typedMarkup`).
+    if (code?.tagName !== "code") return <pre className="md-plain">{children}</pre>;
     const classes = code.properties?.className;
     const named = Array.isArray(classes)
       ? classes.find(
@@ -410,6 +411,7 @@ function parsedAlready(this: { parser?: unknown }, tree: Root) {
 
 const PLAIN_REMARK_PLUGINS = [remarkGfm];
 const REPLY_REMARK_PLUGINS = [remarkGfm, replyMarkup];
+const TYPED_REMARK_PLUGINS = [remarkGfm, typedMarkup];
 const REHYPE_PLUGINS = [numberDiagrams, keepCodeWhole];
 
 // Keep recent replies for a return to the same chat. Never keep the rendered
@@ -449,15 +451,17 @@ export const ReplyCache = createContext<ReturnType<typeof createReplyCache> | nu
 /**
  * Model output rendered as GitHub-flavored markdown. Raw HTML is not rendered. With `tree`, the
  * text's own Markdown parsed off the page's thread (`markdown-preview.ts`), it is drawn from that
- * tree and the text is not parsed again.
+ * tree and the text is not parsed again. `typed`: a person's own message, its tags shown as words.
  */
 export const Markdown = memo(function Markdown({
   text,
   tree,
   reply = false,
+  typed = false,
 }: {
   text: string;
   reply?: boolean;
+  typed?: boolean;
   tree?: Root | undefined;
 }) {
   useCleanCopy();
@@ -481,7 +485,9 @@ export const Markdown = memo(function Markdown({
             ? [[parsedAlready, parsed]]
             : reply
               ? (cache?.plugins ?? REPLY_REMARK_PLUGINS)
-              : PLAIN_REMARK_PLUGINS
+              : typed
+                ? TYPED_REMARK_PLUGINS
+                : PLAIN_REMARK_PLUGINS
         }
         rehypePlugins={REHYPE_PLUGINS}
         components={reply ? replyComponents : plainComponents}

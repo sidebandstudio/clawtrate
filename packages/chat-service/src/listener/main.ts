@@ -5,9 +5,8 @@ import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { record } from "../slack.ts";
-import type { Session } from "./gateway.ts";
-import { startListener } from "./listener.ts";
-import { snowflake } from "./protocol.ts";
+import { startListener, type Recent, type Resume } from "./listener.ts";
+import { deletedOf, snowflake } from "./protocol.ts";
 
 export const SETTINGS = [
   "CHAT_ORIGIN",
@@ -68,25 +67,33 @@ export function readSettings(env: NodeJS.ProcessEnv) {
   };
 }
 
-/** Where Discord's session stands, so that a restart loses no message: an id and numbers. */
+const whole = (value: unknown): value is number => Number.isSafeInteger(value);
+const recentOf = (value: unknown): Recent[] => {
+  const message = deletedOf(value);
+  const at = record(value)?.at;
+  return message && whole(at) ? [{ ...message, at }] : [];
+};
+/**
+ * Where Discord's session stands, so that a restart loses no message, and for three minutes whose
+ * each one is, so that it loses no deletion: ids, numbers, times and Discord's address to resume at.
+ */
 export function sessionFile(folder: string | null) {
   const path = folder && join(folder, "session.json");
   let saved = "";
   return {
-    load(): Session | null {
+    load(): Resume | null {
       try {
-        const { id, url, seq, me } = record(JSON.parse(readFileSync(path!, "utf8"))) ?? {};
-        return typeof id === "string" &&
-          typeof url === "string" &&
-          Number.isSafeInteger(seq) &&
-          snowflake(me)
-          ? { id, url, seq: seq as number, me }
-          : null;
+        const file = record(JSON.parse(readFileSync(path!, "utf8"))) ?? {};
+        const { id, url, seq, me, seen, recent } = file;
+        if (typeof id !== "string" || typeof url !== "string" || !snowflake(me)) return null;
+        if (!whole(seq) || !whole(seen)) return null;
+        const list = Array.isArray(recent) ? recent.flatMap(recentOf) : [];
+        return { id, url, seq, me, seen, recent: list };
       } catch {
         return null;
       }
     },
-    save(session: Session | null): void {
+    save(session: Resume | null): void {
       const text = JSON.stringify(session);
       if (!path || text === saved) return;
       if (session === null) rmSync(path, { force: true });
@@ -131,11 +138,13 @@ if (import.meta.main) {
         setTimeout(() => process.exit(0), 500);
       });
     const why = await listener.done;
-    if (why !== null) {
+    // The session's file may be the other one's by now.
+    if (why === "replaced") log("Another listener has taken this one's place.");
+    else if (why !== null) {
       file.save(null);
       log(`Discord doesn't take the listener (${why}). It won't try again by itself.`);
-      process.exit(OF_NO_USE);
     }
+    if (why !== null) process.exit(OF_NO_USE);
   } catch (error) {
     log(error instanceof SettingError ? error.message : "The listener couldn't start.");
     process.exit(OF_NO_USE);

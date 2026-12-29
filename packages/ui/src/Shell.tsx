@@ -89,6 +89,7 @@ import type { NeedsYouRow } from "./needs-you/words.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
 import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
+import { leaveDraft, messageBox, resumeDraft, takeCaret } from "./draft-caret.ts";
 import {
   CATCHING_UP,
   engineRestart,
@@ -181,7 +182,7 @@ import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { OpenAppContext } from "./apps/AppCard.tsx";
 import { AppChatEdge } from "./apps/AppChat.tsx";
 import { AppsView } from "./apps/AppsView.tsx";
-import type { AppRequest } from "./apps/NewApp.tsx";
+import { useAppRequest } from "./apps/app-request.ts";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
 import { BriefShellContext, type BriefShell } from "./brief/BriefReply.tsx";
@@ -226,7 +227,7 @@ import {
   type ReturnPlace,
   type WayBack,
 } from "./return-place.ts";
-import { onComposerSent } from "./Composer.tsx";
+import { draftHome, onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
@@ -242,7 +243,7 @@ import { botRestored, holdWords, listEngines } from "./unsent-here.ts";
 import { followGoneChats } from "./gone-chats.ts";
 import { followHeldFiles } from "./kept-files.ts";
 import { endGone } from "./bots/forget-typed.ts";
-import { wordKeys } from "./kept-drafts.ts";
+import { isSecretDraft, wordKeys } from "./kept-drafts.ts";
 import { availableScreen, engineMachine, hereOf } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
@@ -324,8 +325,6 @@ export function Shell({
 }) {
   const [routines, setRoutinesAlone] = useState<RoutinesNav | null>(null);
   const [apps, setApps] = useAppsNav(read);
-  // A notification can open a chat while the person is describing a new app.
-  const [appRequest, setAppRequest] = useState<AppRequest | null>(null);
   // One page has the main pane: opening Routines, or the chat by closing it, leaves Apps.
   const setRoutines = useCallback(
     (next: RoutinesNav | null) => {
@@ -399,12 +398,13 @@ export function Shell({
   const verifiedId = state.connection.status === "connected" ? state.connection.gatewayId : null;
   if (verifiedId !== null && verifiedId !== lastVerified) {
     if (lastVerified !== null) {
-      setAppRequest(null);
       setRoutinesMount((n) => n + 1);
       if (routines !== null) setRoutines(ROUTINES_HOME);
     }
     setLastVerified(verifiedId);
   }
+  // A notification can open a chat while the person is describing a new app.
+  const [appRequest, setAppRequest] = useAppRequest(lastVerified);
   // Closing Routines lets the view's late replies go as well: one opened again is a new mount.
   const [routinesWasOpen, setRoutinesWasOpen] = useState(false);
   if ((routines !== null) !== routinesWasOpen) {
@@ -1714,6 +1714,7 @@ export function Shell({
       ? visited(onHere, { botId: bot.id, key: task.key })
       : onHere;
   if (visits !== visitsHeld) setVisits(visits);
+  const scopeHere = draftScopeOf(state.connection);
   /** Back (-1) or forward (1) to the nearest place that is still there. False when there is none. */
   const goThrough = (direction: -1 | 1): boolean => {
     const exists = (place: Place) => {
@@ -1736,9 +1737,21 @@ export function Shell({
       return true;
     }
     const { botId, key } = next.place;
-    if (botMainConversation(botId, state.tasksByBot[botId]).key === key) selection.selectBot(botId);
-    else selection.selectTask(botId, key);
-    openDetail();
+    const open = () => {
+      if (botMainConversation(botId, state.tasksByBot[botId]).key === key)
+        selection.selectBot(botId);
+      else selection.selectTask(botId, key);
+      openDetail();
+    };
+    const caret = takeCaret(chatOn(scopeHere, key));
+    if (!caret) {
+      open();
+      return true;
+    }
+    // Within the press, never later: what is typed next goes where the person was.
+    flushSync(open);
+    const conversation = mainRef.current?.querySelector(".conversation") ?? null;
+    resumeDraft(messageBox(mainRef.current), caret, conversation);
     return true;
   };
   const historyKeys = useRef({ go: goThrough, blocked: false });
@@ -1792,7 +1805,6 @@ export function Shell({
     },
     [notifyHost],
   );
-  const scopeHere = draftScopeOf(state.connection);
   const { selectTask } = selection;
   /** A link in a chat opens the task it leads to at its latest message, not where it was left. */
   const openLinked = useCallback<typeof selectTask>(
@@ -2548,15 +2560,35 @@ export function Shell({
     () => ({
       gatewayId: (tasksRead ?? shownStamp(state.connection)).gatewayId,
       tasks: listedThreads(listed, state.tasksByBot),
-      open: (botId, key) => {
+      open: (botId, key, from) => {
+        if (taskKey !== null && key !== taskKey) {
+          // A secret answer is in its own draft alone: nothing of it is kept for the way back.
+          const secret = isSecretDraft(draftHome(`${scopeHere ?? ""}|${taskKey}`));
+          const box = secret ? null : (from ?? messageBox(mainRef.current));
+          leaveDraft(chatOn(scopeHere, taskKey), box, !!from);
+        }
         openLinked(botId, key);
         openDetail();
       },
       bot: (botId) => state.bots.find((each) => each.id === botId) ?? null,
       engine: state.connection.engine === true,
     }),
-    [tasksRead, state.connection, listed, state.tasksByBot, state.bots, openLinked, openDetail],
+    [
+      tasksRead,
+      state.connection,
+      listed,
+      state.tasksByBot,
+      state.bots,
+      openLinked,
+      openDetail,
+      scopeHere,
+      taskKey,
+    ],
   );
+  // Shown again some other way, a chat has no place to come back to from before.
+  useEffect(() => {
+    if (taskKey !== null) takeCaret(chatOn(scopeHere, taskKey));
+  }, [scopeHere, taskKey]);
   const openExchange = useCallback(
     (request: ExchangeRequest) => {
       choose();
@@ -3052,6 +3084,7 @@ export function Shell({
                 narrow={onePane || layout === "narrow"}
                 phone={onePane}
                 openBot={bot?.id ?? null}
+                openChat={task}
                 reading={{ shown: windowShown, kept: selection.keptUnread, read: readNow }}
                 onUnsaved={setRoutineUnsaved}
               />

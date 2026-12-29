@@ -7,6 +7,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import type { Effect, EngineRecord } from "../src/index.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
+import { weekOf } from "../src/turns/week-limit.ts";
 import type { Payload } from "../src/wire/frames.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
 
@@ -369,5 +370,117 @@ describe("#5612: the list says that a chat's message waits for the reset", () =>
     expect(e.row(chat)).toEqual(WAITS);
     await change(e, chat);
     expect(e.row(chat)).toEqual(row);
+  });
+});
+
+describe("#6472: a retry its bot's weekly limit stops says so", () => {
+  const WEEK = weekOf(RESET);
+  const LATER = WEEK.to + 60_000;
+  /** Ada held to `tokens` a week, with 1,250 used, and a message sent once anyway that stopped. */
+  function heldBot(tokens: number | null = 1000, resetsAt = RESET) {
+    const e = engine();
+    const limit = (tokens: number | null, pause = true) =>
+      e.ok("bot.update", {
+        botId: "ada",
+        weekLimit: tokens === null ? null : { tokens, pause, once: false },
+      });
+    const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    const first = e.ok("message.send", { taskId, text: "Count the beds" }).receipt.made[0]!;
+    const turnId = e.record().view((state) => state.turnOfMessage(first))!.id;
+    e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+    e.ok("turn.hand", { turnId });
+    const count = { tokens: { read: 1250, reread: 0, written: 0 } };
+    const usage = [{ of: "turn", count, conversation: null }];
+    e.ok("turn.end", { turnId, status: "finished", usage });
+    if (tokens !== null) limit(tokens);
+    return { e, limit, chat: e.stopped({ pastWeekLimit: true }, ME, resetsAt) };
+  }
+
+  it("#6472: keeps the limit and when new work can start, over a restart, and sends nothing", async () => {
+    const { e, chat } = heldBot();
+    expect(e.press(chat).error).toBeNull();
+    e.restart();
+    await e.fire(chat);
+    const stopped = {
+      ...{ at: RESET, subscriptionId: "codex", state: "cancelled", why: "not-runnable" },
+      week: { tokens: 1000, resetsAt: WEEK.to },
+    };
+    expect(e.retry(chat)).toEqual(stopped);
+    e.restart();
+    expect(e.retry(chat)).toEqual(stopped);
+    expect(await e.fire(chat)).toBeUndefined();
+    expect(e.messages(chat)).toHaveLength(1);
+    expect(e.row(chat)).toEqual(["failed", undefined]);
+  });
+
+  it("#6472: the exception was for one send: the retry has none, and a new Send once anyway goes once", async () => {
+    const { e, chat } = heldBot();
+    e.press(chat);
+    await e.fire(chat);
+    const again = { taskId: chat.taskId, text: "Read the note" };
+    const at = RESET + 1;
+    expect(e.commit("message.send", again, at).receipt.refusedKind).toBe("week-limit");
+    e.ok("message.send", { ...again, pastWeekLimit: true }, at + 1);
+    expect(e.messages(chat)).toHaveLength(2);
+  });
+
+  it.each<[string, (limit: ReturnType<typeof heldBot>["limit"]) => unknown]>([
+    ["raised past what was used", (limit) => limit(2000)],
+    ["removed", (limit) => limit(null)],
+    ["set to warn", (limit) => limit(1000, false)],
+  ])("#6472: it goes at the reset once the limit was %s", async (_, change) => {
+    const { e, limit, chat } = heldBot();
+    e.press(chat);
+    change(limit);
+    await e.fire(chat);
+    expect(e.retry(chat)).toEqual({ at: RESET, subscriptionId: "codex", state: "queued" });
+    expect(e.messages(chat)).toHaveLength(2);
+  });
+
+  it("#6472: a limit raised too little still stops it, and it keeps the one that did", async () => {
+    const { e, limit, chat } = heldBot();
+    e.press(chat);
+    limit(1100);
+    await e.fire(chat);
+    expect(e.retry(chat)?.week).toEqual({ tokens: 1100, resetsAt: WEEK.to });
+  });
+
+  it("#6472: a bot with no limit goes, and so does a limited one whose week turned by the reset", async () => {
+    for (const { e, chat, at } of [
+      { ...heldBot(null), at: RESET },
+      { ...heldBot(1000, WEEK.to), at: WEEK.to },
+      { ...heldBot(1000, LATER), at: LATER },
+    ]) {
+      e.press(chat);
+      await e.fire(chat, at);
+      expect(e.retry(chat)).toEqual({ at, subscriptionId: "codex", state: "queued" });
+      expect(e.messages(chat)).toHaveLength(2);
+    }
+  });
+
+  it("#6472: another reason is kept as it was, with nothing said of the limit", async () => {
+    const broken = heldBot();
+    broken.e.press(broken.chat);
+    broken.e.db.prepare("UPDATE bots SET status = 'failed' WHERE id = 'ada'").run();
+    await broken.e.fire(broken.chat);
+    expect(broken.e.retry(broken.chat)).toEqual({
+      ...{ at: RESET, subscriptionId: "codex", state: "cancelled", why: "not-runnable" },
+    });
+    const missed = heldBot();
+    missed.e.press(missed.chat);
+    await missed.e.fire(missed.chat, RESET + GRACE + 1);
+    expect(missed.e.retry(missed.chat)).toEqual({
+      ...{ at: RESET, subscriptionId: "codex", state: "cancelled", why: "missed" },
+    });
+  });
+
+  it("#6472: asked for again after it was stopped, it waits with the old reason gone", async () => {
+    const { e, limit, chat } = heldBot();
+    e.press(chat);
+    const early = e.ok("message.at-reset.send", { turnId: chat.turnId }, RESET - 1000);
+    expect(early.events.map(({ kind }) => kind)).toEqual(["turn.retry.cancelled"]);
+    limit(null);
+    expect(e.press(chat).error).toBeNull();
+    expect(e.retry(chat)).toEqual({ at: RESET, subscriptionId: "codex", state: "scheduled" });
   });
 });

@@ -62,6 +62,8 @@ export interface ToolContext {
   readonly skills?: OwnSkills | undefined;
   /** The engine's time. */
   now?(): number;
+  /** The engine's log. A line holds nothing of a page, a file, a person or a bot. */
+  readonly log?: (line: string) => void;
   /** What `check_bot` looks at besides the programs; undefined until the engine server listens. */
   help?(): HelpReach | undefined;
   /** What a run that called `check_bot` is held to from there (`run-checks.ts`). */

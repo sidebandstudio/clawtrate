@@ -458,6 +458,54 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     ]);
   });
 
+  it("#7014: the card counts the apps saved from the bot and names none, and a yes covers only as many as it said", async () => {
+    const e = await bots();
+    const save = (name: string) => {
+      const made = e.ok("app.make", {
+        ...{ botId: "writer", taskId: e.mainOf("writer"), name, icon: "dumbbell", tint: "green" },
+        ...{ kind: "html", source: "<p>Lifts</p>" },
+      });
+      return () => e.ok("app.save", { appId: made.receipt.made[0]! });
+    };
+    const goes = () =>
+      e.cards
+        .at(-1)!
+        .text!.split("\n\n")
+        .find((part) => part.startsWith("What goes"))!
+        .split("\n")
+        .slice(1);
+    const without = [
+      "- Writer, with its settings and its place in your sidebar",
+      "- Any access to your accounts and any Slack or Discord link; Undo doesn't bring these back",
+    ];
+    const keepLifts = save("Lifts");
+    const keepBudget = save("Budget");
+    e.asked();
+    // Made in a chat and kept by nobody: not one of the person's apps.
+    e.answers.push(DECLINE);
+    await e.call(deleteBot, { bot: "Writer" });
+    expect(goes()).toEqual(without);
+
+    keepLifts();
+    // A second one is saved while the card is up.
+    e.meanwhile.push(keepBudget);
+    e.answers.push(ALLOW, DECLINE);
+    expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: CHANGED });
+    expect(goes()).toEqual([
+      without[0],
+      "- The app it made, with everything kept in it",
+      without[1],
+    ]);
+    expect(e.bot("writer")?.status).toBe("ready");
+    await e.call(deleteBot, { bot: "Writer" });
+    expect(goes()).toEqual([
+      without[0],
+      "- The 2 apps it made, with everything kept in them",
+      without[1],
+    ]);
+    expect(e.cards.map((card) => `${card.prompt} ${card.text}`).join()).not.toMatch(/Lifts|Budget/);
+  });
+
   it("#2531: the card of a bot whose move here hasn't ended says first that this may be its only full copy", async () => {
     const e = await bots();
     e.sql("UPDATE bots SET source = 'machine:studio:writer:1' WHERE id = 'writer'");

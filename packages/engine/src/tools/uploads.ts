@@ -73,6 +73,8 @@ interface Upload {
   readonly taskId: string;
   readonly name: string;
   readonly size: number;
+  /** For a routine's save, not a message. */
+  readonly forRoutine: boolean;
   /** Its connection's: it aborts when that connection closes. */
   readonly owner: AbortSignal;
   readonly path: string;
@@ -178,6 +180,7 @@ export function createUploads(options: UploadsOptions): Uploads {
       taskId,
       name: name as string,
       size,
+      forRoutine: payload.routine === true,
       owner,
       path,
       hash: createHash("sha256"),
@@ -246,13 +249,17 @@ export function createUploads(options: UploadsOptions): Uploads {
     if (upload.received !== upload.size) return refuse(upload, "Not all of the file has come.");
     open.delete(upload.id);
     upload.stop();
-    const { taskId, name, size } = upload;
+    const { taskId, name, size, forRoutine } = upload;
     // The type is the bytes', never what the client said.
     const type = typeOf(upload.head, name);
     const hash = upload.hash.digest("hex");
     files.holdFile(upload.path, hash);
     try {
-      const result = commit("file.put", { taskId, name, type, size, hash }, caller?.from);
+      const result = commit(
+        "file.put",
+        { taskId, name, type, size, hash, ...(forRoutine && { forRoutine }) },
+        caller?.from,
+      );
       if (result.receipt.status === "refused")
         return { refused: result.receipt.error ?? "Refused." };
       const fileId = result.receipt.made[0] as string;

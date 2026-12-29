@@ -1,13 +1,14 @@
 // What only the engine's tools commit and read. None of these kinds is in the scope table, so no
 // client can send one; the tool endpoint commits them for the bot its token stands for.
 import { createHash } from "node:crypto";
+import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, type Schedule } from "../checkins/schedule.ts";
 import { cronWords, everyWords, zoneCity } from "../checkins/schedule-words.ts";
 import { soonAfterRun } from "../checkins/bot-changes.ts";
-import { teamChatRefusal, teamRunRefusal } from "../checkins/team-target.ts";
+import { NO_TEAM_FILES, teamChatRefusal, teamRunRefusal } from "../checkins/team-target.ts";
 import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { keptFromBot, notSentTo, passGoogleRead } from "../connections/google-models.ts";
 import { guardMark } from "../situation.ts";
@@ -45,6 +46,7 @@ import {
   MAX_MESSAGE_FILES,
   MAX_TASK_FILE_BYTES,
   reachesComputer,
+  SAME_NAME_MAX,
   type RoutineMade,
 } from "../wire/frames.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
@@ -53,7 +55,8 @@ import { macAccessWritten, macLevelOf, macPermission } from "../bots/mac-access.
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
-import { copyFiles, newFiles, type NamedFile } from "./put.ts";
+import { namedFiles, type KnownFile, type SameName } from "../checkins/files.ts";
+import { copyFiles, FILE_NOT_HERE, newFiles, type NamedFile } from "./put.ts";
 import { type ChatApproved, chatNoteEvents } from "../turns/chat-note.ts";
 import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
 import { chatPerson, NOT_MANAGING, RUN_READ_OTHERS } from "../devices/writes.ts";
@@ -155,6 +158,24 @@ const oneLine = (text: string): string =>
     .trim();
 
 export { MAX_BOT_CHECKINS };
+
+/** What the bot is told where its words name a file the chat has two of. */
+const whichFile = ({ name, files }: SameName<KnownFile>, zone: string): string =>
+  `This chat has ${files.length} different files named ${JSON.stringify(shownName(name))}` +
+  `${files.length > SAME_NAME_MAX ? `, the newest ${SAME_NAME_MAX} of them` : ""}: ` +
+  files
+    .slice(0, SAME_NAME_MAX)
+    .map(
+      (file) =>
+        `${file.id}, ${file.size} bytes, from ${file.by === "bot" ? "a bot" : "the person"} at ` +
+        clockTime(file.at, zone),
+    )
+    .join("; ") +
+  ". Ask the person which one to use, then call this again with its id in files.";
+
+/** The names of the files, as the line in the chat gives them. */
+const filesText = (ids: readonly string[], files: readonly KnownFile[]): string =>
+  ids.map((id) => JSON.stringify(shownName(files.find((file) => file.id === id)!.name))).join(", ");
 /**
  * The values a cron field of numbers (minute or hour) takes, from 0 to `max`. A part it cannot read
  * is taken as every value, so the gap it gives is never longer than the real one.
@@ -218,6 +239,14 @@ const words = (value: unknown): string | undefined =>
 
 const hashPath = (taskId: string, path: string) =>
   createHash("sha256").update(taskId).update("\0").update(path).digest("hex");
+
+/**
+ * Whether a hand-off's card is of the file at a path, given that path's name and hash. The first of
+ * its paths is the one it was handed from. An earlier version added those of other files with the
+ * same bytes after it, or alone to a file handed with no path, so the name is checked too.
+ */
+const OWNS_PATH = `json_extract(messages.file_json, '$.name') = ? AND ? =
+  (SELECT key FROM json_each(messages.file_json, '$.paths') ORDER BY id LIMIT 1)`;
 
 export function toolView(
   db: DatabaseSync,
@@ -286,18 +315,26 @@ export function toolView(
     },
     taskFileBytes(taskId) {
       const row = db
-        .prepare("SELECT COALESCE(SUM(size), 0) AS bytes FROM files WHERE task_id = ?")
+        .prepare(
+          // What its routine gives a chat at each run is the same kept bytes again: it takes no
+          // room from the person's own.
+          `SELECT COALESCE(SUM(size), 0) AS bytes FROM files WHERE task_id = ? AND NOT EXISTS (
+             SELECT 1 FROM messages WHERE id = files.message_id AND role = 'person'
+               AND check_in_id IS NOT NULL)`,
+        )
         .get(taskId);
       return Number(row?.bytes ?? 0);
     },
-    handedFile(taskId, hash) {
+    handedFile(taskId, path, hash) {
+      const pathHash = hashPath(taskId, path);
       const row = db
         .prepare(
-          `SELECT files.id AS id FROM files JOIN messages ON messages.id = files.message_id
-           WHERE files.task_id = ? AND files.hash = ? AND messages.file_json IS NOT NULL
-           ORDER BY files.created_at LIMIT 1`,
+          `SELECT files.id AS id, json_extract(messages.file_json, ?) AS linked
+           FROM files JOIN messages ON messages.id = files.message_id
+           WHERE files.task_id = ? AND files.hash = ? AND ${OWNS_PATH}
+           ORDER BY linked DESC LIMIT 1`,
         )
-        .get(taskId, hash);
+        .get(`$.paths.${pathHash}`, taskId, hash, basename(path), pathHash);
       return row === undefined ? undefined : String(row.id);
     },
     filesHandedIn: (taskId, turnId) =>
@@ -319,15 +356,16 @@ export function toolView(
           ...(row.app == null ? {} : { app: String(row.app) }),
           ...(row.updates == null ? {} : { updates: String(row.updates) }),
         })),
-    handedAtPath(taskId, pathHash) {
+    handedAtPath(taskId, path) {
+      const pathHash = hashPath(taskId, path);
       // Linking an older delivery again makes it the latest for this path, regardless of its age.
       const row = db
         .prepare(
           `SELECT json_extract(file_json, '$.id') AS id, json_extract(file_json, ?) AS linked
-           FROM messages WHERE task_id = ? AND file_json IS NOT NULL AND linked IS NOT NULL
+           FROM messages WHERE task_id = ? AND file_json IS NOT NULL AND ${OWNS_PATH}
            ORDER BY linked DESC LIMIT 1`,
         )
-        .get(`$.paths.${pathHash}`, taskId);
+        .get(`$.paths.${pathHash}`, taskId, basename(path), pathHash);
       return row === undefined ? undefined : String(row.id);
     },
   };
@@ -922,8 +960,23 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const body = words(text) ?? "";
     // A name given is checked as every check-in's is; without one, it is made from the text.
     const name = ownCheckInName(command.payload.name, body);
-    const payload = { botId: bot.id, name, text: body, schedule, target };
-    const created = createCheckIn(state, { ...command, payload }, newId, "bot");
+    // The files of this chat its words name are kept with it. Of a name two files have, the bot
+    // asks the person which, and says it by its id. One whose runs come to a bot team's chat has none.
+    const ofTeam = target === "one-task" && state.teamDestination(task.id) !== undefined;
+    const inChat =
+      ofTeam || state.chatService(task.id) !== undefined ? [] : state.chatFiles(task.id);
+    const chosen = command.payload.files;
+    const ids = Array.isArray(chosen) ? chosen.map(String) : [];
+    if (ofTeam && ids.length > 0) return { refused: NO_TEAM_FILES };
+    if (!ids.every((id) => inChat.some((file) => file.id === id)))
+      return { refused: FILE_NOT_HERE };
+    const named = namedFiles(body, inChat);
+    const unsure = named.choose.find(({ files }) => !files.some(({ id }) => ids.includes(id)));
+    if (unsure !== undefined) return { refused: whichFile(unsure, lineZone(schedule)) };
+    const files = [...new Set([...named.uses.map(({ id }) => id), ...ids])];
+    const payload = { botId: bot.id, name, text: body, schedule, target, files };
+    const runsIn = target === "one-task" ? task.id : null;
+    const created = createCheckIn(state, { ...command, payload }, newId, "bot", runsIn);
     if ("refused" in created) return created;
     const made = created.events[0]?.payload.checkIn as CheckIn;
     const checkIn = {
@@ -940,13 +993,17 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (state.team() && turnPerson(state, turn?.id) !== chatPerson(state, task.id))
       return { refused: speaker?.several === true ? RUN_READ_OTHERS : NOT_MANAGING };
     const events: NewEvent[] = [
-      { kind: "checkin.created", payload: { checkIn, ...(speaker && { speaker }) } },
+      {
+        kind: "checkin.created",
+        payload: { ...created.events[0]!.payload, checkIn, ...(speaker && { speaker }) },
+      },
     ];
     const first = clockTime(Number(checkIn.nextRunAt), lineZone(schedule));
     const line =
       `${bot.name} scheduled the routine "${checkIn.name}", ${howOften(schedule)}` +
       `${checkIn.target === "new-task" ? ", each run in a new task" : ""}: ` +
-      `"${cutAtWord(oneLine(body), LINE_TEXT_CHARS)}" Its first run is ${first}.`;
+      `"${cutAtWord(oneLine(body), LINE_TEXT_CHARS)}" Its first run is ${first}.` +
+      (files.length === 0 ? "" : ` Uses ${filesText(files, inChat)}.`);
     const ordinal = (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1;
     const routineMade = {
       checkInId: checkIn.id,
@@ -966,7 +1023,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       return { refused: "Bad file." };
     }
     const pathHash = hashPath(taskId, path);
-    if (state.handedAtPath(taskId, pathHash) === fileId) return { events: [], effects: [] };
+    if (state.handedAtPath(taskId, path) === fileId) return { events: [], effects: [] };
     return {
       events: [{ kind: "file.linked", taskId, payload: { fileId, pathHash } }],
       effects: [],
@@ -1006,9 +1063,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const page = revisedFile && firstPageVersion(messages, revisedFile);
     const previous =
       revised ??
-      (linked === true && pathHash !== undefined
-        ? state.handedAtPath(task.id, pathHash)
-        : undefined);
+      (linked === true && typeof path === "string" ? state.handedAtPath(task.id, path) : undefined);
     const turnId = state.runningTurn(task.id)?.id ?? null;
     const named =
       typeof command.payload.document === "string"
@@ -1271,7 +1326,11 @@ export const TOOL_READERS: Record<string, Reader> = {
     return { value: row ?? null };
   },
   "file.used"(db, payload) {
-    const row = db.prepare("SELECT 1 FROM files WHERE hash = ?").get(String(payload.hash));
+    const row = db
+      .prepare(
+        "SELECT 1 FROM files WHERE hash = ?1 UNION ALL SELECT 1 FROM check_in_files WHERE hash = ?1",
+      )
+      .get(String(payload.hash));
     return { value: row !== undefined };
   },
 };

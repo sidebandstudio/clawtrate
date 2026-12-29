@@ -10,6 +10,7 @@
 //   delnoname=1        Pip has no name, so the gateway's list names it by its id
 //   delname=<name>     the gateway names Pip this instead
 //   delroutines=team  Pip has a routine of its own, and one of Marlow's team stops without Pip
+//   delapps=1          Pip made two saved apps, which go with it
 //   delread=loading|failed   the dialog's read never answers, or fails
 //   delresult=partial|purge|refused|unconfirmed|replaced|failed   how the delete goes:
 //            partial: the bot is removed and one folder couldn't be moved; purge: the task records
@@ -55,6 +56,7 @@ export type BotDeleteParams = {
   noName?: boolean;
   name?: string | null;
   teamRoutines?: boolean;
+  apps?: boolean;
   read: string | null;
   result: string | null;
 };
@@ -66,6 +68,7 @@ export function botDeleteParams(params: URLSearchParams): BotDeleteParams {
     noName: params.get("delnoname") === "1",
     name: params.get("delname"),
     teamRoutines: params.get("delroutines") === "team",
+    apps: params.get("delapps") === "1",
     read: params.get("delread"),
     result: params.get("delresult"),
   };
@@ -152,6 +155,7 @@ export function botDeleteCommands(params: BotDeleteParams) {
       sharedWith,
       sharedOmitted: 0,
       ...(self && params.teamRoutines && { routines: teamRoutines() }),
+      ...(self && params.apps && { apps: { count: 2, names: ["Workouts", "Shopping list"] } }),
       // On the engine with bot teams (`teams=`): each one it leads, with three chats.
       ...(state.botTeams && {
         leads: state.botTeams

@@ -13,6 +13,7 @@ import {
   type Routine,
   type RoutineFields,
   type RoutineWrite,
+  type Task,
 } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
@@ -47,11 +48,14 @@ import {
 } from "./draft.ts";
 import { RoutineSummary } from "./RoutineSummary.tsx";
 import { useKeyedRead } from "./read.ts";
+import { inTeamChat } from "./runnable.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
 import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
+import { draftFiles, Files, filesProblem, useNamedFiles } from "./Files.tsx";
+import { ROUTINE_FILES } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
@@ -134,9 +138,13 @@ function Field({
   );
 }
 
+/** A Save that waits for the look at the chat's files: the files and draft it was pressed on, and where. */
+type Pressed = { shown: string; draft: Draft; on: string };
+
 export function Editor({
   state,
   target,
+  openChat = null,
   onClose,
   onSaved,
   onDetails,
@@ -146,6 +154,8 @@ export function Editor({
 }: {
   state: ClawtrateState;
   target: EditorTarget;
+  /** The chat open beside Routines, whose files the instructions may name. */
+  openChat?: Task | null;
   onClose: () => void;
   onSaved: (routine: Routine, created: boolean) => void;
   /**
@@ -251,9 +261,59 @@ export function Editor({
       onClose();
   }, [gateway, connection.gatewayId, onClose]);
 
-  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt, engine);
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = bot?.name ?? draft.botId;
+  // The files its runs are given: named in the open chat, or in the bot's own when that is another's.
+  // Never one of someone else's, whose files the engine gives no routine but theirs.
+  const main = state.tasksByBot[draft.botId]?.find((each) => each.isMain === true);
+  const chat =
+    openChat?.botId === draft.botId && !openChat.channel && !openChat.cantWrite
+      ? openChat
+      : main?.cantWrite
+        ? undefined
+        : main;
+  const canFile = admin && connection.routineFiles === true && !theirs;
+  // A bot team's routine takes none: one it has can only be removed.
+  const noFiles = kept !== undefined && inTeamChat(state, kept);
+  const fileChat = canFile && !noFiles ? (chat?.key ?? null) : null;
+  // The one chat its runs go to can have a model of its own.
+  const runsIn = state.tasksByBot[draft.botId]?.find((each) => each.key === kept?.sharedSessionKey);
+  const named = useNamedFiles(
+    // With no chat to name files from, those it was given are asked about all the same.
+    canFile && !noFiles ? (fileChat ?? main?.key ?? null) : null,
+    // An instruction left as it was adds nothing to a routine that is already made.
+    fileChat !== null && (mode.mode === "new" || draft.text !== original?.text) ? draft.text : "",
+    stamp,
+    {
+      chosen: (draft.files ?? [])
+        .map((file) => file.id)
+        .filter((each) => !original?.files?.some((file) => file.id === each)),
+      routineId: id,
+      on: JSON.stringify([bot?.model, bot?.google, runsIn?.modelOverride]),
+    },
+  );
+  const files = draftFiles(draft, named.found);
+  const { held, ...filesSeen } = files;
+  const filesShown = JSON.stringify([filesSeen, named.failed]);
+  // Save pressed before the chat was looked at: with nothing new found it goes on, else the person
+  // sees the files first. It stands for this very draft, here and now (`endsPress`).
+  const [pressed, setPressed] = useState<Pressed | "look" | null>(null);
+  const pressedOn = JSON.stringify([mode.mode, id, fileChat, gateway, connection.connectedAt]);
+  const [adding, setAdding] = useState(false);
+  const problemsAt = (at: number, asNew: boolean): Problems => {
+    const file = filesProblem(files, asNew);
+    return { ...problems(draft, at, engine), ...(file === undefined ? {} : { files: file }) };
+  };
+  const errors: Problems = checkedAt === null ? {} : problemsAt(checkedAt, mode.mode === "new");
+  // Why its bot can't run with a file is said with the files as it is chosen, and only there.
+  const filesError =
+    errors.files === undefined
+      ? pressed === "look" && held === undefined
+        ? ROUTINE_FILES.look
+        : undefined
+      : errors.files === held
+        ? undefined
+        : errors.files;
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
   const saving = !deleted && save.status === "saving";
   const busy = saving || (!deleted && save.status === "unknown");
@@ -301,7 +361,7 @@ export function Editor({
     });
   };
   const focusError = (found: Problems) => {
-    const first = (["name", "text", "when", "cron"] as const).find((each) => found[each]);
+    const first = (["name", "text", "files", "when", "cron"] as const).find((each) => found[each]);
     if (!first) return;
     if (first === "cron")
       bodyRef.current
@@ -314,12 +374,14 @@ export function Editor({
     if (asNew && mode.mode === "edit" && !accepted?.canRecreate) return;
     const submittedAt = Date.now();
     setCheckedAt(submittedAt);
-    const found = problems(draft, submittedAt, engine);
+    setPressed(null);
+    const found = problemsAt(submittedAt, asNew);
     if (Object.keys(found).length > 0) {
       focusError(found);
       return;
     }
     const fields = fieldsOfDraft(draft);
+    if (files.files.length > 0) fields.files = files.files;
     if (original && against && (against.payload !== "agentTurn" || against.textCut))
       fields.text = original.text;
     setAccepted(against);
@@ -353,7 +415,11 @@ export function Editor({
                 check: { status: "idle" },
               },
         );
-      else setSave(result);
+      else {
+        setSave(result);
+        // It may be for a file that left the chat since: what the words name is looked at again.
+        if (result.status === "refused") named.again();
+      }
     };
     const timer = setTimeout(() => {
       if (id === attempt.current)
@@ -389,6 +455,29 @@ export function Editor({
       .then(settle, (error: unknown) => settle({ status: "unknown", error: errorText(error) }))
       .finally(() => clearTimeout(timer));
   };
+
+  // An edit, a file on its way, a change from elsewhere or another connection: only a new press saves.
+  const endsPress =
+    pressed !== null &&
+    pressed !== "look" &&
+    (pressed.draft !== draft ||
+      pressed.on !== pressedOn ||
+      !admin ||
+      adding ||
+      deleted ||
+      !!changed);
+  useEffect(() => {
+    if (pressed === null || pressed === "look") return;
+    if (endsPress) return setPressed(null);
+    if (!named.settled) return;
+    if (pressed.shown === filesShown) submit();
+    else {
+      setPressed("look");
+      focusField("files");
+    }
+    // `submit` is made each render, and reads this one's draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pressed, endsPress, named.settled, filesShown]);
 
   /** Reads only: does the gateway show what this save asked for? */
   const check = async () => {
@@ -863,6 +952,7 @@ export function Editor({
   // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
   const leave = (then: () => void) => {
     if (saving) return;
+    setPressed(null);
     if (asking) setAsking(null);
     else if (dirty && admin && !deleted) setAsking(() => then);
     else then();
@@ -923,7 +1013,7 @@ export function Editor({
                   className="input"
                   id="e-name"
                   data-field="name"
-                  data-b-focus={theirs ? undefined : ""}
+                  data-b-focus={theirs || files.files.some((each) => each.lost) ? undefined : ""}
                   maxLength={MAX_NAME_CHARS}
                   autoComplete="off"
                   placeholder="Morning briefing"
@@ -977,6 +1067,22 @@ export function Editor({
                 </p>
               )}
             </Field>
+            {(fileChat !== null || files.files.length > 0) && (
+              <Files
+                draft={draft}
+                found={named.found}
+                failed={named.failed && fileChat !== null}
+                chat={fileChat}
+                chatName={chat?.isMain === true ? null : (chat?.title ?? null)}
+                botName={botName}
+                now={now}
+                stamp={stamp}
+                readOnly={!canFile}
+                error={filesError}
+                onDraft={setDraft}
+                onAdding={setAdding}
+              />
+            )}
             <div className="r-timing">
               {when}
               {!draft.locked && tzField}
@@ -1056,8 +1162,13 @@ export function Editor({
                   type="button"
                   className="button r-primary"
                   data-variant="primary"
-                  disabled={saving}
-                  onClick={() => submit()}
+                  disabled={saving || adding}
+                  onClick={() => {
+                    if (named.settled && held === undefined) return submit();
+                    // What stopped it may be over by now: that is asked once more.
+                    if (named.settled) named.again();
+                    setPressed({ shown: filesShown, draft, on: pressedOn });
+                  }}
                 >
                   {saving ? "Saving…" : mode.mode === "new" ? "Create routine" : "Save changes"}
                 </button>

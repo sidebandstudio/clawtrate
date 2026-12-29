@@ -37,6 +37,8 @@ import {
 } from "../wire/frames.ts";
 import { checkApp, type AppSample } from "./app-check.ts";
 import { MAKING, REVISING } from "./app-guide.ts";
+import { APP_NOT_CHANGED, APP_NOT_MADE } from "./app-not-made.ts";
+import { NotLookedAt } from "./page-preview.ts";
 import { compileSource } from "./page.ts";
 import { deliver } from "./send-file.ts";
 import {
@@ -46,6 +48,7 @@ import {
   nextAskId,
   refuse,
   retriedTurns,
+  ToolRefusal,
   type Tool,
   type ToolContext,
   type ToolResult,
@@ -568,27 +571,35 @@ const standIns = ({ fields }: AppCollection): AppValues[] =>
     return Object.fromEntries(fields.map((field) => [field.key, value(field)]));
   });
 
-/** Looks at the version before it is made: its document and pictures, or a refusal with all to put right. */
+/**
+ * Looks at the version before it is made: its document and pictures, or a refusal with all to put
+ * right. `next`: what its bot is told to do when no browser could look at it.
+ */
 async function looked(
   context: ToolContext,
   { kind, source }: Source,
   collections: AppCollection[],
   { sample = {}, check }: { sample: AppSample | undefined; check: string | undefined },
+  next: string,
 ) {
   const page = await compileSource(kind, source, true);
   const filled = Object.fromEntries(
     collections.map((each) => [each.key, sample[each.key] ?? standIns(each)]),
   );
   const given = { page, collections, sample: { ...sample, ...filled }, ...(check && { check }) };
-  const { problems, png, unchecked } = await checkApp(given, context.signal);
+  const look = checkApp(given, context.signal, context.log).catch((error: unknown) => {
+    if (!(error instanceof NotLookedAt) || context.signal.aborted) throw error;
+    throw new ToolRefusal(`${error.message} ${next}`, { cause: error.cause });
+  });
+  const { problems, png, unchecked } = await look;
   if (context.signal.aborted) return refuse("Cancelled.");
   if (problems.length > 0)
     return refuse(
       `Nothing was made yet. Put these right, then call this again with only edits and what else changes; the rest of the call is kept.\n- ${problems.join("\n- ")}`,
     );
-  const told = unchecked
-    ? `It was not checked: ${unchecked} Say so, and ask the person to tell you what looks wrong.`
-    : "It passed the check. The picture shows it at 360 px, at 728 px in dark, and at 360 px empty: if something looks wrong, put it right with revise_app and edits.";
+  const told =
+    unchecked ??
+    "It passed the check. The picture shows it at 360 px, at 728 px in dark, and at 360 px empty: if something looks wrong, put it right with revise_app and edits.";
   return { page, told, ...(png !== undefined && { png }) };
 }
 
@@ -658,10 +669,9 @@ export const makeApp = defineTool({
     if (refused !== undefined) return refuse(refused);
     const shape = grown([], payload.collections);
     if ("refused" in shape) return refuse(shape.refused);
-    const { page, told, png } = await looked(context, version, shape.collections, {
-      sample,
-      check,
-    });
+    const seen = { sample, check };
+    const fields = shape.collections;
+    const { page, told, png } = await looked(context, version, fields, seen, APP_NOT_MADE);
     // Words can have joined the turn while it was looked at.
     askerOf(context);
     const other = already();
@@ -729,7 +739,9 @@ export const reviseApp = defineTool({
       if (!note?.trim()) return refuse("Give note: what changes for the person.");
       const refused = context.refusal("app.revise", payload);
       if (refused !== undefined) return refuse(refused);
-      const { told, png } = await looked(context, version, shape.collections, { sample, check });
+      const seen = { sample, check };
+      const fields = shape.collections;
+      const { told, png } = await looked(context, version, fields, seen, APP_NOT_CHANGED);
       // The bot's hold on the app, or whose words these are, can have changed meanwhile.
       const current = reach(context, app.id, "own").app;
       if (repeated(context, "revise_app", same)) return made();
