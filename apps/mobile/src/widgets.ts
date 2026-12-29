@@ -6,14 +6,11 @@ import {
   WIDGET_TEXT_MAX_CHARS,
   type AvatarChoice,
   type AvatarState,
-  type ClawtrateState,
-  type ShownWidget,
   type Task,
 } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
 import { tapOf, type Tap } from "./host/push.ts";
 
-type KeptWidget = Omit<Tap, "engineId"> & { id: string; widget: ShownWidget };
 type Working = Omit<Tap, "engineId"> & {
   turnId: string;
   state: "working" | "needsYou";
@@ -37,7 +34,7 @@ export type Widgets = {
     turnId: string,
     state: Status,
     since: number,
-  ): Promise<void>;
+  ): Promise<boolean>;
   addListener(
     event: "activityTokens",
     listener: (token: { apnsToken: string; engineId?: string; turnId?: string }) => void,
@@ -87,20 +84,20 @@ function face(id: string, choice: AvatarChoice) {
 }
 
 export function followWidgets(
-  engine: Pick<EngineClient, "store">,
+  engine: Pick<EngineClient, "store" | "shellSequence">,
   phone: Widgets,
   ended: () => boolean,
   sample?: string | null,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let connectedAt: number | null | undefined;
   let kept: string | undefined;
   let working: string | undefined;
   let faces: Map<string, string> | undefined;
   let active: Map<string, Working> | undefined;
 
   const write = async () => {
-    timer = undefined;
-    const state: ClawtrateState & { widgets?: KeptWidget[] } = engine.store.get();
+    const state = engine.store.get();
     const { connection, bots, tasksByBot, transcripts } = state;
     const engineId = connection.gatewayId;
     const read = state.discovery.tasksRead;
@@ -112,6 +109,12 @@ export function followWidgets(
       read.connectedAt !== connection.connectedAt
     )
       return;
+    // While disconnected, the extension may have replaced both records with a push.
+    if (connectedAt !== connection.connectedAt) {
+      connectedAt = connection.connectedAt;
+      kept = working = undefined;
+    }
+    const sequence = engine.shellSequence();
     active ??= new Map(phone.activities(engineId).map((item) => [item.taskId, item]));
     const json =
       sample ??
@@ -170,39 +173,47 @@ export function followWidgets(
       owners: Object.fromEntries(tasks.map((task) => [task.key, task.botId])),
     };
     const record = JSON.stringify(board);
-    const changed = record !== working;
-    if (json !== kept) {
+    const widgetsChanged = json !== kept;
+    const changed = record !== working || widgetsChanged;
+    if (changed) {
+      await phone.working(engineId, JSON.stringify({ ...board, asOf: now, sequence }));
+      if (ended()) return;
+      working = record;
+    }
+    if (widgetsChanged) {
       await phone.keep(engineId, json);
       if (ended()) return;
       kept = json;
-    } else if (!changed && !facesChanged) return;
-    if (changed) {
-      await phone.working(engineId, record);
-      if (ended()) return;
-      working = record;
-      const activity = (item: Working, status: Status) =>
-        phone
-          .activity(engineId, item.botId, item.taskId, item.turnId, status, item.since)
-          .catch(() => {});
-      for (const item of items) {
-        if (
-          active.get(item.taskId)?.state !== item.state ||
-          active.get(item.taskId)?.turnId !== item.turnId
-        )
-          void activity(item, item.state);
-      }
-      for (const item of active.values()) {
-        if (next.get(item.taskId)?.turnId === item.turnId) continue;
-        const status = tasks.find((task) => task.key === item.taskId)?.status;
-        void activity(item, status === "done" || status === "failed" ? status : "stopped");
-      }
-      active = next;
     }
-    await phone.reload();
+
+    const activity = (item: Working, status: Status) =>
+      phone
+        .activity(engineId, item.botId, item.taskId, item.turnId, status, item.since)
+        .catch(() => false);
+    // Free the previous turn's slot first. A refused start can try again on the next write.
+    for (const item of active.values()) {
+      if (ended()) return;
+      if (next.get(item.taskId)?.turnId === item.turnId) continue;
+      const status = tasks.find((task) => task.key === item.taskId)?.status;
+      await activity(item, status === "done" || status === "failed" ? status : "stopped");
+    }
+    for (const item of items) {
+      if (ended()) return;
+      const previous = active.get(item.taskId);
+      if (previous?.state === item.state && previous.turnId === item.turnId) continue;
+      if (!(await activity(item, item.state))) next.delete(item.taskId);
+    }
+    active = next;
+    if (changed || facesChanged) await phone.reload();
   };
 
+  let writing = Promise.resolve();
   // A stream of replies mustn't keep pushing the write further away.
   engine.store.subscribe(() => {
-    if (!timer) timer = setTimeout(() => void write().catch(() => {}), 250);
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      writing = writing.then(write).catch(() => {});
+    }, 250);
   });
 }

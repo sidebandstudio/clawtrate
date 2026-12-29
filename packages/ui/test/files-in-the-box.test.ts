@@ -76,6 +76,9 @@ function hostOf(write?: Promise<void>) {
     sent,
     /** How often a file was handed over. */
     handed: 0,
+    /** The computer in front, and each file by the one it was handed over on, as the desktop keeps it. */
+    front: "mac",
+    keptOn: [] as [string, string][],
     /** What the host waits for before it takes a file. */
     wait: undefined as Promise<unknown> | undefined,
     /** What the engine waits for before it says which chats a message links. */
@@ -110,6 +113,7 @@ function hostOf(write?: Promise<void>) {
     const meta = { fileName: file.name, mimeType: file.type };
     const encode = () => Buffer.from(file.data).toString("base64");
     const info = store.add(meta, file.data.byteLength, encode);
+    host.keptOn.push([file.name, host.front]);
     held.push(info.id);
     return info;
   };
@@ -122,9 +126,17 @@ const TASKS = [{ key: "t9", title: "Beds" }];
 async function box(engine: string, host: ReturnType<typeof hostOf>) {
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
   const connection = { ...initialState.connection, gatewayId: engine, ...may };
-  const state = { ...initialState, connection } as unknown as ClawtrateState;
+  const states = new Map<string, ClawtrateState>();
+  /** What the app knows with that computer in front: the same object each time. */
+  const stateNow = () => {
+    const known = states.get(host.front);
+    if (known) return known;
+    const state = { ...initialState, connection, botHomeId: host.front } as ClawtrateState;
+    states.set(host.front, state);
+    return state;
+  };
   const bridge = {
-    ...{ getState: () => state, subscribe: () => none, info: { kind: "desktop" } },
+    ...{ getState: stateNow, subscribe: () => none, info: { kind: "desktop" } },
     ...{ invoke: host.invoke, send: host.invoke, attach: host.attach },
   } as unknown as ClawtrateBridge;
   const attachFiles: { current: AttachFiles | null } = { current: null };
@@ -165,9 +177,9 @@ async function box(engine: string, host: ReturnType<typeof hostOf>) {
     said,
     /** Adds a file as a drop on the chat does, without waiting for the host to take it. */
     async drop(name: string, words = "Beds first.", type = "text/plain") {
-      const file = new File([words], name, { type, lastModified: Date.now() });
-      await act(() => attachFiles.current!([file] as unknown as FileList));
+      await this.give(new File([words], name, { type, lastModified: Date.now() }));
     },
+    give: (file: File) => act(() => attachFiles.current!([file] as unknown as FileList)),
     async add(name: string, words?: string, type?: string) {
       const before = host.holds().length;
       await this.drop(name, words, type);
@@ -216,6 +228,35 @@ it.each([
     await back.close();
   },
 );
+
+it("#7110: a file still being read as another computer comes to the front stays with its chat, and goes with the next message there", async () => {
+  const [engine, host] = [engineId(), hostOf()];
+  const at = await box(engine, host);
+  const read = Promise.withResolvers<void>();
+  const file = new File(["Water the beds"], "plan.txt", { type: "text/plain" });
+  const bytes = file.arrayBuffer.bind(file);
+  file.arrayBuffer = () => read.promise.then(bytes);
+  await at.give(file);
+  // A bot on another computer is opened, and the disk is done then.
+  host.front = "studio";
+  await at.close();
+  await act(async () => read.resolve());
+  await settled();
+  expect(host.keptOn).toEqual([]);
+
+  host.front = "mac";
+  const back = await box(engine, host);
+  await until(() => host.holds().length > 0, "the file held");
+  await settled();
+  expect(host.keptOn).toEqual([["plan.txt", "mac"]]);
+  // One chip, with nothing wrong: this host never says that its copy is on disk.
+  expect(back.chips()).toEqual(["plan.txtSaving…"]);
+  await back.press();
+  const [message] = host.messages();
+  const [sent] = host.store.get(message!.attachmentIds);
+  expect(Buffer.from(sent!.content, "base64").toString()).toBe("Water the beds");
+  await back.close();
+});
 
 it("#6052: a file the host lost says so on its chip, with no press of Send", async () => {
   const [engine, host] = [engineId(), hostOf()];

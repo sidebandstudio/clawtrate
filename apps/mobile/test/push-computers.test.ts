@@ -161,7 +161,10 @@ describe("#5925: notifications on an iPhone paired with two computers", () => {
   });
 });
 
-it("#108: registers each activity token separately and gives its turn address only to a supporting engine", async () => {
+function widgetPhone() {
+  const items = new Map<string, string>();
+  const remove = vi.fn();
+  const forgetNames = vi.fn(async () => {});
   const registrations: Record<string, string>[] = [];
   vi.stubGlobal("fetch", async (_url: string, request: RequestInit) => {
     const registration = JSON.parse(String(request.body));
@@ -174,7 +177,7 @@ it("#108: registers each activity token separately and gives its turn address on
   } as unknown as ClawtrateState);
   const call = vi.fn(async (_kind: string, _payload: Record<string, unknown>) => null);
   const addListener = vi.fn<NonNullable<PushHost["widgets"]>["addListener"]>(() => ({
-    remove: vi.fn(),
+    remove,
   }));
   const widgetPush = vi.fn(async () => {});
   const host: PushHost = {
@@ -184,11 +187,15 @@ it("#108: registers each activity token separately and gives its turn address on
       ask: async () => "granted",
       registration: async (apnsToken = "a1") => ({ apnsToken, environment: "development" }),
     },
-    keychain: { get: async () => null, set: async () => {}, delete: async () => {} },
+    keychain: {
+      get: async (key) => items.get(key) ?? null,
+      set: async (key, value) => void items.set(key, value),
+      delete: async (key) => void items.delete(key),
+    },
     briefs: {
       key: async () => KEY,
       names: async () => {},
-      forgetNames: async () => {},
+      forgetNames,
       forget: async () => {},
     },
     widgets: { addListener, widgetPush, widgetToken: async () => "b2" },
@@ -200,6 +207,11 @@ it("#108: registers each activity token separately and gives its turn address on
     "garden",
   );
   const emit = addListener.mock.calls[0]![1];
+  return { push, emit, registrations, store, call, host, widgetPush, remove, forgetNames };
+}
+
+it("#108: registers each activity token separately and gives its turn address only to a supporting engine", async () => {
+  const { push, emit, registrations, store, call, host, widgetPush } = widgetPhone();
   emit({ apnsToken: "c3" });
   push.connected();
   await vi.waitFor(() =>
@@ -248,4 +260,53 @@ it("#108: registers each activity token separately and gives its turn address on
     address: "alerts",
     activityStart: "activity-start",
   });
+});
+
+it("#108: a reconnect and duplicate token events share an in-flight turn registration", async () => {
+  const { push, emit, registrations, store, call, host } = widgetPhone();
+  Object.assign(store.get().connection, { pushActivities: true });
+  const pending = Promise.withResolvers<void>();
+  const register = host.system.registration;
+  host.system.registration = async (token) => {
+    if (token === "d4") await pending.promise;
+    return register(token);
+  };
+  const event = { engineId: "garden", turnId: "one", apnsToken: "d4" };
+  emit(event);
+  emit(event);
+  push.connected();
+  await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+  pending.resolve();
+  await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+  expect(registrations.filter((item) => item.for === "activity")).toHaveLength(1);
+});
+
+it("#108: forgetting the last unreachable computer rotates widget and activity-start addresses without alerts", async () => {
+  const { push, emit, registrations, store, call, host } = widgetPhone();
+  host.system.permission = async () => "denied";
+  emit({ apnsToken: "c3" });
+  Object.assign(store.get().connection, { pushActivities: true, pushWidgets: true });
+  push.connected();
+  await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+  store.get().connection.status = "disconnected";
+  push.forget("garden");
+  push.renew();
+  await vi.waitFor(() => expect(registrations).toHaveLength(4));
+  expect(registrations.slice(2)).toEqual(
+    expect.arrayContaining([
+      { apnsToken: "b2", environment: "development", for: "widgets" },
+      { apnsToken: "c3", environment: "development", for: "activity-start" },
+    ]),
+  );
+  expect(call).toHaveBeenCalledTimes(1);
+});
+
+it("#108: replacing a pairing detaches its token listener and keeps shared names", async () => {
+  const { push, remove, forgetNames, call } = widgetPhone();
+  push.stop();
+  push.connected();
+  await vi.waitFor(() => expect(push.permission.get()).toBe("granted"));
+  expect(remove).toHaveBeenCalledOnce();
+  expect(forgetNames).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
 });

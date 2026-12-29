@@ -82,7 +82,7 @@ function setup() {
   const phone = {
     keep: vi.fn<Widgets["keep"]>().mockResolvedValue(undefined),
     working: vi.fn<Widgets["working"]>().mockResolvedValue(undefined),
-    activity: vi.fn<Widgets["activity"]>().mockResolvedValue(undefined),
+    activity: vi.fn<Widgets["activity"]>().mockResolvedValue(true),
     activities: vi.fn<Widgets["activities"]>().mockReturnValue([]),
     faces: vi.fn(),
     widgetToken: vi.fn(),
@@ -92,13 +92,14 @@ function setup() {
     addListener: vi.fn(),
   };
   const ended = vi.fn(() => false);
-  followWidgets({ store }, phone, ended);
+  const shellSequence = vi.fn(() => 42);
+  followWidgets({ store, shellSequence }, phone, ended);
   const update = async (status: string, widgets: unknown[] = []) => {
     task.status = status;
     store.set({ ...store.get(), widgets } as ClawtrateState);
     await vi.advanceTimersByTimeAsync(300);
   };
-  return { phone, update, ended, store, task };
+  return { phone, update, ended, store, task, shellSequence };
 }
 
 it("#7457: keeps shown values alone, skips unchanged writes and leaves a forgotten engine alone", async () => {
@@ -178,21 +179,62 @@ it("#108: a second turn in the same task gets its own Live Activity", async () =
   await update("running");
   Object.assign(task, { runningTurnId: "second", updatedAt: NOW + 3000 });
   await update("running");
-  expect(phone.activity).toHaveBeenCalledWith(
-    "one",
-    "fern",
-    "garden",
-    "first",
-    "stopped",
-    NOW / 1000,
-  );
-  expect(phone.activity).toHaveBeenCalledWith(
-    "one",
-    "fern",
-    "garden",
-    "second",
-    "working",
-    NOW / 1000 + 3,
-  );
+  expect(phone.activity.mock.calls).toEqual([
+    ["one", "fern", "garden", "first", "working", NOW / 1000],
+    ["one", "fern", "garden", "first", "stopped", NOW / 1000],
+    ["one", "fern", "garden", "second", "working", NOW / 1000 + 3],
+  ]);
   expect(JSON.parse(phone.working.mock.calls[0]![1]).tasks).toEqual({ garden: "Garden" });
+});
+
+it("#7457: the phone dates a changed board without redating it on unrelated events", async () => {
+  const { phone, update } = setup();
+  vi.setSystemTime(NOW);
+  await update("running");
+  await update("running");
+  expect(phone.working).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(phone.working.mock.calls[0]![1]).asOf).toBe(NOW + 250);
+  await update("waiting");
+  expect(JSON.parse(phone.working.mock.calls[1]![1]).asOf).toBe(NOW + 850);
+});
+
+it("#108: a run ending during a slow widget write stays ended", async () => {
+  const { phone, update } = setup();
+  const first = Promise.withResolvers<void>();
+  phone.working.mockReturnValueOnce(first.promise);
+  await update("running");
+  await update("done");
+  expect(phone.working).toHaveBeenCalledTimes(1);
+  first.resolve();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(phone.activity.mock.calls.map((call) => call[4])).toEqual(["working", "done"]);
+  expect(JSON.parse(phone.working.mock.calls[1]![1]).items).toEqual([]);
+});
+
+it("#108: a refused Live Activity waits until the next write to try again", async () => {
+  const { phone, update } = setup();
+  phone.activity.mockRejectedValueOnce(new Error("No free slot"));
+  await update("running");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(phone.activity).toHaveBeenCalledTimes(1);
+  await update("running");
+  await update("running");
+  expect(phone.activity).toHaveBeenCalledTimes(2);
+  expect(phone.working).toHaveBeenCalledTimes(1);
+});
+
+it("#7457: a new connection restores both records once, even if they match the last local write", async () => {
+  const { phone, update, store, shellSequence } = setup();
+  await update("running");
+  shellSequence.mockReturnValue(57);
+  await update("running");
+  expect(phone.working).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(phone.working.mock.calls[0]![1]).sequence).toBe(42);
+  store.get().connection.connectedAt = 2;
+  store.get().discovery.tasksRead!.connectedAt = 2;
+  await update("running");
+  await update("running");
+  expect(phone.keep).toHaveBeenCalledTimes(2);
+  expect(phone.working).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(phone.working.mock.calls[1]![1]).sequence).toBe(57);
 });

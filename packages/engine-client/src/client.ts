@@ -523,6 +523,8 @@ export interface EngineClient extends HostClient {
    * offers is listed, made a bot or set up here. Before its first shell, the released ones.
    */
   offers(value: unknown): value is BotAgent;
+  /** How far the engine's record had come at the latest shell. */
+  shellSequence(): number;
   /** Called after each shell is folded in; what it returns stops that. */
   onShell(listener: () => void): () => void;
   /**
@@ -2448,6 +2450,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     subscriptions: () => subscriptions,
     toldLimits: () => toldLimits(bots),
     offers: (value): value is BotAgent => offered(value),
+    shellSequence: () => shellSequence,
     onShell(listener) {
       shellListeners.add(listener);
       return () => shellListeners.delete(listener);

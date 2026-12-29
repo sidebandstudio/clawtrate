@@ -2911,8 +2911,8 @@ export type ClawtrateBridge = {
    */
   gatewayWelcomeSeen?(): Promise<void>;
   /**
-   * Save a file a bot handed over on the engine to a file the person chooses: named by the task's
-   * and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
+   * Save a file a bot handed over on the engine, or a picture a person sent, to a file the person
+   * chooses: named by the task's and the file's ids and the stamp of the engine its row was drawn from, never by its bytes,
    * which the host reads from the engine itself. Absent where the host has none.
    */
   saveHanded?(file: {
@@ -3233,6 +3233,14 @@ export function refusedOwnSkill(error: unknown): boolean {
 export function unsureSend(error: unknown): boolean {
   return (error as { kind?: unknown } | null | undefined)?.kind === "send-unsure";
 }
+
+/**
+ * A message whose engine hasn't said what became of it (`findSent`) after this long with a
+ * connection isn't waited for any more: it comes back as one that may have arrived.
+ */
+export const UNSURE_MS = 120_000;
+/** That time is counted by ticks, as the clock on the wall runs on while the device sleeps. */
+export const TICK_MS = 1_000;
 
 /** A message the person took back while its answer was out. Said by the error's own field. */
 export function takenBackSend(error: unknown): boolean {

@@ -47,6 +47,12 @@ struct BotRun: Identifiable {
   var since = Date()
   /// The phone has not heard for hours, so a running clock would be a guess.
   var stale = false
+  var asOf: Date?
+  var expires: Date? { asOf?.addingTimeInterval(3600) }
+  var lastHeard: String? {
+    guard stale, let asOf else { return nil }
+    return "As of " + asOf.formatted(date: .omitted, time: .shortened)
+  }
   var url: URL?
 
   func ink(dark: Bool, plain: Bool = false) -> WidgetInk {
@@ -100,7 +106,8 @@ struct RunStanding: View {
         Text(run.state.label)
       }
     }
-    .font(.custom("Figtree-SemiBold", size: size)).foregroundStyle(ink.color(run.state.tone))
+    .font(.custom("Figtree-SemiBold", size: size))
+    .foregroundStyle(ink.color(run.stale && run.state == .working ? "quiet" : run.state.tone))
     .lineLimit(1)
   }
 }
@@ -116,7 +123,7 @@ private struct RunNames: View {
     VStack(alignment: .leading, spacing: 1) {
       Text(run.name).font(.custom("Figtree-SemiBold", size: size))
         .foregroundStyle(ink.color("plain"))
-      if let line = run.task ?? (said && run.state != .working ? nil : run.state.label) {
+      if let line = run.lastHeard ?? run.task ?? (said && run.state != .working ? nil : run.state.label) {
         Text(line).font(.custom("Figtree-Medium", size: size - 3))
           .foregroundStyle(ink.color("quiet"))
       }
@@ -255,7 +262,8 @@ struct RunLine: View {
       VStack(alignment: .leading, spacing: 1) {
         Text(words(asking)).font(.custom("Figtree-SemiBold", size: 16)).widgetAccentable()
         if !runs.isEmpty {
-          Text((asking.isEmpty ? runs : asking).map(\.name).joined(separator: ", "))
+          let shown = asking.isEmpty ? runs : asking
+          Text(shown.compactMap(\.lastHeard).first ?? shown.map(\.name).joined(separator: ", "))
             .font(.custom("Figtree-Medium", size: 13)).foregroundStyle(ink.color("quiet"))
             .privacySensitive()
         }

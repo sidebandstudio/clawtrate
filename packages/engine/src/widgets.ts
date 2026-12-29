@@ -104,6 +104,11 @@ const write: Decider = (state, { kind, payload, at }, newId) => {
           : "Check the blocks and values against widget_guide.",
     };
   }
+  // The person picks a widget by its name, and a chat finds the one its run made by it.
+  if (widgets.some((each) => each !== before && each.design.name.trim() === widget.name))
+    return {
+      refused: `You already have a widget named ${widget.name}. Update that one, or give this one another name.`,
+    };
   const id = before?.id ?? newId();
   const summary: WidgetSummary = {
     id,

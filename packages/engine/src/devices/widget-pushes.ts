@@ -152,9 +152,10 @@ export function widgetPushes(options: {
       );
       const now = working(phone);
       heard.set(id, JSON.stringify(now));
-      const text = JSON.stringify({ engineId, widgets: kept, working: now });
+      const sequence = record.sequence();
+      const text = JSON.stringify({ engineId, sequence, widgets: kept, working: now });
       if (Buffer.byteLength(text) + 103 > 48 * 1024) return failed();
-      void send(phone, { address: choices.widgets, sealed: sealBrief(key, text) })
+      void send(phone, { address: choices.widgets, engineId, sealed: sealBrief(key, text) })
         .then((status) => {
           if (cooling.get(id) !== entry || status === 200) return;
           if (transient(status) && attempt < 2) {
@@ -342,7 +343,6 @@ export function widgetPushes(options: {
           }
         });
         runs.set(turnId, active);
-        changedAt = clock.now();
         return;
       }
       if (!run || !(kind === "turn.ended" || kind.startsWith("request."))) return;
@@ -358,9 +358,10 @@ export function widgetPushes(options: {
       const phone = phoneOf(id);
       if (!phone) return;
       for (const run of runs.values()) update(run, phone);
-      // A phone in a pocket stops listening up to a minute before its connection is given up.
+      // It showed every run until now, or stopped listening up to a minute ago: what it holds isn't
+      // known, so the next change is sent whatever it is, and one just missed at once.
+      heard.set(id, `?${JSON.stringify(working(phone, true))}`);
       if (clock.now() - changedAt < 60_000) hear(phone);
-      else heard.set(id, JSON.stringify(working(phone, true)));
     },
     set(id: string | undefined, payload: Record<string, unknown>) {
       const { turnId, address } = payload;

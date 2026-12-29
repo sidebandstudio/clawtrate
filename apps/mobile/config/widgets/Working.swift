@@ -2,19 +2,7 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
-struct Working: Decodable {
-  struct Item: Decodable {
-    let botId, taskId, turnId: String
-    let state: RunState
-    let since: Double
-  }
-
-  var names: [String: String] = [:]
-  var tasks: [String: String] = [:]
-  var owners: [String: String] = [:]
-  var idle: String?
-  var items: [Item] = []
-
+extension Working {
   static func read(_ engine: String) -> Working {
     guard let data = BriefKeychain.read("working.\(engine)"),
       let working = try? JSONDecoder().decode(Working.self, from: data)
@@ -43,21 +31,27 @@ private struct Faces: Decodable {
 }
 
 private struct Runs: TimelineEntry {
-  let date = Date()
+  var date = Date()
   var rows: [BotRun] = []
   var idle: BotRun?
 }
 
 private struct NowProvider: TimelineProvider {
   func placeholder(in context: Context) -> Runs { Runs() }
-  func getSnapshot(in context: Context, completion: @escaping (Runs) -> Void) {
+  private func current() -> Runs {
     var runs = Runs()
     for account in BriefKeychain.accounts() where account.hasPrefix("working.") {
       let engine = String(account.dropFirst("working.".count))
       let working = Working.read(engine)
       for item in working.items {
         let task = BotActivity(engineId: engine, botId: item.botId, taskId: item.taskId, turnId: item.turnId)
-        runs.rows.append(working.run(task, item.state, since: item.since))
+        let state: RunState = item.state == .working ? .working : .needsYou
+        var run = working.run(task, state, since: item.since)
+        if state == .working {
+          run.asOf = working.confirmed
+          run.stale = run.expires.map { $0 <= runs.date } ?? true
+        }
+        runs.rows.append(run)
       }
       if runs.rows.isEmpty, runs.idle == nil, let bot = working.idle,
         let scene = Faces.read(engine, bot)?.scenes["idle"] {
@@ -65,10 +59,27 @@ private struct NowProvider: TimelineProvider {
       }
     }
     runs.rows.sort { $0.state == .needsYou && $1.state != .needsYou }
-    completion(runs)
+    return runs
   }
+
+  func getSnapshot(in context: Context, completion: @escaping (Runs) -> Void) {
+    completion(current())
+  }
+
   func getTimeline(in context: Context, completion: @escaping (Timeline<Runs>) -> Void) {
-    getSnapshot(in: context) { completion(Timeline(entries: [$0], policy: .never)) }
+    Task {
+      await WidgetRefresh.fetch()
+      var runs = current()
+      var entries = [runs]
+      for date in Set(runs.rows.compactMap(\.expires)).sorted() where date > runs.date {
+        runs.date = date
+        for index in runs.rows.indices where runs.rows[index].expires == date {
+          runs.rows[index].stale = true
+        }
+        entries.append(runs)
+      }
+      completion(Timeline(entries: entries, policy: .never))
+    }
   }
 }
 

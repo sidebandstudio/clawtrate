@@ -150,3 +150,55 @@ private extension ShownBlock {
     }
   }
 }
+
+struct Kept: Decodable {
+  static func envelopes(_ body: Data) -> [String] {
+    // The sender keeps up to four computers, each with 64 KiB of base64url text.
+    guard body.count <= 4 * 66000,
+      let reply = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+      let sealed = reply["sealed"] as? [Any], sealed.count <= 4
+    else { return [] }
+    return sealed.compactMap { $0 as? String }.filter { $0.utf8.count <= 65536 }
+  }
+
+  struct List: Decodable {
+    let engineId: String?
+    let sequence: Int?
+    let widgets: [Kept]
+    let working: [Working.Item]?
+
+    func updatedBoard(_ data: Data?, at date: Date) -> Data? {
+      guard let working, let sequence, let data,
+        var board = try? JSONDecoder().decode(Working.self, from: data),
+        sequence >= (board.sequence ?? 0)
+      else { return nil }
+      board.sequence = sequence
+      board.items = working
+      board.asOf = date.timeIntervalSince1970 * 1000
+      return try? JSONEncoder().encode(board)
+    }
+  }
+  let id, botId, taskId: String
+  let widget: ShownWidget
+}
+
+struct Working: Codable {
+  struct Item: Codable {
+    enum State: String, Codable { case working, needsYou }
+    let botId, taskId, turnId: String
+    let state: State
+    let since: Double
+  }
+
+  var sequence: Int?
+  var asOf: Double?
+  var names: [String: String] = [:]
+  var tasks: [String: String] = [:]
+  var owners: [String: String] = [:]
+  var idle: String?
+  var items: [Item] = []
+
+  var confirmed: Date? {
+    asOf.map { Date(timeIntervalSince1970: $0 / 1000) }
+  }
+}
