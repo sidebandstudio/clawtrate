@@ -1,6 +1,7 @@
 // Create attempts and first requests held by this window. The shared Create command and words
 // in first-request.ts also run on devices without browser storage or window locks.
 import {
+  MADE_THEN_REMOVED,
   newSendId,
   randomId,
   withModelsOf,
@@ -22,7 +23,6 @@ import type { SetupAsk } from "./setup-ask.ts";
 import {
   createRefusedWords,
   choiceGoneAwayWords,
-  MADE_THEN_REMOVED,
   NOT_CHECKED,
   requestText,
   requestGiven,
