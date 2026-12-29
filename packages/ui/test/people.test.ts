@@ -877,6 +877,38 @@ it("#3617: this Mac is named as elsewhere in the app, and by its network name on
   expect(text()).not.toContain("Studio");
 });
 
+it("#7445: a code for someone on a computer over SSH has its lost key made again there, and on one joined with a code the command is behind Other ways", async () => {
+  const LOST = "Studio lost the key your devices check.";
+  await open(listed([OWNER, SAM]), {
+    ...{ personCode: { kind: "no-key", why: "gone" }, machineConnectAgain: { state: "done" } },
+  });
+  const { machine: _machine, ...there } = {
+    ...state.connection,
+    computer: "Studio",
+    otherComputer: { name: "Studio", host: "studio", current: true, here: "this Mac" },
+    scopes: ["read", "operate", "manage"],
+  };
+  await set({ connection: there });
+  await press("Add a device for Sam");
+  expect(text()).toContain(LOST);
+  expect(buttons()).not.toContain("Make a new key");
+  expect(all((node) => node.type === "details").map(textOf)).toEqual([
+    expect.stringContaining("clawtrate-engine pair --new-key"),
+  ]);
+  const kept = { name: "Studio", current: true, revoked: false, removal: null };
+  await set({ connection: { ...there, machine: { kept, run: null } } });
+  expect(text()).toContain(LOST);
+  expect(text()).not.toContain("clawtrate-engine");
+  await press("Make a new key");
+  expect(text()).toContain("Make a new key on Studio?");
+  expect(sent("machineConnectAgain")).toEqual([]);
+  answers.personCode = made("sam");
+  await press("Make a new key");
+  expect(sent("machineConnectAgain")).toEqual([expect.objectContaining({ newKey: true })]);
+  expect(sent("personCode")).toHaveLength(2);
+  expect(text()).not.toContain(LOST);
+});
+
 it("#5752: a code for someone keeps Try again as the main button while the key can't be read, and says that it tried", async () => {
   const unreadable = { kind: "no-key", why: "unreadable" } as const;
   const words = "Clawtrate can't read the key your devices check.";

@@ -26,10 +26,10 @@ import { CopyFace, useCopied } from "../copied.tsx";
 import { askedAgain, KEY_WORDS, keyLine, MakeNewKey, makesKeyHere } from "../EngineKey.tsx";
 import { atStart } from "../format.ts";
 import { CheckIcon } from "../icons.tsx";
-import { isTailscaleHost } from "../OtherComputer.tsx";
+import { isTailscaleHost, MakeNewKeyThere, OtherWays } from "../OtherComputer.tsx";
 import { PhoneQr, PhoneSheetHead, useExpired } from "../PhoneCodeSheet.tsx";
 import { scheduleWords } from "../routines/schedule.ts";
-import { MACHINES_WORDS } from "../setup/machine-words.ts";
+import { keyByHand, MACHINES_WORDS } from "../setup/machine-words.ts";
 import { problemLine } from "../ThisMacPhone.tsx";
 import type { OpenCode } from "./people-codes.ts";
 import {
@@ -106,20 +106,26 @@ function CodeStop({
   if (problem.kind === "failed") return <Stop>{W.codeFailed}</Stop>;
   if (problem.kind === "no-way-in") return <Stop>{MACHINES_WORDS.noPhone(here)}</Stop>;
   if (problem.kind !== "no-key") return <Stop>{problemLine(problem, here)}</Stop>;
-  // Only the app on the engine's own computer can make the key again.
-  if (!makesKeyHere(info, connection, botHomes))
+  const named = problem.why === "gone" ? atStart(here) : here;
+  const ownKey = makesKeyHere(info, connection, botHomes);
+  // Where no key is made from here: on a computer added with a setup code.
+  if (!ownKey && connection.machine?.kept?.current !== true)
     return (
-      <Stop>{KEY_WORDS.there[problem.why](problem.why === "gone" ? atStart(here) : here)}</Stop>
+      <>
+        <Stop>{KEY_WORDS.there[problem.why](named)}</Stop>
+        <OtherWays others={keyByHand(here)} />
+      </>
     );
+  const asks = { after: main, onMade: onKey, onClose: () => setAsking(false) };
   return (
     <>
-      <Stop>{keyLine(problem)}</Stop>
+      <Stop>{ownKey ? keyLine(problem) : KEY_WORDS.overSsh[problem.why](named)}</Stop>
       <button type="button" className="button pp-key" onClick={() => setAsking(true)}>
         {KEY_WORDS.make}
       </button>
       {asking &&
         createPortal(
-          <MakeNewKey here={here} after={main} onMade={onKey} onClose={() => setAsking(false)} />,
+          ownKey ? <MakeNewKey here={here} {...asks} /> : <MakeNewKeyThere name={here} {...asks} />,
           document.body,
         )}
     </>

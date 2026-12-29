@@ -497,10 +497,13 @@ test.describe("A phone on the same Wi-Fi, on and not listening, on the Sharing c
         const ask = page.getByRole("alertdialog", { name: "Make a new key?" });
         await ask.getByRole("button", { name: "Make a new key" }).click();
         await expect(ask.getByTestId("new-key-stop")).toHaveText(
-          "Clawtrate can't move the old key. Run this in Terminal on this Mac, then press Try again.",
+          "Clawtrate can't move the old key. Its file or folder may be locked.",
         );
-        await expect(ask.getByRole("button", { name: "Copy command" })).toBeVisible();
+        const copy = ask.getByRole("button", { name: "Copy command" });
+        await expect(copy).toBeHidden();
         await picture(page, `this-mac-phone-new-key-by-hand-dark-${size.name}.png`);
+        await ask.getByText("Other ways", { exact: true }).click();
+        await expect(copy).toBeVisible();
         await ask.getByRole("button", { name: "Try again" }).click();
         await expect(ask).toHaveCount(0);
         await expect(card.getByText("Reachable on your Wi-Fi")).toBeVisible();

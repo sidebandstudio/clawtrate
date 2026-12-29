@@ -244,7 +244,10 @@ export async function answerControl(
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     return { ok: true, ...(answered.value as Record<string, unknown>) };
   }
-  if (kind === "key-renew" && keys.length === 0) {
+  if (kind === "key-renew" && (keys.length === 0 || keys.join() === "engineId")) {
+    // An SSH name can lead to another installation between a status read and this request.
+    if (keys.length !== 0 && rest.engineId !== engine.engineId)
+      return { ok: false, reason: "Another installation of Clawtrate answered." };
     const answered = await owner.call("key.renew", {}, signal);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     return { ok: true, ...(answered.value as Record<string, unknown>) };

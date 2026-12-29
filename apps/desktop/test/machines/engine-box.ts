@@ -13,6 +13,7 @@ import {
   type EngineSocket,
 } from "@clawtrate/engine-client";
 import {
+  ENGINE_KEY_SCRIPT,
   INSTALL_SCRIPT,
   LOOK_COMMAND,
   PAIR_SCRIPT,
@@ -481,6 +482,12 @@ export type Say = {
   port?: number;
   /** The engine's key, as `pair` says it with a code; an engine from before says none. */
   key?: string | undefined;
+  /**
+   * `pair --renew-for`: without it, the engine makes a new key, which `pair` says from then on.
+   * `cut`: it does, and `ssh` ends before the answer; `held`: it does, and an abort ends the wait
+   * for the answer; `refused`: it can't.
+   */
+  newKey?: "cut" | "held" | "refused";
   /** The owner of the engine that makes the codes `pair` says, in place of the box's own. */
   owner?: EngineClient;
   /** The port each forward leads to, in place of its engine's. */
@@ -531,7 +538,7 @@ const json = (value: unknown) => answer({ stdout: `${JSON.stringify(value)}\n` }
 /**
  * A transport whose box is `box`, answering as `say` says at each call (a test may change it). It
  * records what ran, by a short name (`true`, `look`, `install`, `service`, `tunnel-on`, `status`,
- * `forward`, `pair`, `phone`, `update` (`--now`), `update-waits`, `close`, `tunnel-off`,
+ * `forward`, `pair`, `phone`, `new-key`, `update` (`--now`), `update-waits`, `close`, `tunnel-off`,
  * `uninstall`, `remove`; `key`, its SSH key read), each code `pair` made, what the box's engine let
  * in when removal started, and the lines in the known hosts (`kept`).
  */
@@ -563,6 +570,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
     [scriptCommand(STATUS_SCRIPT, [])]: "status",
     [scriptCommand(PAIR_SCRIPT, [])]: "pair",
     [scriptCommand(PHONE_PAIR_SCRIPT, [])]: "phone",
+    [scriptCommand(ENGINE_KEY_SCRIPT, [box.engine.engineId])]: "new-key",
     [scriptCommand(TUNNEL_OFF_SCRIPT, [])]: "tunnel-off",
     [scriptCommand(SERVICE_UNINSTALL_SCRIPT, [])]: "uninstall",
     [scriptCommand(REMOVE_SCRIPT, [])]: "remove",
@@ -648,6 +656,22 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
             engineId: box.engine.engineId,
             ...(say.key !== undefined && { key: say.key }),
           });
+        }
+        case "new-key": {
+          if (
+            say.newKey === "refused" ||
+            (say.engineId ?? box.engine.engineId) !== box.engine.engineId
+          )
+            return answer({ code: 1 });
+          const { key } = (await box.owner.call("key.renew", {})) as { key: string };
+          say.key = key;
+          if (say.newKey === "cut") return answer({ code: 255 });
+          if (say.newKey === "held")
+            return new Promise<Answer>((_, reject) => {
+              const signal = options.signal!;
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            });
+          return answer();
         }
         case "phone":
           if (say.phone === "wait")

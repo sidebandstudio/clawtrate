@@ -837,7 +837,7 @@ describe("Settings › Machines", () => {
       const key = { why: "key", found: "none" } as const;
       expect(words(key)).toMatchObject({
         title: "studio has no key to show",
-        code: "~/.local/bin/clawtrate-engine pair --new-key",
+        others: { code: "~/.local/bin/clawtrate-engine pair --new-key" },
         key: true,
       });
       // A connection that stopped on an error of its own.
