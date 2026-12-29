@@ -44,6 +44,7 @@ export function WeekLimitRefusal({
   shelf = false,
   replaces = false,
   once = W.sendOnce,
+  hideSend = false,
   disabled = false,
   stands,
   announce = quiet,
@@ -61,6 +62,8 @@ export function WeekLimitRefusal({
   replaces?: boolean;
   /** What doing it once anyway is called. */
   once?: string;
+  /** The draft no longer identifies a single message to retry. */
+  hideSend?: boolean;
   /** Nothing can be sent now: it is on its way, or there is nothing to send it with. */
   disabled?: boolean;
   /** Whether it still stands, where the screen knows it better than from the limit alone. */
@@ -126,15 +129,17 @@ export function WeekLimitRefusal({
                   {W.change}
                 </button>
               )}
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                disabled={disabled}
-                onClick={onSend}
-              >
-                {once}
-              </button>
+              {!hideSend && (
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  disabled={disabled}
+                  onClick={onSend}
+                >
+                  {once}
+                </button>
+              )}
             </span>
           )}
           {onDismiss && (

@@ -166,11 +166,13 @@ async function box(
     async weekButton() {
       const notices = said.map((notice, index) => ({ ...notice, id: String(index) }));
       await act(() => tree.update(drawn(connected, notices)));
-      const [button] = tree.root.findAll(
+      const buttons = tree.root.findAll(
         ({ type, props }) => type === "button" && props.children === "Send once anyway",
       );
+      const [button] = buttons;
       return {
-        disabled: button!.props.disabled,
+        count: buttons.length,
+        disabled: button?.props.disabled,
         says: (text: string) =>
           tree.root.findAll(({ props }) => props.children === text).length > 0,
         async press() {
@@ -745,6 +747,85 @@ it.each([
       expect(ask.attach).toHaveBeenCalledTimes(1);
       expect(other.attach).not.toHaveBeenCalled();
       expect(other.onSent).not.toHaveBeenCalled();
+    } finally {
+      await at.close();
+      setReadingAsk(null);
+    }
+  },
+);
+
+it.each([
+  ["plan.pdf", "next.pdf", 8, "second"],
+  ["plan.pdf", "plan.pdf", 3, "first"],
+] as const)(
+  "#7323: Send once anyway waits for one returned PDF and sends just its page (%s, %s, keep page %i)",
+  async (one, two, page, keep) => {
+    const engine = engineId();
+    const first = Promise.withResolvers<never>();
+    const second = Promise.withResolvers<never>();
+    const read = (id: string, name: string, page: number) => {
+      const type = "application/pdf";
+      setReadingAsk({
+        gatewayId: engine,
+        taskKey: "t1",
+        page,
+        chip: true,
+        slot: null,
+        file: { key: name, name, type, bytes: 2 },
+        attach: async () => ({ id, fileName: name, mimeType: type, sizeBytes: 2 }),
+        onSent: none,
+      });
+    };
+    read("first", one, 3);
+    const at = await box(engine, (cmd) => {
+      if (cmd.type !== "sendMessage" || cmd.pastWeekLimit) return {};
+      return cmd.attachmentIds?.[0] === "first" ? first.promise : second.promise;
+    });
+    try {
+      await at.type("Explain the table");
+      await at.press();
+      await act(() => read("second", two, 8));
+      await at.type("Check the total");
+      await at.press();
+      expect(sends(at.sent)).toMatchObject([
+        { text: "Page 3\n\nExplain the table", attachmentIds: ["first"] },
+        { text: "Page 8\n\nCheck the total", attachmentIds: ["second"] },
+      ]);
+      const weekLimit = {
+        botId: "ada",
+        botName: "Ada",
+        tokens: 1000,
+        mayChange: true,
+        resetsAt: Date.now() + 86400000,
+      };
+      for (const reply of [second, first]) {
+        await act(async () =>
+          reply.reject(Object.assign(new Error("Weekly limit reached."), { weekLimit })),
+        );
+        await looked();
+      }
+      const both = await at.weekButton();
+      expect(both.count).toBe(0);
+      expect(
+        both.says(
+          "More than one message came back with a file. Keep one file and check the words before sending.",
+        ),
+      ).toBe(true);
+      await at.press();
+      expect(sends(at.sent)).toHaveLength(2);
+      await at.remove(keep === "second" ? "plan.pdf, Page 3" : "plan.pdf, 2 of 2 · Page 8");
+      const once = await at.weekButton();
+      expect([once.count, once.disabled]).toEqual([1, false]);
+      const words = at.words();
+      expect(words).toContain("Explain the table");
+      expect(words).toContain("Check the total");
+      await once.press();
+      expect(sends(at.sent)).toHaveLength(3);
+      expect(sends(at.sent)[2]).toMatchObject({
+        text: `Page ${page}\n\n${words}`,
+        attachmentIds: [keep],
+        pastWeekLimit: true,
+      });
     } finally {
       await at.close();
       setReadingAsk(null);

@@ -1239,8 +1239,13 @@ export function Composer({
   // chip), and a message takes the file with it.
   const openFile = useReadingAsk(gatewayId, taskKey);
   // After a weekly refusal the file is already in the box, even if another one is open now.
-  const returned = files.find((file) => file.reading);
-  const reading = returned ? null : openFile;
+  const readers = files.filter((file) => file.reading);
+  const chooseFile =
+    readers.length > 1
+      ? "More than one message came back with a file. Keep one file and check the words before sending."
+      : null;
+  const returned = chooseFile ? undefined : readers[0];
+  const reading = readers.length > 0 ? null : openFile;
   const page = returned?.reading ? returned.reading.page : reading?.chip ? reading.page : null;
   // Focus a visible field at once. Only a drawer has to give the window back
   // first, and its delayed focus must not steal a selection after a quick send.
@@ -2287,6 +2292,7 @@ export function Composer({
   const handCarries =
     handTo !== null && (files.length > 0 || quotes.length > 0 || readingFile !== null);
   const refused =
+    chooseFile !== null ||
     secretStays !== null ||
     handCarries ||
     linkRefused !== null ||
@@ -2325,6 +2331,7 @@ export function Composer({
     (engineAway ? away : null) ??
     (refused
       ? ((secretStays && `${secretStays.title} ${secretStays.text}`) ??
+        chooseFile ??
         (handCarries ? HAND_TO_WORDS.carriesOnly : null) ??
         (linkRefused && (linksGoneNote ?? linkRefused)) ??
         quotesRefused ??
@@ -4060,17 +4067,23 @@ export function Composer({
     const { week } = notice;
     if (week) {
       const drop = () => onDismissNotice(notice.id);
+      const original = "how" in week ? week.file : undefined;
       const removed =
-        "how" in week && week.file && week.file.key !== returned?.key ? week.file : null;
+        original && !readers.some((file) => file.key === original.key) ? original : null;
       noticeRows.push(
         <WeekLimitRefusal
           key={notice.id}
           shelf
           at={{
             refused: week.refused,
-            reason: removed ? `${removed.name} is no longer attached.` : (notice.reason ?? ""),
+            reason: removed
+              ? returned?.name === removed.name
+                ? "You removed this message’s copy of the file."
+                : `${removed.name} is no longer attached.`
+              : (notice.reason ?? ""),
           }}
           title={notice.title}
+          hideSend={"how" in week && (chooseFile !== null || (!!removed && !!returned))}
           // Nothing is written while the connection is away or this chat not caught up.
           disabled={!connected || removed !== null || ("how" in week && !canSend)}
           announce={onAnnounce}
@@ -4516,7 +4529,15 @@ export function Composer({
                 {files.map((file, at) => {
                   const twin = twins[at];
                   const named = twin ? `${file.name}, ${twin.place}` : file.name;
-                  const apart = twin && [twin.place, twin.changed].filter(Boolean).join(" · ");
+                  const apart = [
+                    twin?.place,
+                    twin?.changed,
+                    chooseFile && file.reading && file.reading.page !== null
+                      ? pageChip(file.reading.page)
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
                   const size = saving(file) ? "Saving…" : attachedSize(file.bytes);
                   return (
                     <li
@@ -4605,13 +4626,20 @@ export function Composer({
                   {reach}
                 </p>
               )}
+              {chooseFile && (
+                <p className="attachments-note" role="alert">
+                  {chooseFile}
+                </p>
+              )}
               {linksGoneNote && (
                 <p className="attachments-note" role="status">
                   {linksGoneNote}
                 </p>
               )}
               {tooMuch && (
-                <p className="attachments-note">{linksGoneNote ? whole : refusalReason}</p>
+                <p className="attachments-note">
+                  {linksGoneNote || chooseFile ? whole : refusalReason}
+                </p>
               )}
             </div>
           )}
