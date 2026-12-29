@@ -114,7 +114,7 @@ export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["
               <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>
                 <Txt accessibilityRole="alert" color="text-muted" size={S["text-sm"]}>
                   {row.confirm
-                    ? `${row.note ? row.note + " " : ""}Type ${name} to remove its failed setup and try again.`
+                    ? `Type ${name} to remove its failed setup and try again.`
                     : row.reason}
                 </Txt>
                 {row.confirm && (

@@ -3,14 +3,12 @@ import {
   reviewOf,
   sameStamp,
   STARTER_BOTS,
-  type BotDeleteRead,
   type ClawtrateState,
   type AvatarChoice,
   type StarterBotId,
 } from "@clawtrate/core";
 import { accountIdOf, OutcomeUnknownError } from "@clawtrate/engine-client";
 import { useEffect, useRef, useState } from "react";
-import { changedLine } from "../../../../packages/ui/src/bots/delete-words.ts";
 import { createOutcome } from "../../../../packages/ui/src/bots/first-request.ts";
 import {
   starterCommand,
@@ -66,7 +64,6 @@ type Row =
       botId: string | undefined;
       uncertain?: boolean;
       confirm?: boolean;
-      note?: string | null;
     };
 
 function reserved(error: unknown): string | undefined {
@@ -184,17 +181,6 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
         rows[id] = { ...row, botId: found.id, confirm: true };
     }
   }
-  // Keep the read from when the name field appeared, even if a message arrives as they type.
-  const [reviews] = useState(() => new Map<string, Promise<BotDeleteRead>>());
-  useEffect(() => {
-    for (const { id } of STARTER_BOTS) {
-      const row = rows[id];
-      if (row?.at !== "failed" || !row.confirm || !row.botId || reviews.has(row.botId)) continue;
-      const opened = send({ type: "readBotDelete", botId: row.botId });
-      opened.catch(() => {});
-      reviews.set(row.botId, opened);
-    }
-  });
   const add = async (
     capture: (id: StarterBotId) => Promise<string>,
     retry?: StarterBotId,
@@ -225,7 +211,6 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
         }
         if (found && found.status !== "removed") {
           if (
-            row?.at !== "failed" ||
             !botId ||
             found.id !== botId ||
             found.status !== "failed" ||
@@ -233,13 +218,8 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
             typed.trim() !== starter.name
           )
             throw new Error("Can't replace this bot.");
-          const opened = reviews.get(botId);
-          reviews.delete(botId);
-          const read = await opened;
+          const read = await send({ type: "readBotDelete", botId });
           if (
-            !read ||
-            read.botId !== botId ||
-            !sameStamp(read.stamp, stamp) ||
             work?.bot(botId)?.status !== "failed" ||
             read.name !== starter.name ||
             read.createdAt !== found.createdAt
@@ -254,12 +234,6 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
             typed,
             deleteFiles: false,
           });
-          if (removed.kind === "changed" && removed.reason === "messages") {
-            reviews.set(botId, Promise.resolve(removed.read));
-            const note = changedLine(starter.name, removed);
-            setProgress((before) => ({ ...before, [id]: { ...row, confirm: false, note } }));
-            continue;
-          }
           if (removed.kind !== "answered") throw new Error("Couldn't remove the failed setup.");
           stamp = currentStamp();
         }

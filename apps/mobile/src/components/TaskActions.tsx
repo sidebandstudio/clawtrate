@@ -802,14 +802,14 @@ export function useTaskActions({
       () =>
         void run(W.deleteFailed(task.title), async () => {
           const ticket = asked.current;
+          const read = await opened;
+          if (ticket !== asked.current || changed(at, held, { active: true })) return;
           marked(task.key, true);
           try {
-            const read = await opened;
-            if (ticket !== asked.current || changed(at, held, { active: true })) return;
             await send({ type: "deleteTask", key: task.key, stamp: at, ...read });
           } catch (failure) {
-            if (!refusedNewMessages(failure)) throw failure;
-            if (ticket !== asked.current || changed(at, held)) return;
+            if (!refusedNewMessages(failure) || ticket !== asked.current) throw failure;
+            if (changed(at, held)) return;
             const now = listedNow().find((each) => each.key === task.key);
             const archived = archivedRead.current?.find((each) => each.key === task.key);
             if (now) remove(now, heldListed(now), at, refusalWords(failure, redact));
