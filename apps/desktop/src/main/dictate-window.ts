@@ -186,11 +186,13 @@ export function bindDictate(
       report,
       keep: (recording: Recording | null) => void (held = recording && { id: arg, recording }),
     };
+    // Transcribe and Try again keep the original service and audio. Each press takes the current language.
+    const tag = language.chosen();
     const session = again
-      ? sendRecording(again, send, ways)
+      ? sendRecording(again.language === tag ? again : { ...again, language: tag }, send, ways)
       : service
-        ? record(start, service, language.chosen(), send, ways)
-        : listen(start, report, language.chosen());
+        ? record(start, service, tag, send, ways)
+        : listen(start, report, tag);
     if (active === mine) {
       mine.session = session;
       watch = setInterval(checkWindow, 100);

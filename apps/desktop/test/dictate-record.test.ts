@@ -272,6 +272,7 @@ function windowCheck(
   const modes: string[] = [];
   const { sends, send } = service();
   let dictation = chosen;
+  let language: string | null = null;
   const host = bindDictate(
     win as unknown as BrowserWindow,
     (mode) => {
@@ -284,7 +285,7 @@ function windowCheck(
     () => false,
     async () => {},
     { on: () => dictation !== "off", set: () => {} },
-    { chosen: () => null } as never,
+    { chosen: () => language } as never,
     () => {},
     { dictation: () => dictation, has: (service) => keys.includes(service) },
     through ?? send,
@@ -316,6 +317,9 @@ function windowCheck(
     say,
     dictate,
     last: () => told.at(-1)?.update,
+    chooseLanguage: (next: string | null) => {
+      language = next;
+    },
     choose: (next: SpeechWith) => {
       dictation = next;
       host.sourceChanged();
@@ -337,6 +341,39 @@ const FOR_OPENAI = {
 };
 
 describe("the window of a dictation for a speech service", () => {
+  it("#7377: Transcribe and Try again use the language chosen at each press for the same recording and service", async () => {
+    const { say, helpers, chooseLanguage, choose, sends, last } = windowCheck("openai", [
+      "openai",
+      "elevenlabs",
+    ]);
+    chooseLanguage("en-US");
+    say("listen", 1);
+    helpers[0]!.say({ ready: true });
+    helpers[0]!.say(sound(200));
+    await settled();
+    say("keep", 1);
+    await settled();
+    chooseLanguage("fr-FR");
+    choose("elevenlabs");
+    say("again", 2);
+    expect(last()).toEqual(FOR_OPENAI);
+    expect(sends).toHaveLength(0);
+    choose("openai");
+    say("again", 3);
+    const first = sends[0]!;
+    expect(first.recording).toMatchObject({ language: "fr-FR", service: "openai" });
+    first.answer({ problem: "failed" });
+    await settled();
+    chooseLanguage(null);
+    expect(sends).toHaveLength(1);
+    say("again", 4);
+    expect(sends[1]!.recording).toMatchObject({ language: null, service: "openai" });
+    expect(sends[1]!.recording.samples).toBe(first.recording.samples);
+    expect(first.recording.language).toBe("fr-FR");
+    sends[1]!.answer({ text: "Bonjour" });
+    await settled();
+  });
+
   it("#4658: with no key for the service chosen, no microphone opens and nothing is sent", () => {
     const { say, modes, sends, last } = windowCheck("elevenlabs", ["openai"]);
     say("listen", 1);
