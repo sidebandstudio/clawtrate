@@ -2,7 +2,7 @@
 // Native and Expo's native modules.
 
 import type { KeyValueStore } from "@clawtrate/core";
-import { requireNativeModule, requireNativeView } from "expo";
+import { requireNativeModule, requireNativeView, requireOptionalNativeModule } from "expo";
 import { randomUUID } from "expo-crypto";
 import { Directory, Paths } from "expo-file-system";
 import {
@@ -177,6 +177,15 @@ const tapIn = (response: NotificationResponse | null) =>
 const widgetsEnabled =
   process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS === "1" &&
   process.env.EXPO_PUBLIC_CLAWTRATE_WIDGETS === "1";
+const widgets = widgetsEnabled
+  ? requireOptionalNativeModule<Widgets & { placed(): Promise<string[]> }>("ClawtrateWidgets")
+  : null;
+export const widgetPreview = widgets && {
+  placed: () => widgets.placed(),
+  Face: requireNativeView<
+    ViewProps & { json: string; size: string; points: readonly number[]; dark: boolean }
+  >("ClawtrateWidgets"),
+};
 let tookWidget = false;
 const iosTaps: Taps = {
   launched: () => {
@@ -289,7 +298,6 @@ export function createIosHost(): IosHost {
     "ClawtrateFetch",
   );
   const devEngine = devEngineHint(fetch);
-  const widgets = widgetsEnabled ? requireNativeModule<Widgets>("ClawtrateWidgets") : undefined;
   const sender = pushSender(process.env.EXPO_PUBLIC_CLAWTRATE_PUSH_URL, fetch);
   if (sender !== null)
     void setNotificationCategoryAsync(APPROVAL_CATEGORY, [...APPROVAL_ACTIONS]).catch(() => {});
