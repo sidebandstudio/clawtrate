@@ -218,6 +218,44 @@ describe("a reply in a thread, on the engine", () => {
     expect(await until(other.client, () => replyTo(other, key, messageId))).toEqual(quoted);
   });
 
+  it("#7782: has the bot's answer in its thread and in the chat, live and after a fresh read", async () => {
+    const { address } = await engine(
+      ["First.", "In the thread.", "In the chat."].map((text) => [{ type: "say", pieces: [text] }]),
+    );
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
+    await me.apply({ type: "openSession", key });
+    /** The bot's message of these words, once every run here has ended. */
+    const answered = (client: Peer["client"], text: string) =>
+      until(client, (state) => {
+        const { items = [], runs = [] } = state.transcripts[key] ?? {};
+        const item = items.find(
+          ({ role, blocks: [block] }) =>
+            role === "assistant" && block?.kind === "text" && block.text === text,
+        );
+        return runs.every((run) => run.state === "completed") ? item : undefined;
+      });
+    await send(me, key, "Hi");
+    const first = await answered(me.client, "First.");
+    await send(me, key, "Why?", first.messageId);
+    await answered(me.client, "In the thread.");
+    await send(me, key, "And then?");
+    await answered(me.client, "In the chat.");
+
+    const other = await peer(address);
+    await other.apply({ type: "openSession", key });
+    for (const { client } of [me, other]) {
+      const threadOf = async (text: string) => {
+        const [block] = (await answered(client, text)).blocks;
+        return block?.kind === "text" ? block.replyToId : null;
+      };
+      expect(await threadOf("First.")).toBeUndefined();
+      expect(await threadOf("In the thread.")).toBe(first.messageId);
+      expect(await threadOf("In the chat.")).toBeUndefined();
+    }
+  });
+
   it("is refused in the engine's words for a message of another task, and the task holds nothing", async () => {
     const turns = [[{ type: "say" as const, pieces: ["Read it."] }]];
     const { address } = await engine(turns);

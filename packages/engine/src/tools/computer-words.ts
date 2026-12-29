@@ -39,6 +39,8 @@ export function computerWords(host?: string) {
     dialog: `A person needs to answer the dialog on ${it}.`,
     // The person used the keyboard or mouse there: before it, or with a part of a text typed.
     meanwhile: `The person used ${it} meanwhile, so this wasn't sent.`,
+    /** While a piece of a text was typed, so nothing is known of the rest of it. */
+    meanwhileTyped: `The person used ${it} while it was typed.`,
     meanwhileRest: `The person used ${it} meanwhile, so the rest wasn't sent.`,
     /** They went on for too long. The bot passes it on to them. */
     busy: `You're using ${it}. Tell me when I can go on.`,
