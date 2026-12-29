@@ -256,10 +256,14 @@ function leftToSend(name: string, pairing: string): boolean {
     pairing?: unknown;
   }[];
   return (
-    // Someone else may have used this engine here before. And a page's values are one whole set:
-    // an old one waits until the person opens the page.
-    kept.every((entry) => entry.pairing === pairing && entry.change?.ops !== undefined) &&
-    kept.some(({ refused }) => typeof refused !== "string")
+    // A refusal stays for review and holds later edits to its record. An unmarked
+    // entry still waiting to go, or a page's settings, waits for the app to open.
+    kept.every(
+      (entry) =>
+        Array.isArray(entry.change?.ops) &&
+        (entry.pairing === pairing ||
+          (entry.pairing === undefined && typeof entry.refused === "string")),
+    ) && kept.some(({ refused }) => typeof refused !== "string")
   );
 }
 

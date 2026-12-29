@@ -415,6 +415,74 @@ describe("the entries an earlier start left waiting", () => {
     expect(kept.size).toBe(1);
   });
 
+  it.each(["earlier", "current"])(
+    "#7961: at start a refused entry holds only edits to its record (%s version)",
+    async (version) => {
+      const first = await leave([5, 6, 7]);
+      const [, second, third] = [...kept.keys()];
+      const earlier = JSON.parse(kept.get(first)!);
+      if (version === "earlier") delete earlier.pairing;
+      const record = earlier.change.ops[0].id;
+      const edit = { op: "update", id: record, was: { reps: 5 }, set: { reps: 6 } };
+      const refused = JSON.stringify({ ...earlier, refused: "Changed." });
+      kept.set(first, refused);
+      const later = JSON.parse(kept.get(second!)!);
+      kept.set(second!, JSON.stringify({ ...later, change: { ops: [edit] } }));
+
+      await sendKeptEntries(bridge);
+      await vi.waitFor(() => expect(kept.size).toBe(2));
+      expect(writes()).toMatchObject([
+        { writeId: third!.split(":")[1], ops: [{ values: { reps: 7 } }] },
+      ]);
+      expect(kept.get(first)).toBe(refused);
+      expect([...kept.keys()]).toEqual([first, second]);
+      const { session } = await open();
+      expect(session.state).toMatchObject({ pending: 2, unsaved: 2, why: "Changed." });
+      session.discard();
+      await settled();
+      expect(writes()).toHaveLength(1);
+      expect(session.state.review?.items).toMatchObject([{ op: edit }]);
+    },
+  );
+
+  it("#7961: an earlier entry still waiting to go keeps the app for opening", async () => {
+    const first = await leave([5, 7]);
+    const { pairing: _made, ...earlier } = JSON.parse(kept.get(first)!);
+    kept.set(first, JSON.stringify(earlier));
+    const before = [...kept];
+    await sendKeptEntries(bridge);
+    expect(sent).toEqual([]);
+    expect([...kept]).toEqual(before);
+    await open();
+    await vi.waitFor(() => expect(kept.size).toBe(0));
+    expect(writes()).toHaveLength(2);
+  });
+
+  it("#7961: a record and a page setting wait together until the app opens", async () => {
+    values = [["a", "1"]];
+    const app = await open();
+    await settled();
+    go(false);
+    const frame = app.session.open(() => {});
+    frame.receive({ kept: [["a", "2"]] });
+    frame.receive({ appWrite: add });
+    const waiting = [...kept];
+    expect(waiting).toHaveLength(2);
+    app.stop();
+    go(true);
+    sent = [];
+    await sendKeptEntries(bridge);
+    await settled();
+    expect(sent).toEqual([]);
+    expect([...kept]).toEqual(waiting);
+    await open();
+    await vi.waitFor(() => expect(kept.size).toBe(0));
+    expect(writes()).toHaveLength(1);
+    expect(sent.filter((each) => each.type === "setAppValues")).toMatchObject([
+      { values: [["a", "2"]] },
+    ]);
+  });
+
   it("#7832: go one app after the other, and only once the engine has said its apps", async () => {
     const one = id;
     await leave();
