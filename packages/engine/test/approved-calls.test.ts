@@ -1062,7 +1062,7 @@ describe("#4320: a tool a bot asks about before each use", () => {
       const most = { taskId, name, type: "text/plain", size: MAX_TASK_FILE_BYTES / 2, hash: name };
       expect(e.commit("file.send", most).receipt.status).toBe("accepted");
     }
-    const full = refused("This task has no room for more files.");
+    const full = refused("This chat can't take more files. Send it in a new task.");
     expect(await e.call("send_file", { path: "tides.txt" })).toEqual(full);
     expect(e.cards()).toEqual([]);
   });

@@ -65,6 +65,19 @@ const PAGE_ONLY = [
 ] as const satisfies readonly Exclude<keyof DesktopHostApi, keyof ClawtrateBridge>[];
 
 describe("the window's bridge to the app", () => {
+  it("#7027: a file the app doesn't take says why in the app's words alone", async () => {
+    const { api } = await windowOn("darwin");
+    const full = "Too many files are waiting to be sent. Send or remove some first.";
+    const bridge = await createDesktopBridge({
+      ...api,
+      attach: async () => {
+        throw new Error(`Error invoking remote method 'clawtrate:attach': Error: ${full}`);
+      },
+    });
+    const file = { name: "beds.pdf", type: "application/pdf", data: new ArrayBuffer(1) };
+    await expect(bridge.attach(file)).rejects.toThrow(new Error(full));
+  });
+
   it.each(["darwin", "win32"])(
     "#6091: on %s the app hears which chat is on screen, and none once it closes",
     async (system) => {

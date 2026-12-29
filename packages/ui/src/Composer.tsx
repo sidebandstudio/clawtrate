@@ -188,6 +188,7 @@ import {
 } from "./private-files.ts";
 import { holdRecording, useWaitingRecording } from "./unsent-here.ts";
 import { attachedSize, DEFAULT_LIMITS, messageRefusal, refusalFor } from "./file-limits.ts";
+import { refusedFilesReason } from "./file-refusals.ts";
 import { atStart } from "./format.ts";
 import {
   ArrowUpIcon,
@@ -832,7 +833,7 @@ const replacedIn = (home: string, draft: string, { start, end }: { start: number
   start < end && secretAnswerTo(home) === null ? draft : null;
 
 export type AddDraft = (words: string, keys: readonly string[]) => void;
-export type AttachFiles = (files: FileList) => void;
+export type AttachFiles = (files: FileList | File[]) => void;
 
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
@@ -2535,6 +2536,7 @@ export function Composer({
         quotesRefused ??
         readingRefused ??
         whole ??
+        refusedFilesReason(files) ??
         missingFilesReason(files) ??
         (unread
           ? `Choose ${unread.name}${unreadPlace ? ` (${unreadPlace})` : ""} again, or remove it to send without it.`

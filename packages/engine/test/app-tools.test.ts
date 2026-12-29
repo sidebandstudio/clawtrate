@@ -774,7 +774,7 @@ describe("#6634: a bot makes an app", () => {
       size: MAX_TASK_FILE_BYTES,
       hash: "a".repeat(64),
     });
-    expect((await e.call(run, makeApp, WORKOUT)).refused).toContain("no room");
+    expect((await e.call(run, makeApp, WORKOUT)).refused).toContain("can't take more files");
     expect(e.record.view((state) => state.appsFor("pip"))).toHaveLength(0);
     e.db.exec("UPDATE files SET size = 1");
     await e.call(run, makeApp, WORKOUT);
@@ -1005,7 +1005,7 @@ describe("#6966: what the row of a refused app says to the person", () => {
     const full = { name: "Full", type: "text/plain", size: MAX_TASK_FILE_BYTES };
     e.commit("file.send", { taskId: run.taskId, ...full, hash: "a".repeat(64) });
     expect(await e.call(run, makeApp, WORKOUT)).toEqual({
-      refused: "This task has no room for more files.",
+      refused: "This chat can't take more files. Send it in a new task.",
     });
   });
 });

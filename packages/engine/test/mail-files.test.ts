@@ -359,7 +359,7 @@ it("#4176: an email whose files are too many, too large together, badly named or
   const next = { ...s.card("mail-next"), mailFiles: most };
   expect(s.commit("turn.request", next).receipt).toMatchObject({
     status: "refused",
-    error: "This task has no room for more files.",
+    error: "This chat can't take more files. Send it in a new task.",
   });
   expect(s.mailOf("mail-next")).toBeUndefined();
   // One that ends without going makes room again.

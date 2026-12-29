@@ -9,6 +9,7 @@ import {
   type Task,
   type Transcript,
 } from "@clawtrate/core";
+import { FOLDER, isFolder } from "./file-refusals.ts";
 import { changeKept, keepsFilesAway, keptFilesOf, limitPreviews } from "./kept-files.ts";
 import type { Attached } from "./kept-files.ts";
 import { drawable } from "./picture-preview.ts";
@@ -29,6 +30,7 @@ export const attachedOf = (list: Iterable<File>, beside: boolean): Attached[] =>
     drawing: drawable(file) ? file : null,
     picture: null,
     ...(beside && { besideSecret: true as const }),
+    ...(isFolder(file) && { file: null, error: FOLDER }),
   }));
 
 /** Whether `file` is the one of this key that could not be read, and still waits for another choice. */

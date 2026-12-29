@@ -16,7 +16,7 @@ import {
 } from "../src/index.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createReplyFiles, insideBot, MAX_LINKED_FILES } from "../src/tools/reply-files.ts";
-import { MAX_SENT_FILE_BYTES } from "../src/wire/frames.ts";
+import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
@@ -211,6 +211,37 @@ describe("files a bot's reply links in its own folder", () => {
     });
     expect(opened).toEqual([OLD, NEW, NEW]);
     expect(e.reopened().messages).toEqual(messages);
+  });
+
+  it("#7025: a full chat says once, after the reply, which linked files it didn't take", async () => {
+    const both = "[PDF](drafts/essay.pdf) · [Word](drafts/essay.docx) · [Gone](drafts/none.pdf)";
+    const e = await engine(() => both);
+    const { taskId } = e;
+    // Made-up files fill the chat, all but its last byte.
+    const file = { taskId, name: "big.bin", type: "application/octet-stream" };
+    const size = MAX_TASK_FILE_BYTES - 1;
+    expect(e.commit("file.send", { ...file, size, hash: "a".repeat(64) }).receipt.error).toBeNull();
+    const last = (messages: Awaited<ReturnType<typeof e.run>>["messages"]) =>
+      messages.slice(-2).map(({ role, text }) => [role, text]);
+    const line =
+      "essay.pdf and essay.docx weren't added. This chat can't take more files. " +
+      "Ask for them in a new task.";
+    expect(last((await e.run()).messages)).toEqual([
+      ["bot", both],
+      ["system", line],
+    ]);
+    // The same reply stored again, as when its turn runs again after a restart, says nothing more.
+    const names = ["essay.pdf", "essay.docx"];
+    expect(e.commit("files.unhanded", { taskId, names }).events).toEqual([]);
+    expect(e.reopened().messages.filter(({ role }) => role === "system")).toHaveLength(1);
+    // A later reply says it of its own.
+    expect(last((await e.run("[PDF](drafts/essay.pdf)")).messages)).toEqual([
+      ["bot", "[PDF](drafts/essay.pdf)"],
+      [
+        "system",
+        "essay.pdf wasn't added. This chat can't take more files. Ask for it in a new task.",
+      ],
+    ]);
   });
 
   it("#6737: files with one name and the same bytes in two folders are two files, each its own", async () => {

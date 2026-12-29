@@ -10,6 +10,7 @@ import {
   MAX_TASK_FILE_BYTES,
   TOO_MUCH_WAITING,
 } from "../wire/frames.ts";
+import { NO_ROOM } from "./no-room.ts";
 import type { OutgoingFile } from "./outgoing.ts";
 /**
  * The files put and not sent with a message add up to at most this many bytes, across the engine.
@@ -122,7 +123,6 @@ export function putView(
  * (`StateView.heldFile`): the one answer, whatever the id is, so it never says where an id is.
  */
 export const FILE_NOT_HERE = "That file is not in this task.";
-const NO_ROOM = "This task has no room for more files.";
 
 /**
  * With a team, whether a file that waits to be sent, put by `person` or given back to them, is
