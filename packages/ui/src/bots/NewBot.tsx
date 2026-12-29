@@ -159,6 +159,7 @@ import {
   NEW_BOT_ASKS,
   newBotState,
   startingPlan,
+  firstWorksFreeLine,
   worksFreeLine,
 } from "./words.ts";
 import { useUsedUpClock } from "./used-up-clock.ts";
@@ -1161,14 +1162,10 @@ export function NewBot({
       )}
     </>
   );
-  // Keep the full warning over Create. Beside the job, explain the current choice.
+  // That it works without asking is said once, over Create. An agent that decides says so here.
   const firstAccess =
-    first && connection.engine && provider && !cantAsk
-      ? !canAskFirst
-        ? DECIDES_WORDS.text(agentWord(provider))
-        : permitted === "full"
-          ? "It can change or delete files and run commands without asking."
-          : askFirstLine(name, provider, true)
+    first && connection.engine && provider && !canAskFirst
+      ? DECIDES_WORDS.text(agentWord(provider))
       : null;
   /** Whether the bot asks before changes, and why it can't where that is so. */
   const askFirstChoice = (disabled: boolean) => {
@@ -1205,7 +1202,7 @@ export function NewBot({
           style={{ textAlign: "center", margin: 0 }}
           data-testid="permission-line"
         >
-          {worksFreeLine(runsOn)}
+          {first ? firstWorksFreeLine(notYet === null) : worksFreeLine(runsOn)}
         </p>
       )}
     </>
@@ -1892,6 +1889,11 @@ export function NewBot({
               {provider && canAskFirst && (
                 <>
                   {askFirstChoice(preparing || held)}
+                  {permitted === "ask" && cantAsk === null && (
+                    <p className="b-hint" data-testid="asks-line">
+                      {askFirstLine(name, provider, true)}
+                    </p>
+                  )}
                   {cantAsk !== null && notYet === null && <AgentUpdate agent={provider} />}
                 </>
               )}

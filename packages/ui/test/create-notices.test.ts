@@ -30,6 +30,8 @@ const [FREE, PAID] = ["opencode/demo-free", "studio/standard"] as const;
 const MAKER = "Free. Its maker may use your chats.";
 const WORKS = (computer: string) =>
   `It can change or delete files and run commands on ${computer} without checking with you.`;
+const FIRST_WORKS =
+  "This bot can change or delete files and run commands without asking. Choose Ask me first above if you want to be asked.";
 
 /** First setup, or New bot on Runs on, with OpenCode's paid model chosen. */
 async function form(first: boolean, computer: string) {
@@ -133,7 +135,7 @@ for (const first of [true, false])
   it(`#6798: ${first ? "first setup" : "New bot's last step"} says right over Create what a bot does without asking and that a free model's maker may use the chats, once each, only while each is chosen`, async () => {
     for (const computer of ["this Mac", "Studio"]) {
       const at = await form(first, computer);
-      const works = WORKS(computer);
+      const works = first ? FIRST_WORKS : WORKS(computer);
       const shows = async (lines: string[]) => {
         expect(at.over()).toEqual(lines);
         expect([at.said(MAKER), at.said(works)]).toEqual([
