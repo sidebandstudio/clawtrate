@@ -1,6 +1,6 @@
 import { transform } from "sucrase";
 import { z } from "zod";
-import { previewInChrome } from "./page-preview.ts";
+import { PAGE_WITHOUT_BROWSER, previewInChrome } from "./page-preview.ts";
 import { deliver } from "./send-file.ts";
 import { botFile, defineTool, refuse, type ToolContext } from "./tool.ts";
 
@@ -110,7 +110,8 @@ const revising =
 export const previewPage = defineTool({
   name: "preview_page",
   description:
-    "Privately render a page and return a screenshot, measured height, horizontal overflow, errors and logs. Requires Chrome, Chromium or Edge on the engine. Look at the picture at 728 and 360 px, try the controls with check, and fix what you see before render_page. The screenshot is taken after check has run, so preview once without check to see the first view. When the report lists errors, no screenshot comes back." +
+    "Privately render a page and return a screenshot, measured height, horizontal overflow, errors and logs. Look at the picture at 728 and 360 px, try the controls with check, and fix what you see before render_page. The screenshot is taken after check has run, so preview once without check to see the first view. When the report lists errors, no screenshot comes back. " +
+    PAGE_WITHOUT_BROWSER +
     design +
     limits,
   input: {
@@ -157,7 +158,9 @@ export const previewPage = defineTool({
 export const renderPage = defineTool({
   name: "render_page",
   description:
-    "Publish one interactive page directly in this conversation. Use for a flashcard deck, working product mockup, interactive chart or original visual. Preview and refine the same source with preview_page first, and follow its design notes. The person can interact in place or expand the page. Do not also attach it or repeat its code." +
+    "Publish one interactive page directly in this conversation. Use for a flashcard deck, working product mockup, interactive chart or original visual. Preview and refine the same source with preview_page first, and follow its design notes. " +
+    PAGE_WITHOUT_BROWSER +
+    " The person can interact in place or expand the page. Do not also attach it or repeat its code." +
     revising +
     limits,
   input: {

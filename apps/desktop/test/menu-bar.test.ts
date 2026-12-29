@@ -356,6 +356,18 @@ describe("quitting while bots also run in the background on this Mac", () => {
     });
   });
 
+  it("#7403: Quit and Restart warn while a question comes before an open approval", () => {
+    const own = asking(engine({ Otto: ["waiting"] }), { Otto: "question" });
+    const task = own.tasksByBot.Otto![0]!;
+    task.liveApproval = true;
+    for (const update of [false, true])
+      expect(quitAsk(own, null, update)?.dialog.message).toBe(
+        "Otto is waiting for approval. Quit and stop it?",
+      );
+    delete task.liveApproval;
+    expect(quitAsk(own, null)).toBeNull();
+  });
+
   it("#6302: a run that only asks a question, or has ended, brings no question of the app's", () => {
     for (const kind of ["question", "ended"] as const) {
       const own = asking(engine({ Otto: ["waiting"] }), { Otto: kind });

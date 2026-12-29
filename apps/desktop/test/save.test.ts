@@ -160,7 +160,11 @@ vi.mock("electron", () => {
       createFromBitmap: () => ({}),
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
-    Menu: { buildFromTemplate: () => ({}), setApplicationMenu() {} },
+    Menu: {
+      buildFromTemplate: () => ({}),
+      setApplicationMenu() {},
+      getApplicationMenu: () => null,
+    },
     Tray: class {
       setTitle() {}
       setContextMenu() {}

@@ -372,7 +372,13 @@ vi.mock("electron", () => {
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
     Menu: {
-      getApplicationMenu: () => ({ popup: recorded.popup }),
+      getApplicationMenu: () => ({
+        popup: recorded.popup,
+        getMenuItemById: (id: string) =>
+          recorded.menu
+            .flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []))
+            .find((item) => item.id === id),
+      }),
       buildFromTemplate: (items: MenuItemConstructorOptions[]) => {
         const listeners = new Map<string, () => void>();
         return Object.defineProperties(items, {
@@ -3178,6 +3184,33 @@ describe("#4760: the window the person closes on a Mac is put away", () => {
     return window;
   }
 
+  it("#7243: a covered chat stays followed unseen when the Mac window comes back", async () => {
+    const away = vi.fn();
+    recorded.session = { apply: async () => undefined, openTasks: () => new Set(), away };
+    const window = await shown();
+    const page = { sender: window.webContents, senderFrame: window.webContents.mainFrame };
+    const { origin } = (await recorded.handlers.get("clawtrate:hello")!(page)) as {
+      origin: string;
+    };
+    const onScreen = recorded.handlers.get("clawtrate:chat-on-screen")!;
+    onScreen(page, null);
+    await recorded.handlers.get("clawtrate:command")!(
+      page,
+      { type: "openSession", key: "plan" },
+      origin,
+    );
+    expect(away).toHaveBeenLastCalledWith(true);
+    onScreen(page, "plan");
+    expect(away).toHaveBeenLastCalledWith(false);
+    onScreen(page, null);
+    expect(away).toHaveBeenLastCalledWith(true);
+    window.close();
+    emit("activate", {}, false);
+    expect(away).toHaveBeenLastCalledWith(true);
+    onScreen(page, "plan");
+    expect(away).toHaveBeenLastCalledWith(false);
+  });
+
   it("#4760: closing keeps the same window, and the Dock icon, a second launch and a link bring it back; a minimized one stays in the Dock", async () => {
     const window = await shown();
     for (const back of [
@@ -3223,17 +3256,47 @@ describe("#4760: the window the person closes on a Mac is put away", () => {
     expect(focused()).toBe(true);
   });
 
-  it("#4760: the menu's commands reach the window shown, never one put away, and again once macOS shows it by its own menus", async () => {
+  it.each(["Settings…", "New Task"])(
+    "#7393: choosing %s restores the same window before sending the command once",
+    async (label) => {
+      const window = await shown();
+      const item = recorded.menu
+        .flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []))
+        .find((entry) => entry.label === label)!;
+      const click = item.click as () => void;
+      window.minimized = true;
+      recorded.calls.length = 0;
+      click();
+      expect(recorded.calls).toEqual([
+        "restore",
+        "show",
+        "focus",
+        "send clawtrate:shortcut with data",
+      ]);
+      window.minimized = false;
+      window.close();
+      recorded.calls.length = 0;
+      click();
+      expect(recorded.calls).toEqual(["show", "focus", "send clawtrate:shortcut with data"]);
+      expect(recorded.windows).toHaveLength(1);
+      close(window);
+      expect(item.enabled).toBe(false);
+      emit("activate", {}, false);
+      expect(item.enabled).toBe(true);
+    },
+  );
+
+  it("#4760: the menu's keys reach the window shown, never one put away, and again once macOS shows it by its own menus", async () => {
     const window = await shown();
     const newTask = recorded.menu
       .flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []))
-      .find((item) => item.label === "New Task")!.click as () => void;
+      .find((item) => item.label === "New Task")!.click as (...args: unknown[]) => void;
     recorded.calls.length = 0;
     newTask();
     expect(recorded.calls).toEqual(["send clawtrate:shortcut with data"]);
     window.close();
     recorded.calls.length = 0;
-    newTask();
+    newTask(undefined, undefined, { triggeredByAccelerator: true });
     expect(recorded.calls).toEqual([]);
     // The Window menu or the Dock icon's menu shows it, with no word to the app first.
     window.show();

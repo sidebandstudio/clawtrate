@@ -147,6 +147,7 @@ export const SKILLS_WORDS = {
   keepOwn: (names: string, count: number) =>
     `${names} ${count === 1 ? "keeps its" : "keep their"} own.`,
   changedSince: "This skill changed since you began. It says this now:",
+  anotherSince: "Another skill has this name now. It says this:",
   overIt: "Saving puts your text in its place.",
   cancel: "Cancel",
   save: "Save",

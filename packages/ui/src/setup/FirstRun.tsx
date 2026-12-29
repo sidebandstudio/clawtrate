@@ -49,7 +49,9 @@ import {
   DEVICE_START,
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
+  NO_PAID_PLAN,
   SIGN_IN_ACCOUNTS,
+  stepLine,
   toSetUp,
 } from "./first-run-words.ts";
 import { anotherRuns, sameComputer, shownAttempt, useLocalStops } from "./local-sign-in-stop.ts";
@@ -246,7 +248,10 @@ const subscriptionRow = (row: EngineAgent, account: GatewayAccount): EngineAgent
  */
 const ownRow = (row: EngineAgent, account: GatewayAccount): EngineAgent => ({
   ...subscriptionRow(row, account),
-  state: account.ownSignIn === "ready" ? "ready" : "not-signed-in",
+  state:
+    account.ownSignIn === "needs-plan" || account.ownSignIn === "ready"
+      ? account.ownSignIn
+      : "not-signed-in",
   lookedAt: account.ownLookedAt ?? null,
 });
 
@@ -578,6 +583,7 @@ export function AwaySignIn({
   checkAgain,
   profileId,
   step = 2,
+  instead,
 }: {
   repair?: RunRepair | undefined;
   row: EngineAgent;
@@ -592,6 +598,8 @@ export function AwaySignIn({
   profileId?: string;
   /** Its step's number; null on a card of its own. */
   step?: number | null;
+  /** While it waits and once it didn't finish: another agent for who can't sign in here. */
+  instead?: ReactNode;
 }) {
   const bridge = useBridge();
   const { agent } = row;
@@ -842,6 +850,7 @@ export function AwaySignIn({
         title={W.signInDidnt}
         line={why ?? (profileId === undefined ? signInDidntLine(row) : W.signInDidntNamedLine)}
       >
+        {instead}
         <div className="fr-acts">
           <Button
             primary={primary}
@@ -944,6 +953,7 @@ export function AwaySignIn({
             </button>
           </form>
         )}
+        {instead}
         <div className="fr-acts">
           {waiting(held.sent ? W.waitingFor(facts.name) : W.waitingForCode)}
         </div>
@@ -1475,9 +1485,17 @@ export function FirstRun({
         ?.querySelector(`[data-agent="${opened}"]`)
         ?.scrollIntoView?.({ block: "nearest" });
   }, [opened]);
-  const agents = [...given].sort(
-    (a, b) => place(a.agent) - place(b.agent) || ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent),
-  );
+  // An earlier engine can report the missing plan on the default account alone.
+  const agents = given
+    .map((row): EngineAgent =>
+      row.state === "ready" &&
+      accounts.some((each) => each.id === `${row.agent}:${row.agent}` && each.namesNoPaidPlan)
+        ? { ...row, state: "needs-plan" }
+        : row,
+    )
+    .sort(
+      (a, b) => place(a.agent) - place(b.agent) || ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent),
+    );
   /** After Set up both: the rows still to open, in order. */
   const [queue, setQueue] = useState<EngineAgentKind[]>([]);
   const [done, setDone] = useState<Partial<Record<EngineAgentKind, Done>>>({});
@@ -1522,9 +1540,10 @@ export function FirstRun({
     const followed = press && followSetUp(each, press);
     if (followed !== undefined && followed !== press) mark(each.agent, followed);
   }
-  // An open row that is Ready closes; after Set up both, the next one opens at its step.
-  if (open !== null && isReady(find(open))) {
-    setOpen(queue.find((each) => each !== open && !isReady(find(each))) ?? null);
+  // Signing in can finish without a paid plan. Continue with the next program in either case.
+  const doneHere = (row: EngineAgent | undefined) => isReady(row) || row?.state === "needs-plan";
+  if (open !== null && doneHere(find(open))) {
+    setOpen(queue.find((each) => each !== open && !doneHere(find(each))) ?? null);
     setQueue(queue.filter((each) => each !== open));
   }
 
@@ -1559,7 +1578,7 @@ export function FirstRun({
     const was = done[row.agent]?.signIn;
     return (
       !byCode(row.agent) &&
-      !isReady(row) &&
+      !doneHere(row) &&
       (row.signingIn || was === "pending" || was === "started" || was === "running")
     );
   };
@@ -1567,7 +1586,7 @@ export function FirstRun({
   const cancelledHere = (row: EngineAgent) => {
     const own = done[row.agent]?.cancelled;
     if (own === undefined || row.lastSignInId === undefined) return false;
-    if (stops.of(row.agent) || waitsHere(row) || isReady(row)) return false;
+    if (stops.of(row.agent) || waitsHere(row) || doneHere(row)) return false;
     return own.id !== undefined && row.lastSignInId === own.id
       ? row.lastSignIn === "not-finished"
       : row.lastSignInId === own.before;
@@ -1679,14 +1698,17 @@ export function FirstRun({
         each.freeModels === undefined &&
         !isOff(each)),
   );
-  const ready = usable.length > 0;
+  const set = usable.length > 0;
+  // One that named no paid plan holds nobody back: Claude Code doesn't always name one, and only a
+  // run tells. Nothing says that all is set then.
+  const ready = set || agents.some((each) => each.state === "needs-plan" && !isOff(each));
   const now = useUsedUpClock(accounts);
   // One is ready: a look at the others later says nothing of setting one up.
   if (ready && settingUp) setSettingUp(false);
   /** The one white button before one is Ready: the open row's step, else the first row's. */
   const lead = ready
     ? null
-    : (open ?? listed.find((each) => each.state !== "looking" && each.state !== "ready")?.agent);
+    : (open ?? listed.find((each) => each.state !== "looking" && !doneHere(each))?.agent);
 
   // Bring your bots over: shown when bots are found; also when OpenClaw there has none, on a
   // machine's ready page or with Choose folder on this Mac. It opens once one agent is ready.
@@ -1877,6 +1899,11 @@ export function FirstRun({
       mine.signIn === "started" ||
       mine.signIn === "running";
     const stop = stops.of(agent);
+    // Only beside a Codex a person can use here: this page has its row.
+    const codex = find("codex");
+    const instead = agent === "claude" && codex !== undefined && !isOff(codex) && (
+      <p className="fr-line">{NO_PAID_PLAN}</p>
+    );
     let second: ReactNode;
     if (row.freeModels !== undefined) {
       const refused = typeof mine.freeModels === "object" && mine.freeModels.line;
@@ -1942,12 +1969,14 @@ export function FirstRun({
           repair={repair}
           pressed={mine.awayPress ?? 0}
           onTaken={() => mark(agent, { awayPress: 0 })}
+          instead={instead}
           checkAgain={() => checkAgain(agent)}
         />
       );
     else if (waiting)
       second = (
         <Step n={2} at="now" title={W.signingIn(facts.name)} line={W.signingInLine}>
+          {instead}
           <div className="fr-acts">
             <span className="fr-state" role="status">
               <i className="fr-dot" data-tone="wait" />
@@ -1987,6 +2016,7 @@ export function FirstRun({
               : (mine.signIn === "failed" && mine.signInLine) || signInDidntLine(row)
           }
         >
+          {instead}
           <div className="fr-acts">
             <Button primary={primary} onClick={() => signIn(agent)}>
               {row.signsInBy === undefined ? W.signIn : W.tryAgain}
@@ -2121,7 +2151,7 @@ export function FirstRun({
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
-    else if (isOpen) line = W.step(step);
+    else if (isOpen) line = stepLine(agent, step);
     else if (isReady(row)) {
       line = row.freeModels === "chosen" ? W.usesFreeModels : plan(agent);
       end = (
@@ -2162,7 +2192,7 @@ export function FirstRun({
         </Button>
       );
     } else {
-      line = W.unchecked(facts.name);
+      line = state === "needs-plan" ? W.needsPlan : W.unchecked(facts.name);
       end = (
         <Button primary={lead === agent} onClick={() => checkAgain(agent)}>
           {W.checkAgain}
@@ -2186,7 +2216,7 @@ export function FirstRun({
 
   /** On home: one that waits, or whose Cancel the engine hasn't confirmed. */
   const onHome = (row: EngineAgent) =>
-    waitsHere(row) || (!byCode(row.agent) && !isReady(row) && stops.of(row.agent) !== undefined);
+    waitsHere(row) || (!byCode(row.agent) && !doneHere(row) && stops.of(row.agent) !== undefined);
   const waitingRow = agents.find(onHome);
   const waitsOnHome = home !== undefined && waitingRow !== undefined;
   const onWaiting = home?.onWaiting;
@@ -2268,11 +2298,13 @@ export function FirstRun({
               <p className="fr-grow fr-line" role="status">
                 {status === "looking"
                   ? W.checking(name)
-                  : status === "ready"
-                    ? W.ready
-                    : signedOut
-                      ? W.notSignedIn
-                      : W.unchecked(name)}
+                  : status === "needs-plan"
+                    ? W.needsPlan
+                    : status === "ready"
+                      ? W.ready
+                      : signedOut
+                        ? W.notSignedIn
+                        : W.unchecked(name)}
               </p>
               {status !== "looking" && status !== "ready" && (
                 <Button primary onClick={repair.checkAgain}>
@@ -2367,7 +2399,7 @@ export function FirstRun({
         </ul>
         {bring}
         <div className="fr-foot">
-          {!first ? null : bringLeads ? null : ready ? (
+          {!first ? null : bringLeads ? null : set ? (
             <p className="fr-line">{W.set}</p>
           ) : (
             <button type="button" className="fr-quiet" onClick={onClose}>

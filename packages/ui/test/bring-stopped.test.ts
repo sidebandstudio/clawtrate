@@ -272,7 +272,7 @@ describe("a run that ended before it finished every bot", () => {
     );
     expect(sheet.title()).toBe("From Hermes");
     expect(sheet.ticked()).toEqual([false, true]);
-    expect(sheet.says()).toContain("Already here · nothing new");
+    expect(sheet.says()).toContain("Already here · Check for new messages");
     expect(sheet.says()).toContain("Already here · may be incomplete");
     expect(sheet.calls).toEqual(["clear", "look again"]);
     await sheet.press("Bring over what's new");

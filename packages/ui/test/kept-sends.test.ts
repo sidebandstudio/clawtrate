@@ -223,12 +223,15 @@ it.each([
   ["the storage has says so as it goes", true],
   ["no storage took doesn't, so it is given back as the app ends", false],
 ])("#5864: a message %s", async (_, has) => {
-  const at = await box(engineId(), () => new Promise(none));
+  const answer = Promise.withResolvers<unknown>();
+  const at = await box(engineId(), () => answer.promise);
   await at.type("Water the beds");
   room = (name) => has || !name.startsWith(SENDING);
   await at.press();
   expect(sendings()).toHaveLength(has ? 1 : 0);
   expect(sends(at.sent).map(({ kept }) => kept)).toEqual([has ? true : undefined]);
+  // Until it is answered it looks for room every five seconds, in the tests after this one too.
+  await act(async () => answer.resolve({ messageId: "m2" }));
   await at.close();
 });
 
@@ -1035,7 +1038,7 @@ it.each([
     await act(async () => read.reject(new Error("Not now.")));
     await looked();
     expect(sends(at.sent)).toEqual([]);
-    const reason = "Its tasks couldn't be read. Send it again.";
+    const reason = "Its linked chats couldn't be read. Send it again.";
     expect(at.said).toEqual([{ title: "Couldn't send this message.", reason }]);
     if (!handTo) {
       expect(at.words()).toBe("First\nSecond");
