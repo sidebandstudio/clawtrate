@@ -1,0 +1,581 @@
+// Widgets a bot designs for the iPhone's Home Screen and Lock Screen. A bot writes a layout for each
+// size once (`WidgetDesign`) and the values beside it (`WidgetData`), so new values never need a new
+// layout. `showWidget` puts the two together into blocks with no paths left in them
+// (`ShownBlock`), which is all that a screen draws: the widget extension in Swift, and the
+// interface's own preview.
+import { AVATAR_COLOR_NAMES } from "./avatar.ts";
+import { utf8Length } from "./encoding.ts";
+
+export const WIDGET_SIZES = [
+  "small",
+  "medium",
+  "large",
+  "circular",
+  "rectangular",
+  "inline",
+] as const;
+export type WidgetSize = (typeof WIDGET_SIZES)[number];
+
+export const WIDGET_NAME_MAX_CHARS = 40;
+export const WIDGET_TEXT_MAX_CHARS = 200;
+export const MAX_WIDGET_DESIGN_BYTES = 16 * 1024;
+export const MAX_WIDGET_DATA_BYTES = 8 * 1024;
+/** The most blocks one size may have once its lists are filled in. */
+export const MAX_WIDGET_BLOCKS = 80;
+export const MAX_WIDGET_DEPTH = 6;
+export const MAX_WIDGET_ROWS = 8;
+export const MAX_WIDGET_POINTS = 60;
+/** The most later moments one update may carry. */
+export const MAX_WIDGET_MOMENTS = 24;
+
+/** Each is an SF Symbol. A closed list, so a widget never has an empty place for one iOS lacks. */
+export const WIDGET_ICONS = {
+  alarm: "alarm.fill",
+  arrowDown: "arrow.down",
+  arrowUp: "arrow.up",
+  bag: "bag.fill",
+  battery: "battery.75percent",
+  bell: "bell.fill",
+  bolt: "bolt.fill",
+  book: "book.fill",
+  box: "shippingbox.fill",
+  bug: "ladybug.fill",
+  calendar: "calendar",
+  car: "car.fill",
+  cart: "cart.fill",
+  chart: "chart.bar.fill",
+  check: "checkmark",
+  checkCircle: "checkmark.circle.fill",
+  circle: "circle",
+  clock: "clock.fill",
+  cloud: "cloud.fill",
+  code: "chevron.left.forwardslash.chevron.right",
+  cup: "cup.and.saucer.fill",
+  document: "doc.text.fill",
+  drop: "drop.fill",
+  dumbbell: "dumbbell.fill",
+  envelope: "envelope.fill",
+  film: "film.fill",
+  flag: "flag.fill",
+  flame: "flame.fill",
+  folder: "folder.fill",
+  fork: "fork.knife",
+  gift: "gift.fill",
+  globe: "globe",
+  heart: "heart.fill",
+  house: "house.fill",
+  leaf: "leaf.fill",
+  lightbulb: "lightbulb.fill",
+  lock: "lock.fill",
+  map: "map.fill",
+  message: "message.fill",
+  moon: "moon.fill",
+  music: "music.note",
+  paw: "pawprint.fill",
+  person: "person.fill",
+  people: "person.2.fill",
+  phone: "phone.fill",
+  pill: "pills.fill",
+  pin: "mappin",
+  plane: "airplane",
+  rain: "cloud.rain.fill",
+  repeat: "arrow.trianglehead.2.clockwise",
+  run: "figure.run",
+  server: "server.rack",
+  snow: "snowflake",
+  sparkle: "sparkles",
+  star: "star.fill",
+  sun: "sun.max.fill",
+  tag: "tag.fill",
+  terminal: "terminal.fill",
+  train: "tram.fill",
+  trophy: "trophy.fill",
+  wallet: "creditcard.fill",
+  warning: "exclamationmark.triangle.fill",
+  wifi: "wifi",
+  wind: "wind",
+} as const;
+export type WidgetIcon = keyof typeof WIDGET_ICONS;
+
+export const WIDGET_TINTS = AVATAR_COLOR_NAMES;
+export type WidgetTint = (typeof WIDGET_TINTS)[number];
+
+/** `tint` is the widget's own colour. `warn` means something needs the person; `bad` went wrong. */
+export const WIDGET_TONES = ["plain", "quiet", "tint", "good", "warn", "bad"] as const;
+export type WidgetTone = (typeof WIDGET_TONES)[number];
+
+export const WIDGET_TEXT_STYLES = ["figure", "title", "body", "note", "label"] as const;
+export type WidgetTextStyle = (typeof WIDGET_TEXT_STYLES)[number];
+
+export const WIDGET_GAPS = ["none", "small", "medium", "large"] as const;
+export type WidgetGap = (typeof WIDGET_GAPS)[number];
+export const WIDGET_ALIGNS = ["start", "center", "end"] as const;
+export type WidgetAlign = (typeof WIDGET_ALIGNS)[number];
+
+/**
+ * How a time is drawn. iOS keeps `left`, `ago` and `timer` right by itself between updates.
+ * `left`: "in 2 hr". `ago`: "3 min ago". `timer`: 1:59:58. `clock`: 9:30 AM. `day`: Tue, Jan 5.
+ */
+export const WIDGET_TIMES = ["left", "ago", "timer", "clock", "day"] as const;
+export type WidgetTime = (typeof WIDGET_TIMES)[number];
+
+export type WidgetValue = string | number | boolean | null | WidgetValue[] | WidgetValues;
+export interface WidgetValues {
+  [key: string]: WidgetValue;
+}
+
+/** Words with `{path}` in them, or a value given whole by a path alone: `"{steps.today}"`. */
+type Bound<T> = T | string;
+
+interface Shared {
+  /** Drawn only while this path has something: not false, null, 0, "" or an empty list. `!` turns it. */
+  when?: string;
+}
+
+/** A block as a bot writes it. */
+export type WidgetBlock = Shared &
+  (
+    | {
+        type: "column" | "row";
+        items: WidgetBlock[];
+        gap?: WidgetGap;
+        align?: WidgetAlign;
+        /** On a soft fill of its own. */
+        card?: true;
+      }
+    | { type: "grid"; columns: number; items: WidgetBlock[]; gap?: WidgetGap }
+    /** Takes the room left over, so what is after it goes to the other end. */
+    | { type: "space" }
+    | { type: "line" }
+    | {
+        type: "text";
+        text: string;
+        style?: WidgetTextStyle;
+        tone?: Bound<WidgetTone>;
+        lines?: number;
+      }
+    | { type: "icon"; icon: Bound<WidgetIcon>; tone?: Bound<WidgetTone>; large?: true }
+    | {
+        type: "meter";
+        value: Bound<number>;
+        max?: Bound<number>;
+        shape?: "bar" | "ring";
+        /** In the ring's middle. */
+        text?: string;
+        tone?: Bound<WidgetTone>;
+      }
+    | {
+        type: "chart";
+        kind?: "line" | "bars";
+        /** Pairs of a label and a number, oldest first, or a path to them. */
+        points: string | [string, number][];
+        tone?: Bound<WidgetTone>;
+        /** Words at the first and last point. */
+        ends?: true;
+      }
+    | {
+        type: "list";
+        /** A path to the rows. Inside `row`, a path starts at the row itself. */
+        each: string;
+        row: WidgetBlock;
+        max?: number;
+        gap?: WidgetGap;
+        /** Said when there are none. */
+        empty?: string;
+      }
+    /** `at`: milliseconds since 1970, or an ISO 8601 time with its zone. */
+    | {
+        type: "time";
+        at: Bound<number>;
+        show: WidgetTime;
+        style?: WidgetTextStyle;
+        tone?: Bound<WidgetTone>;
+      }
+  );
+
+export interface WidgetDesign {
+  name: string;
+  tint?: WidgetTint;
+  /** A layout for each size it can be. `inline` is one line of text beside the clock. */
+  sizes: Partial<Record<WidgetSize, WidgetBlock>>;
+  /** After so many minutes without new values the widget says how old they are. */
+  freshMinutes?: number;
+}
+
+export interface WidgetData {
+  values: WidgetValues;
+  /** Values that take over at a later time, each laid over `values`, the earliest first. */
+  later?: { at: number; values: WidgetValues }[];
+}
+
+/** A block as it is drawn: every path filled in, every choice made. */
+export type ShownBlock =
+  | {
+      type: "column" | "row";
+      items: ShownBlock[];
+      gap: WidgetGap;
+      align: WidgetAlign;
+      card?: true;
+    }
+  | { type: "grid"; columns: number; items: ShownBlock[]; gap: WidgetGap }
+  | { type: "space" }
+  | { type: "line" }
+  | { type: "text"; text: string; style: WidgetTextStyle; tone: WidgetTone; lines: number }
+  /** `symbol`: its SF Symbol. */
+  | { type: "icon"; icon: WidgetIcon; symbol: string; tone: WidgetTone; large?: true }
+  /** `part` of 1. */
+  | { type: "meter"; part: number; shape: "bar" | "ring"; text?: string; tone: WidgetTone }
+  | {
+      type: "chart";
+      kind: "line" | "bars";
+      points: { label: string; value: number }[];
+      tone: WidgetTone;
+      ends?: true;
+    }
+  | { type: "time"; at: number; show: WidgetTime; style: WidgetTextStyle; tone: WidgetTone };
+
+export interface ShownMoment {
+  /** Drawn from then on; the first from the update itself. */
+  at: number;
+  sizes: Partial<Record<WidgetSize, ShownBlock>>;
+}
+
+export interface ShownWidget {
+  name: string;
+  tint: WidgetTint;
+  /** When its values were written. */
+  asOf: number;
+  /** From then on the widget says how old it is. Absent: it never does. */
+  staleAt?: number;
+  moments: ShownMoment[];
+}
+
+const WHOLE = /^\{([^{}]+)\}$/;
+const PATHS = /\{([^{}]+)\}/g;
+const PATH = /^[A-Za-z_][\w-]*(\.([A-Za-z_][\w-]*|\d{1,3}))*$/;
+
+const isValues = (value: unknown): value is WidgetValues =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** What `path` names in the row, and else in the widget's own values. */
+function read(path: string, scopes: readonly WidgetValues[]): WidgetValue | undefined {
+  for (const scope of scopes) {
+    let value: WidgetValue | undefined = scope;
+    for (const key of path.split(".")) {
+      if (Array.isArray(value)) value = value[Number(key)];
+      else if (isValues(value) && Object.hasOwn(value, key)) value = value[key];
+      else {
+        value = undefined;
+        break;
+      }
+    }
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
+const words = (value: WidgetValue | undefined): string =>
+  typeof value === "number"
+    ? value.toLocaleString("en-US", { maximumFractionDigits: 2 })
+    : typeof value === "string"
+      ? value
+      : typeof value === "boolean"
+        ? value
+          ? "Yes"
+          : "No"
+        : "–";
+
+const has = (value: WidgetValue | undefined): boolean =>
+  Array.isArray(value) ? value.length > 0 : Boolean(value);
+
+/** A mistake in a design or its values, said so that the bot that wrote it can put it right. */
+export class WidgetProblem extends Error {}
+
+const fail = (where: string, what: string): never => {
+  throw new WidgetProblem(`${where}: ${what}`);
+};
+
+function fill(text: string, scopes: readonly WidgetValues[]): string {
+  const filled = text.replace(PATHS, (_, path: string) => words(read(path.trim(), scopes)));
+  const letters = Array.from(filled.replace(/\s+/g, " ").trim());
+  return letters.length > WIDGET_TEXT_MAX_CHARS
+    ? `${letters.slice(0, WIDGET_TEXT_MAX_CHARS - 1).join("")}…`
+    : letters.join("");
+}
+
+/** A value given whole: itself, or what its path names. */
+function given(value: unknown, scopes: readonly WidgetValues[]): unknown {
+  const path = typeof value === "string" ? WHOLE.exec(value)?.[1] : undefined;
+  return path === undefined ? value : read(path.trim(), scopes);
+}
+
+function oneOf<T extends string>(
+  value: unknown,
+  options: readonly T[],
+  otherwise: T,
+  where: string,
+): T {
+  if (value === undefined || value === null) return otherwise;
+  return options.includes(value as T)
+    ? (value as T)
+    : fail(where, `"${String(value)}" isn't one of ${options.join(", ")}.`);
+}
+
+function numberOf(value: unknown, where: string): number {
+  const number =
+    typeof value === "string" && value.trim() !== "" ? Number(value) : (value as number);
+  return typeof number === "number" && Number.isFinite(number)
+    ? number
+    : fail(where, `needs a number, and has ${JSON.stringify(value) ?? "nothing"}.`);
+}
+
+/** A moment: milliseconds since 1970, or an ISO 8601 time that says its zone. */
+export function widgetMoment(value: unknown, where: string): number {
+  if (typeof value === "number" && Number.isFinite(value) && value > 1e11) return value;
+  if (typeof value === "string" && /T.*(Z|[+-]\d\d:?\d\d)$/.test(value)) {
+    const at = Date.parse(value);
+    if (Number.isFinite(at)) return at;
+  }
+  return fail(
+    where,
+    `needs a time such as "2027-01-05T09:30:00-05:00", and has ${JSON.stringify(value) ?? "nothing"}.`,
+  );
+}
+
+/** The styles that are too large for the Lock Screen's places draw as the next smaller one there. */
+const LOCK: ReadonlySet<WidgetSize> = new Set(["circular", "rectangular", "inline"]);
+
+function show(
+  block: WidgetBlock,
+  scopes: readonly WidgetValues[],
+  size: WidgetSize,
+  where: string,
+  count: { blocks: number },
+  depth = 0,
+): ShownBlock | null {
+  if (!isValues(block as unknown)) return fail(where, "needs a block with a type.");
+  if (depth > MAX_WIDGET_DEPTH) return fail(where, `is more than ${MAX_WIDGET_DEPTH} blocks deep.`);
+  if (block.when !== undefined) {
+    const not = block.when.startsWith("!");
+    const path = block.when.replace(/^!/, "").replace(WHOLE, "$1").trim();
+    if (has(read(path, scopes)) === not) return null;
+  }
+  count.blocks += 1;
+  if (count.blocks > MAX_WIDGET_BLOCKS)
+    return fail(where, `makes more than ${MAX_WIDGET_BLOCKS} blocks. Show fewer rows.`);
+  const at = `${where}.${block.type}`;
+  const tone = (otherwise: WidgetTone = "plain") =>
+    oneOf(
+      given("tone" in block ? block.tone : undefined, scopes),
+      WIDGET_TONES,
+      otherwise,
+      `${at}.tone`,
+    );
+  const gap = (otherwise: WidgetGap) =>
+    oneOf("gap" in block ? block.gap : undefined, WIDGET_GAPS, otherwise, `${at}.gap`);
+  const all = (items: WidgetBlock[], under = scopes) => {
+    if (!Array.isArray(items)) return fail(`${at}.items`, "needs a list of blocks.");
+    return items.flatMap((item, index) => {
+      const shown = show(item, under, size, `${at}[${index}]`, count, depth + 1);
+      return shown === null ? [] : [shown];
+    });
+  };
+  switch (block.type) {
+    case "column":
+    case "row":
+      return {
+        type: block.type,
+        items: all(block.items),
+        gap: gap("small"),
+        align: oneOf(
+          block.align,
+          WIDGET_ALIGNS,
+          block.type === "row" ? "center" : "start",
+          `${at}.align`,
+        ),
+        ...(block.card === true && { card: true as const }),
+      };
+    case "grid": {
+      const columns = numberOf(block.columns, `${at}.columns`);
+      if (![2, 3, 4].includes(columns)) return fail(`${at}.columns`, "needs 2, 3 or 4.");
+      return { type: "grid", columns, items: all(block.items), gap: gap("small") };
+    }
+    case "space":
+    case "line":
+      return { type: block.type };
+    case "text": {
+      if (typeof block.text !== "string") return fail(`${at}.text`, "needs words.");
+      return {
+        type: "text",
+        text: fill(block.text, scopes),
+        style: oneOf(block.style, WIDGET_TEXT_STYLES, "body", `${at}.style`),
+        tone: tone(block.style === "note" || block.style === "label" ? "quiet" : "plain"),
+        lines: Math.min(6, Math.max(1, Math.floor(block.lines ?? 1))),
+      };
+    }
+    case "icon": {
+      const name = given(block.icon, scopes);
+      const icon = oneOf(name, Object.keys(WIDGET_ICONS) as WidgetIcon[], "sparkle", `${at}.icon`);
+      return {
+        type: "icon",
+        icon,
+        symbol: WIDGET_ICONS[icon],
+        tone: tone("tint"),
+        ...(block.large === true && { large: true as const }),
+      };
+    }
+    case "meter": {
+      const value = numberOf(given(block.value, scopes), `${at}.value`);
+      const max = block.max === undefined ? 1 : numberOf(given(block.max, scopes), `${at}.max`);
+      return {
+        type: "meter",
+        part: max > 0 ? Math.min(1, Math.max(0, value / max)) : 0,
+        shape: oneOf(
+          block.shape,
+          ["bar", "ring"],
+          size === "circular" ? "ring" : "bar",
+          `${at}.shape`,
+        ),
+        ...(block.text !== undefined && { text: fill(block.text, scopes) }),
+        tone: tone("tint"),
+      };
+    }
+    case "chart": {
+      const points = given(block.points, scopes);
+      if (!Array.isArray(points))
+        return fail(`${at}.points`, 'needs pairs such as ["Mon", 42], oldest first.');
+      return {
+        type: "chart",
+        kind: oneOf(block.kind, ["line", "bars"], "line", `${at}.kind`),
+        points: points.slice(-MAX_WIDGET_POINTS).map((point, index) =>
+          Array.isArray(point)
+            ? {
+                label: words(point[0]),
+                value: numberOf(point[1], `${at}.points[${index}]`),
+              }
+            : { label: "", value: numberOf(point, `${at}.points[${index}]`) },
+        ),
+        tone: tone("tint"),
+        ...(block.ends === true && { ends: true as const }),
+      };
+    }
+    case "list": {
+      const rows = given(
+        WHOLE.test(String(block.each)) ? block.each : `{${String(block.each)}}`,
+        scopes,
+      );
+      if (rows !== undefined && rows !== null && !Array.isArray(rows))
+        return fail(`${at}.each`, `"${block.each}" isn't a list in the values.`);
+      const shown = ((rows as WidgetValue[] | null | undefined) ?? [])
+        .slice(0, Math.min(MAX_WIDGET_ROWS, Math.max(1, block.max ?? MAX_WIDGET_ROWS)))
+        .flatMap((row, index) => {
+          const under = [isValues(row) ? row : { it: row }, ...scopes];
+          const each = show(block.row, under, size, `${at}[${index}]`, count, depth + 1);
+          return each === null ? [] : [each];
+        });
+      if (shown.length === 0)
+        return block.empty === undefined
+          ? null
+          : {
+              type: "text",
+              text: fill(block.empty, scopes),
+              style: "note",
+              tone: "quiet",
+              lines: 2,
+            };
+      return { type: "column", items: shown, gap: gap("small"), align: "start" };
+    }
+    case "time":
+      return {
+        type: "time",
+        at: widgetMoment(given(block.at, scopes), `${at}.at`),
+        show: oneOf(block.show, WIDGET_TIMES, "left", `${at}.show`),
+        style: oneOf(block.style, WIDGET_TEXT_STYLES, "body", `${at}.style`),
+        tone: tone(block.style === "note" || block.style === "label" ? "quiet" : "plain"),
+      };
+    default:
+      return fail(where, `"${String((block as { type?: unknown }).type)}" isn't a kind of block.`);
+  }
+}
+
+/** Every `{path}` in the design has the shape of one, so a slip is said and never shown. */
+function checkPaths(value: unknown, where: string): void {
+  if (typeof value === "string") {
+    for (const [, path] of value.matchAll(PATHS))
+      if (!PATH.test(path!.trim()))
+        fail(where, `{${path}} isn't a path such as {today.total}. A path does no sums.`);
+  } else if (Array.isArray(value))
+    value.forEach((each, index) => checkPaths(each, `${where}[${index}]`));
+  else if (isValues(value))
+    for (const [key, each] of Object.entries(value)) checkPaths(each, `${where}.${key}`);
+}
+
+/** Laid over: a group key by key, anything else in place of what was there. */
+function over(under: WidgetValues, values: WidgetValues): WidgetValues {
+  const both: WidgetValues = { ...under };
+  for (const [key, value] of Object.entries(values)) {
+    const before = both[key];
+    both[key] = isValues(value) && isValues(before) ? over(before, value) : value;
+  }
+  return both;
+}
+
+/**
+ * The widget as it is drawn, now and at each later moment. Throws a `WidgetProblem` that says where
+ * the design or its values are wrong; what it gives back can always be drawn.
+ */
+export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number): ShownWidget {
+  const name = typeof design.name === "string" ? design.name.trim() : "";
+  if (name === "" || Array.from(name).length > WIDGET_NAME_MAX_CHARS)
+    fail("name", `needs 1 to ${WIDGET_NAME_MAX_CHARS} letters.`);
+  if (utf8Length(JSON.stringify(design)) > MAX_WIDGET_DESIGN_BYTES)
+    fail("design", `is over ${MAX_WIDGET_DESIGN_BYTES / 1024} KB.`);
+  if (utf8Length(JSON.stringify(data)) > MAX_WIDGET_DATA_BYTES)
+    fail("values", `are over ${MAX_WIDGET_DATA_BYTES / 1024} KB. Keep only what is shown.`);
+  if (!isValues(data.values)) fail("values", "needs an object.");
+  const sizes = WIDGET_SIZES.filter((size) => design.sizes?.[size] !== undefined);
+  if (sizes.length === 0) fail("sizes", `needs a layout for one of ${WIDGET_SIZES.join(", ")}.`);
+  for (const key of Object.keys(design.sizes))
+    if (!(WIDGET_SIZES as readonly string[]).includes(key))
+      fail(`sizes.${key}`, `isn't one of ${WIDGET_SIZES.join(", ")}.`);
+  checkPaths(design.sizes, "sizes");
+  const later = [...(data.later ?? [])]
+    .map((each, index) => ({ ...each, at: widgetMoment(each.at, `later[${index}].at`) }))
+    .sort((a, b) => a.at - b.at);
+  if (later.length > MAX_WIDGET_MOMENTS)
+    fail("later", `has more than ${MAX_WIDGET_MOMENTS} moments.`);
+  let values = data.values;
+  const moment = (at: number): ShownMoment => ({
+    at,
+    sizes: Object.fromEntries(
+      sizes.flatMap((size) => {
+        const block = show(design.sizes[size]!, [values], size, `sizes.${size}`, { blocks: 0 });
+        if (block === null) return [];
+        if (size === "inline" && block.type !== "text" && block.type !== "time")
+          return fail("sizes.inline", "is one line: a text or a time.");
+        return [[size, LOCK.has(size) ? smaller(block) : block]];
+      }),
+    ),
+  });
+  const moments = [moment(asOf)];
+  for (const each of later) {
+    values = over(values, each.values);
+    // One already past is in force now.
+    if (each.at <= asOf) moments[0] = moment(asOf);
+    else moments.push(moment(each.at));
+  }
+  return {
+    name,
+    tint: oneOf<WidgetTint>(design.tint, WIDGET_TINTS, "green", "tint"),
+    asOf,
+    ...(design.freshMinutes !== undefined && {
+      staleAt: asOf + Math.max(5, numberOf(design.freshMinutes, "freshMinutes")) * 60_000,
+    }),
+    moments,
+  };
+}
+
+function smaller(block: ShownBlock): ShownBlock {
+  if ("items" in block) return { ...block, items: block.items.map(smaller) };
+  return "style" in block && block.style === "figure" ? { ...block, style: "title" } : block;
+}
