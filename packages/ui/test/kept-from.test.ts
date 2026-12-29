@@ -418,7 +418,7 @@ it("#7456: where new bots start, a switch that can't be turned off says where to
     const line = text().includes("To start them on another subscription, turn this on there.");
     return { on: toggle?.props["aria-checked"], disabled: toggle?.props.disabled, line };
   };
-  expect(await says("codex")).toEqual({ on: true, disabled: true, line: true });
+  expect(await says("codex:codex")).toEqual({ on: true, disabled: true, line: true });
   expect(await says("codex:side")).toEqual({ on: false, disabled: false, line: false });
 });
 
