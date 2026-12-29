@@ -1020,6 +1020,12 @@ const TranscriptView = memo(function TranscriptView({
   // A long chat is read again from its newest messages. The place in an older one waits here for
   // the pages before them, at the end, until the reader goes anywhere themselves (#6476).
   const sought = useRef(opensAt === null ? (last?.place ?? null) : null);
+  // The same for one that went while the chat was open and read further back: after a long gap only
+  // its newest messages come again (#7275). Emptied as the reader goes anywhere (`useHoldPlace`).
+  const lost = useRef<MessagePlace | null>(null);
+  /** The one looked for now, and the oldest message drawn before. */
+  const lookedFor = useRef<MessagePlace | null>(null);
+  const oldest = useRef("");
   // What a pointer that is down here has pressed. Until it is up, the end is still followed, and
   // the view goes to it only after.
   const [press] = useState(pressPlace);
@@ -1315,6 +1321,7 @@ const TranscriptView = memo(function TranscriptView({
   const [jumps, setJumps] = useState(0);
   const jumpToLatest = useCallback(() => {
     sought.current = null;
+    lost.current = null;
     setJumps((count) => count + 1);
     holdingQuestion.current = null;
     following.current = true;
@@ -1443,7 +1450,8 @@ const TranscriptView = memo(function TranscriptView({
     keepRead.current = () => {
       const element = scroller.current;
       if (!element || element.clientHeight === 0 || sought.current) return;
-      keepLastRead(chat, followsEnd() ? null : placeIn(element), seenActivity);
+      const at = lost.current ?? (followsEnd() ? null : placeIn(element));
+      keepLastRead(chat, at, seenActivity);
     };
   });
   useLayoutEffect(() => onLeaving(() => keepRead.current()), []);
@@ -1463,7 +1471,36 @@ const TranscriptView = memo(function TranscriptView({
       }),
     [task.key, jumpToLatest, toPlace],
   );
-  useHoldPlace(scroller, following, followTop, follow, press, firstDrawn, holdPlace);
+  useHoldPlace(scroller, following, followTop, follow, press, firstDrawn, holdPlace, lost);
+  // After the hold, which says that the place went. Each page before is read until one has it or the
+  // chat holds no more, and the view then stays as it is. A page can come after its read has ended.
+  useLayoutEffect(() => {
+    const before = oldest.current;
+    oldest.current = firstShown;
+    const place = lost.current;
+    if (!place) return;
+    // The shorter page can clamp the view to its end. Holding it there as older rows appear
+    // scrolls down by their height. Only a move beyond that is the reader following the end.
+    if (scroller.current) lastTop.current = scroller.current.scrollTop;
+    if (lookedFor.current !== place) {
+      lookedFor.current = place;
+      // A message that went by itself, from a chat still held as far back, isn't there to be read.
+      if (items.some(({ id }) => itemIdentity(id) === before)) return void (lost.current = null);
+      // The page before the same message may have been read before the gap.
+      askedFor.current = null;
+    }
+    if (asking.current || firstDrawn !== null) return;
+    if (!following.current && !press.holding()) {
+      const at = placeAmong(items, place);
+      if (at && scroller.current?.querySelector(`[data-item="${CSS.escape(at.item)}"]`))
+        toPlace(at);
+      else if (!at && transcript.hasMore && transcript.earlierLimit !== true) {
+        if (askedFor.current !== firstShown) askEarlier("quote");
+        return;
+      }
+    }
+    lost.current = null;
+  });
   // Opened where the reader of the kept view was; at the window's start when the kept window no
   // longer holds it. The place is held from here, so this comes after what holds it.
   useLayoutEffect(() => {
