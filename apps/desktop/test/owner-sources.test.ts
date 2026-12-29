@@ -391,6 +391,8 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/engine/scripted-agents.ts:SCRIPTED_TOOLS":
     "static, the nine made-up tools a scripted session says it has",
   "apps/desktop/src/engine/login-path.ts:NAMES": "static, the four names read from a login shell",
+  "apps/desktop/src/engine/login-path.ts:KEPT":
+    "static, the three names kept of a login shell's answer",
   "apps/desktop/src/engine/login-path.ts:DEBUG_TRAP_SHELLS": "static, five shell names",
   "apps/desktop/src/engine/mode.ts:REAL_KINDS": "static, the two agent kinds a run may name",
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",

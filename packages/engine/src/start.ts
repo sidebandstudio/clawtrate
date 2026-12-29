@@ -211,7 +211,10 @@ export interface StartEngineOptions {
   agents: ReadonlyMap<string, AgentAdapter>;
   /** Only tests opt in while remote turns are off. */
   remoteTurns?: boolean;
-  /** The environment an agent's program is started with: nothing else reaches it. */
+  /**
+   * The environment an agent's program is started with: nothing else reaches it. Read at each start
+   * of one, so a change its owner makes in it holds for the next (`Engine.lookAgain`).
+   */
   env: Readonly<Record<string, string>>;
   /** Where other products' homes are looked for; without it, importing is not available. */
   importFrom?: ImportFrom;
@@ -329,6 +332,8 @@ export interface Engine {
    * engine's alone. None while it holds its record closed.
    */
   pauseRuns?(on: boolean): void;
+  /** Its `env` leads to other programs now: those looked at before are looked at again. */
+  lookAgain?(): void;
   /** Stops everything it started, the agents' sessions included. Safe to call again. */
   close(): Promise<void>;
 }
@@ -869,7 +874,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const resolveBot = createBotResolver({ record, botsRoot, rules, elsewhereRules, profile });
     // Ends with the record: what a turn changed in its bot's memory files is that turn's.
     watchMemory({ record, botsRoot, profile }, clock.now);
-    namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
+    namer = createNamer({ record, agents, resolveBot, env, now: clock.now });
     const questionLog = log ?? logTo(process.stderr);
     await recoverQuestionFolders(folder, questionLog);
     asker = createAsker({
@@ -878,7 +883,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...options.questionTimers,
       record,
       agents,
-      env: { ...env },
+      env,
       now: clock.now,
     });
     // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
@@ -898,7 +903,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       record,
       limitReads,
       agents,
-      env: { ...env },
+      env,
       cwd: folder,
       clock,
       ...(setUp === undefined ? {} : { setUp }),
@@ -930,7 +935,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ? undefined
         : {
             find: () => findT3({ env, home: setUp.home, platform: process.platform }),
-            env: { ...env, HOME: setUp.home },
+            get env() {
+              return { ...env, HOME: setUp.home };
+            },
             cwd: setUp.home,
           });
     tools = createToolEndpoint({
@@ -1322,7 +1329,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         live,
         loading,
         clock,
-        env: { ...env },
+        env,
         situation,
         tools,
         files: (taskFiles = createTaskFiles(folder, record, files, botsRoot)),
@@ -1489,6 +1496,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     port: server.port,
     engineId: record.engineId,
     ...(own && { own }),
+    lookAgain: () => void programs?.lookAgain(),
     pauseRuns(on) {
       const pause = (now: boolean) => {
         worker?.pause(now ? ["turn.start"] : []);

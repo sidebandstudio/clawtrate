@@ -441,6 +441,44 @@ function setUpWork(
   };
 }
 
+describe("#7237: the environment corrected while the engine runs", () => {
+  it("#7237: a program in a folder it didn't have is found, and one that has gone is not there", async () => {
+    const before = tempDir("agents-before-");
+    const after = tempDir("agents-after-");
+    const env: Record<string, string> = { PATH: before, [MARKER]: "from-the-engine" };
+    const { work, codex, claude, entry } = setUpWork({ env });
+    placeProgram(before, "claude");
+    placeProgram(after, "codex");
+    claude.state.signed = "yes";
+    codex.state.signed = "yes";
+    await work.lookAll();
+    expect([entry("claude").state, entry("codex").state]).toEqual(["ready", "not-found"]);
+    env.PATH = after;
+    await work.lookAgain();
+    expect([entry("claude").state, entry("codex").state]).toEqual(["not-found", "ready"]);
+  });
+
+  it("#7237: a look under way is waited for, and what nobody looked at isn't started", async () => {
+    const after = tempDir("agents-after-");
+    const env: Record<string, string> = {
+      PATH: tempDir("agents-before-"),
+      [MARKER]: "from-the-engine",
+    };
+    const { work, codex, entry } = setUpWork({ env });
+    placeProgram(after, "codex");
+    codex.state.signed = "yes";
+    env.PATH = after;
+    await work.lookAgain();
+    expect(entry("codex").state).toBe("unchecked");
+    env.PATH = "/nowhere-at-all";
+    const looking = work.lookAll();
+    env.PATH = after;
+    await work.lookAgain();
+    await looking;
+    expect(entry("codex").state).toBe("ready");
+  });
+});
+
 describe("the models a look finds", () => {
   /** One Codex model as `model/list` gives it. */
   const codexModel = (id: string, more: Record<string, unknown> = {}) => ({

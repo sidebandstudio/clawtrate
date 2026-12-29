@@ -29,6 +29,7 @@ import { ENGINE_PROTOCOL } from "../../../packages/engine/src/wire/frames.ts";
 import { EARLY_BUILD, googleFrom } from "../../../packages/engine/test/google-module.ts";
 import { connect } from "../../../packages/engine/test/socket.ts";
 import {
+  correct,
   fileNotRemovedTo,
   serveEngine,
   type EngineFileNotRemoved,
@@ -299,6 +300,38 @@ describe("the engine's process", () => {
       parent.emit("message", { data, ports });
       await expect(closed).rejects.toThrow("The engine was started without its start.");
     }
+  });
+});
+
+describe("#7237: the environment of the engine's programs", () => {
+  it("#7237: it is waited for with the engine's home, and the engine that is up is told of once", async () => {
+    const parent = new EventEmitter();
+    const main = new FakeMainPort();
+    const at = home();
+    const asked: string[] = [];
+    const up: number[] = [];
+    const given = Promise.withResolvers<Record<string, string>>();
+    const closed = serveEngine(
+      parent as unknown as ParentPort,
+      agents,
+      (where) => (asked.push(where), given.promise),
+      () => ({}),
+      ({ port }) => up.push(port),
+    );
+    parent.emit("message", { data: { home: at, secret: secret() }, ports: [main] });
+    expect(asked).toEqual([at]);
+    expect(existsSync(at)).toBe(false);
+    given.resolve({});
+    const { port } = await main.ready();
+    expect(up).toEqual([port]);
+    main.emit("close");
+    await closed;
+  });
+
+  it("#7237: a correction is made in the one object the engine holds", () => {
+    const env = { PATH: "/a", JAVA_HOME: "/gone" };
+    correct(env, { PATH: "/b:/a", HOME: "/home" });
+    expect(env).toEqual({ PATH: "/b:/a", HOME: "/home" });
   });
 });
 
