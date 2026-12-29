@@ -415,7 +415,7 @@ function fitsEvent(event: Members): boolean {
     case "turn_started":
       return isText(turnId);
     case "turn_settings":
-      return isText(turnId) && isName(event.model) && maybe(event.effort, isName);
+      return isText(turnId) && maybe(event.model, isName) && maybe(event.effort, isName);
     case "message":
       return (
         isText(turnId) && isText(id) && isText(event.text) && typeof event.streaming === "boolean"
@@ -455,7 +455,8 @@ function fitsEvent(event: Members): boolean {
         maybe(event.text, (text) => isText(text) && text.length <= CARD_TEXT_MAX_CHARS) &&
         maybe(event.textCut, (cut) => cut === true) &&
         maybe(event.ruleAsked, (asked) => asked === true) &&
-        maybe(event.secret, (secret) => secret === true)
+        maybe(event.secret, (secret) => secret === true) &&
+        maybe(event.optionsOnly, (only) => only === true)
       );
     case "turn_ended": {
       if (!isText(turnId)) return false;
@@ -616,7 +617,7 @@ const FIELDS: Record<string, readonly string[]> = {
 };
 const FLAGS: Record<string, readonly string[]> = {
   session: ["conversationGone", "retired"],
-  request: ["textCut", "ownerOnly", "ruleAsked", "secret", "unanswered"],
+  request: ["textCut", "ownerOnly", "ruleAsked", "secret", "optionsOnly", "unanswered"],
   failure: [
     "requestLimit",
     "tooLong",

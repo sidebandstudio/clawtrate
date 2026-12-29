@@ -12,6 +12,7 @@ import {
   type GatewayAccount,
   type UsageHistory,
   type UsageHistoryRow,
+  type UsageRange,
   type WeekLimit,
   type WorkCounts,
 } from "@clawtrate/core";
@@ -45,22 +46,29 @@ type Drawn = Instance & { children: (Drawn | string)[] };
 export const textOf = (node: Drawn | string): string =>
   typeof node === "string" ? node : node.children.map(textOf).join("");
 
-/** The page, with `rows` in every range, `week` as each bot's week and 60% left of every plan. */
+/** The page, with `rows` in every range but those `rowsIn` has, `week` as each bot's week and 60% left of every plan. */
 export async function openUsage({
   accounts,
   bots,
   rows,
+  rowsIn = {},
+  asks = null,
   week,
   weekLimit = null,
+  saveLimit,
   work = [],
 }: {
   accounts: GatewayAccount[];
   /** Each bot's id, which is its name too, and the subscription it is on. */
   bots: Record<string, string>;
   rows: UsageHistoryRow[];
+  rowsIn?: Partial<Record<UsageRange, UsageHistoryRow[]>>;
+  /** The subscription Providers opened it for. */
+  asks?: string | null;
   week?: Partial<BotWeek>;
   /** Every bot's weekly limit; none unless given. */
   weekLimit?: WeekLimit | null;
+  saveLimit?: Promise<void>;
   /** What each finished run went to; no work unless given. */
   work?: WorkCounts["rows"];
 }) {
@@ -91,16 +99,17 @@ export async function openUsage({
       },
     },
   } as unknown as ClawtrateState;
-  const history: UsageHistory = {
-    range: "30d",
+  const historyOf = (range: UsageRange): UsageHistory => ({
+    range,
     starts: [NOW - HOUR, NOW + HOUR],
     countedFrom: null,
     ran: true,
-    rows,
-  };
+    rows: rowsIn[range] ?? rows,
+  });
+  const ask = asks === null ? null : { account: asks };
   const asked: BridgeCommand[] = [];
   const answers: Record<string, unknown> = {
-    readUsageHistory: history,
+    setBotWeekLimit: saveLimit,
     readWorkCounts: { since: 0, rows: work },
     readBotWeek: {
       ...{ limit: null, used: 0, reached: false, counted: 0, unreported: 0, partly: 0, going: 0 },
@@ -114,13 +123,14 @@ export async function openUsage({
     subscribe: () => () => {},
     invoke: async (command: BridgeCommand) => {
       asked.push(command);
+      if (command.type === "readUsageHistory") return historyOf(command.range);
       return answers[command.type];
     },
   } as unknown as ClawtrateBridge;
   function Page(): ReactNode {
     const view = useUsagePage({
       ...{ title: "Usage", bots: useClawtrateState().bots, active: true, shown: true, away: false },
-      ...{ asked: null, toNav: null, announce: () => {}, onOpenAccount: () => {} },
+      ...{ asked: ask, toNav: null, announce: () => {}, onOpenAccount: () => {} },
     });
     return createElement("main", null, view.title, view.back, view.body);
   }

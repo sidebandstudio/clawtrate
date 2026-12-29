@@ -210,6 +210,7 @@ const PARTS = [
   "-file-order",
   "-engine-files",
   "-held-files",
+  "-unread-files",
 ] as const;
 const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${part}.${key}`;
 

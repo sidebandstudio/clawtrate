@@ -254,7 +254,9 @@ export function rowLabel(
     return `${routine.name}, ${bot}${waiting}, paused, ${how}${runs}${skipped}${made}`;
   }
   const said = missed ?? doneToday(routine, now);
-  const last = said ? spoken(said) : lastWords(routine, now, wait).toLowerCase();
+  // A miss may come while an earlier run still waits or goes on: the row's line says that too.
+  const goesOn = missed && runningNow(routine) ? `, ${(wait ?? "Running now").toLowerCase()}` : "";
+  const last = said ? spoken(said) + goesOn : lastWords(routine, now, wait).toLowerCase();
   const next =
     since !== null
       ? `, was due ${since}`
@@ -287,11 +289,13 @@ function Mark({ routine, wait }: { routine: Routine; wait: string | undefined })
 function RowRun({
   routine,
   bot,
+  wait,
   admin,
   actions,
 }: {
   routine: Routine;
   bot: string;
+  wait: string | undefined;
   admin: boolean;
   actions: RoutineActions;
 }) {
@@ -305,14 +309,14 @@ function RowRun({
   if (!routine.notRun)
     return note && note.status !== "starting" ? (
       <p className="r-row-note" role="status" data-testid="routine-run-note">
-        {runNoteWords(note, false)}
+        {runNoteWords(note, false, wait)}
       </p>
     ) : null;
   return (
     <div className="r-row-note r-run-status" role="status" data-testid="routine-not-run">
       <span>
         {note
-          ? runNoteWords(note, false)
+          ? runNoteWords(note, false, wait)
           : routine.notRun === "run-limit"
             ? RUN_LIMIT_DIDNT_RUN
             : WEEK_LIMIT_WORDS.didntRun}
@@ -532,7 +536,13 @@ export function ScheduleList({
                       </button>
                     </div>
                   )}
-                  <RowRun routine={routine} bot={owner.name} admin={admin} actions={actions} />
+                  <RowRun
+                    routine={routine}
+                    bot={owner.name}
+                    wait={wait}
+                    admin={admin}
+                    actions={actions}
+                  />
                   {unreadLine?.(routine)}
                   {actions.notes[routine.id] && (
                     <p className="r-row-note" role="alert" data-testid="row-note">
