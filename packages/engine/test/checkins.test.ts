@@ -9,6 +9,7 @@ import {
   ENGINE_PROTOCOL,
   EVENT_RETENTION_MS,
   Live,
+  MAX_LANES,
   type CheckIn,
   type CheckInRun,
   type EngineRecord,
@@ -753,6 +754,122 @@ describe("check-ins", () => {
       { status: "sent", turn: { state: "running" } },
       { status: "sent", turn: { state: "running", waiting: true } },
     ]);
+  });
+
+  it("#6700: a run that hasn't begun says what it waits for, in its routine's runs and in History", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
+    e.command("checkin.run", { checkInId: id });
+    const first = runs(e.record, id)[0]!;
+    const begin = (turnId: unknown) => e.command("turn.begin", { turnId, canSteer: false });
+    begin(first.turnId);
+    e.command("turn.end", { turnId: first.turnId, status: "finished" });
+    /** What the person asks for in a chat, begun. */
+    const work = (kind: string, payload: Record<string, unknown>) => {
+      const { events } = e.command(kind, { text: "Count the shelves.", ...payload });
+      const sent = events.find((event) => event.kind === "message.sent");
+      const turnId = sent!.payload.startsTurn;
+      begin(turnId);
+      return turnId;
+    };
+    const waitsOn = () => {
+      const turn = { ...(runs(e.record, id)[0] as HistoryRun).turn };
+      const all = page<{ runs: HistoryRun[] }>(e.record, "checkins.runs", {}).runs;
+      expect(all.find((run) => run.checkInId === id)?.turn).toEqual(turn);
+      // An app from before reads its state alone.
+      expect(turn.state).toBe("running");
+      return turn.waitsOn;
+    };
+    const shelves = work("message.send", { taskId: first.taskId });
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    expect(waitsOn()).toBe("work");
+    const ask = (kind: string) =>
+      e.command("turn.request", {
+        ...{ turnId: shelves, requestId: kind, kind, prompt: "Go on?" },
+        ...{ options: [], status: "open" },
+      });
+    ask("question");
+    expect(waitsOn()).toBe("answer");
+    ask("approval");
+    expect(waitsOn()).toBe("approval");
+    e.command("turn.end", { turnId: shelves, status: "stopped" });
+    expect(waitsOn()).toBe("start");
+    // As many chats as work at once already do.
+    for (let n = 0; n < MAX_LANES; n++) work("task.create", { botId: "bot-1" });
+    expect(waitsOn()).toBe("place");
+    begin(runs(e.record, id)[0]!.turnId);
+    expect(waitsOn()).toBeUndefined();
+  });
+
+  it("#6700: a routine's runs say how many starts and ends are still to come, one less at each", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
+    const other = create(e, { kind: "every", ms: HOUR, anchor: T0 + 9 * HOUR });
+    const toCome = () =>
+      page<{ toCome?: number }>(e.record, "checkin.runs", {
+        checkInId: id,
+        sentOnly: true,
+        limit: 1,
+      }).toCome;
+    expect(toCome()).toBeUndefined();
+    e.command("checkin.run", { checkInId: id });
+    e.command("checkin.run", { checkInId: other });
+    expect(toCome()).toBe(2);
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    const [planned, byHand] = runs(e.record, id);
+    expect(toCome()).toBe(4);
+    const left: (number | undefined)[] = [];
+    for (const { turnId } of [byHand!, planned!]) {
+      e.command("turn.begin", { turnId, canSteer: false });
+      left.push(toCome());
+      e.command("turn.end", { turnId, status: "finished" });
+      left.push(toCome());
+    }
+    expect(left).toEqual([3, 2, 1, undefined]);
+  });
+
+  it("#6700: a message held until the person says where it goes isn't earlier work, and one that isn't held is", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
+    e.command("checkin.run", { checkInId: id });
+    const { taskId, turnId: first } = runs(e.record, id)[0]!;
+    const begin = (turnId: unknown) => e.command("turn.begin", { turnId, canSteer: false });
+    begin(first);
+    e.command("turn.end", { turnId: first, status: "finished" });
+    const sent = (kind: string, payload: Record<string, unknown>) =>
+      e
+        .command(kind, { text: "Count the shelves.", ...payload })
+        .events.find((event) => event.kind === "message.sent")!.payload.startsTurn;
+    const waitsOn = () => (runs(e.record, id)[0] as HistoryRun).turn?.waitsOn;
+
+    const held = sent("message.send", { taskId });
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    const run = runs(e.record, id)[0]!.turnId;
+    // Still to go, before the run.
+    expect(waitsOn()).toBe("work");
+    e.command("bot.update", { botId: "bot-1", agent: "claude", subscription: "claude" });
+    e.command("turn.hold", { turnId: held });
+    expect(e.record.view((state) => state.turn(String(held)))?.meantFor).toBeDefined();
+    expect(waitsOn()).toBe("start");
+    // As many chats as work at once already do.
+    const others = Array.from({ length: MAX_LANES }, () => sent("task.create", { botId: "bot-1" }));
+    others.forEach(begin);
+    expect(waitsOn()).toBe("place");
+    e.command("turn.end", { turnId: others[0], status: "finished" });
+    expect(waitsOn()).toBe("start");
+    // Answered, it goes ahead of the run again.
+    const { messageId } = e.record.view((state) => state.turn(String(held)))!;
+    e.command("queued.send-with", { messageId, subscriptionId: "claude" });
+    expect(waitsOn()).toBe("work");
+    begin(held);
+    expect(waitsOn()).toBe("work");
+    e.command("turn.end", { turnId: held, status: "finished" });
+    expect(waitsOn()).toBe("start");
+    begin(run);
+    expect(waitsOn()).toBeUndefined();
   });
 
   it("new-task makes a task each run", async () => {

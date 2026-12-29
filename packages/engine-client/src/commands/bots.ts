@@ -116,7 +116,7 @@ type FileEntry = {
   hash: string | null;
   /** Not there from an older engine. */
   changedAt?: number;
-};
+} & Pick<MemoryFile, "broughtFrom" | "broughtAt">;
 
 /** The job a `SOUL.md` holds: none without the file, or with only blank text in it. */
 const jobOf = ({ text, hash }: BotFile) =>
@@ -525,7 +525,11 @@ export const BOT_COMMANDS = {
     };
     const memory: MemoryFile[] = files
       .filter((file) => isNote(file.name))
-      .map(({ name, hash, changedAt }) => ({ path: name, hash, modifiedAt: changedAt ?? null }));
+      .map(({ name, hash, changedAt, broughtFrom, broughtAt }) => ({
+        ...{ path: name, hash, modifiedAt: changedAt ?? null },
+        ...(broughtFrom !== undefined && { broughtFrom }),
+        ...(broughtAt !== undefined && { broughtAt }),
+      }));
     return { files: memory, notesError: null, truncated: false };
   },
   async listMemoryItems(command, { client }) {

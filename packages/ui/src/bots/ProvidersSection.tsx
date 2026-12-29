@@ -17,6 +17,7 @@ import type {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { composing } from "../held-keys.ts";
 import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
@@ -515,6 +516,7 @@ export function useProvidersSection({
                   setError(null);
                 }}
                 onKeyDown={(event) => {
+                  if (composing(event)) return;
                   if (event.key === "Enter") void add();
                 }}
               />
@@ -668,6 +670,7 @@ export function useProvidersSection({
               autoFocus
               onChange={(event) => setName(event.target.value)}
               onKeyDown={(event) => {
+                if (composing(event)) return;
                 if (event.key === "Enter") void rename();
                 if (event.key === "Escape") {
                   event.preventDefault();
