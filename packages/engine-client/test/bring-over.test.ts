@@ -237,6 +237,58 @@ describe("bringing bots over through the client", () => {
     expect(left.map((bot) => bot.id)).toEqual([scout]);
   });
 
+  it("#7246: Undo leaves a new bot with the imported bot's id, even from the same source", async () => {
+    const { me, home, importId, result } = await broughtOver();
+    const { source, botId } = result.bots[0]!;
+    if (botId === null) throw new Error("Missing imported bot");
+    const other = await peer(me.sockets[0]!.requested);
+    await until(other.client, () => other.client.bot(botId)?.status === "ready");
+    for (const again of [false, true]) {
+      await other.client.command("bot.remove", { botId });
+      await until(other.client, () => other.client.bot(botId)?.status === "removed");
+      await other.client.command("bot.purge", { botId });
+      await until(other.client, () => other.client.bot(botId) === undefined);
+      if (again) {
+        await other.apply({ type: "importStart", home, bots: [source], agent: "codex" });
+        await until(other.client, (state) => state.engineImport === undefined);
+      } else {
+        await other.client.command("bot.create", {
+          name: "Pebble",
+          job: "New job",
+          agent: "codex",
+        });
+      }
+      await until(other.client, () => other.client.bot(botId)?.status === "ready");
+      const sequence = other.client.bot(botId)?.botSequence;
+      await until(me.client, () => me.client.bot(botId)?.botSequence === sequence);
+      expect(await me.apply({ type: "importUndo", importId, sources: [source] })).toEqual({
+        removed: 1,
+        notRemoved: 0,
+        unsure: 0,
+      });
+      expect(me.sockets[0]!.sent.some((frame) => frame.kind === "bot.remove")).toBe(false);
+      expect(me.client.bot(botId)?.status).toBe("ready");
+    }
+  });
+
+  it("#7246: an older engine stops Undo without a removal by id alone", async () => {
+    const { me, importId, result } = await broughtOver();
+    const older = await peer(me.sockets[0]!.requested, {
+      rewrite(frame) {
+        if (frame.kind === "import.undo.bot") frame.kind = "import.unknown";
+      },
+    });
+    const sources = result.bots.map((bot) => bot.source);
+    await until(older.client, (state) => state.bots.length === 2);
+    expect(await older.apply({ type: "importUndo", importId, sources })).toEqual({
+      removed: 0,
+      notRemoved: 2,
+      unsure: 0,
+    });
+    expect(older.client.state.bots).toHaveLength(2);
+    expect(older.sockets[0]!.sent.some((frame) => frame.kind === "bot.remove")).toBe(false);
+  });
+
   it("Undo of a later run that only added chats removes those it can and leaves the bot", async () => {
     const { me, pebble, titles, earlier, path, later, second } = await addedLater();
     // One more message in "Seven" since, which a third run brings into its chat here.
@@ -487,7 +539,7 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     me.client.stop();
     expect(await undo).toEqual(said);
     const sent = me.sockets.flatMap((socket) => socket.sent);
-    expect(sent.filter((frame) => frame.kind === "bot.remove")).toHaveLength(1);
+    expect(sent.filter((frame) => frame.kind === "import.undo.bot")).toHaveLength(1);
   });
 
   it.each([
@@ -729,7 +781,9 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     const { me, importId, result } = await broughtOver();
     const sources = result.bots.map((bot) => bot.source);
     const removes = () =>
-      me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === "bot.remove");
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.kind === "import.undo.bot");
     // The first removal's answer is held, and the viewer goes meanwhile.
     me.hold.when = (frame) => frame.t === "result";
     const undo = me.apply({

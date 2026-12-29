@@ -80,6 +80,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "app.access.set": "manage",
   "import.start": "manage",
   "import.stop": "manage",
+  "import.undo.bot": "manage",
   "import.undo.task": "manage",
   "subscription.add": "manage",
   "subscription.rename": "manage",

@@ -1,12 +1,19 @@
 // Imports in the record. One row per import, with its counts. Each bot, task and message it
 // brings over carries the source id it came from, and `imported_files` keeps the hash of each
-// file as it was copied, so a second run adds only what is new. Only `import.start` and
-// `import.stop` are on the wire; the rest are the import's own, written by its effect.
+// file as it was copied, so a second run adds only what is new.
 import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import { checkLabel, checkPicture } from "../bots/bot.ts";
-import { botWorkWaitingSql, createBot, namedOther, pictureInput, WORKING } from "../bots/record.ts";
+import { hashText } from "../bots/files.ts";
+import {
+  botWorkWaitingSql,
+  createBot,
+  namedOther,
+  pictureInput,
+  removal,
+  WORKING,
+} from "../bots/record.ts";
 import { importChoice, isHere } from "../bots/reviewed.ts";
 import { othersWrote } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
@@ -256,6 +263,9 @@ export type LeftItem = { code: string; where: string; count?: number };
 /** The id of a commit of an import's own work: what it did is found in the log by it. */
 export const importCommandId = (importId: string, key: string): string =>
   `${REPORT_ID_PREFIX}import:${importId}:${key}`;
+
+/** The key of the receipt Undo checks, even after the import's events have gone. */
+export const importBotKey = (source: string): string => `bot:${hashText(source)}`;
 
 /**
  * An import as recorded. Of `bots`, the first `progress.bots.done` are finished. Once it ended
@@ -810,6 +820,30 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     if (row?.status !== "running") return { refused: "That import is not running." };
     if (row.stopRequested) return NOTHING;
     return { events: [{ kind: "import.stopping", payload: { importId } }], effects: [] };
+  },
+
+  /** A later bot can have both the same id and the same source, even in the same clock tick. */
+  "import.undo.bot"(state, command) {
+    const { importId, botId } = command.payload;
+    const run = typeof importId === "string" ? state.importRow(importId) : undefined;
+    if (run === undefined) return { refused: "No such import." };
+    if (run.status === "running") return { refused: "That import is still running." };
+    const made = run.bots.find((bot) => bot.made && bot.botId === botId);
+    if (typeof botId !== "string" || made === undefined)
+      return { refused: "That import made no such bot." };
+    const bot = state.bot(botId);
+    if (bot === undefined || bot.status === "removed") return NOTHING;
+    const receipt = state.receipt(importCommandId(run.id, importBotKey(made.source)));
+    if (receipt?.kind !== "import.bot" || receipt.status !== "accepted" || receipt.made[0] !== botId)
+      return { refused: "That import made no such bot." };
+    if (
+      bot.createdAt !== receipt.acceptedAt ||
+      bot.botSequence > receipt.resultSequence ||
+      state.botOfSource(made.source) !== botId
+    )
+      return NOTHING;
+    if (state.botTurnRunning(botId)) return { refused: WORKING };
+    return removal(bot, command.at);
   },
 
   /**

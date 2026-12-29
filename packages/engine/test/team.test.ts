@@ -1779,6 +1779,7 @@ describe("#3617: what each role may ask for", () => {
       ["command", "import.start"],
       ["command", "import.stop"],
       ["command", "import.settle"],
+      ["command", "import.undo.bot"],
       ["command", "import.undo.task"],
       ["read", "import.homes"],
       ["read", "import.preview"],
