@@ -104,6 +104,15 @@ for (const [size, theme] of [
       await shot(page, "new-bot");
       await name.fill("Willow");
       await page.keyboard.press("Escape");
+      // Something is changed: it asks first, starting on the answer that keeps it.
+      const question = page.getByRole("alertdialog", { name: "Discard changes?" });
+      await expect(question.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await shot(page, "discard");
+      await page.keyboard.press("Escape");
+      await expect(question).toHaveCount(0);
+      await expect(name).toHaveValue("Willow");
+      await page.keyboard.press("Escape");
+      await question.getByRole("button", { name: "Discard" }).click();
       await expect(newBot(page)).toHaveCount(0);
       await expect(cardOf(page).getByRole("heading")).toHaveText("New bot: Maple");
       // Opened again, it is the bot's suggestion again.

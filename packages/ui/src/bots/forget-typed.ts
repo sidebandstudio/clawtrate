@@ -1,7 +1,15 @@
 // What was typed for a bot or a computer and not sent or saved goes with it: the message drafts of its
-// tasks, its answers and notes, and what was typed on the pages of its Settings.
+// tasks, its answers and notes, what was typed on the pages of its Settings, and a computer's app entries.
 import { mainTaskKey, type Bot, type BotHome } from "@clawtrate/core";
-import { draftKeys, forgetWords, readDraft, unkeptDrafts, writeDraft } from "../kept-drafts.ts";
+import {
+  draftKeys,
+  forgetAppWrites,
+  forgetWords,
+  readDraft,
+  unkeptDrafts,
+  writeDraft,
+} from "../kept-drafts.ts";
+import { forgetSheets } from "../kept-sheets.ts";
 import { forgetInstructions, forgetInstructionsOf } from "./Instructions.tsx";
 import { botsTypedFor, forgetPageDrafts } from "./page-drafts.ts";
 
@@ -94,4 +102,6 @@ export function forgetComputer(engineId: string | null): void {
   if (engineId === null) return;
   forgetWords(engineId);
   forgetInstructionsOf(engineId);
+  forgetAppWrites(engineId);
+  forgetSheets(engineId);
 }

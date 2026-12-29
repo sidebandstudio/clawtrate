@@ -1788,12 +1788,28 @@ export function transcriptOf(
       ? { earlierLimit: true as const }
       : {}),
     live: active === undefined ? null : { runId: active.id, text: active.text },
+    ...runningOn(record.turns),
     linkedRuns: {},
     interSession: sf.incoming,
     mcpTools: NO_MCP_TOOLS,
     reactions: sf.reactions,
     loadedAt,
     ...callsOf(held.calls),
+  };
+}
+
+/** What the turn that runs now is on, as it began (`Transcript.running`); none while none runs. */
+function runningOn(turns: readonly Turn[]): Pick<Transcript, "running"> {
+  const turn = turns.findLast(({ status }) => status === "running");
+  if (turn === undefined) return {};
+  const { id, subscriptionId, worksOn, fast } = turn;
+  return {
+    running: {
+      runId: id,
+      ...(subscriptionId && { subscription: subscriptionId }),
+      ...(worksOn !== undefined && { worksOn }),
+      ...(fast !== undefined && { fast }),
+    },
   };
 }
 

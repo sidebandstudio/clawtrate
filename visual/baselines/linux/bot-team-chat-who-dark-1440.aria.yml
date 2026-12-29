@@ -26,8 +26,8 @@
               - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
               - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
             - listitem:
-              - button "Otto, Marlow and Pip"
-              - button "Settle Otto, Marlow and Pip"
+              - button "Real estate"
+              - button "Settle Real estate"
             - listitem:
               - button "Weekly backup check, unread": Weekly backup check
               - button "Settle Weekly backup check"
@@ -92,6 +92,6 @@
     - status
   - button "Attach files"
   - textbox "Message Otto"
-  - button "Send" [disabled]
+  - button "Send to Otto" [disabled]
   - status: Stopped
 - status

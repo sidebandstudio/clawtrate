@@ -192,6 +192,15 @@ describe("a named subscription's sign-in", () => {
       code: "pasted",
       profileId: "claude:w",
     });
+    // The mark of one here (#6713); a sign-in by code has its screen's reference in place of it.
+    for (const type of ["signInAgent", "stopAgentSignIn"] as const) {
+      const here = { type, agent: "claude", attempt: "one" } as const;
+      expect(parseBridgeCommand(here)).toEqual(here);
+      expect(parseBridgeCommand({ ...here, away: true })).toEqual({
+        ...{ type, agent: "claude", away: true },
+      });
+      expect(() => parseBridgeCommand({ ...here, attempt: "" })).toThrow("sign-in attempt");
+    }
     // Without one, the agent's own, as before.
     expect(parseBridgeCommand({ type: "signInAgent", agent: "claude" })).toEqual({
       type: "signInAgent",

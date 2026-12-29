@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import type * as fs from "node:fs";
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
-import { previewInChrome } from "../src/tools/page-preview.ts";
+import { inTab, previewInChrome } from "../src/tools/page-preview.ts";
 
 const spawn = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", () => ({ spawn }));
@@ -110,6 +110,38 @@ for (const [platform, own] of [
   });
 }
 
+for (const [browser, platform, path, own] of [
+  ["Chrome", "darwin", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", true],
+  ["Chromium", "darwin", "/Applications/Chromium.app/Contents/MacOS/Chromium", true],
+  ["Edge", "darwin", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", true],
+  ["Chrome", "linux", "/usr/bin/google-chrome", false],
+  ["Chrome", "win32", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", false],
+] as const) {
+  it(`#6991: a preview in ${browser} on ${platform} ${own ? "starts it without a copy of its own app" : "turns off none of its features"}`, async ({
+    onTestFinished,
+  }) => {
+    spawn.mockReset();
+    spawn.mockImplementation(() => {
+      throw new Error("no browser");
+    });
+    vi.stubGlobal("process", Object.create(process, { platform: { value: platform } }));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const look = { width: 360, height: 960, dark: true };
+    await expect(
+      inTab(path, look, new AbortController().signal, async () => undefined),
+    ).rejects.toThrow("Could not capture the page");
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(spawn.mock.calls[0]![0]).toBe(path);
+    const switches: string[] = spawn.mock.calls[0]![1];
+    expect(switches.filter((name) => name.startsWith("--disable-features"))).toEqual(
+      own ? ["--disable-features=MacAppCodeSignClone"] : [],
+    );
+    expect(switches).not.toContain("--no-sandbox");
+  });
+}
+
 it("#3202: a failed preview identifies both browser failures without exposing the page", async ({
   onTestFinished,
 }) => {
@@ -146,7 +178,8 @@ it("#3202: a failed preview identifies both browser failures without exposing th
     previewInChrome("() => ({})", page, new AbortController().signal),
   ).rejects.toMatchObject({
     name: "ToolRefusal",
-    message: "The temporary browser crashed twice while capturing the page. Nothing was published.",
+    message:
+      "The temporary browser crashed while capturing the page, and a fresh one could not finish it. Nothing was published.",
     cause: {
       message:
         "Target.setDiscoverTargets: browser exited (SIGTRAP). Target.createTarget: command rejected.",

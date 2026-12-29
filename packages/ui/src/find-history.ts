@@ -1,4 +1,6 @@
 import type { BridgeCommand, Transcript, TranscriptItem } from "@clawtrate/core";
+import { codeExcerpt } from "./work/code-lines.ts";
+import { foldCase } from "./work/reader-find.ts";
 
 type Page = Pick<
   Transcript,
@@ -55,6 +57,18 @@ export function searchEarlier(read: () => Promise<void>, failed: () => void) {
     cancelled = true;
     clearTimeout(timer);
   };
+}
+
+/** How often `needle` is in the lines of a block of code that are still behind Show all. */
+export function foldedMatches(text: string, needle: string): number {
+  const query = foldCase(needle);
+  if (!query) return 0;
+  // The cut is between two lines, and no match runs from one into the next.
+  const hidden = foldCase(text.slice(codeExcerpt(text, false).source.length));
+  let count = 0;
+  for (let at = hidden.indexOf(query); at >= 0; at = hidden.indexOf(query, at + query.length))
+    count++;
+  return count;
 }
 
 /** Keep the same occurrence in the same message when older matches are inserted ahead of it. */

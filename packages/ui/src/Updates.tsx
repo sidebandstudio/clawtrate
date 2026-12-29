@@ -466,6 +466,7 @@ export function useEngineResult(open: boolean): EngineResult | null {
  * The engine's own update, in the title bar's panel and in Settings › Updates: where it stands and
  * what can be done. `quiet` beside the app's own filled button, as a card has one (rule 9).
  * `offered`: only where `updateOffered`, under a line that says why it has to be updated.
+ * `onHide`: a choice here closes the panel it is in.
  */
 export function EngineUpdate({
   engine,
@@ -473,12 +474,14 @@ export function EngineUpdate({
   offered = false,
   visible = true,
   result = null,
+  onHide,
 }: {
   engine: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
   quiet?: boolean;
   offered?: boolean;
   visible?: boolean;
   result?: EngineResult | null;
+  onHide?: () => void;
 }) {
   const state = useClawtrateState();
   const bridge = useBridge();
@@ -558,8 +561,10 @@ export function EngineUpdate({
                   if (
                     send === "dismiss" ||
                     (send === "update" && !pointerChoice && workingBots(state))
-                  )
+                  ) {
+                    onHide?.();
                     event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
+                  }
                   void bridge
                     .invoke(
                       send === "dismiss"

@@ -1,4 +1,12 @@
-import { existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, join } from "node:path";
 import type {
   CanUseTool,
@@ -6,7 +14,7 @@ import type {
   PermissionResult,
   PermissionUpdate,
 } from "@anthropic-ai/claude-agent-sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { AgentEvent, RequestEvent } from "../../src/index.ts";
 import {
@@ -22,6 +30,7 @@ import {
 } from "../../src/claude/asks.ts";
 import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
 import { OpenWork } from "../../src/settle.ts";
+import type { Reach } from "../../src/there.ts";
 import { codexFolder } from "../codex-folder.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
@@ -80,9 +89,15 @@ async function decided(
   more: { readonly title?: string; readonly displayName?: string } = {},
 ): Promise<"allowed" | RequestEvent> {
   const result = asks.decide("turn-1", toolName, input, options(n, more));
-  const raised = events.find(
-    (event): event is RequestEvent => event.type === "request" && event.id === `tool-${n}`,
-  );
+  const shown = () =>
+    events.find(
+      (event): event is RequestEvent => event.type === "request" && event.id === `tool-${n}`,
+    );
+  let over = false;
+  void result.finally(() => (over = true));
+  // A card that names the place it reads is up once that was looked at.
+  while (shown() === undefined && !over) await new Promise((next) => setImmediate(next));
+  const raised = shown();
   if (raised !== undefined) {
     asks.answer(raised.id, { optionId: "decline" });
     expect(await result).toMatchObject({ behavior: "deny" });
@@ -984,7 +999,7 @@ describe("the hook before each tool is used, when asking", () => {
     expect(await read(join(at, "notes"), up)).toEqual({});
     // The callback isn't told the folder: it goes by what the hook of the same call was told.
     const asked = asks.decide("turn-1", "Read", up, options(1));
-    asks.answer("tool-1", { optionId: "allow_once" });
+    await vi.waitFor(() => asks.answer("tool-1", { optionId: "allow_once" }), { interval: 1 });
     expect(await asked).toMatchObject({ behavior: "allow" });
     expect(await read(join(at, ".."), { file_path: "engine.db" })).toEqual(
       refusedWith(OUTSIDE_FOLDER),
@@ -1841,5 +1856,183 @@ describe("a bot that asks first can't change its own settings files, whichever a
     expect(await ruled.beforeTool("turn-1", mcp)).toMatchObject({
       hookSpecificOutput: { permissionDecision: "deny" },
     });
+  });
+});
+
+describe("#5833: the one place a call reads or searches, on its card", () => {
+  /** A bot's folder and a user's home beside it, with a file and a folder of notes there. */
+  const places = () => {
+    const root = realpathSync(tempDir("claude-places-"));
+    const [folder, home] = [join(root, "bot-1"), join(root, "sam")];
+    mkdirSync(folder);
+    mkdirSync(join(home, "Documents", "Invoices"), { recursive: true });
+    writeFileSync(join(home, "Documents", "june.pdf"), "june");
+    return { root, folder, home, documents: join(home, "Documents") };
+  };
+  const bot = ({ folder, home }: { folder: string; home: string }, reach?: Reach) => {
+    const events: AgentEvent[] = [];
+    const emit = (event: AgentEvent) => events.push(event);
+    const asks = new Asks(
+      ...([emit, true, undefined, folder, undefined, undefined, undefined, false, false] as const),
+      ...([[], undefined, false, home, reach] as const),
+    );
+    return { asks, events };
+  };
+  const asking = (at: { folder: string; home: string }) => {
+    const { asks, events } = bot(at);
+    let n = 0;
+    return async (tool: string, input: Record<string, unknown>) =>
+      (await decided(asks, events, ++n, tool, input)) as RequestEvent;
+  };
+  const JUNE = { name: "june.pdf", folder: join("~", "Documents") };
+
+  it("#5833: names a file by its name and its folder, from the user's own, and asks as before", async () => {
+    const at = places();
+    const file_path = join(at.documents, "june.pdf");
+    expect(await asking(at)("Read", { file_path })).toMatchObject({
+      prompt: `Read: ${file_path}`,
+      options: [{ id: "allow_once" }, { id: "decline" }],
+      action: { kind: "tool", tool: "Read", exact: true, place: { ...JUNE, asGiven: true } },
+    });
+    const elsewhere = await asking(at)("Read", { file_path: join(at.root, "plan.md") });
+    expect(elsewhere.action?.place).toEqual({ name: "plan.md", folder: at.root, asGiven: true });
+  });
+
+  it("#5833: names the folder a search is in, for a pattern of names alone", async () => {
+    const at = places();
+    const ask = asking(at);
+    const path = join(at.documents, "Invoices");
+    const place = { name: "Invoices", folder: join("~", "Documents"), search: true, asGiven: true };
+    expect((await ask("Grep", { pattern: "../total", path })).action?.place).toEqual(place);
+    for (const pattern of ["*.pdf", "**/*.pdf", "june*"])
+      expect((await ask("Glob", { pattern, path })).action?.place, pattern).toEqual(place);
+    // Each of these can lead on from the folder, or to several.
+    for (const pattern of [
+      "../*",
+      "/etc/*",
+      "~/*",
+      "2026/*",
+      "{a,../b}/*",
+      "[a]*",
+      "**/../*",
+      "..",
+    ])
+      expect((await ask("Glob", { pattern, path })).action, pattern).not.toHaveProperty("place");
+    for (const [tool, input] of [
+      ["Grep", { pattern: "total" }],
+      ["Glob", { pattern: "*.pdf" }],
+      ["LSP", { filePath: join(at.documents, "june.pdf") }],
+      ["WebFetch", { url: "https://example.com/june.pdf" }],
+    ] as const)
+      expect((await ask(tool, input)).action, tool).not.toHaveProperty("place");
+  });
+
+  it("#5833: names what a link leads to, and where that is, never the link", async () => {
+    const at = places();
+    const ask = asking(at);
+    mkdirSync(join(at.home, "keys"));
+    writeFileSync(join(at.home, "keys", "secret.txt"), "s");
+    symlinkSync(join(at.home, "keys", "secret.txt"), join(at.folder, "june.pdf"));
+    symlinkSync(join(at.home, "keys"), join(at.folder, "notes"));
+    const secret = { name: "secret.txt", folder: join("~", "keys") };
+    for (const path of ["june.pdf", join("notes", "secret.txt")])
+      expect((await ask("Read", { file_path: join(at.folder, path) })).action?.place, path).toEqual(
+        secret,
+      );
+    const search = await ask("Grep", { pattern: "a", path: join(at.folder, "notes") });
+    expect(search.action?.place).toEqual({ name: "keys", folder: "~", search: true });
+    // A ".." after a link: the system takes it from where the link leads, the text from before it.
+    const up = `${join(at.folder, "notes")}/../june.pdf`;
+    expect((await ask("Read", { file_path: up })).action).not.toHaveProperty("place");
+    // With no link on the way, both are one place.
+    const plain = `${at.documents}/Invoices/../june.pdf`;
+    expect((await ask("Read", { file_path: plain })).action?.place).toEqual(JUNE);
+  });
+
+  it("#5833: names no path that can't be told, or that wouldn't show as it is", async () => {
+    const at = places();
+    const ask = asking(at);
+    const { documents } = at;
+    for (const file_path of [
+      "~/Documents/june.pdf",
+      // From which folder isn't known.
+      "june.pdf",
+      ` ${join(documents, "june.pdf")}`,
+      `${join(documents, "june.pdf")} `,
+      join(documents, "june\u202efdp.exe"),
+      join(documents, "june\u200b.pdf"),
+      join(documents, "june\u3164.pdf"),
+      join(documents, "june\u2800.pdf"),
+      join(documents, "june.pdf  .exe"),
+      join(documents, "june\n.pdf"),
+      join(documents, "\u05d0\u05d1.pdf"),
+      join(documents, "\u0627\u0628", "june.pdf"),
+      join(documents, ...Array.from({ length: 20 }, () => "a".repeat(100)), "june.pdf"),
+      "",
+      "/",
+      // The user's own folder has their name.
+      at.home,
+      at.home.toUpperCase(),
+      7,
+    ])
+      expect((await ask("Read", { file_path })).action, String(file_path)).not.toHaveProperty(
+        "place",
+      );
+  });
+
+  it("#5833: a file at a path that only ends like the one given isn't said to be it", async () => {
+    const at = places();
+    mkdirSync(join(at.root, "copies"));
+    symlinkSync(at.documents, join(at.root, "copies", "Documents"));
+    const file_path = join(at.root, "copies", "Documents", "june.pdf");
+    expect((await asking(at)("Read", { file_path })).action?.place).toEqual(JUNE);
+  });
+
+  it("#5833: a disk that doesn't answer holds up only that card, briefly, which keeps its title", async () => {
+    const at = places();
+    let answers = () => {};
+    const off = new Promise<{ entry: undefined }>((resolve) => {
+      answers = () => resolve({ entry: undefined });
+    });
+    let looked = 0;
+    const look = () => {
+      looked += 1;
+      return off;
+    };
+    const { asks, events } = bot(at, { look, ms: 40 });
+    const file_path = join(at.documents, "june.pdf");
+    const from = performance.now();
+    const waits = decided(asks, events, 1, "Read", { file_path });
+    // Another call's card is up while the look goes on.
+    expect(await decided(asks, events, 2, "Bash", { command: "date" })).toMatchObject({
+      prompt: "date",
+    });
+    expect(events.some((event) => event.type === "request" && event.id === "tool-1")).toBe(false);
+    expect((await waits) as RequestEvent).toMatchObject({
+      prompt: `Read: ${file_path}`,
+      action: { kind: "tool", tool: "Read", exact: true },
+    });
+    // The next card doesn't take another of the few threads that look.
+    const next = (await decided(asks, events, 3, "Read", { file_path })) as RequestEvent;
+    expect(next.action).not.toHaveProperty("place");
+    expect(looked).toBe(1);
+    expect(performance.now() - from).toBeGreaterThanOrEqual(75);
+    answers();
+  });
+
+  it("#5833: a turn that ends while its file is looked at leaves no card open", async () => {
+    const at = places();
+    let answers = () => {};
+    const slow = new Promise<{ entry: undefined }>((resolve) => {
+      answers = () => resolve({ entry: undefined });
+    });
+    const { asks, events } = bot(at, { look: () => slow, ms: 5_000 });
+    const file_path = join(at.documents, "june.pdf");
+    const asked = asks.decide("turn-1", "Read", { file_path }, options(1));
+    await Promise.resolve();
+    asks.forget("turn-1");
+    answers();
+    expect(await asked).toMatchObject({ behavior: "deny" });
+    expect(events).toEqual([]);
   });
 });

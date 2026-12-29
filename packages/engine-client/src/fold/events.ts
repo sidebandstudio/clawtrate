@@ -269,8 +269,11 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
   };
 }
 
-/** The word for what a turn runs on (`Turn.runsOn`), when the engine gives it. */
-const runsOnOf = ({ runsOn }: Payload) => (typeof runsOn === "string" ? { runsOn } : {});
+/** The word for what a turn runs on (`Turn.runsOn`) and its speed, when the engine gives them. */
+const runsOnOf = ({ runsOn, fast }: Payload) => ({
+  ...(typeof runsOn === "string" && { runsOn }),
+  ...(typeof fast === "boolean" && { fast }),
+});
 
 /** A waiting turn that no longer asks where to go. */
 function asksNoMore({ meantFor: _, ...turn }: Turn): Turn {
@@ -358,6 +361,9 @@ const retryNow = (record: TaskRecord, { payload }: StoredEvent, now: Partial<Tur
   editTurn(record, text(payload, "turnId"), (turn) =>
     turn.retry === undefined ? turn : { ...turn, retry: { ...turn.retry, ...now } },
   );
+
+const deliveryIn = ({ payload }: StoredEvent) =>
+  payload.delivery as NonNullable<AgentRequest["delivery"]>;
 
 const editRequest = (
   record: TaskRecord,
@@ -903,7 +909,13 @@ export const PROJECT: Record<string, Projector> = {
   "turn.ended"(record, event) {
     const { payload } = event;
     const turnId = text(payload, "turnId");
-    const over = ({ ranModel: _model, ranEffort: _effort, runsOn: _on, ...turn }: Turn) => turn;
+    const over = ({
+      ranModel: _model,
+      ranEffort: _effort,
+      runsOn: _on,
+      fast: _fast,
+      ...turn
+    }: Turn) => turn;
     const ended = editTurn(record, turnId, (turn) => ({
       ...over(asksNoMore(turn)),
       status: payload.status as Turn["status"],
@@ -919,7 +931,11 @@ export const PROJECT: Record<string, Projector> = {
         ? { failureDetail: payload.failureDetail }
         : {}),
       ...ranOn(payload, turn),
-      ...runReport(payload.ranModel, payload.ranEffort),
+      ...runReport(
+        payload.ranModel,
+        payload.ranEffort,
+        ranOn(payload, turn).subscriptionId !== undefined,
+      ),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,
       ...recoveryBy(payload, turn),
@@ -977,6 +993,9 @@ export const PROJECT: Record<string, Projector> = {
     retryNow(record, event, {
       state: "cancelled",
       why: text(event.payload, "why") as RetryWhy,
+      ...(event.payload.week !== undefined && {
+        week: event.payload.week as NonNullable<TurnRetry["week"]>,
+      }),
     }),
   "turn.cancelled"(record, event) {
     const turnId = text(event.payload, "turnId");
@@ -1232,6 +1251,9 @@ export const PROJECT: Record<string, Projector> = {
           ? { t3Code: payload.t3Code }
           : {}),
         ...(Array.isArray(payload.files) ? { files: payload.files as AskedFile[] } : {}),
+        ...(payload.routineTarget === "one-task" || payload.routineTarget === "new-task"
+          ? { routineTarget: payload.routineTarget }
+          : {}),
         ...(payload.toBot == null
           ? {}
           : { toBot: payload.toBot as NonNullable<AgentRequest["toBot"]> }),
@@ -1280,10 +1302,20 @@ export const PROJECT: Record<string, Projector> = {
       status: "answered",
       answer: event.payload.answer,
       answeredAt: event.occurredAt,
+      ...(event.payload.delivery !== undefined && { delivery: deliveryIn(event) }),
       ...(event.payload.answeredBy != null && {
         answeredBy: event.payload.answeredBy as NonNullable<AgentRequest["answeredBy"]>,
       }),
     })),
+  /** What became of a private answer. `reopened`: its program never got it, so it is asked again. */
+  "request.delivery": (record, event) =>
+    editRequest(record, event.payload, (request) => {
+      const delivery = deliveryIn(event);
+      if (event.payload.reopened !== true || request.status !== "answered")
+        return { ...request, delivery };
+      const { answeredAt: _, answeredBy: __, ...open } = request;
+      return { ...open, status: "open", answer: null, delivery };
+    }),
   "request.closed": (record, event) =>
     editRequest(record, event.payload, (request) =>
       request.status === "open" || request.status === "answered"
