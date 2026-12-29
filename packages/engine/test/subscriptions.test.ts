@@ -510,7 +510,7 @@ describe("subscriptions in the record", () => {
     create("Bob", work);
     create("Cy");
     await worker.drain();
-    // A removed bot on it moves with the rest.
+    // A removed bot moves with the rest, but only the bot still listed needs a choice.
     commit(record, "bot.remove", { botId: "bob" });
     await worker.drain();
     const on = () =>
@@ -518,7 +518,7 @@ describe("subscriptions in the record", () => {
     const remove = (subscriptionId: string, moveBotsTo?: unknown) =>
       commit(record, "subscription.remove", { subscriptionId, moveBotsTo });
 
-    expect(refusal(remove(work))).toBe("These bots run on it: Ada, Bob. Move them first.");
+    expect(refusal(remove(work))).toBe("These bots run on it: Ada. Move them first.");
     expect(refusal(remove(work, work))).toBe(
       "Its bots can't move to the subscription being removed.",
     );
