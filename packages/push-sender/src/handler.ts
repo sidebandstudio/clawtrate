@@ -132,7 +132,7 @@ export function createHandler(options: HandlerOptions): Handler {
   const { store, apns, now = Date.now, log = () => {} } = options;
   const clientReads = windowLimit(20, PUSH_WINDOW_MS, now, 10_000);
   const reads = windowLimit(10, PUSH_WINDOW_MS, now);
-  const refreshes = windowLimit(2, PUSH_WINDOW_MS, now);
+  const refreshes = windowLimit(4, PUSH_WINDOW_MS, now);
   const starts = windowLimit(10, REGISTER_WINDOW_MS, now);
   const urgent = windowLimit(10, REGISTER_WINDOW_MS, now);
   const pushLimit = windowLimit(PUSHES_PER_ADDRESS, PUSH_WINDOW_MS, now);
@@ -184,7 +184,7 @@ export function createHandler(options: HandlerOptions): Handler {
     if (store.find(address)?.purpose !== "widgets") return answer(410);
     if (!reads(address)) return answer(429);
     const sealed = store.widgets(address);
-    return sealed === undefined ? answer(204) : answer(200, { sealed });
+    return sealed.length === 0 ? answer(204) : answer(200, { sealed });
   };
 
   const push = async (request: Request): Promise<Response> => {
@@ -201,7 +201,8 @@ export function createHandler(options: HandlerOptions): Handler {
     if (purpose === "widgets") {
       const { sealed } = body;
       if (
-        Object.keys(body).some((key) => key !== "address" && key !== "sealed") ||
+        Object.keys(body).some((key) => !["address", "engineId", "sealed"].includes(key)) ||
+        !printable(engineId, MAX_ID_CHARS) ||
         (sealed !== undefined &&
           (typeof sealed !== "string" ||
             !sealed.length ||
@@ -210,7 +211,7 @@ export function createHandler(options: HandlerOptions): Handler {
       )
         return answer(400);
       if (!refreshes(address)) return answer(429);
-      if (sealed !== undefined) store.keep(address, sealed);
+      if (sealed !== undefined) store.keep(address, engineId, sealed);
       sent = await apns.send(
         token,
         environment,

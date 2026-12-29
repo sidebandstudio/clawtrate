@@ -1013,7 +1013,11 @@ describe("notifications to a closed device", () => {
     await sender.received(1);
     const open = (index: number) => {
       const body = parsed(sender)[index]!;
-      expect(body).toEqual({ address: "mine-widgets", sealed: expect.any(String) });
+      expect(body).toEqual({
+        address: "mine-widgets",
+        engineId: expect.any(String),
+        sealed: expect.any(String),
+      });
       return JSON.parse(own.open(body.sealed!)).widgets;
     };
     update.widget = open(0)[0].id;
@@ -1504,7 +1508,7 @@ describe("notifications to a closed device", () => {
 
   it("#7457: a closed phone hears which bots work once a run has lasted, and that it ended, not of a short one", async () => {
     const sender = await standInSender();
-    const { engine, me, clock } = await engineWith([[HOLD, HOLD, HOLD]], {
+    const { engine, me, clock } = await engineWith([[HOLD, HOLD, HOLD, HOLD]], {
       pushUrl: sender.url,
     });
     const { taskId } = await botAndTask(me);
@@ -1551,6 +1555,18 @@ describe("notifications to a closed device", () => {
     await stop(long);
     clock.advance(60_000);
     expect(await working(3)).toEqual([]);
+    // Heard from, so the clock's next minute doesn't end this connection as a quiet one.
+    await ask(me, "read", "devices.list");
+    clock.advance(60_000);
+
+    // The app showed this one before it closed, though no list ever named it.
+    const again = await connect(engine.port);
+    again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: phone.token });
+    expect(await again.next()).toMatchObject({ t: "welcome" });
+    const short = await run();
+    await closeDevice(me, { peer: again, id: phone.id });
+    await stop(short);
+    expect(await working(4)).toEqual([]);
   });
 
   it("#108: a long run waits for the phone to disconnect and a late token gets its end", async () => {

@@ -99,7 +99,7 @@ describe("the push sender", () => {
     const device = { token: TOKEN, environment: "production", purpose: "widgets" } as const;
     const address = store.register(device, "old")!;
     expect(address).not.toBe("old");
-    store.keep(address, "abcd");
+    store.keep(address, "engine", "abcd");
     const rollback = new DatabaseSync(path);
     try {
       rollback
@@ -111,14 +111,14 @@ describe("the push sender", () => {
         )
         .run("replacement", TOKEN, "production");
       expect(store.find("replacement")?.purpose).toBe("alerts");
-      expect(store.widgets(address)).toBe("abcd");
+      expect(store.widgets(address)).toEqual(["abcd"]);
     } finally {
       rollback.close();
     }
     const fresh = store.register(device)!;
     expect(fresh).not.toBe(address);
-    expect(store.widgets(fresh)).toBeUndefined();
-    expect(store.widgets(address)).toBeUndefined();
+    expect(store.widgets(fresh)).toEqual([]);
+    expect(store.widgets(address)).toEqual([]);
     expect(store.find("replacement")?.purpose).toBe("alerts");
   });
 
@@ -128,13 +128,13 @@ describe("the push sender", () => {
     const addresses = Array.from({ length: 1025 }, (_, n) =>
       store.register({ token: String(n), environment: "production", purpose: "widgets" })!,
     );
-    for (const address of addresses.slice(0, -1)) store.keep(address, "abcd");
-    store.keep(addresses[0]!, "updated");
-    store.keep(addresses.at(-1)!, "last");
-    expect(store.widgets(addresses[1]!)).toBeUndefined();
-    expect(store.widgets(addresses[0]!)).toBe("updated");
-    expect(store.widgets(addresses[2]!)).toBe("abcd");
-    expect(store.widgets(addresses.at(-1)!)).toBe("last");
+    for (const address of addresses.slice(0, -1)) store.keep(address, "engine", "abcd");
+    store.keep(addresses[0]!, "engine", "updated");
+    store.keep(addresses.at(-1)!, "engine", "last");
+    expect(store.widgets(addresses[1]!)).toEqual([]);
+    expect(store.widgets(addresses[0]!)).toEqual(["updated"]);
+    expect(store.widgets(addresses[2]!)).toEqual(["abcd"]);
+    expect(store.widgets(addresses.at(-1)!)).toEqual(["last"]);
   });
 
   it("#7457: a client's widget read limit counts unknown addresses too", async () => {
@@ -153,6 +153,7 @@ describe("the push sender", () => {
     const phone = { apnsToken: TOKEN, environment: "development" };
     const address = await register({ ...phone, for: "widgets" });
     const read = () => post("/widgets", { address });
+    const engineId = "engine-1";
     const sealed = randomBytes(48 * 1024).toString("base64url");
     expect((await post("/register", { ...phone, for: "unknown" })).status).toBe(400);
     expect((await post("/widgets", {})).status).toBe(400);
@@ -160,28 +161,32 @@ describe("the push sender", () => {
     expect((await read()).status).toBe(204);
     for (const body of [
       moment(address),
-      { address, sealed: "x" },
-      { address, sealed: sealed + "AA" },
-      { address, sealed: "a/b=" },
+      { address, sealed: "abcd" },
+      { address, engineId, sealed: "x" },
+      { address, engineId, sealed: sealed + "AA" },
+      { address, engineId, sealed: "a/b=" },
     ])
       expect((await post("/", body)).status).toBe(400);
-    expect((await post("/", { address, sealed })).status).toBe(200);
-    expect(await (await read()).json()).toEqual({ sealed });
+    expect((await post("/", { address, engineId, sealed })).status).toBe(200);
+    expect(await (await read()).json()).toEqual({ sealed: [sealed] });
     expect(apnsStandIn.pushed[0]?.payload).toEqual({ aps: { "content-changed": true } });
     expect(apnsStandIn.pushed[0]?.headers).toMatchObject({
       "apns-topic": "dev.clawtrate.mobile.push-type.widgets",
       "apns-push-type": "widgets",
       "apns-priority": "5",
     });
-    expect((await post("/", { address, sealed: "abcd" })).status).toBe(200);
-    expect((await post("/", { address })).status).toBe(429);
+    expect((await post("/", { address, engineId, sealed: "abcd" })).status).toBe(200);
+    // Another computer's list stands beside it.
+    expect((await post("/", { address, engineId: "engine-2", sealed: "efgh" })).status).toBe(200);
+    expect((await post("/", { address, engineId })).status).toBe(200);
+    expect((await post("/", { address, engineId })).status).toBe(429);
     pass(PUSH_WINDOW_MS);
-    expect((await post("/", { address })).status).toBe(200);
-    expect(await (await read()).json()).toEqual({ sealed: "abcd" });
+    expect((await post("/", { address, engineId })).status).toBe(200);
+    expect(await (await read()).json()).toEqual({ sealed: ["abcd", "efgh"] });
     pass(7 * 86400_000 - PUSH_WINDOW_MS);
     expect((await read()).status).toBe(204);
     apnsStandIn.answerNext(410, "Unregistered");
-    expect((await post("/", { address, sealed })).status).toBe(410);
+    expect((await post("/", { address, engineId, sealed })).status).toBe(410);
     expect((await read()).status).toBe(410);
     expect(lines).toEqual([GONE_LINE]);
   });
