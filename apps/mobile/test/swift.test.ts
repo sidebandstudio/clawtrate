@@ -122,7 +122,7 @@ describe.runIf(process.platform === "darwin")("the iPhone app's Swift", () => {
     ).toEqual(["engine-1 Otto", "engine-2 Iris", "engine-3 nil", "engine-1 Otto", "engine-2 nil"]);
   }, 125_000);
 
-  it("#7457: a widget refresh replaces the running turns and keeps local names", () => {
+  it("#7457: a widget refresh accepts lists, skips older snapshots and keeps local names", () => {
     expect(swift("../config/widgets/ShownWidget.swift", "./fixtures/widget-working.swift")).toEqual(
       ["Updated, kept names, ended"],
     );

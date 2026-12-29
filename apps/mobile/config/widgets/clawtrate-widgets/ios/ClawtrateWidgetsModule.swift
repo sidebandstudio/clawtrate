@@ -2,6 +2,7 @@ import ActivityKit
 import ClawtrateBriefs
 import ExpoModulesCore
 import WidgetKit
+import os
 
 private typealias Run = Activity<BotActivity>
 
@@ -69,8 +70,8 @@ public final class ClawtrateWidgetsModule: Module {
       }
     }
 
-    AsyncFunction("activity") { (engineId: String, botId: String, taskId: String, turnId: String, state: String, since: Double) async throws in
-      guard #available(iOS 17, *), let state = RunState(rawValue: state) else { return }
+    AsyncFunction("activity") { (engineId: String, botId: String, taskId: String, turnId: String, state: String, since: Double) async throws -> Bool in
+      guard #available(iOS 17, *), let state = RunState(rawValue: state) else { return false }
       let attributes = BotActivity(engineId: engineId, botId: botId, taskId: taskId, turnId: turnId)
       let content = ActivityContent<BotActivity.ContentState>(state: .init(state: state, since: since), staleDate: Date().addingTimeInterval(4 * 3600))
       // Older engines only identify a running task.
@@ -81,12 +82,14 @@ public final class ClawtrateWidgetsModule: Module {
       if state == .working || state == .needsYou {
         if let run {
           await run.update(content)
-        } else if ActivityAuthorizationInfo().areActivitiesEnabled {
+        } else {
+          guard ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
           _ = try Run.request(attributes: attributes, content: content, pushType: .token)
         }
       } else {
         await run?.end(content, dismissalPolicy: .after(Date().addingTimeInterval(30)))
       }
+      return true
     }
 
     OnStartObserving { [weak self] in
@@ -99,10 +102,11 @@ public final class ClawtrateWidgetsModule: Module {
       }
       self?.observers.append(Task { [weak self] in
         await withTaskGroup(of: Void.self) { group in
-          var seen = Set<String>()
+          let seen = OSAllocatedUnfairLock(initialState: Set<String>())
           func follow(_ run: Run) {
-            guard seen.insert(run.id).inserted else { return }
+            guard seen.withLock({ $0.insert(run.id).inserted }) else { return }
             group.addTask { [weak self] in
+              defer { seen.withLock { _ = $0.remove(run.id) } }
               for await token in run.pushTokenUpdates {
                 self?.token(token, run: run)
               }

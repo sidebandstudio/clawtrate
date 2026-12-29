@@ -94,15 +94,27 @@ indirect enum ShownBlock: Codable {
 }
 
 struct Kept: Decodable {
+  static func envelopes(_ body: Data) -> [String] {
+    // The sender keeps up to four computers, each with 64 KiB of base64url text.
+    guard body.count <= 4 * 66000,
+      let reply = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+      let sealed = reply["sealed"] as? [Any], sealed.count <= 4
+    else { return [] }
+    return sealed.compactMap { $0 as? String }.filter { $0.utf8.count <= 65536 }
+  }
+
   struct List: Decodable {
     let engineId: String?
+    let sequence: Int?
     let widgets: [Kept]
     let working: [Working.Item]?
 
     func updatedBoard(_ data: Data?, at date: Date) -> Data? {
-      guard let working, let data,
-        var board = try? JSONDecoder().decode(Working.self, from: data)
+      guard let working, let sequence, let data,
+        var board = try? JSONDecoder().decode(Working.self, from: data),
+        sequence >= (board.sequence ?? 0)
       else { return nil }
+      board.sequence = sequence
       board.items = working
       board.asOf = date.timeIntervalSince1970 * 1000
       return try? JSONEncoder().encode(board)
@@ -120,6 +132,7 @@ struct Working: Codable {
     let since: Double
   }
 
+  var sequence: Int?
   var asOf: Double?
   var names: [String: String] = [:]
   var tasks: [String: String] = [:]

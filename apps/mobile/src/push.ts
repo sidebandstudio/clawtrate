@@ -76,6 +76,8 @@ export type Push = {
   ask(): void;
   /** What iOS said last; null until it has answered. */
   permission: Store<Permission | null>;
+  /** Re-pairing replaces the runtime but keeps the same engine’s data. */
+  stop(): void;
   /** This engine was removed: its bots' names go from the extension, and none are written again. */
   forget(engineId: string): void;
   /** "Show what bots say": null in a build without briefs. */
@@ -103,7 +105,7 @@ const turned = <T>(list: readonly T[], item: T, on: boolean) =>
 // The sender keeps one address for this phone, and a registration replaces the last one, so every
 // computer is given the one address (#5925). The extension has one key, so "Show what bots say" is
 // one switch for every computer; `forgot` is that key going, which a computer waits for.
-// `moved` is the address the phone moved to once a computer was removed without hearing it.
+// `moved` tells the remaining computers to pick up the new addresses.
 const phones = new WeakMap<
   PushHost,
   {
@@ -111,7 +113,7 @@ const phones = new WeakMap<
     tokens: Map<string, { token: string; address: Promise<string> }>;
     words: Store<boolean>;
     forgot: Promise<void>;
-    moved: Store<string | null>;
+    moved: Store<number>;
   }
 >();
 
@@ -128,7 +130,7 @@ export function createPush(
     tokens: new Map<string, { token: string; address: Promise<string> }>(),
     words: createStore(briefs !== null && kept.get(SHOW_WORDS) === "on"),
     forgot: Promise.resolve(),
-    moved: createStore<string | null>(null),
+    moved: createStore(0),
   };
   phones.set(host, phone);
   const { words } = phone;
@@ -176,12 +178,19 @@ export function createPush(
   // The zone quiet hours last went in, or null when none went.
   let zoneSent: string | null = null;
   let startToken: string | undefined;
-  const updates = new Map<string, string>();
-  const sendActivity = async (turnId: string, token: string) => {
-    const address = await register("activity", token);
-    if (forgotten || updates.get(turnId) !== token) return;
-    await engine.call("device.activity.set", { turnId, address });
-    if (updates.get(turnId) === token) updates.delete(turnId);
+  const updates = new Map<string, { token: string; sending: boolean }>();
+  const sendActivity = async (turnId: string) => {
+    const update = updates.get(turnId);
+    if (!update || update.sending) return;
+    update.sending = true;
+    try {
+      const address = await register("activity", update.token);
+      if (updates.get(turnId) !== update) return;
+      await engine.call("device.activity.set", { turnId, address });
+      if (updates.get(turnId) === update) updates.delete(turnId);
+    } finally {
+      update.sending = false;
+    }
   };
   const tell = async (answer: Permission) => {
     const connection = engine.store.get().connection;
@@ -219,7 +228,7 @@ export function createPush(
       quietly(
         widgets.widgetPush(gatewayId, shown ? JSON.stringify({ sender, address: shown }) : null),
       );
-      if (activities) for (const [turnId, token] of updates) quietly(sendActivity(turnId, token));
+      if (activities) for (const turnId of updates.keys()) quietly(sendActivity(turnId));
     }
   };
   // Nothing here is shown. What never reached the engine goes with the next connection; what it
@@ -230,6 +239,7 @@ export function createPush(
   // The last tell failed, so the app coming to the front tells again.
   let missed = false;
   const told = (answer: Permission, wait = PUSH_RETRY_MS): Promise<void> => {
+    if (forgotten) return Promise.resolve();
     clearTimeout(retry);
     missed = false;
     const mine = ++tells;
@@ -251,8 +261,9 @@ export function createPush(
     const enabled = connection.pushActivities && connection.status === "connected";
     if (event.engineId) {
       if (event.engineId !== (engineId ?? connection.gatewayId) || !event.turnId) return;
-      updates.set(event.turnId, event.apnsToken);
-      if (enabled) quietly(sendActivity(event.turnId, event.apnsToken));
+      if (updates.get(event.turnId)?.token !== event.apnsToken)
+        updates.set(event.turnId, { token: event.apnsToken, sending: false });
+      if (enabled) quietly(sendActivity(event.turnId));
     } else if (event.apnsToken !== startToken) {
       startToken = event.apnsToken;
       if (enabled && permission.get()) quietly(told(permission.get()!));
@@ -279,7 +290,7 @@ export function createPush(
       // A failure is tried again at the next change.
       .catch(() => (named = [null, null]));
   };
-  engine.store.subscribe(writeNames);
+  const unname = engine.store.subscribe(writeNames);
   writeNames();
   const keep = (next: PushChoices) => {
     choices.set(next);
@@ -292,19 +303,19 @@ export function createPush(
   };
   // Off: the key goes first, so a brief already on its way shows the fixed words. One the phone
   // couldn't let go of goes from the engine all the same.
-  words.subscribe(() => {
+  const unwords = words.subscribe(() => {
     named = [null, null];
     quietly(
       phone.forgot.catch(() => {}).then(() => (canTell() ? told(permission.get()!) : writeNames())),
     );
   });
   // A computer not connected now is given the new address with its next connection.
-  phone.moved.subscribe(() => {
+  const unmoved = phone.moved.subscribe(() => {
     if (canTell() && engine.store.get().connection.status === "connected")
       quietly(told(permission.get()!));
   });
   // A shell lists every bot the engine has: a bot switched off and since deleted is let go.
-  engine.onShell(() => {
+  const unshell = engine.onShell(() => {
     const { off } = choices.get();
     const bots = new Set(engine.store.get().bots.map(({ id }) => id));
     const left = off.filter((id) => bots.has(id));
@@ -315,6 +326,18 @@ export function createPush(
   const ask = () => system.ask().then(read).then(told);
   // The first send of a launch looks; two sends in a row ask once.
   let looked: Promise<unknown> | null = null;
+  const stop = () => {
+    if (forgotten) return;
+    forgotten = true;
+    ++tells;
+    clearTimeout(retry);
+    updates.clear();
+    observer?.remove();
+    unname();
+    unwords();
+    unmoved();
+    unshell();
+  };
   quietly(now());
   return {
     permission,
@@ -323,9 +346,9 @@ export function createPush(
       choose({ ...choices.get(), offKinds: turned(choices.get().offKinds, kind, on) }),
     setBot: (botId, on) => choose({ ...choices.get(), off: turned(choices.get().off, botId, on) }),
     setQuiet: (quiet) => choose({ ...choices.get(), quiet }),
+    stop,
     forget: (engineId) => {
-      forgotten = true;
-      observer?.remove();
+      stop();
       if (briefs) quietly(briefs.forgetNames(engineId));
     },
     showWords: briefs && {
@@ -360,17 +383,23 @@ export function createPush(
     renew: () =>
       quietly(
         keychain.delete(ADDRESS).then(async () => {
+          phone.address = null;
+          // Register without the old addresses even when this was the last computer.
           if (widgets) {
-            phone.tokens.clear();
-            await Promise.all(
-              ["widgets", "activity-start"].map((purpose) =>
-                keychain.delete(ADDRESS + "." + purpose),
-              ),
+            await Promise.allSettled(
+              (["widgets", "activity-start"] as const).map(async (purpose) => {
+                const old = phone.tokens.get(purpose);
+                await old?.address.catch(() => {});
+                await keychain.delete(ADDRESS + "." + purpose);
+                phone.tokens.delete(purpose);
+                const token =
+                  old?.token ?? (purpose === "widgets" ? await widgets.widgetToken() : startToken);
+                if (token) await tokenAddress(purpose, token);
+              }),
             );
           }
-          phone.address = null;
-          if (permission.get() === "granted") phone.moved.set(await addressNow());
-          else if (widgets) phone.moved.set("");
+          if (permission.get() === "granted") await addressNow();
+          phone.moved.update((value) => value + 1);
         }),
       ),
   };

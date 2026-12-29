@@ -33,7 +33,7 @@ export type Widgets = {
     turnId: string,
     state: Status,
     since: number,
-  ): Promise<void>;
+  ): Promise<boolean>;
   addListener(
     event: "activityTokens",
     listener: (token: { apnsToken: string; engineId?: string; turnId?: string }) => void,
@@ -73,12 +73,13 @@ function face(id: string, choice: AvatarChoice) {
 }
 
 export function followWidgets(
-  engine: Pick<EngineClient, "store">,
+  engine: Pick<EngineClient, "store" | "shellSequence">,
   phone: Widgets,
   ended: () => boolean,
   sample?: string | null,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let connectedAt: number | null | undefined;
   let kept: string | undefined;
   let working: string | undefined;
   let faces: Map<string, string> | undefined;
@@ -97,6 +98,12 @@ export function followWidgets(
       read.connectedAt !== connection.connectedAt
     )
       return;
+    // While disconnected, the extension may have replaced both records with a push.
+    if (connectedAt !== connection.connectedAt) {
+      connectedAt = connection.connectedAt;
+      kept = working = undefined;
+    }
+    const sequence = engine.shellSequence();
     active ??= new Map(phone.activities(engineId).map((item) => [item.taskId, item]));
     const json =
       sample ??
@@ -155,37 +162,38 @@ export function followWidgets(
       owners: Object.fromEntries(tasks.map((task) => [task.key, task.botId])),
     };
     const record = JSON.stringify(board);
-    const changed = record !== working;
-    if (json !== kept) {
+    const widgetsChanged = json !== kept;
+    const changed = record !== working || widgetsChanged;
+    if (changed) {
+      await phone.working(engineId, JSON.stringify({ ...board, asOf: now, sequence }));
+      if (ended()) return;
+      working = record;
+    }
+    if (widgetsChanged) {
       await phone.keep(engineId, json);
       if (ended()) return;
       kept = json;
-    } else if (!changed && !facesChanged) return;
-    if (changed) {
-      await phone.working(engineId, JSON.stringify({ ...board, asOf: now }));
-      if (ended()) return;
-      working = record;
-      const activity = (item: Working, status: Status) =>
-        phone
-          .activity(engineId, item.botId, item.taskId, item.turnId, status, item.since)
-          .catch(() => {});
-      for (const item of items) {
-        if (ended()) return;
-        if (
-          active.get(item.taskId)?.state !== item.state ||
-          active.get(item.taskId)?.turnId !== item.turnId
-        )
-          await activity(item, item.state);
-      }
-      for (const item of active.values()) {
-        if (ended()) return;
-        if (next.get(item.taskId)?.turnId === item.turnId) continue;
-        const status = tasks.find((task) => task.key === item.taskId)?.status;
-        await activity(item, status === "done" || status === "failed" ? status : "stopped");
-      }
-      active = next;
     }
-    await phone.reload();
+
+    const activity = (item: Working, status: Status) =>
+      phone
+        .activity(engineId, item.botId, item.taskId, item.turnId, status, item.since)
+        .catch(() => false);
+    // Free the previous turn's slot first. A refused start can try again on the next write.
+    for (const item of active.values()) {
+      if (ended()) return;
+      if (next.get(item.taskId)?.turnId === item.turnId) continue;
+      const status = tasks.find((task) => task.key === item.taskId)?.status;
+      await activity(item, status === "done" || status === "failed" ? status : "stopped");
+    }
+    for (const item of items) {
+      if (ended()) return;
+      const previous = active.get(item.taskId);
+      if (previous?.state === item.state && previous.turnId === item.turnId) continue;
+      if (!(await activity(item, item.state))) next.delete(item.taskId);
+    }
+    active = next;
+    if (changed || facesChanged) await phone.reload();
   };
 
   let writing = Promise.resolve();

@@ -45,29 +45,28 @@ struct WidgetRefresh: Decodable {
           BriefKeychain.delete(item)
         }
       }
-      guard status == 200, body.count <= 66000,
-        let sealed = try? JSONDecoder().decode([String: String].self, from: body)["sealed"],
-        let text = Brief.open(sealed, key: key, auth: stored.suffix(16))
-      else { continue }
-      let snapshot = Data(text.utf8)
-      guard let list = try? JSONDecoder().decode(Kept.List.self, from: snapshot),
-        let engineId = list.engineId, BriefKeychain.read("key") == stored,
-        BriefKeychain.read("widgetPush.\(engineId)") == data
-      else { continue }
+      guard status == 200 else { continue }
+      for sealed in Kept.envelopes(body) {
+        guard let text = Brief.open(sealed, key: key, auth: stored.suffix(16)) else { continue }
+        let snapshot = Data(text.utf8)
+        guard let list = try? JSONDecoder().decode(Kept.List.self, from: snapshot),
+          let engineId = list.engineId, BriefKeychain.read("key") == stored,
+          BriefKeychain.read("widgetPush.\(engineId)") == data
+        else { continue }
 
-      // The sender returns the same sealed snapshot until the next change. Reading it again
-      // must not restart the clock or overwrite a newer update from the app.
-      let seen = "widgetSeen.\(engineId)"
-      let digest = Data(SHA256.hash(data: Data(sealed.utf8)))
-      guard BriefKeychain.read(seen) != digest else { continue }
-      let board = "working.\(engineId)"
-      do {
-        try BriefKeychain.write("widgets.\(engineId)", snapshot)
-        if let updated = list.updatedBoard(BriefKeychain.read(board), at: .now) {
+        // Repeated fetches of the same snapshot must not restart the clock.
+        let seen = "widgetSeen.\(engineId)"
+        let digest = Data(SHA256.hash(data: Data(sealed.utf8)))
+        let board = "working.\(engineId)"
+        guard BriefKeychain.read(seen) != digest,
+          let updated = list.updatedBoard(BriefKeychain.read(board), at: .now)
+        else { continue }
+        do {
+          try BriefKeychain.write("widgets.\(engineId)", snapshot)
           try BriefKeychain.write(board, updated)
-        }
-        try BriefKeychain.write(seen, digest)
-      } catch { continue }
+          try BriefKeychain.write(seen, digest)
+        } catch { continue }
+      }
     }
   }
 }
