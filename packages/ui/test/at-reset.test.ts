@@ -57,6 +57,8 @@ type Given = {
   refuse?: string | Error;
   /** Another plan the bot can move to, and whether it has. */
   other?: "there" | "moved";
+  /** Moved to another program after the limit. */
+  instead?: true;
   /** The bot's weekly limit, and its week as the engine counts it; null for one not read. */
   limit?: WeekLimit | null;
   /** The plan isn't marked used up any more. */
@@ -100,6 +102,12 @@ async function drawn(given: Given = {}) {
   const account = { id: `${agent}:${agent}`, subscription: agent, provider: agent, label: null };
   const work = {
     ...{ ...account, id: "claude:work", subscription: "work", label: "Work" },
+    ...(given.instead && {
+      id: "codex:codex",
+      provider: "codex",
+      subscription: "codex",
+      label: null,
+    }),
     status: "ok" as const,
   };
   let state = {
@@ -113,7 +121,11 @@ async function drawn(given: Given = {}) {
       accounts: [{ ...account, ...(!back && { out: { until: RESET } }) }, ...(other ? [work] : [])],
       bindings: [
         {
-          ...{ botId: "ada", provider: agent, model: openCode?.model ?? "default" },
+          ...{
+            botId: "ada",
+            provider: other === "moved" ? work.provider : account.provider,
+            model: openCode?.model ?? "default",
+          },
           account: other === "moved" ? work.id : account.id,
         },
       ],
@@ -241,6 +253,18 @@ describe("a message sent again at its plan's reset", () => {
     ]);
   });
 
+  it("#7417: after Use Codex instead, Try again names Codex, and an older engine gets none", async () => {
+    const moved = { other: "moved", instead: true } as const;
+    const card = await drawn(moved);
+    expect(card.words()).toContain("Ada now runs on Codex.");
+    expect(card.sent).toEqual([]);
+    await card.press("Try again");
+    expect(card.sent).toMatchObject([{ retryOn: { subscription: "codex", worksOn: null } }]);
+    const old = await drawn({ ...moved, on: { retryTargets: false } });
+    expect(old.words()).toContain("Ada now runs on Codex.");
+    expect(old.names()).not.toContain("Try again");
+  });
+
   it("#7395: Try again names the bot's plan and computer, and isn't there on an engine that can't check them", async () => {
     const card = await drawn({ other: "moved", refuse: "The setup changed." });
     await card.press("Try again");
@@ -273,7 +297,9 @@ describe("a message sent again at its plan's reset", () => {
     expect(moved.names()).toEqual(["Send without app"]);
     expect(moved.sent).toEqual([]);
     await moved.press("Send without app");
-    expect(moved.sent).toMatchObject([{ key: "chat-1", withoutApp: "lifts" }]);
+    expect(moved.sent).toMatchObject([
+      { key: "chat-1", withoutApp: "lifts", retryOn: { subscription: "work", worksOn: null } },
+    ]);
   });
 
   it.each([

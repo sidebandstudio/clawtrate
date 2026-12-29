@@ -30,8 +30,10 @@ import { LookAgain } from "./LookAgain.tsx";
 import { changedSince, leftOut, movedEffort, reviewedStart, typedModel } from "./reviewed-start.ts";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { moveLine } from "./rule-words.ts";
+import { useUsedUpClock } from "./used-up-clock.ts";
 import {
   agentName,
+  canStartOn,
   endsTriesLine,
   limitLine,
   nextHereLine,
@@ -45,6 +47,7 @@ import {
   subscriptionGroups,
 } from "./runs-on-words.ts";
 import {
+  canAnswer,
   EFFORT_LABEL,
   effortFor,
   firstModel,
@@ -61,18 +64,19 @@ import {
 export function useSubscriptionLine(): (
   account: GatewayAccount,
   bots: number,
+  resetClock?: number,
 ) => { text: string; warn: boolean } | null {
   const { usage, connection } = useClawtrateState();
   const limits = usage?.limits.providers;
   const now = useNow();
-  return (account, bots) => {
+  return (account, bots, resetClock = now) => {
     if (account.status === "not-found")
       return {
         text: stateWord(account, now, connection.computer ?? "this computer").word,
         warn: true,
       };
     if (signedOut(account)) return { text: signedOutLine(bots), warn: true };
-    const limit = limitLine(account, limits, now);
+    const limit = limitLine(account, limits, Math.max(now, resetClock));
     return limit === null ? null : { text: limit.text, warn: limit.low };
   };
 }
@@ -178,6 +182,8 @@ export function KeptEffort({ effort }: { effort: string }) {
   );
 }
 
+export type MoveRetry = "manual" | ((subscription: string) => void);
+
 /** Every subscription with what is left on it; pressing one moves the bot onto it. */
 export function RunsOnSheet({
   botId,
@@ -191,6 +197,7 @@ export function RunsOnSheet({
   chosen = true,
   chat,
   to,
+  retryAfterMove,
 }: {
   botId: string;
   botName: string;
@@ -209,10 +216,15 @@ export function RunsOnSheet({
   chat?: string | undefined;
   /** The subscription pressed before this opened: it opens on the model the bot starts on there. */
   to?: GatewayAccount;
+  /** Only the used-up card can offer to retry its message on the chosen plan. */
+  retryAfterMove?: MoveRetry | undefined;
 }) {
   const bridge = useBridge();
   const lineOf = useSubscriptionLine();
+  // Wakes at a reset: a plan is ready again right then.
+  const resetClock = useUsedUpClock(accounts.accounts);
   const state = useClawtrateState();
+  const retry = typeof retryAfterMove === "function" ? retryAfterMove : undefined;
   const bot = state.bots.find((each) => each.id === botId);
   // Said before the press that puts it there: the bot doesn't run where it can't ask first.
   const cantAsk = (agent: string) =>
@@ -268,8 +280,11 @@ export function RunsOnSheet({
   // Where the list shown was read: a move goes with its stamp.
   const shownOn = accounts.readOn ?? shownStamp(connection);
   // Nothing is promised of a bot whose move here hasn't ended: it goes to none of these yet.
-  const hereLine = (account: GatewayAccount) =>
-    bot?.arriving ? null : nextHereLine(state, chat, providerName(account, accounts.accounts));
+  const hereLine = (account: GatewayAccount) => {
+    if (bot?.arriving) return null;
+    const name = providerName(account, accounts.accounts);
+    return retry ? W.retryHere(name) : nextHereLine(state, chat, name);
+  };
   // What goes back to the bot's with a change to `agent`, said before the press that makes it.
   const goBack = (agent: string) =>
     agent !== binding.provider && bot?.ownModels ? W.chatsGoBack(botName, bot.ownModels) : null;
@@ -290,11 +305,21 @@ export function RunsOnSheet({
   const ends = (account: GatewayAccount) =>
     account.id === binding.account ? null : endsTriesLine(state.tasksByBot, [botId]);
   const inLine = (...lines: (string | null)[]) => lines.filter(Boolean).join(" ");
-  const moves = W.moves(botName, connection.waitsAsSent === true, chat === undefined);
+  const moves = retry
+    ? W.retryOnMove
+    : retryAfterMove === "manual"
+      ? W.retrySeparately
+      : W.moves(botName, connection.waitsAsSent === true, chat === undefined);
+  const unavailable = (account: GatewayAccount) =>
+    retry !== undefined &&
+    (!account.subscription ||
+      !canStartOn(account, resetClock) ||
+      !canAnswer(account, connection.computer ?? ""));
   const move = async (account: GatewayAccount, yes = false) => {
     if (moving !== null || (chosen && account.id === binding.account)) return;
     // Held since the question opened: the question goes, and the row says why.
-    if (held(account) !== undefined) {
+    const current = accounts.accounts.find((each) => each.id === account.id);
+    if (!current || held(current) !== undefined || unavailable(current)) {
       setAsking(null);
       return setStarting(null);
     }
@@ -360,7 +385,10 @@ export function RunsOnSheet({
         return setAsking(account);
       setAsking(null);
       setError(refusalWords(failure instanceof Error ? failure.message : String(failure)));
+      return;
     }
+    // The message goes on the plan the person confirmed.
+    if (account.subscription) retry?.(account.subscription);
   };
   return (
     <Dialog kind="create" labelledBy="b-runs-on-title" onClose={onClose} testId="runs-on">
@@ -426,7 +454,7 @@ export function RunsOnSheet({
                   {group.accounts.map((account) => {
                     const plan = providerPlan(account);
                     const bots = accounts.bindings.filter((each) => each.account === account.id);
-                    const line = lineOf(account, bots.length);
+                    const line = lineOf(account, bots.length, resetClock);
                     // Its plan, then what is left.
                     const parts = [plan, line?.text ?? null];
                     const shown = parts.filter(Boolean).join(" · ");
@@ -454,7 +482,12 @@ export function RunsOnSheet({
                             [stops && stopsId, back && backId].filter(Boolean).join(" ") ||
                             undefined
                           }
-                          aria-disabled={!admin || why !== undefined || undefined}
+                          aria-disabled={
+                            !admin ||
+                            why !== undefined ||
+                            (!current && unavailable(account)) ||
+                            undefined
+                          }
                           data-held={why === undefined ? undefined : ""}
                           data-account={account.id}
                           data-b-focus={current ? "" : undefined}
@@ -470,7 +503,9 @@ export function RunsOnSheet({
                               </span>
                             </span>
                             {shown && (
-                              <span className="b-choice-sub">
+                              <span
+                                className={account.out ? "b-choice-sub b-wrap" : "b-choice-sub"}
+                              >
                                 {line?.warn ? (
                                   <>
                                     {plan ? `${plan} · ` : ""}

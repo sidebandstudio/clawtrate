@@ -22,6 +22,8 @@ import {
 } from "@clawtrate/engine/subscription-name";
 import { clockTime, daysAgo, fullDate } from "../format.ts";
 import {
+  canAnswer,
+  cantAskLine,
   ENGINE_AGENT_NAMES,
   NOT_SET_UP,
   ownSignedOut,
@@ -42,6 +44,10 @@ export const RUNS_ON_WORDS = {
     kept
       ? `${bot} moves from your next message.${everyChat ? " In each chat, the conversation so far goes along." : ""} Messages you already sent finish where they started.`
       : `${bot} moves from its next run. A run that's going finishes where it started.`,
+  retryOnMove: "When you change plans, Clawtrate resends your unanswered message once.",
+  retrySeparately: "After you change plans, choose Try again to resend this message.",
+  retryHere: (name: string) =>
+    `Clawtrate resends your unanswered message once on ${name}. The conversation so far goes along.`,
   /** Before a switch, in a chat with something said in it. */
   nextHere: (name: string) =>
     `Your next message in this chat uses ${name}. The conversation so far goes along.`,
@@ -149,6 +155,8 @@ export const RUNS_ON_WORDS = {
   reportedReset: (time: string) => `The reported reset time is ${time}.`,
   /** "Move to Codex · Work" */
   moveTo: (subscription: string) => `Move to ${subscription}`,
+  /** Where the bot's own program can't answer and another can: opens the sheet, and moves nothing. */
+  goOnWith: (program: string) => `Use ${program} instead`,
   /** "Otto now runs on Codex · Work." */
   nowRunsOn: (bot: string, subscription: string) => `${bot} now runs on ${subscription}.`,
   confirm: "Confirm",
@@ -500,6 +508,32 @@ export function carryOnWith(
   return others.find((each) => each.startsHere) ?? others[0];
 }
 
+/**
+ * Another program's subscription `bot` can go on with while the program of `account` can't answer:
+ * ready for a new bot, not used up, and nothing known keeps this bot off it. The first program that
+ * has one, and there the one new bots start on. Undefined when there is none, and for a bot that
+ * works on another computer: `accounts` says nothing of the programs there.
+ */
+export function carryOnElsewhere(
+  bot: Pick<Bot, "permissions" | "worksOn" | "google">,
+  account: GatewayAccount,
+  accounts: readonly GatewayAccount[],
+  now: number,
+): GatewayAccount | undefined {
+  if (bot.worksOn !== undefined) return undefined;
+  const takes = (each: GatewayAccount) =>
+    each.provider !== account.provider &&
+    canAnswer(each, "") &&
+    canStartOn(each, now) &&
+    !(bot.permissions === "ask" && cantAskLine(each, "") !== null) &&
+    !(each.noGoogle && (bot.google?.agents?.[each.provider] ?? bot.google?.choice) !== undefined);
+  for (const group of subscriptionGroups(accounts)) {
+    const ready = group.accounts.filter(takes);
+    if (ready.length > 0) return ready.find((each) => each.startsHere) ?? ready[0];
+  }
+  return undefined;
+}
+
 /** The bots the bindings put on `account`. */
 export const botsOn = (account: GatewayAccount, bindings: readonly BotBinding[]): string[] =>
   bindings.filter((each) => each.account === account.id).map((each) => each.botId);
@@ -559,6 +593,11 @@ export function limitLine(
   limits: readonly ProviderLimit[] | undefined,
   now: number,
 ): { text: string; low: boolean } | null {
+  // A turn can hit the limit after the last percentage was read.
+  const out = account.out;
+  if (out?.until === null) return { text: R.usedUpForNow, low: true };
+  if (out && out.until > now)
+    return { text: `Used up, resets at ${untilWords(out.until, now)}`, low: true };
   const found = tightest(account, limits, now);
   if (found === null) return null;
   const reset = found.resetAt === null ? null : resetWords(found.resetAt, now);
