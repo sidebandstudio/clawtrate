@@ -11,6 +11,7 @@ import {
   createRef,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -54,6 +55,10 @@ import "./apps.css";
 
 /** With this many apps the library has a search. */
 const FIND_FROM = 9;
+
+const chatHasFocus = () =>
+  typeof document !== "undefined" &&
+  document.getElementById("app-chat")?.contains(document.activeElement);
 
 export function AppsView({
   request,
@@ -133,13 +138,18 @@ export function AppsView({
     ((nav.app === null && (row as HTMLElement | null)) || heading.current)?.focus();
   }, [nav.app, viewRef]);
 
+  // Check while the chat is still in the document. Removing it leaves focus on the body.
+  const fromChat = !nav.chat && app?.botId === "" && chatHasFocus();
+  useLayoutEffect(() => {
+    if (fromChat) heading.current?.focus();
+  }, [fromChat]);
+
   useEffect(() => {
     setAction(null);
     setPreview(null);
     if (!shown) return;
     // Gone while the person writes in the chat beside it: they go on typing there.
-    const writing = document.getElementById("app-chat")?.contains(document.activeElement);
-    if (nav.app && !app && !writing) heading.current?.focus();
+    if (nav.app && !app && !chatHasFocus()) heading.current?.focus();
   }, [shown, nav.app, app?.id]);
 
   useEffect(() => {
