@@ -1721,15 +1721,22 @@ export const Rail = memo(function Rail({
   };
 
   /** After a task left the list: F-424's Main when it was the last, then focus where it was. */
-  const afterRemoval = async (bot: Bot, task: Task, remaining: Task[], next: string | null) => {
+  const afterRemoval = async (
+    bot: Bot,
+    task: Task,
+    remaining: Task[],
+    next: string | null,
+    choice: number,
+  ) => {
     if (bridge.getState().botHomeId !== botHomeId) return;
     if (remaining.length === 0 && !bot.cantStartMain) {
       const { key } = await bridge.invoke({ type: "newMainTask", botId: bot.id });
-      if (bridge.getState().botHomeId !== botHomeId) return;
+      if (bridge.getState().botHomeId !== botHomeId || selection.choice.current !== choice) return;
       selection.selectTask(bot.id, key);
       setFocusTask({ key: null, bot: bot.id });
       return;
     }
+    if (selection.choice.current !== choice) return;
     if (selection.task?.key === task.key && next) selection.selectTask(bot.id, next);
     setFocusTask({ key: next, bot: bot.id });
   };
@@ -1792,6 +1799,7 @@ export const Rail = memo(function Rail({
     const next = neighbour(tasksBeside(tasks, task.key), task.key);
     // Where the row was listed: a restored copy has the same keys, so the host sends it nowhere else.
     const shown = listedOn();
+    const choice = selection.choice.current;
     const wasOpen = selection.task?.key === task.key;
     const act = async (stop: boolean) => {
       setSettling((current) => new Set(current).add(task.key));
@@ -1822,7 +1830,7 @@ export const Rail = memo(function Rail({
         // Reopened somewhere else, from Search or Settled, it is listed again: nothing to undo.
         still: () => !bridge.getState().tasksByBot[bot.id]?.some((other) => other.key === task.key),
       });
-      await afterRemoval(bot, task, remaining, next);
+      await afterRemoval(bot, task, remaining, next, choice);
     };
     // Asked again after a failure, it stays the dialog it was, which then says what failed.
     const askStop = async (nth = (asking.current += 1)) => {
@@ -1929,6 +1937,7 @@ export const Rail = memo(function Rail({
         body: question.body.map((line) => <p key={line}>{line}</p>),
         confirm: { label: question.confirm, tone: "danger" },
         onConfirm: async () => {
+          const choice = selection.choice.current;
           await bridge.invoke({
             type: "deleteTask",
             key: task.key,
@@ -1939,7 +1948,7 @@ export const Rail = memo(function Rail({
           forgetWords(shown.gatewayId, task.key);
           taskDeleted(shown.gatewayId, task.key);
           setAnnouncement(TASK_SAID.deleted(title));
-          if (listed) await afterRemoval(bot, task as Task, remaining, next);
+          if (listed) await afterRemoval(bot, task as Task, remaining, next, choice);
           else {
             goneFromArchive(task);
             setFocusTask({ key: null, bot: bot.id });
