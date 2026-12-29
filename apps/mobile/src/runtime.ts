@@ -319,8 +319,8 @@ function createRuntime(
     ended = true;
     if (engine && dials && joined)
       // A computer that wasn't told would keep sending this phone's alerts.
-      return forgetEngine(engine, joined.id, drop, dials, () => push?.renew())
-        .catch(async (error: unknown) => {
+      return forgetEngine(engine, joined.id, drop, dials, () => push?.renew()).catch(
+        async (error: unknown) => {
           // One that failed let go of nothing: the session's own end still clears it then.
           if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
             ended = false;
@@ -332,12 +332,8 @@ function createRuntime(
           dials(0);
           await drop();
           engine.stop();
-        })
-        .then(() => {
-          void drafts.forget().catch(() => {});
-          void openApps.forget().catch(() => {});
-          attached.forget();
-        });
+        },
+      );
     await drop();
     client.stop();
   };
@@ -527,13 +523,29 @@ function createRuntime(
           // The next runtime is shown once let go of, so a throw in showing it can't undo that.
           forget: async (replacement) => {
             const engineId = joined.engineId ?? client.state.connection.gatewayId;
-            await letGo(() =>
-              replacement
-                ? ios.engineSessions.save(replacement, joined)
-                : ios.engineSessions.forget(joined),
-            );
+            if (replacement) {
+              if (!engineId || replacement.engineId !== engineId)
+                throw new Error("This is another computer.");
+              const next = ended
+                ? replacement
+                : {
+                    ...replacement,
+                    kept: joined.kept ?? { id: joined.id, legacy: !joined.engineId },
+                  };
+              await letGo(async () => {
+                if (next.kept)
+                  await Promise.all([drafts.saveBeforePairing(), openApps.saveBeforePairing()]);
+                await ios.engineSessions.save(next, joined);
+              });
+              // A late answer on the old connection must not overwrite the new session's work.
+              await Promise.all([drafts.handOver(), openApps.handOver()]);
+              return addMachine(ios, next, shown);
+            }
+            await letGo(() => ios.engineSessions.forget(joined));
+            void drafts.forget().catch(() => {});
+            void openApps.forget().catch(() => {});
+            attached.forget();
             keepMachine(READS_STORE, scope!, null);
-            if (replacement) return addMachine(ios, replacement, shown);
             forgetKept(engineId);
             documentThumbnails.clear();
             removeMachine(ios, shown);

@@ -29,6 +29,8 @@ export type OpenApps = {
    * copy of the records that goes with `release`; else every place that holds it has the same one.
    */
   hold(appId: string, trial?: AppCollection[]): { opened: Promise<OpenApp>; release(): void };
+  saveBeforePairing(): Promise<void>;
+  handOver(): Promise<void>;
   /** Settles once this device's engine is there, and rejects only with what the engine said. */
   whenConnected<T>(read: () => Promise<T>): Promise<T>;
   forget(): Promise<void>;
@@ -65,6 +67,7 @@ export function createOpenApps(
   let reading: Promise<Kept> | null = null;
   let saving = Promise.resolve();
   let waiting = false;
+  let unsaved = false;
   let forgotten = false;
   const stamp = () => gatewayStamp(client.store.get().connection);
   const here = () => client.store.get().connection.status === "connected";
@@ -105,10 +108,12 @@ export function createOpenApps(
     saving = saving
       .then(() => {
         waiting = false;
+        unsaved = false;
         if (!forgotten) return store.set(item, JSON.stringify(kept));
       })
-      // What the Keychain refuses still lives while the app runs.
-      .catch(() => {});
+      .catch(() => {
+        unsaved = true;
+      });
   };
 
   let loaded: Kept | undefined;
@@ -183,6 +188,7 @@ export function createOpenApps(
             },
           }),
     });
+    if (forgotten) throw new Error("This computer is no longer connected.");
     sessions.add(session);
     session.follow(client.store.get());
     return {
@@ -217,6 +223,19 @@ export function createOpenApps(
 
   return {
     whenConnected,
+    async saveBeforePairing() {
+      await saving;
+      if (!unsaved || !loaded) return;
+      save(loaded);
+      await saving;
+      if (unsaved) throw new Error("The app entries could not be saved.");
+    },
+    async handOver() {
+      while (waiting) await saving;
+      forgotten = true;
+      for (const session of [...sessions]) end(session);
+      await saving;
+    },
     hold(appId, trial) {
       if (trial) {
         const opened = start(appId, trial);
