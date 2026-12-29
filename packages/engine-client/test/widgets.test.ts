@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { RETRY_FIRST_MS } from "../src/index.ts";
-import { bot, connected, engine, peer, stamp, until } from "./engine.ts";
+import { DEVICE_SESSION_ENDED, RETRY_FIRST_MS } from "../src/index.ts";
+import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const design = { name: "Next up", sizes: { small: { type: "text", text: "{next}" } } };
 const make = {
@@ -10,6 +10,48 @@ const make = {
   tell: true,
   input: { design, values: { next: "Plant seeds", unused: "Not shown" } },
 } as const;
+
+async function markPhone(me: Peer, address: string) {
+  const shells: Record<string, unknown>[] = [];
+  const { code } = (await me.client.call("device.code.create", {})) as { code: string };
+  const phone = await peer(address, {
+    pair: { code, name: "iPhone" },
+    reshape(frame) {
+      if (frame.t === "shell") shells.push(frame);
+    },
+  });
+  await connected(phone.client);
+  expect(phone.client.state.widgets).toBeUndefined();
+  const [device] = (await me.client.read("devices.list", {})) as { id: string }[];
+  const deviceId = device!.id;
+  const { code: shown } = (await phone.client.call("device.owner.ask", {})) as { code: string };
+  await me.client.call("device.owner.set", {
+    deviceId,
+    ownerDevice: true,
+    code: shown,
+  });
+  return { phone, deviceId, shells };
+}
+
+it("#7457: a phone keeps its widgets through unrelated shell changes and clears them when unpaired", async () => {
+  const e = await engine([[make]]);
+  const me = await peer(e.address);
+  const botId = await bot(me);
+  const { phone, deviceId, shells } = await markPhone(me, e.address);
+  const { key } = await me.apply({ type: "createTask", botId, text: "Next up", label: null });
+  const held = await until(phone.client, ({ widgets }) => widgets?.[0] && widgets);
+  shells.length = 0;
+  await me.client.command("task.rename", { taskId: key, title: "Garden" });
+  await until(phone.client, ({ tasksByBot }) =>
+    tasksByBot[botId]?.some((task) => task.title === "Garden"),
+  );
+  expect(shells.at(-1)).toHaveProperty("changed");
+  for (const frame of shells) expect(frame).not.toHaveProperty("widgets");
+  expect(phone.client.state.widgets).toBe(held);
+  await me.client.call("device.revoke", { deviceId });
+  await until(phone.client, ({ connection }) => connection.error?.code === DEVICE_SESSION_ENDED);
+  expect(phone.client.state.widgets).toBeUndefined();
+});
 
 it("#7457: a bot makes, reads and updates a widget live and a phone catches up after reconnecting", async () => {
   const update = { widget: "", values: { next: "Water" } };
@@ -24,17 +66,7 @@ it("#7457: a bot makes, reads and updates a widget live and a phone catches up a
   ]);
   const me = await peer(e.address);
   const botId = await bot(me);
-  const { code } = (await me.client.call("device.code.create", {})) as { code: string };
-  const phone = await peer(e.address, { pair: { code, name: "iPhone" } });
-  await connected(phone.client);
-  expect(phone.client.state.widgets).toBeUndefined();
-  const [device] = (await me.client.read("devices.list", {})) as { id: string }[];
-  const { code: shown } = (await phone.client.call("device.owner.ask", {})) as { code: string };
-  await me.client.call("device.owner.set", {
-    deviceId: device!.id,
-    ownerDevice: true,
-    code: shown,
-  });
+  const { phone, deviceId, shells } = await markPhone(me, e.address);
   const { key } = await me.apply({ type: "createTask", botId, text: "Next up", label: null });
   const made = await until(phone.client, ({ widgets }) => widgets?.[0]);
   expect(made).toEqual({
@@ -92,8 +124,9 @@ it("#7457: a bot makes, reads and updates a widget live and a phone catches up a
   expect(phone.client.state.widgets).toEqual([
     { ...changed, widget: { ...changed.widget, tint: "blue" } },
   ]);
-  await me.client.call("device.owner.set", { deviceId: device!.id, ownerDevice: false });
-  await until(phone.client, ({ widgets }) => widgets === undefined);
+  await me.client.call("device.owner.set", { deviceId, ownerDevice: false });
+  await until(phone.client, ({ widgets }) => widgets?.length === 0);
+  expect(shells.at(-1)).toMatchObject({ changed: expect.anything(), widgets: [] });
   await expect(phone.client.command("widget.remove", { widgetId: made.id })).rejects.toThrow();
   await me.apply({ type: "removeWidget", widgetId: made.id, stamp: stamp(me.client) });
   await until(me.client, ({ widgets }) => widgets?.length === 0);

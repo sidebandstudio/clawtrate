@@ -639,6 +639,7 @@ interface Connection {
   /** And the apps, which it asked for too. */
   apps: boolean;
   widgets: boolean;
+  widgetVersion: number | undefined;
   /** After a whole shell it is sent only the tasks that changed: it asked for that (`follow`). */
   changes: boolean;
   /** Each task it holds as text, while it is sent only what changed; none before the first shell. */
@@ -1204,7 +1205,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       clock.now(),
       tools?.computer !== undefined,
       connection.apps,
-      seesWidgets(connection),
+      needsWidgets(connection),
     ),
   ): ShellFrame => {
     if (isUnclaimed(connection))
@@ -1290,7 +1291,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(seesAccounts(connection) && accounts && { connections: accounts }),
         ...(connection.botTeams && { botTeams }),
         ...(connection.apps && { apps }),
-        ...(seesWidgets(connection) && { widgets }),
+        ...(needsWidgets(connection) && { widgets }),
         // Each subscription with its own sign-in, from the looks of it alone.
         // How much of each is used isn't a Member's to see.
         subscriptions: shell.subscriptions.map(({ home, ...each }) => ({
@@ -1353,8 +1354,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(person !== null && { person }),
     };
   };
-  const seesWidgets = ({ widgets, scopes = [], deviceId }: Connection): boolean =>
-    widgets && isOwners(scopes, deviceId);
+  let widgetVersion = 0;
+  const widgetVersionFor = ({ widgets, scopes = [], deviceId }: Connection): number | undefined =>
+    widgets && isOwners(scopes, deviceId) ? widgetVersion : undefined;
+  const needsWidgets = (connection: Connection): boolean => {
+    const version = widgetVersionFor(connection);
+    return (
+      version !== undefined &&
+      (connection.rows === undefined || connection.widgetVersion !== version)
+    );
+  };
   /** Whether the connection is of a device marked as the owner's. */
   const isOwnersDevice = ({ scopes = [], deviceId }: Connection): boolean =>
     deviceId !== undefined && isOwners(scopes, deviceId);
@@ -1888,7 +1897,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const taskId = given.items?.[0]?.taskId;
       const items = given.items && taskId && withCommands(state, taskId, given.items);
       const held: T = items ? { ...given, items } : given;
-      return accountsClosedTo(state, viewer) ? closedHeld(held, state) : held;
+      return viewer.owner ? held : closedHeld(held, state);
     });
     const called = callsFor(open, to);
     const all = called.messages.some(({ change }) => change !== undefined)
@@ -2049,12 +2058,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     return does === undefined ? payload : { ...payload, does };
   };
+  const closesEvent = (event: StoredEvent, to: Connection): boolean =>
+    event.kind === "item.changed"
+      ? !isOwners(to.scopes ?? [], to.deviceId)
+      : saysAccounts(event) && accountsClosed(to);
   /** An event as the connection is sent it: a request's or a message's with its people now. */
   const eventFor = (
     given: StoredEvent,
     to: Connection,
     viewer = eventViewer(given, to),
-    closed = saysAccounts(given) && accountsClosed(to),
+    closed = closesEvent(given, to),
     labels?: ReturnType<typeof whoseMessages>,
   ) => {
     // What a program says of a command is the engine's alone (`checkins/unread.ts`).
@@ -2245,7 +2258,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       seesWork(connection),
       connection.botTeams,
       connection.apps,
-      seesWidgets(connection),
+      needsWidgets(connection),
       seesTunnel(connection),
       lan !== undefined && seesLan(connection),
       seesMachines(connection),
@@ -2346,6 +2359,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     shellViews.set(key, view);
     const { frame } = view;
     const held = connection.rows;
+    const version = widgetVersionFor(connection);
+    const lostWidgets = connection.widgetVersion !== undefined && version === undefined;
+    connection.widgetVersion = version;
     const told = [...connection.news];
     connection.news.clear();
     if (connection.changes)
@@ -2362,7 +2378,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const tasks = at.map((place) => frame.tasks[place]!);
     const news = told.filter((id) => rows.has(id));
     const changed = { nth, at, gone, of: rows.size, ...(news.length > 0 && { news }) };
-    return JSON.stringify({ ...frame, tasks, changed });
+    return JSON.stringify({ ...frame, tasks, changed, ...(lostWidgets && { widgets: [] }) });
   };
   const sendShell = (connection: Connection, text = nextShell(connection)): void => {
     connection.shellOut = "out";
@@ -2393,7 +2409,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           clock.now(),
           tools?.computer !== undefined,
           followers.some((each) => each.apps),
-          followers.some(seesWidgets),
+          followers.some(needsWidgets),
         );
         for (const connection of followers) texts.push(nextShell(connection, shell));
       } catch {
@@ -4222,7 +4238,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ? historyFor(answer.value as Parameters<typeof historyFor>[0], connection)
             : teamChat
               ? teamChatFor(answer.value as TeamChat, connection)
-              : frame.kind === "task.item" && accountsClosed(connection)
+              : frame.kind === "task.item" && !isOwners(scopes, deviceId)
                 ? record.view((state) => closedItem(answer.value as { item: WorkItem }, state))
                 : frame.kind === "messages.search"
                   ? foundFor(answer.value as Parameters<typeof foundFor>[0], connection)
@@ -4375,6 +4391,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       botTeams: false,
       apps: false,
       widgets: false,
+      widgetVersion: undefined,
       changes: false,
       rows: undefined,
       nth: 0,
@@ -4779,6 +4796,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       purged(event.payload);
       tasksGone();
     }
+    // A removal hides the bot's widgets until Undo. By the time it is purged they're already gone.
+    if (
+      event.kind.startsWith("widget.") ||
+      (event.kind === "bot.settled" &&
+        event.payload.entry !== undefined &&
+        record.view((state) => state.hasWidgetsFor(String(event.payload.botId))))
+    )
+      widgetVersion = event.sequence;
     if (inShell(event)) queueShell();
     if (
       event.kind === "turn.ended" ||
@@ -4800,7 +4825,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const viewer = eventViewer(event, connection);
       const { scopes = [], deviceId } = connection;
       const addressed = event.payload.address !== undefined && isOwners(scopes, deviceId);
-      const closed = saysAccounts(event) && accountsClosed(connection);
+      const closed = closesEvent(event, connection);
       const key = `${closed}:${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${connection.drafts}:${connection.briefOutcomes}:${JSON.stringify(viewer)}`;
       // A call's start, and a change of an app's own setting, say whether it is each person's own. A
       // moved bot's line, a page of a moved chat, and why a run didn't start go by who reads them,

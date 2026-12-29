@@ -36,10 +36,12 @@ const toolAsked = (prompt: unknown): string | undefined =>
   CARDS.find(([, words]) => words.test(String(prompt)))?.[0];
 
 /** How a program names a call of one of the engine's own tools, before the engine knew it as one. */
-const CALLED = new RegExp(
-  `(?:^|[^a-z0-9])${TOOL_SERVER_NAME}[^a-z0-9]+(${Object.keys(ACCOUNT_TOOLS).join("|")})(?![a-z0-9_])`,
-  "i",
-);
+const calls = (tools: string[]) =>
+  new RegExp(`(?:^|[^a-z0-9])${TOOL_SERVER_NAME}[^a-z0-9]+(${tools.join("|")})(?![a-z0-9_])`, "i");
+
+const CALLED = calls(Object.keys(ACCOUNT_TOOLS));
+const WIDGETS = ["make_widget", "update_widget", "widget_guide"];
+const WIDGET_CALL = calls(WIDGETS);
 
 const calledIn = (title: unknown): string | undefined =>
   CALLED.exec(String(title))?.[1]?.toLowerCase();
@@ -214,8 +216,16 @@ function closedCard<T extends Asked>(
  * failed draft says that it may be there where the record keeps who it is to (`WorkItem.engineTitle`),
  * which one report of the call may say and the next leave out.
  */
-function closedStep<T extends Step>(step: T, state: StateView): T {
-  const tool = accountStep(step);
+function closedStep<T extends Step>(step: T, state: StateView, team = state.team()): T {
+  // Even without a team, only a device marked as the owner's can see widget contents.
+  const widget =
+    typeof step.engineTool === "string"
+      ? WIDGETS.find((name) => name === step.engineTool)
+      : step.kind === "tool_call"
+        ? WIDGET_CALL.exec(String(step.title))?.[1]?.toLowerCase()
+        : undefined;
+  if (!widget && !team) return step;
+  const tool = widget ?? accountStep(step);
   if (tool === undefined && !mayUseAccount(state, step)) return step;
   const {
     input: _input,
@@ -268,15 +278,17 @@ export function closedHeld<
     return known;
   };
   const state: StateView = { ...view, begunByOther };
+  const team = state.team();
   return {
     ...held,
-    ...(held.items && { items: held.items.map((item) => closedStep(item, state)) }),
-    ...(held.requests && {
-      requests: held.requests.map((request) => {
-        const tool = cardAsked(state, request);
-        return tool === undefined ? request : closedCard(request, tool, request, state);
+    ...(held.items && { items: held.items.map((item) => closedStep(item, state, team)) }),
+    ...(team &&
+      held.requests && {
+        requests: held.requests.map((request) => {
+          const tool = cardAsked(state, request);
+          return tool === undefined ? request : closedCard(request, tool, request, state);
+        }),
       }),
-    }),
   };
 }
 
