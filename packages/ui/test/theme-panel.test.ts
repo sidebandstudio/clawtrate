@@ -97,6 +97,17 @@ describe("#3384: where the panel sits", () => {
     expect(mostHeight(TITLE_BAND, { width: 1440, height: 500 })).toBe(500 - TITLE_BAND - EDGE);
   });
 
+  it("#7233: a short window leaves the whole editor above its bottom edge at high zoom", () => {
+    const short = { width: 720, height: 224 };
+    const opened = openPlace(short);
+    const available = short.height - TITLE_BAND - EDGE;
+    expect(mostHeight(opened.top, short)).toBe(available);
+    expect(clampPlace({ ...opened, top: 90, height: 600 }, short)).toMatchObject({
+      top: TITLE_BAND,
+      height: available,
+    });
+  });
+
   it("#3384: is kept wholly in the window, below the title band, within its least and most size", () => {
     expect(clampPlace({ left: -400, top: -50, width: 10, height: 10 }, room)).toEqual({
       left: EDGE,
