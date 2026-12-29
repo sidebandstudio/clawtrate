@@ -30,6 +30,7 @@ export const SWITCHES = {
   "visual-linux": "visual",
   "engine-package": "engine",
   windows: "windows",
+  "windows-engine": "windows",
   "windows-probe": "windows",
   "windows-package": "windows-package",
   keychain: "keychain",
@@ -596,7 +597,7 @@ const jobInputs = (globs: readonly string[]) => {
 const inMacos = jobInputs(MACOS_PATHS);
 const inMacPackage = jobInputs(MACOS_PACKAGE_PATHS);
 const windowsInput = jobInputs(WINDOWS_PATHS);
-/** The windows job runs every test file with this name, whole. Adding one changes no list. */
+/** The Windows jobs run every test file with this name, whole. Adding one changes no list. */
 const inWindows = (path: string) => path.endsWith(".windows.test.ts") || windowsInput(path);
 const inWindowsPackage = jobInputs(WINDOWS_PACKAGE_PATHS);
 const inEngine = jobInputs(ENGINE_PATHS);
