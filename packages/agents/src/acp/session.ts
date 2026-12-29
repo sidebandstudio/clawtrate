@@ -852,7 +852,7 @@ export class AcpSession implements AgentSession {
     readonly answer: RequestAnswer;
   }): Promise<void> {
     this.#input.beforeActing?.();
-    const { event, reply, refused } = this.#asks.answer(input.requestId, input.answer);
+    const { event, dismissed, reply, refused } = this.#asks.answer(input.requestId, input.answer);
     const turn = this.#turn;
     const callId = refused?.toolCallId;
     // What it writes on after a no is a message of its own, so the record says when it began.
@@ -864,6 +864,7 @@ export class AcpSession implements AgentSession {
     }
     if (reply) this.#rpc.respond(reply.id, reply.result);
     this.#emit(event);
+    for (const each of dismissed ?? []) this.#emit(each);
   }
 
   /** The person's no: with its reason over the program's own port first, then the ordinary one. */

@@ -193,6 +193,7 @@ import {
   MAIL_SEND,
   STILL_ARRIVING,
 } from "./turns/commands.ts";
+import { isOfImport } from "./import/record.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
@@ -209,7 +210,6 @@ import {
   type WeekLimitRefused,
   type Scope,
   type ServerFrame,
-  type Shell,
 } from "./wire/protocol.ts";
 import type {
   AgentRequest,
@@ -527,6 +527,7 @@ type Answered =
       kind?: AskEndKind | RefusalKind;
       connectionId?: string;
       botIds?: string[];
+      oldest?: string;
     };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
 export type DirectCall = (
@@ -982,8 +983,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           url: push.url,
           clock,
           gone: (id, address) => devices.dropPush(id, address),
-          kept: (id, address) =>
-            devices.pushTargets().find((each) => each.id === id && each.address === address),
+          kept: (id, address, { kind, botId, taskId }) =>
+            devices
+              .pushTargets()
+              .find(
+                (each) =>
+                  each.id === id &&
+                  each.address === address &&
+                  pushAllowed(each.choices, kind, botId, taskId, clock.now()),
+              ),
           ...(push.log === undefined ? {} : { log: push.log }),
         });
   const deviceConnected = (id: string): boolean =>
@@ -1172,18 +1180,25 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.socket.close(1008);
     clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
   };
+  // Keep the list of matching chats beside the shared shell, never in a frame sent to a viewer.
+  const readShell = (apps: boolean, widgets: boolean) => {
+    const teamChats = new Map<string, string[]>();
+    const shell = record.shell(
+      clock.now(),
+      tools?.computer !== undefined,
+      apps,
+      widgets,
+      teamChats,
+    );
+    return { shell, teamChats };
+  };
   /**
    * Only the owner sees accounts. A device on the local network also sees the network's
    * port and addresses. Each of these choices belongs in the cache key below.
    */
   const shellFrame = (
     connection: Connection,
-    shell = record.shell(
-      clock.now(),
-      tools?.computer !== undefined,
-      connection.apps,
-      needsWidgets(connection),
-    ),
+    { shell, teamChats } = readShell(connection.apps, needsWidgets(connection)),
   ): ShellFrame => {
     if (isUnclaimed(connection))
       return {
@@ -1230,7 +1245,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ...(loading?.has(task.id) && { loadsTools: true as const }),
           }));
     const told = mac ? rows : rows.map(({ mayUseMac: _, ...task }) => task);
-    return shellForKinds(
+    const frame: ShellFrame = shellForKinds(
       {
         t: "shell" as const,
         ...shared,
@@ -1266,7 +1281,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           viewer,
         ),
         ...(seesAccounts(connection) && accounts && { connections: accounts }),
-        ...(connection.botTeams && { botTeams }),
         ...(connection.apps && { apps }),
         ...(needsWidgets(connection) && { widgets }),
         // Each subscription with its own sign-in, from the looks of it alone.
@@ -1315,6 +1329,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       },
       connection.kinds,
     );
+    if (!connection.botTeams || !botTeams) return frame;
+    // Only a chat the viewer is shown and can write in. Sidebar order follows activity and
+    // pins, so take the newest by the order the chats were opened in the record.
+    const writable = new Set<string>();
+    if (botTeams.some((team) => team.chatId !== null))
+      for (const task of frame.tasks) if (task.teamChat && !task.cantWrite) writable.add(task.id);
+    frame.botTeams = botTeams.map((team) => {
+      // A person alone needs only the record's first match.
+      if (team.chatId === null || writable.has(team.chatId)) return team;
+      const chatId = teamChats.get(team.id)?.find((id) => writable.has(id)) ?? null;
+      return { ...team, chatId };
+    });
+    return frame;
   };
   /**
    * Who a connection's command or call is from: what it may do, as its role leaves it, and whose
@@ -2183,8 +2210,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /**
    * `checkin.runs`' or `checkins.runs`' answer: a run waits only for those it tells (`waits.ts`),
-   * and names the machine it starts on only to whoever is shown the machines. One that doesn't wait
-   * for them itself names the task of a bot it waits for that does (`waitingTaskId`).
+   * and one queued behind such a run waits for its work to anyone else. It names the machine it
+   * starts on only to whoever is shown the machines. One that doesn't wait for them itself names the
+   * task of a bot it waits for that does (`waitingTaskId`).
    */
   const runsFor = (kind: string, answer: ServerFrame, to: Connection): ServerFrame => {
     if (kind !== "checkin.runs" && kind !== "checkins.runs") return answer;
@@ -2194,15 +2222,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const theirs = waitingRuns(waiting, to);
     const machines = seesMachines(to);
     const viewer = viewerOf(to);
+    /** Whether the answer the run's chat waits for ahead of it is this person's to give. */
+    const answers = ({ taskId }: ListedRun): boolean => {
+      const ahead = taskId === null ? undefined : record.view((state) => state.runningTurn(taskId));
+      return waitingRuns([ahead?.id], to).has(ahead?.id);
+    };
     const runs = page.runs.map((run) => {
       if (run.turn === null) return run;
-      const { waiting: waits, waitsFor, ...turn } = run.turn;
+      const { waiting: waits, waitsFor, waitsOn, ...turn } = run.turn;
       const direct = waits && theirs.has(run.turnId);
       const { turnId } = run;
       const waitingTaskId =
         direct || turnId === null || turn.state !== "running"
           ? undefined
           : record.view((state) => helperWaiting(state, turnId, viewer, to.kinds));
+      const asked = waitsOn === "answer" || waitsOn === "approval";
       return {
         ...run,
         turn: {
@@ -2210,6 +2244,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(direct && { waiting: waits }),
           ...(waitingTaskId !== undefined && { waitingTaskId }),
           ...(waitsFor !== undefined && machines && { waitsFor }),
+          ...(waitsOn && { waitsOn: asked && !answers(run) ? ("work" as const) : waitsOn }),
         },
       };
     });
@@ -2330,7 +2365,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /** Each view's shell, until something in it changes: slow connections share it. */
   const shellViews = new Map<string, ShellView>();
   /** The shell `connection` is sent next: whole, or what changed since the one before (`changes`). */
-  const nextShell = (connection: Connection, shell?: Shell): string => {
+  const nextShell = (connection: Connection, shell?: ReturnType<typeof readShell>): string => {
     const key = shellKey(connection);
     const view = shellViews.get(key) ?? { frame: shellFrame(connection, shell) };
     shellViews.set(key, view);
@@ -2382,9 +2417,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (followers.length === 0 || closing !== undefined) return;
       const texts: string[] = [];
       try {
-        const shell = record.shell(
-          clock.now(),
-          tools?.computer !== undefined,
+        const shell = readShell(
           followers.some((each) => each.apps),
           followers.some(needsWidgets),
         );
@@ -3041,6 +3074,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ...(answered.kind !== undefined && { kind: answered.kind }),
             ...(answered.connectionId !== undefined && { connectionId: answered.connectionId }),
             ...(answered.botIds !== undefined && { botIds: answered.botIds }),
+            ...(answered.oldest !== undefined && { oldest: answered.oldest }),
           }
         : { t: "answer", id, ok: true, value: answered.value };
     try {
@@ -3563,9 +3597,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     snapshot: Snapshot,
     upToDate = false,
   ): void => {
-    const { sequence, task, ...rest } = snapshot;
+    const { sequence, task, waits, ...rest } = snapshot;
     connection.tasks.set(taskId, sequence);
     const held = heldFor(rest, connection);
+    const waiting = waits && heldFor({ messages: waits, turns: [] }, connection).messages;
     const shown = task && chatsFor([task], viewerOf(connection))[0];
     send(connection, {
       t: "task.snapshot",
@@ -3573,6 +3608,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       sequence,
       task: shown ?? null,
       ...held,
+      ...(waiting && { waits: waiting }),
       ...(upToDate && { upToDate }),
     });
     if (task === undefined) unfollowTask(connection, taskId);
@@ -3955,8 +3991,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           google: { groups: [...options.google.groups], disconnect: options.google.disconnect },
         }),
       replyQuotes: true,
+      quoteTags: true,
       ...(Object.hasOwn(callers, "agent.sign-in.away.stop") && { signInAttempts: true as const }),
       pushKinds: true,
+      pushOffUntil: true,
       pushBotCode: true,
       routineRestore: true,
       sendsAtReset: true,
@@ -4300,14 +4338,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           removed: () => deviceId !== undefined && devices.name(deviceId) === undefined,
         };
         // Only rows the app reads should count toward either usage limit. Take the kinds
-        // from this connection even if the request names its own.
+        // from this connection even if the request names its own. A page of history is measured
+        // before it is read, by what this person is sent of it.
         const request =
           frame.t === "read" && frame.kind === "usage.buckets"
             ? {
                 ...frame,
                 payload: { ...frame.payload, kinds: listed ? connection.kinds : undefined },
               }
-            : frame;
+            : history
+              ? {
+                  ...frame,
+                  payload: { ...frame.payload, accountsClosed: accountsClosed(connection) },
+                }
+              : frame;
         const call = () => direct(scopes, request, connection, caller, role);
         const answer = save ? withSaveCheck(record, checkSave(save, saves), call) : call();
         if (answer instanceof Promise) return void answer.then(reply);
@@ -4558,6 +4602,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!(hostAllowed(request) || toolHost) || named(request, "origin") > 0) {
       return void response.writeHead(403, { Connection: "close" }).end();
     }
+    // After a pause the program could reuse a socket just as its idle timeout closes it.
+    response.shouldKeepAlive = false;
     tools.handle(request, response);
   };
 
@@ -4782,7 +4828,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         record.view((state) => state.hasWidgetsFor(String(event.payload.botId))))
     )
       widgetVersion = event.sequence;
-    if (inShell(event)) queueShell();
+    // A shell lists every chat, so one for each chat an import brings would take longer than
+    // bringing them: they come with its counts, once a second.
+    if (event.taskId !== null && isOfImport(event.commandId)) shellViews.clear();
+    else if (inShell(event)) queueShell();
     if (
       event.kind === "turn.ended" ||
       (event.kind === "request.changed" && event.payload.status === "open")

@@ -565,12 +565,16 @@ function createRuntime(
     reads: phoneReads,
   };
   if (joined) {
+    const refresh = () => {
+      if (machines.get().includes(shown)) machines.set([...machines.get()]);
+    };
+    push?.waiting.subscribe(refresh);
     let before = client.state.connection;
     client.store.subscribe(() => {
       const after = client.state.connection;
       if (after === before || ended) return;
       before = after;
-      if (machines.get().includes(shown)) machines.set([...machines.get()]);
+      refresh();
     });
   }
   if (engineAt) void client.connect({ url: engineAt });
