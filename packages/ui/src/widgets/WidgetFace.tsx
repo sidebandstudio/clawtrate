@@ -214,6 +214,17 @@ function Block({ block, now }: { block: ShownBlock; now: number }): ReactNode {
           </svg>
         </span>
       );
+    case "button":
+      return (
+        <span className="widget-button" title={`Writes “${block.say}” in the chat`}>
+          {block.icon && (
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={WIDGET_ICON_PATHS[block.icon]} />
+            </svg>
+          )}
+          <span>{block.text}</span>
+        </span>
+      );
     case "meter": {
       const part = widgetPart(block, now);
       if (block.shape === "ring")

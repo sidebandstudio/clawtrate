@@ -21,7 +21,7 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
     test.describe(`Widgets ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
 
-      for (const scene of ["chat", "needs", "old", "all"])
+      for (const scene of ["chat", "needs", "old", "all", "buttons"])
         test(`#7457: Otto's widget, ${scene}`, async ({ page }) => {
           await openFixture(page, chat + scene, theme);
           await expect(card(page)).toBeVisible();

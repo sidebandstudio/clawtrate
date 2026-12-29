@@ -63,6 +63,11 @@ export function widgetsScene(scene: string, state: ClawtrateState, now: number):
       ask: "Make a timer for my bread dough.",
       reply: "It counts down to the end of the second rise.",
     },
+    buttons: {
+      ...SAMPLES.dinner!,
+      ask: "Make a widget with tonight’s dinner.",
+      reply: "Tap a button on it to change the dinner or ask for the shopping list.",
+    },
     updated: training,
   };
   if (!Object.hasOwn(samples, scene)) return state;
