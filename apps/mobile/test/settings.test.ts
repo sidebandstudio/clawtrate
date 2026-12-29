@@ -669,6 +669,7 @@ function pairedSettings(
         status: connected ? "connected" : "disconnected",
         gatewayUrl: "wss://garden.example/ws",
         ...(push && { pushKinds: true }),
+        ...(push && generation === 1 && { pushOffUntil: true }),
       },
       bots: (generation === 1 && bots) || [{ id: "pip", name: "Pip" } as Bot],
     });
@@ -1527,6 +1528,7 @@ it("#4743: on the open iPhone Duo, the row whose page is open beside Settings' l
 it("#4743: on the open iPhone Duo, a page with nothing for the computer chosen in Settings for closes its pane instead of leaving it blank", () => {
   const push = {
     device: createStore<boolean | number>(true),
+    waiting: createStore(false),
     permission: createStore<Permission | null>("granted"),
     choices: createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT }),
     showWords: null,
@@ -3354,6 +3356,50 @@ describe("F-206: Notifications in iPhone Settings", () => {
       .map((node) => node.props.testID as string);
   const host = (renderer: ReactTestRenderer, id: string) =>
     renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+
+  it("#7632: one older computer rules out a phone pause and a disconnected one is named until it takes the pause", () => {
+    const device = createStore<boolean | number>(true);
+    const push = {
+      device,
+      waiting: createStore(false),
+      setDevice: device.set,
+      permission: createStore<Permission | null>("granted"),
+      choices: createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT }),
+      showWords: null,
+    } as unknown as Push;
+    const { renderer, machines, one, two, second } = pairedSettings(true, undefined, { push });
+    const waiting = createStore(false);
+    const other = { ...two, push: { ...push, waiting } };
+    waiting.subscribe(() => machines.set([one, other]));
+    const change = (connection: Partial<ConnectionState>) =>
+      act(() => {
+        second.update((state) => ({
+          ...state,
+          connection: { ...state.connection, ...connection },
+        }));
+        machines.set([one, other]);
+      });
+    change({ status: "disconnected" });
+    press(renderer, "notifications");
+    expect(ids(renderer)).toContain("device-notifications-pause");
+    change({ status: "connected", pushOffUntil: false });
+    const line = () => textOf(host(renderer, "device-notifications-line")[0]!);
+    expect(ids(renderer)).not.toContain("device-notifications-pause");
+    expect(line()).toBe("Update Clawtrate on Garden Mac 2 to pause alerts.");
+    change({ status: "disconnected" });
+    expect(ids(renderer)).not.toContain("device-notifications-pause");
+    change({ pushOffUntil: true });
+    act(() => waiting.set(true));
+    press(renderer, "device-notifications-hour");
+    expect(line()).toContain("Off until ");
+    expect(line()).toContain("Garden Mac 2 will pause alerts when it reconnects.");
+    change({ status: "connected", pushOffUntil: true });
+    expect(line()).toContain("Garden Mac 2");
+    act(() => waiting.set(false));
+    expect(line()).not.toContain("Garden Mac 2");
+    expect(line()).toContain("Off until ");
+    act(() => renderer.unmount());
+  });
 
   it("#7632: a morning choice opened between minutes changes day at 4 AM and keeps the day it names", () => {
     vi.useFakeTimers({ now: new Date(2026, 0, 1, 3, 59, 43) });

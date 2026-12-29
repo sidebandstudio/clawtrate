@@ -93,6 +93,7 @@ export type Push = {
   choices: Store<PushChoices>;
   setKind(kind: PushKind, on: boolean): void;
   device: Store<boolean | number>;
+  waiting: Store<boolean>;
   setDevice(on: boolean | number): void;
   setBot(botId: string, on: boolean | number): void;
   allowsApprovalNote(notice: Tap): Promise<boolean>;
@@ -184,6 +185,7 @@ export function createPush(
       throw error;
     }));
   const permission = createStore<Permission | null>(null);
+  const waiting = createStore(false);
   const choices = createStore(keptChoices(kept.get(choicesKey)));
   // The zone quiet hours last went in, or null when none went.
   let zoneSent: string | null = null;
@@ -215,6 +217,7 @@ export function createPush(
           ...(zoneSent && { quiet: { ...quiet, timeZone: zoneSent } }),
           ...(pushBotCode && { botCode: true }),
         });
+        if (pushOffUntil && on === device.get()) waiting.set(false);
         // Written once an engine took the key: a computer let go of takes nothing.
         writeNames();
       }
@@ -286,7 +289,9 @@ export function createPush(
     );
   });
   const stopDevice = device.subscribe(() => {
-    if (permission.get() === "granted") quietly(told("granted"));
+    const connected = engine.store.get().connection.status === "connected";
+    waiting.set(!connected && typeof device.get() === "number");
+    if (connected && permission.get() === "granted") quietly(told("granted"));
   });
   // A computer not connected now is given the new address with its next connection.
   phone.moved.subscribe(() => {
@@ -314,6 +319,7 @@ export function createPush(
     setKind: (kind, on) =>
       choose({ ...choices.get(), offKinds: turned(choices.get().offKinds, kind, on) }),
     device,
+    waiting,
     setDevice(on) {
       kept.set(DEVICE, typeof on === "number" ? String(on) : on ? "" : "off");
       device.set(on);

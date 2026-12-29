@@ -41,10 +41,14 @@ export function NotificationsRow({
   push,
   supported,
   botId,
+  update,
+  waiting,
 }: {
   push: Push;
   supported: boolean;
   botId?: string;
+  update?: string;
+  waiting?: string;
 }) {
   const { c } = useTheme();
   const permission = useSyncExternalStore(push.permission.subscribe, push.permission.get);
@@ -70,13 +74,14 @@ export function NotificationsRow({
     change(offUntil(how, how === "morning" ? now : new Date(), quiet));
     setPicking(typeof how === "object");
   };
+  const canPause = supported && !update && !held;
   const line = held
     ? "Notifications are off on this iPhone."
     : end !== null
-      ? W.off(end, now)
+      ? [W.off(end, now), update, waiting].filter(Boolean).join("\n")
       : bot
         ? "On this iPhone."
-        : "Get an alert when a bot needs you or finishes.";
+        : update || "Get an alert when a bot needs you or finishes.";
   const buttons = [buttonStyle("bordered"), tint(c.text)];
   return (
     <Section modifiers={[listRowBackground(c["bg-bubble"])]}>
@@ -88,20 +93,22 @@ export function NotificationsRow({
         held={held}
         onSwitch={change}
       />
-      {supported && !held && (
+      {(canPause || (!held && end !== null)) && (
         <HStack>
-          <Menu testID={`${id}-pause`} label={W.title} modifiers={buttons}>
-            <Button testID={`${id}-hour`} label={W.hour} onPress={() => pause("hour")} />
-            <Button testID={`${id}-morning`} onPress={() => pause("morning")}>
-              <Text>{W.morning(now)}</Text>
-              <Text>{W.morningNote(now, quiet)}</Text>
-            </Button>
-            <Button
-              testID={`${id}-until`}
-              label={W.until}
-              onPress={() => pause(untilFirst(new Date()))}
-            />
-          </Menu>
+          {canPause && (
+            <Menu testID={`${id}-pause`} label={W.title} modifiers={buttons}>
+              <Button testID={`${id}-hour`} label={W.hour} onPress={() => pause("hour")} />
+              <Button testID={`${id}-morning`} onPress={() => pause("morning")}>
+                <Text>{W.morning(now)}</Text>
+                <Text>{W.morningNote(now, quiet)}</Text>
+              </Button>
+              <Button
+                testID={`${id}-until`}
+                label={W.until}
+                onPress={() => pause(untilFirst(new Date()))}
+              />
+            </Menu>
+          )}
           {end !== null && (
             <Button
               testID={`${id}-on`}
@@ -112,7 +119,7 @@ export function NotificationsRow({
           )}
         </HStack>
       )}
-      {!held && picking && end !== null && (
+      {canPause && picking && end !== null && (
         <DatePicker
           testID={`${id}-time`}
           title={W.until}

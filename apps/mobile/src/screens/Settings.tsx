@@ -153,7 +153,7 @@ import { computersWords } from "../../../../packages/ui/src/settings/computers-w
 import { NOTIFICATIONS_PAGE_WORDS as N } from "../../../../packages/ui/src/settings/notifications-words.ts";
 import { noPlanLimits, planCard, PLAN_SECTION } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
-import { toldPlans } from "../presentation/usage.ts";
+import { listNames, toldPlans } from "../presentation/usage.ts";
 import { useSheetAnimation } from "../components/motion.ts";
 import { FONTS, S, stacked, type Appearance, useTheme } from "../theme/index.ts";
 import type { ModifierConfig } from "@expo/ui/swift-ui/modifiers";
@@ -537,12 +537,12 @@ function ShowWordsRow({ showWords }: { showWords: NonNullable<Push["showWords"]>
 function NotificationSwitches({
   push,
   pushKinds,
-  supported,
+  pause,
   results,
 }: {
   push: Push;
   pushKinds: boolean;
-  supported: boolean;
+  pause: { supported: boolean; update: string; waiting: string };
   results?: {
     device: boolean;
     kinds: typeof NOTIFICATION_KINDS;
@@ -554,7 +554,7 @@ function NotificationSwitches({
   const kinds = results?.kinds ?? NOTIFICATION_KINDS;
   return (
     <>
-      {(!results || results.device) && <NotificationsRow push={push} supported={supported} />}
+      {(!results || results.device) && <NotificationsRow push={push} {...pause} />}
       {(!results || results.showWords) && push.showWords && (
         <ShowWordsRow showWords={push.showWords} />
       )}
@@ -1241,9 +1241,20 @@ export function Settings({
     push?.permission.subscribe ?? idle,
     () => push?.permission.get() ?? null,
   );
+  const older = machines.filter((each) => each.client.state.connection.pushOffUntil === false);
+  const waiting = machines.filter((each) => each.push?.waiting.get() && !older.includes(each));
+  const pause = {
+    supported:
+      connection.pushOffUntil === true ||
+      machines.some((each) => each.client.state.connection.pushOffUntil),
+    update: older.length ? `${updateOn(listNames(older.map(machineLabel)))} to pause alerts.` : "",
+    waiting: waiting.length
+      ? `${listNames(waiting.map(machineLabel))} will pause alerts when ${waiting.length === 1 ? "it reconnects" : "they reconnect"}.`
+      : "",
+  };
   const alertTerms = `${NOTIFICATIONS} alerts`;
   const device = matches(
-    `${alertTerms} on this iPhone${connection.pushOffUntil ? " off for a while" : ""}`,
+    `${alertTerms} on this iPhone${pause.supported && !pause.update ? " off for a while" : ""}`,
   );
   const kinds = NOTIFICATION_KINDS.filter(({ kind, label }) =>
     matches(`${alertTerms} ${label} ${kind === "approval" ? "approvals" : ""}`),
@@ -1409,12 +1420,12 @@ export function Settings({
           key="alerts"
           push={push}
           pushKinds={connection.pushKinds === true}
-          supported={connection.pushOffUntil === true}
+          pause={pause}
           results={{ device, kinds, showWords, quiet }}
         />
       ) : (
         <NotificationsGroup
-          supported={connection.pushOffUntil === true}
+          supported={pause.supported}
           key="alerts"
           push={push}
           permission={permission}
@@ -1671,7 +1682,7 @@ export function Settings({
         titles.notifications,
         <Form testID="notifications-settings" modifiers={look}>
           <NotificationSwitches
-            supported={connection.pushOffUntil === true}
+            pause={pause}
             push={push}
             pushKinds={connection.pushKinds === true}
           />
