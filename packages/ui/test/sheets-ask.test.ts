@@ -564,6 +564,22 @@ describe("a routine's sheet", () => {
     stop();
   });
 
+  it("#7792: words changed back to what the disk already has aren't asked about after a refused write", async () => {
+    let lost: readonly string[] = [];
+    const stop = followUnsent((_unsent, keys) => (lost = keys), undefined);
+    const page = await editor(EDIT);
+    await page.type("e-text", "Water bed three.");
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(full);
+    await page.type("e-text", "Water bed four.");
+    expect(lost).not.toEqual([]);
+    await page.type("e-text", "Water bed three.");
+    expect(lost).toEqual([]);
+    write.mockRestore();
+    await restart();
+    expect((await editor(EDIT)).value("e-text")).toBe("Water bed three.");
+    stop();
+  });
+
   it("#7036: only a complete current list removes an unopened edit after a restart", async () => {
     await (await editor(EDIT)).type("e-text", "Water only bed three.");
     await restart();
