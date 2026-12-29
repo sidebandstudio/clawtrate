@@ -127,7 +127,10 @@ async function start(first = "e1", answer: () => Promise<unknown> = async () => 
       act(async () =>
         (field()!.props.onChange as (event: object) => void)({ target: { value: words } }),
       ),
-    bot: () => tree.root.findAll(({ props }) => props.onChoose && props.choices)[0]!,
+    bot: () =>
+      tree.root.findAll(
+        ({ props }) => props.onChoose !== undefined && props.choices !== undefined,
+      )[0]!,
     submit: () =>
       act(async () => {
         const form = tree.root.findAll(({ type }) => type === "form").at(-1)!;
