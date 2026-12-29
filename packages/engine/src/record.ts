@@ -58,7 +58,13 @@ import { readSettings } from "./settings.ts";
 import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
-import { afterValues, paging, shellTasks, withArchivedTasks } from "./tasks/state.ts";
+import {
+  afterValues,
+  paging,
+  shellTasks,
+  withArchivedTasks,
+  withOwnModels,
+} from "./tasks/state.ts";
 import { settingsChanged } from "./bots/changes.ts";
 import { botsDeleted, deletedSaid } from "./bots/deleted.ts";
 import {
@@ -381,8 +387,9 @@ export class EngineRecord {
               this.#db,
               withAsksWithout(
                 this.#db,
-                listBotRows(this.#db, this.#botsRoot).map((bot) => ({
+                withOwnModels(this.#db, listBotRows(this.#db, this.#botsRoot)).map((bot) => ({
                   ...toShellBot(bot),
+                  ...(bot.ownModels && { ownModels: bot.ownModels }),
                   ...(computer &&
                     bot.worksOn === null && {
                       canUseMac: bot.canUseMac,

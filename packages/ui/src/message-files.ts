@@ -90,19 +90,31 @@ export function messageFiles(
 /** The menu's words for saving `count` files. */
 export const saveFilesWord = (count: number) => (count === 1 ? "Save file" : `Save ${count} files`);
 
+/** Where nothing says why a file wasn't saved. */
+const TRY_AGAIN = "Try again.";
+
 /** Said when one of a message's files is still being saved from an earlier press. */
 export const STILL_SAVING = "This file is already being saved.";
 
-/** How a save of several files ended: `failed` are the names of those that weren't saved. */
+/** One of them that wasn't saved, and why. */
+type NotSaved = { name: string; why: string };
+
+/**
+ * How a save of several files ended: `failed` are those that weren't saved. Why is said where it is
+ * the same for all of them; where it isn't, a save of one says its own.
+ */
 export function savedFilesWords(
   count: number,
-  failed: readonly string[],
+  failed: readonly NotSaved[],
   verb: "Saved" | "Downloaded",
 ): string {
   if (failed.length === 0) return `${verb} ${count} files`;
-  if (failed.length >= count) return "Couldn't save the files.";
-  const others = failed.length > 1 ? ` and ${failed.length - 1} more` : "";
-  return `${verb} ${count - failed.length} of ${count} files. Couldn't save ${failed[0]}${others}.`;
+  const [{ name, why }, ...rest] = failed as [NotSaved, ...NotSaved[]];
+  const saved = count - failed.length;
+  const said = saved > 0 ? `${verb} ${saved} of ${count} files. ` : "";
+  const others = rest.length > 0 ? ` and ${rest.length} more` : "";
+  const same = rest.every((each) => each.why === why);
+  return `${said}Couldn't save ${name}${others}. ${same ? why : "Save them one at a time to see why."}`;
 }
 
 /**
@@ -122,7 +134,6 @@ export async function saveMessageFiles(
     if (end === null) return null;
     return !end.ok && end.detail ? `${end.announcement} ${end.detail}` : end.announcement;
   }
-  const all = files.map((file) => file.name);
   if (hostReadsSave(bridge, true) && bridge.saveHandedFiles) {
     try {
       const result = await bridge.saveHandedFiles({
@@ -132,15 +143,21 @@ export async function saveMessageFiles(
       });
       if (result.status === "cancelled") return null;
       if (result.status === "busy") return result.message;
-      const failed = all.filter((_, index) => result.files[index]?.status !== "saved");
-      return savedFilesWords(all.length, failed, "Saved");
+      const failed = files.flatMap(({ name }, index) => {
+        const end = result.files[index];
+        return end?.status === "saved" ? [] : [{ name, why: end?.message ?? TRY_AGAIN }];
+      });
+      return savedFilesWords(files.length, failed, "Saved");
     } catch {
-      return savedFilesWords(all.length, all, "Saved");
+      return `Couldn't save the files. ${TRY_AGAIN}`;
     }
   }
-  const failed: string[] = [];
-  for (const file of files) if (!(await save(file))?.ok) failed.push(file.name);
-  return savedFilesWords(all.length, failed, bridge.save ? "Saved" : "Downloaded");
+  const failed: NotSaved[] = [];
+  for (const file of files) {
+    const end = await save(file);
+    if (!end?.ok) failed.push({ name: file.name, why: end?.detail ?? TRY_AGAIN });
+  }
+  return savedFilesWords(files.length, failed, bridge.save ? "Saved" : "Downloaded");
 }
 
 /**
