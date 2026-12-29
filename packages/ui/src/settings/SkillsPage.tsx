@@ -1,6 +1,6 @@
 // Settings › Skills: the skills bots share, first, then each bot's own. A skill's page turns it on
 // for a bot, reads it and changes it; turning a bot's own on for another bot shares it. Everything
-// comes from the engine, which gives a bot the text at its next run; what it doesn't know isn't said.
+// comes from the engine, which places shared skills when a bot starts a run while idle.
 
 import {
   isSkillName,
@@ -802,7 +802,7 @@ export function useSkillsSection({
     flushSync(() => setAsked((was) => was.filter((each) => each.bot.id !== bot.id)));
     if (ask) focusOn(at.page === "list" ? rowFor(ask.key) : switchFor(bot));
   };
-  /** The bot uses this skill from its next run, and its own goes to its archive. */
+  /** The bot uses this skill from its next run while idle, and its own goes to its archive. */
   const takeOther = (of: SkillRow, bot: Bot, where: "ask" | "diff") =>
     press(switchOf(of, bot.id), where, async () => {
       const archive = { archiveOwn: true as const, stamp: await stamp() };
@@ -1059,7 +1059,7 @@ export function useSkillsSection({
       tell({
         of: place,
         at: "text",
-        text: W.saved(botsNamed(bots, ids), ids.length),
+        text: W.saved(botsNamed(bots, ids), ids.length, of.kind),
         undo: async () => void (await write(of, saved, pick(over))),
       });
     });
@@ -1361,7 +1361,7 @@ export function useSkillsSection({
               text={
                 <>
                   {[
-                    W.stops(botsNamed(bots, users), users.length),
+                    W.stops(botsNamed(bots, users), users.length, row.kind),
                     W.canUndo,
                     ...(changed.length > 0
                       ? [W.changesGo(botsNamed(bots, changed), changed.length)]
@@ -1496,7 +1496,7 @@ export function useSkillsSection({
                   line={[
                     ...(since ? [W.overIt] : []),
                     ...(followers.length > 0
-                      ? [W.follow(botsNamed(bots, followers), followers.length)]
+                      ? [W.follow(botsNamed(bots, followers), followers.length, row.kind)]
                       : unknown
                         ? []
                         : [W.followsNone]),
