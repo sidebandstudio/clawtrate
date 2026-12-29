@@ -1898,6 +1898,7 @@ export function NewBot({
               {accounts.accounts.length > 0 && (
                 <FirstRequestField
                   bot={name}
+                  job={draft.job}
                   request={draft.request ?? ""}
                   plain={plainCreate}
                   count={making}
@@ -2278,6 +2279,7 @@ export function NewBot({
         {admin && !loading && accounts.accounts.length > 0 && (
           <FirstRequestField
             bot={name}
+            job={draft.job}
             request={draft.request ?? ""}
             disabled={preparing}
             onChange={(request) => setDraft((was) => ({ ...was, request }))}
