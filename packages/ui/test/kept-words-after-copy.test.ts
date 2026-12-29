@@ -1,7 +1,14 @@
 // What was typed in forms, on cards and pages, given back by the app's second copy (#6853) as the app
 // really starts: all of its modules are loaded before the copy gives anything back. Each is written
 // and read here by the code that does it in the app, under the names that code uses.
-import type { DraftCopyHost, DraftCopyState } from "@clawtrate/core";
+import type {
+  AppOp,
+  BridgeCommand,
+  ClawtrateBridge,
+  ClawtrateState,
+  DraftCopyHost,
+  DraftCopyState,
+} from "@clawtrate/core";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   allDraftsOf,
@@ -43,6 +50,7 @@ async function launch(dir: string, store: Store = storageOf()) {
   vi.stubGlobal("Storage", store.constructor);
   vi.stubGlobal("localStorage", store);
   const modules = {
+    ...(await import("../src/apps/open-apps.ts")),
     ...(await import("../src/work/page-edits.ts")),
     ...(await import("../src/bots/bot-forms.ts")),
     ...(await import("../src/cards/kept-answers.ts")),
@@ -171,4 +179,123 @@ it("#6853: no part of the app reads what was typed as it loads, before the copy 
   vi.stubGlobal("localStorage", store);
   await import("../src/index.ts");
   expect(store.read.filter((name) => name === "every name" || isCopiedDraft(name))).toEqual([]);
+});
+
+const gym = (gatewayId: string | null, present = true) =>
+  ({
+    connection: { gatewayId, status: gatewayId ? "connected" : "reconnecting", target: 1 },
+    apps: present ? [{ id: "gym", changed: 0 }] : [],
+  }) as unknown as ClawtrateState;
+
+const set = { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 5 } }] };
+const settled = () => new Promise((resolve) => setTimeout(resolve));
+
+function tracker() {
+  const sent: BridgeCommand[] = [];
+  const records: AppOp[] = [];
+  const bridge = {
+    getState: () => gym(null),
+    subscribe: () => () => {},
+    async invoke(command: BridgeCommand) {
+      switch (command.type) {
+        case "readApp":
+          return { values: [] };
+        case "readAppRecords":
+        case "readAppChanges":
+          return {
+            records: records.map((op) => ({ ...op, updatedBy: { kind: "person" } })),
+            removed: [],
+            next: null,
+            changed: records.length,
+          };
+        case "writeApp":
+          sent.push(command);
+          if (here.refuse) return { outcome: "refused", why: "Changed elsewhere." };
+          records.push(...command.ops);
+          return { outcome: "taken" };
+        case "setAppValues":
+          sent.push(command);
+          return { outcome: "taken" };
+      }
+    },
+  } as unknown as ClawtrateBridge;
+  const here = {
+    sent,
+    records,
+    refuse: false,
+    async open(app: App) {
+      return (await app.openApp(bridge, "e1", "gym", 1, false)).session;
+    },
+  };
+  return here;
+}
+
+for (const arrived of [false, true])
+  it(`#6940: a waiting entry saves once on its own engine and stays gone (already there: ${arrived})`, async () => {
+    const dir = tempDir("app-writes-");
+    const here = tracker();
+    const first = await launch(dir);
+    (await here.open(first)).open(() => {}).receive({ appWrite: set });
+    await first.quit();
+    const [key, raw] = [...first.store.items].find(([name]) =>
+      name.startsWith("clawtrate.app-writes."),
+    )!;
+    const entry = JSON.parse(raw);
+    if (arrived) here.records.push(...entry.change.ops);
+    const lost = await launch(dir);
+    expect(lost.pendingAppWrites("e2", "gym")).toBe(0);
+    expect(lost.store.getItem(key)).toBe(raw);
+    const session = await here.open(lost);
+    expect(session.state).toMatchObject({ connected: false, unsaved: 1, why: null });
+    session.follow(gym("e2"));
+    await settled();
+    expect(here.sent).toEqual([]);
+    session.follow(gym("e1"));
+    await settled();
+    expect(here.sent).toMatchObject(
+      arrived ? [] : [{ type: "writeApp", writeId: entry.id, ops: set.ops }],
+    );
+    expect(here.records).toHaveLength(1);
+    expect(session.state.pending).toBe(0);
+    expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
+  });
+
+it("#6940: a refusal replaces the waiting copy at once and stays until discarded", async () => {
+  const dir = tempDir("app-writes-");
+  const here = tracker();
+  here.refuse = true;
+  const first = await launch(dir);
+  const session = await here.open(first);
+  session.open(() => {}).receive({ appWrite: set });
+  await settled();
+  session.follow(gym("e1"));
+  await settled();
+  expect(here.sent).toHaveLength(1);
+  const again = await here.open(await launch(dir));
+  again.follow(gym("e1"));
+  await settled();
+  expect(again.state).toMatchObject({ unsaved: 1, why: "Changed elsewhere." });
+  expect(here.sent).toHaveLength(1);
+  again.discard();
+  expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
+});
+
+it("#6940: settings wait while an app is deleted and follow it back after Undo", async () => {
+  const dir = tempDir("app-writes-");
+  const here = tracker();
+  const first = await launch(dir);
+  const kept = [["units", "kg"]];
+  (await here.open(first)).open(() => {}).receive({ kept });
+  await first.quit();
+  const lost = await launch(dir);
+  const session = await here.open(lost);
+  session.follow(gym("e1", false));
+  expect(session.state.status).toBe("closed");
+  expect(here.sent).toEqual([]);
+  const again = await here.open(lost);
+  expect(again.values()).toEqual(kept);
+  again.follow(gym("e1"));
+  await settled();
+  expect(here.sent).toMatchObject([{ type: "setAppValues", values: kept }]);
+  expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
 });

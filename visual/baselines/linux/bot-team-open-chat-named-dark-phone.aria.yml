@@ -58,5 +58,6 @@
   - button "Attach files"
   - textbox "Message Otto": How many bathrooms does it have?
   - button "Send to Otto"
+  - text: Runs on Claude Code
   - status: Only Otto answers. Any bot on the team may see messages here.
 - status

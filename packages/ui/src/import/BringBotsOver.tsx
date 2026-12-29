@@ -55,15 +55,28 @@ import { BRING_WORDS as W, countsWords, homeName, leftGroups, notReadOf } from "
 import "../setup/first-run.css";
 import "./bring.css";
 
+/** Whether a bot of `bots` other than `own` has `name`, in any case, so a name alone doesn't tell. */
+const hasNamesake = (own: Bot, name: string, bots: readonly Bot[]) =>
+  bots.some((each) => each.id !== own.id && each.name.toLowerCase() === name.toLowerCase());
+
+/** While another bot has a listed one's name: how the bot it was brought over to is known here. */
+function hereAs(bot: ImportBotPreview, bots: readonly Bot[]): string | undefined {
+  const own = bot.before ? bots.find((each) => each.id === bot.botId) : undefined;
+  const name = bot.name.trim();
+  if (own === undefined || !hasNamesake(own, name, bots)) return undefined;
+  if (own.theme) return `${own.name} · ${own.theme}`;
+  return own.name === name ? undefined : own.name;
+}
+
 /**
  * A bot's line in the list: what it holds, or, brought over before, what is new since; then what of
- * it can't be read, on every look until it can.
+ * it can't be read, on every look until it can. `as`: how the bot it was brought over to is known.
  */
-export function chooseLine(bot: ImportBotPreview, anyBefore: boolean): string {
+export function chooseLine(bot: ImportBotPreview, anyBefore: boolean, as?: string): string {
   const unread = bot.left.filesUnreadable ?? 0;
   const parts = bot.before
     ? [
-        W.alreadyHere,
+        as === undefined ? W.alreadyHere : W.alreadyHereAs(as),
         tickedAtFirst(bot)
           ? bot.new !== undefined && bot.new.chats > 0 && W.newChats(bot.new.chats)
           : unread === 0 && W.nothingNew,
@@ -578,6 +591,7 @@ function Choose({
                   className="bring-tick"
                   checked={on}
                   aria-label={bot.name}
+                  aria-describedby={bot.namesakeLabel && `${bot.source}-separate`}
                   onChange={() => toggle(bot.source)}
                 />
                 <Face listed={bot} bot={bots.find((each) => each.id === bot.botId)} />
@@ -587,6 +601,7 @@ function Choose({
                     {chooseLine(
                       bot,
                       anyBefore || (kept !== undefined && !kept.bots.has(bot.source)),
+                      hereAs(bot, bots),
                     )}
                   </span>
                 </span>
@@ -626,6 +641,15 @@ function Choose({
                           : W.freeOff}
                   </span>
                 ) : null}
+                {bot.namesakeLabel && (
+                  <span
+                    id={`${bot.source}-separate`}
+                    className="fr-line bring-separate"
+                    data-testid="bring-separate"
+                  >
+                    {W.willBeSeparate(bot.name, bot.namesakeLabel)}
+                  </span>
+                )}
               </label>
             </li>
           );
@@ -946,6 +970,12 @@ function Landed({
           })}
           {rows.map((bot) => {
             const botId = ids.get(bot.source);
+            const own = bots.find((each) => each.id === (botId ?? bot.botId));
+            const separate = own && hasNamesake(own, own.name, bots) && (
+              <p className="fr-line" data-testid="bring-separate">
+                {W.isSeparate(own.name, own.theme)}
+              </p>
+            );
             if (botId === undefined)
               return (
                 <li
@@ -954,10 +984,11 @@ function Landed({
                   data-next=""
                   data-testid="bring-missing"
                 >
-                  <Face listed={bot} bot={bots.find((each) => each.id === bot.botId)} />
+                  <Face listed={bot} bot={own} />
                   <div className="fr-grow">
                     <p className="fr-name">{bot.name}</p>
                     <p className="fr-line">{missing(bot)}</p>
+                    {own?.theme && separate}
                   </div>
                 </li>
               );
@@ -972,7 +1003,7 @@ function Landed({
                 data-not-read={unread > 0 && !owesUndo(run) ? "" : undefined}
                 data-testid="bring-here"
               >
-                <Face listed={bot} bot={bots.find((each) => each.id === botId)} landed />
+                <Face listed={bot} bot={own} landed />
                 <div className="fr-grow">
                   <p className="fr-name">{bot.name}</p>
                   <p className="fr-line">
@@ -984,6 +1015,7 @@ function Landed({
                         ? W.incomplete(cameLine(run, bot.source, bot))
                         : cameLine(run, bot.source, bot)}
                   </p>
+                  {!unconfirmed && separate}
                   {unread > 0 && !owesUndo(run) && <p className="fr-line">{W.notRead(unread)}</p>}
                 </div>
                 {unread > 0 && !owesUndo(run) && (

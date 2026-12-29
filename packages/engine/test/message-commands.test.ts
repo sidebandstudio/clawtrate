@@ -550,7 +550,8 @@ describe("a steered message", () => {
     await vi.waitFor(() => expect(e.turnOf(steered)).toBe("queued"));
     await e.release();
     await vi.waitFor(() => expect(e.given).toHaveLength(2));
-    const told = 'The person unlinked the thread "Budget": you can no longer read it.';
+    // Budget is the bot's own: it still reads it.
+    const told = 'The person unlinked the thread "Budget" from a message.';
     expect(e.given[1]).toMatchObject({ text: "Steered", links: undefined });
     expect(e.given[1]?.context).toContain(told);
   });

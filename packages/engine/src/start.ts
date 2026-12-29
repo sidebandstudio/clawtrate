@@ -654,6 +654,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       tunnel?.close();
       const lanClosed = lan?.close();
       const workClosed = ownWork?.close();
+      // What the runs going on have shown is written while the record still takes it (#5889), with
+      // no wait before it stops: nothing shown can come between.
+      runner?.save();
       if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
       // The work in hand ends with its agent's session; work that would not end is given up on.

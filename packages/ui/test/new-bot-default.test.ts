@@ -155,6 +155,7 @@ async function world(agent: Agent, signedOut?: string) {
         act(async () =>
           (field(at).props.onChange as (event: object) => void)({ target: { value } }),
         ),
+      field,
       value: (at: string) => field(at).props.value,
       next: () => press(() => button("Next")),
       choose: (name: string) => press(() => radio(id(name))),
@@ -237,6 +238,36 @@ async function world(agent: Agent, signedOut?: string) {
         .map((frame) => frame.payload as Record<string, unknown>),
   };
 }
+
+it("#7182: Return accepts a suggestion before New bot moves on from the name or job", async () => {
+  const { open } = await world("codex");
+  const form = await open();
+  await form.type("b-name", "松");
+  await form.type("b-job", "予定を確認");
+  for (const at of ["b-name", "b-job"]) {
+    const press = form.field(at).props.onKeyDown as (event: object) => void;
+    const preventDefault = vi.fn();
+    for (const nativeEvent of [
+      { isComposing: true, keyCode: 13 },
+      { isComposing: false, keyCode: 229 },
+    ]) {
+      await act(() =>
+        press({ key: "Enter", nativeEvent, keyCode: nativeEvent.keyCode, preventDefault }),
+      );
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect(form.value("b-name")).toBe("松");
+    }
+  }
+  await act(() =>
+    (form.field("b-name").props.onKeyDown as (event: object) => void)({
+      key: "Enter",
+      nativeEvent: {},
+      preventDefault() {},
+    }),
+  );
+  expect(await form.checked()).toBeDefined();
+  await form.close();
+});
 
 const fill = async (form: Awaited<ReturnType<Awaited<ReturnType<typeof world>>["open"]>>) => {
   await form.type("b-name", "Moss");

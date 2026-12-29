@@ -76,6 +76,19 @@ function asRoot() {
   });
 }
 
+it("#6966: example entries that don't fit an app are named to its bot, and only said to the person", async () => {
+  const e = await run();
+  const forPerson = "The example entries the bot tried the app with don't fit it.";
+  await expect(e.told(makeApp, { ...WATER, sample: { cups: [] } })).rejects.toMatchObject({
+    ...{ message: "sample: the app has no collection cups.", forPerson },
+  });
+  const drinks = { key: "drinks", fields: [{ key: "ml", type: "number" }] };
+  const sample = { drinks: [{ ml: "a lot" }] };
+  await expect(e.told(makeApp, { ...WATER, collections: [drinks], sample })).rejects.toMatchObject({
+    ...{ message: "sample: drinks[0]: Ml must be a number.", forPerson },
+  });
+});
+
 describe("#6978: an app nothing could look at", () => {
   it("#6978: without a browser a bot is told that its new app is there and to ask the person to try it", async () => {
     const e = await run();

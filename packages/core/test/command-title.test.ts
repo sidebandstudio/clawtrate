@@ -551,6 +551,43 @@ describe("#6653: a read outside the bot's folder stays in the title", () => {
   });
 });
 
+describe("#6923: a file reached from the top folder", () => {
+  const FERN = "/work/fern";
+  const said = "Read the notes";
+  it.each([
+    ["cd / && cat a.md", "cat /a.md"],
+    ["cd / && cat ./a.md", "cat /a.md"],
+    ["cd /. && cat a.md", "cat /a.md"],
+    ["cd / && cd srv && cat a.md", "cat /srv/a.md"],
+    ["cd / && ls", "ls /"],
+    ["cd / && ls .", "ls /"],
+    ["cat /./a.md", "cat /a.md"],
+    // Two slashes at its start are a computer on the network.
+    ["cat //nas/share/a.md", "cat //nas/share/a.md"],
+    ["cd //nas/share && cat a.md", "cat //nas/share/a.md"],
+    ["cd D:/ && cat a.md", "cat \u201cD:/a.md\u201d"],
+    ["cd D: && cat a.md", "cat \u201cD:a.md\u201d"],
+  ])("#6923: a read has one slash, in the request and the row: %s", (command, says) => {
+    expect(commandTitle(command, { reason: said, botReason: true, folder: FERN })).toEqual({
+      ...{ asks: `Run ${says}?`, says },
+    });
+    expect(commandDoes(command, { said, folder: FERN, start: FERN })).toEqual({ reads: says });
+  });
+
+  it.each([
+    ["cd / && rm a.md", { changes: "Delete /a.md" }],
+    ["cd / && rm ./a.md", { changes: "Delete /a.md" }],
+    ["cd //nas/share && rm a.md", { changes: "Delete //nas/share/a.md" }],
+    ["cd D:/ && rm a.md", { changes: "Delete \u201cD:/a.md\u201d" }],
+    ["cd / && rm work/fern/a.md", { changes: "Delete a.md" }],
+    ["cd / && rm work/fernery/a.md", { changes: "Delete /work/fernery/a.md" }],
+    ["cd / && rm ../a.md", { changes: "Delete /../a.md" }],
+    ["cd D: && rm a.md", { changes: "Delete \u201cD:a.md\u201d", unclear: true }],
+  ])("#6923: a change has one slash in its row: %s", (command, row) => {
+    expect(commandDoes(command, { folder: FERN, start: FERN })).toEqual(row);
+  });
+});
+
 describe("#6653: the row of a command that ran on a drive or left the bot's folder", () => {
   const FERN = "/work/fern";
   const DRIVE = String.raw`D:\bots\fern`;
