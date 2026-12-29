@@ -5023,7 +5023,10 @@ describe("the home's remote adapter", () => {
     (await opening).subscribe((event) => seen.push(event));
     const trying = { attempt: 1, of: 10, reason: "a word" };
     const word = { type: "message", turnId: "t1", id: "m", text: "Hi.", streaming: false };
-    for (const event of [{ type: "trying_again", turnId: "t1", trying }, word])
+    for (const event of [
+      { type: "trying_again", turnId: "t1", trying },
+      { ...word, whole: true },
+    ])
       link.receive({ kind: "event", sid: open.sid, event });
     expect(seen.map(({ type }) => type)).not.toContain("trying_again");
     expect(seen.at(-1)).toEqual(word);

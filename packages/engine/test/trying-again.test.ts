@@ -257,7 +257,7 @@ describe("a model that is asked again", () => {
   });
 
   it("#7313: Claude Code's recorded retries reach the app as numbers and one word, and no address or account name in them goes anywhere", async () => {
-    const PRIVATE = ["juniper@example.test", "Juniper Garden Club"];
+    const PRIVATE = ["juniper@example", "Juniper Garden Club"];
     const path = new URL(
       "../../agents/test/recordings/usage_limit/claude_transcript.ndjson",
       import.meta.url,

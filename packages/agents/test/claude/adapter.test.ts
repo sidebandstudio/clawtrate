@@ -902,7 +902,7 @@ describe("the Claude Code adapter, against recordings", () => {
   });
 
   it("#7313: says why in one of three words or not at all, and nothing else Claude Code said", async () => {
-    const PRIVATE = ["juniper@example.test", "Juniper Garden Club"];
+    const PRIVATE = ["juniper@example", "Juniper Garden Club"];
     const words = `${PRIVATE[0]} of ${PRIVATE[1]} is over its limit`;
     const why: [error: string, status: number | null][] = [
       ["rate_limit", null],
