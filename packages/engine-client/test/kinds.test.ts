@@ -74,7 +74,7 @@ const EVERY: Record<Kind, 0> = {
   newTask: 0, newMainTask: 0, listTaskModels: 0,
   setTaskModel: 0, renameTask: 0, regenerateTaskName: 0, pinTask: 0, markTask: 0, archiveTask: 0,
   waitingToSettle: 0, readTaskDelete: 0,
-  restoreTask: 0, archiveTasks: 0, restoreTasks: 0, deleteTask: 0, listArchived: 0, changeSidebar: 0, stopMac: 0, viewMac: 0, controlMac: 0, inputMac: 0,
+  restoreTask: 0, archiveTasks: 0, restoreTasks: 0, deleteTask: 0, missingTasks: 0, listArchived: 0, changeSidebar: 0, stopMac: 0, viewMac: 0, controlMac: 0, inputMac: 0,
   readUsage: 0, readUsageLimits: 0, readWorkCounts: 0, readUsageHistory: 0, changeBudget: 0, refreshUsage: 0, listRoutines: 0,
   saveAnswer: 0, readSavedAnswers: 0, searchMessages: 0, searchRoutines: 0, searchFiles: 0, endFileSearches: 0,
   readBotDelete: 0, deleteBot: 0, finishBotDelete: 0, restoreBot: 0,

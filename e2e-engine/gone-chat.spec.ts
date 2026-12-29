@@ -32,6 +32,36 @@ async function typingIn(page: Page, bot: string) {
   return { botId, key };
 }
 
+test("#7345: after a deletion while closed, Show offers the words once and only Discard clears them", async ({
+  page,
+}) => {
+  const { key } = await typingIn(page, "Sweet cicely");
+  await taskRow(page, "Sweet cicely", "Stays listed").click();
+  await expect(field(page)).toHaveValue("");
+  await page.goto("about:blank");
+  await seedDelete(SHARED, key);
+  await page.goto(SHARED);
+  const notice = page
+    .getByTestId("rail-notice")
+    .filter({ hasText: "unsent message in a deleted chat" });
+  await notice.getByRole("button", { name: "Show" }).click();
+  const dialog = page.getByRole("dialog", { name: "Your unsent message" });
+  await expect(dialog.getByTestId("unsent-words")).toHaveText("Water the beans");
+  await dialog.getByRole("button", { name: "Copy" }).click();
+  await expect(dialog.locator("[data-copied]")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Water the beans");
+  await page.keyboard.press("Escape");
+  await expect(notice).toHaveCount(0);
+  await expect(field(page)).toHaveValue("");
+  await page.reload();
+  await notice.getByRole("button", { name: "Show" }).click();
+  await dialog.getByRole("button", { name: "Discard" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await expect(field(page)).toHaveValue("");
+  await expect(notice).toHaveCount(0);
+});
+
 test("#7283: the open chat settled elsewhere stays with what is being typed, Send waits, and Reopen lets it go", async ({
   page,
 }) => {

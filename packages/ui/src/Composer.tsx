@@ -77,6 +77,7 @@ import {
   givenBack,
   HAND_TO_WORDS,
   handToOf,
+  keptHandTo,
   readDraftHandTo,
   sentHere,
   writeDraftHandTo,
@@ -115,6 +116,7 @@ import {
   keepHere,
   keptAfterAll,
   keptDraft,
+  keptEntry,
   letGoTyped,
   showsWords,
   markArrived,
@@ -413,6 +415,14 @@ export function onDraftWritten(key: string, read: DraftReader): () => void {
   return () => {
     readers.delete(read);
     if (readers.size === 0) draftReaders.delete(key);
+  };
+}
+// A refused send can outlive both the composer and the screen that took its place.
+const returns = new Set<(key: string) => void>();
+export function onDraftReturned(read: (key: string) => void): () => void {
+  returns.add(read);
+  return () => {
+    returns.delete(read);
   };
 }
 const draftWritten = (key: string, returnedAbove?: number | null): void => {
@@ -1292,6 +1302,7 @@ export function Composer({
       else if (appId && readDraftApp(home) === null)
         writeDraftApp(home, how.message ? "" : (restoredApp ?? besideApp ?? ""));
       draftWritten(home);
+      if (!here.current && next.trim()) for (const read of returns) read(home);
     },
     [homeToWrite, appId, besideApp, restoredApp],
   );
@@ -1847,6 +1858,11 @@ export function Composer({
     (to: HandTo | null, queuedOn: string | null) => {
       if (boxAnswers(queuedOn)) return true;
       const home = draftHome(draftNow.current);
+      // A send empties this window's box. Another window may since have filled it for a
+      // different bot or a question. Leave the return beside that draft, also on a later retry.
+      const kept = keptEntry(home);
+      if (kept.words.trim() && (kept.answers !== null || keptHandTo(home)?.botId !== to?.botId))
+        return true;
       const words = readDraft(home).trim() !== "";
       const goes = readDraftHandTo(home);
       if (goes?.botId === to?.botId) return false;
@@ -1876,7 +1892,9 @@ export function Composer({
   const restoreSent = useCallback(
     (at: number, words: string) => {
       const home = draftHome(draftNow.current);
-      const box = readDraft(home);
+      // boxTaken has checked who these words are for. Keep another window's message too,
+      // before setText replaces the shared draft.
+      const box = joined(readDraft(home), othersWords(home));
       const back = cameBack(home, { at, text: words }, box);
       // Words being dictated go on where they were.
       const moved = (place: number) =>
@@ -3033,7 +3051,8 @@ export function Composer({
         if (secretly) keepHere(home);
         // Only where its words were taken from in front of those: else they'd be lost with it.
         const partLeft = left !== "" && was !== null && toSame;
-        const asBefore = partLeft && readDraft(home) === left && readDraftHandTo(home) === null;
+        const asBefore =
+          partLeft && readDraft(home) === left && readDraftHandTo(home) === null && keepsOwn(home);
         const full = asBefore ? boxAnswers(queuedOn) : boxTaken(goingTo, queuedOn);
         const { title, reason } = said;
         // It waits with its files, those the engine keeps and those held here.

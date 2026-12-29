@@ -980,6 +980,8 @@ An exchange with a scripted agent, trimmed (`>` is the client):
 < {"t":"answer","id":"r-1","ok":true,"value":{"tasks":[],"next":null}}
 ```
 
+For unsent messages, `tasks.missing` takes up to 100 `taskIds` and answers with only the ids missing from the record. The words stay on the device. A settled task or one on a bot in Removed Bots still has a row. An older engine that refuses the read leaves the drafts alone.
+
 Where a change goes:
 
 - A new command kind: its scope in `COMMAND_SCOPES`.
