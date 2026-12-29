@@ -1913,7 +1913,8 @@ export function Composer({
         const chips = send.chips.map(({ insert }) => insert);
         setTokens((current) => current.filter(({ insert }) => !chips.includes(insert)));
         setTaskKeys((current) => current.filter((key) => !send.tasks.includes(key)));
-        for (const { id } of send.quotes) removeQuote(place, id);
+        const shown = quotesAt(place);
+        for (const { id } of send.quotes) removeQuote(place, id, shown);
         return null;
       }
       // One that may have arrived can still be edited there.
