@@ -1238,6 +1238,30 @@ describe("a bot whose subscription is used up", () => {
     },
   );
 
+  it("#7196: switching to an available model on the same plan hides the offer to switch programs even without Try again", () => {
+    const state = recordWith({});
+    const work = byId(state, "claude:work");
+    const codex = { ...byId(state, "codex:codex"), status: "ok" as const };
+    const accounts = { ...state.accounts, accounts: [work, codex] };
+    const chat = "agent:juniper:task";
+    const render = (modelOverride: string) =>
+      draw(
+        { ...state, accounts, tasksByBot: { juniper: [{ key: chat, modelOverride } as Task] } },
+        createElement(UsedUp, {
+          runId: "run-1",
+          chat,
+          botName: "Juniper",
+          used: { account: work, until: UNTIL, model: "Opus" },
+          binding: juniper(state),
+          accounts,
+          connection,
+          retry: null,
+        }),
+      );
+    expect(render("claude/opus")).toContain('data-testid="use-instead"');
+    expect(render("claude/sonnet")).not.toContain('data-testid="use-instead"');
+  });
+
   const LIMIT = ">This turn hit a usage limit.<";
   const RESET = "The reported reset time is";
 
