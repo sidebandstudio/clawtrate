@@ -4,6 +4,7 @@
 // models and names are made up.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
@@ -90,7 +91,8 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
       await page.getByRole("button", { name: "Routines", exact: true }).click();
       await page.getByTestId("routines-view").getByTestId("new-routine").click();
-      const model = page.getByTestId("routine-editor").getByTestId("routine-model");
+      const editor = page.getByTestId("routine-editor");
+      const model = editor.getByTestId("routine-model");
       await expect(model).toContainText("Codex picks");
       await page.mouse.move(0, 0);
       await settle(page);
@@ -104,6 +106,11 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`bots-model-routine-change-dark-${size.name}.png`);
+      // Replacing the open model picker with another bot's model keeps the schedule usable.
+      await pickFrom(editor.getByRole("button", { name: /^Bot: / }), "Pip");
+      await expect(editor.getByLabel("Time zone")).toBeVisible();
+      await pickFrom(editor.getByLabel("Repeats"), "Once");
+      await expect(editor.getByLabel("Repeats")).toHaveAccessibleName("Repeats: Once");
       expect(await written(page)).toEqual([]);
     });
   });
