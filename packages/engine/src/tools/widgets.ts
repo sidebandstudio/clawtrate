@@ -67,7 +67,7 @@ export const makeWidget = defineTool({
     const title = String(design.name).trim();
     const how = ` On your iPhone, touch and hold the Home Screen, tap Edit, then Add Widget. Choose Clawtrate, then pick ${title}.`;
     return {
-      title,
+      title: `[${receipt.made[0]}] ${title}`,
       text: `Made the widget ${title}.${how}\nKeep this id for updates: ${receipt.made[0]}`,
       ...(!committed && { existed: true as const }),
     };
@@ -107,6 +107,6 @@ export const updateWidget = defineTool({
         .find(({ id }) => id === widgetId)!
         .design.name.trim(),
     );
-    return { title, text: `Updated the widget ${title}.` };
+    return { title: `[${widgetId}] ${title}`, text: `Updated the widget ${title}.` };
   },
 });

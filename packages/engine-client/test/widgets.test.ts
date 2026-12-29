@@ -89,7 +89,7 @@ it("#7457: a bot makes, reads and updates a widget live and a phone catches up a
   expect(JSON.stringify(chat().items)).toContain("Add Widget");
   expect(chat().runs[0]?.steps[0]).toMatchObject({
     engineTool: "make_widget",
-    engineTitle: "Next up",
+    engineTitle: `[${made.id}] Next up`,
   });
   update.widget = restyle.widget = made.id;
   e.clock.step(1000);
@@ -110,7 +110,7 @@ it("#7457: a bot makes, reads and updates a widget live and a phone catches up a
   expect(chat().runs.flatMap((run) => run.steps)).toContainEqual(
     expect.objectContaining({
       engineTool: "update_widget",
-      engineTitle: "Next up",
+      engineTitle: `[${made.id}] Next up`,
     }),
   );
 

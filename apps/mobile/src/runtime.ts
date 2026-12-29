@@ -197,6 +197,11 @@ export function startRuntime(): Runtime {
     .filter(({ host }) => savedEngineUrl(host, ios.simulator) !== null);
   // Kept files of sessions this phone no longer has, as after a restore from a backup, go.
   ios.pickers.keptFolders(sessions.map(keptFolder));
+  if (ios.widgets) {
+    const paired = new Set(sessions.map(({ engineId }) => engineId));
+    for (const id of ios.widgets.storedEngines())
+      if (!paired.has(id)) void ios.widgets.forget(id).catch(() => {});
+  }
   const saved = sessions.map((joined) => createRuntime(ios, { joined }));
   machines.set(saved);
   return (runtime = saved[0] ?? createRuntime(ios, null));
@@ -411,9 +416,16 @@ function createRuntime(
   };
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
-  if (engine && ios.widgets) followWidgets(engine, ios.widgets, () => ended, ios.widgetSample);
   const push =
     engine && ios.push ? createPush(ios.push, engine, READS_STORE, joined?.engineId) : null;
+  if (engine && ios.widgets)
+    followWidgets(
+      engine,
+      ios.widgets,
+      () => ended,
+      () => push?.device.get() !== false,
+      ios.widgetSample,
+    );
   if (push) {
     let connectedAt = client.state.connection.connectedAt;
     client.store.subscribe(() => {

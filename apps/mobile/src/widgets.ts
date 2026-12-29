@@ -4,6 +4,7 @@ import {
   avatarVariation,
   WIDGET_COLORS,
   WIDGET_TEXT_MAX_CHARS,
+  WIDGET_BUTTON_CONTROLS,
   type AvatarChoice,
   type AvatarState,
 } from "@clawtrate/core";
@@ -25,6 +26,7 @@ export type Widgets = {
   widgetPush(engineId: string, json: string | null): Promise<void>;
   reload(): Promise<void>;
   activities(engineId: string): Working[];
+  storedEngines(): string[];
   forget(engineId?: string): Promise<void>;
   activity(
     engineId: string,
@@ -52,10 +54,7 @@ export function widgetTap(url: string): Tap | null {
     if (tap && match[5]) return { ...tap, appId: match[5] };
     if (!tap || !match[4]) return tap;
     const say = decodeURIComponent(match[4]);
-    if (
-      /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(say) ||
-      Array.from(say).length > WIDGET_TEXT_MAX_CHARS
-    )
+    if (WIDGET_BUTTON_CONTROLS.test(say) || Array.from(say).length > WIDGET_TEXT_MAX_CHARS)
       return null;
     return { ...tap, say };
   } catch {
@@ -87,6 +86,7 @@ export function followWidgets(
   engine: Pick<EngineClient, "store" | "shellSequence">,
   phone: Widgets,
   ended: () => boolean,
+  notifications: () => boolean,
   sample?: string | null,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -202,7 +202,11 @@ export function followWidgets(
       if (ended()) return;
       const previous = active.get(item.taskId);
       if (previous?.state === item.state && previous.turnId === item.turnId) continue;
-      if (!(await activity(item, item.state))) next.delete(item.taskId);
+      if (
+        (!notifications() && previous?.turnId !== item.turnId) ||
+        !(await activity(item, item.state))
+      )
+        next.delete(item.taskId);
     }
     active = next;
     if (changed || facesChanged) await phone.reload();

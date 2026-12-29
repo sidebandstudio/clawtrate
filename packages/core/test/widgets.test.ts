@@ -172,6 +172,10 @@ describe("#7457: a widget a bot designed", () => {
       symbol: "arrow.trianglehead.2.clockwise",
     });
     expect(() => shown("small")).toThrow("is for medium and large");
+    for (const control of ["\u202e", "\u2066"]) {
+      expect(() => shown("medium", { ...button, say: "Swap" + control })).toThrow("control");
+      expect(() => shown("medium", { ...button, text: "Swap" + control })).toThrow("control");
+    }
     expect(() => shown("medium", { ...button, say: " " })).toThrow("needs words on it");
     expect(() => shown("medium", { ...button, say: "{dish} ".repeat(50) })).toThrow("over 200");
   });
@@ -212,4 +216,25 @@ describe("#7457: a widget a bot designed", () => {
     }
     expect([...problems]).toEqual([]);
   });
+});
+
+it("#7457: widgets refuse invalid dates and numbers too large to draw", () => {
+  const block = { type: "time", at: 1.8e18, show: "clock" } as const;
+  expect(() => small(block)).toThrow("needs a time");
+  expect(() =>
+    small({
+      type: "chart",
+      points: [
+        ["a", -1e308],
+        ["b", 1e308],
+      ],
+    }),
+  ).toThrow("points");
+  expect(() =>
+    showWidget(
+      { name: "Test", sizes: { small: { type: "line" } }, freshMinutes: 1e308 },
+      { values: {} },
+      NOW,
+    ),
+  ).toThrow("freshMinutes");
 });

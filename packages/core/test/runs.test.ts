@@ -194,12 +194,12 @@ const only = (activity: TaskActivity, id = "run-1"): Run => {
 
 it("#7457: a widget stays on its last successful run until an update finishes", () => {
   const run = only(play(toolRun()).activity);
-  const make = { ...run.steps[1]!, engineTool: "make_widget", engineTitle: "Next up" };
+  const make = { ...run.steps[1]!, engineTool: "make_widget", engineTitle: "[next] Next up" };
   const update = { ...make, engineTool: "update_widget" };
-  const made = { ...run, steps: [make, { ...make, engineTitle: "Water" }] };
+  const made = { ...run, steps: [make, { ...make, engineTitle: "[replacement] Next up" }] };
   const changed = { ...run, id: "second", steps: [update, update] };
   expect([...widgetsByRun([made, { ...changed, state: "running" }])]).toEqual([
-    [run.id, ["Next up", "Water"]],
+    [run.id, ["next", "replacement"]],
   ]);
   expect([
     ...widgetsByRun([
@@ -208,8 +208,8 @@ it("#7457: a widget stays on its last successful run until an update finishes", 
       { ...run, id: "last", steps: [{ ...update, status: "failed" }] },
     ]),
   ]).toEqual([
-    ["second", ["Next up"]],
-    [run.id, ["Water"]],
+    ["second", ["next"]],
+    [run.id, ["replacement"]],
   ]);
 });
 
