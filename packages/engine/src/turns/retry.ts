@@ -24,7 +24,7 @@ import type {
 import type { EffectHandler } from "../worker.ts";
 import { MISSED_GRACE_MS } from "../checkins/schedule.ts";
 import { teamRunRefusal } from "../checkins/team-target.ts";
-import type { Message, RetryWhy, TurnRetry } from "../wire/frames.ts";
+import type { Message, RetryWhy, TurnRetry, WeekLimitRefused } from "../wire/frames.ts";
 import {
   ALREADY_READ,
   askedInTeam,
@@ -326,7 +326,17 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
     if (why !== undefined || message === undefined) return not(why ?? "gone");
     const payload = sameAgain(state, message);
     const sent = TURN_DECIDERS["message.send"]!(state, { ...command, payload }, newId);
-    if ("refused" in sent) return not("not-runnable");
+    if ("refused" in sent) {
+      if (sent.refusedKind !== "week-limit") return not("not-runnable");
+      // Its bot's weekly limit alone stopped it, which a send checks last. The person's Send once
+      // anyway was for the message they sent then, so this one is held as any other.
+      const { tokens, resetsAt } = sent.refusedDetail as unknown as WeekLimitRefused;
+      const event = cancelled(retry, "not-runnable");
+      return {
+        events: [{ ...event, payload: { ...event.payload, week: { tokens, resetsAt } } }],
+        effects: [],
+      };
+    }
     // Whose words it says is as the first one kept it, but never more than a message carried on.
     const speaker = carriedRoutine(state, state.speakerOf(message.id));
     // It runs on what its bot ran on as the person asked for this, whatever that was changed to since.
@@ -528,8 +538,11 @@ export const RETRY_PROJECTORS: Record<string, Projector> = {
     changeRetry(
       db,
       event,
-      "state = 'cancelled', why = ?",
-      [event.payload.why === "missed" ? null : text(event, "why")],
+      "state = 'cancelled', why = ?, week_json = ?",
+      [
+        event.payload.why === "missed" ? null : text(event, "why"),
+        event.payload.week === undefined ? null : JSON.stringify(event.payload.week),
+      ],
       "'scheduled', 'queued'",
     );
     dropSentFor(db, text(event, "turnId"));

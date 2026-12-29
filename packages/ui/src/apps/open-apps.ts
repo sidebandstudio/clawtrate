@@ -2,6 +2,7 @@
 // entry logged in the chat is in the app's own page at once. A few stay open after their last place
 // is gone, so going back to one draws it at once, and one with an entry that isn't in always does.
 import {
+  countStoredAppWrites,
   createAppSession,
   MAX_APP_WRITES,
   type AppLink,
@@ -129,6 +130,14 @@ function linkOf(bridge: ClawtrateBridge, gatewayId: string, appId: string): AppL
 }
 
 const nameOf = (gatewayId: string, appId: string) => `${gatewayId}.${appId}`;
+
+// Export can still read the entries when the page itself didn't load.
+export function pendingAppWrites(gatewayId: string, appId: string): number {
+  const id = nameOf(gatewayId, appId);
+  const session = open.get(id)?.session;
+  if (session && session.state.status !== "closed") return session.state.pending;
+  return countStoredAppWrites(storeOf(id).read());
+}
 
 /** The app as it is open already, with version `n` read; null when either has to be read. */
 export function openAlready(gatewayId: string, appId: string, n: number): OpenApp | null {

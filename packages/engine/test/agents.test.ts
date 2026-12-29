@@ -1,6 +1,7 @@
 // The engine's look at the agents' programs, their install and the start of their sign-in. No
 // program is ever started: each test gives its own stand-in starters, and the programs it finds
 // are files in temporary folders that nothing runs.
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
   chmodSync,
@@ -2183,6 +2184,81 @@ describe("a sign-in", () => {
       line: "That subscription does not exist.",
     });
     expect(stand.launches).toEqual([]);
+  });
+
+  it("#6713: a stop by its mark ends that sign-in or none, never the one started after it", async () => {
+    const { folder, stand, call, entry } = setUpWork();
+    placeProgram(folder, "codex");
+    const [first, second] = [randomUUID(), randomUUID()];
+    const start = (attempt: string) => call("agent.sign-in", { agent: "codex", attempt });
+    const stop = (payload: Record<string, unknown>) => call("agent.sign-in.stop", payload);
+    expect(entry("codex").signingInId).toBeNull();
+    expect(await start(first)).toEqual({ value: { result: "started", id: first } });
+    expect(entry("codex")).toMatchObject({ signingIn: true, signingInId: first });
+    expect(await stop({ attempt: first })).toEqual({ value: { result: "stopped" } });
+    expect(entry("codex")).toMatchObject({ signingIn: false, signingInId: null });
+    expect(await start(second)).toEqual({ value: { result: "started", id: second } });
+
+    // The old one's stop, pressed late: the one that runs now goes on, and the row still names it.
+    expect(await stop({ attempt: first })).toEqual({ value: { result: "none" } });
+    expect(stand.children.map(({ ends }) => ends)).toEqual([1, 0]);
+    expect(entry("codex")).toMatchObject({
+      ...{ signingIn: true, signingInId: second },
+      ...{ lastSignIn: "not-finished", lastSignInId: first },
+    });
+    // Named with its agent, or by no mark at all, it is refused rather than guessed.
+    for (const payload of [{ agent: "codex", attempt: first }, { attempt: "codex" }])
+      expect(await stop(payload)).toEqual({ refused: "No sign-in of yours is running." });
+    expect(stand.children[1]!.ends).toBe(0);
+    expect(await stop({ attempt: second })).toEqual({ value: { result: "stopped" } });
+    expect(stand.children[1]!.ends).toBe(1);
+  });
+
+  it("#6713: a stop by its mark ends a sign-in still starting, and its mark starts no other", async () => {
+    const { folder, claude, stand, call, entry } = setUpWork();
+    placeProgram(folder, "claude");
+    claude.state.signed = "slow";
+    const attempt = randomUUID();
+    const starting = call("agent.sign-in", { agent: "claude", attempt });
+    await until(() => expect(claude.state.calls).toHaveLength(2));
+    // Not shown before its program starts.
+    expect(entry("claude")).toMatchObject({ signingIn: false, signingInId: null });
+    for (const used of [attempt, "not-a-mark"])
+      expect(await call("agent.sign-in", { agent: "codex", attempt: used })).toEqual({
+        refused: "Name a new sign-in attempt.",
+      });
+    expect(await call("agent.sign-in.stop", { attempt })).toEqual({ value: { result: "stopped" } });
+    expect(await starting).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+    expect(stand.launches).toEqual([]);
+  });
+
+  it("#6713: a named subscription names its own sign-in that runs, and each new one is told to the apps", async () => {
+    const { folder, stand, work, call, entry, addSubscription } = setUpWork();
+    placeProgram(folder, "claude");
+    const { id } = addSubscription("claude");
+    const named = () => work.signInOf({ id, agent: "claude", isDefault: false })!;
+    /** What an app was told runs, each time something changed. */
+    const told: (string | null | undefined)[] = [];
+    onTestFinished(work.subscribe(() => void told.push(named().signingInId)));
+    const [first, second] = [randomUUID(), randomUUID()];
+    const start = (attempt: string) => call("agent.sign-in", { subscription: id, attempt });
+    const stop = (attempt: string) => call("agent.sign-in.stop", { attempt });
+    expect(named().signingInId).toBeNull();
+    expect(await start(first)).toEqual({ value: { result: "started", id: first } });
+    expect(named()).toMatchObject({ signingIn: true, signingInId: first });
+    // Never on its agent's row, which is of the agent's own.
+    expect(entry("claude")).toMatchObject({ signingIn: false, signingInId: null });
+    expect(await stop(first)).toEqual({ value: { result: "stopped" } });
+    expect(named()).toMatchObject({ signingIn: false, signingInId: null });
+    expect(await start(second)).toEqual({ value: { result: "started", id: second } });
+    expect(await stop(first)).toEqual({ value: { result: "none" } });
+    expect(stand.children.map(({ ends }) => ends)).toEqual([1, 0]);
+    expect(named()).toMatchObject({
+      ...{ signingIn: true, signingInId: second },
+      ...{ lastSignIn: "not-finished", lastSignInId: first },
+    });
+    expect(told).toEqual(expect.arrayContaining([first, null, second]));
+    expect(await stop(second)).toEqual({ value: { result: "stopped" } });
   });
 
   it("ends not finished when stopped, when its program ends, or at ten minutes", async () => {

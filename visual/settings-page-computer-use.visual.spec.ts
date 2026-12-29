@@ -636,6 +636,24 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(card.getByRole("button", { name: "Try it" })).toBeDisabled();
       });
 
+      test("#6668: with a bot on View only, setup says that Accessibility is needed for it too and what it still can't do", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=recording", null);
+        const why = "Clawtrate needs it for View only bots too. They still can’t click or type.";
+        await expect(section.getByText(why)).toHaveCount(0);
+        await section
+          .getByRole("radiogroup", { name: "What Pip may do on this Mac" })
+          .getByRole("radio", { name: "View only" })
+          .click();
+        await expect(section.getByTestId("computer-use-accessibility")).toContainText(why);
+        await section.getByRole("button", { name: "Continue setup" }).click();
+        const card = page.getByRole("dialog", { name: "Set up this Mac" });
+        await expect(card.getByTestId("computer-use-setup-accessibility")).toContainText(why);
+        await expect(card.getByRole("button", { name: "Try it" })).toBeDisabled();
+        await picture(page, name("setup-view-only"));
+      });
+
       test("#4657: with both permissions on and every bot asking, Try it opens the chat used last with the words in its message field, unsent", async ({
         page,
       }) => {
@@ -671,6 +689,44 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           ),
         ).toBeVisible();
         await picture(page, name("setup-allowed"));
+      });
+
+      test("#6671: Continue setup says how many tasks go ahead and where to remove them, and that every bot asks once none does", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=accessibility", null, () =>
+          allowTasks(page),
+        );
+        const open = section.getByRole("button", { name: "Continue setup" });
+        const card = page.getByRole("dialog", { name: "Set up this Mac" });
+        const step = card.getByTestId("computer-use-setup-bots");
+        const every = "Bots ask before they use this Mac, unless you turn one on here.";
+        const tasks = section.getByRole("group", { name: "Tasks allowed without asking" });
+        const remove = tasks.getByRole("button", { name: /^Remove access from /u });
+        await open.click();
+        await expect(step).toContainText(
+          "Bots with their switch off ask in each run, except in 2 tasks you allowed. Turn a bot on for all its tasks, or close this to review or remove the exceptions under “Tasks allowed without asking”.",
+        );
+        await expect(step).not.toContainText(every);
+        await expect(step.getByText("Asks, except in 2 tasks", { exact: true })).toBeVisible();
+        // Another bot on for all its tasks changes nothing for those with their switch off.
+        await step.getByRole("switch", { name: "Pip" }).click();
+        await expect(step).toContainText("except in 2 tasks you allowed.");
+        await step.getByRole("heading").scrollIntoViewIfNeeded();
+        await picture(page, name("setup-exceptions"));
+        // The section it names is on the page under the card, and each Remove there counts here.
+        await page.keyboard.press("Escape");
+        await expect(card).toHaveCount(0);
+        await remove.first().click();
+        await expect(remove).toHaveCount(1);
+        await open.click();
+        await expect(step).toContainText("except in 1 task you allowed.");
+        await page.keyboard.press("Escape");
+        await remove.click();
+        await expect(tasks).toHaveCount(0);
+        await open.click();
+        await expect(step).toContainText(every);
+        await expect(step).not.toContainText("except in");
       });
     });
   }

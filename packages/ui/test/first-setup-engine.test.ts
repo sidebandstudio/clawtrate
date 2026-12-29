@@ -122,6 +122,13 @@ describe("first setup opening by itself", () => {
     expect(draw(false)).toContain('data-testid="new-bot"');
   });
 
+  it("#6764: the first run offers to set up the first bot before making it", () => {
+    const page = draw(true, true);
+    expect(page).toContain(">Set up your first bot</button>");
+    expect(page).not.toContain("Start makes your first bot");
+    expect(page).not.toContain('data-testid="new-bot"');
+  });
+
   it("opens on what the bots run on for the engine's owner, and never on a gateway", () => {
     expect(draw(true, true)).toContain('data-testid="first-run"');
     expect(draw(true, true)).not.toContain('data-testid="new-bot"');

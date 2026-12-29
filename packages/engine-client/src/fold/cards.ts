@@ -84,6 +84,8 @@ export function questionCard(request: AgentRequest): QuestionCard {
     ordinary: true,
     sent: null,
     settledBy: [],
+    ...(request.delivery !== undefined && { delivery: request.delivery }),
+    ...(request.answeredAt !== undefined && { answeredAt: request.answeredAt }),
     ...(request.you !== undefined && { you: request.you }),
     ...(request.canAnswer !== undefined && { canAnswer: request.canAnswer }),
   };
@@ -298,6 +300,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       detail: request.text ?? null,
       ...(request.textCut === true && { detailCut: true }),
       ...sentFilesOf(request.files),
+      ...(request.routineTarget && { routineTarget: request.routineTarget }),
       ...(request.toBot !== undefined && { toBot: request.toBot }),
       severity: null,
       pluginId: null,

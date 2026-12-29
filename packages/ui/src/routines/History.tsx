@@ -27,6 +27,9 @@ const clock = (ms: number) =>
     minute: "2-digit",
   }).format(ms);
 
+/** Where a run is named: that a person's Run now started it, or tried to. */
+export const STARTED_BY_HAND = "Started by hand";
+
 /** How a run went, in a few words, and the tone it takes; once it went well, `reply` if given. */
 export function outcomeOf(
   run: RoutineRun,
@@ -42,8 +45,8 @@ export function outcomeOf(
   }
   if (run.turn === "running") return { text: wait ?? ENGINE_RUN.running };
   // Its reply may say otherwise, so what was recorded comes first.
-  if (run.turn === "no-brief")
-    return { text: [ENGINE_RUN["no-brief"], reply].filter(Boolean).join(" · ") };
+  if (run.turn === "no-brief" || run.turn === "stopped")
+    return { text: [ENGINE_RUN[run.turn], reply].filter(Boolean).join(" · ") };
   return { text: reply ?? ENGINE_RUN[run.turn ?? "started"] };
 }
 
@@ -163,7 +166,7 @@ export function History({
                     type="button"
                     className="r-log"
                     data-testid="history-row"
-                    aria-label={`${run.name}, ${owner.name}, ${label}, ${outcome.text}`}
+                    aria-label={`${run.name}, ${owner.name}, ${label}${run.manual ? `, ${STARTED_BY_HAND}` : ""}, ${outcome.text}`}
                     onClick={() => onOpen(run)}
                   >
                     <Avatar bot={owner} />
@@ -182,7 +185,8 @@ export function History({
                         {run.name}
                       </span>
                       <span className="r-row-line">
-                        {owner.name} · <span data-tone={outcome.tone}>{outcome.text}</span>
+                        {owner.name} · {run.manual && `${STARTED_BY_HAND} · `}
+                        <span data-tone={outcome.tone}>{outcome.text}</span>
                       </span>
                     </span>
                     <time dateTime={new Date(at).toISOString()}>{time}</time>

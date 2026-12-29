@@ -1,6 +1,7 @@
 import type { Bot, ConnectionState, Routine } from "@clawtrate/core";
 import {
   fullWhen,
+  otherZone,
   routineZone,
   scheduleWords,
   viewerZone,
@@ -38,6 +39,34 @@ export const RUN_CHATS = {
 /** Beside those, how the new run went, as its record says it. */
 export const newRunWords = (outcome: string) => `New run: ${outcome}`;
 
+/** What a missed run's line says of its routine before Run now (`RunReview.tsx`). */
+export const RUN_REVIEW = {
+  label: (name: string) => `What Run now runs: ${name}`,
+  checking: "Checking what this routine says now…",
+  failed: (error: string) => `Couldn't check this routine: ${error}`,
+  changed: "This routine changed. Review it before you run it.",
+  held: "Review this routine before you run it.",
+  refused: "This routine changed, so the run didn't start.",
+  reveal: "Review",
+  /** No routine came back: it was deleted, or the read didn't go through. */
+  unread: "This routine couldn't be read. Look for it in Routines, or check again.",
+  notNow: "This routine can't be run from here now.",
+  tooLong: "This routine is too long to show in full, so it can't be run from here.",
+  /** The engine gave no guard: the chat it runs in is archived or gone, or it is an older engine. */
+  noGuard:
+    "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
+  newChat: (bot: string) => `Runs in a new chat with ${bot}`,
+  firstChat: (bot: string) => `Runs in its own chat with ${bot}, made at its first run`,
+  thisChat: (bot: string) => `Runs in this chat with ${bot}`,
+  namedChat: (chat: string, bot: string) => `Runs in “${chat}” with ${bot}`,
+  unlistedChat: (bot: string) => `Runs in a chat with ${bot} that isn't listed here`,
+  phone: " and tells your phone",
+  once: (enabled: boolean) =>
+    enabled
+      ? "Runs the saved routine once and leaves its schedule as it is."
+      : "Runs the saved routine once, leaves its schedule as it is and keeps it paused.",
+} as const;
+
 export const ROUTINES_EMPTY = {
   title: "No routines yet",
   body: "A routine runs one of your bots on a schedule: a morning summary, a weekly check.",
@@ -74,6 +103,31 @@ export const zoneOf = (routine: Pick<Routine, "schedule">) =>
 /** "today at 8:00 AM", "Dec 15 at 8:00 AM", in `tz`. */
 const whenAt = (ms: number, now: number, tz: string) =>
   when(ms, now, tz).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1");
+
+/** `whenAt` in the routine's zone, named where it isn't the viewer's. */
+export function ownWhen(ms: number, now: number, routine: Routine): string {
+  return [whenAt(ms, now, zoneOf(routine)), otherZone(routine)].filter(Boolean).join(" ");
+}
+
+/** Two runs of a routine with one time of day are at least this far apart, as the clocks change. */
+const RUNS_APART_MS = 23 * 60 * 60_000;
+
+/**
+ * A one-time routine turns off after a miss. Pausing a repeating one hides its old miss.
+ * The engine names one time it was due and when it found nothing had run since. Where another run
+ * could have been due in between, both times are said, and no other time is made up.
+ */
+export function missedWords(routine: Routine, now: number): string | null {
+  if (routine.lastSkip !== "missed" || !(routine.enabled || routine.schedule.kind === "at"))
+    return null;
+  // An engine from before it kept the time names none.
+  const { lastDueAt: due, lastRunAt: found, schedule } = routine;
+  if (due === undefined) return "Missed its last run.";
+  const onceADay = schedule.kind !== "cron" || !scheduleWords(schedule).written;
+  if (found === null || found <= due || (onceADay && found - due < RUNS_APART_MS))
+    return `Didn't run ${ownWhen(due, now, routine)}.`;
+  return `Didn't run between ${whenAt(due, now, zoneOf(routine))} and ${ownWhen(found, now, routine)}.`;
+}
 
 /**
  * When a routine runs next, for a list or a sentence that says no schedule: "tomorrow at 8:15 AM",

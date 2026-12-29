@@ -938,11 +938,13 @@ export class EngineRoom implements EnginePort {
 
   async #deliver(delivery: ChatDelivery, at: number): Promise<Delivered> {
     const { kind, linkId, threadId } = delivery;
-    if (kind === "stop" || asksNew(delivery)) this.#endHeld(delivery);
+    const ended = kind === "stop" || asksNew(delivery) ? this.#endHeld(delivery) : [];
     const result = await this.#hand(delivery);
     const gone = result === "away" || result === "silent";
-    if (gone && this.#takenBack(delivery, this.#parts.now())) {
-      if (result === "silent") this.#tooLate(delivery);
+    if (result === "taken-back" || (gone && this.#takenBack(delivery, this.#parts.now()))) {
+      if (result !== "away") this.#tooLate(delivery);
+      // It takes the place of none of them in the thread now, so each is said to be over.
+      for (const run of ended) void this.#tell(run, "ended");
       return "taken-back";
     }
     const outdated = gone && this.#isOutdated();
@@ -976,8 +978,11 @@ export class EngineRoom implements EnginePort {
     }
     return outdated ? "outdated" : result;
   }
-  /** Stop ends every wait in its thread. A new chat ends only earlier questions. */
-  #endHeld(delivery: ChatDelivery): void {
+  /**
+   * Stop ends every wait in its thread. A new chat ends only earlier questions. Gives those of which
+   * nothing is said, as a question typed in the same thread brings a sign of its own there.
+   */
+  #endHeld(delivery: ChatDelivery): HeldRun[] {
     const { audience, kind, linkId, service, threadId } = delivery;
     // A private conversation at Discord is one chat, whichever way a question there came.
     const whole = kind !== "stop" && service === "discord" && audience === "private";
@@ -988,9 +993,9 @@ export class EngineRoom implements EnginePort {
         (kind === "stop" || (pending !== undefined && pending.sentAt < delivery.sentAt)),
       "ended",
     );
-    // A question typed in the same thread brings a sign of its own there.
-    for (const run of gone)
-      if (!("text" in delivery) || run.alone || run.threadId !== threadId) this.#tell(run, "ended");
+    const covered = (run: HeldRun) => "text" in delivery && !run.alone && run.threadId === threadId;
+    for (const run of gone) if (!covered(run)) void this.#tell(run, "ended");
+    return gone.filter(covered);
   }
   #keepLate(linkId: string, eventId: string): void {
     const at = this.#parts.now();

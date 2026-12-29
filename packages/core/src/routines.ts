@@ -108,6 +108,12 @@ export type RoutineSchedule = {
   name: string | null;
 };
 
+export const isRoutineRunGuard = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
+
+/** Only an explicit review can return a guard. It never belongs to a listed routine. */
+export type RoutineDetail = Routine & { runGuard?: string };
+
 export type Routine = {
   /** Last change recorded by the engine, for Undo. */
   change?: string;
@@ -132,7 +138,10 @@ export type Routine = {
   deliveryChannel: string | null;
   nextRunAt: number | null;
   lastRunAt: number | null;
-  /** When the last run ended: its start plus its duration, when the gateway gives both. */
+  /**
+   * When the last run ended: its start plus its duration, when the gateway gives both. On the
+   * engine, when the turn it started ended; absent where the engine doesn't say.
+   */
   lastEndedAt?: number | null;
   lastStatus: "ok" | "error" | "skipped" | null;
   /** On the engine, when its last run was skipped: why. Absent elsewhere and on a gateway. */
@@ -157,8 +166,10 @@ export type Routine = {
   lastTurn?: "running" | "done" | "no-brief" | "stopped";
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
-  /** The task of the turn waiting for an answer, even across later skipped runs. */
+  /** The chat waiting for an answer, including a helper's, even across later skipped runs. */
   waitingSessionKey?: string;
+  /** The chat belongs to a helper. Never open it as the routine's own bot. */
+  waitingOnHelper?: true;
   /** On the engine: its own bot made it, with its tool. */
   madeBy?: "bot";
   /**
@@ -255,7 +266,7 @@ export type RoutineRun = {
   totalTokens: number | null;
   /** The session the gateway used for this run, when it reports one. */
   sessionKey: string | null;
-  /** Started with `cron.run` (Run now and the like), told by the id the gateway gave it: `isManualRunId`. */
+  /** Run now started it, or tried to: the engine says so, or the id a gateway gave it (`isManualRunId`). */
   manual: boolean;
   /**
    * On the engine: how the turn this run started went, while that turn is kept. A failed one is
@@ -263,6 +274,8 @@ export type RoutineRun = {
    */
   turn?: "running" | "done" | "no-brief" | "stopped";
   waiting?: true;
+  /** The helper's chat when it holds the decision. The run's own conversation stays in sessionKey. */
+  waitingSessionKey?: string;
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
   /** On the engine, that turn's id, which its run in the task goes by. */

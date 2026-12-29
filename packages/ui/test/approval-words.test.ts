@@ -261,6 +261,29 @@ describe("#6585: a request to only read a file", () => {
         ...{ title, reason, reasonLabel: "Ada's explanation" },
       });
   });
+
+  it("#6653: a read outside the bot's folder is named while it waits and once it is over, over the whole command", () => {
+    const notes = { ...said, reason: "Read the notes" };
+    for (const [text, from, says] of [
+      [String.raw`cat "D:\Public\example.txt"`, ".", String.raw`cat “D:\Public\example.txt”`],
+      [
+        "cd /work/other && ls && cat /work/fern/notes.md",
+        "/work/fern",
+        "ls /work/other and 1 more",
+      ],
+    ] as const) {
+      const waits = view(asked({ ...notes, folder: from }, "pending", text));
+      expect(waits).toMatchObject({
+        ...{ title: `Run ${says}?`, reason: notes.reason, reasonLabel: "Ada's explanation" },
+      });
+      expect(waits.exact?.text).toBe(text);
+      for (const status of ["allowed", "denied"] as const) {
+        const over = asked({ ...notes, folder: from }, status, text);
+        expect(line(over)).toBe(says);
+        expect(view(over).exact?.text).toBe(text);
+      }
+    }
+  });
 });
 
 describe("#4918: a command that waits for an answer stands on the card", () => {

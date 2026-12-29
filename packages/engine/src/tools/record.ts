@@ -1,6 +1,7 @@
 // What only the engine's tools commit and read. None of these kinds is in the scope table, so no
 // client can send one; the tool endpoint commits them for the bot its token stands for.
 import { createHash } from "node:crypto";
+import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
@@ -219,6 +220,14 @@ const words = (value: unknown): string | undefined =>
 const hashPath = (taskId: string, path: string) =>
   createHash("sha256").update(taskId).update("\0").update(path).digest("hex");
 
+/**
+ * Whether a hand-off's card is of the file at a path, given that path's name and hash. The first of
+ * its paths is the one it was handed from. An earlier version added those of other files with the
+ * same bytes after it, or alone to a file handed with no path, so the name is checked too.
+ */
+const OWNS_PATH = `json_extract(messages.file_json, '$.name') = ? AND ? =
+  (SELECT key FROM json_each(messages.file_json, '$.paths') ORDER BY id LIMIT 1)`;
+
 export function toolView(
   db: DatabaseSync,
 ): Pick<
@@ -290,14 +299,16 @@ export function toolView(
         .get(taskId);
       return Number(row?.bytes ?? 0);
     },
-    handedFile(taskId, hash) {
+    handedFile(taskId, path, hash) {
+      const pathHash = hashPath(taskId, path);
       const row = db
         .prepare(
-          `SELECT files.id AS id FROM files JOIN messages ON messages.id = files.message_id
-           WHERE files.task_id = ? AND files.hash = ? AND messages.file_json IS NOT NULL
-           ORDER BY files.created_at LIMIT 1`,
+          `SELECT files.id AS id, json_extract(messages.file_json, ?) AS linked
+           FROM files JOIN messages ON messages.id = files.message_id
+           WHERE files.task_id = ? AND files.hash = ? AND ${OWNS_PATH}
+           ORDER BY linked DESC LIMIT 1`,
         )
-        .get(taskId, hash);
+        .get(`$.paths.${pathHash}`, taskId, hash, basename(path), pathHash);
       return row === undefined ? undefined : String(row.id);
     },
     filesHandedIn: (taskId, turnId) =>
@@ -319,15 +330,16 @@ export function toolView(
           ...(row.app == null ? {} : { app: String(row.app) }),
           ...(row.updates == null ? {} : { updates: String(row.updates) }),
         })),
-    handedAtPath(taskId, pathHash) {
+    handedAtPath(taskId, path) {
+      const pathHash = hashPath(taskId, path);
       // Linking an older delivery again makes it the latest for this path, regardless of its age.
       const row = db
         .prepare(
           `SELECT json_extract(file_json, '$.id') AS id, json_extract(file_json, ?) AS linked
-           FROM messages WHERE task_id = ? AND file_json IS NOT NULL AND linked IS NOT NULL
+           FROM messages WHERE task_id = ? AND file_json IS NOT NULL AND ${OWNS_PATH}
            ORDER BY linked DESC LIMIT 1`,
         )
-        .get(`$.paths.${pathHash}`, taskId);
+        .get(`$.paths.${pathHash}`, taskId, basename(path), pathHash);
       return row === undefined ? undefined : String(row.id);
     },
   };
@@ -966,7 +978,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       return { refused: "Bad file." };
     }
     const pathHash = hashPath(taskId, path);
-    if (state.handedAtPath(taskId, pathHash) === fileId) return { events: [], effects: [] };
+    if (state.handedAtPath(taskId, path) === fileId) return { events: [], effects: [] };
     return {
       events: [{ kind: "file.linked", taskId, payload: { fileId, pathHash } }],
       effects: [],
@@ -1006,9 +1018,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const page = revisedFile && firstPageVersion(messages, revisedFile);
     const previous =
       revised ??
-      (linked === true && pathHash !== undefined
-        ? state.handedAtPath(task.id, pathHash)
-        : undefined);
+      (linked === true && typeof path === "string" ? state.handedAtPath(task.id, path) : undefined);
     const turnId = state.runningTurn(task.id)?.id ?? null;
     const named =
       typeof command.payload.document === "string"

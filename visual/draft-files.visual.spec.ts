@@ -115,6 +115,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           }
         }
         await expect(page.getByTestId("send")).toBeEnabled();
+        // So do the words, once there are any (#6853).
+        const words = page.locator(".composer .attachments-note");
+        await expect(words).toHaveCount(0);
+        if (why === "full") {
+          await page.getByTestId("composer-input").fill("Water the beds");
+          await expect(words).toHaveText(note);
+        }
         await settle(page);
         await expect(page).toHaveScreenshot(`draft-files-unkept-${why}-dark-${size.name}.png`);
       });

@@ -474,3 +474,9 @@ export async function facts(page: Page): Promise<{
     engineVersion,
   };
 }
+
+/** Whether the app's engine says it has apps, once `facts` has its welcome. */
+export const hasApps = (page: Page): Promise<boolean> =>
+  page.evaluate<boolean>(
+    "window.clawtrateHost.hello().then((hello) => hello.state.connection.apps === true)",
+  );

@@ -25,7 +25,7 @@ import { filePathsOf } from "./file-paths.ts";
 import type { ReferenceRead } from "./memory.ts";
 import { neverRan, notRunCause, startSeen } from "./not-run.ts";
 import { steersInto } from "./no-reply.ts";
-import type { MessageFile, Transcript, TranscriptItem } from "./types.ts";
+import type { MessageFile, Transcript, TranscriptItem, WeekLimitRefused } from "./types.ts";
 import { capId, digestOf, extendDigest, jsonLength, sameDigest, type Digest } from "./bounds.ts";
 import {
   MAX_CLOSED_CARDS_PER_RUN,
@@ -570,8 +570,14 @@ export type Run = {
    * On the engine, on a run its plan's limit stopped, once the person asked for its message to go
    * again at the reset, `at`: it waits, went (`sent`), or didn't, as the engine wasn't running then
    * (`missed`) or its bot couldn't run (`not-sent`). None once anything else ended the wait.
+   * `week`: on `not-sent`, the weekly limit that held its bot then, and when new work can start;
+   * not there for any other reason, or from an engine that doesn't say.
    */
-  atReset?: { at: number; state: "waiting" | "sent" | "missed" | "not-sent" };
+  atReset?: {
+    at: number;
+    state: "waiting" | "sent" | "missed" | "not-sent";
+    week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
+  };
   /** The direct address now answers as another gateway. This run's message stays here. */
   retryGatewayChanged?: true;
   /** A Computer Use change from this card belongs to the previous gateway. */
@@ -1132,6 +1138,13 @@ export type QuestionCard = {
   sent: SentRequest | null;
   /** The records the gateway sent that settled it, by source: `question.resolved`, the reply. */
   settledBy: SettlingRecord[];
+  /**
+   * On the engine, what became of the answer to a secret question, whose words nothing keeps: the
+   * bot has it (`given`), nobody can tell (`unsure`), or it never got it (`not-given`).
+   */
+  delivery?: "sending" | "given" | "unsure" | "not-given";
+  /** When it was answered, where the engine recorded that. */
+  answeredAt?: number;
   /** On the engine with a team, who can answer it, as an approval says it (`ApprovalCard`). */
   you?: ApprovalCard["you"];
   canAnswer?: ApprovalCard["canAnswer"];

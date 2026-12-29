@@ -2046,6 +2046,11 @@ export interface TurnRetry {
   subscriptionId: string;
   state: "scheduled" | "queued" | "cancelled";
   why?: RetryWhy;
+  /**
+   * With `not-runnable`, when it was its bot's weekly limit that refused the message at its time:
+   * that limit, and when new work can start. An app from before shows the `why` alone.
+   */
+  week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
   retryTurnId?: string;
 }
 
@@ -2481,6 +2486,13 @@ export interface AgentRequest {
    * is typed for it nowhere. An older engine never says so, and an app from before it ignores it.
    */
   secret?: true;
+  /**
+   * What became of the answer to a `secret` question, whose words the record never has: `sending`
+   * until its bot's program was handed it (`given`). `unsure` when the engine can't tell, and
+   * `not-given` when the program never got it: open again if the engine ended first, else closed.
+   * None before an answer, on any other question, and on one answered before the engine kept it.
+   */
+  delivery?: "sending" | "given" | "unsure" | "not-given";
   /** An approval nobody answered before its run ended, so what it asked for never ran. */
   unanswered?: true;
   /**
@@ -2517,6 +2529,8 @@ export interface AgentRequest {
    * `prompt` says it too, for an app from before this. None on any other card.
    */
   toBot?: { chat?: ChatGoing };
+  /** A routine awaiting approval. One task is this request's own chat. */
+  routineTarget?: "one-task" | "new-task";
   /** With a team: who answered it. None for a device nobody was given, or the engine's own answer. */
   answeredBy?: PersonShown;
   /**
@@ -3419,6 +3433,8 @@ export interface SubscriptionSignIn {
   lastSignIn: SignInEnd | null;
   /** With `lastSignIn`, that sign-in's own mark, as its start gave it (#4119). */
   lastSignInId?: string | null;
+  /** As on an agent's row (#6713). */
+  signingInId?: string | null;
   /**
    * On a named one only: when the look that found `state` ended, by the engine's clock. Absent until
    * one of its own has finished; a default one's is on its agent's row. It moving alone sends no
@@ -3741,6 +3757,11 @@ export interface ShellAgent {
    * Absent from an engine from before it.
    */
   lastSignInId?: string | null;
+  /**
+   * The mark of the sign-in `signingIn` shows; null while none runs. An engine that sends it stops a
+   * sign-in by its mark alone (`agent.sign-in.stop` `{ attempt }`).
+   */
+  signingInId?: string | null;
   /**
    * Why the last look did not finish, while it is the last one: cut by its deadline or the
    * engine's close (`timed-out`), it failed (`failed`), or the program was there but could not be
