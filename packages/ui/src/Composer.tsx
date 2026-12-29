@@ -324,13 +324,17 @@ const linkRefusalOf = (error: unknown) => ({
   state: refusedLinkState(error),
 });
 
-export function readDraftTasks(key: string): string[] {
+function readDraftTasks(key: string): string[] {
   return draftTasks.get(key) ?? readDraftList(`clawtrate.draft-tasks.${key}`);
 }
 export function writeDraftTasks(key: string, keys: string[]): void {
   draftTasks.set(key, keys);
   writeDraftList(`clawtrate.draft-tasks.${key}`, keys);
 }
+/** The tasks added to the draft of `key`, here or in another window. */
+export const allDraftTasks = (key: string): string[] => [
+  ...new Set([...readDraftTasks(key), ...readDraftList(`clawtrate.draft-tasks.${key}`)]),
+];
 
 /**
  * Where a stand-in's draft went once its conversation arrived (`followDraft`), by draft key: what

@@ -5,7 +5,8 @@ import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Bot, ClawtrateState, Task } from "@clawtrate/core";
 import { threadLinkMarkdown } from "@clawtrate/core";
-import { draftHome, followDraft } from "../src/Composer.tsx";
+import { draftHome, followDraft, writeDraftTasks } from "../src/Composer.tsx";
+import { writeDraftChips } from "../src/draft-chips.ts";
 import { GONE_WORDS as W, type GoneChat } from "../src/gone-chat.ts";
 import { DeletedChat, nothingUnsent, useUnsent } from "../src/DeletedChat.tsx";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
@@ -32,7 +33,14 @@ beforeEach(() => {
 /** The chats the list holds beside the deleted one. */
 const lists = {
   getState: () =>
-    ({ tasksByBot: { fern: [{ key: "ferns", title: "Ferns" }] } }) as unknown as ClawtrateState,
+    ({
+      tasksByBot: {
+        fern: [
+          { key: "ferns", title: "Ferns" },
+          { key: "moss", title: "Moss" },
+        ],
+      },
+    }) as unknown as ClawtrateState,
 };
 let chats = 0;
 /** A chat of its own for each check, deleted; and where its unsent words are kept. */
@@ -268,4 +276,45 @@ it("#7507: files that stayed at a new bot's first chat with its words are named,
   expect(shown.says()).toContain("plan.txt");
   await shown.press(W.discard);
   expect([shown.words(), keptFilesOf(scope, standIn)]).toEqual([null, []]);
+});
+
+it("#7507: Discard leaves a chat that another window linked since, and it is shown", async () => {
+  const { at, gone } = deleted();
+  writeDraftTasks(at, ["ferns"]);
+  const shown = await screen(gone);
+  const link = (key: string, title: string) => threadLinkMarkdown({ gateway: "shed", key }, title);
+  expect(shown.words()).toBe(link("ferns", "Ferns"));
+  // Another window's own write, with nothing told here.
+  storage.set(`clawtrate.draft-tasks.${at}`, JSON.stringify(["ferns", "moss"]));
+  await shown.press(W.discard);
+  expect(storage.get(`clawtrate.draft-tasks.${at}`)).toBe('["moss"]');
+  expect(shown.words()).toBe(link("moss", "Moss"));
+  await shown.press(W.discard);
+  expect([storage.has(`clawtrate.draft-tasks.${at}`), shown.words()]).toEqual([false, null]);
+});
+
+it("#7507: Discard of a skill that storage had no room for leaves the one another window kept, and it is shown", async () => {
+  const { at, gone } = deleted();
+  const skill = (name: string) => ({
+    ...{ kind: "skill" as const, name, insert: `/${name}`, description: null },
+  });
+  const kept = JSON.stringify([{ kind: "skill", name: "weed", insert: "/weed" }]);
+  storage.set(`clawtrate.draft-chips.${at}`, kept);
+  const { setItem } = globalThis.localStorage;
+  globalThis.localStorage.setItem = () => {
+    throw new Error("QuotaExceededError");
+  };
+  try {
+    writeDraftChips(at, [skill("water")]);
+    const shown = await screen(gone);
+    expect(shown.words()).toContain("/water");
+    expect(shown.words()).not.toContain("/weed");
+    await shown.press(W.discard);
+    expect(storage.get(`clawtrate.draft-chips.${at}`)).toBe(kept);
+    expect(shown.words()).toContain("/weed");
+    await shown.press(W.discard);
+    expect([storage.has(`clawtrate.draft-chips.${at}`), shown.words()]).toEqual([false, null]);
+  } finally {
+    globalThis.localStorage.setItem = setItem;
+  }
 });

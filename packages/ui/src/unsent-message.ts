@@ -2,8 +2,8 @@
 // with its passages, and its files. An answer meant for a question that asks for a secret is let go:
 // it is never shown nor copied, nor a file added beside it.
 import { withThreadLinks } from "@clawtrate/core";
-import { composedText, draftHome, readDraftTasks, writeDraftTasks } from "./Composer.tsx";
-import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
+import { allDraftTasks, composedText, draftHome, writeDraftTasks } from "./Composer.tsx";
+import { letGoChips, readDraftChips } from "./draft-chips.ts";
 import type { GoneChat } from "./gone-chat.ts";
 import { letGoTyped, showsWords, wordsNow } from "./kept-drafts.ts";
 import { changeKept, keptFilesOf, letGoFiles, type Attached } from "./kept-files.ts";
@@ -56,7 +56,7 @@ export function unsentOf(
   const chips = readDraftChips(key);
   const quotes = quotesAt(placeOf(chat));
   const replies = quotes.filter((quote) => quote.reply).map(quoted);
-  const links = readDraftTasks(key).flatMap((task) => {
+  const links = allDraftTasks(key).flatMap((task) => {
     const title = titleOf(task);
     return title === undefined ? [] : [{ link: { gateway: chat.gatewayId, key: task }, title }];
   });
@@ -79,8 +79,8 @@ export function discard(chat: Place, shown: Unsent): void {
   }
   // Another window's newer ones are what the box holds from now on.
   else letGoTyped(key);
-  if (now.chips === shown.chips) writeDraftChips(key, []);
-  const tasks = readDraftTasks(key);
+  if (now.chips === shown.chips) letGoChips(key);
+  const tasks = allDraftTasks(key);
   if (tasks.some((task) => shown.tasks.includes(task)))
     writeDraftTasks(
       key,
