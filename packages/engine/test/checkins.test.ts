@@ -1404,6 +1404,53 @@ describe("check-ins across daylight-saving changes", () => {
     }
   });
 
+  it("#7398: after sleeping through Saturday, Sunday still runs at the time the clock moved it to", async () => {
+    for (const [zone, expression, wake, shifted, following] of [
+      [
+        "America/New_York",
+        "30 2 * * *",
+        "2027-03-14T07:05",
+        "2027-03-14T07:30",
+        "2027-03-15T06:30",
+      ],
+      // Lord Howe advances by half an hour. Its 02:15 moves to 02:45.
+      [
+        "Australia/Lord_Howe",
+        "15 2 * * *",
+        "2027-10-02T15:35",
+        "2027-10-02T15:45",
+        "2027-10-03T15:15",
+      ],
+    ] as const) {
+      const e = engine();
+      e.clock.set(utc(wake) - 36 * HOUR);
+      const id = create(e, cron(expression, zone));
+      e.clock.set(utc(wake));
+      expect(e.scheduler.tick()).toBe(0);
+      expect(checkIn(e.record, id)?.nextRunAt).toBe(utc(shifted));
+      e.clock.set(utc(shifted));
+      expect(e.scheduler.tick()).toBe(1);
+      await e.worker.drain();
+      expect(e.scheduler.tick()).toBe(0);
+      expect(timeline(e, id).at(-1)).toEqual([shifted, "sent"]);
+      expect(checkIn(e.record, id)?.nextRunAt).toBe(utc(following));
+    }
+  });
+
+  it("#7398: Sunday's shifted run catches up only through the last instant of its grace", () => {
+    for (const late of [4 * MINUTE, GRACE, GRACE + 1]) {
+      const e = engine();
+      e.clock.set(utc("2027-03-12T17:00"));
+      const id = create(e, cron("30 2 * * *", "America/New_York"));
+      e.clock.set(utc("2027-03-14T07:30") + late);
+      expect(e.scheduler.tick()).toBe(late <= GRACE ? 1 : 0);
+      expect(timeline(e, id)).toEqual([
+        late <= GRACE ? ["2027-03-14T07:30", "sent"] : ["2027-03-13T07:30", "skipped-missed"],
+      ]);
+      expect(checkIn(e.record, id)?.nextRunAt).toBe(utc("2027-03-15T06:30"));
+    }
+  });
+
   it("a quarter-hourly run across the hour New York skips fires at each time the clock shows", async () => {
     const e = engine();
     e.clock.set(utc("2026-03-08T06:20"));
@@ -1690,6 +1737,22 @@ describe("check-ins a bot made, and cron's fields", () => {
         }
       },
     );
+
+    it("#7427: Run now leaves a new time free, but a planned run counts even after Once turns off", () => {
+      const { e, id, pressed, end, due, begin } = report("bot");
+      const change = (at: number) =>
+        e.command("checkin.update", { checkInId: id, schedule: { kind: "once", at } }).receipt;
+      pressed();
+      end(finished);
+      expect(change(DUE).error).toBeNull();
+      due();
+      begin();
+      end(finished);
+      expect(checkIn(e.record, id)?.enabled).toBe(false);
+      expect(change(DUE + MINUTE).error).toContain("at least 10 minutes");
+      expect(change(DUE + 10 * MINUTE).error).toBeNull();
+      expect(checkIn(e.record, id)?.nextRunAt).toBeNull();
+    });
 
     it("#6701: a bot's planned runs keep their ten minutes apart, whatever was run by hand between", () => {
       const schedule = { ...DAILY, expression: "15,20 8 * * *" };

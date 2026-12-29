@@ -8,7 +8,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { createElement } from "react";
-import { expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { BriefReply } from "../src/brief/BriefReply.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, OpenTaskContext, type CardEnv } from "../src/cards/context.tsx";
@@ -23,6 +23,11 @@ import {
 } from "./rail-harness.ts";
 
 setUpRailWorld();
+// The person's zone is the routine's, whichever the computer running this is in.
+beforeEach(() => {
+  vi.stubEnv("TZ", "UTC");
+  return () => void vi.unstubAllEnvs();
+});
 
 const bot = { id: "ada", name: "Ada", role: "", status: "idle" } as unknown as Bot;
 const line = { name: "Backups", dueAt: Date.UTC(2026, 11, 12, 7, 30), timeZone: "UTC" };

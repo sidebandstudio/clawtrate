@@ -3940,6 +3940,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           google: { groups: [...options.google.groups], disconnect: options.google.disconnect },
         }),
       replyQuotes: true,
+      quoteTags: true,
       ...(Object.hasOwn(callers, "agent.sign-in.away.stop") && { signInAttempts: true as const }),
       pushKinds: true,
       pushBotCode: true,

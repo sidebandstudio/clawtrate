@@ -52,6 +52,7 @@ import { createPortal } from "react-dom";
 import { composing } from "./held-keys.ts";
 import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
+import { modalOver } from "./bots/on-top.ts";
 import { waitingMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import {
   botListStamp,
@@ -2328,6 +2329,7 @@ export const Rail = memo(function Rail({
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (inert || composing(event)) return;
       const command = event.metaKey || event.ctrlKey;
+      if ((!command && !event.altKey) || modalOver()) return;
       const typing = (event.target as HTMLElement | null)?.closest?.("input, textarea") != null;
       if (command && event.shiftKey && event.key.toLowerCase() === "f") {
         event.preventDefault();

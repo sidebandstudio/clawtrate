@@ -207,7 +207,7 @@ it("#6499: the heading of a bot team's chat offers to schedule a message, also w
     ...{ route: "lead", chatKey: KEY, members: [{ botId: "ada", role: "" }] },
   } as BotTeam;
   const teamChat = { teamId: "homes", route: "lead" as const, botIds: ["ada"], atWork: false };
-  const can = { gatewayId: "e1", canManage: true, teamRoutines: true };
+  const can = { gatewayId: "e1", pairingId: "mine", canManage: true, teamRoutines: true };
   const offers = (more: Partial<Task>, botTeams: BotTeam[]) => {
     const html = drawn(more, can, {}, { botTeams });
     const heading = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
@@ -217,7 +217,7 @@ it("#6499: the heading of a bot team's chat offers to schedule a message, also w
   expect(offers({ teamChat, cantWrite: true }, [team])).toBe(false);
   expect(offers({}, [])).toBe(false);
   const mode = { mode: "new", botId: "ada", team: { taskId: KEY, team } };
-  const key = sheetKey("e1", "ada", "team-routine", KEY);
+  const key = sheetKey("e1", "ada", "team-routine", KEY, can.pairingId);
   onTestFinished(() => keepSheet(key, null));
   keepSheet(key, { mode });
   expect(offers({}, [])).toBe(true);

@@ -155,6 +155,21 @@ export function writeDraft(key: string, text: string, secret = false, earlier = 
     else storage().removeItem(WORDS_ALONE + key);
   });
 }
+/** Remove only the copy this save wrote. A newer draft can live in this window or another. */
+export function removeStoredDraft(key: string, expected: string): void {
+  const name = WORDS_ALONE + key;
+  try {
+    if (storage().getItem(name) !== expected) return;
+    storage().removeItem(name);
+  } catch {
+    // Where removal fails, leave an empty record if this is still our copy.
+    try {
+      if (storage().getItem(name) === expected) storage().setItem(name, "null");
+    } catch {
+      // Storage refused both changes.
+    }
+  }
+}
 /** The same of a message box's draft. What the browser keeps of it answers the question `answers`. */
 export function writeEntry(
   key: string,
