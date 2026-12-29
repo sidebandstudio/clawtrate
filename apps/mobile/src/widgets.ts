@@ -3,6 +3,7 @@ import {
   avatarScene,
   avatarVariation,
   WIDGET_COLORS,
+  WIDGET_TEXT_MAX_CHARS,
   type AvatarChoice,
   type AvatarState,
   type Task,
@@ -42,11 +43,21 @@ export type Widgets = {
 
 export function widgetTap(url: string): Tap | null {
   const match =
-    /^dev\.clawtrate\.mobile:\/\/task\?engineId=([^&]+)&botId=([^&]+)&taskId=([^&]+)$/.exec(url);
+    /^dev\.clawtrate\.mobile:\/\/task\?engineId=([^&#]+)&botId=([^&#]+)&taskId=([^&#]+)(?:&say=([^&#]+))?$/.exec(
+      url,
+    );
   if (!match) return null;
   try {
-    const [engineId, botId, taskId] = match.slice(1).map(decodeURIComponent);
-    return tapOf({ engineId, botId, taskId });
+    const [engineId, botId, taskId] = match.slice(1, 4).map(decodeURIComponent);
+    const tap = tapOf({ engineId, botId, taskId });
+    if (!tap || !match[4]) return tap;
+    const say = decodeURIComponent(match[4]);
+    if (
+      /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(say) ||
+      Array.from(say).length > WIDGET_TEXT_MAX_CHARS
+    )
+      return null;
+    return { ...tap, say };
   } catch {
     return null;
   }

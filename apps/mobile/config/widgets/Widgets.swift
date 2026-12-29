@@ -38,45 +38,6 @@ extension BotActivity {
   }
 }
 
-extension Kept {
-  fileprivate static func all() -> [Choice] {
-    BriefKeychain.accounts().filter { $0.hasPrefix("widgets.") }.flatMap { account -> [Choice] in
-      guard let data = BriefKeychain.read(account),
-        let list = try? JSONDecoder().decode(List.self, from: data)
-      else { return [] }
-      let engineId = String(account.dropFirst("widgets.".count))
-      return list.widgets.map {
-        Choice(id: "\(engineId)/\($0.id)", name: $0.widget.name,
-          task: BotActivity(engineId: engineId, botId: $0.botId, taskId: $0.taskId, turnId: ""), widget: $0.widget)
-      }
-    }
-  }
-}
-
-struct Choice: AppEntity {
-  static var typeDisplayRepresentation: TypeDisplayRepresentation = "Widget"
-  static var defaultQuery = Choices()
-  let id: String
-  let name: String
-  let task: BotActivity
-  let widget: ShownWidget
-  var displayRepresentation: DisplayRepresentation {
-    DisplayRepresentation(title: "\(name)", subtitle: "\(task.name)")
-  }
-}
-
-struct Choices: EntityQuery {
-  func entities(for identifiers: [String]) async throws -> [Choice] {
-    Kept.all().filter { identifiers.contains($0.id) }
-  }
-  func suggestedEntities() async throws -> [Choice] { Kept.all() }
-}
-
-struct PickWidget: WidgetConfigurationIntent {
-  static var title: LocalizedStringResource = "A bot’s widget"
-  @Parameter(title: "Widget") var choice: Choice?
-}
-
 extension WidgetFamily {
   var place: WidgetPlace {
     switch self {
@@ -95,17 +56,6 @@ private struct Entry: TimelineEntry {
   let choice: Choice?
 }
 
-private extension ShownBlock {
-  var changesAtMidnight: Bool {
-    switch self {
-    case .time(_, let show, _, _): show == "day" || show == "days"
-    case .stack(_, let items, _, _, _, _, _), .grid(_, let items, _):
-      items.contains(where: \.changesAtMidnight)
-    default: false
-    }
-  }
-}
-
 private struct Provider: AppIntentTimelineProvider {
   func placeholder(in context: Context) -> Entry { Entry(date: .now, choice: nil) }
 
@@ -119,37 +69,10 @@ private struct Provider: AppIntentTimelineProvider {
   func timeline(for configuration: PickWidget, in context: Context) async -> Timeline<Entry> {
     await WidgetRefresh.fetch()
     let first = await snapshot(for: configuration, in: context)
-    var entries = [first]
-    var policy = TimelineReloadPolicy.never
-    if let choice = first.choice {
-      var times = Set(choice.widget.moments.map(\.at))
-      if let stale = choice.widget.staleAt { times.insert(stale) }
-      let size = context.family.place.rawValue
-      let layouts = choice.widget.moments.compactMap { $0.sizes[size] }
-      let now = first.date.timeIntervalSince1970 * 1000
-      var steps = Set<Double>()
-      for span in Set(layouts.flatMap(\.spans)) where span.to > now {
-        for index in 1...48 {
-          let time = span.from + (span.to - span.from) * Double(index) / 48
-          if time > now { steps.insert(time) }
-        }
-      }
-      times.formUnion(steps.sorted().prefix(100))
-      if layouts.contains(where: \.changesAtMidnight) {
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: first.date)
-        for day in 1...14 {
-          if let date = calendar.date(byAdding: .day, value: day, to: today) {
-            times.insert(date.timeIntervalSince1970 * 1000)
-            policy = .after(date)
-          }
-        }
-      }
-      for time in times.sorted() where time > now {
-        entries.append(Entry(date: Date(timeIntervalSince1970: time / 1000), choice: choice))
-      }
-    }
-    return Timeline(entries: entries, policy: policy)
+    guard let choice = first.choice else { return Timeline(entries: [first], policy: .never) }
+    let timeline = choice.widget.timeline(for: context.family.place.rawValue, after: first.date)
+    let entries = timeline.dates.map { Entry(date: $0, choice: choice) }
+    return Timeline(entries: [first] + entries, policy: timeline.reload.map(TimelineReloadPolicy.after) ?? .never)
   }
 }
 
@@ -180,6 +103,9 @@ private struct Face: View {
       }
     }
     .environment(\.widgetMoment, entry.date)
+    .environment(\.widgetSay) { words in
+      entry.choice?.task.url?.appending(queryItems: [URLQueryItem(name: "say", value: words)])
+    }
     .containerBackground(for: .widget) { ink.surface }
     .widgetURL(entry.choice?.task.url)
   }

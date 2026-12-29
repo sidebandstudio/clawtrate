@@ -13,6 +13,40 @@ struct ShownWidget: Codable {
   let asOf: Double
   let staleAt: Double?
   let moments: [Moment]
+
+  func preview(for size: String, at date: Date) -> ShownBlock? {
+    let at = (date.timeIntervalSince1970 * 1000).rounded()
+    return moments.last { $0.at <= at && $0.sizes[size] != nil }?.sizes[size]
+      ?? moments.first { $0.sizes[size] != nil }?.sizes[size]
+  }
+
+  func timeline(for size: String, after date: Date) -> (dates: [Date], reload: Date?) {
+    var reload: Date?
+    var times = Set(moments.map(\.at))
+    if let stale = staleAt { times.insert(stale) }
+    let layouts = moments.compactMap { $0.sizes[size] }
+    let now = date.timeIntervalSince1970 * 1000
+    var steps = Set<Double>()
+    for span in Set(layouts.flatMap(\.spans)) where span.to > now {
+      for index in 1...48 {
+        let time = span.from + (span.to - span.from) * Double(index) / 48
+        if time > now { steps.insert(time) }
+      }
+    }
+    times.formUnion(steps.sorted().prefix(100))
+    if layouts.contains(where: \.changesAtMidnight) {
+      let calendar = Calendar.current
+      let today = calendar.startOfDay(for: date)
+      for day in 1...14 {
+        if let date = calendar.date(byAdding: .day, value: day, to: today) {
+          times.insert(date.timeIntervalSince1970 * 1000)
+          reload = date
+        }
+      }
+    }
+    let dates = times.sorted().filter { $0 > now }.map { Date(timeIntervalSince1970: $0 / 1000) }
+    return (dates, reload)
+  }
 }
 
 struct ShownPoint: Codable, Hashable {
@@ -41,11 +75,12 @@ indirect enum ShownBlock: Codable {
   case meter(part: Double, span: MeterSpan?, ring: Bool, steps: Int, text: String?, tone: String)
   case chart(kind: String, points: [ShownPoint], tone: String, ends: Bool)
   case time(Date, show: String, style: String, tone: String)
+  case button(String, say: String, symbol: String?)
   case unknown
 
   private enum Key: String, CodingKey {
     case type, items, gap, align, card, list, leads, columns, text, style, tone, lines, symbol, large, part, span
-    case shape, steps, kind, points, ends, at, show
+    case shape, steps, kind, points, ends, at, show, say
   }
 
   init(from decoder: Decoder) throws {
@@ -86,11 +121,34 @@ indirect enum ShownBlock: Codable {
       self = .time(
         Date(timeIntervalSince1970: ((try? box.decode(Double.self, forKey: .at)) ?? 0) / 1000),
         show: word(.show, "left"), style: word(.style, "body"), tone: word(.tone, "plain"))
+    case "button":
+      self = .button(
+        word(.text), say: word(.say), symbol: try? box.decode(String.self, forKey: .symbol))
     default: self = .unknown
     }
   }
 
   func encode(to encoder: Encoder) throws {}
+}
+
+private extension ShownBlock {
+  /// The times its meters fill between: a timeline needs an entry at each step of them.
+  var spans: [MeterSpan] {
+    switch self {
+    case .meter(_, let span, _, _, _, _): return span.map { [$0] } ?? []
+    case .stack(_, let items, _, _, _, _, _), .grid(_, let items, _): return items.flatMap(\.spans)
+    default: return []
+    }
+  }
+
+  var changesAtMidnight: Bool {
+    switch self {
+    case .time(_, let show, _, _): show == "day" || show == "days"
+    case .stack(_, let items, _, _, _, _, _), .grid(_, let items, _):
+      items.contains(where: \.changesAtMidnight)
+    default: false
+    }
+  }
 }
 
 struct Kept: Decodable {

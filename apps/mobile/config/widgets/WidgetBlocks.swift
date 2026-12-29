@@ -81,7 +81,13 @@ enum WidgetPlace: String {
 }
 
 private struct MomentKey: EnvironmentKey { static let defaultValue = Date.now }
+private struct SayKey: EnvironmentKey { static let defaultValue: (String) -> URL? = { _ in nil } }
 extension EnvironmentValues {
+  /// Opens the widget's chat with these words written.
+  var widgetSay: (String) -> URL? {
+    get { self[SayKey.self] }
+    set { self[SayKey.self] = newValue }
+  }
   /// The moment a timeline entry is drawn for, which is later than when iOS draws it.
   var widgetMoment: Date {
     get { self[MomentKey.self] }
@@ -91,6 +97,7 @@ extension EnvironmentValues {
 
 struct BlockView: View {
   @Environment(\.widgetMoment) private var moment
+  @Environment(\.widgetSay) private var link
   let block: ShownBlock
   let ink: WidgetInk
   let place: WidgetPlace
@@ -161,6 +168,14 @@ struct BlockView: View {
     case let .time(at, show, style, tone):
       time(at, show).font(font(style)).foregroundStyle(ink.color(tone)).lineLimit(1)
         .minimumScaleFactor(0.6)
+    case let .button(words, say, symbol):
+      let label = HStack(spacing: 5) {
+        if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .bold)) }
+        Text(words).font(.custom("Figtree-SemiBold", size: 14)).lineLimit(1)
+      }
+      .foregroundStyle(ink.color("tint")).padding(.horizontal, 13).frame(height: 32)
+      .background(ink.badge, in: Capsule()).widgetAccentable()
+      if let url = link(say) { Link(destination: url) { label } } else { label }
     case .unknown: EmptyView()
     }
   }
@@ -381,15 +396,6 @@ extension ShownBlock {
   var tall: Bool {
     if case .stack(false, let items, _, _, _, _, _) = self { return items.count > 1 }
     return false
-  }
-
-  /// The times its meters fill between: a timeline needs an entry at each step of them.
-  var spans: [MeterSpan] {
-    switch self {
-    case .meter(_, let span, _, _, _, _): return span.map { [$0] } ?? []
-    case .stack(_, let items, _, _, _, _, _), .grid(_, let items, _): return items.flatMap(\.spans)
-    default: return []
-    }
   }
 
   /// Whether it takes a share of a row: a column, a grid or a chart, or anything with one inside.

@@ -484,4 +484,47 @@ export const SAMPLES: Record<string, { design: WidgetDesign; data: WidgetData }>
       },
     },
   },
+  dinner: {
+    design: {
+      name: "Dinner",
+      tint: "pink",
+      sizes: {
+        medium: {
+          type: "column",
+          items: [
+            {
+              type: "row",
+              items: [
+                { type: "icon", icon: "fork" },
+                { type: "text", text: "Tonight", style: "label" },
+                { type: "space" },
+                { type: "text", text: "{minutes} min", style: "note" },
+              ],
+            },
+            { type: "text", text: "{dish}", style: "headline", lines: 2 },
+            { type: "space" },
+            {
+              type: "row",
+              gap: "medium",
+              items: [
+                {
+                  type: "button",
+                  text: "Swap it",
+                  say: "Swap tonight’s dinner, {dish}, for something else",
+                  icon: "repeat",
+                },
+                {
+                  type: "button",
+                  text: "Shopping list",
+                  say: "What do I need to buy for {dish}?",
+                  icon: "cart",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    },
+    data: { values: { dish: "Miso salmon with greens", minutes: 25 } },
+  },
 };

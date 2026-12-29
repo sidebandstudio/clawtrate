@@ -13,6 +13,28 @@ public final class ClawtrateWidgetsModule: Module {
     Name("ClawtrateWidgets")
     Events("activityTokens")
 
+    View(WidgetPreview.self) {
+      Prop("json") { (view: WidgetPreview, json: String) in
+        view.widget = try? JSONDecoder().decode(ShownWidget.self, from: Data(json.utf8))
+      }
+      Prop("size") { (view: WidgetPreview, size: String) in view.place = WidgetPlace(rawValue: size) }
+      Prop("points") { (view: WidgetPreview, points: [Double]) in
+        if points.count == 2 { view.points = CGSize(width: points[0], height: points[1]) }
+      }
+      Prop("dark") { (view: WidgetPreview, dark: Bool) in view.dark = dark }
+      OnViewDidUpdateProps { (view: WidgetPreview) in view.show() }
+    }
+
+    AsyncFunction("placed") { (promise: Promise) in
+      guard #available(iOS 17, *) else { return promise.resolve([String]()) }
+      WidgetCenter.shared.getCurrentConfigurations { result in
+        let ids = (try? result.get())?.compactMap {
+          $0.widgetConfigurationIntent(of: PickWidget.self)?.choice?.id
+        }
+        promise.resolve(ids ?? [])
+      }
+    }
+
     // shortcut: one keychain item per engine for text, move to an App Group for pictures.
     AsyncFunction("keep") { (engineId: String, json: String) throws in
       try BriefKeychain.write("widgets.\(engineId)", Data(json.utf8))

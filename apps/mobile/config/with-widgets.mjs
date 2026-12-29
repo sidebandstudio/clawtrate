@@ -26,6 +26,7 @@ export default function withWidgets(config) {
     {
       "ShownWidget.swift": "./widgets/ShownWidget.swift",
       "WidgetBlocks.swift": "./widgets/WidgetBlocks.swift",
+      "PickWidget.swift": "./widgets/clawtrate-widgets/ios/PickWidget.swift",
       "Widgets.swift": "./widgets/Widgets.swift",
       "WidgetRefresh.swift": "./widgets/WidgetRefresh.swift",
       "BotFace.swift": "./widgets/BotFace.swift",

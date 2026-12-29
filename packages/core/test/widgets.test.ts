@@ -159,6 +159,23 @@ describe("#7457: a widget a bot designed", () => {
     expect(list("A quarter past twelve")).not.toHaveProperty("leads");
   });
 
+  it("fills in what a button says, and refuses one where iOS has a single tap", () => {
+    const button = { type: "button", text: "Swap it", say: "Swap {dish}", icon: "repeat" } as const;
+    const shown = (size: "small" | "medium", block: WidgetBlock = button) =>
+      showWidget({ name: "Dinner", sizes: { [size]: block } }, { values: { dish: "soup" } }, NOW)
+        .moments[0]!.sizes[size];
+    expect(shown("medium")).toEqual({
+      type: "button",
+      text: "Swap it",
+      say: "Swap soup",
+      icon: "repeat",
+      symbol: "arrow.trianglehead.2.clockwise",
+    });
+    expect(() => shown("small")).toThrow("is for medium and large");
+    expect(() => shown("medium", { ...button, say: " " })).toThrow("needs words on it");
+    expect(() => shown("medium", { ...button, say: "{dish} ".repeat(50) })).toThrow("over 200");
+  });
+
   it("refuses a value of the wrong kind in words, and never shows a hole", () => {
     const wrong = ["two", -1, null, {}, [], true, Number.NaN];
     const problems = new Set<string>();
