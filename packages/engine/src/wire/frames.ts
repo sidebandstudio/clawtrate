@@ -5170,6 +5170,8 @@ export type ServerFrame =
       sendsAtReset?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
+      /** A person can schedule a message in a bot team's own chat (`checkin.team.create`). */
+      teamRoutines?: true;
       /** A bot here has `check_bot`, so one can be asked to fix what Get help found. */
       checksBots?: true;
       /**

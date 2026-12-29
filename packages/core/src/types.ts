@@ -136,6 +136,8 @@ export type ConnectionState = {
    * engine from before, which would ignore them: none is offered or sent there.
    */
   routineFiles?: boolean;
+  /** The engine can schedule a message in a bot team's own chat (its welcome's `teamRoutines`). */
+  teamRoutines?: boolean;
   /** A bot here can find out why another can't answer (its welcome's `checksBots`). */
   checksBots?: boolean;
   /**

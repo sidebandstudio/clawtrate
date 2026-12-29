@@ -4,6 +4,62 @@ import { MAX_MESSAGE_LINE_CHARS } from "../src/state-bounds.ts";
 import { WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "../src/types.ts";
 
 describe("parseBridgeCommand", () => {
+  it("#6499: a team review accepts only an exact chat and a plain message with a zoned schedule", () => {
+    const where = {
+      taskId: "invoices",
+      teamId: "team-a",
+      teamRevision: 1,
+      stamp: { gatewayId: "e", target: 1 },
+    };
+    const read = { type: "readTeamRoutine", ...where, botId: "juniper" };
+    const schedule = {
+      kind: "cron",
+      expr: "0 8 * * 1",
+      tz: "America/New_York",
+      at: null,
+      everyMs: null,
+      name: null,
+    };
+    const input = {
+      botId: "juniper",
+      name: "Invoices",
+      text: "  Check it.\nSend nothing outside the team.\n",
+      target: "other",
+      delivery: "none",
+      schedule,
+    };
+    const create = {
+      type: "createTeamRoutine",
+      ...where,
+      commandId: "first",
+      guard: "b".repeat(64),
+      input,
+    };
+    for (const good of [read, create, { ...create, again: true }])
+      expect(parseBridgeCommand(good)).toEqual(good);
+    for (const bad of [
+      { ...read, teamRevision: 0 },
+      { ...read, stamp: { gatewayId: null, target: 1 } },
+      { ...read, attachments: [] },
+      { ...create, commandId: "a".repeat(257) },
+      { ...create, guard: "b" },
+      { ...create, again: false },
+      { ...create, files: ["invoice.pdf"] },
+      ...[
+        { attachments: ["invoice.pdf"] },
+        { target: "main" },
+        { delivery: "announce" },
+        { text: "  " },
+        { text: "\0x" },
+        { text: "\ud800" },
+        { text: "é".repeat(32769) },
+        { schedule: { ...schedule, tz: null } },
+        { schedule: { ...schedule, staggerMs: 1 } },
+      ].map((patch) => ({ ...create, input: { ...input, ...patch } })),
+    ])
+      expect(() => parseBridgeCommand(bad)).toThrow();
+  });
+
   it("#4223: asks for the files of one name sent before a message, both named or neither", () => {
     const stamp = { gatewayId: "engine-a", target: 1 };
     const command = { type: "listHandedFiles", key: "agent:pip:main", stamp };

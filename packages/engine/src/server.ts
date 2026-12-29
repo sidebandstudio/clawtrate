@@ -20,6 +20,7 @@ import {
 import { computerNames } from "./computer-names.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { reviewGuard } from "./checkins/commands.ts";
+import { reviewTeam } from "./checkins/team-create.ts";
 import type { ListedCheckIn, ShownCheckIn } from "./checkins/state.ts";
 import {
   createDevices,
@@ -1012,6 +1013,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const guard = record.view((state) => reviewGuard(state, routine));
       return guard === undefined ? read : { value: { ...routine, runGuard: guard } };
     },
+    "checkin.team": (payload: Payload, _signal?: AbortSignal, caller?: Caller) =>
+      record.view((state) => reviewTeam(state, payload, caller?.from)),
     "devices.list": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
       value: devices
         .list(
@@ -3929,6 +3932,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefRoutines: true,
       routineGuards: true,
       routineFiles: true,
+      teamRoutines: true,
       checksBots: true,
       proposalReceipts: true,
       pageRevisions: true,

@@ -250,7 +250,8 @@ export function stamped(
     return { ...event, payload: { ...event.payload, speaker: who } };
   const message = event.kind === "message.sent" && event.payload.byClient === true;
   const routine =
-    (kind === "checkin.create" && event.kind === "checkin.created") ||
+    ((kind === "checkin.create" || kind === "checkin.team.create") &&
+      event.kind === "checkin.created") ||
     (event.kind === "checkin.changed" && isSender(event.payload.speaker));
   if (!message && !routine) return event;
   const speaker = {
