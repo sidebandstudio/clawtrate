@@ -40,7 +40,11 @@ import {
   engineMachine,
   machineName,
 } from "../../../../packages/ui/src/format.ts";
-import { aboutItsMac, macAsk } from "../../../../packages/ui/src/needs-you/words.ts";
+import {
+  aboutItsMac,
+  macAllowedLine,
+  macAsk,
+} from "../../../../packages/ui/src/needs-you/words.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH } from "../theme/index.ts";
@@ -169,6 +173,8 @@ export function ApprovalCard({
       </View>
     );
   }
+  // Installing Clawtrate again for a bot that has its Mac gives the bot nothing new.
+  const consent = card.action?.computer === "consent" && card.action.reinstallFor === undefined;
   if (card.status !== "pending") {
     // An email from someone else's account: how it ended, and that its person was asked.
     if (card.mailState)
@@ -182,23 +188,29 @@ export function ApprovalCard({
           </Txt>
         </RequestFrame>
       );
-    const { tag, sentence } = resolvedView(card, [bot], bot, undefined, mac);
-    const outcome = asks ? redact(sentence) : title;
+    const view = resolvedView(card, [bot], bot, undefined, mac);
+    const given = consent && card.status === "allowed" && card.action?.macAccess !== "checking";
+    const tag = given ? "Allowed" : view.tag;
+    const outcome = given
+      ? redact(macAllowedLine(card, bot.name, machineName(connection)))
+      : asks
+        ? redact(view.sentence)
+        : title;
+    // The line on a bot's Mac says all that was asked.
+    const what = given ? null : (webText ?? call);
     return (
       <RequestFrame
         testID="approval-folded"
         folded
         // A draft inside is read line by line, as on the waiting card, not in one breath.
-        {...(card.draft
-          ? {}
-          : { label: [`${tag}. ${outcome}`, webText ?? call].filter(Boolean).join(". ") })}
+        {...(card.draft ? {} : { label: [`${tag}. ${outcome}`, what].filter(Boolean).join(". ") })}
       >
         <Txt size={S["text-sm"]} weight="medium">
           {tag}
         </Txt>
         <Txt color="text-muted">{outcome}</Txt>
         <FileNames files={card.plugin?.files} />
-        {call && mono("approval-call", webText ?? call)}
+        {what && mono("approval-call", what)}
         {card.draft && <MailLetter mail={card.draft} />}
       </RequestFrame>
     );
@@ -257,6 +269,14 @@ export function ApprovalCard({
   };
   // A draft is saved once or not at all, as on the desktop.
   const always = !draft && mayAllow && decisions.has("allow-always");
+  // The engine's `allow-once` on its Mac's card lasts for the task, unless it offers no lasting yes.
+  const run = consent && decisions.has("allow-run");
+  const forTask = card.allowedDecisions.includes("allow-always");
+  const once = consent
+    ? forTask
+      ? "Allow for this task"
+      : "Allow for this run"
+    : allowLabel({ always });
   const ends = accountsLine(card, bot.name);
   const answer = (decision: ApprovalDecision, label: string, testID: string, primary = false) => (
     <Button
@@ -341,14 +361,10 @@ export function ApprovalCard({
         </Txt>
       )}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
+        {!cant && run && answer("allow-run", "Allow for this run", "approval-run", true)}
         {!cant &&
           decisions.has("allow-once") &&
-          answer(
-            "allow-once",
-            draft ? "Save draft" : allowLabel({ always }),
-            "approval-approve",
-            true,
-          )}
+          answer("allow-once", draft ? "Save draft" : once, "approval-approve", !run)}
         {always &&
           answer("allow-always", web?.site ? ALWAYS_ANY_SITE : "Always allow", "approval-always")}
         {mayDecline && answer("deny", draft ? "Don't save" : "Don't allow", "approval-deny")}
