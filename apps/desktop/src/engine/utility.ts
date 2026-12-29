@@ -12,6 +12,7 @@ import {
   ownEnvironment,
   realAgents,
   realEngineOptions,
+  RecordTooNewError,
   setUpStarter,
   startEngine,
   tailscaleStarter,
@@ -62,13 +63,14 @@ export interface EnginePortTaken {
  * Sent back when the engine holds its record closed and does not start: it changed the record for
  * this version and failed to start after it three times in a row (`failing`), or could not keep a
  * copy of it first (`no-copy`), or the disk was full while it changed the record or put it back
- * (`no-space`). Its code alone, never the engine's words. The process then waits
+ * (`no-space`), or only a newer version can open the record (`too-new`). Just the code and
+ * fields, never the engine's message. The process then waits
  * for the main process's stop, as for a taken port; the next start tries again.
  */
 export interface EngineHeld {
   type: "failed";
   code: "HELD";
-  why: "failing" | "no-copy" | "no-space";
+  why: "failing" | "no-copy" | "no-space" | "too-new";
   /** Its starts that failed in a row (`failing`). */
   failures?: number;
   /** The last failure's reason (`failing`), or why the copy could not be made (`no-copy`). */
@@ -209,6 +211,7 @@ export function fromThisComputer(
  * (`NoSpaceError`), as the main process is sent it: never its message. Undefined for any other failure.
  */
 function heldOf(error: unknown): EngineHeld | undefined {
+  if (error instanceof RecordTooNewError) return { type: "failed", code: "HELD", why: "too-new" };
   const { code, why, failures, detail, room, copyGone } = (error ?? {}) as {
     code?: unknown;
     why?: unknown;
