@@ -38,7 +38,9 @@ async function openWindow() {
     await import("../src/quotes.ts"),
     await import("../src/bots/forget-typed.ts"),
   ];
-  return { ...composer, ...drafts, ...quotes, ...forget };
+  // As its message box writes what is typed.
+  const writeDraft = (key: string, words: string) => drafts.writeEntry(key, words, false, "", null);
+  return { ...composer, ...drafts, ...quotes, ...forget, writeDraft };
 }
 
 const ENGINE = "e1";
@@ -81,7 +83,7 @@ describe("#3877: a new bot's draft with two windows open", () => {
     expect(arrive(b)).toBe(false);
     for (const window of [a, b, await openWindow()])
       expect(shown(window)).toBe("Water the beds\n\nPick the beans");
-    expect(kept.has(`clawtrate.draft.${FROM}`)).toBe(false);
+    expect(kept.has(`clawtrate.draft-entry.${FROM}`)).toBe(false);
     b.writeDraft(TO, "");
     for (const window of [b, await openWindow()]) {
       // Empty at both, so the box stays as it is.
@@ -98,7 +100,7 @@ describe("#3877: a new bot's draft with two windows open", () => {
     b.writeDraft(FROM, "Water the beds on the left");
     expect(arrive(b)).toBe(true);
     expect(shown(b)).toBe("Water the beds on the left");
-    expect(kept.get(`clawtrate.draft.${TO}`)).toBe("Water the beds on the left");
+    expect(b.keptDraft(TO)).toBe("Water the beds on the left");
     // Shortened there later, the longer words don't come back.
     b.writeDraft(TO, "Water");
     expect(arrive(b)).toBe(false);
@@ -180,7 +182,7 @@ describe("#3877: a new bot's draft with storage full", () => {
     room = used();
     expect(arrive(window)).toBe(true);
     expect(shown(window)).toBe("Water the beds");
-    expect([...kept.values()]).toEqual(["Water the beds"]);
+    expect([...kept.values()]).toEqual([window.entryValue("Water the beds", null)]);
     // Shorter now, so storage takes it.
     window.writeDraft(window.draftHome(TO), "Water it");
     const later = await openWindow();
@@ -191,8 +193,8 @@ describe("#3877: a new bot's draft with storage full", () => {
     room = Infinity;
     const last = await openWindow();
     expect(arrive(last)).toBe(true);
-    expect(kept.get(`clawtrate.draft.${TO}`)).toBe("Water it");
-    expect(kept.has(`clawtrate.draft.${FROM}`)).toBe(false);
+    expect(last.keptDraft(TO)).toBe("Water it");
+    expect(kept.has(`clawtrate.draft-entry.${FROM}`)).toBe(false);
   });
 
   it("#3877: a draft left where it was stays shown over a restart with a passage quoted in the arrived chat", async () => {

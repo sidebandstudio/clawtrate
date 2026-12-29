@@ -1,4 +1,4 @@
-import type { UsageCount } from "@clawtrate/agents";
+import type { RequestAnswer, UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
 import type { KeptModel } from "./agents/models.ts";
 import type { AppView } from "./apps/apps.ts";
@@ -99,6 +99,8 @@ export interface NewEvent {
 }
 
 export interface NewEffect {
+  /** An answer for the running turn alone, handed to it once this is written: never in `payload`. */
+  privateAnswer?: RequestAnswer;
   kind: string;
   taskId?: string;
   payload: Payload;
@@ -601,7 +603,10 @@ export interface StateView
   answeredBy(turnId: string, id: string): string | null;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
-  /** Every chat's open requests, one of a running turn before others, then oldest first. */
+  /**
+   * Every chat's open requests that still take an answer (`STILL_ASKS`), one of a running turn
+   * before others, then oldest first.
+   */
   everyOpenRequest(): AgentRequest[];
   /**
    * The questions still open that other runs of the turn's routine asked and no longer wait on: each
@@ -642,6 +647,11 @@ export interface StateView
     messageId?: string;
     requestId?: string;
   }[];
+  /**
+   * The private answers the last process took and never wrote the end of, read at a start, before the
+   * worker runs. `maybe`: their handoff had begun, so the program may have them.
+   */
+  privateAtStop(): { taskId: string; turnId: string; requestId: string; maybe: boolean }[];
   /** The turn's first attempt that began: its time limit counts from then, on what it began on. */
   firstAttempt(turnId: string): TurnAttempt | undefined;
   /**
@@ -691,12 +701,12 @@ export interface StateView
   macYes(botId: string): MacYes;
   /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;
-  /** The first file the task's bot handed over in it with these bytes, by their hash. */
-  handedFile(taskId: string, hash: string): string | undefined;
+  /** The file last handed over in the task from this path with these bytes, by their hash. */
+  handedFile(taskId: string, path: string, hash: string): string | undefined;
   /** The files the task's bot handed over in the turn, in order, each with the hash of its bytes. */
   filesHandedIn(taskId: string, turnId: string): (HandedFile & { hash: string })[];
-  /** The delivery most recently handed or linked at this path in the task. */
-  handedAtPath(taskId: string, pathHash: string): string | undefined;
+  /** The delivery of the file at this path most recently handed or linked in the task. */
+  handedAtPath(taskId: string, path: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
   storedFile(id: string): StoredFile | undefined;
   /** The SHA-256 of that file's bytes, by which the engine keeps them. */

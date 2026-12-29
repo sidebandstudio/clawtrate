@@ -22,6 +22,8 @@ export const WEEK_LIMIT_WORDS = {
   cancel: "Cancel",
   title: (bot: string) => `Limit ${bot}`,
   week: "Current week",
+  /** What the week and the limit count, whichever subscription Usage shows. */
+  across: "across all its subscriptions",
   field: "Tokens a week",
   atLimit: "At the limit",
   pause: "Pause new work",
@@ -44,6 +46,10 @@ export const WEEK_LIMIT_WORDS = {
   dailyLimit: "daily run limit",
   changed: "Its limit was changed since.",
 } as const;
+
+/** Where no number is set or typed yet. */
+const choose = (name: string) =>
+  `Choose how many tokens ${name} can use in a week ${WEEK_LIMIT_WORDS.across}.`;
 
 export const TOKENS_REFUSED = `Use a whole number from ${fullCount(WEEK_TOKENS_MIN)} to ${fullCount(WEEK_TOKENS_MAX)}.`;
 
@@ -119,7 +125,7 @@ export function limitRow(name: string, limit: WeekLimit | null, week: BotWeek | 
   if (limit === null)
     return {
       title: "No weekly limit",
-      line: `Choose how many tokens ${name} can use in a week.`,
+      line: choose(name),
       paused: false,
     };
   const paused = pausedNow(limit, week);
@@ -133,7 +139,7 @@ export function limitRow(name: string, limit: WeekLimit | null, week: BotWeek | 
         : limit.until !== undefined
           ? WEEK_LIMIT_WORDS.once
           : "Weekly limit",
-    line: `${week ? `${atLeast(week)}${shortCount(week.used)} of ${tokens}` : `Up to ${tokens}`} tokens · ${does}`,
+    line: `${week ? `${atLeast(week)}${shortCount(week.used)} of ${tokens}` : `Up to ${tokens}`} tokens ${WEEK_LIMIT_WORDS.across} · ${does}`,
     paused,
   };
 }
@@ -141,6 +147,7 @@ export function limitRow(name: string, limit: WeekLimit | null, week: BotWeek | 
 /** This week's row on the bot's own page. */
 export const weekRow = (week: BotWeek) => ({
   line: [
+    "Across all its subscriptions",
     `Resets ${weekEnds(week.resetsAt)}`,
     uncountedWords(week),
     week.countedFrom === null ? null : `Counted from ${weekEnds(week.countedFrom)}`,
@@ -163,7 +170,7 @@ export function limitReadout(
 ) {
   const says =
     tokens === null
-      ? { before: `Choose how many tokens ${name} can use in a week.`, tokens: null }
+      ? { before: choose(name), tokens: null }
       : {
           before: pause ? `${name} can use up to ` : `Warn me when ${name} reaches `,
           tokens: `${fullCount(tokens)} tokens`,

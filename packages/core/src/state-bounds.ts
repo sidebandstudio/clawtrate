@@ -920,6 +920,8 @@ export const QUESTION: Bound = flagged<QuestionCard>()({
   canAnswer: json(MAX_RECORD_CHARS),
   sent: sentRequest,
   settledBy: list(MAX_SETTLING_RECORDS, settlingRecord),
+  delivery: ENUM,
+  answeredAt: NUMBER,
 });
 const execDetail = object<ExecApprovalDetail>()({
   command: text(MAX_COMMAND_CHARS),
@@ -2225,6 +2227,7 @@ const limitWindow = object<LimitWindow>()({
   usedPercent: NUMBER,
   resetAt: NUMBER,
   readAt: NUMBER,
+  readAtShared: FLAG,
 });
 const providerLimit = object<ProviderLimit>()({
   provider: usageId,
@@ -2325,6 +2328,7 @@ const account = object<GatewayAccount>()({
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
+  ownSigningInId: ID,
   ownLookedAt: NUMBER,
   subscription: ID,
   models: list(MAX_ACCOUNT_MODELS, catalogModel),
@@ -2543,6 +2547,7 @@ const routine = object<Routine>()({
   lastTurn: ENUM,
   waitsFor: ID,
   waitingSessionKey: ID,
+  waitingOnHelper: FLAG,
   madeBy: ENUM,
   pausedReason: ENUM,
   unconfirmedTeam: FLAG,
@@ -2714,6 +2719,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       signingIn: FLAG,
       lastSignIn: ENUM,
       lastSignInId: ID,
+      signingInId: ID,
       checkFailed: ENUM,
       lookedAt: NUMBER,
     }),

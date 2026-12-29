@@ -296,6 +296,61 @@ describe("how the new run went, on a failed run's page", () => {
     expect(closed.chats()).toEqual([FAILED]);
   });
 
+  /** Fern, whom Sol asked for help, and the chat that is in. */
+  const withFern = (tasks: Task[]) =>
+    ({
+      bots: [
+        { id: "sol", name: "Sol", status: "idle" },
+        { id: "fern", name: "Fern", status: "idle" },
+      ],
+      tasksByBot: { sol: tasks, fern: [{ ...chat("chat-fern", AT), botId: "fern" }] },
+    }) as unknown as Partial<ClawtrateState>;
+  const asks = { turn: "running", waiting: true, summary: null };
+  /** As the routine itself says it, by which its runs are read again. */
+  const helped = { ...working, waitingSessionKey: "chat-fern", waitingOnHelper: true } as const;
+
+  it.each<[string, string, Task[], string[]]>([
+    ["a chat of its own", "chat-new", [mine, old], [FAILED, NEW]],
+    ["the chat the failed run is in", "chat-failed", [old], [FAILED]],
+  ])(
+    "#6498: a new run in %s whose helper needs the person opens the helper's chat, only while it does",
+    async (_, sessionKey, tasks, after) => {
+      const page = await retried({ ...started, sessionKey });
+      const helper = { ...asks, sessionKey, waitingSessionKey: "chat-fern" };
+      page.runs(record(helper), failed);
+      await page.now(tasks, helped, withFern(tasks));
+      expect(page.said()).toContain("New run: Waiting for you");
+      expect(page.chats()).toEqual([FAILED, "Open Fern's chat"]);
+      await page.press("Open Fern's chat");
+      expect(page.opened).toEqual([["fern", "chat-fern"]]);
+      // Then the lead itself asks, in its own chat, and is done.
+      const own = {
+        ...working,
+        waitingSessionKey: sessionKey,
+        waitingOnHelper: undefined as never,
+      };
+      for (const [more, next, words] of [
+        [asks, own, "Waiting for you"],
+        [{}, { ...ran, waitingSessionKey: undefined as never }, "Done"],
+      ] as const) {
+        page.runs(record({ ...more, sessionKey }), failed);
+        await page.now(tasks, next, withFern(tasks));
+        expect(page.said()).toBe(`New run: ${words}`);
+        expect(page.chats()).toEqual(after);
+      }
+      expect(page.sent).toHaveLength(1);
+    },
+  );
+
+  it("#6498: a helper's chat that isn't listed is never opened as the routine's own", async () => {
+    const page = await retried();
+    page.runs(record({ ...asks, waitingSessionKey: "chat-fern" }), failed);
+    await page.now([mine, old], helped);
+    const [there] = page.buttons().filter((node) => textOf(node) === "Chat unavailable");
+    expect(there?.props.disabled).toBe(true);
+    expect(page.chats()).toEqual([FAILED]);
+  });
+
   it("#6498: on a real engine, the retry's own end is told, with the first run's failure kept", async () => {
     vi.stubGlobal("requestAnimationFrame", (frame: (at: number) => void) => (frame(0), 0));
     onTestFinished(() => void vi.unstubAllGlobals());

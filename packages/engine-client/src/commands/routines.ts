@@ -104,6 +104,8 @@ type Turn = {
   failureKind?: string;
   failureMessage?: string;
   waiting?: true;
+  /** A visible decision on a helper this turn is waiting for. */
+  waitingTaskId?: string;
   /** Not begun yet, and sent for this other computer; absent from an engine before it said so. */
   waitsFor?: string;
   /** It finished with no brief posted, in a brief routine's run; absent where that isn't known. */
@@ -320,7 +322,14 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
   };
 }
 
+/** A decision in the lead's own task takes precedence over any of its helpers. */
+function waitingChat(run: CheckInRun) {
+  if (run.turn?.state !== "running" || run.taskId === null) return undefined;
+  return run.turn.waiting ? run.taskId : run.turn.waitingTaskId;
+}
+
 export function runOf(run: CheckInRun): RoutineRun {
+  const waiting = waitingChat(run);
   const failedTurn = run.turn !== null && run.turn.state === "failed";
   const { state } = turnOf(run.turn);
   const skip = failedTurn ? undefined : skipFor(run.status, run.reason);
@@ -348,7 +357,8 @@ export function runOf(run: CheckInRun): RoutineRun {
     ...(state === undefined ? {} : { turn: state }),
     ...(run.turnId === null ? {} : { turnId: run.turnId }),
     ...waitOf(run.turn),
-    ...(run.turn?.waiting ? { waiting: true } : {}),
+    ...(waiting && { waiting: true }),
+    ...(waiting && waiting !== run.taskId && { waitingSessionKey: waiting }),
   };
 }
 
@@ -455,7 +465,11 @@ async function withLast(checkIn: CheckIn, read: EngineClient["readNow"]): Promis
     checkIn,
     checkIn.lastStatus === "sent" || last?.turn?.state === "running" ? last?.turn : null,
   );
-  if (last?.turn?.waiting && last.taskId !== null) routine.waitingSessionKey = last.taskId;
+  const waiting = last && waitingChat(last);
+  if (last && waiting) {
+    routine.waitingSessionKey = waiting;
+    if (waiting !== last.taskId) routine.waitingOnHelper = true;
+  }
   return routine;
 }
 

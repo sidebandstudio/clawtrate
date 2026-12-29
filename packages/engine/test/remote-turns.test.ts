@@ -2025,6 +2025,69 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(await at.turns()).toHaveLength(1);
   });
 
+  it("#6447: a private answer for a bot on another computer is on neither, and may not have arrived when that one never says", async () => {
+    const words = "stand-in-willow-harbor-733";
+    const question = {
+      type: "ask",
+      kind: "question",
+      prompt: "Which word?",
+      secret: true,
+    } as const;
+    const program = scripted([
+      { ...question, id: "q1" },
+      { ...question, id: "q2" },
+    ]);
+    const given: unknown[] = [];
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        return {
+          ...session,
+          subscribe: (listener) => session.subscribe(listener),
+          startTurn: (turn) => session.startTurn(turn),
+          steerTurn: (steer) => session.steerTurn(steer),
+          interruptTurn: () => session.interruptTurn(),
+          // Takes the first. The second it never confirms.
+          respond: (answer) =>
+            given.push(answer) === 1 ? session.respond(answer) : new Promise<void>(() => {}),
+          close: () => session.close(),
+        };
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Open the shed.");
+    const asks = (states: object[]) =>
+      settle(async () => expect((await snapshot(at.me, at.taskId)).requests).toMatchObject(states));
+    await asks([{ status: "open" }]);
+    const [turn] = await at.turns();
+    const answer = async (requestId: string, text: string) =>
+      expect(
+        await command(at.me, "request.answer", { turnId: turn!.id, requestId, answer: { text } }),
+      ).toMatchObject({ ok: true });
+    await answer("q1", words);
+    await asks([{ status: "answered", delivery: "given", answer: null }, { status: "open" }]);
+    await answer("q2", words);
+    await settle(() => expect(given).toHaveLength(2));
+    await asks([{ delivery: "given" }, { status: "answered", delivery: "sending", answer: null }]);
+    const removed = await ask(at.me, "call", "machine.remove", { machineId: at.machineId });
+    expect(removed.refused).toBeUndefined();
+    await asks([{ delivery: "given" }, { status: "answered", delivery: "unsure", answer: null }]);
+    expect(given).toEqual([
+      { requestId: "q1", answer: { text: words } },
+      { requestId: "q2", answer: { text: words } },
+    ]);
+    expect(await at.turns()).toHaveLength(1);
+    expect(at.atHome).toEqual([]);
+    for (const home of [at.engineHome, at.work])
+      for (const each of readdirSync(home, { recursive: true, withFileTypes: true }))
+        if (each.isFile())
+          expect(readFileSync(join(each.parentPath, each.name)).includes(words), each.name).toBe(
+            false,
+          );
+  });
+
   it("#2531: a start the machine never confirms frees the task's lane once its Stop ends the turn", async () => {
     let starts = 0;
     const program = scripted(

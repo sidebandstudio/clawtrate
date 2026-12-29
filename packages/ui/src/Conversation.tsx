@@ -2756,7 +2756,7 @@ export function Conversation({
   );
   const transcript = useMemo(() => {
     const drawn = given && items && items !== given.items ? { ...given, items } : given;
-    return drawn && withOpenQuestions(drawn, connection.engine === true);
+    return drawn && withOpenQuestions(drawn, connection.engine === true, true);
   }, [given, items, connection.engine]);
   // Even before anyone speaks, the call has a row of its own.
   const itemCount = (transcript?.items.length ?? 0) + (transcript?.calls?.length ?? 0);

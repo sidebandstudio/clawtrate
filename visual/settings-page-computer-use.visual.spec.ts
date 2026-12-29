@@ -636,6 +636,24 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(card.getByRole("button", { name: "Try it" })).toBeDisabled();
       });
 
+      test("#6668: with a bot on View only, setup says that Accessibility is needed for it too and what it still can't do", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=recording", null);
+        const why = "Clawtrate needs it for View only bots too. They still can’t click or type.";
+        await expect(section.getByText(why)).toHaveCount(0);
+        await section
+          .getByRole("radiogroup", { name: "What Pip may do on this Mac" })
+          .getByRole("radio", { name: "View only" })
+          .click();
+        await expect(section.getByTestId("computer-use-accessibility")).toContainText(why);
+        await section.getByRole("button", { name: "Continue setup" }).click();
+        const card = page.getByRole("dialog", { name: "Set up this Mac" });
+        await expect(card.getByTestId("computer-use-setup-accessibility")).toContainText(why);
+        await expect(card.getByRole("button", { name: "Try it" })).toBeDisabled();
+        await picture(page, name("setup-view-only"));
+      });
+
       test("#4657: with both permissions on and every bot asking, Try it opens the chat used last with the words in its message field, unsent", async ({
         page,
       }) => {

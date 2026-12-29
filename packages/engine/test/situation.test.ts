@@ -167,10 +167,11 @@ describe("the text a bot's session starts with", () => {
 
   it("#6570: tells a bot once to work out figures with a command and to check another bot's, and one that may run none only to copy exactly", () => {
     expect(FIGURES_TEXT).toBe(
-      "When an answer needs arithmetic, work it out with a command, never in your head: every " +
-        "line and the total. Show the lines with the answer. Copy codes and names exactly as they " +
-        "are written. When another bot gives you numbers from a file you have, run the " +
-        "calculation yourself before you pass them on, and say so if they differ.",
+      "Work out small sums yourself. Use a command only for long calculations or many numbers, " +
+        "and then for every line and the total, never in your head. Show the lines with the " +
+        "answer. Copy codes and names exactly as they are written. When another bot gives you " +
+        "numbers from a file you have, run the calculation yourself before you pass them on, and " +
+        "say so if they differ.",
     );
     const text = buildSituation(FACTS);
     expect(count(text, FIGURES_TEXT)).toBe(1);
@@ -183,6 +184,18 @@ describe("the text a bot's session starts with", () => {
     const heldNote = buildTurnNote({ ...before, runsCommands: false });
     expect(lines(heldNote)).toContain(COPY_TEXT);
     expect(heldNote).not.toContain("with a command");
+  });
+
+  it("#6994: tells a bot to work out small sums itself, on each agent told to use a command for long ones", () => {
+    const small =
+      "Work out small sums yourself. Use a command only for long calculations or many numbers";
+    for (const agent of ["codex", "opencode", "kiro"]) {
+      const text = buildSituation({ ...FACTS, agent, permissions: "ask" });
+      expect(count(text, small), agent).toBe(1);
+      expect(text, agent).toContain("for every line and the total, never in your head");
+    }
+    // Claude Code is told of no command for sums, small or long.
+    expect(buildSituation({ ...FACTS, agent: "claude" })).not.toContain("Use a command");
   });
 
   it("leaves out what it does not know, and says so in one line when the bot is alone", () => {

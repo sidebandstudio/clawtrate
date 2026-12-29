@@ -948,8 +948,7 @@ export function importEffectHandlers(options: {
 
       /**
        * One chat as a finished task, or the bot's main chat in its main task: its messages written
-       * a page at a time, as the reader gives them. In a task the person talks in, what this import
-       * added is closed by a line.
+       * a page at a time, as the reader gives them. What this import added is closed by a line.
        */
       const copyChat = async (
         chat: OpenClawChat,
@@ -993,7 +992,7 @@ export function importEffectHandlers(options: {
         let page: ChatEntry[] = [];
         let first = "";
         let bytes = 0;
-        /** Writes the page; `ends`, for the last page of a main chat read to its end, its line. */
+        /** Writes the page; `ends`, for the last page of a chat read to its end, its line. */
         const flush = (ends?: Payload) => {
           folder.confirm();
           const entries = page;
@@ -1049,9 +1048,8 @@ export function importEffectHandlers(options: {
           );
           if (page.length >= CHAT_BATCH_MESSAGES || bytes >= CHAT_BATCH_BYTES) flush();
         }
-        // In a task a person talks in, a chat read to its end closes with a line.
-        const live = !record.view((state) => state.isImportedTask(taskId));
-        flush(whole && live ? { importId, product } : undefined);
+        // A chat read to its end closes with a line.
+        flush(whole ? { importId, product } : undefined);
       };
 
       /** Each schedule that comes over, as a check-in of the bot, off until the person turns it on. */

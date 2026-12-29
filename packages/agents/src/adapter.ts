@@ -550,6 +550,14 @@ export class UnansweredError extends Error {
   }
 }
 
+/** An answer the program was handed nothing of: its request is open there still, for another. */
+export class NotTakenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NotTakenError";
+  }
+}
+
 export type RequestAnswer = { readonly optionId: string } | { readonly text: string };
 
 export interface AgentSession {
@@ -570,7 +578,16 @@ export interface AgentSession {
    */
   steerTurn(input: SteerInput): Promise<void>;
   interruptTurn(): Promise<void>;
-  respond(input: { readonly requestId: string; readonly answer: RequestAnswer }): Promise<void>;
+  /**
+   * Resolves once the program has been handed the answer. A program that takes the answers to what it
+   * asked together at once says which requests' it was handed by now: none while it still waits for
+   * another. One that says nothing was handed this one. Throws `NotTakenError` only where the
+   * request is known to wait still; after any other throw the program may have the answer.
+   */
+  respond(input: {
+    readonly requestId: string;
+    readonly answer: RequestAnswer;
+  }): Promise<readonly string[] | void>;
   close(): Promise<void>;
   /**
    * Asks the running program for its plan's limits, sending nothing to a model. Undefined when it

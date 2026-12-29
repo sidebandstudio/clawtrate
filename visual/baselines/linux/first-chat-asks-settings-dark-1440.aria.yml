@@ -75,7 +75,7 @@
       - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
-      - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something. While Otto asks before changes, it can't hand parts of its work to helper agents on OpenCode.
+      - text: Ask before changes Otto asks you before it changes anything or runs a command. While Otto asks before changes, it can't hand parts of its work to helper agents on OpenCode.
       - switch "Ask before changes" [checked]
     - region "Model":
       - heading "Model" [level=3]

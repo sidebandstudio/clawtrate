@@ -471,6 +471,44 @@ describe("#4657: the card of a View only bot", () => {
   });
 });
 
+describe("#6668: the card for a macOS permission a View only bot's look waits for", () => {
+  const needs = (computer: "accessibility" | "recording") =>
+    request({
+      prompt: `Allow ${computer === "recording" ? "Screen Recording" : "Accessibility"} for Clawtrate`,
+      options: [{ id: "allow_once", label: "Open System Settings" }],
+      action: { kind: "access", computer },
+    });
+  // An engine that names no level sends a bot without the field.
+  const ada = (macLevel?: "view" | "control") => {
+    const { macLevel: _level, ...unnamed } = bot("ada", "Ada");
+    return { bot: macLevel ? { ...unnamed, macLevel } : unnamed };
+  };
+  const WHY = (mac: string) =>
+    `Clawtrate needs this from macOS before Ada can see ${mac}’s screen. Ada stays on View only and can’t click or type.`;
+
+  it.each([
+    ["this Mac", OWNER, false],
+    ["studio", OWNER.slice(0, 3), true],
+  ])(
+    "#6668: for Accessibility on %s it says why, and that the bot still can't click or type",
+    async (mac, scopes, shares) => {
+      const shown = await card(needs("accessibility"), scopes, shares, ada("view"));
+      expect(shown.lines).toContain(WHY(mac));
+      expect(shown.levels).toEqual([]);
+      expect(shown.decisions).toEqual([]);
+    },
+  );
+
+  it("#6668: it says nothing of it to a bot that may click, for Screen Recording, or where the engine names no level", async () => {
+    for (const [permission, level] of [
+      ["accessibility", "control"],
+      ["accessibility", undefined],
+      ["recording", "view"],
+    ] as const)
+      expect((await card(needs(permission), OWNER, false, ada(level))).lines).toEqual([]);
+  });
+});
+
 describe("#4657: the card with which a View only bot asks for control", () => {
   const { requestId: id, ...made } = macControlRequest("t1", "r1", "Ada");
   const asked = (more: Partial<AgentRequest> = {}) =>

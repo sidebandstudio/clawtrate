@@ -37,6 +37,7 @@ import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import { keepRunUse } from "./use.ts";
 import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { STILL_ASKS } from "./still-asks.ts";
 import { runsOnOf } from "./runs-on.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
@@ -320,7 +321,7 @@ export const toRequest = (row: Row): AgentRequest => ({
 /**
  * What a request keeps beside its words, in `action_json`: its action, and the whole text its
  * words cut (`text`, `textCut`), which only an approval with no action has, `ownerOnly`,
- * `accountsClosed`, `stopAsking`, and the files and the part of the chat a yes would send.
+ * `delivery`, `accountsClosed`, `stopAsking`, and the files and the part of the chat a yes would send.
  */
 function keptDetails(
   json: unknown,
@@ -334,6 +335,7 @@ function keptDetails(
   | "address"
   | "ruleAsked"
   | "secret"
+  | "delivery"
   | "unanswered"
   | "byOwner"
   | "t3Code"
@@ -345,7 +347,8 @@ function keptDetails(
   if (json == null) return {};
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
   const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
-  const { unanswered, byOwner, t3Code, stopAsking, files, toBot, routineTarget, ...action } = more;
+  const { delivery, unanswered, byOwner, t3Code, stopAsking, files, toBot, ...kinds } = more;
+  const { routineTarget, ...action } = kinds;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -355,6 +358,7 @@ function keptDetails(
     ...(typeof address === "string" ? { address } : {}),
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
     ...(secret === true ? { secret: true as const } : {}),
+    ...(delivery == null ? {} : { delivery: delivery as NonNullable<AgentRequest["delivery"]> }),
     ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
     ...(t3Code === "send" || t3Code === "start" ? { t3Code } : {}),
@@ -380,6 +384,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     address,
     ruleAsked: ruleAsked === true ? true : undefined,
     secret: payload.secret === true ? true : undefined,
+    delivery: undefined,
     unanswered: undefined,
     accountsClosed: undefined,
     t3Code,
@@ -445,6 +450,7 @@ type TurnView = Pick<
   | "sendingMail"
   | "unfinishedTurns"
   | "givingAtStop"
+  | "privateAtStop"
   | "attempt"
   | "firstAttempt"
   | "recoveriesSince"
@@ -752,7 +758,7 @@ export function turnView(db: DatabaseSync): TurnView {
       db
         .prepare(
           `SELECT requests.* FROM requests JOIN turns ON turns.id = requests.turn_id
-           WHERE requests.status = 'open'
+           WHERE requests.status = 'open' AND ${STILL_ASKS}
            ORDER BY turns.status = 'running' DESC, requests.rowid`,
         )
         .all()
@@ -896,6 +902,34 @@ export function turnView(db: DatabaseSync): TurnView {
         .map(
           (row) => JSON.parse(String(row.payload_json)) as ReturnType<StateView["givingAtStop"]>[0],
         ),
+    privateAtStop() {
+      const left = db
+        .prepare(
+          `SELECT task_id, turn_id, id FROM requests WHERE status = 'answered'
+             AND json_extract(action_json, '$.delivery') = 'sending' ORDER BY rowid`,
+        )
+        .all();
+      if (left.length === 0) return [];
+      const effects = db
+        .prepare(
+          `SELECT json_extract(payload_json, '$.turnId') AS turn_id,
+             json_extract(payload_json, '$.requestId') AS id,
+             status = 'running' OR attempt_count > 0 AS begun
+           FROM effects WHERE kind = 'request.respond' AND status IN ('pending', 'running')`,
+        )
+        .all();
+      return left.map((row) => {
+        const inTurn = effects.filter(({ turn_id }) => turn_id === row.turn_id);
+        // Its own handoff says, else that of one asked with it, which carries it along.
+        const own = inTurn.filter(({ id }) => id === row.id);
+        return {
+          taskId: String(row.task_id),
+          turnId: String(row.turn_id),
+          requestId: String(row.id),
+          maybe: (own.length > 0 ? own : inTurn).some(({ begun }) => begun === 1),
+        };
+      });
+    },
     waitingTurns: ({ id, taskId, turnId }) =>
       db
         .prepare(
@@ -1001,7 +1035,8 @@ export function refreshTask(db: DatabaseSync, event: StoredEvent): void {
     db.prepare("SELECT id FROM turns WHERE task_id = ? AND status = ? LIMIT 1").get(taskId, status);
   const open = db
     .prepare(
-      "SELECT kind, turn_id FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid",
+      `SELECT kind, turn_id FROM requests WHERE task_id = ? AND status = 'open' AND ${STILL_ASKS}
+       ORDER BY rowid`,
     )
     .all(taskId);
   const running = turnWith("running");
@@ -1038,6 +1073,19 @@ const value = (event: StoredEvent, key: string): string => {
   if (typeof found !== "string") throw new Error(`${event.kind} has no ${key}`);
   return found;
 };
+
+/** Keeps what the event says became of a private answer. */
+const setDelivery = (db: DatabaseSync, event: StoredEvent): void =>
+  void db
+    .prepare(
+      `UPDATE requests SET action_json = json_patch(COALESCE(action_json, '{}'), ?)
+       WHERE turn_id = ? AND id = ?`,
+    )
+    .run(
+      JSON.stringify({ delivery: value(event, "delivery") }),
+      value(event, "turnId"),
+      value(event, "requestId"),
+    );
 
 const orNullValue = (event: StoredEvent, key: string): unknown => event.payload[key] ?? null;
 
@@ -1756,12 +1804,23 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
         value(event, "requestId"),
       );
     if (answered === undefined) return;
+    if (event.payload.delivery !== undefined) setDelivery(db, event);
     broughtByYes(db, String(event.taskId), {
       id: value(event, "requestId"),
       kind: answered.kind as AgentRequest["kind"],
       ...keptDetails(answered.action_json),
       optionId: (event.payload.answer as { optionId?: unknown } | null)?.optionId,
     });
+  },
+  /** What became of a private answer. `reopened`: its program never got it, so it is asked again. */
+  "request.delivery"(db, event) {
+    setDelivery(db, event);
+    if (event.payload.reopened === true)
+      db.prepare(
+        `UPDATE requests SET status = 'open', answer_json = NULL, answered_at = NULL,
+           answered_by = NULL
+         WHERE turn_id = ? AND id = ? AND status = 'answered'`,
+      ).run(value(event, "turnId"), value(event, "requestId"));
   },
   "request.accounts-closed"(db, event) {
     db.prepare(
