@@ -174,6 +174,8 @@ export type DesktopNotifications = {
   calling?(taskKey: string | null): void;
   /** Each notification the person chose, once. */
   onOpen(listener: (target: NoticeTarget) => void): () => void;
+  /** Each computer, by its `BotHome` id, that a chosen notification waited for in vain. */
+  onUnreached?(listener: (homeId: string) => void): () => void;
 };
 
 export const NOTICE_WORDS = {
