@@ -721,6 +721,8 @@ export function Shell({
     /** The chat the result is in, and whether it has been shown: leaving it then ends the way back. */
     at: string;
     shown: boolean;
+    /** Left to look at a task its draft links: the way back goes on writing it. */
+    draft?: boolean;
   } | null>(null);
   // On another machine, confirmed: what "Show in chat" or a search said, and a message still to be
   // shown, go; a reveal begun on the machine before does nothing from then on, even back there.
@@ -2091,6 +2093,18 @@ export function Shell({
   if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const chatShown = !paneCovered && !settingsShown && (!onePane || view === "detail");
+  /** Where the reader is now, for a way back; null on a screen that is no chat. */
+  const readerNow = useCallback(() => {
+    const scroller = mainRef.current?.querySelector<HTMLElement>(".transcript");
+    return chatShown && !agentsPageOpen && bot && task && scroller
+      ? {
+          botId: bot.id,
+          task,
+          listed: (state.tasksByBot[bot.id] ?? []).some((each) => each.key === task.key),
+          place: placeIn(scroller),
+        }
+      : null;
+  }, [chatShown, agentsPageOpen, bot, task, state.tasksByBot]);
   const openFromSearch = useCallback(
     (target: SearchTarget, term = "", pressed = true) => {
       // A setting is no list of results to go back to: the next search starts empty.
@@ -2158,16 +2172,7 @@ export function Shell({
       if (target.kind === "message") {
         // Where the reader is, read before the chat changes. From a result whose way back still
         // shows, it stays the one from before it; from a screen that is no chat, there is none.
-        const scroller = mainRef.current?.querySelector<HTMLElement>(".transcript");
-        const from =
-          chatShown && !agentsPageOpen && bot && task && scroller
-            ? {
-                botId: bot.id,
-                task,
-                listed: (state.tasksByBot[bot.id] ?? []).some((each) => each.key === task.key),
-                place: placeIn(scroller),
-              }
-            : null;
+        const from = readerNow();
         setLeft(
           (now) =>
             from && { ...(now?.at === from.task.key ? now : from), at: target.key, shown: false },
@@ -2422,6 +2427,8 @@ export function Shell({
             closeOpened(mainRef.current);
             // Where it is drawn, the chat goes back to the place at once; else it opens there.
             returnTo(left.task.key, left.place);
+            // Taken before the chat shows again, which ends it (#6488).
+            const caret = left.draft ? takeCaret(chatOn(scopeHere, left.task.key)) : null;
             flushSync(() => {
               setLeft(null);
               setReveal(null);
@@ -2430,7 +2437,15 @@ export function Shell({
                 selection.selectTask(left.botId, left.task.key, left.listed ? null : left.task);
             });
             // Within the press, never later: the chat takes focus, and its unsent words stay.
-            const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
+            if (caret) {
+              const conversation = mainRef.current?.querySelector(".conversation") ?? null;
+              resumeDraft(messageBox(mainRef.current), caret, conversation);
+              return;
+            }
+            const shown =
+              mainRef.current?.querySelector<HTMLElement>(
+                left.draft ? ".composer-input" : ".transcript",
+              ) ?? null;
             if (canFocus(shown)) shown.focus({ preventScroll: true });
           },
         }
@@ -2578,14 +2593,28 @@ export function Shell({
       gatewayId: (tasksRead ?? shownStamp(state.connection)).gatewayId,
       tasks: listedThreads(listed, state.tasksByBot),
       open: (botId, key, from) => {
+        const look = from !== undefined;
         if (taskKey !== null && key !== taskKey) {
           // A secret answer is in its own draft alone: nothing of it is kept for the way back.
           const secret = isSecretDraft(draftHome(`${scopeHere ?? ""}|${taskKey}`));
           const box = secret ? null : (from ?? messageBox(mainRef.current));
-          leaveDraft(chatOn(scopeHere, taskKey), box, !!from);
+          leaveDraft(chatOn(scopeHere, taskKey), box, look);
         }
-        openLinked(botId, key);
-        openDetail();
+        if (!look) {
+          openLinked(botId, key);
+          openDetail();
+          return;
+        }
+        const reader = readerNow();
+        flushSync(() => {
+          setLeft(reader && { ...reader, at: key, shown: false, draft: true });
+          openLinked(botId, key);
+          openDetail();
+          navigatedTo.current = null;
+        });
+        // The chip pressed went with its chat: the one opened takes the keyboard, to be read.
+        const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
+        if (canFocus(shown)) shown.focus({ preventScroll: true });
       },
       bot: (botId) => state.bots.find((each) => each.id === botId) ?? null,
       engine: state.connection.engine === true,
@@ -2598,6 +2627,7 @@ export function Shell({
       state.bots,
       openLinked,
       openDetail,
+      readerNow,
       scopeHere,
       taskKey,
     ],

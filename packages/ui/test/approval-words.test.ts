@@ -354,3 +354,56 @@ describe("#4918: a command that waits for an answer stands on the card", () => {
     expect(asked()).toBeNull();
   });
 });
+
+describe("#5833: a request to read one file or search one folder", () => {
+  const june = { name: "june.pdf", folder: "~/Documents" };
+  const read = "Read: /srv/sam/Documents/june.pdf";
+  const view = (prompt: string, action: ApprovalCard["action"], more: Partial<ApprovalCard> = {}) =>
+    approvalView({ ...card(prompt, action), ...more }, [], ada, "this Mac");
+
+  it("#5833: the title names the file, its folder is under it, and Details stays as it was", () => {
+    const before = view(read, { kind: "tool", tool: "Read", exact: true });
+    expect(before).toMatchObject({ title: "Ada wants to use Read", asked: null, alwaysAny: null });
+    const place = { ...june, asGiven: true } as const;
+    const now = view(read, { kind: "tool", tool: "Read", exact: true, place });
+    expect(now).toMatchObject({
+      title: "Ada wants to read june.pdf",
+      asked: { text: "~/Documents", address: false },
+      alwaysAny: "Always allow any file",
+      exact: { label: "Request", text: read },
+    });
+    expect(now.rows).toEqual(before.rows);
+  });
+
+  it("#5833: Details has the place whole where the call's words don't, behind a link or for a search", () => {
+    const action = { kind: "tool", tool: "Read", place: june } as const;
+    // Also where the path of the link ends as the file's own does.
+    for (const link of ["/work/ada/notes.md", "/work/ada/Documents/june.pdf"])
+      expect(view(`Read: ${link}`, action).rows, link).toContainEqual({
+        ...{ label: "File", value: "~/Documents/june.pdf", mono: true },
+      });
+    const place = { name: "Invoices", folder: "~/Documents", search: true } as const;
+    const search = view("Grep", { kind: "tool", tool: "Grep", place });
+    expect(search).toMatchObject({
+      title: "Ada wants to search in Invoices",
+      asked: { text: "~/Documents" },
+      alwaysAny: "Always allow any folder",
+    });
+    expect(search.rows).toContainEqual({
+      ...{ label: "Searches in", value: "~/Documents/Invoices", mono: true },
+    });
+  });
+
+  it("#5833: once answered its line is as it was, with nothing under it", () => {
+    const action = { kind: "tool", tool: "Read", place: june } as const;
+    const over = view(read, action, { status: "allowed" });
+    expect(over.asked).toBeNull();
+    expect(approvalLine({ ...card(read, action), status: "allowed" }, over)).toBe(read);
+  });
+
+  it("#5833: the title of a web page's card still says that always means any site", () => {
+    const page = view("WebFetch: https://example.com/a", { kind: "tool", tool: "WebFetch" });
+    expect(page.alwaysAny).toBe("Always allow any site");
+    expect(view("WebSearch: beans", { kind: "tool", tool: "WebSearch" }).alwaysAny).toBeNull();
+  });
+});

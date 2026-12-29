@@ -1987,7 +1987,10 @@ export interface Turn {
    * `turn.began` too. Not there when it asked for none (the program's own default), or never began.
    */
   model?: string;
-  /** What the program reported for this run, independently of the requested model. */
+  /**
+   * What the program reported for this run, independently of the requested model. An id with a
+   * slash only as the list of its subscription had it, on the computer it ran on (`runReport`).
+   */
   ranModel?: string;
   ranEffort?: string;
   /**
@@ -2037,6 +2040,12 @@ export interface Turn {
    * (`queued.send-now`). Not there on a turn an earlier version queued or began.
    */
   runsOn?: string;
+  /**
+   * On a running turn: whether its agent was asked to run fast, whatever its bot or task was changed
+   * to since. False too where that was asked for and the model can't. Not there on a turn an earlier
+   * version began.
+   */
+  fast?: boolean;
   /**
    * Its run took steps this page leaves out, as it was read with `steps: false`. Only in such a page
    * of `task.history`, and never on a turn that took none.
@@ -2393,6 +2402,13 @@ export interface RequestAction {
    * engine from before it.
    */
   folder?: string;
+  /**
+   * The one file a tool reads, or with `search` the one folder or file it searches: its name, and
+   * the folder it really is in, links followed ("~/Documents"). `asGiven` when the path the call gave
+   * is that place's own. Left out where that can't be told, and by an engine from before it. In the
+   * list (`ShellAsking`) the name and the folder are cut in the middle, with no `asGiven`.
+   */
+  place?: { name: string; folder: string; search?: true; asGiven?: true };
   /** It can be answered with "Always allow": its command, its one file or its tool is exact. */
   exact?: true;
   /** Allowed, it closes the person's connected accounts, which the bot could use, for its chat. */
@@ -2517,6 +2533,12 @@ export interface AgentRequest {
    * is typed for it nowhere. An older engine never says so, and an app from before it ignores it.
    */
   secret?: true;
+  /**
+   * A question whose agent's program takes one of `options` alone: an answer in words is refused,
+   * and an app offers no field for one. None where the program takes words, where nobody knows, and
+   * from an older engine or computer.
+   */
+  optionsOnly?: true;
   /**
    * What became of the answer to a `secret` question, whose words the record never has: `sending`
    * until its bot's program was handed it (`given`). `unsure` when the engine can't tell, and
@@ -3011,6 +3033,11 @@ export interface MemoryEntry {
   source: MemorySource;
   /** When it was last saved, or, from "earlier", when its file last changed. */
   updatedAt: number;
+  /**
+   * The app it was brought over from, on an item "earlier" that came with an import (#6692):
+   * `updatedAt` is then when it was brought over. Who wrote it there, and when, isn't known.
+   */
+  broughtFrom?: "openclaw" | "hermes";
   /**
    * The item's own for as long as it lives, whatever it reads, and never another's (#6687): what an
    * edit and a removal hold it to. Missing only on one the engine hasn't taken in yet.
@@ -3532,8 +3559,9 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
  * out only when something shown changes; `lookedAt` moving alone sends none. A look that does not
  * finish (cut by its deadline, or failed in a way that says nothing of the sign-in) keeps the state
  * the last finished look gave; with none, or with `not-found` once the program is there but could
- * not be looked at, the row is `unchecked`, and offers neither an install nor a sign-in:
- * `agents.look` is what a person asks next, and `checkFailed` says why it did not finish.
+ * not be looked at, or once an install of it ended well, the row is `unchecked`, and offers neither
+ * an install nor a sign-in: `agents.look` is what a person asks next, and `checkFailed` says why it
+ * did not finish.
  * `unknown`: the program is there and the look finished, but nothing it gave says whether it is
  * signed in. A listed sign-in method, a model list, an answer to a handshake or a model that runs
  * without one never counts as signed in; `not-found` says only that the program was not found.
@@ -3649,13 +3677,32 @@ export const MODEL_EFFORTS_MAX = 10;
 /** The longest text of a model; a longer name is cut, a longer id or effort left out. */
 export const MODEL_TEXT_MAX_CHARS = 100;
 
-/** Only plain model ids and effort levels belong in a run's details. No addresses or paths. */
-export function runReport(model: unknown, effort: unknown): Pick<Turn, "ranModel" | "ranEffort"> {
+/** A plain model id: a dot only before a digit, so no file or address. */
+const isPlainId = (id: string): boolean =>
+  /^[a-z0-9_-]+(?:\.\d[a-z0-9_-]*)*$/i.test(id) && !/^\d+\.\d+\.\d+\.\d+$/.test(id);
+
+/** An id with its maker before a slash, as OpenCode lists them. A folder can look the same. */
+function isMakersId(id: string): boolean {
+  const [maker, ...rest] = id.split("/");
+  const isPart = (part: string) =>
+    /^@?[\w.:+~-]+(?:@\w+)?$/.test(part) && !/^(?:\.+|\d+\.\d+\.\d+\.\d+(?::\d+)?)$/.test(part);
+  return isPlainId(maker!) && rest.length > 0 && rest.every(isPart);
+}
+
+/**
+ * Only model ids and effort levels belong in a run's details. No addresses or paths. One with a
+ * slash counts only with `listed`: to the engine, that the list of the run's own subscription has
+ * it; to what reads the record, that the run names its subscription, as the engine kept no other.
+ */
+export function runReport(
+  model: unknown,
+  effort: unknown,
+  listed: boolean,
+): Pick<Turn, "ranModel" | "ranEffort"> {
   return {
     ...(typeof model === "string" &&
     model.length <= MODEL_TEXT_MAX_CHARS &&
-    /^[a-z0-9_-]+(?:\.\d[a-z0-9_-]*)*$/i.test(model) &&
-    !/^\d+\.\d+\.\d+\.\d+$/.test(model)
+    (isPlainId(model) || (listed && isMakersId(model)))
       ? { ranModel: model }
       : {}),
     ...(typeof effort === "string" &&
@@ -3908,6 +3955,8 @@ export interface ShellTask extends Task {
    * `OPEN_REQUESTS_MAX`: a request it doesn't list may still be open.
    */
   openRequests?: ShellOpenRequest[];
+  /** A running turn has an open question that takes a hidden answer, even if it isn't first. */
+  liveHiddenQuestion?: true;
   /**
    * When its last message came that is no routine's run's, neither the routine's message nor what
    * its bot wrote in that run; null for a task that holds nothing else. Absent from an engine
@@ -4315,6 +4364,19 @@ export interface BotTeamLeft {
   leads: boolean;
   /** How many of the team's chats would be deleted with the bot, whose tasks they are. */
   chats: number;
+}
+
+/**
+ * Who waits for a bot's answer, as `bot.teams` gives it beside the teams (`waiting`); absent from an
+ * engine before it.
+ */
+export interface BotWaitedFor {
+  /** Whose chat the answer is to come to. */
+  botId: string;
+  /** `bot`: that bot asked. `chat`: a person's message went on from its chat, which waits. */
+  by: "bot" | "chat";
+  /** The team in whose chat it was asked, by its name now. */
+  team?: { id: string; name: string };
 }
 
 /** An agent program as `help.check` tells it: as last looked at, never looked at again for it. */
@@ -4873,10 +4935,14 @@ export interface DeviceSummary {
   mayMark?: "alone" | "team";
   /** Beside `mayMark`: it joined once there was a team, and is shown nothing until they say so. */
   waits?: true;
-  /** Beside `mayMark`: it is an iPhone, whose app can't send an email yet. */
+  /**
+   * To that owner alone, of any device: it is an iPhone, by its address for notifications or by the
+   * name its app gave it (#7085). Only beside `mayMark` from an engine before that. Its app can't
+   * send an email yet.
+   */
   iphone?: true;
   /**
-   * Beside `iphone`: whether its app has said, since the engine started, that it can show the code
+   * Beside `iphone` and `mayMark`: whether its app has said, since the engine started, that it can show the code
    * to be marked (`connection.understands` with `markCode`).
    */
   markCode?: boolean;

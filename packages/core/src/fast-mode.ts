@@ -1,9 +1,9 @@
 // Fast mode: the same model at a dearer, quicker tier, which spends a plan's limit faster. Off
 // unless the person turns it on. Two switches write it, each what was pressed, `true` or `false`,
-// once: one task's (`sessions.patch` `fastMode`, through `setTaskModel`) and one bot's
-// (`agents.entries.<bot>.fastModeDefault`, through `setBotFastMode`). Neither clears a value or
-// compares with a default. Nothing else in Clawtrate writes a speed, never `agents.defaults` and
-// never a model's `params` (fast-mode-writes.test.ts holds every write path).
+// once: one task's (`sessions.patch` `fastMode`, through `setTaskModel`; the message field turns the
+// same one off) and one bot's (`agents.entries.<bot>.fastModeDefault`, through `setBotFastMode`).
+// Neither clears a value or compares with a default. Nothing else in Clawtrate writes a speed, never
+// `agents.defaults` and never a model's `params` (fast-mode-writes.test.ts holds every write path).
 //
 // What is in effect is read from the gateway, never worked out here: each session row carries the
 // task's own override (`fastMode`), what it resolves to (`effectiveFastMode`) and where that came

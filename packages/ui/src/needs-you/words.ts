@@ -6,6 +6,7 @@ import {
   approvalHeadline,
   fileName,
   ownersLines,
+  placeAsk,
   toolUse,
   webAsk,
   type TaskAsking,
@@ -128,6 +129,23 @@ const serviceChange = ({ place, service, stands }: TaskServiceWait, bot: string)
 const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
 
 /**
+ * A waiting request to read one file or search one folder, for the desktop's row alone (`place`): it
+ * leads with that place, and says where it is in place of the usual words. The iPhone's row and card
+ * don't name the place yet, so its row keeps to the usual words, as its card does.
+ */
+function placeOf(
+  { action }: TaskAsking,
+  bot: string,
+  label: (asks: string, does: string) => string,
+): { place?: { whole: true; decision: string; change: string; label: string } } {
+  const place = placeAsk(action);
+  if (place === null) return {};
+  const change = `In ${place.folder(ROW_CHARS)}. Allowing lets ${bot} ${place.does}.`;
+  const decision = place.words;
+  return { place: { whole: true, decision, change, label: label(decision, change) } };
+}
+
+/**
  * A row's words: its kind, the decision, what answering changes, and where it came from. `on`, on a
  * device that isn't the owner's: the computer the bots live on, where what only the owner may
  * allow is allowed (`allowedOn`). `scope` says what a yes to a bot's Mac lets it do there, as the
@@ -162,8 +180,11 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string, sc
             ? oneLine(allows.join(" "))
             : allowing(asking, botName, on, scope);
   const from = `${botName} · ${row.taskTitle}`;
+  const label = (asks: string, does: string) =>
+    `${kind}: ${asks} ${does} From ${from}. Opens the task to answer.`;
   return {
     kind: settled ? NO_LONGER_WAITING : kind,
+    ...(!settled && placeOf(asking, botName, label)),
     // It names a site, or the workspace its reply goes to, so the row shows it to its end.
     ...((webAsk(asking.action, asking.prompt) || (row.service?.workspace && !settled)) && {
       whole: true,
@@ -173,7 +194,7 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string, sc
     from,
     label: settled
       ? `${NO_LONGER_WAITING}: ${decision} From ${from}. Opens the task.`
-      : `${kind}: ${decision} ${change} From ${from}. Opens the task to answer.`,
+      : label(decision, change),
   };
 }
 

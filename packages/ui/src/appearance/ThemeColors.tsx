@@ -28,6 +28,7 @@ const choices = [
 ] as const;
 
 type Props = {
+  disabled?: boolean;
   mode: Mode;
   palette: ThemePalette;
   underlying: ThemePalette;
@@ -42,6 +43,7 @@ type Props = {
 };
 
 export function ThemeColors({
+  disabled = false,
   mode,
   palette,
   underlying,
@@ -119,6 +121,7 @@ export function ThemeColors({
     <>
       <div className="tc-tools" ref={tools}>
         <Segments
+          disabled={disabled}
           label="Color controls"
           choices={choices}
           value={advanced ? "advanced" : "simple"}
@@ -131,6 +134,7 @@ export function ThemeColors({
           <input
             className="input"
             type="search"
+            readOnly={disabled}
             aria-label="Filter colors"
             placeholder="Filter colors"
             ref={firstColor}
@@ -166,6 +170,7 @@ export function ThemeColors({
                       <input
                         ref={key === "--bg" ? firstColor : undefined}
                         type="color"
+                        disabled={disabled}
                         aria-label={name + " color"}
                         value={value}
                         onChange={(event) => onChange(edit(key, event.target.value))}
@@ -208,6 +213,7 @@ export function ThemeColors({
                   </h3>
                   {matches.map(({ row, source, value, chosen, reset }) => (
                     <ColorRow
+                      disabled={disabled}
                       key={row.token}
                       token={row.token}
                       hasOpacity={paintColor(base[row.token]!).length === 9}
@@ -236,6 +242,7 @@ export function ThemeColors({
 }
 
 function ColorRow({
+  disabled,
   token,
   hasOpacity,
   name,
@@ -247,6 +254,7 @@ function ColorRow({
   reset,
 }: {
   token: TokenName;
+  disabled: boolean;
   hasOpacity: boolean;
   name: string;
   title: React.ReactNode;
@@ -293,6 +301,7 @@ function ColorRow({
         <span className="tc-swatch" style={{ backgroundColor: value }}>
           <input
             type="color"
+            disabled={disabled}
             aria-label={name + " color"}
             value={chosen.slice(0, 7)}
             onClick={() => setOpen(hasOpacity)}
@@ -301,7 +310,13 @@ function ColorRow({
         </span>
       </div>
       {reset && (
-        <button className="tc-reset" type="button" aria-label={"Reset " + name} onClick={reset}>
+        <button
+          disabled={disabled}
+          className="tc-reset"
+          type="button"
+          aria-label={"Reset " + name}
+          onClick={reset}
+        >
           Reset
         </button>
       )}
@@ -310,6 +325,7 @@ function ColorRow({
           Opacity
           <input
             type="range"
+            disabled={disabled}
             min="0"
             max="100"
             value={percent}
