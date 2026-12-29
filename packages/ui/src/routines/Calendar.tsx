@@ -39,6 +39,8 @@ type Chip = {
   running: boolean;
   /** Due then, and waiting for its bot's folder since. */
   waits?: true;
+  /** Left out by hand. */
+  skipped?: true;
 };
 
 function startOfDay(ms: number): number {
@@ -155,6 +157,7 @@ export function Calendar({
   onDays,
   now,
   onOpen,
+  onOpenPage,
   onOpenRun,
   onAdd,
 }: {
@@ -169,6 +172,8 @@ export function Calendar({
   now: number;
   /** A time to come or a band: its routine. */
   onOpen: (id: string) => void;
+  /** A skipped run: its routine's page, where Undo is. */
+  onOpenPage: (id: string) => void;
   /** A recorded run: that run, never its routine's editor. */
   onOpenRun: (run: RoutineRun) => void;
   /** With admin access: a new routine that runs once on the day, from today on. */
@@ -252,6 +257,15 @@ export function Calendar({
         routine,
         at: routine.runningAt,
         running: true,
+      });
+    const { skipAt } = routine;
+    if (skipAt !== undefined && skipAt >= from && skipAt < to)
+      add({
+        key: `skip:${routine.id}:${skipAt}`,
+        routine,
+        at: skipAt,
+        running: false,
+        skipped: true,
       });
     if (frequent(routine)) continue;
     const due = pending(routine, from, to);
@@ -458,9 +472,15 @@ export function Calendar({
                     outcome && `${run.manual ? `${STARTED_BY_HAND} · ` : ""}${outcome.text}`;
                   const time = timeName(chip.at);
                   const waits = chip.waits ? `, waits for ${bot.name}'s folder` : "";
-                  const state = went ? `, ${went}` : chip.running ? ", running" : "";
+                  const state = went
+                    ? `, ${went}`
+                    : chip.running
+                      ? ", running"
+                      : chip.skipped
+                        ? ", Skipped"
+                        : "";
                   const later =
-                    !run && !chip.running && mayStagger(chip.routine)
+                    !run && !chip.running && !chip.skipped && mayStagger(chip.routine)
                       ? ", may start up to 5 minutes later"
                       : "";
                   return (
@@ -471,10 +491,15 @@ export function Calendar({
                         data-testid="occurrence"
                         data-past={run !== undefined || undefined}
                         data-waits={chip.waits}
+                        data-skipped={chip.skipped}
                         data-minute={wallMinutes(chip.at, viewer)}
                         aria-label={`${chip.routine.name}, ${bot.name}, ${label} ${time}${state}${waits}`}
-                        title={went ? `${time}, ${went}` : `${time}${later}${waits}`}
-                        onClick={() => (run ? onOpenRun(run) : onOpen(chip.routine.id))}
+                        title={went || chip.skipped ? `${time}${state}` : `${time}${later}${waits}`}
+                        onClick={() =>
+                          run
+                            ? onOpenRun(run)
+                            : (chip.skipped ? onOpenPage : onOpen)(chip.routine.id)
+                        }
                       >
                         <time className="r-event-time" dateTime={new Date(chip.at).toISOString()}>
                           {chip.running && (
@@ -496,7 +521,9 @@ export function Calendar({
                         ) : (
                           <>
                             <strong>{chip.routine.name}</strong>
-                            <small>{chip.waits ? "Not run yet" : bot.name}</small>
+                            <small>
+                              {chip.skipped ? "Skipped" : chip.waits ? "Not run yet" : bot.name}
+                            </small>
                           </>
                         )}
                         <ChevronIcon />

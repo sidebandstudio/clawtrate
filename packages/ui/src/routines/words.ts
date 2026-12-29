@@ -1,5 +1,6 @@
 import type { Bot, ConnectionState, Routine, RoutineChatFile, RoutineFile } from "@clawtrate/core";
 import {
+  clock,
   fullWhen,
   otherZone,
   partsIn,
@@ -236,17 +237,43 @@ export function teamHoldWords(routine: Routine, hold: keyof typeof TEAM_HOLD): s
   return `Paused. ${(stopped && routine.lastError) || `${why} ${next}`}`;
 }
 
-export function runTimeWords(routine: Routine, at: number, now: number): string {
+export function runTimeWords(
+  routine: Routine,
+  at: number,
+  now: number,
+  say: (ms: number, now: number, tz: string) => string = fullWhen,
+): string {
   const timeZone = zoneOf(routine);
-  const time = fullWhen(at, now, timeZone);
+  const time = say(at, now, timeZone);
   // An hourly routine can run twice at the same wall time when the clocks go back.
   const other = at === routine.skipAt ? routine.nextRunAt : routine.skipAt;
-  if (other == null || fullWhen(other, now, timeZone) !== time) return time;
+  if (other == null || say(other, now, timeZone) !== time) return time;
   const offset = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "shortOffset" })
     .formatToParts(at)
     .find((part) => part.type === "timeZoneName");
   return offset ? `${time} (${offset.value})` : time;
 }
+
+/** `fullWhen` with "at" before the time. */
+const fullAt = (ms: number, now: number, tz: string) =>
+  fullWhen(ms, now, tz).replace(/, (?=[^,]+$)/u, " at ");
+
+/** "Tomorrow at 9:00 AM", "Fri Jan 1 at 9:00 AM": how the editor says a next and a skipped run. */
+export function previewTime(routine: Routine, at: number, now: number): string {
+  const viewer = viewerZone();
+  const time = runTimeWords(routine, at, now, (...when) =>
+    fullAt(...when).replace(/^(Today|Tomorrow|Yesterday), .*(?= at )/u, "$1"),
+  );
+  return zoneOf(routine) === viewer ? time : `${time} (${clock(at, viewer)} your time)`;
+}
+
+/** "today at 9:00 AM", "Wed Dec 30 at 9:00 AM": the skipped run in a list row and its menu. */
+export const skippedTime = (routine: Routine, at: number, now: number) =>
+  runTimeWords(routine, at, now, (...when) =>
+    fullAt(...when)
+      .replace(/^Today, .*(?= at )/u, "today")
+      .replace(/^(?:Tomorrow|Yesterday), /u, ""),
+  );
 
 /** The next time the gateway reported, in the routine's zone. */
 export function nextRunWords(routine: Routine, now: number): string {

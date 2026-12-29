@@ -273,8 +273,10 @@ describe("an open routine page with a skip", () => {
         await act(() => tree.update(page()));
       },
       oldTimes: () => tree.root.findAllByProps({ "data-testid": "routine-times-stale" }).length > 0,
-      alert: () =>
-        tree.root.findAll(({ props }) => props["data-testid"] === "switch-note")[0]?.props.children,
+      alert: () => {
+        const [note] = tree.root.findAll(({ props }) => props["data-testid"] === "switch-note");
+        return note && { text: note.props.children, tone: note.props["data-tone"] };
+      },
       stale: () =>
         tree.root.findAll(({ props }) => props["data-testid"] === "routines-stale").length > 0,
       async pass(ms: number) {
@@ -301,6 +303,9 @@ describe("an open routine page with a skip", () => {
     const { button, pass, press, writes, focus } = await open(slot - 1000, 0, true);
     await press("More for Garden, Otto");
     expect(button("Undo skip")).toBeDefined();
+    expect(button("Undo skip")!.props["aria-description"]).toMatch(
+      /^Skipping today at \d+:00\s[AP]M$/u,
+    );
     vi.stubGlobal("document", { ...document, activeElement: { closest: () => ({}) } });
     await pass(1000);
     expect(button("Undo skip")).toBeUndefined();
@@ -377,7 +382,11 @@ describe("an open routine page with a skip", () => {
     expect(writes).toMatchObject([
       { id: "garden", slot: slot + 3_600_000, skip: true, ifChange: "v1" },
     ]);
-    expect(alert()).toContain("Check the new time");
+    // Nothing failed: it is not in red.
+    expect(alert()).toEqual({
+      text: "This routine changed on another device. Check the new time first.",
+      tone: "plain",
+    });
     await press("Skip next run");
     expect(writes[1]).toMatchObject({ slot: slot + 7_200_000, ifChange: "v2" });
   });
@@ -433,8 +442,12 @@ describe("the Routines page on the engine", () => {
     const connection = { gatewayId: "engine", routineSkip: true, canManage: false, scopes: [] };
     const state = stateOf([job], { connection });
     const list = view(state);
-    expect(list).toMatch(/aria-label="Garden,[^"]*11:00 AM[^"]*skipping[^"]*10:00 AM/iu);
-    expect(list).toMatch(/Skipping[^<]*10:00 AM/u);
+    expect(list).toMatch(/aria-label="Garden,[^"]*11:00 AM[^"]*, skipping today at 10:00\sAM/u);
+    expect(list).toMatch(/>Skipping today at 10:00\sAM</u);
+    const tomorrow = { ...job, skipAt: new Date(2026, 6, 16, 10).getTime() };
+    expect(view(stateOf([tomorrow], { connection }))).toMatch(
+      />Skipping Thu Jul 16 at 10:00\sAM</u,
+    );
     const page = view(state, { routine: job.id });
     expect(page).toContain("Skipping");
     expect(page).toContain("10:00 AM");
@@ -514,7 +527,22 @@ describe("the Routines page on the engine", () => {
     expect(editor({ ...job, nextRunAt: at })).toContain("at 10:00 AM");
     const after = editor({ ...job, nextRunAt: at + 3_600_000, skipAt: at, skipAction: "undo" });
     expect(after).toContain("at 11:00 AM");
-    expect(after).toContain("Skipping");
+    expect(after).toMatch(/Next run · Today at 11:00\sAM<br\/>Skipping · Today at 10:00\sAM</u);
+    const day = 24 * 3_600_000;
+    const days = (skipAt: number, nextRunAt: number) =>
+      editor({
+        ...job,
+        schedule: { ...job.schedule, kind: "every", everyMs: day, expr: null },
+        skipAt,
+        nextRunAt,
+        skipAction: "undo",
+      });
+    expect(days(at, at + day)).toMatch(
+      /Next run · Tomorrow at 10:00\sAM<br\/>Skipping · Today at 10:00\sAM</u,
+    );
+    expect(days(at + day, at + 2 * day)).toMatch(
+      /Next run · Fri Jul 17 at 10:00\sAM<br\/>Skipping · Tomorrow at 10:00\sAM</u,
+    );
   });
 
   it("leaves out a chosen bot's own check-ins", () => {

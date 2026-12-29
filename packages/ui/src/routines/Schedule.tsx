@@ -9,7 +9,13 @@ import { ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
 import { RUN_LIMIT_DIDNT_RUN } from "../bots/run-limit-words.ts";
 import { awayWait } from "../bots/works-on-words.ts";
 import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
-import { RoutineSwitch, RunAtLimit, TimeZoneLine, type RoutineActions } from "./Actions.tsx";
+import {
+  noteTone,
+  RoutineSwitch,
+  RunAtLimit,
+  TimeZoneLine,
+  type RoutineActions,
+} from "./Actions.tsx";
 import { runNoteWords } from "./refusals.ts";
 import { AT_A_TIME, draftOf } from "./draft.ts";
 import {
@@ -29,7 +35,7 @@ import {
   missedWords,
   ordered,
   ownWhen,
-  runTimeWords,
+  skippedTime,
   TEAM_HOLD,
   teamHold,
   waitingSince,
@@ -178,7 +184,7 @@ const skippedOnce = (routine: Routine) =>
 
 const skippingTime = (routine: Routine, now: number) =>
   routine.skipAction === "undo" && routine.skipAt !== undefined
-    ? runTimeWords(routine, routine.skipAt, now)
+    ? skippedTime(routine, routine.skipAt, now)
     : null;
 
 /** A row's line under its name: who, how often, and what is happening now. */
@@ -559,7 +565,12 @@ export function ScheduleList({
                   />
                   {unreadLine?.(routine)}
                   {actions.notes[routine.id] && (
-                    <p className="r-row-note" role="alert" data-testid="row-note">
+                    <p
+                      className="r-row-note"
+                      role="alert"
+                      data-testid="row-note"
+                      data-tone={noteTone(actions.notes[routine.id])}
+                    >
                       {actions.notes[routine.id]}
                     </p>
                   )}

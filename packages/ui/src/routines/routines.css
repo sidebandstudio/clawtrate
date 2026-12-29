@@ -557,6 +557,11 @@
   color: var(--danger);
 }
 
+.r-row-note[data-tone="plain"],
+.r-run-note[data-tone="plain"] {
+  color: var(--text);
+}
+
 .r-tz-line {
   display: flex;
   align-items: center;
@@ -1538,6 +1543,21 @@
   color: var(--text-muted);
 }
 
+/* A skipped run: dimmed, with "Skipped" right behind its name. */
+.r-event[data-skipped] :is(strong, .r-event-time) {
+  color: var(--text-faint);
+}
+
+.r-event[data-skipped] .avatar {
+  opacity: 0.5;
+}
+
+.r-event[data-skipped] small {
+  flex: none;
+  max-width: none;
+  margin: 0 auto 0 0;
+}
+
 .r-event [data-tone="danger"] {
   color: var(--danger);
 }
@@ -2064,7 +2084,7 @@
     display: none;
   }
 
-  .r-event[data-waits] small,
+  .r-event:is([data-waits], [data-skipped]) small,
   .r-event .r-event-text small {
     display: block;
   }
@@ -2072,6 +2092,10 @@
   .r-event strong {
     flex: 1;
     font-size: 14px;
+  }
+
+  .r-event[data-skipped] strong {
+    flex: 0 1 auto;
   }
 
   .r-week {

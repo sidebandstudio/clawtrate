@@ -186,6 +186,40 @@ test("#6513: skip the time shown and undo after reopening, even if the device cl
   expect((await runsOf(id)).runs).toHaveLength(0);
 });
 
+test("#6513: a skipped run is one line in the list, and in Calendar it opens the page with Undo", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Rue");
+  const { name } = await seedRoutine(url(), {
+    botId,
+    name: "Water the thyme",
+    schedule: schedule({ kind: "cron", expr: "45 10 * * *", tz: NY }),
+  });
+  const undo = view(page)
+    .getByTestId("routine-facts")
+    .getByRole("button", { name: "Undo skip", exact: true });
+  await openRoutines(page);
+  await openPage(page, name);
+  await view(page).getByRole("button", { name: "Skip next run" }).click();
+  await expect(undo).toBeVisible();
+  await openRoutines(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const line = row(page, name).getByText(/^Skipping (today|\w{3} \w{3} \d+) at 10:45\sAM$/u);
+  const lines = (node: Element) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return new Set([...range.getClientRects()].map(({ top }) => top)).size;
+  };
+  expect(await line.evaluate(lines)).toBe(1);
+
+  await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
+  await view(page).getByRole("radio", { name: "3 days" }).click();
+  const skipped = view(page).getByRole("button", { name: /^Water the thyme, Rue, .*, Skipped$/u });
+  await expect(skipped.getByText("Skipped", { exact: true })).toBeVisible();
+  await skipped.click();
+  await expect(undo).toBeVisible();
+});
+
 test("F-188 F-353: a routine's page shows its instruction, when it runs in words with its zone and next run, and where its runs go", async ({
   page,
 }) => {

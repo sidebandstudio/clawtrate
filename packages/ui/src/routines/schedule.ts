@@ -99,7 +99,7 @@ export function zonedTime(
   return wall - offset(second) === first ? Math.max(first, second) : second;
 }
 
-const clock = (ms: number, tz: string) =>
+export const clock = (ms: number, tz: string) =>
   new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(ms);
 
 /** Calendar days in the schedule's zone, including days the clocks change. */

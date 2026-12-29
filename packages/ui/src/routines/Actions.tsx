@@ -191,7 +191,7 @@ export function useRoutineActions(
       const result = await bridge.invoke(command);
       const reason =
         result.status === "conflict"
-          ? "The routine changed. Check the new time before deciding."
+          ? CHANGED_ELSEWHERE
           : switchNote(skip ? "skip this run" : "undo the skip", result);
       putNote(id, reason);
       if (result.status === "refused") void bridge.invoke({ type: "refreshRoutines" });
@@ -391,11 +391,21 @@ export function RunNoteLine({ note, routine }: { note: RunNote | undefined; rout
   );
 }
 
+/** A skip that met another device's change: nothing failed, so it is not in red. */
+const CHANGED_ELSEWHERE = "This routine changed on another device. Check the new time first.";
+export const noteTone = (note: string | undefined) =>
+  note === CHANGED_ELSEWHERE ? "plain" : "danger";
+
 /** Under the page's header: why a pause or resume failed, as its row says it. */
 export function SwitchNoteLine({ note }: { note: string | undefined }) {
   if (note === undefined) return null;
   return (
-    <p className="r-hint r-run-note" role="alert" data-testid="switch-note" data-tone="danger">
+    <p
+      className="r-hint r-run-note"
+      role="alert"
+      data-testid="switch-note"
+      data-tone={noteTone(note)}
+    >
       {note}
     </p>
   );

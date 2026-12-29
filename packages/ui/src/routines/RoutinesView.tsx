@@ -110,6 +110,7 @@ import {
   ROUTINES_EMPTY,
   RUN_CHATS,
   runTimeWords,
+  skippedTime,
   scheduleLine,
   teamHold,
   teamHoldWords,
@@ -1457,7 +1458,9 @@ export function RoutinesView({
               kind: "item" as const,
               label: choice.skip ? "Skip next run" : "Undo skip",
               icon: <ClockIcon />,
-              note: runTimeWords(routine, choice.slot, now),
+              note: choice.skip
+                ? runTimeWords(routine, choice.slot, now)
+                : `Skipping ${skippedTime(routine, choice.slot, now)}`,
               disabled: !!actions.skipping[routine.id],
               onSelect: () => {
                 setMenu(null);
@@ -1831,6 +1834,7 @@ export function RoutinesView({
                 onDays={(days) => onNav({ ...nav, mode: SPAN_MODE[days] })}
                 now={now}
                 onOpen={openRoutine}
+                onOpenPage={(id) => onNav({ ...nav, routine: id, run: null })}
                 onOpenRun={(run) => onNav({ ...nav, routine: run.jobId, run })}
                 onAdd={admin ? onDay : null}
               />

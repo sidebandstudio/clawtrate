@@ -60,7 +60,7 @@ import { atStart, machineName } from "../format.ts";
 import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
 import { draftFiles, Files, filesProblem, useNamedFiles } from "./Files.tsx";
-import { nextRunWords, ROUTINE_FILES, runTimeWords } from "./words.ts";
+import { nextRunWords, previewTime, ROUTINE_FILES } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
@@ -150,12 +150,16 @@ function Preview({
   // keeps the other device's schedule and its pending skip.
   const keeping = unchanged || (edit && sameSchedule(edit.original.schedule, schedule));
   const saved =
-    unchanged && (pending || (routine.enabled && !routine.gated && schedule.kind === "every"))
+    unchanged && routine.enabled && !routine.gated && schedule.kind === "every"
       ? routine.nextRunAt
       : undefined;
+  const next = routine?.enabled ? routine.nextRunAt : null;
   const { text, hasNext } =
-    pending && keeping && (!unchanged || saved === null)
-      ? { text: `Next run · ${nextRunWords(routine, current)}`, hasNext: true }
+    pending && keeping
+      ? {
+          text: `Next run · ${next === null ? nextRunWords(routine, current) : previewTime(routine, next, current)}`,
+          hasNext: true,
+        }
       : nextRunLine(draft, now, on, engine, edit, saved ?? undefined);
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
@@ -166,7 +170,7 @@ function Preview({
           <>
             <br />
             {keeping
-              ? `Skipping · ${runTimeWords(routine, skipAt, current)}`
+              ? `Skipping · ${previewTime(routine, skipAt, current)}`
               : clearsSkip
                 ? "Saving this schedule clears the skip."
                 : "Undo the skip before changing the schedule."}
