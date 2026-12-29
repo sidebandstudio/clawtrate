@@ -181,12 +181,75 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     expect(writes).toEqual([]);
   });
 
-  it("#7413: a draft with no creation record stays separate from one with a known bot", async () => {
-    await open();
-    await type("Plans my week.");
+  it("#7413: the first bot list after an update keeps both undated drafts with that bot alone", async () => {
+    const old = "clawtrate.instructions-draft.engine-a\npip";
+    storage.set(
+      old,
+      JSON.stringify({
+        "AGENTS.md": {
+          text: "Plans my week.",
+          base: { ...read("AGENTS.md", "Waters the beds."), updatedAt: 1 },
+        },
+        "SOUL.md": { text: "Cheerful.", base: read("SOUL.md", "Calm.") },
+      }),
+    );
+    // An editor already on screen mounts before the shell's first list effect.
+    const page = await open(20);
+    expect(field().props.value).toBe("Plans my week.");
+    expect(button("Save")!.props.disabled).toBe(false);
+    const { endGone } = await import("../src/bots/forget-typed.ts");
+    await act(async () => endGone("engine-a", [{ id: "pip", createdAt: 20 }]));
+    expect(storage.has(old)).toBe(false);
+    expect(page.hasUnsaved("engine-a", "pip", "SOUL.md", 20)).toBe(true);
+    expect(page.hasUnsaved("engine-a", "pip")).toBe(false);
     await open(20);
+    expect(field().props.value).toBe("Plans my week.");
+    const replacement = await open(30);
     expect(field().props.value).toBe("Waters the beds.");
-    await open();
+    expect(replacement.hasUnsaved("engine-a", "pip", "SOUL.md", 30)).toBe(false);
+    expect(writes).toEqual([]);
+  });
+
+  it("#7413: a bot made after the draft was kept gets none of that text on update", async () => {
+    const old = "clawtrate.instructions-draft.engine-a\npip";
+    storage.set(
+      old,
+      JSON.stringify({
+        "AGENTS.md": {
+          text: "Plans my week.",
+          base: read("AGENTS.md", "Waters the beds."),
+          keptAt: 19,
+        },
+        "SOUL.md": { text: "Cheerful.", base: read("SOUL.md", "Calm."), keptAt: 20 },
+      }),
+    );
+    const page = await open(20);
+    const { endGone } = await import("../src/bots/forget-typed.ts");
+    await act(async () => endGone("engine-a", [{ id: "pip", createdAt: 20 }]));
+    expect(storage.has(old)).toBe(false);
+    expect(field().props.value).toBe("Waters the beds.");
+    expect(page.hasUnsaved("engine-a", "pip", "AGENTS.md", 20)).toBe(false);
+    expect(page.hasUnsaved("engine-a", "pip", "SOUL.md", 20)).toBe(true);
+    expect(writes).toEqual([]);
+  });
+
+  it("#7413: a full list adopts drafts for unopened bots and leaves unseen bots alone", async () => {
+    const old = "clawtrate.instructions-draft.engine-a\n";
+    const draft = JSON.stringify({
+      "AGENTS.md": { text: "Plans my week.", base: read("AGENTS.md", "Waters the beds.") },
+    });
+    storage.set(old + "pip", draft);
+    storage.set(old + "moss", draft);
+    vi.resetModules();
+    const { MAX_BOTS } = await import("@clawtrate/core");
+    const { endGone } = await import("../src/bots/forget-typed.ts");
+    const others = Array.from({ length: MAX_BOTS - 1 }, (_, n) => ({ id: `bot-${n}` }));
+    endGone("engine-a", [{ id: "pip", createdAt: 20 }, ...others]);
+    expect(storage.has(old + "pip")).toBe(false);
+    expect(storage.get(old + "moss")).toBe(draft);
+    await open(30);
+    expect(field().props.value).toBe("Waters the beds.");
+    await open(20);
     expect(field().props.value).toBe("Plans my week.");
   });
 

@@ -920,9 +920,10 @@ export function Shell({
   // What was typed for a bot deleted since goes at the first read of its engine's bots.
   const allRead = read.discovery.botsRead?.gatewayId;
   useEffect(() => {
-    if (allRead && allRead === gatewayId && read.bots.length < MAX_BOTS)
+    if (allRead && allRead === gatewayId) {
       endGone(allRead, read.bots);
-    if (allRead && allRead === gatewayId) endRequests(allRead, read.bots);
+      endRequests(allRead, read.bots);
+    }
   }, [allRead, gatewayId, read.bots]);
   const { botTeams: teamsRead, routines: routinesRead } = read;
   useEffect(
