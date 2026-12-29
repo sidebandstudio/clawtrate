@@ -114,6 +114,15 @@ it("#7027: Send names the files the app didn't take, never as too large", async 
   await at.close();
 });
 
+it("#7027: dropped files arrive in order without folder information", () => {
+  const { files } = drop("beds.txt", "rota.txt");
+  expect(droppedFiles({ files }).map((file) => file.name)).toEqual(["beds.txt", "rota.txt"]);
+  const items = { 0: { kind: "file" }, 1: { kind: "file" }, length: 2 };
+  const result = droppedFiles({ files, items: items as unknown as DataTransferItemList });
+  expect(result.map((file) => file.name)).toEqual(["beds.txt", "rota.txt"]);
+  expect(result.map(isFolder)).toEqual([false, false]);
+});
+
 it("#7027: only a drop with one item for each file tells its folders", () => {
   const known = droppedFiles(drop("Photos/", "beds.txt"));
   expect(known.map(isFolder)).toEqual([true, false]);

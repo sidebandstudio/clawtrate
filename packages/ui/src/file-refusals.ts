@@ -9,13 +9,13 @@ export const FOLDER = "Folders can't be added. Add the files in it instead.";
 const folders = new WeakSet<File>();
 
 /** The files of a drop, in its order, each folder among them marked for `isFolder`. */
-export function droppedFiles(transfer: Pick<DataTransfer, "files" | "items">): File[] {
-  const files = [...transfer.files];
-  const items = [...transfer.items].filter(({ kind }) => kind === "file");
+export function droppedFiles(transfer: { files: FileList; items?: DataTransferItemList }): File[] {
+  const files = Array.from(transfer.files);
+  const items = Array.from(transfer.items ?? []).filter(({ kind }) => kind === "file");
   // One item for each file, in the same order.
   if (items.length === files.length)
     for (const [at, item] of items.entries())
-      if (item.webkitGetAsEntry()?.isDirectory) folders.add(files[at]!);
+      if (item.webkitGetAsEntry?.()?.isDirectory) folders.add(files[at]!);
   return files;
 }
 
