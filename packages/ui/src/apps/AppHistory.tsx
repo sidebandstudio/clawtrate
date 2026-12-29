@@ -112,7 +112,7 @@ export function AppHistory({
         await bridge.invoke(
           remove
             ? { type: "purgeApp", appId: app.id, removedAt: app.removedAt, stamp }
-            : { type: "restoreApp", appId: app.id, stamp },
+            : { type: "restoreApp", appId: app.id, removedAt: app.removedAt, stamp },
         );
         setNotice(remove ? `Deleted ${app.name} for good` : `Restored ${app.name}`);
       } finally {

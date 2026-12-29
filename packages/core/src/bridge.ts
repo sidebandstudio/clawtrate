@@ -2192,7 +2192,7 @@ export type BridgeCommand =
   | { type: "openedApp"; appId: string; stamp: GatewayStamp }
   /** Removes one with its records, kept 30 days for `restoreApp`; `purgeApp` deletes it for good. */
   | { type: "removeApp"; appId: string; stamp: GatewayStamp }
-  | { type: "restoreApp"; appId: string; stamp: GatewayStamp }
+  | { type: "restoreApp"; appId: string; removedAt?: number; stamp: GatewayStamp }
   | { type: "purgeApp"; appId: string; removedAt: number; stamp: GatewayStamp }
   | { type: "listRemovedApps"; stamp: GatewayStamp }
   /**
@@ -6919,11 +6919,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "saveApp":
     case "openedApp":
     case "removeApp":
-    case "restoreApp":
     case "readApp":
       return {
         type: command.type,
         appId: id(command.appId, "app"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "restoreApp":
+      return {
+        type: command.type,
+        appId: id(command.appId, "app"),
+        ...(command.removedAt !== undefined && {
+          removedAt: count(command.removedAt, Number.MAX_SAFE_INTEGER, "removal time"),
+        }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "purgeApp":

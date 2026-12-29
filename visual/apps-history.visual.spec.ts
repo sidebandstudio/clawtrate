@@ -227,6 +227,35 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await page.keyboard.press("Escape");
         await expect(view(page).getByRole("button", { name: "Recently deleted" })).toHaveCount(0);
       });
+      test("#7130: Restore refuses an earlier deletion and shows the new row for another look", async ({
+        page,
+      }) => {
+        await start(page);
+        await library(page);
+        await open(page, "Delete…");
+        await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+        await expect(view(page).getByRole("button", { name: "Recently deleted" })).toBeVisible();
+        await page.evaluate(() => {
+          const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) => {
+            const answer = await invoke(command);
+            if (command.type !== "listRemovedApps") return answer;
+            fixture.invoke = invoke;
+            const [app] = answer as RemovedApp[];
+            return [{ ...app, name: "Garden", removedAt: app!.removedAt - 1 }];
+          };
+        });
+        await deleted(page);
+        await expect(history(page)).toContainText("Garden");
+        const restore = history(page).getByRole("button", { name: "Restore" });
+        await restore.click();
+        await expect(history(page).getByRole("alert")).toContainText("restored and deleted again");
+        await expect(history(page)).toContainText("Workouts");
+        await restore.click();
+        await expect(history(page)).toContainText("Restored Workouts");
+        await expect(history(page)).toContainText("No recently deleted apps");
+      });
       test("#6634: the last deleted app stays reachable and a stale confirmation reloads its count", async ({
         page,
       }) => {
