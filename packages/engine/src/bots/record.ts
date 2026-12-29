@@ -44,6 +44,7 @@ import { asksFirstWritten } from "./ask-first.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
+import { unseenMessages } from "../tasks/new-messages.ts";
 import type {
   Command,
   Decider,
@@ -138,6 +139,7 @@ import {
   shownWeekLimit,
   WEEK_LIMIT_NOT_HELD,
   weekLimitKept,
+  WEEK_OVER,
   type KeptWeekLimit,
 } from "../turns/week-limit.ts";
 import { forgetRunsBot } from "../turns/use.ts";
@@ -1775,6 +1777,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         );
       }
       const weekAsked = weekly ? (payload.weekLimit as WeekLimitAsked | null) : null;
+      // The end that a one-week limit had, to put it back: refused once that has passed.
+      const { weekLimitUntil: ends } = payload;
+      if (ends !== undefined && !(weekAsked?.once && Number.isSafeInteger(ends))) {
+        throw new BotError("invalid", "weekLimitUntil is the end of a limit for one week");
+      }
       const weekLimited = {
         kind: "bot.week-limited",
         payload: { botId: botIdOf(command), weekLimit: weekLimitKept(weekAsked, command.at) },
@@ -1783,6 +1790,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (row === undefined) return { refused: "That bot does not exist." };
       // `madeAt`, when the bot the person chose for was made: one remade under its id is another.
       if ("madeAt" in payload && payload.madeAt !== row.createdAt) return { refused: BOT_REPLACED };
+      if (ends !== undefined && command.at >= (ends as number)) return WEEK_OVER;
       // Only Remove: an action gets on the list by a person's "Always allow" alone (`putOnAllowed`).
       const allowing = "allowed" in payload;
       const allowed = allowing ? checkAllowed(payload.allowed, row.allowed) : [];
@@ -2046,16 +2054,21 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
-   * to be stopped first. An engine before `stopWork` ignores it and refuses.
+   * to be stopped first. An engine before `stopWork` ignores it and refuses. With `seen`, one with
+   * a message after it in any of its tasks is refused too, before anything stops.
    */
   "bot.remove": (state, command) =>
     decide(() => {
       const botId = botIdOf(command);
-      if (command.payload.stopWork === true) {
-        return stoppingRemoval(state, state.bot(botId), command.at, deletedBy(state, command));
-      }
-      if (state.botTurnRunning(botId)) return { refused: WORKING };
-      return removal(state.bot(botId), command.at, deletedBy(state, command));
+      const stops = command.payload.stopWork === true;
+      if (!stops && state.botTurnRunning(botId)) return { refused: WORKING };
+      const row = state.bot(botId);
+      const by = deletedBy(state, command);
+      const removed = stops
+        ? stoppingRemoval(state, row, command.at, by)
+        : removal(row, command.at, by);
+      if ("refused" in removed) return removed;
+      return unseenMessages(state, command, { botId }) ?? removed;
     }),
 
   "bot.restore": (state, command) => decide(() => restoration(state.bot(botIdOf(command)))),

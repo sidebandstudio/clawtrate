@@ -149,6 +149,11 @@ export interface Message {
    */
   handed?: boolean;
   /**
+   * With `handed`, when that was: what came before it stands above the message, though it was
+   * written earlier when it waited first (#6307). Absent from an engine before it said so.
+   */
+  handedAt?: number;
+  /**
    * The bot whose agent sent it with `message_bot`, or the task's own bot for one it sent with
    * `message_task`; null for anyone else's.
    */
@@ -159,6 +164,13 @@ export interface Message {
    * from with `message_task`.
    */
   fromTask?: string;
+  /**
+   * On the answer to a person's message handed to another bot (`handedTo`): the message of
+   * `fromTask` its words begin at, for an app to open there. Absent on every other message, on the
+   * engine's own word in place of an answer, once that message is gone, and from an engine before
+   * it: nothing then says which message it was.
+   */
+  fromMessage?: string;
   /**
    * On a person's message handed from this task straight to another bot (`task.handTo`): that bot,
    * the task it started there, and, as the record has it when served, what has become of that task
@@ -681,6 +693,8 @@ export interface MessageQuote {
   from: string;
   /** The selection continued past the words kept here. */
   cut: boolean;
+  /** `at` counts the tags the reply shows as text; without it they are left out of the count. */
+  tags?: true;
 }
 
 /** A reply's reference to the message it answers, kept with the reply. */
@@ -2920,6 +2934,7 @@ export type BotErrorCode =
   | "exists"
   | "changed"
   | "too-large"
+  | "disk-full"
   | "unavailable";
 export type BotStatus = "creating" | "ready" | "failed" | "removed";
 
@@ -2929,6 +2944,28 @@ export type BotStatus = "creating" | "ready" | "failed" | "removed";
  * the folder.
  */
 export type BotFailure = BotErrorCode | "missing" | "interrupted";
+
+/** That the disk of the engine's computer is full, said of a chat (`chat`) or of anything else. */
+export const fullDiskLine = (chat: boolean): string =>
+  chat ? "The computer that keeps this chat is full." : "The computer your bots live on is full.";
+/** After `fullDiskLine`, where nothing was kept. */
+export const ROOM_THEN_AGAIN = "Make some room there, then try again.";
+/** Why a request the engine itself failed at was not done. An engine from before says "failed". */
+export const FAULT_LINE = "Clawtrate couldn't do this. Try again.";
+/** The same where the engine can't tell whether it was done. */
+export const FAULT_UNKNOWN = "It isn't known whether this was done. Check before you try again.";
+/**
+ * Why a bot was not made: its folder could not be. A new bot stays listed then and has its name
+ * (`listed`), so it is deleted first; a copy leaves none.
+ */
+export const botNotMadeLine = (failure: unknown, listed: boolean): string =>
+  [
+    failure === "disk-full" ? `${fullDiskLine(false)} Make some room there.` : "",
+    "Its folder couldn't be made.",
+    listed ? "Delete the bot, then make it again." : "Try again.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
 /** The line under a bot's name is at most this many characters, as a person sees them. */
 export const BOT_LABEL_MAX_CHARS = 40;
@@ -3963,6 +4000,8 @@ export interface ShellTask extends Task {
   openRequests?: ShellOpenRequest[];
   /** A running turn has an open question that takes a hidden answer, even if it isn't first. */
   liveHiddenQuestion?: true;
+  /** A running turn has an open approval, even when a question came first. */
+  liveApproval?: true;
   /**
    * When its last message came that is no routine's run's, neither the routine's message nor what
    * its bot wrote in that run; null for a task that holds nothing else. Absent from an engine
@@ -4354,8 +4393,8 @@ export interface BotTeamMember {
 /** A bot team as the shell carries it to a client that follows it with `botTeams`. */
 export interface ShellBotTeam extends BotTeam {
   /**
-   * Its newest chat, a task of its lead's, that still has the lead, the bots and the route the team
-   * has now; null when there is none, and `botTeam.chat` opens one.
+   * The newest chat this person can write in with the team's current lead, bots and route.
+   * Null when there is none and `botTeam.chat` opens one.
    */
   chatId: string | null;
   /** A removed bot with its name, as the shell lists none that is removed. */
@@ -5152,6 +5191,8 @@ export type ConnectionRefusal =
   | "nothing-granted";
 export type RefusalKind =
   | "active-run"
+  // A delete whose `seen` is older than a message there: nothing was deleted, and its app asks again.
+  | "new-messages"
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"
@@ -5189,10 +5230,13 @@ export type ServerFrame =
        */
       google?: GoogleOffer;
       replyQuotes?: true;
+      /** A quote may say `tags`: an app counts the old way for an engine without it. */
+      quoteTags?: true;
       /** `agent.sign-in.away` accepts an app's `attempt`, which alone names it for its starter's stop. */
       signInAttempts?: true;
       /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
       pushKinds?: true;
+      pushOffUntil?: true;
       /** And `botCode`: an engine without it refuses the whole set too. */
       pushBotCode?: true;
       /**
@@ -5437,6 +5481,11 @@ export type ServerFrame =
       items: WorkItem[];
       requests: AgentRequest[];
       earlier: boolean;
+      /**
+       * The person's own messages older than `messages` that still wait for their turn, in their
+       * order. Absent with none, and from an engine from before them.
+       */
+      waits?: Message[];
       /** The calls of the messages it carries, and any call on; absent from an engine before calls. */
       calls?: Call[];
       /** The connection was sent every event before it: the older messages it holds are as they were. */

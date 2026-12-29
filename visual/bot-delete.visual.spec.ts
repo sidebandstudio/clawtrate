@@ -1162,3 +1162,40 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     });
   });
 }
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  test.describe(`a bot with new messages ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#5911: the question before a bot's delete comes again when the bot has new messages", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PIP}&access=admin`, "dark");
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      // The host's answer to the engine's refusal, once: someone wrote to it since the dialog read it.
+      await page.evaluate(() => {
+        type Call = { type: string; botId: string };
+        const { clawtrateFixture: fixture } = window as unknown as {
+          clawtrateFixture: { invoke(command: Call): Promise<unknown> };
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        let refused = false;
+        fixture.invoke = async (command) => {
+          if (command.type !== "deleteBot" || refused) return invoke(command);
+          refused = true;
+          const read = await invoke({ type: "readBotDelete", botId: command.botId });
+          return { kind: "changed", reason: "messages", read };
+        };
+      });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByRole("alertdialog", { name: "Delete Pip?" });
+      await dialog.getByTestId("delete-type").fill("Pip");
+      await dialog.getByRole("button", { name: "Delete Pip" }).click();
+      await expect(dialog.getByTestId("delete-note")).toHaveText("This bot has new messages.");
+      // Its name is typed again.
+      await expect(dialog.getByTestId("delete-type")).toHaveValue("");
+      await expect(dialog.getByRole("button", { name: "Delete Pip" })).toBeDisabled();
+      await settle(page);
+      await expect(dialog).toHaveScreenshot(`delete-bot-new-messages-dark-${size.name}.png`);
+    });
+  });

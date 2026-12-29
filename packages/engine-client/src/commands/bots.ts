@@ -46,6 +46,7 @@ import {
   BOT_EFFORT_CHANGED,
   BOT_NAME_CHANGED,
   BOT_REPLACED,
+  botNotMadeLine,
   CHOICE_REQUIRED,
   isKnown,
   KNOWN_AGENTS,
@@ -233,7 +234,7 @@ export async function made(
   }
   if (bot?.status !== "ready") {
     throw new Error(
-      bot === undefined ? "The bot was not made." : `The bot was not made (${bot.failure}).`,
+      bot === undefined ? "The bot was not made." : botNotMadeLine(bot.failure, true),
     );
   }
 }
@@ -493,8 +494,11 @@ export const BOT_COMMANDS = {
   },
   async setBotWeekLimit(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, limit: weekLimit } = command;
-    await client.command("bot.update", { botId, weekLimit });
+    const { botId, limit: weekLimit, until } = command;
+    await client.command("bot.update", {
+      ...{ botId, weekLimit },
+      ...(until !== undefined && { weekLimitUntil: until }),
+    });
   },
   async readBotWeek(command, { client }) {
     heldTo(client, command.stamp);
