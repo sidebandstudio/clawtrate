@@ -318,7 +318,7 @@ describe("#7283: the chat a person has open, as another device takes it off the 
     await here.close();
   });
 
-  it("a large live list shows the open bot is gone while its chat is still ready", async () => {
+  it("#7788: a large live list shows the open bot is gone while its chat is still ready", async () => {
     const { me, botId, key, here } = await twoDevices();
     const state = me.client.state;
     const opened = state.bots.find((each) => each.id === botId)!;
