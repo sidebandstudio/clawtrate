@@ -4002,7 +4002,7 @@ if (process.argv[2] === "serve") {
       taskId,
       nextRunAt: 3_610_000,
     });
-    expect(once.first).toBe("1970-01-01 01:00 (UTC)");
+    expect(once.first).toBe("1970-01-01 01:00:10 (UTC)");
     const every = await scheduled({
       text: "Check the inbox.",
       name: "Inbox",
