@@ -4,6 +4,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { checkAskFirst } from "../packages/agents/src/rules.ts";
+import { NAMES_A_TOOL } from "../packages/engine-client/src/commands/bots.ts";
+import { askRefused } from "../packages/engine/src/bots/can-ask.ts";
 import * as reviewed from "../packages/ui/src/bots/reviewed-start.ts";
 import { folderNotice } from "../packages/ui/src/live.ts";
 import { FOLDER_UNCHECKED } from "../packages/engine/src/bots/work.ts";
@@ -29,6 +32,9 @@ function sentenceAt([file, where]: At): string | undefined {
       : where.exec(source)?.[1];
   return found?.replace(/\$\{[^}]+\}/g, "…");
 }
+
+const refusedBy = (answer: string[] | { refused: string }) =>
+  "refused" in answer ? answer.refused : undefined;
 
 const GONE: At = [`${ENGINE}/checkins/commands.ts`, "GONE"];
 const CHANGED: At = [`${ENGINE}/checkins/commands.ts`, "CHANGED"];
@@ -135,6 +141,19 @@ it.each(COPIES.map(([copy, engine]) => ({ file: copy[0], copy, engine })))(
     expect(sentenceAt(copy), `${copy[0]} against ${engine[0]}`).toBe(theirs);
   },
 );
+
+it("#7269: a refusal that names a tool to ask about first is known, and no other one is", () => {
+  const named = ["mcp__clawtrate__start_t3_thread", "mcp__garden__read"];
+  const refusals = [
+    askRefused("Pip", "codex", named, { without: ["start_t3_thread"], connected: true }),
+    askRefused("Pip", "codex", named, { connected: false }),
+    askRefused("Pip", "codex", named, { connected: "needs-update" }),
+    refusedBy(checkAskFirst(["garden"])),
+  ];
+  for (const refused of refusals) expect(refused, String(refused)).toMatch(NAMES_A_TOOL);
+  for (const other of [refusedBy(checkAskFirst("garden")), REVIEW_AGAIN, "This was read before."])
+    expect(other).not.toMatch(NAMES_A_TOOL);
+});
 
 it("#7269: a refused name for a person is shown under its field", () => {
   const field = sentenceAt([`${UI}/settings/PeopleSheets.tsx`, /reason\.startsWith\("([^"]+)"\)/]);
