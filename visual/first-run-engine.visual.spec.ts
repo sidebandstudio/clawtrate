@@ -17,6 +17,8 @@ import {
   row,
 } from "./first-run-helpers.ts";
 
+const NO_PAID_PLAN = "No paid Claude plan? Codex works with any ChatGPT plan, even the free one.";
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`The engine's first run at ${size.name}`, () => {
     test.use(contextFor(size));
@@ -211,7 +213,7 @@ test.describe("The engine's first run at 1440", () => {
     await agentRow(page, "claude").getByRole("button", { name: "Set up" }).click();
     await agents(page, [row("claude", "not-signed-in"), row("codex", "not-found")]);
     const claude = agentRow(page, "claude");
-    await expect(claude).toContainText("Step 2 of 2");
+    await expect(claude).toContainText("Step 2 of 2 · Needs a paid Claude plan");
     await expect(claude).toContainText("Installed");
     expect(await calls(page)).toEqual([{ type: "installAgent", agent: "claude" }]);
     await picture(page, "installed", "1440");
@@ -226,6 +228,7 @@ test.describe("The engine's first run at 1440", () => {
     ]);
     const claude = agentRow(page, "claude");
     await expect(claude).toContainText("Waiting for Claude Code");
+    await expect(claude).toContainText(NO_PAID_PLAN);
     await picture(page, "signing-in", "1440");
     await claude.getByRole("button", { name: "Cancel" }).click();
     expect(await calls(page)).toEqual([
@@ -809,6 +812,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(field).toBeVisible();
       await expect(claude).toContainText("Sign in on studio");
       await expect(claude).toContainText("Waiting for the code");
+      await expect(claude).toContainText(NO_PAID_PLAN);
       expect(await opened(page)).toEqual([ADDRESS]);
       await picture(page, "away-paste", size.name);
       await field.fill("made-up-pasted-code-91d2");
@@ -845,6 +849,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
         const claude = agentRow(page, "claude");
         await expect(claude).toContainText("Sign-in didn't finish.");
+        await expect(claude).toContainText(NO_PAID_PLAN);
         await expect(claude.getByRole("button", { name: "Try again" })).toBeVisible();
         await expect(claude.getByRole("link")).toHaveCount(0);
         expect(await opened(page)).toEqual([]);

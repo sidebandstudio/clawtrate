@@ -24,6 +24,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BY_HAND } from "../setup/first-run-words.ts";
+import { isListed, leavesHere } from "../gone-chat.ts";
 import { botListStamp } from "../stamp.ts";
 import { requestBringOver } from "./door.ts";
 import { changedSince } from "../bots/reviewed-start.ts";
@@ -1264,6 +1265,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
             changed?: number;
           }
         | undefined;
+      // Its chats leave by this press, and so does the bot where this brought it.
+      const chats = bridge.getState().tasksByBot[bot.botId]?.map(({ key }) => key) ?? [];
+      const stays = leavesHere(at.gatewayId, before ? chats : [bot.botId, ...chats]);
       try {
         out = await bridge.invoke({
           type: "importUndo",
@@ -1278,6 +1282,8 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         // removed, and a later press may ask again.
         whole = false;
         break;
+      } finally {
+        stays(isListed(bridge.getState()));
       }
       if (undoing.current !== mark) return false;
       if ((out?.unsure ?? 0) > 0) {

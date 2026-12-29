@@ -20,6 +20,7 @@
 //   &services=openai        OpenAI does, with a key kept for it (or elevenlabs, or off, with none)
 //   &services=unkept        the same as none, and no key can be kept
 //   &asks=openai            a bot asked for that service's key in the main scene's task (or elevenlabs)
+//   &tried=unread           using the saved key fails, but a replacement works
 //   &tried=refused          a new key is refused as it is tried, and nothing is kept
 //   &tried=nocredit         it is kept, and the person's account there is out of credit
 //   &tried=notallowed       it is kept, and isn't allowed to do this
@@ -209,6 +210,11 @@ function fixtureServices(
     async use(service, key) {
       if (kind === "unkept") return { used: false, says: "Couldn’t keep the key on this Mac." };
       const { name } = SPEECH_SERVICES[service];
+      if (key === null && tried === "unread")
+        return {
+          used: false,
+          says: "Couldn’t read the saved key on this Mac. Paste a new API key.",
+        };
       if (key !== null) {
         keyTries.asked += 1;
         if (tried === "late") {
