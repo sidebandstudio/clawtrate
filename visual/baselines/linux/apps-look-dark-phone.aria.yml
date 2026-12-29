@@ -10,8 +10,8 @@
     - heading "Rename" [level=2]
     - button "Close"
     - textbox "Name": Workouts
-    - paragraph: Colour
-    - radiogroup "Colour":
+    - paragraph: Color
+    - radiogroup "Color":
       - radio "Green" [checked]
       - radio "Blue"
       - radio "Orchid"

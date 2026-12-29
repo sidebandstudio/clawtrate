@@ -91,7 +91,7 @@ export function AppLookSheet({
             />
           </div>
           <p className="b-label" id="a-look-colour">
-            Colour
+            Color
           </p>
           <div
             className="b-colors"

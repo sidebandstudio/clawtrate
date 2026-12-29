@@ -162,8 +162,8 @@
       - radio "Even claws" [checked]
       - radio "Fiddler claw"
       - radio "Big claws"
-    - paragraph: Colour
-    - radiogroup "Colour":
+    - paragraph: Color
+    - radiogroup "Color":
       - radio "Green"
       - radio "Blue"
       - radio "Orchid"
@@ -174,7 +174,7 @@
       - radio "Lime"
       - radio "Black" [checked]
       - radio "White"
-      - radio "Grey"
+      - radio "Gray"
       - radio "Teal"
       - radio "Navy"
       - radio "Magenta"

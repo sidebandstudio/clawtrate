@@ -415,7 +415,7 @@ export function AvatarPicker({
         </div>
       ))}
       <p className="b-label" id="b-color-label">
-        Colour
+        Color
       </p>
       <div
         className="b-colors"
