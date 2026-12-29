@@ -284,9 +284,7 @@ export class OpenAsks {
     }
     const answer = closes ? { optionId: no! } : given;
     const fits =
-      "optionId" in answer
-        ? offers(answer.optionId)
-        : part.freeText && answer.text.trim() !== "";
+      "optionId" in answer ? offers(answer.optionId) : part.freeText && answer.text.trim() !== "";
     if (!fits) throw new Error(`request ${requestId} does not take that answer`);
     this.#byEvent.delete(requestId);
     asked.answers[index] = answer;

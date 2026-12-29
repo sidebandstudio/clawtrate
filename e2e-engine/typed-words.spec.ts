@@ -183,7 +183,9 @@ test("#5890: a question that takes only its choices has no field for own words, 
   // It waits as a message: the question is still there, with nothing said to it.
   await expect(box).toHaveValue("");
   await expect(card(page)).toHaveAttribute("data-state", "pending");
-  await card(page).getByRole("radio", { name: /Ridge trail/ }).click();
+  await card(page)
+    .getByRole("radio", { name: /Ridge trail/ })
+    .click();
   await answeredAs(page, "Which listed trail is next?", "Ridge trail");
   await expect(page.getByText("Mapped the listed trail.").first()).toBeVisible();
   // It is said on its own, under no question.
