@@ -106,6 +106,7 @@ async function box(
     gateway?: string;
     task?: string;
     queueSends?: boolean;
+    accept?: boolean;
     tasks?: string[];
     /** The window it is drawn in. */
     on?: typeof HERE;
@@ -119,6 +120,7 @@ async function box(
     ? [{ after: 0, event: { kind: "words" as const, text: more.heard, final: true } }]
     : [];
   const sent: BridgeCommand[] = [];
+  const announced: string[] = [];
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true, queueSends };
   const on = { gatewayId: "e1", target: 1, connectedAt: 9 };
   const connection = { ...initialState.connection, ...on, ...may };
@@ -138,6 +140,7 @@ async function box(
       if (type !== "answerQuestion" && type !== "sendMessage")
         return Promise.resolve(type === "listArchived" ? { tasks: [], more: false } : null);
       sent.push(command);
+      if (more.accept) return Promise.resolve({ messageId: "m2" });
       return new Promise((_, no) => (refuse = no));
     },
   } as unknown as ClawtrateBridge;
@@ -152,7 +155,8 @@ async function box(
       ...{ transcript: transcriptOf("t1", now, 50), connected, canAnswer: true },
       ...{ notesHost: {}, notices: [], needsYou: null, limits: null, onNotice: none },
       ...{ focusRef: { current: null }, onReview: none, onDismissNotice: none },
-      ...{ onClearNotices: none, onAnnounce: none },
+      onClearNotices: none,
+      onAnnounce: (words: string) => void announced.push(words),
     } as unknown as ComponentProps<typeof Composer>);
     const children = createElement(ThreadLinksContext.Provider, { value: LISTED }, composer);
     return createElement(BridgeProvider, { bridge, children });
@@ -175,6 +179,7 @@ async function box(
     );
   return {
     gateway,
+    announced,
     sent: () => sent.splice(0),
     value: () => field().value,
     /** The line over the box, and what Send says it does. */
@@ -216,10 +221,10 @@ async function box(
       const [remove] = tree.root.findAllByProps({ "aria-label": "Remove Beds" });
       await act(() => (remove!.props.onClick as () => void)());
     },
-    async enter() {
+    async enter(altKey = false) {
       const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
       const at = { preventDefault: none, stopPropagation: none, currentTarget };
-      await act(() => field().onKeyDown({ ...at, key: "Enter", nativeEvent: {} }));
+      await act(() => field().onKeyDown({ ...at, key: "Enter", altKey, nativeEvent: {} }));
       await settle();
     },
     async refuse() {
@@ -230,6 +235,44 @@ async function box(
   };
 }
 type Box = Awaited<ReturnType<typeof box>>;
+
+it("#7142: Option-Return at rest sends and announces the same as Return", async () => {
+  const send = async (altKey: boolean) => {
+    const on = await box(empty, { accept: true });
+    await on.type("Water the beds.");
+    await on.enter(altKey);
+    const commands = on
+      .sent()
+      .map((command) =>
+        command.type === "sendMessage" ? { text: command.text, mode: command.mode } : command.type,
+      );
+    await on.end();
+    return { commands, announced: on.announced };
+  };
+  const ordinary = await send(false);
+  expect(ordinary.commands).toEqual([{ text: "Water the beds.", mode: "auto" }]);
+  expect(ordinary.announced).not.toContain("Sends when it's done");
+  expect(await send(true)).toEqual(ordinary);
+});
+
+it("#7142: Option-Return still queues and says so when a run offers Queue", async () => {
+  const on = await box(atWork(true), { accept: true, queueSends: true });
+  await on.type("Water the beds.");
+  await on.enter(true);
+  expect(on.sent()).toMatchObject([{ type: "sendMessage", mode: "queue" }]);
+  expect(on.announced).toContain("Sends when it's done");
+  await on.end();
+});
+
+it("#7142: Option-Return still steers when the run cannot queue", async () => {
+  const on = await box(atWork(true), { accept: true, queueSends: false });
+  await on.type("Water the beds.");
+  await on.enter(true);
+  expect(on.sent()).toMatchObject([{ type: "sendMessage", mode: "auto" }]);
+  expect(on.announced).not.toContain("Sends when it's done");
+  await on.end();
+});
+
 /** The app starts again: only what the browser's storage has of the chat's draft is there. */
 async function restarted(on: Box, record: Record_): Promise<Box> {
   await on.end();
@@ -312,6 +355,24 @@ it("#6328: an answer refused because its question closed is back as a message, a
   await on.show(askedAgain);
   await goesAsMessage(on, "The north one");
   await on.end();
+});
+
+it("#5890: words for a question that takes only its choices are a message, and an answer refused with its question still open stays in the box", async () => {
+  const on = await box(asks(working, 3, "q1", { optionsOnly: true }));
+  await on.type("The north one");
+  expect([on.says(), on.sendName()]).toEqual([null, "Wait"]);
+  await on.enter();
+  expect(on.sent()).toMatchObject([{ type: "sendMessage", text: "The north one" }]);
+  await on.end();
+
+  // As an app from before the mark has it.
+  const older = await box(asked);
+  await older.type("The north one");
+  await older.enter();
+  expect(older.sent()).toMatchObject(ANSWER());
+  await older.refuse();
+  expect(older.value()).toBe("The north one");
+  await older.end();
 });
 
 it("#6328: it is a message also once the chat was left and opened again, and after a restart", async () => {
