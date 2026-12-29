@@ -318,6 +318,9 @@ export class DesktopUpdateService {
   private complete(snapshot: DesktopUpdateSnapshot): DesktopUpdateSnapshot {
     const rest = this.withNotes(snapshot);
     delete rest.installsByItself;
+    delete rest.asksPassword;
+    if (rest.idleInstall !== undefined && this.options.asksPassword?.() === true)
+      rest.asksPassword = true;
     return this.installsByItself(rest) ? { ...rest, installsByItself: true } : rest;
   }
 

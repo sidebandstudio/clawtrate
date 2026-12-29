@@ -6,6 +6,7 @@
 
 import {
   changedFields,
+  sameSchedule,
   fieldsOf,
   filesUnread,
   listedBots,
@@ -44,6 +45,7 @@ import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog, focusInside } from "../bots/Dialog.tsx";
 import { Note, Select } from "../bots/parts.tsx";
 import { RoutineModel } from "../bots/BotsModel.tsx";
+import { useNowUntil } from "../bots/UsedUp.tsx";
 import {
   draftOf,
   AT_A_TIME,
@@ -57,6 +59,8 @@ import {
   problems,
   SCHEDULE_KINDS,
   nextRunLine,
+  scheduleOf,
+  skipGuard,
   WEEK_DAYS,
   whenWords,
   withFiles,
@@ -78,7 +82,7 @@ import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
 import { draftFiles, Files, filesProblem, UnreadFiles, useNamedFiles } from "./Files.tsx";
 import { useRoutineFiles } from "./useRoutineFiles.ts";
-import { ROUTINE_FILES } from "./words.ts";
+import { nextRunWords, previewTime, ROUTINE_FILES } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
@@ -175,18 +179,52 @@ function Preview({
   on,
   engine,
   edit,
+  clearsSkip,
 }: {
   draft: Draft;
   now: number;
   on: string;
   engine: boolean;
   edit: PreviewEdit | undefined;
+  clearsSkip: boolean;
 }) {
-  const { text, hasNext } = nextRunLine(draft, now, on, engine, edit);
+  const routine = edit?.current;
+  const skipAt = routine?.skipAt;
+  const current = useNowUntil([skipAt]);
+  const schedule = scheduleOf(draft);
+  const pending = routine?.skipAction === "undo" && skipAt !== undefined;
+  const unchanged = routine && sameSchedule(routine.schedule, schedule);
+  // Save mine anyway writes only fields changed since opening. A name-only edit
+  // keeps the other device's schedule and its pending skip.
+  const keeping = unchanged || (edit && sameSchedule(edit.original.schedule, schedule));
+  const saved =
+    unchanged && routine.enabled && !routine.gated && schedule.kind === "every"
+      ? routine.nextRunAt
+      : undefined;
+  const next = routine?.enabled ? routine.nextRunAt : null;
+  const { text, hasNext } =
+    pending && keeping
+      ? {
+          text: `Next run · ${next === null ? nextRunWords(routine, current) : previewTime(routine, next, current)}`,
+          hasNext: true,
+        }
+      : nextRunLine(draft, now, on, engine, edit, saved ?? undefined);
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
       <ClockIcon />
-      <span>{text}</span>
+      <span>
+        {text}
+        {pending && (
+          <>
+            <br />
+            {keeping
+              ? `Skipping · ${previewTime(routine, skipAt, current)}`
+              : clearsSkip
+                ? "Saving this schedule clears the skip."
+                : "Undo the skip before changing the schedule."}
+          </>
+        )}
+      </span>
     </p>
   );
 }
@@ -496,6 +534,8 @@ export function Editor({
     },
     [gateway, sheetId],
   );
+  const current = changed ?? live ?? accepted;
+  const guard = current && skipGuard(connection, current);
   const set = (change: Partial<Draft>) => setDraft((each) => ({ ...each, ...change }));
 
   const focusField = (field: keyof Problems) => {
@@ -640,6 +680,7 @@ export function Editor({
             edit: fields,
             expected: { ...asked.expected, updatedAt: against!.updatedAt },
             stamp,
+            ...guard,
           })
         : // Let the desktop copy's queued change go to the host first.
           Promise.resolve().then(() =>
@@ -1002,10 +1043,16 @@ export function Editor({
     </label>
   );
 
-  const current = changed ?? live ?? accepted;
   const edit = !deleted && original && current ? { original, current } : undefined;
   const preview = (
-    <Preview draft={draft} now={checkedAt ?? now} on={on} engine={engine} edit={edit} />
+    <Preview
+      draft={draft}
+      now={checkedAt ?? now}
+      on={on}
+      engine={engine}
+      edit={edit}
+      clearsSkip={!!guard}
+    />
   );
   let when: ReactNode;
   if (draft.locked) {

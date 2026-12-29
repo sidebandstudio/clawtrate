@@ -786,6 +786,7 @@ export const RUN: Bound = flagged<Run>()({
   atReset: object<NonNullable<Run["atReset"]>>()({
     at: NUMBER,
     state: ENUM,
+    triedAt: NUMBER,
     week: object<NonNullable<NonNullable<Run["atReset"]>["week"]>>()({
       tokens: NUMBER,
       resetsAt: NUMBER,
@@ -1290,6 +1291,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     receipt: object<NonNullable<Extract<EngineLine, { kind: "bot-proposed" }>["receipt"]>>()({
       botId: BRIEF_ID,
       name: LINE_NAME,
+      createdAt: NUMBER,
     }),
   }),
   "runs-on-changed": object<Extract<EngineLine, { kind: "runs-on-changed" }>>()({
@@ -1738,8 +1740,10 @@ const connection = object<ConnectionState>()({
   savedAnswers: NUMBER,
   signInAttempts: FLAG,
   pushKinds: FLAG,
+  pushOffUntil: FLAG,
   pushBotCode: FLAG,
   apps: FLAG,
+  appsStay: FLAG,
   engineStartId: ID,
   botTeams: FLAG,
   botTeamProposals: FLAG,
@@ -1748,6 +1752,7 @@ const connection = object<ConnectionState>()({
   sendsAtReset: FLAG,
   routineGuards: FLAG,
   routineFiles: FLAG,
+  routineSkip: FLAG,
   checksBots: FLAG,
   macComputer: FLAG,
   macAccessOnly: FLAG,
@@ -1766,6 +1771,7 @@ const connection = object<ConnectionState>()({
   askFirst: json(2_048),
   queueSends: FLAG,
   sendsAsRun: FLAG,
+  retryTargets: FLAG,
   waitsAsSent: FLAG,
   handTo: FLAG,
   library: FLAG,
@@ -2091,17 +2097,18 @@ const askedOf = {
  * client), so a task has room for the longest of them and not for all.
  */
 const askedAction = union<TaskAskingAction, "kind">("kind")({
-  command: object<Omit<TaskAskingAction, "paths" | "tool" | "place">>()({
+  command: object<Omit<TaskAskingAction, "paths" | "tool" | "server" | "place">>()({
     ...askedOf,
     command: askedCall,
   }),
-  file_change: object<Omit<TaskAskingAction, "command" | "tool" | "place">>()({
+  file_change: object<Omit<TaskAskingAction, "command" | "tool" | "server" | "place">>()({
     ...askedOf,
     paths: list(4, askedCall),
   }),
   tool: object<Omit<TaskAskingAction, "command" | "paths">>()({
     ...askedOf,
-    tool: askedCall,
+    tool: text(MAX_BOT_TOOL_CHARS),
+    server: text(MAX_BOT_TOOL_CHARS),
     place: object<NonNullable<TaskAskingAction["place"]>>()({
       name: askedCall,
       folder: askedCall,
@@ -2109,7 +2116,7 @@ const askedAction = union<TaskAskingAction, "kind">("kind")({
     }),
   }),
   // Access to places: Codex names those it would write in.
-  access: object<Omit<TaskAskingAction, "command" | "tool" | "place">>()({
+  access: object<Omit<TaskAskingAction, "command" | "tool" | "server" | "place">>()({
     ...askedOf,
     paths: list(4, askedCall),
   }),
@@ -2179,6 +2186,11 @@ const task = flagged<Task>()({
   noMessages: FLAG,
   cutOff: FLAG,
   waitsForReset: FLAG,
+  notTriedAgain: object<NonNullable<Task["notTriedAgain"]>>()({
+    turnId: ID,
+    at: NUMBER,
+    moved: FLAG,
+  }),
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   activityAt: NUMBER,
@@ -2352,6 +2364,7 @@ const account = object<GatewayAccount>()({
   title: NAME,
   detail: NAME,
   plan: ID,
+  namesNoPaidPlan: FLAG,
   nameMax: NUMBER,
   startsHere: FLAG,
   homeChanged: FLAG,
@@ -2574,6 +2587,8 @@ const routine = object<Routine>()({
   delivery: ENUM,
   deliveryChannel: NAME,
   nextRunAt: NUMBER,
+  skipAt: NUMBER,
+  skipAction: ENUM,
   lastRunAt: NUMBER,
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
@@ -2920,6 +2935,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       ),
     }),
   ),
+  removedAppsWithoutBot: FLAG,
   apps: list(
     MAX_APPS,
     object<AppSummary>()({
