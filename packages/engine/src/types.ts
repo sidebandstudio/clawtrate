@@ -25,6 +25,7 @@ import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
 import type { KeptReaction } from "./tasks/marks.ts";
+import type { SaidIn } from "./tasks/said-after.ts";
 import type { Retry } from "./turns/retry.ts";
 import type { From, SaidThere, Speaker } from "./turns/speaker.ts";
 import type {
@@ -224,6 +225,8 @@ export interface StateView
   chain(taskId: string): TaskChain;
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;
+  /** The bot's tasks with a model or an effort of their own, archived ones too. */
+  tasksOnTheirOwn(botId: string): string[];
   messages(taskId: string): Message[];
   /**
    * The task's messages from here on: in one holding a conversation brought over, only what came
@@ -383,6 +386,8 @@ export interface StateView
   newsAfter(taskId: string, sequence: number): boolean;
   /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
   atRest(taskIds: readonly string[], now: number): string[];
+  /** Whether a person or a bot said something there after `sequence` (`tasks/said-after.ts`). */
+  saidAfter(sequence: number, where: SaidIn): boolean;
   /** Everyone's reactions on each of these messages that has any, by its id, in the order given. */
   reactionsOn(messageIds: readonly string[]): ReadonlyMap<string, readonly KeptReaction[]>;
   /** Who started each chat, by its id, of those that keep someone (`chatFrom`). */
@@ -409,6 +414,8 @@ export interface StateView
       moved?: KeptWriter;
     }
   >;
+  /** The message that sent `messageId` again, while it is there. */
+  sentAgain(messageId: string): string | undefined;
   /**
    * The product a chat was brought over from, and whether its bot goes on from what came over: it
    * does where the person is known to have written in it, but for a line that says otherwise.
@@ -847,7 +854,7 @@ export type Reader = (
   db: DatabaseSync,
   payload: Payload,
   state: StateView,
-) => { value: unknown } | { refused: string };
+) => { value: unknown } | { refused: string; oldest?: string };
 
 export type FollowResult =
   | { mode: "events"; events: StoredEvent[] }

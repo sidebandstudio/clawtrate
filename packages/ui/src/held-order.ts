@@ -2,7 +2,15 @@
 // one of its menus open (#3011): what the record moved meanwhile moves once they are done. The
 // marks and times on the rows go on changing, and a change of the person's own is drawn at once.
 
-import { useEffect, useMemo, useState, type FocusEvent, type PointerEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type PointerEvent,
+} from "react";
 
 /** The order drawn while held: every row where it was, one that came since after them. */
 export function heldOrder(held: readonly string[], now: readonly string[]): readonly string[] {
@@ -81,9 +89,10 @@ export const inPlace = <T>(
  * Whether the person is at the list: a mouse over it, or a row reached by key. A mouse left lying
  * on it while they type elsewhere, or in another window, is not at it.
  */
-export function useAtList() {
+export function useAtList(offline: string[], showing: boolean) {
   const [pointing, setPointing] = useState(false);
   const [focused, setFocused] = useState(false);
+  const { held, rows, moved } = useOfflineRows(offline, pointing && showing);
   useEffect(() => {
     if (!pointing) return;
     const leave = () => setPointing(false);
@@ -102,16 +111,48 @@ export function useAtList() {
     if (focused && !document.activeElement?.closest(".bot-list")) setFocused(false);
   });
   return {
+    holdHomes: held,
+    offlineRows: rows,
     atList: pointing || focused,
     handlers: {
       onPointerMove: (event: PointerEvent) => {
-        if (event.pointerType === "mouse" && !pointing) setPointing(true);
+        if (event.pointerType !== "mouse") return;
+        if (!pointing) setPointing(true);
+        else moved.current?.();
       },
       onPointerLeave: () => setPointing(false),
+      onKeyDownCapture: () => setPointing(false),
       onFocus: (event: FocusEvent) => setFocused(event.target.matches(":focus-visible")),
       onBlur: (event: FocusEvent) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
       },
     },
   };
+}
+
+/** A Retry appearing or leaving moves every bot. Hold only the places, never a connection. */
+function useOfflineRows(offline: string[], pointing: boolean) {
+  const [drawn, setDrawn] = useState(offline);
+  const changed = steady(drawn, offline) !== drawn;
+  const held = pointing && changed;
+  if (changed && !held) setDrawn(offline);
+
+  // Start the wait again for a new target, never for another connection change.
+  const moved = useRef<(() => void) | null>(null);
+  const release = useEffectEvent(() => setDrawn(offline));
+  useEffect(() => {
+    if (!held) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const wait = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => release(), 1500);
+    };
+    wait();
+    moved.current = wait;
+    return () => {
+      moved.current = null;
+      clearTimeout(timer);
+    };
+  }, [held]);
+  return { held, rows: held ? drawn : offline, moved };
 }
