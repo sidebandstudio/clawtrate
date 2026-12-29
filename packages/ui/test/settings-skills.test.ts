@@ -17,7 +17,7 @@ import {
 import { createRequire } from "node:module";
 import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { SkillsSection } from "../src/bots/BotSkills.tsx";
+import { SkillsSection, type RemovedSkill } from "../src/bots/BotSkills.tsx";
 import { setBotSettingsOpener, settlement } from "../src/bots/settings-request.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { botsNamed, followerIds, foundBy, skillRows } from "../src/settings/skills-list.ts";
@@ -78,7 +78,11 @@ afterEach(async () => {
 });
 
 /** The skills on Wren's own page. */
-async function botPage(state: ClawtrateState, bridge: ClawtrateBridge) {
+async function botPage(
+  state: ClawtrateState,
+  bridge: ClawtrateBridge,
+  removed: RemovedSkill | null = null,
+) {
   const children = createElement(SkillsSection, {
     botId: "wren",
     name: "Wren",
@@ -88,7 +92,7 @@ async function botPage(state: ClawtrateState, bridge: ClawtrateBridge) {
     runs: "",
     admin: true,
     connection: state.connection,
-    removed: null,
+    removed,
     changes: { by: () => null, gone: () => [] },
     onOpen: vi.fn(),
     onAdd: vi.fn(),
@@ -104,6 +108,46 @@ async function botPage(state: ClawtrateState, bridge: ClawtrateBridge) {
   opened = tree;
   return tree;
 }
+
+it.each(["restoreBotSkill", "listBotSkills"] as const)(
+  "#7494: Try again in a bot's skills repeats the failed %s request",
+  async (failed) => {
+    const state = stateOf(BOTS);
+    const sent: BridgeCommand[] = [];
+    const bridge = {
+      getState: () => state,
+      subscribe: () => () => {},
+      invoke: async (command: BridgeCommand) => {
+        sent.push(command);
+        if (command.type !== failed) return { own: [], agent: [] };
+        if (sent.filter(({ type }) => type === failed).length === 1)
+          throw new Error("Not connected.");
+        return failed === "listBotSkills" ? { own: [], agent: [] } : undefined;
+      },
+    } as unknown as ClawtrateBridge;
+    const tree = await botPage(state, bridge, {
+      name: "tide",
+      botId: "wren",
+      archived: "tide-1",
+      on: "engine-1",
+    });
+    const press = (label: string) =>
+      act(async () => {
+        const [button] = tree.root.findAll(
+          (node) => node.type === "button" && node.children[0] === label,
+        );
+        await (button!.props.onClick as () => void)();
+      });
+    if (failed === "restoreBotSkill") await press("Undo");
+    await press("Try again");
+    const attempts = sent.filter(({ type }) => type === failed);
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]).toEqual(attempts[0]);
+    if (failed === "restoreBotSkill")
+      expect(attempts[1]).toMatchObject({ botId: "wren", archived: "tide-1" });
+    expect(tree.root.findAll((node) => node.props.role === "alert")).toHaveLength(0);
+  },
+);
 
 it.each([true, false])(
   "#2112: the bot shows both reasons once under the old skill name, with a local copy %s",
