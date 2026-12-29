@@ -266,6 +266,26 @@
   right: 6px;
 }
 
+/* The note in a task at the limit (WeekLimitNote.tsx): its × is there too, and it stands clear of the box. */
+.c-composer-note.week-note {
+  position: relative;
+  margin-bottom: 6px;
+  padding-right: 44px;
+  overflow-wrap: anywhere;
+}
+
+.week-note > .button {
+  background: var(--bg-selected);
+}
+
+.week-note > .icon-button {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+}
+
 /* In a failed run's card it leads the card's own row of buttons: its words, or the notice of a
    change, over them all, and its two buttons among them. */
 .turn-error-actions:has(> .week-refusal, > .rail-notice) {
@@ -286,6 +306,11 @@
 .turn-error-actions > .rail-notice {
   flex: 1 0 100%;
   margin: 0;
+}
+
+/* Where a card said its bot's pause outlasts the plan's reset, once the limit was changed there. */
+.week-changed > .rail-notice {
+  margin: 8px 0 0;
 }
 
 /* Over a thread's reply field, clear of it. */

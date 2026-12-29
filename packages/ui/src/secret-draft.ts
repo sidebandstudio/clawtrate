@@ -17,6 +17,8 @@ export const SECRET_WORDS = {
     title: "That question is still open.",
     text: "To answer it, remove what you added beside your answer. What you typed won't be sent as a message.",
   },
+  /** Several questions are open, and one of them asks for a secret (`mustChoose`). */
+  choose: { title: "Choose which question this answers.", text: "" },
   clear: "Clear",
 };
 
@@ -25,6 +27,8 @@ interface Secret {
   to: string;
   /** Of each character in the box, whether it is of the message that stood there before. */
   stood: boolean[];
+  /** Typed as the run that asks was being stopped (`Written.passing`). */
+  passing?: true;
 }
 const secrets = new Map<string, Secret>();
 /** The message set aside from the box of `key`, as it stood, until it is put back. */
@@ -42,6 +46,11 @@ export interface Written {
   message?: true;
   /** Not all of them is its answer: that is held back until the box is empty. */
   mixed?: true;
+  /**
+   * The run that asks is being stopped: what is new may be its answer still. Once the question has
+   * closed it is the person's to send or to clear (`letPass`).
+   */
+  passing?: true | undefined;
   /** Where what is new stands, when known: around it all is as it was. */
   at?: { from: number; to: number } | undefined;
   /** The words of the message that has just gone out of them. */
@@ -95,6 +104,7 @@ export function writeWords(key: string, words: string, how: Written): void {
   const other = message === true || (answers !== null && answers !== to);
   secrets.set(key, {
     to,
+    ...(how.passing && (!held || held.passing) && { passing: true as const }),
     stood:
       mixed || (message && !sure)
         ? Array.from({ length: words.length }, () => true)
@@ -110,6 +120,21 @@ export function writeWords(key: string, words: string, how: Written): void {
 
 /** The question the words of `key` are the secret answer to; null for any other words. */
 export const secretAnswerTo = (key: string): string | null => secretAt(key)?.to ?? null;
+
+/** Whether the words of `key` wait only for a run to have stopped. */
+export const isPassing = (key: string): boolean => secretAt(key)?.passing === true;
+/**
+ * That run has stopped, and its question closed: the words of `key` go where the person sends them,
+ * and are for this page alone until the box is empty. False where they weren't waiting for that.
+ */
+export function letPass(key: string): boolean {
+  const held = secretAt(key);
+  if (!held?.passing) return false;
+  // What stood there before is among them still.
+  if (held.stood.includes(true)) aside.delete(key);
+  secrets.delete(key);
+  return true;
+}
 
 /** The message set aside from the box of `key`; "" for none. */
 export const earlierWords = (key: string): string => aside.get(key) ?? "";

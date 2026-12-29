@@ -246,13 +246,22 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
       ...initialState.connection,
       status: "connected" as const,
       canManage,
+      retryTargets: true,
       ...MAC,
     };
     const html = renderToStaticMarkup(
       createElement(BridgeProvider, {
         bridge: {
           info: { kind: "desktop", version: "test", engine: true },
-          getState: () => ({ ...initialState, connection }),
+          getState: () => ({
+            ...initialState,
+            connection,
+            workMachines: [],
+            accounts: {
+              ...initialState.accounts,
+              bindings: [{ botId: "otto", provider: "codex", account: "codex:codex" }],
+            },
+          }),
           subscribe: () => () => {},
           send: async () => {},
           invoke: async () => undefined,
@@ -510,7 +519,7 @@ describe("each changed line, on the engine and on a gateway", () => {
     } as BotDeleteOutcome;
     const lines = resultView("Otto", answered, "this Mac")!.lines.map((line) => line.text);
     expect(lines).toEqual([
-      "Otto is no longer on this Mac.",
+      "Otto is no longer listed on this Mac.",
       "This Mac couldn't clear its task records.",
       "What is left has to be handled on this Mac.",
     ]);

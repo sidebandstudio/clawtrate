@@ -91,7 +91,7 @@ describe("unread dots (C7)", () => {
           bots: [{ id: "otto", name: "Otto" } as Bot],
           tasksByBot: { otto: [row, other] },
         };
-        selection = useSelection(state, false, true, visit);
+        selection = useSelection(state, false, visit);
         return null;
       }
       const row = { ...task(100), unreadMarker: opened };

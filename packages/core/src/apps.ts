@@ -119,7 +119,7 @@ export type AppOp =
 /** An app as the state lists it. */
 export interface AppSummary {
   id: string;
-  /** The bot that made it, or that the page it was saved from is of. */
+  /** The bot that made it or its page. Empty while the bot is gone. */
   botId: string;
   name: string;
   icon: AppIcon;
@@ -180,6 +180,7 @@ export interface AppChange {
   at: number;
   by: AppActor;
   op: AppOp["op"];
+  restored?: true;
   recordId: string;
   collection: string;
   /** The record in a few words, as it was then. */

@@ -1,0 +1,15 @@
+- region "Otto wants to search in Invoices. Needs approval.":
+  - heading "Otto wants to search in Invoices" [level=2]
+  - paragraph:
+    - code: ~/Documents
+  - group:
+    - text: Hide details
+    - code: Grep
+    - button "Copy request"
+    - term: Searches in
+    - definition: ~/Documents/Invoices
+    - term: Asked by
+    - definition: Otto
+  - button "Allow once"
+  - button "Always allow any folder"
+  - button "Don't allow"

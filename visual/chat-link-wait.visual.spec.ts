@@ -650,9 +650,7 @@ test("#103: a link to what waits that comes while a chat link waits opens what w
     (window as unknown as Window).clawtrateFixture.openLink("clawtrate://open"),
   );
   await expect(notice(page)).toHaveCount(0);
-  const card = page.getByTestId("transcript").getByTestId("service-card");
-  await expect(card).toBeInViewport();
-  await expect(card.locator(":focus")).toHaveCount(1);
+  await expect(page.getByTestId("rail-need")).toBeFocused();
   await connects(page, "studio");
   await expect(row(page, "Otto", "Studio")).toBeEnabled();
   await settle(page);

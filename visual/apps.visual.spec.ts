@@ -187,6 +187,64 @@ test.describe("Apps, what isn't in", () => {
     await other.close();
   });
 
+  async function twoRefusals(page: Page, sets = 1) {
+    await openFixture(page, ALONE("refused"));
+    await page.evaluate((count) => {
+      const key = Object.keys(localStorage).find((name) => name.endsWith(":write-waiting"))!;
+      const first = JSON.parse(localStorage.getItem(key)!);
+      const op = first.change.ops[0];
+      for (const [order, id] of ["write-waiting", "write-second"].entries()) {
+        const ops = Array.from({ length: count }, (_, i) => ({
+          ...op,
+          id: `sets-${order}-${i}`,
+          values: { ...op.values, reps: order ? 7 : 3 },
+        }));
+        localStorage.setItem(
+          key.replace("write-waiting", id),
+          JSON.stringify({ ...first, id, order, change: { ops } }),
+        );
+      }
+    }, sets);
+    await page.goto(`/?${ALONE("filled")}&theme=dark`);
+    const first = page.getByRole("group", { name: "2 entries not saved" });
+    await expect(first).toContainText("Reps 3");
+    return first;
+  }
+
+  for (const action of ["Try again", "Discard"]) {
+    test(`#7302: a double-click on ${action} leaves the next change for review`, async ({
+      page,
+    }) => {
+      const first = await twoRefusals(page);
+      await expect(first.getByRole("button", { name: "Try again" })).toBeEnabled();
+      await first.getByRole("button", { name: action }).dblclick();
+      const second = page.getByRole("group", { name: "1 entry not saved" });
+      await expect(second).toContainText("Reps 7");
+      expect(await sent(page)).toHaveLength(action === "Discard" ? 0 : 1);
+      await second.getByRole("button", { name: action }).click();
+      await expect(second).toHaveCount(0);
+      expect(await sent(page)).toHaveLength(action === "Discard" ? 0 : 2);
+    });
+  }
+
+  test("#7302: the buttons follow the whole comparison and the next one starts at the top", async ({
+    page,
+  }) => {
+    const first = await twoRefusals(page, 20);
+    const retry = first.getByRole("button", { name: "Try again" });
+    const discard = first.getByRole("button", { name: "Discard" });
+    await expect(retry).toBeEnabled();
+    await expect(retry).not.toBeInViewport();
+    await expect(discard).not.toBeInViewport();
+    await retry.scrollIntoViewIfNeeded();
+    await expect(retry).toBeInViewport();
+    await discard.click();
+    const second = page.getByRole("group", { name: "1 entry not saved" });
+    await expect(second).toContainText("Reps 7");
+    expect(await second.evaluate((bar) => bar.scrollTop)).toBe(0);
+    await expect(second.getByRole("button", { name: "Try again" })).not.toBeInViewport();
+  });
+
   test("#6634: a refused entry says why and Try again sends the set it kept", async ({ page }) => {
     await openFixture(page, ALONE("refused"));
     const bar = page.getByRole("group", { name: "1 entry not saved" });
@@ -267,10 +325,17 @@ test.describe("Apps, what isn't in", () => {
     expect(await sent(page)).toEqual([]);
   });
 
-  test("#6634: a reader of a shared chat cannot save its page as an app", async ({ page }) => {
+  test("#7032: a page in a chat isn't offered as an app, to who writes there or who only reads", async ({
+    page,
+  }) => {
     await openFixture(page, `scene=page-budget&${OTTO_DISK}&access=admin&panel=closed&apps=none`);
+    const sheet = page.getByTestId("interactive-page");
     const save = page.getByRole("button", { name: "Save as app" });
-    await expect(save).toBeVisible();
+    // The page has started and has something to set, which is when it would be offered.
+    const toggle = sheet.frameLocator("iframe").getByRole("switch", { name: BUDGET.toggle });
+    await toggle.check();
+    await expect(sheet.getByRole("button", { name: "Restart page" })).toBeVisible();
+    await expect(save).toHaveCount(0);
     await page.evaluate(() => {
       const { clawtrateFixture } = window as unknown as {
         clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
@@ -286,10 +351,10 @@ test.describe("Apps, what isn't in", () => {
       }));
     });
     await expect(save).toHaveCount(0);
-    await expect(page.getByTestId("interactive-page")).toBeVisible();
+    await expect(toggle).toBeChecked();
   });
 
-  test("#6634: a page with a control is saved as an app with what is set on it", async ({
+  test("#7032: a page saved as an app earlier opens with what was set on it, and keeps a change", async ({
     page,
   }) => {
     await openFixture(page, `${CHAT}&scene=page-budget&apps=none`.replace("scene=main&", ""));
@@ -297,7 +362,24 @@ test.describe("Apps, what isn't in", () => {
     await sheet.frameLocator("iframe").getByRole("switch", { name: BUDGET.toggle }).check();
     await expect(sheet.frameLocator("iframe").locator("#left")).toHaveText(BUDGET.left.on);
     await expect(page).toHaveScreenshot("app-from-page-dark-1440.png");
-    await sheet.getByRole("button", { name: "Save as app" }).click();
+    // No screen offers it, so the command itself makes the page an app.
+    await page.evaluate(async () => {
+      const { clawtrateFixture: bridge } = window as unknown as {
+        clawtrateFixture: ClawtrateBridge;
+      };
+      const { connection, transcripts } = bridge.getState();
+      const { gatewayId, target } = connection;
+      for (const [key, { items }] of Object.entries(transcripts))
+        for (const { artifactId, mimeType } of items.flatMap((item) => item.files ?? []))
+          if (artifactId && mimeType === "application/vnd.clawtrate.page")
+            await bridge.invoke({
+              type: "savePageAsApp",
+              key,
+              artifactId,
+              values: [["deposit", "on"]],
+              stamp: { gatewayId, target },
+            });
+    });
     const card = page.getByTestId("app-card");
     await expect(card.getByText("In Apps")).toBeVisible();
     await expect(sheet).toHaveCount(0);

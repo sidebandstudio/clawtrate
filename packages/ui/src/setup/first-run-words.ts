@@ -129,6 +129,7 @@ export const FIRST_RUN_WORDS = {
   updateYourself: (name: string, version: string) =>
     `Clawtrate can't update this copy of ${name}. Update it to version ${version} the way you installed it, then press Check again.`,
   ready: "Ready",
+  needsPlan: "Needs a paid plan",
   setUp: "Set up",
   signIn: "Sign in",
   checkAgain: "Check again",
@@ -193,6 +194,12 @@ export const FIRST_RUN_WORDS = {
   stopUnconfirmed: "Sign-in may still be running.",
   stopUnconfirmedLine: "Couldn't confirm that it stopped, so check again or cancel it again.",
   signInDidnt: "Sign-in didn't finish.",
+  /** Under that, after the person's own Cancel. */
+  youCancelledIt: "You cancelled it.",
+  /** On home, after Skip for now: the same as the page says, by the program's name. */
+  stoppingFor: (name: string) => `Stopping ${name}'s sign-in…`,
+  mayStillRunFor: (name: string) => `${name}'s sign-in may still be running.`,
+  youCancelled: (name: string) => `You cancelled ${name}'s sign-in.`,
   /** One the page itself starts: Try again opens the sign-in for `account`. */
   signInDidntOpens: (account: string) =>
     `Try again. Your browser opens a page where you sign in with your ${account}.`,
@@ -243,6 +250,8 @@ export const FIRST_RUN_WORDS = {
   again: "What your bots run on",
   done: "Done",
   skip: "Skip for now",
+  /** Home's button after Skip for now, while a sign-in waits. */
+  resume: "Resume",
   set: "You're set.",
   start: "Set up your first bot",
 };
@@ -254,6 +263,13 @@ export const FIRST_RUN_WORDS = {
 export function toSetUp(agent: EngineAgentKind, where?: string): string {
   return `${AGENT_FACTS[agent].needs}.${where === undefined ? "" : ` ${FIRST_RUN_WORDS.notHere(where)}`}`;
 }
+
+/** An open row's step, with what `toSetUp` said before for the one that needs a paid plan. */
+export const stepLine = (agent: EngineAgentKind, n: number): string =>
+  `${FIRST_RUN_WORDS.step(n)}${agent === "claude" ? ` · ${AGENT_FACTS.claude.needs}` : ""}`;
+
+/** Under Claude Code's sign-in that waits or didn't finish, beside Codex's row: the way without one. */
+export const NO_PAID_PLAN = `No paid Claude plan? Codex ${AGENT_FACTS.codex.needs.replace("Works", "works")}.`;
 
 /** Before the code of a sign-in that has one: whose page it goes in. */
 export const DEVICE_START: Partial<Record<EngineAgentKind, string>> = {

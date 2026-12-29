@@ -6,6 +6,7 @@
 import {
   defaultAvatar,
   randomId,
+  type AccountsState,
   type GatewayStamp,
   type AgentInstallEnd,
   type AgentSignInStart,
@@ -16,7 +17,15 @@ import {
   type InstallStep,
   type SignInAccount,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
 import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { ENGINE_AGENT_LOGOS } from "../agent-logos.ts";
@@ -27,6 +36,8 @@ import { foundByProduct, type ChosenNote, type Found } from "../import/run.ts";
 import { BRING_WORDS as B, foundWords } from "../import/words.ts";
 import { useBridge, useClawtrateSelector, shallowEqual } from "../bridge.tsx";
 import { providerName } from "../bots/runs-on-words.ts";
+import { useUsedUpClock } from "../bots/used-up-clock.ts";
+import { firstAnswer } from "./first-answer.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { CommandText } from "../CommandText.tsx";
@@ -38,7 +49,9 @@ import {
   DEVICE_START,
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
+  NO_PAID_PLAN,
   SIGN_IN_ACCOUNTS,
+  stepLine,
   toSetUp,
 } from "./first-run-words.ts";
 import { anotherRuns, sameComputer, shownAttempt, useLocalStops } from "./local-sign-in-stop.ts";
@@ -68,6 +81,15 @@ interface Done {
   signInLine?: string | undefined;
   /** The sign-in's own mark, from its start's answer, where the engine gives one. */
   attempt?: string | undefined;
+  /** The connection's hello as it started: on a later one, only the engine's row says it runs. */
+  hello?: number;
+  /**
+   * The person's Cancel of the sign-in of that press: its mark, once known, and the mark of the last
+   * end before it.
+   */
+  cancelled?:
+    | { press: number; id: string | undefined; before: EngineAgent["lastSignInId"] }
+    | undefined;
   command?: boolean;
   /** Use free models was pressed and not answered yet, or why it was refused. */
   freeModels?: "pending" | { line: string | undefined } | undefined;
@@ -226,7 +248,10 @@ const subscriptionRow = (row: EngineAgent, account: GatewayAccount): EngineAgent
  */
 const ownRow = (row: EngineAgent, account: GatewayAccount): EngineAgent => ({
   ...subscriptionRow(row, account),
-  state: account.ownSignIn === "ready" ? "ready" : "not-signed-in",
+  state:
+    account.ownSignIn === "needs-plan" || account.ownSignIn === "ready"
+      ? account.ownSignIn
+      : "not-signed-in",
   lookedAt: account.ownLookedAt ?? null,
 });
 
@@ -558,6 +583,7 @@ export function AwaySignIn({
   checkAgain,
   profileId,
   step = 2,
+  instead,
 }: {
   repair?: RunRepair | undefined;
   row: EngineAgent;
@@ -572,6 +598,8 @@ export function AwaySignIn({
   profileId?: string;
   /** Its step's number; null on a card of its own. */
   step?: number | null;
+  /** While it waits and once it didn't finish: another agent for who can't sign in here. */
+  instead?: ReactNode;
 }) {
   const bridge = useBridge();
   const { agent } = row;
@@ -822,6 +850,7 @@ export function AwaySignIn({
         title={W.signInDidnt}
         line={why ?? (profileId === undefined ? signInDidntLine(row) : W.signInDidntNamedLine)}
       >
+        {instead}
         <div className="fr-acts">
           <Button
             primary={primary}
@@ -924,6 +953,7 @@ export function AwaySignIn({
             </button>
           </form>
         )}
+        {instead}
         <div className="fr-acts">
           {waiting(held.sent ? W.waitingFor(facts.name) : W.waitingForCode)}
         </div>
@@ -1281,6 +1311,50 @@ export function setUpUnderWay(
   };
 }
 
+/** A sign-in on home after Skip for now: how it stands, by its program's name, and Cancel. */
+function HomeSignIn({
+  name,
+  says,
+  waits,
+  attempt,
+  busy,
+  onCancel,
+}: {
+  name: string;
+  says: string;
+  waits: boolean;
+  /** The sign-in its Cancel is of: another one's is another button. */
+  attempt: string | undefined;
+  /** Its Cancel is asked and not answered yet. */
+  busy: boolean;
+  /** None once it is over. */
+  onCancel: (() => void) | undefined;
+}) {
+  const said = useRef<HTMLSpanElement>(null);
+  return (
+    <div className="fr-acts" role="group" aria-label={name} data-testid="home-sign-in">
+      <span ref={said} className="fr-state" role="status" tabIndex={-1}>
+        {waits && <i className="fr-dot" data-tone="wait" />}
+        {says}
+      </span>
+      {onCancel && (
+        <Button
+          key={attempt}
+          primary={false}
+          disabled={busy}
+          onClick={() => {
+            // Cancel goes with the wait: the keyboard stays on what became of it.
+            said.current?.focus();
+            onCancel();
+          }}
+        >
+          {W.cancel}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 type RunRepair = {
   account: GatewayAccount;
   status: EngineAgent["state"];
@@ -1297,6 +1371,7 @@ export function FirstRun({
   repair,
   agents: given,
   accounts,
+  firstAccounts = null,
   computer,
   away = false,
   hello = 0,
@@ -1310,12 +1385,15 @@ export function FirstRun({
   onChooseFolder,
   folderNote = null,
   gateway = false,
+  home,
   onStart,
   onClose,
 }: {
   repair?: RunRepair;
   agents: readonly EngineAgent[];
   accounts: readonly GatewayAccount[];
+  /** The accounts and model list read on this connection, before opening New bot. */
+  firstAccounts?: AccountsState | null;
   /** Where the bots run, as the app says it: "this Mac", "this PC", or the computer's name. */
   computer: string;
   /** The bots run on another computer (a paired app): sign-ins go by code. */
@@ -1345,6 +1423,11 @@ export function FirstRun({
   folderNote?: ChosenNote | null;
   /** The install connected to an OpenClaw gateway: its first launch on the engine. */
   gateway?: boolean;
+  /**
+   * Skipped: the page is out of sight, and its sign-ins that wait on this computer show on home,
+   * in `slot`. `onWaiting` hears whether any does.
+   */
+  home?: { slot: HTMLElement | null; onWaiting: (waiting: boolean) => void } | undefined;
   onStart: () => void;
   onClose: () => void;
 }) {
@@ -1382,7 +1465,8 @@ export function FirstRun({
   const openCode = given.find((each) => each.agent === "opencode");
   const freeNow = openCode?.state === "looking" ? offersFree : given.some(canOfferFree);
   if (freeNow !== offersFree) setOffersFree(freeNow);
-  const [more, setMore] = useState(false);
+  // Opened at the row of an agent that isn't there: unfolded.
+  const [more, setMore] = useState(() => opened !== null && folded.includes(opened));
   /** While the folded rows go, after More agents closed. */
   const [closing, setClosing] = useState(false);
   const toggleMore = () => {
@@ -1393,9 +1477,25 @@ export function FirstRun({
     setClosing(true);
     window.setTimeout(() => setClosing(false), FOLD_CLOSE_MS);
   };
-  const agents = [...given].sort(
-    (a, b) => place(a.agent) - place(b.agent) || ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent),
-  );
+  // Opened at an agent's row: that row in view, however many stand above it.
+  const rows = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (opened !== null)
+      rows.current
+        ?.querySelector(`[data-agent="${opened}"]`)
+        ?.scrollIntoView?.({ block: "nearest" });
+  }, [opened]);
+  // An earlier engine can report the missing plan on the default account alone.
+  const agents = given
+    .map((row): EngineAgent =>
+      row.state === "ready" &&
+      accounts.some((each) => each.id === `${row.agent}:${row.agent}` && each.namesNoPaidPlan)
+        ? { ...row, state: "needs-plan" }
+        : row,
+    )
+    .sort(
+      (a, b) => place(a.agent) - place(b.agent) || ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent),
+    );
   /** After Set up both: the rows still to open, in order. */
   const [queue, setQueue] = useState<EngineAgentKind[]>([]);
   const [done, setDone] = useState<Partial<Record<EngineAgentKind, Done>>>({});
@@ -1429,13 +1529,21 @@ export function FirstRun({
     // running ending. One that gives none: its end is once it was seen running.
     else if (was === "running" && !each.signingIn && each.lastSignInId === undefined)
       mark(each.agent, { signIn: undefined });
+    // An engine that started again meanwhile kept neither the sign-in nor its end.
+    else if (
+      (was === "started" || was === "running") &&
+      !each.signingIn &&
+      done[each.agent]?.hello !== hello
+    )
+      mark(each.agent, { signIn: undefined, attempt: undefined });
     const press = done[each.agent];
     const followed = press && followSetUp(each, press);
     if (followed !== undefined && followed !== press) mark(each.agent, followed);
   }
-  // An open row that is Ready closes; after Set up both, the next one opens at its step.
-  if (open !== null && isReady(find(open))) {
-    setOpen(queue.find((each) => each !== open && !isReady(find(each))) ?? null);
+  // Signing in can finish without a paid plan. Continue with the next program in either case.
+  const doneHere = (row: EngineAgent | undefined) => isReady(row) || row?.state === "needs-plan";
+  if (open !== null && doneHere(find(open))) {
+    setOpen(queue.find((each) => each !== open && !doneHere(find(each))) ?? null);
     setQueue(queue.filter((each) => each !== open));
   }
 
@@ -1465,22 +1573,48 @@ export function FirstRun({
   /** Its sign-in goes by code: on another computer, where this one can't reach it, or always. */
   const byCode = (agent: EngineAgentKind) =>
     away || find(agent)?.signedOutBecause === "unreachable" || find(agent)?.signsInBy === "code";
+  /** A sign-in on this computer that waits: one the page started, or one the engine shows. */
+  const waitsHere = (row: EngineAgent) => {
+    const was = done[row.agent]?.signIn;
+    return (
+      !byCode(row.agent) &&
+      !doneHere(row) &&
+      (row.signingIn || was === "pending" || was === "started" || was === "running")
+    );
+  };
+  /** The person's own Cancel ended the last one, and nothing has ended or waits since. */
+  const cancelledHere = (row: EngineAgent) => {
+    const own = done[row.agent]?.cancelled;
+    if (own === undefined || row.lastSignInId === undefined) return false;
+    if (stops.of(row.agent) || waitsHere(row) || doneHere(row)) return false;
+    return own.id !== undefined && row.lastSignInId === own.id
+      ? row.lastSignIn === "not-finished"
+      : row.lastSignInId === own.before;
+  };
   const signIn = (agent: EngineAgentKind) => {
     if (starting.current.has(agent) || (repair && !repair.current())) return;
     setOpen(agent);
     // Where the engine starts no sign-in, the open row says to sign in inside the program.
-    if (!startsSignIn(find(agent)) || stops.of(agent)) return;
+    const row = find(agent);
+    if (!row || !startsSignIn(row) || stops.of(agent)) return;
     if (byCode(agent)) return mark(agent, { awayPress: (done[agent]?.awayPress ?? 0) + 1 });
+    // One waits already: the open row shows it, with its Cancel.
+    if (waitsHere(row)) return;
     // Named here where the engine takes a name, so Cancel can say which one also before it answers.
-    const attempt = find(agent)?.signingInId === undefined ? undefined : randomId();
-    mark(agent, { signIn: "pending", attempt });
+    const attempt = row.signingInId === undefined ? undefined : randomId();
+    mark(agent, { signIn: "pending", attempt, hello, cancelled: undefined });
     const press = (signIns.current[agent] = (signIns.current[agent] ?? 0) + 1);
     const asked = bridge.invoke({ type: "signInAgent", agent, ...(attempt && { attempt }) });
     starting.current.set(agent, asked);
     asked.then(
       (start) => {
-        // An answer to a press before the last, or one cancelled, does nothing.
-        if (signIns.current[agent] !== press) return;
+        // An answer to a press before the last, or one cancelled, does nothing but name that one.
+        if (signIns.current[agent] !== press)
+          return setDone((was) => {
+            const own = was[agent]?.cancelled;
+            if (own?.press !== press || start.result !== "started") return was;
+            return { ...was, [agent]: { ...was[agent], cancelled: { ...own, id: start.id } } };
+          });
         starting.current.delete(agent);
         const id = start.result === "started" ? start.id : undefined;
         // Ended before its answer came: nothing waits for it.
@@ -1510,10 +1644,16 @@ export function FirstRun({
     const row = find(agent);
     // Never another computer's: the page can be a moment behind.
     if (!row || (stamp && !sameComputer(stamp, bridge.getState().connection))) return;
-    stops.cancel(row, shownAttempt(row, done[agent]), starting.current.get(agent));
+    const id = shownAttempt(row, done[agent]);
+    const press = signIns.current[agent] ?? 0;
+    // Pressed again, it is still of the first one.
+    const cancelled = stops.of(agent)
+      ? done[agent]?.cancelled
+      : { press, id, before: row.lastSignInId };
+    stops.cancel(row, id, starting.current.get(agent));
     starting.current.delete(agent);
-    signIns.current[agent] = (signIns.current[agent] ?? 0) + 1;
-    mark(agent, { signIn: undefined, attempt: undefined });
+    signIns.current[agent] = press + 1;
+    mark(agent, { signIn: undefined, attempt: undefined, cancelled });
   };
   const chooseFreeModels = (agent: EngineAgentKind) => {
     mark(agent, { freeModels: "pending" });
@@ -1550,7 +1690,7 @@ export function FirstRun({
 
   // One that can run a bot: ready, or one set up by hand that is there with nothing said of its
   // sign-in, which its row shows as Installed. One with only free models needs them chosen first.
-  const ready = agents.some(
+  const usable = agents.filter(
     (each) =>
       isReady(each) ||
       (BY_HAND.includes(each.agent) &&
@@ -1558,12 +1698,17 @@ export function FirstRun({
         each.freeModels === undefined &&
         !isOff(each)),
   );
+  const set = usable.length > 0;
+  // One that named no paid plan holds nobody back: Claude Code doesn't always name one, and only a
+  // run tells. Nothing says that all is set then.
+  const ready = set || agents.some((each) => each.state === "needs-plan" && !isOff(each));
+  const now = useUsedUpClock(accounts);
   // One is ready: a look at the others later says nothing of setting one up.
   if (ready && settingUp) setSettingUp(false);
   /** The one white button before one is Ready: the open row's step, else the first row's. */
   const lead = ready
     ? null
-    : (open ?? listed.find((each) => each.state !== "looking" && each.state !== "ready")?.agent);
+    : (open ?? listed.find((each) => each.state !== "looking" && !doneHere(each))?.agent);
 
   // Bring your bots over: shown when bots are found; also when OpenClaw there has none, on a
   // machine's ready page or with Choose folder on this Mac. It opens once one agent is ready.
@@ -1754,6 +1899,11 @@ export function FirstRun({
       mine.signIn === "started" ||
       mine.signIn === "running";
     const stop = stops.of(agent);
+    // Only beside a Codex a person can use here: this page has its row.
+    const codex = find("codex");
+    const instead = agent === "claude" && codex !== undefined && !isOff(codex) && (
+      <p className="fr-line">{NO_PAID_PLAN}</p>
+    );
     let second: ReactNode;
     if (row.freeModels !== undefined) {
       const refused = typeof mine.freeModels === "object" && mine.freeModels.line;
@@ -1819,12 +1969,14 @@ export function FirstRun({
           repair={repair}
           pressed={mine.awayPress ?? 0}
           onTaken={() => mark(agent, { awayPress: 0 })}
+          instead={instead}
           checkAgain={() => checkAgain(agent)}
         />
       );
     else if (waiting)
       second = (
         <Step n={2} at="now" title={W.signingIn(facts.name)} line={W.signingInLine}>
+          {instead}
           <div className="fr-acts">
             <span className="fr-state" role="status">
               <i className="fr-dot" data-tone="wait" />
@@ -1858,8 +2010,13 @@ export function FirstRun({
           n={2}
           at="now"
           title={W.signInDidnt}
-          line={(mine.signIn === "failed" && mine.signInLine) || signInDidntLine(row)}
+          line={
+            cancelledHere(row)
+              ? W.youCancelledIt
+              : (mine.signIn === "failed" && mine.signInLine) || signInDidntLine(row)
+          }
         >
+          {instead}
           <div className="fr-acts">
             <Button primary={primary} onClick={() => signIn(agent)}>
               {row.signsInBy === undefined ? W.signIn : W.tryAgain}
@@ -1987,12 +2144,14 @@ export function FirstRun({
       !installs(row) &&
       !row.installUnfinished &&
       mine.install === undefined;
-    const isOpen = open === agent && !isReady(row) && state !== "looking" && !idle;
+    // Keep the open row for a retry, but an unfinished check cannot confirm installation.
+    const isOpen =
+      open === agent && !isReady(row) && state !== "looking" && state !== "unchecked" && !idle;
     const step = row.state === "not-found" ? 1 : 2;
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
-    else if (isOpen) line = W.step(step);
+    else if (isOpen) line = stepLine(agent, step);
     else if (isReady(row)) {
       line = row.freeModels === "chosen" ? W.usesFreeModels : plan(agent);
       end = (
@@ -2033,7 +2192,7 @@ export function FirstRun({
         </Button>
       );
     } else {
-      line = W.unchecked(facts.name);
+      line = state === "needs-plan" ? W.needsPlan : W.unchecked(facts.name);
       end = (
         <Button primary={lead === agent} onClick={() => checkAgain(agent)}>
           {W.checkAgain}
@@ -2054,6 +2213,55 @@ export function FirstRun({
       </li>
     );
   };
+
+  /** On home: one that waits, or whose Cancel the engine hasn't confirmed. */
+  const onHome = (row: EngineAgent) =>
+    waitsHere(row) || (!byCode(row.agent) && !doneHere(row) && stops.of(row.agent) !== undefined);
+  const waitingRow = agents.find(onHome);
+  const waitsOnHome = home !== undefined && waitingRow !== undefined;
+  const onWaiting = home?.onWaiting;
+  useLayoutEffect(() => onWaiting?.(waitsOnHome), [onWaiting, waitsOnHome]);
+  // Resume shows the sign-in that waits, also one the page was not open for.
+  if (waitsOnHome && !agents.some((row) => row.agent === open && onHome(row)))
+    setOpen(waitingRow.agent);
+  if (home !== undefined)
+    return (
+      home.slot &&
+      createPortal(
+        agents.flatMap((row) => {
+          const stop = stops.of(row.agent);
+          const waits = onHome(row);
+          if (!waits && !cancelledHere(row)) return [];
+          const { name } = AGENT_FACTS[row.agent];
+          return [
+            <HomeSignIn
+              key={row.agent}
+              name={name}
+              says={
+                !waits
+                  ? W.youCancelled(name)
+                  : stop === undefined
+                    ? W.waitingFor(name)
+                    : stop.pending
+                      ? W.stoppingFor(name)
+                      : W.mayStillRunFor(name)
+              }
+              waits={waits}
+              attempt={
+                row.signingInId === undefined
+                  ? undefined
+                  : stop
+                    ? stop.attempt
+                    : shownAttempt(row, done[row.agent])
+              }
+              busy={stop?.pending === true}
+              onCancel={waits ? () => cancel(row.agent) : undefined}
+            />,
+          ];
+        }),
+        home.slot,
+      )
+    );
 
   // A failed run opens just its plan over the task. The agent's cached Ready can predate
   // that failure. Only the check belonging to this opening can expose the sign-in step.
@@ -2090,11 +2298,13 @@ export function FirstRun({
               <p className="fr-grow fr-line" role="status">
                 {status === "looking"
                   ? W.checking(name)
-                  : status === "ready"
-                    ? W.ready
-                    : signedOut
-                      ? W.notSignedIn
-                      : W.unchecked(name)}
+                  : status === "needs-plan"
+                    ? W.needsPlan
+                    : status === "ready"
+                      ? W.ready
+                      : signedOut
+                        ? W.notSignedIn
+                        : W.unchecked(name)}
               </p>
               {status !== "looking" && status !== "ready" && (
                 <Button primary onClick={repair.checkAgain}>
@@ -2153,6 +2363,11 @@ export function FirstRun({
                   ? W.leadFree
                   : W.lead
             }
+            answer={
+              first && !fromNewBot && !agents.some((row) => row.state === "looking")
+                ? firstAnswer(usable, computer, firstAccounts, now)
+                : null
+            }
             gateway={gateway}
           />
         )}
@@ -2165,7 +2380,7 @@ export function FirstRun({
             </Button>
           )}
         </div>
-        <ul className="fr-card">
+        <ul className="fr-card" ref={rows}>
           {listed.map((row) => rowOf(row))}
           {tucked.length > 0 && (
             <li className="fr-more" data-testid="more-agents">
@@ -2184,7 +2399,7 @@ export function FirstRun({
         </ul>
         {bring}
         <div className="fr-foot">
-          {!first ? null : bringLeads ? null : ready ? (
+          {!first ? null : bringLeads ? null : set ? (
             <p className="fr-line">{W.set}</p>
           ) : (
             <button type="button" className="fr-quiet" onClick={onClose}>

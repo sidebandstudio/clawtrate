@@ -1610,7 +1610,7 @@ for (const theme of ["dark", "light"] as const) {
           sheet.getByRole("heading", { name: "Remove Clawtrate from mac-mini?" }),
         ).toBeVisible();
         await expect(sheet.locator("#machine-remove-line")).toHaveText(
-          "Clawtrate stops there and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
+          "Clawtrate and its bots stop there, including any bot that's working, and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
         );
         await picture(page, name("away-remove"));
         await sheet.getByRole("button", { name: "Remove", exact: true }).click();
@@ -2060,7 +2060,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(field).toBeFocused();
       await expect(card(page)).toHaveCount(0);
 
+      // The words aren't saved: it asks first, also with the computer gone, starting on the answer
+      // that keeps them, which goes back to where the person was.
+      await page.keyboard.press("Escape");
+      await expect(editor.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("Water the plants");
       await editor.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(editor.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await editor.getByRole("button", { name: "Discard" }).click();
       await expect(editor).toHaveCount(0);
       await expect(card(page)).toBeInViewport({ ratio: 1 });
       expect(await calls(page)).toEqual([]);
@@ -2547,7 +2556,7 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
     await expect(sheet.getByRole("button", { name: "Try again" })).toHaveCount(0);
     await expect(sheet.getByRole("alert")).toHaveCount(0);
     await expect(sheet.locator("#machine-remove-line")).toHaveText(
-      "Clawtrate stops there and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
+      "Clawtrate and its bots stop there, including any bot that's working, and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
     );
     expect(await calls(page)).toHaveLength(1);
     await remove.click();

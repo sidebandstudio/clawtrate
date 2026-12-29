@@ -46,12 +46,21 @@ export const worksFreeLine = (computer: string | undefined): string =>
     computer && computer !== "this computer" ? computer : "the computer this bot runs on"
   } without checking with you.`;
 
+/** First setup keeps the chosen permission in sight over Create. */
+export const FIRST_PERMISSION = {
+  full: "This bot can change or delete files and run commands without asking.",
+  ask: "This bot asks before it changes files or runs commands.",
+} as const;
+
 /**
  * What a bot on `agent` asks about while Ask before changes is on. `isNew`: it isn't made yet. With
  * no agent given, only what every agent asks about.
  */
 export const askFirstLine = (name: string, agent?: string | null, isNew = false): string =>
   `${name} asks you before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
+/** After it, where the bot's apps are and it changes their entries with no card. */
+export const APPS_UNASKED =
+  "It can change entries in its apps without asking. You can undo that under What changed.";
 /** The same line with the switch off. */
 export const neverAsksLine = (name: string): string =>
   `${name} can change or delete files and run commands without checking with you.`;
@@ -469,6 +478,15 @@ export const canAnswer = (account: GatewayAccount, computer: string): boolean =>
   mayAnswer(account, computer) && !account.neverSignedIn && !account.homeChanged;
 
 /**
+ * The accounts with a paid plan named, then those without one (`namesNoPaidPlan`). Those can still
+ * be chosen, as Claude Code doesn't always name a plan somebody pays for, and only a run tells.
+ */
+const planNamedFirst = (list: readonly GatewayAccount[]): GatewayAccount[] => [
+  ...list.filter((each) => !each.namesNoPaidPlan),
+  ...list.filter((each) => each.namesNoPaidPlan),
+];
+
+/**
  * The plan New bot starts on. The last bot's agent says which agent, else the first Claude or
  * ChatGPT plan that can answer does. On that agent it is the one Providers says new bots start on,
  * while it can answer and isn't used up, else that bot's own or that plan. Null when none can
@@ -483,7 +501,9 @@ export function startingPlan(
   const usedUp = ({ out }: GatewayAccount) =>
     out !== undefined && (out.until === null || out.until > now);
   const last = accounts.accounts.find((each) => each.id === accounts.bindings.at(-1)?.account);
-  const plan = accounts.accounts.find((each) => readyPlan(each, computer) && answers(each));
+  const plan = planNamedFirst(accounts.accounts).find(
+    (each) => readyPlan(each, computer) && answers(each),
+  );
   for (const from of [last, plan]) {
     if (from === undefined) continue;
     const marked = accounts.accounts.find(
@@ -556,6 +576,9 @@ export function defaultAccount(accounts: AccountsState): string | null {
   const at = primary.lastIndexOf("@");
   return at > 0 ? primary.slice(at + 1) : null;
 }
+
+/** The programs that run a bot with no model chosen (`CHOICE_REQUIRED` in the engine's frames). */
+export const PICKS_ITS_MODEL: ReadonlySet<string | null> = new Set(["claude", "codex"]);
 
 /** The models the gateway lists for a provider. */
 export function modelsOf(accounts: AccountsState, provider: string) {
@@ -656,13 +679,57 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
       return { account, model: openCodeStart(account, rows, pick) };
     return starts ? { account, model: starts } : null;
   };
-  const preferred = withModel(eligible.find((account) => account.id === named));
+  const start = eligible.find((account) => account.id === named);
+  const preferred = signedIn || !start?.namesNoPaidPlan ? withModel(start) : null;
   if (preferred || signedIn) return preferred;
-  for (const account of eligible) {
+  for (const account of planNamedFirst(eligible)) {
     const choice = withModel(account);
     if (choice) return choice;
   }
   return null;
+}
+
+/**
+ * The first agent page previews the same choice as New bot. A subscription the person chose, or
+ * one shown while they typed, stays chosen even if it can no longer answer. Without one, start
+ * on a signed-in plan or the only usable account. With several others the person chooses.
+ */
+export function firstBotStart(
+  accounts: AccountsState | null,
+  computer: string,
+  clock: number,
+  {
+    engine = true,
+    signedIn = null,
+    kept = null,
+    gone = false,
+  }: {
+    engine?: boolean;
+    signedIn?: string | null;
+    kept?: string | null;
+    gone?: boolean;
+  } = {},
+) {
+  const candidates =
+    accounts?.accounts.filter((account) => firstBotModel(accounts, account.id)) ?? [];
+  const starting =
+    kept ??
+    (accounts && engine && signedIn === null && !gone
+      ? startingPlan(accounts, computer, clock)
+      : null);
+  const startsOn =
+    kept !== null ||
+    candidates.some((each) => each.id === starting) ||
+    awaitsLook(
+      accounts?.accounts.find((each) => each.id === starting),
+      computer,
+    );
+  const firstPick = signedIn ?? (startsOn ? starting : null);
+  const firstChoice =
+    accounts && !gone && (firstPick !== null || candidates.length <= 1)
+      ? firstBotModel(accounts, firstPick)
+      : null;
+  return { candidates, starting, firstPick, firstChoice };
 }
 
 /**

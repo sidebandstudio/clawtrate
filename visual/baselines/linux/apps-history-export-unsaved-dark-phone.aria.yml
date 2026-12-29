@@ -6,7 +6,7 @@
   - button "More for Workouts"
   - iframe
   - group "1 entry not saved":
-    - status: 1 entry not saved This set changed on another device.
+    - status: 1 entry not saved Add to Sets · Exercise Squat · Weight in kg 102.5 · Reps 3 · Date Nov 16 This set changed on another device.
     - button "Discard"
     - button "Try again"
   - status
@@ -14,9 +14,9 @@
     - heading "Export" [level=2]
     - button "Back"
     - status: 1 change on this device isn’t saved yet, so it may be missing from the file.
-    - strong: Workouts
-    - text: Whole app and entries
-    - button "Save JSON"
-    - strong: Sets
-    - button "Save CSV"
+    - strong: Whole app and entries
+    - text: Workouts
+    - button "Save JSON Whole app and entries Workouts": Save JSON
+    - strong: Entries in Sets
+    - button "Save CSV Entries in Sets": Save CSV
 - status

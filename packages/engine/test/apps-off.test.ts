@@ -11,6 +11,7 @@ import { APPS_OFF, APPS_OFF_TEXT, appsAskedOff, appsDefines } from "../src/apps/
 import { ENGINE_PROTOCOL, startEngine, TOOLS_RULES } from "../src/index.ts";
 import { HAS_APPS } from "../src/move.ts";
 import { APP_TOOLS } from "../src/tools/apps.ts";
+import { deleteCard } from "../src/tools/asked-bots.ts";
 import { TOOLS_RULES_ELSEWHERE, TOOLS_RULES_SENDING } from "../src/tools/index.ts";
 import { NOT_ELSEWHERE, TOOLS } from "../src/tools/server.ts";
 import { withRepliedPage } from "../src/turns/quotes.ts";
@@ -156,13 +157,28 @@ describe("an engine packaged with apps off", () => {
   it("deletes a bot that has an app, and says why one can't move without a word of apps", async () => {
     const s = await appSetUp();
     const appId = s.make();
+    s.ok("app.save", { appId });
     expect(HAS_APPS).not.toMatch(/\bapps?\b/i);
     expect(s.record().view((state) => state.hasApps("pip"))).toBe(true);
     await s.settled("bot.remove", { botId: "pip" });
     expect(s.record().view((state) => state.bot("pip")?.status)).toBe("removed");
-    // Put back, it has its app again: only deleting the bot for good takes that.
+    expect(s.shell().apps).toMatchObject([{ id: appId, botId: "" }]);
     await s.settled("bot.restore", { botId: "pip" });
     expect(s.shell().apps).toMatchObject([{ id: appId }]);
+  });
+});
+
+describe("#7014: a bot's card before it deletes another", () => {
+  it("#7014: says nothing of the apps that bot made while apps are off", async () => {
+    const s = await appSetUp();
+    s.ok("app.save", { appId: s.make() });
+    const record = s.record();
+    const card = deleteCard(
+      { record },
+      record.view((state) => state.bot("pip"))!,
+    );
+    expect(card.whole).toContain("What goes");
+    expect(card.whole).not.toMatch(/\bapps?\b/i);
   });
 });
 

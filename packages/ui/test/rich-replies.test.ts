@@ -101,7 +101,7 @@ describe("Files named in a bot's words", () => {
         const html = draw("[Open draft](" + url + ")", reply);
         expect(html).not.toMatch(/href=|<button|token=secret/);
         expect(html).toContain(
-          `<p>Open draft <span class="md-code-run">(<code>${shown}</code>)</span></p>`,
+          `<p>Open draft<span data-counted=""> </span><span class="md-code-run"><span data-counted="">(<code>${shown}</code>)</span></span></p>`,
         );
       }
     }
@@ -136,19 +136,19 @@ describe("Files named in a bot's words", () => {
       // Keeping the line number when the label names only the file, and keeping a distinct file name.
       [
         "[src/router/config.ts](src/router/config.ts#L42)",
-        '<p>src/router/config.ts <span class="md-code-run">(<code>src/router/config.ts:42</code>)</span></p>',
+        '<p>src/router/config.ts<span data-counted=""> </span><span class="md-code-run"><span data-counted="">(<code>src/router/config.ts:42</code>)</span></span></p>',
       ],
       [
         "[my-config.ts](config.ts)",
-        '<p>my-config.ts <span class="md-code-run">(<code>config.ts</code>)</span></p>',
+        '<p>my-config.ts<span data-counted=""> </span><span class="md-code-run"><span data-counted="">(<code>config.ts</code>)</span></span></p>',
       ],
       [
         "[](src/router/config.ts#L42)",
-        '<p><span class="md-code-run"><code>src/router/config.ts:42</code></span></p>',
+        '<p><span class="md-code-run"><code data-counted="">src/router/config.ts:42</code></span></p>',
       ],
       [
         "See [the router config](src/router/config.ts#L42).",
-        '<p>See the router config <span class="md-code-run">(<code>src/router/config.ts:42</code>).</span></p>',
+        '<p>See the router config<span data-counted=""> </span><span class="md-code-run"><span data-counted="">(<code>src/router/config.ts:42</code>)</span>.</span></p>',
       ],
     ] as const) {
       expect(draw(markdown), markdown).toBe(
@@ -177,7 +177,7 @@ describe("Files named in a bot's words", () => {
         reply,
       );
       expect(html).toContain(
-        "Write to the team (team@example.com), ada@example.com, Pip (xmpp:pip@example.com) or ",
+        'Write to the team<span data-counted=""> (team@example.com)</span>, ada@example.com, Pip<span data-counted=""> (xmpp:pip@example.com)</span> or ',
       );
       expect(html).toContain('<a href="https://example.org/guide"');
       expect(html.match(/<a /g)).toHaveLength(1);
@@ -202,8 +202,11 @@ describe("Visuals in a reply", () => {
       "<mark><strong>report</strong></mark>",
     );
     const marked = draw('Read <mark title="private" onclick="run()">this</mark>.');
-    expect(marked).toContain("Read this.");
-    expect(marked).not.toMatch(/<mark|onclick|private/);
+    // Its attributes are words too (#6971), and it is no element.
+    expect(marked).toContain(
+      '&lt;mark title=&quot;private&quot; onclick=&quot;run()&quot;&gt;</span>this<span data-reply-tag="">&lt;/mark&gt;',
+    );
+    expect(marked).not.toContain("<mark");
     expect(draw("<section>Trail data</section>")).toContain(
       "&lt;section&gt;Trail data&lt;/section&gt;",
     );

@@ -1,10 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import type { AppActivity } from "../packages/core/src/index.ts";
+import {
+  reviewOf,
+  type AppActivity,
+  type BotDeleteOutcome,
+  type BotDeleteRead,
+} from "../packages/core/src/index.ts";
 import { pickFrom } from "../e2e/pick-from.ts";
 import { openTask } from "./handed.ts";
 import { startScriptEngine } from "./script-engine.ts";
-import { seedBot, seedCommand, seedTask } from "./seed.ts";
+import { seedBot, seedCommand, seedDelete, seedTask } from "./seed.ts";
 
 test("#6634: a saved app shares entries with its chat and keeps them through a redesign, Undo and an engine restart", async ({
   page,
@@ -171,7 +176,8 @@ test("#6634: seven entries survive trying and restoring both designs, undoing a 
     const undo = history.getByRole("button", { name: "Undo" });
     await expect(undo.first()).toHaveAccessibleDescription(/^Removed Squat/);
     await undo.first().click();
-    await expect(history.getByText("Restored Squat")).toBeVisible();
+    await expect(undo.first()).toHaveAccessibleDescription(/^Restored Squat/);
+    await expect(history.getByRole("status")).toHaveText("Restored Squat");
     await expect(undo).toHaveCount(7);
     const { changes } = await seedCommand<AppActivity>(url, (stamp, state) => ({
       type: "readAppActivity",
@@ -214,6 +220,69 @@ test("#6634: seven entries survive trying and restoring both designs, undoing a 
     await page.keyboard.press("Escape");
     await view.getByRole("button", { name: /^Workouts,/ }).click();
     await expect(entries).toHaveCount(7);
+  } finally {
+    await engine.stop();
+  }
+});
+
+test("#7342: a device that doesn't say apps will go deletes none: the chat and the bot stay, and the app keeps its entry until the person is told and deletes it", async ({
+  page,
+}) => {
+  const engine = await startScriptEngine();
+  try {
+    const { url } = engine;
+    const botId = await seedBot(url, "Pip", "full");
+    const task = await seedTask(url, botId, "Exercises");
+    await openTask(page, url, "Pip", "Exercises");
+    const field = page.getByTestId("composer-input");
+    await field.fill("Make a workout tracker");
+    await field.press("Enter");
+    const inside = page.getByTestId("app-card").frameLocator("iframe");
+    const entry = inside.getByRole("button", { name: "Remove Squat 60 kg × 5" });
+    await inside.getByRole("button", { name: "Log set" }).click();
+    await expect(entry).toBeVisible();
+
+    // An app from before the warning sends no count of the apps it named. Its delete of the chat is
+    // refused, and the app is there on a page that reads it fresh.
+    const why = "Update Clawtrate on this device to see what will be deleted.";
+    await expect(seedDelete(url, task)).rejects.toThrow(why);
+    await openTask(page, url, "Pip", "Exercises");
+    await expect(entry).toBeVisible();
+
+    // The same for its bot, folder and all: it never leaves the list, and the question gets the number.
+    const read = await seedCommand<BotDeleteRead>(url, () => ({ type: "readBotDelete", botId }));
+    const { reviewedApps: _, ...reviewed } = reviewOf(read);
+    const outcome = await seedCommand<BotDeleteOutcome>(url, (stamp) => ({
+      type: "deleteBot",
+      botId,
+      stamp,
+      deleteFiles: true,
+      reviewed,
+      typed: read.confirm.text,
+    }));
+    expect(outcome).toMatchObject({
+      ...{ kind: "changed", reason: "apps" },
+      read: { listed: true, unsavedApps: 1 },
+    });
+    await openTask(page, url, "Pip", "Exercises");
+    await expect(entry).toBeVisible();
+
+    // Here the question says the app goes too, and only then does Delete take the chat.
+    const row = page
+      .getByRole("list", { name: "Pip's tasks" })
+      .getByTestId("task")
+      .filter({ hasText: "Exercises" });
+    await row.focus();
+    await page.keyboard.press("Shift+F10");
+    await page.getByRole("menuitem", { name: "Delete…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete “Exercises”?" });
+    await expect(dialog).toContainText(
+      "1 app made here that you haven't saved goes too, with everything kept in it. Saved apps stay in Apps.",
+    );
+    await expect(entry).toBeVisible();
+    await dialog.getByRole("button", { name: "Delete" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(row).toHaveCount(0);
   } finally {
     await engine.stop();
   }

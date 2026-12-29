@@ -8,8 +8,10 @@ import {
   sameSchedule,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   utf8Bytes,
+  type ConnectionState,
   type Routine,
   type RoutineFields,
+  type RoutineFile,
   type RoutineSchedule,
 } from "@clawtrate/core";
 import { nextRun } from "@clawtrate/engine/schedule";
@@ -19,6 +21,7 @@ import {
   parseCron,
   scheduleWords,
   viewerZone,
+  yourTime,
   zoneCity,
   zonedTime,
   type Cron as ParsedCron,
@@ -30,6 +33,14 @@ const DAY = 24 * HOUR;
 /** Clawtrate's floor (F-195); the gateway itself takes a one-second interval. */
 export const MIN_GAP_MINUTES = 5;
 export const MAX_NAME_CHARS = 80;
+
+/** Only the owner can replace a skip, and only the version the schedule preview showed. */
+export function skipGuard(connection: ConnectionState, routine: Routine) {
+  if (routine.skipAction !== "undo" || routine.skipAt === undefined || !routine.change) return;
+  if (!connection.routineSkip || !connection.routineGuards) return;
+  if (connection.scopes.includes("owner") || connection.ownersDevice)
+    return { clearSkipAt: routine.skipAt };
+}
 
 export type WhenKind = "daily" | "weekdays" | "weekly" | "days" | "every" | "once";
 
@@ -123,6 +134,10 @@ export type Draft = {
    * a new name never moves a saved time.
    */
   from: { key: string; schedule: RoutineSchedule } | null;
+  /** The files the person confirmed, and those the routine has; absent for none yet. */
+  files?: RoutineFile[];
+  /** Names the instruction has that the person left out, in lower case. */
+  without?: string[];
 };
 
 const scheduleKey = (draft: Draft) =>
@@ -176,7 +191,7 @@ const sorted = (days: Iterable<number>) =>
   [...new Set([...days].map((day) => day % 7))].sort((a, b) => a - b);
 
 /** Whether `tz` names a time zone this device knows (an IANA name such as "Europe/London"). */
-function knownZone(tz: string): boolean {
+export function knownZone(tz: string): boolean {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
     return true;
@@ -202,16 +217,21 @@ export function usualZone(routines: Routine[], botId: string, complete = true): 
   return leaders.length === 1 ? leaders[0]![0] : null;
 }
 
-/** The draft moved to another bot: an untouched zone follows the bot (F-196); a chosen one stays. */
+/**
+ * The draft moved to another bot: an untouched zone follows the bot (F-196); a chosen one stays. Its
+ * files are of the bot it leaves, so they go.
+ */
 export function forBot(draft: Draft, botId: string, routines: Routine[], complete = true): Draft {
+  const { files: _files, without: _without, ...rest } = draft;
   return {
-    ...draft,
+    ...(botId === draft.botId ? draft : rest),
     botId,
     ...(draft.tzChosen ? {} : { tz: usualZone(routines, botId, complete) ?? "auto" }),
   };
 }
 
 export function newDraft(botId: string, routines: Routine[], now: number, complete = true): Draft {
+  const today = Date.parse(`${wall(now, viewerZone()).date}T00:00:00Z`);
   return {
     botId,
     name: "",
@@ -221,7 +241,8 @@ export function newDraft(botId: string, routines: Routine[], now: number, comple
     days: [1],
     count: "30",
     unit: "minutes",
-    date: wall(now + DAY, viewerZone()).date,
+    // Tomorrow by the calendar: a day the clocks change isn't 24 hours.
+    date: new Date(today + DAY).toISOString().slice(0, 10),
     tz: usualZone(routines, botId, complete) ?? "auto",
     tzChosen: false,
     cron: "",
@@ -247,6 +268,7 @@ function readDraft(routine: Routine, now: number): Draft {
     delivery: routine.delivery,
     tz: routine.schedule.tz ?? "auto",
     tzChosen: true,
+    ...(routine.files === undefined ? {} : { files: routine.files }),
   };
   const { schedule } = routine;
   if (routine.gated) return { ...base, locked: schedule };
@@ -367,6 +389,7 @@ export function fieldsOfDraft(draft: Draft): RoutineFields {
     schedule: scheduleOf(draft),
     target: draft.target,
     delivery: draft.delivery,
+    ...(draft.files === undefined ? {} : { files: draft.files }),
   };
 }
 
@@ -431,7 +454,7 @@ export function shortestGap(expr: string, tz: string, now: number): number | nul
   return gap;
 }
 
-export type Problems = Partial<Record<"name" | "text" | "when" | "cron", string>>;
+export type Problems = Partial<Record<"name" | "text" | "files" | "when" | "cron", string>>;
 
 const FLOOR = "Routines run at least 5 minutes apart.";
 const NEVER = "This never runs in the next eight years.";
@@ -581,6 +604,7 @@ export function mineOver(theirs: Draft, mine: { draft: Draft; base: RoutineField
       ? { when, time, days, count, unit, date, tz, cron, locked }
       : {}),
     ...(changed.includes("delivery") ? { delivery: mine.draft.delivery } : {}),
+    ...(changed.includes("files") ? { files: mine.draft.files ?? [] } : {}),
   };
 }
 
@@ -634,7 +658,7 @@ export function schedulePreview(
   const zone = schedule.kind === "every" ? viewer : tz;
   const firstDay = day(next[0]!);
   const firstClock = clock(next[0]!, zone);
-  const first = `${firstDay}, ${firstClock}${zone !== viewer ? ` (${clock(next[0]!, viewer)} your time)` : ""}`;
+  const first = `${firstDay}, ${firstClock}${zone !== viewer ? ` (${yourTime(next[0]!, tz)})` : ""}`;
   let prevDay = firstDay;
   let prevClock = firstClock;
   const rest = next
@@ -656,8 +680,9 @@ export function schedulePreview(
 
 /**
  * The desktop editor's line under the schedule: its next run, short ("Next run · Tue Nov 17 at
- * 8:00 AM"), with the time here beside it when the routine keeps another zone. With no next run,
- * what it does in words, as `schedulePreview` says it. `engine` as for `nextRuns`.
+ * 8:00 AM"), with the viewer's time, and day where it differs, beside it when the routine keeps
+ * another zone. With no next run, what it does in words, as `schedulePreview` says it. `engine` as
+ * for `nextRuns`.
  */
 export function nextRunLine(
   draft: Draft,
@@ -665,11 +690,11 @@ export function nextRunLine(
   on: string,
   engine = false,
   edit?: PreviewEdit,
+  next = nextRuns(draft, now, engine, edit)[0],
 ): { text: string; hasNext: boolean } {
   const tz = zoneOf(draft);
   const viewer = viewerZone();
   const schedule = scheduleOf(draft);
-  const [next] = nextRuns(draft, now, engine, edit);
   if (next === undefined) return schedulePreview(draft, now, on, engine, edit);
   const zone = schedule.kind === "every" ? viewer : tz;
   const day = new Intl.DateTimeFormat("en-US", {
@@ -680,12 +705,11 @@ export function nextRunLine(
   })
     .format(next)
     .replace(",", "");
-  const clock = (place: string) =>
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: place,
-      hour: "numeric",
-      minute: "2-digit",
-    }).format(next);
-  const here = zone !== viewer ? ` (${clock(viewer)} your time)` : "";
-  return { text: `Next run · ${day} at ${clock(zone)}${here}`, hasNext: true };
+  const clock = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(next);
+  const here = zone !== viewer ? ` (${yourTime(next, zone)})` : "";
+  return { text: `Next run · ${day} at ${clock}${here}`, hasNext: true };
 }

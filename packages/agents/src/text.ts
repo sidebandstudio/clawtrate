@@ -43,6 +43,20 @@ export function cleanText(value: string, max: number): string {
   return [...seen].slice(0, max).join("").trim();
 }
 
+/** Keep questions in one batch distinct even when both their words and headings repeat. */
+export function questionPrompts(
+  questions: readonly { header: unknown; question: string }[],
+): string[] {
+  const words = questions.map(({ question }) => question);
+  if (new Set(words).size === words.length) return words;
+  const prompts = questions.map(({ header, question }) => {
+    const title = typeof header === "string" ? oneLine(header) : "";
+    return title ? `${title} — ${question}` : question;
+  });
+  if (new Set(prompts).size === prompts.length) return prompts;
+  return prompts.map((prompt, index) => `${index + 1} of ${prompts.length} · ${prompt}`);
+}
+
 /** The longest file path an approval names; a longer one is cut in the middle. */
 export const APPROVAL_PATH_MAX_CHARS = 1024;
 
@@ -76,6 +90,16 @@ export function startsIn(
 
 /** Text that shows as it is on one line: nothing hidden in it, and one space at a time inside it. */
 export const ONE_SPACED = /^[^\s\p{C}]+(?: [^\s\p{C}]+)*$/u;
+
+/** What shows as nothing though it is no control or format character, such as a filler letter. */
+const UNSEEN = /[\p{Default_Ignorable_Code_Point}\u2800]/u;
+/** The letters written from right to left, which can change the order of what is beside them. */
+const RIGHT_TO_LEFT =
+  /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
+/** Whether `path` reads on one line just as it is written, each character seen and in its order. */
+export const isPlainlyShown = (path: string): boolean =>
+  ONE_SPACED.test(path) && !UNSEEN.test(path) && !RIGHT_TO_LEFT.test(path);
 
 /**
  * A name or path a call gives, as it is where it is made of `plain` characters, else in quotes with
