@@ -141,6 +141,10 @@ function requestTurns(state: StateView, turnId: string | undefined): string[] {
   return turns;
 }
 
+/** The person may have asked for it once more. */
+const spokenSince = (state: StateView, turns: readonly string[], after: number): boolean =>
+  turns.some((id) => state.personSpokeIn(id, after));
+
 /** The command an exact repeat of this call left, in this turn or one it runs again. */
 function repeated(context: ToolContext, tool: string, same: unknown) {
   const { record, turnId } = context;
@@ -150,10 +154,7 @@ function repeated(context: ToolContext, tool: string, same: unknown) {
       for (let n = 1; ; n += 1) {
         const receipt = state.receipt(askId(tool, id, same, n));
         if (receipt === undefined) break;
-        // The person may have asked for it once more.
-        const spoken = turns
-          .slice(at)
-          .some((each) => state.personSpokeIn(each, receipt.acceptedAt));
+        const spoken = spokenSince(state, turns.slice(at), receipt.acceptedAt);
         if (receipt.status === "accepted" && !spoken) return receipt;
       }
     return undefined;
@@ -266,11 +267,14 @@ export const readAppTool = defineTool({
       const page = await compileSource(kind, source, true);
       if (context.signal.aborted || !goesOn(context)) return refuse("Cancelled.");
       const current = reach(context, appId, "own").app;
-      const shown = record.view((state) =>
-        requestTurns(state, turnId).some((id) =>
-          state.filesHandedIn(taskId, id).some((file) => file.app === appId),
-        ),
-      );
+      const shown = record.view((state) => {
+        const turns = requestTurns(state, turnId);
+        return turns.some((id, i) =>
+          state
+            .filesHandedIn(taskId, id)
+            .some((file) => file.app === appId && !spokenSince(state, turns.slice(i), file.at)),
+        );
+      });
       if (shown) return { text: "Already shown in this run.", existed: true };
       show(context, current, page);
       return `Shown in chat: ${current.name}.`;

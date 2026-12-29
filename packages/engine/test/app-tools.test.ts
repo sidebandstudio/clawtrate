@@ -542,11 +542,24 @@ describe("showing an existing app", () => {
     run.turnId = e.asked("pip", OWNERS, taskId, newSendId()).turnId;
     await show();
     expect(files()).toHaveLength(2);
+    // Asked for again while the run goes on.
+    const asks = { turnId: run.turnId, requestId: "q1" };
+    e.commit("turn.request", {
+      ...asks,
+      kind: "question",
+      prompt: "Which?",
+      options: [],
+      status: "open",
+    });
+    e.commit("request.answer", { ...asks, answer: { text: "Show it again" } }, OWNERS);
+    await show();
+    expect(await show()).toMatchObject({ existed: true });
+    expect(files()).toHaveLength(3);
     expect(e.shell().apps).toHaveLength(1);
     expect(e.get(app)).toEqual(before);
     e.ok("app.remove", { appId: app });
     expect(e.shell().apps).toEqual([]);
-    expect(files().map((file) => file.app)).toEqual([app, app]);
+    expect(files().map((file) => file.app)).toEqual([app, app, app]);
     expect((await show()).refused).toBe(NOT_THERE);
   });
 
