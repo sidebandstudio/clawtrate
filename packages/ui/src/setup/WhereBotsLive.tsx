@@ -18,6 +18,7 @@ import {
   isTailscaleHost,
   Line,
   OtherWays,
+  SshChoices,
   THIS_WINDOW,
   useEnterLink,
   useOpenOtherComputer,
@@ -456,10 +457,14 @@ export function RunStopped({
   words,
   titleId,
   onAgain,
+  onCheck,
+  onConnected,
 }: {
   words: StopWords;
   titleId: string;
   onAgain: () => void;
+  onCheck: (target: string) => void;
+  onConnected?: (() => void) | undefined;
 }) {
   const infoId = useId();
   const { button } = words;
@@ -490,6 +495,9 @@ export function RunStopped({
             {words.code && <Code line={words.code} />}
             {button && (
               <div className="fr-acts">
+                {words.checkSsh && (
+                  <SshChoices target={words.checkSsh} onCheck={onCheck} onConnected={onConnected} />
+                )}
                 <Button primary onClick={onAgain}>
                   {W[button]}
                 </Button>
@@ -686,6 +694,11 @@ export function WhereBotsLive({
                   words={words}
                   titleId="machine-run-title"
                   onAgain={() => add(shown.name)}
+                  onCheck={(name) => {
+                    clear();
+                    setView({ at: "add", name });
+                  }}
+                  onConnected={adding ? close : undefined}
                 />
               </>
             ) : (
