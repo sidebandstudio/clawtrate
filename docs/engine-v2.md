@@ -2313,6 +2313,14 @@ The `bot-made` line, "‹maker› made ‹bot›.", is said only once the new bo
 
 `bot.remove` `{ botId }` (`manage`) refuses a bot with a turn queued or running: "That bot is working on a task. Stop it first." Import's Undo sends it this way, so it never removes a bot at work. With `stopWork: true` it first stops the bot's own queued and running turns, then removes the bot, all in one commit and after the `manage` check: each turn is stopped as `turn.stop` stops it, so a queued one is cancelled with its message, and the bot's sessions close before its folder moves, as `bot.make.undo` does. It never reaches the runs the bot's `message_bot` calls started. Those are other bots' turns and go on; an explicit `turn.stop` of the bot's turn still reaches them. An engine from before `stopWork` ignores it and refuses a bot at work, so nothing of another bot's is stopped. The app's Delete bot… (`deleteBot`) sends `stopWork: true`.
 
+### A delete that takes only what was seen
+
+`task.delete` and `bot.remove` take an optional `seen`: the `sequence` of the latest `shell` the app had when it asked the person. The delete is refused in its own write, before anything stops, once a message came after it in the chat, or in any of the bot's chats: "This chat has new messages." or "This bot has new messages.", with the kind `new-messages`. The app then asks again (`packages/engine/src/tasks/new-messages.ts`).
+
+A message is what a person, a routine or a bot said there, or a file a bot sent, that is still there. Clawtrate's own lines are not. What a bot says in a run still going on doesn't count until that run has ended: the delete stops the run, and a bot at work could never be deleted otherwise. A `seen` the record can't answer for, one from before its events were pruned or past its end, is refused the same way.
+
+A delete without `seen`, as an app from before it sends, is not held to anything. An engine from before `seen` ignores it. `bot.purge` takes none: it follows a `bot.remove`, and nobody can write to a removed bot.
+
 ### A deleted bot put back
 
 `bot.restore` `{ botId }` (`manage`) undoes `bot.remove`: the folder goes back from `.removed` and the bot is `ready` again. The app sends it for Undo, which it offers after a delete that kept the folder (`restoreBot`). Undo on the line of a bot's `delete_bot` starts the same work with `setting.undo`. A bot removed after it failed may have had no folder, so the app offers it no Undo.

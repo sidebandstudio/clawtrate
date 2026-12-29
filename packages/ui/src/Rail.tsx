@@ -21,6 +21,7 @@ import {
   namedInAutoLabel,
   pastFailures,
   refusedActiveRun,
+  refusedNewMessages,
   routinesUnder,
   taskLinkMarkdown,
   threadLinkMarkdown,
@@ -1749,8 +1750,11 @@ export const Rail = memo(function Rail({
       ? null
       : taskLinkMarkdown({ key: task.key, title: "" }, listedOn().gatewayId);
   /** A task by the name its row has, which tells team chats of one title apart. */
-  const titleIn = (botId: string, task: Pick<Task, "key" | "title">): string => {
-    const tasks = tasksByBot[botId] ?? [];
+  const titleIn = (
+    botId: string,
+    task: Pick<Task, "key" | "title">,
+    tasks: readonly Task[] = tasksByBot[botId] ?? [],
+  ): string => {
     const listed = tasks.find((each) => each.key === task.key);
     return listed ? railTaskTitles(tasks, bots, botTeams)(listed) : task.title;
   };
@@ -1905,14 +1909,25 @@ export const Rail = memo(function Rail({
     listed: boolean,
     // Where the row was read; a menu that holds its task passes the stamp it opened with.
     shown: ShownStamp = listedOn(),
-  ) => {
-    const nth = (asking.current += 1);
-    const title = titleIn(bot.id, task);
-    const tasks = tasksByBot[bot.id] ?? [];
+    // The bot's tasks as they are when the question comes again. It stays the dialog it was, which
+    // then says why.
+    again?: readonly Task[],
+    nth = (asking.current += 1),
+  ): Promise<void> => {
+    const tasks = again ?? tasksByBot[bot.id] ?? [];
+    const title = titleIn(bot.id, task, tasks);
     const remaining = tasks.filter((other) => other.key !== task.key);
     // The row focus moves to: a task listed under the bot, never its main conversation, which has
     // no row (the bot's own row takes focus then).
     const next = neighbour(tasksBeside(tasks, task.key), task.key);
+    // On an engine: how far the person has seen as the question opens. It deletes nothing newer.
+    const opened: Promise<{ seen?: number }> = connection.engine
+      ? screenStamp(bridge, shown).then((stamp) =>
+          bridge.invoke({ type: "readTaskDelete", key: task.key, stamp }),
+        )
+      : Promise.resolve({});
+    // One that failed is said once Delete is pressed.
+    opened.catch(() => {});
     const question = deleteQuestion(
       title,
       bot.name,
@@ -1929,11 +1944,23 @@ export const Rail = memo(function Rail({
         body: question.body.map((line) => <p key={line}>{line}</p>),
         confirm: { label: question.confirm, tone: "danger" },
         onConfirm: async () => {
-          await bridge.invoke({
-            type: "deleteTask",
-            key: task.key,
-            stamp: await screenStamp(bridge, shown),
-          });
+          try {
+            await bridge.invoke({
+              type: "deleteTask",
+              key: task.key,
+              stamp: await screenStamp(bridge, shown),
+              ...(await opened),
+            });
+          } catch (failure) {
+            // The question comes again about the chat as it is now, and says what is new.
+            if (refusedNewMessages(failure)) {
+              const its = bridge.getState().tasksByBot[bot.id] ?? [];
+              const now = its.find(({ key }) => key === task.key);
+              const inList = listed || now !== undefined;
+              await remove(bot, now ?? task, trigger, inList, shown, its, nth);
+            }
+            throw failure;
+          }
           // Its passages quoted with "Ask about this" go with it, and what was typed in it.
           dropQuotes(shown.gatewayId, task.key);
           forgetWords(shown.gatewayId, task.key);
@@ -1946,6 +1973,7 @@ export const Rail = memo(function Rail({
           }
         },
         returnTo: trigger,
+        again: again !== undefined,
       },
       nth,
     );
