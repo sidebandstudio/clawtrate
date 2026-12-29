@@ -283,7 +283,8 @@ function sameAgain(state: StateView, message: Message): Record<string, unknown> 
     ...(quotes?.length && { quotes }),
     ...(links.length > 0 && { links: links.map((link) => link.taskId) }),
     ...(replyTo && state.message(replyTo.messageId) && { replyTo: replyTo.messageId }),
-    ...(app !== undefined && state.app(app) && { app }),
+    // Keep even a removed app's id so message.send refuses to send its words alone.
+    ...(app !== undefined && { app }),
   };
 }
 
