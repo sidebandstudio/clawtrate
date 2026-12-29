@@ -285,9 +285,10 @@ export function Reader({
     [bridge],
   );
 
-  // The task list refreshes when Library returns. A file opened through the bot's folder
-  // has no list entry to tell us it changed, so read it again when the tab comes back.
-  const shouldRead = !outside && (!engine || source.kind !== "workspace" || visible);
+  // The engine lists the time the task touched a file. Another task can replace it without
+  // moving that time, so check the open file itself when Library returns.
+  const shouldRead = !outside && (!engine || visible);
+  const listedMissing = engine && !outside && listed?.missing === true;
   useEffect(() => {
     let live = true;
     queueMicrotask(() => {
@@ -297,7 +298,7 @@ export function Reader({
       live = false;
       generation.current += 1;
     };
-  }, [load, shouldRead]);
+  }, [load, shouldRead, listedMissing]);
 
   // While a file tool writes this path: say so; when its result lands, read it again.
   const path = source.path;
@@ -308,7 +309,7 @@ export function Reader({
   const writing = marks.get(path) === "writing";
   const wasWriting = useRef(writing);
   useEffect(() => {
-    if (wasWriting.current && !writing) {
+    if (shouldRead && wasWriting.current && !writing) {
       const last = transcript ? fileSteps(transcript, path).at(-1) : undefined;
       const failed = last?.status === "failed";
       load((changed) => {
@@ -321,7 +322,7 @@ export function Reader({
       });
     }
     wasWriting.current = writing;
-  }, [writing, transcript, path, load, announce, name, bot]);
+  }, [writing, transcript, path, load, announce, name, bot, shouldRead]);
   useEffect(() => {
     if (!note) return;
     const timer = setTimeout(() => setNote(null), NOTE_MS);
@@ -345,7 +346,7 @@ export function Reader({
   const held = (outcome as Unshown | null)?.data ? (outcome as Unshown) : null;
   const loadedFor = shown?.facts.updatedAt ?? held?.facts.updatedAt ?? null;
   useEffect(() => {
-    if (listedAt !== null && loadedFor !== null && listedAt > loadedFor && !writing) {
+    if (shouldRead && listedAt !== null && loadedFor !== null && listedAt > loadedFor && !writing) {
       queueMicrotask(() =>
         load((changed) => {
           if (changed) {
@@ -746,7 +747,13 @@ export function Reader({
       )}
       {tools.bar}
       <Outcome
-        outcome={wholeShown || office.reading ? null : outcome}
+        outcome={
+          wholeShown || office.reading
+            ? null
+            : listedMissing && outcome?.status === "failed" && shown
+              ? { status: "missing", facts: shown.facts }
+              : outcome
+        }
         why={office.why}
         name={name}
         bot={bot}
@@ -833,6 +840,7 @@ export function Reader({
             />
           ) : drawn && (current === "preview" || drawn.sourceOnly) ? (
             <WorkspaceKind
+              key={shown.hash}
               phase={drawn}
               name={name}
               view={current}
@@ -866,6 +874,7 @@ export function Reader({
             </>
           ) : (
             <MediaView
+              key={shown.hash}
               shown={shown}
               name={name}
               from={engine ? machineName(bridge.getState().connection) : "the gateway"}
