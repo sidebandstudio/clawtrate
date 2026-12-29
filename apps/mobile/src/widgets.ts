@@ -5,7 +5,6 @@ import {
   WIDGET_COLORS,
   type AvatarChoice,
   type AvatarState,
-  type Task,
 } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
 import { tapOf, type Tap } from "./host/push.ts";
@@ -116,7 +115,7 @@ export function followWidgets(
         })),
       });
     const next = new Map<string, Working>();
-    const tasks: (Task & { runningTurnId?: string })[] = Object.values(tasksByBot).flat();
+    const tasks = Object.values(tasksByBot).flat();
     const now = Date.now();
     for (const task of tasks) {
       if (task.status !== "running" && task.status !== "waiting") continue;
@@ -124,9 +123,9 @@ export function followWidgets(
         (run) => run.state === "running" || run.state === "waiting",
       );
       const previous = active.get(task.key);
-      const turnId = task.runningTurnId ?? (run?.bound ? run.id : (previous?.turnId ?? ""));
+      const turnId = task.running?.turnId ?? (run?.bound ? run.id : (previous?.turnId ?? ""));
       const since =
-        run?.startedAt ?? task.runStartedAt ?? task.waitingSince ?? task.updatedAt ?? now;
+        task.running?.startedAt ?? run?.startedAt ?? task.waitingSince ?? task.updatedAt ?? now;
       next.set(task.key, {
         botId: task.botId,
         taskId: task.key,
