@@ -1934,6 +1934,8 @@ describe("the shell and the connection", () => {
       hello: 1,
       pushKinds: false,
       pushBotCode: false,
+      pushWidgets: false,
+      pushActivities: false,
       routineRestore: false,
       macComputer: false,
     });
@@ -1965,6 +1967,9 @@ describe("the shell and the connection", () => {
     expect(
       welcomed(initialState.connection, { ...welcome, scopes: [], pushKinds: true }, 9).pushKinds,
     ).toBe(true);
+    expect(
+      welcomed(connection, { ...welcome, scopes: [], pushActivities: true }, 10),
+    ).toMatchObject({ pushWidgets: false, pushActivities: true });
     // An engine that keeps a deleted routine to put back says so; one from before says nothing.
     expect(
       welcomed(initialState.connection, { ...welcome, scopes: [], routineRestore: true }, 9)

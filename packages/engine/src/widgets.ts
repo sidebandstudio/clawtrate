@@ -25,6 +25,7 @@ interface StoredWidget {
 }
 
 export const widgetView = (db: DatabaseSync) => ({
+  shellWidgets: () => shellWidgets(db),
   widgetsFor(botId: string): StoredWidget[] {
     return stmt(
       db,

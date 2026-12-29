@@ -4,7 +4,7 @@ import { createPrivateKey, sign, type KeyObject } from "node:crypto";
 import { connect, constants, type ClientHttp2Session } from "node:http2";
 import type { ApnsEnvironment } from "./store.ts";
 
-/** The app's bundle id: the topic of every push. */
+/** The app's bundle id. */
 export const APNS_TOPIC = "dev.clawtrate.mobile";
 export const APNS_ORIGINS: Record<ApnsEnvironment, string> = {
   production: "https://api.push.apple.com",
@@ -29,7 +29,13 @@ export interface ApnsAnswer {
 }
 
 export interface Apns {
-  send(token: string, environment: ApnsEnvironment, payload: object): Promise<ApnsAnswer>;
+  send(
+    token: string,
+    environment: ApnsEnvironment,
+    payload: object,
+    type: "alert" | "widgets" | "liveactivity",
+    priority: 5 | 10,
+  ): Promise<ApnsAnswer>;
   close(): void;
 }
 
@@ -73,7 +79,7 @@ export function createApns(options: ApnsOptions): Apns {
   };
 
   return {
-    send(token, environment, payload) {
+    send(token, environment, payload, type, priority) {
       return new Promise((resolve) => {
         let stream;
         try {
@@ -81,9 +87,9 @@ export function createApns(options: ApnsOptions): Apns {
             [constants.HTTP2_HEADER_METHOD]: "POST",
             [constants.HTTP2_HEADER_PATH]: `/3/device/${token}`,
             authorization: `bearer ${bearer()}`,
-            "apns-topic": APNS_TOPIC,
-            "apns-push-type": "alert",
-            "apns-priority": "10",
+            "apns-topic": type === "alert" ? APNS_TOPIC : `${APNS_TOPIC}.push-type.${type}`,
+            "apns-push-type": type,
+            "apns-priority": String(priority),
             "content-type": "application/json",
           });
         } catch {

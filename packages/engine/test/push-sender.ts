@@ -5,14 +5,16 @@ import { onTestFinished } from "vitest";
 
 export async function standInSender() {
   const bodies: string[] = [];
-  const told: number[] = [];
+  const told: (number | "lost")[] = [];
   const waiting: { count: number; resolve: () => void }[] = [];
   const server = createServer((request, response) => {
     const pieces: Buffer[] = [];
     request.on("data", (piece: Buffer) => pieces.push(piece));
     request.on("end", () => {
       bodies.push(Buffer.concat(pieces).toString("utf8"));
-      response.writeHead(told.shift() ?? 200).end();
+      const status = told.shift();
+      if (status === "lost") response.destroy();
+      else response.writeHead(status ?? 200).end();
       for (const waiter of waiting.filter(({ count }) => bodies.length >= count)) {
         waiting.splice(waiting.indexOf(waiter), 1);
         waiter.resolve();
@@ -34,7 +36,7 @@ export async function standInSender() {
     /** Each body as it came, in order. */
     bodies,
     /** The next request is answered `status`. */
-    answerNext: (status: 410 | 503) => void told.push(status),
+    answerNext: (status: 400 | 404 | 410 | 429 | 503 | "lost") => void told.push(status),
     /** Resolves once `count` bodies have come. */
     received: (count: number): Promise<void> =>
       bodies.length >= count
