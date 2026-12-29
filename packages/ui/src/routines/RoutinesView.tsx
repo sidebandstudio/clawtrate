@@ -1212,14 +1212,14 @@ export function RoutinesView({
     store.listedOn,
     () => true,
   );
-  if (
-    menu &&
-    (!admin ||
-      !menuRow ||
-      menuVersion(menuRow) !== menuVersion(menu.routine) ||
-      (review?.status === "ready" && menuVersion(review.routine) !== menuVersion(menu.routine)))
-  )
+  if (menu && (!admin || !menuRow || menuVersion(menuRow) !== menuVersion(menu.routine)))
     setMenu(null);
+  // The engine can have a newer version than the row: only Run now waits then. The rest starts
+  // nothing, and Delete asks first (#6427).
+  const newer =
+    menu !== null &&
+    review?.status === "ready" &&
+    menuVersion(review.routine) !== menuVersion(menu.routine);
   const live = shown && !deleted ? shown.routine : null;
   const waits = live && shown ? waitingSince(live, shown.bot, now) : null;
   const hold = shown && teamHold(shown.routine);
@@ -1304,15 +1304,16 @@ export function RoutinesView({
               kind: "item" as const,
               label: routine.enabled ? "Run now" : "Run once now",
               icon: <RunIcon />,
-              disabled: review?.status !== "ready",
-              note:
-                review?.status === "blocked"
+              disabled: review?.status !== "ready" || newer,
+              note: newer
+                ? "This routine just changed."
+                : review?.status === "blocked"
                   ? review.why
                   : review?.status === "failed"
                     ? review.error
                     : "Sends its instruction to the bot now, for real.",
               onSelect: () => {
-                if (review?.status !== "ready") return;
+                if (review?.status !== "ready" || newer) return;
                 setMenu(null);
                 void actions.runNow(routine, false, review.runGuard);
               },

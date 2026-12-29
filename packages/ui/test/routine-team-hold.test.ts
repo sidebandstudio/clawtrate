@@ -440,7 +440,14 @@ describe("an open routine menu", () => {
     for (const detail of [first, { ...first, text: "Changed", change: "c2", runGuard: guard }]) {
       const view = await shown(rows([first]), {}, [], async () => detail);
       await view.press(view.named(more));
-      expect(view.named("Run now")?.props.onClick).toBeUndefined();
+      const run = view.named("Run now");
+      expect(run.props["aria-disabled"]).toBe(true);
+      expect(run.props.onClick).toBeUndefined();
+      // Only Run now waits: the menu is still there, and says why.
+      expect(run.props["aria-description"]).toMatch(
+        detail === first ? /^Update Clawtrate on / : /^This routine just changed\.$/,
+      );
+      expect(view.named("Delete routine").props.onClick).toBeDefined();
     }
   });
 
