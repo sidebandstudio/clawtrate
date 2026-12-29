@@ -35,7 +35,6 @@ import { foundByProduct, type ChosenNote, type Found } from "../import/run.ts";
 import { BRING_WORDS as B, foundWords } from "../import/words.ts";
 import { useBridge, useClawtrateSelector, shallowEqual } from "../bridge.tsx";
 import { providerName } from "../bots/runs-on-words.ts";
-import { canAnswer } from "../bots/words.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { CommandText } from "../CommandText.tsx";
@@ -1678,22 +1677,17 @@ export function FirstRun({
 
   // One that can run a bot: ready, or one set up by hand that is there with nothing said of its
   // sign-in, which its row shows as Installed. One with only free models needs them chosen first.
-  const ready = agents.some(
+  const set = agents.some(
     (each) =>
       isReady(each) ||
-      (each.state === "needs-plan" &&
-        !isOff(each) &&
-        accounts.some(
-          (account) =>
-            account.provider === each.agent &&
-            account.ownSignIn === "ready" &&
-            canAnswer(account, computer),
-        )) ||
       (BY_HAND.includes(each.agent) &&
         each.state === "unknown" &&
         each.freeModels === undefined &&
         !isOff(each)),
   );
+  // One that named no paid plan holds nobody back: Claude Code doesn't always name one, and only a
+  // run tells. Nothing says that all is set then.
+  const ready = set || agents.some((each) => each.state === "needs-plan" && !isOff(each));
   // One is ready: a look at the others later says nothing of setting one up.
   if (ready && settingUp) setSettingUp(false);
   /** The one white button before one is Ready: the open row's step, else the first row's. */
@@ -2375,7 +2369,7 @@ export function FirstRun({
         </ul>
         {bring}
         <div className="fr-foot">
-          {!first ? null : bringLeads ? null : ready ? (
+          {!first ? null : bringLeads ? null : set ? (
             <p className="fr-line">{W.set}</p>
           ) : (
             <button type="button" className="fr-quiet" onClick={onClose}>

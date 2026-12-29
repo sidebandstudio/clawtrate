@@ -230,7 +230,6 @@ export function engineState(account: GatewayAccount, computer: string): string |
   if (account.programUntried !== undefined)
     return `Version ${account.programUntried} doesn't work yet`;
   if (needsSignIn(account)) return "Not signed in";
-  if (account.namesNoPaidPlan) return "Needs a paid plan";
   if (account.freeModels === "offered") return NOT_SET_UP;
   return null;
 }
@@ -311,7 +310,6 @@ export function engineCreateLine(
   if (chosen.programUntried !== undefined && chosen.status !== "not-found")
     return `${agent} ${chosen.programUntried} can't run this bot yet.`;
   const signedOut = `${named ?? agent} isn't signed in on ${computer}, so it can't run this bot.`;
-  if (chosen.namesNoPaidPlan) return `${named ?? agent} needs a paid plan to run this bot.`;
   if (needsSignIn(programOnly(chosen))) return signedOut;
   const own = ownProblem(chosen);
   if (chosen.status === "not-found" || own === "not-found")
@@ -474,6 +472,15 @@ export const canAnswer = (account: GatewayAccount, computer: string): boolean =>
   mayAnswer(account, computer) && !account.neverSignedIn && !account.homeChanged;
 
 /**
+ * The accounts with a paid plan named, then those without one (`namesNoPaidPlan`). Those can still
+ * be chosen, as Claude Code doesn't always name a plan somebody pays for, and only a run tells.
+ */
+const planNamedFirst = (list: readonly GatewayAccount[]): GatewayAccount[] => [
+  ...list.filter((each) => !each.namesNoPaidPlan),
+  ...list.filter((each) => each.namesNoPaidPlan),
+];
+
+/**
  * The plan New bot starts on. The last bot's agent says which agent, else the first Claude or
  * ChatGPT plan that can answer does. On that agent it is the one Providers says new bots start on,
  * while it can answer and isn't used up, else that bot's own or that plan. Null when none can
@@ -488,7 +495,9 @@ export function startingPlan(
   const usedUp = ({ out }: GatewayAccount) =>
     out !== undefined && (out.until === null || out.until > now);
   const last = accounts.accounts.find((each) => each.id === accounts.bindings.at(-1)?.account);
-  const plan = accounts.accounts.find((each) => readyPlan(each, computer) && answers(each));
+  const plan = planNamedFirst(accounts.accounts).find(
+    (each) => readyPlan(each, computer) && answers(each),
+  );
   for (const from of [last, plan]) {
     if (from === undefined) continue;
     const marked = accounts.accounts.find(
@@ -637,7 +646,6 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
   const eligible = accounts.accounts.filter(
     (account) =>
       account.keptBy === null &&
-      !account.namesNoPaidPlan &&
       account.freeModels !== "offered" &&
       account.programNeeds !== "runs" &&
       account.programUntried === undefined &&
@@ -662,9 +670,10 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
       return { account, model: openCodeStart(account, rows, pick) };
     return starts ? { account, model: starts } : null;
   };
-  const preferred = withModel(eligible.find((account) => account.id === named));
+  const start = eligible.find((account) => account.id === named);
+  const preferred = signedIn || !start?.namesNoPaidPlan ? withModel(start) : null;
   if (preferred || signedIn) return preferred;
-  for (const account of eligible) {
+  for (const account of planNamedFirst(eligible)) {
     const choice = withModel(account);
     if (choice) return choice;
   }
