@@ -39,7 +39,13 @@ import { CloseIcon, RepeatIcon } from "../icons.tsx";
 import { RailNoticeLine, useActionRunner, type RailNotice } from "../RailActions.tsx";
 import { nextRuns, usualZone, zoneOf } from "../routines/draft.ts";
 import { useKeyedRead } from "../routines/read.ts";
-import { daysFromToday, scheduleWords, viewerZone, zoneCity } from "../routines/schedule.ts";
+import {
+  awayZone,
+  daysFromToday,
+  scheduleWords,
+  viewerZone,
+  zoneCity,
+} from "../routines/schedule.ts";
 import { notSentNote } from "../routines/refusals.ts";
 import { RECOVERY } from "../routines/recovery-words.ts";
 import { ROUTINE_SAID, teamHold, UNDO } from "../routines/words.ts";
@@ -149,6 +155,10 @@ const LINED_FAILURES: ReadonlySet<RoutineFailure> = new Set(["not-started"]);
 
 export const clockIn = (ms: number, tz: string) =>
   new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(ms);
+
+/** "7:30 AM", and "7:30 AM London time" where the brief's zone isn't the viewer's. */
+export const dueClock = (ms: number, tz: string) =>
+  [clockIn(ms, tz), awayZone(tz)].filter(Boolean).join(" ");
 
 /** "weekdays at 7:30 AM", from the schedule as written. */
 export function cadenceWords(routine: Routine): string {
@@ -1522,7 +1532,7 @@ function RepeatHere({
           <p>
             {owner.name} couldn&apos;t write {pastDayWords(due, now, tz)}&apos;s brief
             {missed
-              ? `: ${machineName(env.connection)} ${awayWords(env.connection)} at ${clockIn(due, tz)}.`
+              ? `: ${machineName(env.connection)} ${awayWords(env.connection)} at ${dueClock(due, tz)}.`
               : reason
                 ? `: ${reason}`
                 : "."}

@@ -39,8 +39,12 @@ export function viewerZone(): string {
 /** The zone a routine's own times are in, where it isn't the viewer's: "London time". */
 export function otherZone({ schedule }: Routine): string | null {
   const tz = schedule.kind === "cron" ? schedule.tz : null;
-  return tz === null || tz === viewerZone() ? null : `${zoneCity(tz)} time`;
+  return tz === null ? null : awayZone(tz);
 }
+
+/** "London time" for a zone that isn't the viewer's, after a time said in it. */
+export const awayZone = (tz: string): string | null =>
+  tz === viewerZone() ? null : `${zoneCity(tz)} time`;
 
 type Parts = {
   year: number;
@@ -152,9 +156,10 @@ export function missedRunWords(
   const at = wallAt ?? dueAt;
   if (clockZone === null || at == null || !Number.isFinite(new Date(at).getTime())) return null;
   const day = missedDay(at, clockZone, now, zone);
+  const elsewhere = zone && awayZone(zone);
   const why = usedUp
     ? `${usedUp.plan} ${usedUp.still ? "is" : "was"} used up until ${usedUp.until}.`
-    : `${away} at ${clock(at, clockZone)}.`;
+    : `${away} at ${clock(at, clockZone)}${elsewhere ? ` ${elsewhere}` : ""}.`;
   return `“${name}” didn't run ${day}: ${why}`;
 }
 

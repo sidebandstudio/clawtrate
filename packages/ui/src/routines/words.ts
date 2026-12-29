@@ -274,9 +274,9 @@ export const deleteGuard = (
 /** What a delete held to a version since changed says, before it asks again. */
 export const DELETE_CHANGED = "This routine changed. Check it before deleting it.";
 
-/** The delete confirmation's last sentence (F-352). */
+/** The delete confirmation's last sentence (F-352), in the viewer's own time, as its runs are. */
 export function deleteLastRunLine(routine: Routine, now: number): string {
   return routine.lastRunAt === null
     ? "It hasn't run yet."
-    : `Its last run was ${whenAt(routine.lastRunAt, now, routine.schedule.tz ?? viewerZone())}.`;
+    : `Its last run was ${whenAt(routine.lastRunAt, now, viewerZone())}.`;
 }

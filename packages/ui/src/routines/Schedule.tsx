@@ -33,7 +33,6 @@ import {
   TEAM_HOLD,
   teamHold,
   waitingSince,
-  zoneOf,
 } from "./words.ts";
 
 /** "Today", "Tomorrow", "Yesterday", else "Wed, Dec 16", in the viewer's zone. */
@@ -136,10 +135,10 @@ function doneToday(routine: Routine, now: number): string | null {
   return routine.lastEndedAt == null ? "Done today" : `Done ${day}`;
 }
 
-/** Its last run, for a screen reader: "Last today, done", "No runs yet". */
+/** Its last run, for a screen reader, on the viewer's day: "Last today, done", "No runs yet". */
 function lastWords(routine: Routine, now: number, wait?: string): string {
   if (routine.lastRunAt === null) return "No runs yet";
-  const day = when(routine.lastRunAt, now, zoneOf(routine)).replace(/ \d+:\d+\s[AP]M$/u, "");
+  const day = when(routine.lastRunAt, now, viewerZone()).replace(/ \d+:\d+\s[AP]M$/u, "");
   if (routine.waitingSessionKey && routine.lastStatus === "ok") return `Last ${day}`;
   const outcome =
     routine.lastStatus === "error"
@@ -187,8 +186,7 @@ function RowLine({
   if (routine.runningAt !== null)
     return (
       <span className="r-row-line">
-        {who} · Running since{" "}
-        {when(routine.runningAt, now, zoneOf(routine)).replace(/^today /u, "")}
+        {who} · Running since {when(routine.runningAt, now, viewerZone()).replace(/^today /u, "")}
       </span>
     );
   // The engine's own reason, which names the plan. A chat says it only where its runs have one.
