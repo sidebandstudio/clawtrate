@@ -21,13 +21,35 @@ public final class ClawtrateWidgetsModule: Module {
       try BriefKeychain.write("working.\(engineId)", Data(json.utf8))
     }
 
+    AsyncFunction("faces") { (engineId: String, keep: [String], changed: [String: String]) throws in
+      let prefix = "face.\(engineId)."
+      let kept = Set(keep.map { prefix + $0 })
+      for account in BriefKeychain.accounts() where account.hasPrefix(prefix) && !kept.contains(account) {
+        BriefKeychain.delete(account)
+      }
+      for (bot, scene) in changed {
+        let data = Data(scene.utf8)
+        if BriefKeychain.read(prefix + bot) != data { try BriefKeychain.write(prefix + bot, data) }
+      }
+    }
+
+    AsyncFunction("widgetToken") { () async -> String? in
+      guard #available(iOS 26, *), let data = await WidgetCenter.shared.currentPushInfo?.token
+        ?? BriefKeychain.read("widgetToken") else { return nil }
+      return data.map { String(format: "%02x", $0) }.joined()
+    }
+
+    AsyncFunction("widgetPush") { (engineId: String, json: String?) throws in
+      let account = "widgetPush.\(engineId)"
+      if let json { try BriefKeychain.write(account, Data(json.utf8)) }
+      else { BriefKeychain.delete(account) }
+    }
+
     AsyncFunction("forget") { (engineId: String?) async in
-      if let engineId {
-        BriefKeychain.delete("widgets.\(engineId)")
-        BriefKeychain.delete("working.\(engineId)")
-      } else {
-        for account in BriefKeychain.accounts()
-          where account.hasPrefix("widgets.") || account.hasPrefix("working.") {
+      for account in BriefKeychain.accounts() {
+        if ["widgets", "working", "widgetPush"].contains(where: { key in
+          engineId.map { account == "\(key).\($0)" } ?? account.hasPrefix("\(key).")
+        }) || account.hasPrefix(engineId.map { "face.\($0)." } ?? "face.") {
           BriefKeychain.delete(account)
         }
       }
@@ -43,17 +65,18 @@ public final class ClawtrateWidgetsModule: Module {
     Function("activities") { (engineId: String) -> [[String: Any]] in
       Run.activities.filter { $0.attributes.engineId == engineId }.map {
         ["botId": $0.attributes.botId, "taskId": $0.attributes.taskId,
-          "state": $0.content.state.state.rawValue, "since": $0.content.state.since]
+          "turnId": $0.attributes.turnId, "state": $0.content.state.state.rawValue, "since": $0.content.state.since]
       }
     }
 
-    AsyncFunction("activity") { (engineId: String, botId: String, taskId: String, state: String, since: Double) async throws in
-      guard #available(iOS 17, *), let state = BotActivity.State(rawValue: state) else { return }
-      let attributes = BotActivity(engineId: engineId, botId: botId, taskId: taskId)
-      let content = ActivityContent<BotActivity.ContentState>(state: .init(state: state, since: since), staleDate: nil)
-      // A push may name the bot by a code. The task alone identifies its chat on the engine.
+    AsyncFunction("activity") { (engineId: String, botId: String, taskId: String, turnId: String, state: String, since: Double) async throws in
+      guard #available(iOS 17, *), let state = RunState(rawValue: state) else { return }
+      let attributes = BotActivity(engineId: engineId, botId: botId, taskId: taskId, turnId: turnId)
+      let content = ActivityContent<BotActivity.ContentState>(state: .init(state: state, since: since), staleDate: Date().addingTimeInterval(4 * 3600))
+      // Older engines only identify a running task.
       let run = Run.activities.first {
-        $0.attributes.engineId == engineId && $0.attributes.taskId == taskId
+        $0.attributes.engineId == engineId && $0.attributes.turnId == turnId &&
+          (!turnId.isEmpty || $0.attributes.taskId == taskId)
       }
       if state == .working || state == .needsYou {
         if let run {
@@ -100,8 +123,7 @@ public final class ClawtrateWidgetsModule: Module {
     var event = ["apnsToken": data.map { String(format: "%02x", $0) }.joined()]
     if let attributes = run?.attributes {
       event["engineId"] = attributes.engineId
-      event["botId"] = attributes.botId
-      event["taskId"] = attributes.taskId
+      event["turnId"] = attributes.turnId
     }
     sendEvent("activityTokens", event)
   }

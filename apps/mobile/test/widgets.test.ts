@@ -61,6 +61,9 @@ function setup() {
     working: vi.fn<Widgets["working"]>().mockResolvedValue(undefined),
     activity: vi.fn<Widgets["activity"]>().mockResolvedValue(undefined),
     activities: vi.fn<Widgets["activities"]>().mockReturnValue([]),
+    faces: vi.fn(),
+    widgetToken: vi.fn(),
+    widgetPush: vi.fn(),
     forget: vi.fn(),
     reload: vi.fn(),
     addListener: vi.fn(),
@@ -72,7 +75,7 @@ function setup() {
     store.set({ ...store.get(), widgets } as ClawtrateState);
     await vi.advanceTimersByTimeAsync(300);
   };
-  return { phone, update, ended };
+  return { phone, update, ended, store, task };
 }
 
 it("#7457: keeps shown values alone, skips unchanged writes and leaves a forgotten engine alone", async () => {
@@ -103,8 +106,70 @@ it("#108: a run keeps its start time in seconds as it needs you and ends", async
   await update("waiting");
   await update("done");
   expect(phone.activity.mock.calls).toEqual(
-    ["working", "needsYou", "done"].map((state) => ["one", "fern", "garden", state, NOW / 1000]),
+    ["working", "needsYou", "done"].map((state) => [
+      "one",
+      "fern",
+      "garden",
+      "",
+      state,
+      NOW / 1000,
+    ]),
   );
   expect(JSON.parse(phone.working.mock.calls[1]![1]).items[0].state).toBe("needsYou");
   expect(JSON.parse(phone.working.mock.calls[2]![1]).items).toEqual([]);
+});
+
+it("#7457: stores only the six poses of each creature, and drops its face for a photo or a removed bot", async () => {
+  const { phone, store, update } = setup();
+  await update("running");
+  await update("waiting");
+  expect(phone.faces).toHaveBeenCalledTimes(1);
+  const [, ids, entries] = phone.faces.mock.calls[0]!;
+  expect(ids).toEqual(["fern"]);
+  const { scenes } = JSON.parse(entries.fern);
+  expect(Object.keys(scenes).sort()).toEqual([
+    "done",
+    "failed",
+    "idle",
+    "needsYou",
+    "stopped",
+    "working",
+  ]);
+  expect(Object.keys(scenes.working).sort()).toEqual(["fit", "muted", "root", "shift"]);
+  expect(scenes.stopped).toEqual(scenes.idle);
+  const bot = store.get().bots[0]!;
+  store.set({ ...store.get(), bots: [{ ...bot, avatarUrl: "https://example.invalid/photo.jpg" }] });
+  await update("waiting");
+  expect(phone.faces).toHaveBeenLastCalledWith("one", [], {});
+  store.set({ ...store.get(), bots: [bot] });
+  await update("done");
+  store.set({ ...store.get(), bots: [] });
+  await update("done");
+  expect(phone.faces).toHaveBeenCalledTimes(4);
+  expect(phone.faces).toHaveBeenLastCalledWith("one", [], {});
+});
+
+it("#108: a second turn in the same task gets its own Live Activity", async () => {
+  const { phone, update, task } = setup();
+  Object.assign(task, { runningTurnId: "first", title: "Garden" });
+  await update("running");
+  Object.assign(task, { runningTurnId: "second", updatedAt: NOW + 3000 });
+  await update("running");
+  expect(phone.activity).toHaveBeenCalledWith(
+    "one",
+    "fern",
+    "garden",
+    "first",
+    "stopped",
+    NOW / 1000,
+  );
+  expect(phone.activity).toHaveBeenCalledWith(
+    "one",
+    "fern",
+    "garden",
+    "second",
+    "working",
+    NOW / 1000 + 3,
+  );
+  expect(JSON.parse(phone.working.mock.calls[0]![1]).tasks).toEqual({ garden: "Garden" });
 });

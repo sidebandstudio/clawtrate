@@ -4,54 +4,48 @@ import WidgetKit
 
 struct Working: Decodable {
   struct Item: Decodable {
-    let botId, taskId: String
-    let state: BotActivity.State
+    let botId, taskId, turnId: String
+    let state: RunState
     let since: Double
   }
 
-  let names: [String: String]
-  let items: [Item]
+  var names: [String: String] = [:]
+  var tasks: [String: String] = [:]
+  var owners: [String: String] = [:]
+  var idle: String?
+  var items: [Item] = []
 
-  static func read(_ engine: String) -> Working? {
-    guard let data = BriefKeychain.read("working.\(engine)") else { return nil }
-    return try? JSONDecoder().decode(Working.self, from: data)
+  static func read(_ engine: String) -> Working {
+    guard let data = BriefKeychain.read("working.\(engine)"),
+      let working = try? JSONDecoder().decode(Working.self, from: data)
+    else { return Working() }
+    return working
+  }
+
+  func run(_ task: BotActivity, _ state: RunState, since: Double, stale: Bool = false) -> BotRun {
+    // Pushes can name a bot by its private notification code.
+    let bot = owners[task.taskId] ?? task.botId
+    let face = Faces.read(task.engineId, bot)
+    return BotRun(id: "\(task.engineId)/\(task.taskId)/\(task.turnId)", name: names[bot] ?? task.name,
+      task: tasks[task.taskId], face: face?.scenes[state.rawValue], tint: face?.tint ?? "green",
+      state: state, since: Date(timeIntervalSince1970: since), stale: stale, url: task.url)
   }
 }
 
-private extension BotActivity.State {
-  var label: String {
-    switch self {
-    case .working: "Working"
-    case .needsYou: "Needs you"
-    case .done: "Done"
-    case .stopped: "Stopped"
-    case .failed: "Failed"
-    }
-  }
+private struct Faces: Decodable {
+  let tint: String
+  let scenes: [String: BotScene]
 
-  var symbol: String {
-    switch self {
-    case .working: "waveform"
-    case .needsYou: "hand.raised.fill"
-    case .done: "checkmark"
-    case .stopped: "stop.fill"
-    case .failed: "exclamationmark.triangle.fill"
-    }
-  }
-
-  func color(_ ink: WidgetInk) -> Color {
-    switch self {
-    case .working, .done: ink.color("tint")
-    case .needsYou: ink.color("warn")
-    case .stopped: ink.color("quiet")
-    case .failed: ink.color("bad")
-    }
+  static func read(_ engine: String, _ bot: String) -> Faces? {
+    guard let data = BriefKeychain.read("face.\(engine).\(bot)") else { return nil }
+    return try? JSONDecoder().decode(Faces.self, from: data)
   }
 }
 
 private struct Runs: TimelineEntry {
   let date = Date()
-  var rows: [(BotActivity, BotActivity.State)] = []
+  var rows: [BotRun] = []
+  var idle: BotRun?
 }
 
 private struct NowProvider: TimelineProvider {
@@ -60,11 +54,17 @@ private struct NowProvider: TimelineProvider {
     var runs = Runs()
     for account in BriefKeychain.accounts() where account.hasPrefix("working.") {
       let engine = String(account.dropFirst("working.".count))
-      for item in Working.read(engine)?.items ?? [] {
-        runs.rows.append((BotActivity(engineId: engine, botId: item.botId, taskId: item.taskId), item.state))
+      let working = Working.read(engine)
+      for item in working.items {
+        let task = BotActivity(engineId: engine, botId: item.botId, taskId: item.taskId, turnId: item.turnId)
+        runs.rows.append(working.run(task, item.state, since: item.since))
+      }
+      if runs.rows.isEmpty, runs.idle == nil, let bot = working.idle,
+        let scene = Faces.read(engine, bot)?.scenes["idle"] {
+        runs.idle = BotRun(id: bot, face: scene)
       }
     }
-    runs.rows.sort { $0.1 == .needsYou && $1.1 != .needsYou }
+    runs.rows.sort { $0.state == .needsYou && $1.state != .needsYou }
     completion(runs)
   }
   func getTimeline(in context: Context, completion: @escaping (Timeline<Runs>) -> Void) {
@@ -79,40 +79,24 @@ private struct RunList: View {
   @Environment(\.colorScheme) var scheme
 
   var body: some View {
-    let ink = WidgetInk(tint: "green", dark: scheme == .dark, plain: mode != .fullColor)
-    let locked = family.place.locked
-    let small = family == .systemSmall
-    let limit = locked ? 2 : small ? 2 : family == .systemLarge ? 8 : 3
-    VStack(alignment: .leading, spacing: locked ? 3 : 9) {
-      if !locked {
-        Text("Working now").font(.custom("Figtree-SemiBold", size: 17))
-      }
-      if runs.rows.isEmpty {
-        Text("No bots working").font(.subheadline).foregroundStyle(.secondary)
-      }
-      ForEach(0..<min(runs.rows.count, limit), id: \.self) { index in
-        let (task, state) = runs.rows[index]
-        let row = HStack(spacing: 7) {
-          Image(systemName: state.symbol).foregroundStyle(state.color(ink))
-            .widgetAccentable().frame(width: 16).accessibilityLabel(state.label)
-          Text(task.name).privacySensitive().layoutPriority(1)
-          Spacer(minLength: 0)
-          if !locked && !small {
-            Text(state.label).foregroundStyle(state.color(ink))
-          }
-        }.font(.custom("Figtree-Medium", size: locked ? 13 : 15)).lineLimit(1)
-        if locked { row } else if let url = task.url { Link(destination: url) { row } }
-      }
-      if !locked {
-        Spacer(minLength: 0)
-        if runs.rows.count > limit {
-          Text("+\(runs.rows.count - limit) more").font(.caption).foregroundStyle(.secondary)
-        }
+    let dark = scheme == .dark
+    let plain = mode != .fullColor
+    // Accented rendering turns the entire creature, including its eyes, into one solid shape.
+    let rows = mode == .accented ? runs.rows.map { run in
+      var symbol = run
+      symbol.face = nil
+      return symbol
+    } : runs.rows
+    Group {
+      if family == .accessoryRectangular {
+        RunLine(runs: runs.rows)
+      } else {
+        RunBoard(runs: rows, idle: mode == .accented ? nil : runs.idle, small: family == .systemSmall,
+          rows: family == .systemLarge ? 6 : 3, dark: dark, plain: plain)
       }
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .containerBackground(for: .widget) { ink.surface }
-    .widgetURL(runs.rows.first?.0.url)
+    .containerBackground(for: .widget) { WidgetInk(tint: "green", dark: dark, plain: plain).surface }
+    .widgetURL(runs.rows.first?.url)
   }
 }
 
@@ -125,55 +109,42 @@ struct WorkingWidget: Widget {
   }
 }
 
-private struct RunStatus: View {
-  let context: ActivityViewContext<BotActivity>
-  @Environment(\.colorScheme) var scheme
+private extension ActivityViewContext where Attributes == BotActivity {
+  var run: BotRun {
+    Working.read(attributes.engineId).run(attributes, state.state,
+      since: state.since, stale: isStale)
+  }
+}
 
+private struct Banner: View {
+  let run: BotRun
+  @Environment(\.colorScheme) var scheme
   var body: some View {
-    let state = context.state.state
-    let ink = WidgetInk(tint: "green", dark: scheme == .dark, plain: false)
-    HStack(spacing: 14) {
-      Image(systemName: state.symbol).font(.title2.weight(.semibold))
-        .foregroundStyle(state.color(ink)).frame(width: 44, height: 44)
-        .background(state.color(ink).opacity(0.14), in: Circle()).accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 3) {
-        Text(context.attributes.name).font(.headline).privacySensitive()
-        Text(state.label).font(.subheadline).foregroundStyle(state.color(ink))
-      }.lineLimit(1).layoutPriority(1)
-      Spacer(minLength: 0)
-      if state == .working {
-        Text(Date(timeIntervalSince1970: context.state.since), style: .timer)
-          .monospacedDigit().multilineTextAlignment(.trailing).frame(width: 84)
-      }
-    }
+    RunBanner(run: run, ink: run.ink(dark: scheme == .dark))
+      .padding(.horizontal, 18).padding(.vertical, 16).widgetURL(run.url)
   }
 }
 
 struct LiveRun: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: BotActivity.self) { context in
-      RunStatus(context: context).padding(18).widgetURL(context.attributes.url)
+      Banner(run: context.run)
     } dynamicIsland: { context in
-      let state = context.state.state
-      let color = state.color(WidgetInk(tint: "green", dark: true, plain: false))
+      let run = context.run
+      let ink = run.ink(dark: true)
       return DynamicIsland {
         DynamicIslandExpandedRegion(.bottom) {
-          RunStatus(context: context).padding(.horizontal, 8)
+          RunBanner(run: run, ink: ink).padding(.horizontal, 8)
         }
       } compactLeading: {
-        Image(systemName: state.symbol).foregroundStyle(color).accessibilityLabel(state.label)
+        RunFace(run: run, ink: ink).frame(width: 30, height: 30)
       } compactTrailing: {
-        if state == .working {
-          Text(Date(timeIntervalSince1970: context.state.since), style: .timer)
-            .font(.caption.monospacedDigit()).frame(width: 48)
-        } else {
-          Text(state.label).font(.caption2.weight(.semibold)).foregroundStyle(color)
-        }
+        RunStanding(run: run, ink: ink, size: 14).frame(maxWidth: 70)
       } minimal: {
-        Image(systemName: state.symbol).foregroundStyle(color).accessibilityLabel(state.label)
+        RunFace(run: run, ink: ink).frame(width: 30, height: 30)
       }
-      .widgetURL(context.attributes.url)
-      .keylineTint(color)
+      .widgetURL(run.url)
+      .keylineTint(ink.color(run.state.tone))
     }
   }
 }

@@ -1,8 +1,6 @@
 import SwiftUI
 
-enum RunState: String, Codable {
-  case working, needsYou, done, stopped, failed
-
+extension RunState {
   var label: String {
     switch self {
     case .working: "Working"
@@ -178,7 +176,7 @@ struct RunBoard: View {
       HStack(alignment: .top) {
         RunFace(run: run, ink: ink).frame(width: 62, height: 62)
         Spacer(minLength: 0)
-        RunStanding(run: run, ink: ink, size: 14).frame(maxWidth: 74, alignment: .trailing)
+        RunStanding(run: run, ink: ink, size: 14).minimumScaleFactor(0.8).frame(maxWidth: 74, alignment: .trailing)
       }
       Spacer(minLength: 0)
       RunNames(run: run, ink: ink)

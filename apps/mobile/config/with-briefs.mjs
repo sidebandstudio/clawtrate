@@ -94,7 +94,7 @@ export function withExtension(config, name, suffix, minimum, files, extension, f
       join(folder, `${name}.entitlements`),
       plist(`<dict>
   <key>keychain-access-groups</key>
-  <array><string>${group}</string></array>
+  <array><string>${group}</string></array>${suffix === "widgets" ? "\n  <key>aps-environment</key><string>development</string>" : ""}
 </dict>`),
     );
     if (project.pbxTargetByName(`"${name}"`)) return config;

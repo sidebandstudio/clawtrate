@@ -4,8 +4,16 @@ import WidgetKit
 
 @main
 struct ClawtrateWidgets: WidgetBundle {
+  // WidgetBundleBuilder has no else branch for systems without widget pushes.
+  private var botWidget: some Widget {
+    if #available(iOS 26, *) {
+      return WidgetBundleBuilder.buildOptional(WidgetBundleBuilder.buildLimitedAvailability(PushWidget()))
+    }
+    return WidgetBundleBuilder.buildOptional(WidgetBundleBuilder.buildLimitedAvailability(BotsWidget()))
+  }
+
   var body: some Widget {
-    BotsWidget()
+    botWidget
     WorkingWidget()
     LiveRun()
   }
@@ -26,16 +34,19 @@ extension BotActivity {
 
   var name: String {
     Brief.botName(engineId: engineId, botId: botId, kept: BriefKeychain.read)
-      ?? Working.read(engineId)?.names[botId] ?? "Clawtrate"
+      ?? Working.read(engineId).names[botId] ?? "Clawtrate"
   }
 }
 
-private struct Kept: Decodable {
-  struct List: Decodable { let widgets: [Kept] }
+struct Kept: Decodable {
+  struct List: Decodable {
+    let engineId: String?
+    let widgets: [Kept]
+  }
   let id, botId, taskId: String
   let widget: ShownWidget
 
-  static func all() -> [Choice] {
+  fileprivate static func all() -> [Choice] {
     BriefKeychain.accounts().filter { $0.hasPrefix("widgets.") }.flatMap { account -> [Choice] in
       guard let data = BriefKeychain.read(account),
         let list = try? JSONDecoder().decode(List.self, from: data)
@@ -43,7 +54,7 @@ private struct Kept: Decodable {
       let engineId = String(account.dropFirst("widgets.".count))
       return list.widgets.map {
         Choice(id: "\(engineId)/\($0.id)", name: $0.widget.name,
-          task: BotActivity(engineId: engineId, botId: $0.botId, taskId: $0.taskId), widget: $0.widget)
+          task: BotActivity(engineId: engineId, botId: $0.botId, taskId: $0.taskId, turnId: ""), widget: $0.widget)
       }
     }
   }
@@ -95,7 +106,7 @@ private extension ShownBlock {
   var changesAtMidnight: Bool {
     switch self {
     case .time(_, let show, _, _): show == "day" || show == "days"
-    case .stack(_, let items, _, _, _, _), .grid(_, let items, _):
+    case .stack(_, let items, _, _, _, _, _), .grid(_, let items, _):
       items.contains(where: \.changesAtMidnight)
     default: false
     }
@@ -113,6 +124,7 @@ private struct Provider: AppIntentTimelineProvider {
   }
 
   func timeline(for configuration: PickWidget, in context: Context) async -> Timeline<Entry> {
+    await WidgetRefresh.fetch()
     let first = await snapshot(for: configuration, in: context)
     var entries = [first]
     var policy = TimelineReloadPolicy.never
@@ -120,7 +132,17 @@ private struct Provider: AppIntentTimelineProvider {
       var times = Set(choice.widget.moments.map(\.at))
       if let stale = choice.widget.staleAt { times.insert(stale) }
       let size = context.family.place.rawValue
-      if choice.widget.moments.contains(where: { $0.sizes[size]?.changesAtMidnight == true }) {
+      let layouts = choice.widget.moments.compactMap { $0.sizes[size] }
+      let now = first.date.timeIntervalSince1970 * 1000
+      var steps = Set<Double>()
+      for span in Set(layouts.flatMap(\.spans)) where span.to > now {
+        for index in 1...48 {
+          let time = span.from + (span.to - span.from) * Double(index) / 48
+          if time > now { steps.insert(time) }
+        }
+      }
+      times.formUnion(steps.sorted().prefix(100))
+      if layouts.contains(where: \.changesAtMidnight) {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: first.date)
         for day in 1...14 {
@@ -130,7 +152,7 @@ private struct Provider: AppIntentTimelineProvider {
           }
         }
       }
-      for time in times.sorted() where time > first.date.timeIntervalSince1970 * 1000 {
+      for time in times.sorted() where time > now {
         entries.append(Entry(date: Date(timeIntervalSince1970: time / 1000), choice: choice))
       }
     }
@@ -180,4 +202,9 @@ private struct BotsWidget: Widget {
     .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular,
       .accessoryCircular, .accessoryInline])
   }
+}
+
+@available(iOS 26, *)
+private struct PushWidget: Widget {
+  var body: some WidgetConfiguration { BotsWidget().body.pushHandler(WidgetPush.self) }
 }
