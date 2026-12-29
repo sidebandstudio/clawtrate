@@ -1042,6 +1042,49 @@ describe("a page kept as an app", () => {
     ]);
   });
 
+  it("#7032: saved pages compare edits and removals and merge only independent changes", async () => {
+    const s = await appSetUp();
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page("Packing.html"),
+      source: "<p>Packing</p>",
+      values: [
+        ["list", "[false,false]"],
+        ["note", "home"],
+      ],
+    });
+    const edit = (was: unknown, set: unknown) =>
+      s.send("app.values.set", { appId, was, set }).error;
+    const start = [["list", "[false,false]"]];
+    expect(edit(start, [["list", "[true,false]"]])).toBeNull();
+    expect(
+      edit(start, [
+        ["list", "[false,true]"],
+        ["bag", "blue"],
+      ]),
+    ).toBeNull();
+    expect(edit([["note", "home"]], [])).toBeNull();
+    const kept = [
+      ["list", "[true,true]"],
+      ["bag", "blue"],
+    ];
+    expect(s.get(appId).values).toEqual(kept);
+    for (const set of [
+      [],
+      [
+        ["bag", "green"],
+        ["other", "new"],
+      ],
+    ]) {
+      expect(edit([["bag", "red"]], set)).toContain("changed elsewhere");
+      expect(s.get(appId).values).toEqual(kept);
+    }
+    expect(edit([["note", "home"]], [["note", "away"]])).toContain("changed elsewhere");
+    expect(edit([], [["k", "x".repeat(32767)]])).toBe(APP_VALUES_BAD);
+    expect(edit([["bag"]], [])).toBe(APP_VALUES_BAD);
+    expect(s.get(appId).values).toEqual(kept);
+  });
+
   it("#6634: is saved with what it holds, and its last values stay", async () => {
     const s = await appSetUp();
     const fileId = s.page("Budget.html");

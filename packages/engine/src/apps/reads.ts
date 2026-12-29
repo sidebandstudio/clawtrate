@@ -16,7 +16,6 @@ import {
   type AppChangesRead,
   type AppDetail,
   type AppExport,
-  type AppPageValues,
   type AppRecord,
   type AppRecordsPage,
   type AppSource,
@@ -80,12 +79,6 @@ function recordShown(
     updatedBy: actorShown(state, updatedBy, who),
   };
 }
-
-const pageValues = (db: DatabaseSync, { id, fileId }: KeptApp): { values?: AppPageValues } => {
-  if (fileId === null) return {};
-  const row = stmt(db, "SELECT values_json FROM apps WHERE id = ?").get(id);
-  return { values: JSON.parse(String(row?.values_json)) as AppPageValues };
-};
 
 const count = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
@@ -155,7 +148,12 @@ const READS: Record<string, AppReader> = {
       .all(app.id)
       .filter((row) => who.kinds?.has(String(row.agent)) ?? true)
       .map((row) => ({ botId: String(row.bot_id), level: row.level }) as AppAccess);
-    const value: AppDetail = { ...rest, versions, access, ...pageValues(db, app) };
+    const value: AppDetail = {
+      ...rest,
+      versions,
+      access,
+      ...(app.fileId !== null && { values: state.pageValues(app.id) }),
+    };
     return { value };
   },
 
@@ -256,7 +254,16 @@ const READS: Record<string, AppReader> = {
     if ("refused" in page || payload.after !== undefined) return page;
     const { name, icon, tint, version, collections } = app;
     const { source, kind } = state.appVersion(app.id, version)!;
-    const about = { name, icon, tint, version, collections, source, kind, ...pageValues(db, app) };
+    const about = {
+      name,
+      icon,
+      tint,
+      version,
+      collections,
+      source,
+      kind,
+      ...(app.fileId !== null && { values: state.pageValues(app.id) }),
+    };
     return { value: { app: about, ...page.value } satisfies AppExport };
   },
 
