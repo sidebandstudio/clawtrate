@@ -106,12 +106,12 @@ public final class ClawtrateWidgetsModule: Module {
           await run.update(content)
         } else {
           guard ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
-          // An ended run stays on the Lock Screen for a while, above the one that follows it.
-          for old in Run.activities
-          where old.attributes.engineId == engineId && old.attributes.taskId == taskId {
-            await old.end(nil, dismissalPolicy: .immediate)
+          let old = Run.activities.filter {
+            $0.attributes.engineId == engineId && $0.attributes.taskId == taskId
           }
           _ = try Run.request(attributes: attributes, content: content, pushType: .token)
+          // An ended run stays on the Lock Screen for a while, above the one that follows it.
+          for run in old { await run.end(nil, dismissalPolicy: .immediate) }
         }
       } else {
         await run?.end(content, dismissalPolicy: .after(Date().addingTimeInterval(30)))
