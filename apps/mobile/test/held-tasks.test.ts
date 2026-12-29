@@ -773,6 +773,71 @@ describe("Delete (F-278)", () => {
     },
   );
 
+  it.each(["starts", "ends"])(
+    "#7853: Delete describes the run as it is when the count arrives (run %s)",
+    async (change) => {
+      const made = await phone({ running: change === "ends" ? ["disk"] : [], reply: "Done." });
+      const drawn = await draw(made);
+      const { chat, disk } = made;
+      chat.held.hold((frame) => frame.t === "answer");
+      await (await hold(drawn, disk))!.choose("Delete…");
+      await settle(() => chat.held.waiting().length > 0);
+      if (change === "ends") await act(() => made.pace.next());
+      else await act(() => working(made, disk));
+      await settle(() => chat.task().status === (change === "ends" ? "done" : "running"));
+      await act(() => chat.held.release());
+      expect(native.alerts).toHaveLength(1);
+      expect(native.alerts[0]!.message.includes("Its run is stopped first.")).toBe(
+        change === "starts",
+      );
+      expect(chat.sent("task.delete")).toEqual([]);
+    },
+  );
+
+  it.each(["task", "connection"])(
+    "#7853: Delete explains a changed %s while counting apps",
+    async (change) => {
+      const made = await phone();
+      const drawn = await draw(made);
+      const { chat, disk } = made;
+      chat.held.hold((frame) => frame.t === "answer");
+      await (await hold(drawn, disk))!.choose("Delete…");
+      await settle(() => chat.held.waiting().length > 0);
+      if (change === "task") {
+        const other = await another(made);
+        await act(() => other.apply({ type: "deleteTask", key: disk, stamp: stamp(other.client) }));
+        await settle(() => all(drawn, `task-${disk}`).length === 0);
+      } else {
+        await act(async () =>
+          chat.me.client.store.update((state) => ({
+            ...state,
+            connection: { ...state.connection, gatewayId: "another-computer" },
+          })),
+        );
+      }
+      await act(() => chat.held.release());
+      expect(native.alerts).toEqual([]);
+      expect(notice(drawn)).toBe(change === "task" ? CHANGED : CONNECTION);
+      expect(chat.sent("task.delete")).toEqual([]);
+    },
+  );
+
+  it("#7853: a late Stop and settle read leaves a newer Delete question in charge", async () => {
+    const made = await phone({ running: ["disk"] });
+    const drawn = await draw(made);
+    const { chat, disk, backups } = made;
+    chat.held.hold((frame) => frame.t === "answer" && chat.held.waiting().length === 0);
+    await choose((await hold(drawn, disk))!, "Stop and settle…");
+    await settle(() => chat.held.waiting().length === 1);
+    await choose((await hold(drawn, backups))!, "Delete…");
+    await act(() => chat.held.release());
+    expect(native.alerts.map((question) => question.title)).toEqual(["Delete “Backups”?"]);
+    await answer("Delete");
+    await settle(() => chat.sent("task.delete").length === 1);
+    expect(chat.sent("task.delete")[0]).toMatchObject({ taskId: backups });
+    expect(chat.sent("task.archive")).toEqual([]);
+  });
+
   it("#7842: a message from another device keeps the chat until a second Delete", async () => {
     const made = await phone({ reply: "Done." });
     const other = await another(made);

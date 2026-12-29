@@ -669,7 +669,9 @@ export function useTaskActions({
     // can't, or one come since, leaves the task as it is, and the question is asked again.
     const askStop = () =>
       void run(TASK_FAILED.archive(task.title), async () => {
+        const pending = (asked.current += 1);
         const waiting = await waitingIn(task.key, at);
+        if (!mounted.current || pending !== asked.current) return;
         const held = { ...heldListed(task), active: true };
         ask(
           stopAndSettleQuestion(task.title, bot.name, waiting?.count),
@@ -780,13 +782,13 @@ export function useTaskActions({
 
   /** Delete, asked first. A listed task leaves its list; an archived one, the group. */
   const remove = async (
-    task: Task | ArchivedTask,
-    held: HeldTask,
+    original: HeldTask,
     at: GatewayStamp,
     retry?: { failure: unknown; reviewedApps: number | undefined },
   ): Promise<void> => {
     const pending = (asked.current += 1);
-    const opened = engine ? send({ type: "readTaskDelete", key: task.key, stamp: at }) : null;
+    const { key } = original;
+    const opened = engine ? send({ type: "readTaskDelete", key, stamp: at }) : null;
     // Report a failed read only if the person presses Delete.
     opened?.catch(() => {});
     // An older or slow engine may give no count. Only send one the person actually saw.
@@ -794,13 +796,18 @@ export function useTaskActions({
     const late = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), 2_000);
     });
-    const waiting = await Promise.race([waitingIn(task.key, at).catch(() => null), late]);
+    const waiting = await Promise.race([waitingIn(key, at).catch(() => null), late]);
     clearTimeout(timer);
     const reviewedApps = waiting?.unsavedApps;
-    if (pending !== asked.current || changed(at, held, { active: true })) {
+    if (pending !== asked.current) {
       if (retry) throw retry.failure;
       return;
     }
+    const why = changed(at, original);
+    const listed = listedNow().find((each) => each.key === key);
+    const task = listed ?? archivedRead.current?.find((each) => each.key === key);
+    if (why || !task) return tell({ text: why ?? W.taskChanged, tone: "danger" });
+    const held = listed ? heldListed(listed) : original;
     const question = deleteQuestion(
       task.title,
       bot.name,
@@ -845,11 +852,7 @@ export function useTaskActions({
               if (refusedNewMessages(failure)) return;
               throw failure;
             }
-            const now = listedNow().find((each) => each.key === task.key);
-            const archived = archivedRead.current?.find((each) => each.key === task.key);
-            if (now) return remove(now, heldListed(now), at, { failure, reviewedApps });
-            if (archived) return remove(archived, held, at, { failure, reviewedApps });
-            return;
+            return remove(held, at, { failure, reviewedApps });
           } finally {
             marked(task.key, false);
           }
@@ -941,7 +944,7 @@ export function useTaskActions({
       case "archive":
         return archive(task, at);
       case "delete":
-        return void remove(task, heldListed(task), at);
+        return void remove(held, at);
     }
   };
 
@@ -1019,7 +1022,7 @@ export function useTaskActions({
     const why = changed(at, held);
     if (why) return tell({ text: why, tone: "danger" });
     if (action === "restore") restore(task, held, at, false, open);
-    else void remove(task, held, at);
+    else void remove(held, at);
   };
 
   /** A listed task's circle, or none where it can't be settled from this list. */
