@@ -66,7 +66,9 @@ export function RemoveAllDevices({
           kind="confirm"
           labelledBy="remove-all-title"
           describedBy="remove-all-line"
-          onClose={() => setState("closed")}
+          onClose={() => {
+            if (state !== "busy") setState("closed");
+          }}
           testId="remove-all-asks"
           role="alertdialog"
         >
@@ -91,6 +93,7 @@ export function RemoveAllDevices({
                 type="button"
                 className="button"
                 data-b-focus
+                disabled={state === "busy"}
                 onClick={() => setState("closed")}
               >
                 {WIFI_WORDS.cancel}

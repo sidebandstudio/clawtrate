@@ -36,8 +36,15 @@ const { create, act } = createRequire(import.meta.url)(
 vi.mock("../src/bots/Dialog.tsx", async () => {
   const react = await import("react");
   return {
-    Dialog: ({ testId, children }: { testId: string; children: React.ReactNode }) =>
-      react.createElement("dialog", { "data-testid": testId }, children),
+    Dialog: ({
+      testId,
+      children,
+      onClose,
+    }: {
+      testId: string;
+      children: React.ReactNode;
+      onClose: () => void;
+    }) => react.createElement("dialog", { "data-testid": testId, onClose }, children),
   };
 });
 vi.stubGlobal("document", { activeElement: null, getElementById: () => null });
@@ -117,6 +124,7 @@ function stateOf(more: object): ClawtrateState {
 
 let shown: Renderer;
 let sent: BridgeCommand[] = [];
+let removal: Promise<{ kind: "failed" }> | undefined;
 /** The address the work code made comes with. */
 let codeHost: string | null = null;
 /** How the host answers that this app forgets a computer. */
@@ -148,7 +156,8 @@ async function mount(first: ClawtrateState, child: React.ReactElement) {
         return Promise.resolve([
           { name: "attic", names: ["attic"], from: ["ssh"], windows: false, online: null },
         ]);
-      if (command.type === "workMachineRemove") return Promise.resolve({ kind: "removed" });
+      if (command.type === "workMachineRemove")
+        return removal ?? Promise.resolve({ kind: "removed" });
       if (command.type === "otherComputerForget") return Promise.resolve({ state: forgotten });
       if (command.type === "workCode")
         return Promise.resolve({
@@ -165,6 +174,7 @@ async function mount(first: ClawtrateState, child: React.ReactElement) {
 afterEach(async () => {
   await act(() => shown.unmount());
   sent = [];
+  removal = undefined;
 });
 
 const textOf = (node: Instance | string): string =>
@@ -222,6 +232,31 @@ const NOT = [
 ] as const;
 
 describe("an engine that says its bots can work on another computer", () => {
+  it("#7048: removing a work computer blocks Cancel and Escape until failure and closes on retry", async () => {
+    const reply = Promise.withResolvers<{ kind: "failed" }>();
+    removal = reply.promise;
+    await computers(stateOf(YES));
+    await press("Studio");
+    await press("Remove Studio");
+    await press("Cancel");
+    const calls = () => sent.filter((command) => command.type === "workMachineRemove");
+    expect(calls()).toHaveLength(0);
+    await press("Remove Studio");
+    await press("Remove");
+    expect(buttons("Cancel").at(-1)!.props.disabled).toBe(true);
+    const sheet = () => parts("work-machine-remove")[0];
+    await act(() => (sheet()!.props.onClose as () => void)());
+    expect(sheet()).toBeDefined();
+    await press("Removing…");
+    expect(calls()).toHaveLength(1);
+    await act(async () => reply.resolve({ kind: "failed" }));
+    expect(buttons("Cancel").at(-1)!.props.disabled).toBe(false);
+    removal = undefined;
+    await press("Try again");
+    expect(sheet()).toBeUndefined();
+    expect(calls()).toHaveLength(2);
+  });
+
   it("#2535: Add computer offers a code for one to join with, beside SSH", async () => {
     await computers(stateOf(YES));
     await press("Add computer");

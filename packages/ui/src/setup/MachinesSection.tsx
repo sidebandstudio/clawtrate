@@ -1481,7 +1481,9 @@ export function RemoveSheet({
           ? "machine-remove-line"
           : "machine-remove-own machine-remove-line"
       }
-      onClose={onClose}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
       testId="machine-remove"
       role="alertdialog"
     >
@@ -1497,6 +1499,7 @@ export function RemoveSheet({
               aria-label="Close"
               title="Close"
               data-b-focus
+              disabled={busy}
               onClick={onClose}
             >
               <CloseIcon />
@@ -1556,7 +1559,7 @@ export function RemoveSheet({
           </div>
         ) : (
           <div className="b-actions">
-            <button type="button" className="button" data-b-focus onClick={onClose}>
+            <button type="button" className="button" data-b-focus disabled={busy} onClick={onClose}>
               {W.cancel}
             </button>
             <button

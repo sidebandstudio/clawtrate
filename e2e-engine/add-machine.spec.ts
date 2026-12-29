@@ -173,8 +173,14 @@ test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: remo
   test.setTimeout(150_000);
   const dir = mkdtempSync(join(tmpdir(), "cm-"));
   const stops: (() => Promise<unknown>)[] = [];
+  const firstRemoval = Promise.withResolvers<void>();
+  const retry = Promise.withResolvers<void>();
+  let removals = 0;
   try {
-    const made = await openHost(page, dir, stops);
+    const made = await openHost(page, dir, stops, undefined, (command) => {
+      if (command.type === "machineRemove") removals++;
+    });
+    made.box.beforeUninstall = firstRemoval.promise;
     // Each install goes straight through.
     made.install.open();
     await addBox(page);
@@ -197,7 +203,17 @@ test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: remo
     await settings.getByRole("button", { name: "Remove Clawtrate from box…" }).click();
     let sheet = page.getByTestId("machine-remove");
     await expect(sheet.getByRole("heading", { name: "Remove Clawtrate from box?" })).toBeVisible();
+    const cancel = sheet.getByRole("button", { name: "Cancel" });
+    await cancel.click();
+    await expect(sheet).toHaveCount(0);
+    expect(removals).toBe(0);
+    await settings.getByRole("button", { name: "Remove Clawtrate from box…" }).click();
     await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(cancel).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeVisible();
+    await expect.poll(() => removals).toBe(1);
+    firstRemoval.resolve();
     await expect(sheet).toHaveCount(0, { timeout: 30_000 });
     const removed = settings.getByTestId("machine-removed");
     await expect(removed).toContainText(
@@ -225,10 +241,22 @@ test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: remo
       ),
     ).toBeVisible({ timeout: 30_000 });
     await expect(sheet.getByRole("button", { name: "Try again" })).toBeVisible();
+    const close = sheet.getByRole("button", { name: "Close", exact: true });
+    await expect(close).toBeEnabled();
+    made.box.beforeUninstall = retry.promise;
+    await sheet.getByRole("button", { name: "Try again" }).click();
+    await expect(close).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeVisible();
+    await expect.poll(() => removals).toBe(3);
+    retry.resolve();
+    await expect(close).toBeEnabled({ timeout: 30_000 });
     await sheet.getByRole("button", { name: /^Only remove it from/ }).click();
     await expect(sheet).toHaveCount(0);
     await expect(row).toHaveCount(0);
   } finally {
+    firstRemoval.resolve();
+    retry.resolve();
     for (const stop of stops) await stop().catch(() => {});
     rmSync(dir, { recursive: true, force: true });
   }
