@@ -7,7 +7,7 @@ import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createTurnRunner, Live } from "../src/index.ts";
-import type { TurnRunnerOptions } from "../src/turns/runner.ts";
+import { createMachineHub } from "../src/remote.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
@@ -16,7 +16,7 @@ const SAID =
   "Claude Code doesn't offer GPT Y, this chat's own model. The chat now uses Pip's model.";
 
 /** Pip on Codex, with a chat that ran once on its own model, `gpt-y`. */
-function left(there?: readonly string[]) {
+function left(there?: readonly string[], afterReconnect?: readonly string[] | null) {
   const path = recordPath();
   const record = testRecord(path, { newId: randomUUID });
   const db = new DatabaseSync(path);
@@ -49,6 +49,22 @@ function left(there?: readonly string[]) {
     commit("turn.begin", { turnId, subscriptionId, model });
     commit("turn.end", { turnId, status: "finished" });
   };
+  const namedRun = (agent: string) => {
+    const [id] = commit("subscription.add", { agent, name: "Work", home: tempDir("named-run-") })
+      .receipt.made;
+    db.prepare("UPDATE bots SET subscription = ?, model_subscription = ?").run(id!, id!);
+    lists(id!, "gpt-y");
+    ranOn(id!, "gpt-y");
+    return () => commit("subscription.remove", { subscriptionId: id, moveBotsTo: agent });
+  };
+  const interrupted = () => {
+    send();
+    const turnId = lastTurn().id;
+    commit("turn.begin", { turnId, subscriptionId: "codex", model: "gpt-y" });
+    commit("turn.requeue", { turnId });
+    commit("turn.begin", { turnId, subscriptionId: "codex", model: "gpt-x" });
+    commit("turn.end", { turnId, status: "finished" });
+  };
   const own = (model: string | null, effort: string | null = null) =>
     commit("task.model.set", { taskId, model, effort });
   /** As a version before #5918 left it: the bot is on Claude Code, the chat's own model stays. */
@@ -69,6 +85,28 @@ function left(there?: readonly string[]) {
     openSession: (input) => scripted.openSession(input),
   });
   const folder = tempDir("own-model-left-");
+  // The link says its programs first. A new list comes only after that, as on a real reconnect.
+  const hub = createMachineHub({ names: () => [] });
+  const agents = { claude: scripted.capabilities() };
+  const connect = () => {
+    const link = hub.link("machine-1", ({ kind }) => {
+      if (kind === "look") queueMicrotask(() => report(afterReconnect ?? undefined));
+    });
+    const report = (ids?: readonly string[]) =>
+      link.receive({
+        kind: "agents",
+        agents,
+        signIns: { claude: ids ? "ready" : "unchecked" },
+        ...(ids && { models: { claude: listOf(ids) } }),
+      });
+    link.receive({ kind: "agents", agents });
+    return { link, report };
+  };
+  const first = connect();
+  first.report(there);
+  if (afterReconnect !== undefined) first.link.close();
+  const current = afterReconnect === undefined ? first : connect();
+  onTestFinished(() => current.link.close());
   const runner = createTurnRunner({
     record,
     agents: new Map(["codex", "claude", "opencode"].map((kind) => [kind, adapter(kind)])),
@@ -84,13 +122,9 @@ function left(there?: readonly string[]) {
     clock: manualClock(),
     env: {},
     machines: {
-      linked: () => true,
-      dropped: () => false,
-      cut: () => false,
-      sendsFiles: () => false,
+      ...hub,
       adapter: () => adapter("claude"),
-      models: () => there && listOf(there),
-    } as unknown as NonNullable<TurnRunnerOptions["machines"]>,
+    },
   });
   onTestFinished(() => runner.close());
   let worker: ReturnType<typeof record.startWorker> | undefined;
@@ -108,7 +142,7 @@ function left(there?: readonly string[]) {
     return { model, effort };
   };
   lists("codex", "gpt-x", "gpt-y");
-  return { send, ranOn, own, moves, lists, run, said, task };
+  return { send, ranOn, namedRun, interrupted, own, moves, lists, run, said, task };
 }
 
 describe("#7474: a chat whose own model is the program's its bot left", () => {
@@ -131,6 +165,60 @@ describe("#7474: a chat whose own model is the program's its bot left", () => {
     expect(e.said()).toEqual([SAID]);
   });
 
+  it("#7474: a removed subscription still identifies the program left behind", async () => {
+    const e = left();
+    e.own("gpt-y", "high");
+    const remove = e.namedRun("codex");
+    e.moves();
+    remove();
+    e.lists("claude", "sonnet");
+    e.send();
+    expect(await e.run()).toEqual(["sonnet"]);
+    expect(e.said()).toEqual([SAID.replace("GPT Y", "gpt-y")]);
+  });
+
+  it("#7474: removing a subscription preserves a working unlisted model on that program", async () => {
+    const e = left();
+    e.own("gpt-y", "high");
+    e.ranOn("codex", "gpt-y");
+    e.moves();
+    const remove = e.namedRun("claude");
+    remove();
+    e.lists("claude", "sonnet");
+    e.send();
+    expect(await e.run()).toEqual(["gpt-y"]);
+    expect(e.task()).toEqual({ model: "gpt-y", effort: "high" });
+    expect(e.said()).toEqual([]);
+  });
+
+  it("#7474: an attempt requeued before its input went is no proof that its model worked", async () => {
+    const e = left();
+    e.own("gpt-y");
+    e.interrupted();
+    e.moves();
+    e.lists("claude", "sonnet");
+    e.send();
+    expect(await e.run()).toEqual(["gpt-y"]);
+    expect(e.said()).toEqual([]);
+  });
+
+  it.each([
+    { was: ["sonnet"], now: ["gpt-y"], expected: "gpt-y" },
+    { was: ["sonnet"], now: null, expected: "gpt-y" },
+    { was: undefined, now: ["sonnet"], expected: "sonnet" },
+  ])(
+    "#7474: the first message after reconnect follows this link's list ($now), never the earlier one",
+    async ({ was, now, expected }) => {
+      const e = left(was, now);
+      e.own("gpt-y");
+      e.ranOn("codex", "gpt-y");
+      e.moves({ works_on: "machine-1" });
+      e.send();
+      expect(await e.run()).toEqual([expected]);
+      expect(e.said()).toEqual(expected === "sonnet" ? [SAID] : []);
+    },
+  );
+
   it("#7474: so does every message that already waited in it", async () => {
     const e = left();
     e.own("gpt-y", "high");
@@ -140,7 +228,7 @@ describe("#7474: a chat whose own model is the program's its bot left", () => {
     e.send("One");
     e.send("Two");
     const models = await e.run();
-    expect(new Set(models)).toEqual(new Set(["sonnet"]));
+    expect(models).toEqual(["sonnet", "sonnet"]);
     expect(e.said()).toEqual([SAID]);
   });
 

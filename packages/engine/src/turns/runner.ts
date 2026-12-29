@@ -149,6 +149,7 @@ import {
   saysNo,
   stoppedUnsaidLine,
   movedSince,
+  subscriptionLeft,
   whyNotRunnable,
 } from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
@@ -3258,7 +3259,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const leaveModel = (turn: Running, { botId, model }: Task, machine: string | undefined): void => {
     const bot = model === null ? undefined : record.view((state) => state.bot(botId));
     if (bot === undefined || model === null) return;
-    const listed = machine === undefined ? modelsOf(bot) : machines?.models(machine, bot.agent);
+    const listed =
+      machine === undefined ? modelsOf(bot) : machines?.models(machine, bot.agent, true);
     if (!listed?.length || entryFor(listed, model) !== undefined) return;
     const id = `${turn.id}:model-left:${randomUUID()}`;
     mustCommit(turn.taskId, id, "turn.model.left", { turnId: turn.id, model });
@@ -3664,7 +3666,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     watchHeld();
   };
 
-  const run = async (turn: Running): Promise<void> => {
+  const run = async (turn: Running, waitedForModels = false): Promise<void> => {
     const { queuedTask, messages, waiting, attempt } = record.view((state) => ({
       queuedTask: state.task(turn.taskId),
       messages: state.messages(turn.taskId),
@@ -3694,6 +3696,27 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return finish(turn, "failed", { kind: "other" }, REMOTE_TURNS_OFF);
       }
       if (!machines.linked(machine)) return;
+      // A link wakes queued sends before its first look. Only a candidate needs to wait. Read
+      // the turn and its setup again afterwards, even if the look timed out or the link changed.
+      const { model, botId } = queuedTask;
+      if (
+        !resuming &&
+        !waitedForModels &&
+        model !== null &&
+        machines.look &&
+        machines.signIns?.(machine) === undefined &&
+        record.view((state) => {
+          const bot = state.bot(botId);
+          return (
+            bot?.worksOn === machine &&
+            !movedSince(state, turn) &&
+            subscriptionLeft(state, queuedTask.id, model, bot.agent) !== undefined
+          );
+        })
+      ) {
+        await machines.look(machine, true);
+        return run(turn, true);
+      }
     }
     if (!resuming) leaveModel(turn, queuedTask, machine);
     // Never on what its bot moved to since it was sent: when it can't run on what it was sent for,

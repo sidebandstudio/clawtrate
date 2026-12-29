@@ -2358,6 +2358,23 @@ export const endWaitingRuns = (
     newId,
   );
 
+/** A subscription on another program which finished a run on this model, only if the
+ * current program never did. Removing a subscription keeps the program those runs used. */
+export function subscriptionLeft(
+  state: StateView,
+  taskId: string,
+  model: string,
+  agent: BotAgent,
+): string | undefined {
+  let left: string | undefined;
+  for (const id of state.finishedOn(taskId, model)) {
+    const ran = state.subscription(id)?.agent ?? state.subscriptionRemoval(id)?.agent;
+    if (ran === agent) return undefined;
+    if (ran !== undefined) left ??= id;
+  }
+  return left;
+}
+
 /** What the turn runner reports. These kinds are never in the scope table: no client sends them. */
 const RUNNER: Record<string, Decider> = {
   "turn.begin"(state, command, newId) {
@@ -3249,10 +3266,9 @@ const RUNNER: Record<string, Decider> = {
     const elsewhere = movedSince(state, turn) || (turn.worksOn ?? null) !== bot.worksOn;
     if (elsewhere || (sent !== undefined && sent.model !== model)) return NOTHING;
     if (whyNotRunnable(state, { botId: bot.id, model: null }) !== undefined) return NOTHING;
-    const worked = state.finishedOn(task.id, model).map((id) => state.subscription(id));
-    const left = worked.find((each) => each !== undefined && each.agent !== bot.agent);
-    if (left === undefined || worked.some((each) => each?.agent === bot.agent)) return NOTHING;
-    const listed = state.subscriptionState(left.id)?.models;
+    const left = subscriptionLeft(state, task.id, model, bot.agent);
+    if (left === undefined) return NOTHING;
+    const listed = state.subscriptionState(left)?.models;
     const models = JSON.parse(listed ?? "[]") as { id: string; name: string }[];
     const name = models.find((each) => each.id === model)?.name ?? model;
     const said =

@@ -829,6 +829,7 @@ export function turnView(db: DatabaseSync): TurnView {
           `SELECT DISTINCT ran.subscription_id FROM turns
              JOIN turn_attempts AS ran ON ran.turn_id = turns.id
            WHERE turns.task_id = ? AND turns.status = 'finished' AND ran.model = ?
+             AND ran.generation = (SELECT MAX(generation) FROM turn_attempts WHERE turn_id = turns.id)
              AND ran.subscription_id IS NOT NULL`,
         )
         .all(taskId, model)
@@ -1619,12 +1620,13 @@ const projectors: Record<string, Projector> = {
   "turn.model.left"(db, event) {
     const taskId = event.taskId!;
     const now = sendsFor(db, taskId);
+    if (!now) return;
     const waiting = db.prepare("SELECT id FROM turns WHERE task_id = ? AND status = 'queued'");
-    for (const { id } of now === undefined ? [] : waiting.all(taskId)) {
+    for (const { id } of waiting.all(taskId)) {
       const sent = sentFor(db, String(id));
-      if (sent?.model !== event.payload.model || sent.agent !== now!.agent) continue;
-      if (sent.subscription !== now!.subscription || sent.worksOn !== now!.worksOn) continue;
-      keepSentFor(db, String(id), { ...sent, model: now!.model, effort: now!.effort });
+      if (!sent || sent.model !== event.payload.model || sent.agent !== now.agent) continue;
+      if (sent.subscription !== now.subscription || sent.worksOn !== now.worksOn) continue;
+      keepSentFor(db, String(id), { ...sent, model: now.model, effort: now.effort });
     }
   },
   /** A waiting turn that can't run on what it was sent for: it waits for the person's answer. */
