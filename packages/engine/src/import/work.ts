@@ -643,6 +643,10 @@ function holdFolder(record: EngineRecord, botsRoot: string, botId: string): Held
   return held;
 }
 
+/** Whether a bot can be given more: it is ready, or only its folder is missing, which is said apart. */
+const isStillHere = (row: BotRow | undefined): boolean =>
+  row !== undefined && (row.status === "ready" || row.failure === "missing");
+
 /** The worker's handler for `import.run`. */
 export function importEffectHandlers(options: {
   record: EngineRecord;
@@ -1127,8 +1131,7 @@ export function importEffectHandlers(options: {
         // not at all, and it is confirmed before each routine, chat and page is recorded.
         await recheckFolder(record, botsRoot, botId, new AbortController().signal);
         const row = record.view((state) => state.bot(botId as string));
-        if (row === undefined || (row.status !== "ready" && row.failure !== "missing"))
-          return gone(`bot${upper(row?.status ?? "removed")}`);
+        if (!isStillHere(row)) return gone(`bot${upper(row?.status ?? "removed")}`);
         // Checked again as it is now, after the waits: nothing is copied into such a bot.
         if (!offered(botId)) return gone("botNotOffered");
         const folder = holdFolder(record, botsRoot, botId);
@@ -1140,12 +1143,22 @@ export function importEffectHandlers(options: {
         if (!skillsFinished) throw new Stopped();
         // An OpenClaw bot's main chat has the key OpenClaw stores "main" under; Hermes has none.
         const mainKey = product === "openclaw" ? storeKey(bot.id, "main") : undefined;
-        for (const chat of bot.chats) {
+        const isMain = (chat: OpenClawChat) =>
+          mainKey !== undefined && storeKey(bot.id, chat.key) === mainKey;
+        // Its main chat first: the bot's main task is there to write in from the first turn given.
+        const chats = bot.chats.toSorted((a, b) => Number(isMain(b)) - Number(isMain(a)));
+        for (const chat of chats) {
           checkStop();
-          const main = mainKey !== undefined && storeKey(bot.id, chat.key) === mainKey;
+          // Deleted since the last chat: nothing more is written for it.
+          const there = await settled(botId);
+          if (!isStillHere(there)) return gone(`bot${upper(there?.status ?? "removed")}`);
+          const main = isMain(chat);
           await copyChat(chat, chatSource(source, chat), botId, result, product, main, folder);
           progress.chats.done += 1;
           report();
+          // Everything else of the engine gets a turn between two chats, a Stop among it. Never
+          // inside one, so nobody writes in a chat, and no run starts there, before it is whole.
+          await new Promise<void>((resolve) => setImmediate(resolve));
         }
       };
 

@@ -93,6 +93,9 @@ export const costChangedWords = (bot: string) =>
 /** Why a Create ended with no bot, or a starter wasn't made, for the same. */
 export const COST_CHANGED =
   "OpenCode changed what its model costs. Check the model, then try again.";
+/** Why a Create ended with no bot, when the look at its subscription ended with no result. */
+export const NOT_CHECKED =
+  "Its subscription couldn't be checked. Check it again, or choose another.";
 /** In short, by the shell once New bot is closed: New bot, opened from there, says the rest. */
 export const choiceGoneAwayWords = (bot: string) =>
   `Couldn't confirm ${bot} was made. Check your bots before you make it again.`;
@@ -211,6 +214,8 @@ export type CreateAttempt = {
   again?: true;
   /** The shell said it can't go again (`choiceGoneAway`): it waits only for New bot to say why. */
   told?: true;
+  /** Its engine was asked to close its id (`endLost`): it never goes again, and is only asked about. */
+  ending?: true;
   /** The bot its engine answered with, where nothing could finish it: no longer in doubt. */
   made?: CreatedBot;
   /** While no dialog holds it: New bot's draft, or first setup's, as it was left. */

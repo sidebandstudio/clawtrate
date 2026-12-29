@@ -4355,6 +4355,19 @@ export interface BotTeamLeft {
   chats: number;
 }
 
+/**
+ * Who waits for a bot's answer, as `bot.teams` gives it beside the teams (`waiting`); absent from an
+ * engine before it.
+ */
+export interface BotWaitedFor {
+  /** Whose chat the answer is to come to. */
+  botId: string;
+  /** `bot`: that bot asked. `chat`: a person's message went on from its chat, which waits. */
+  by: "bot" | "chat";
+  /** The team in whose chat it was asked, by its name now. */
+  team?: { id: string; name: string };
+}
+
 /** An agent program as `help.check` tells it: as last looked at, never looked at again for it. */
 export interface HelpProgram {
   agent: BotAgent;
@@ -4929,10 +4942,14 @@ export interface DeviceSummary {
   mayMark?: "alone" | "team";
   /** Beside `mayMark`: it joined once there was a team, and is shown nothing until they say so. */
   waits?: true;
-  /** Beside `mayMark`: it is an iPhone, whose app can't send an email yet. */
+  /**
+   * To that owner alone, of any device: it is an iPhone, by its address for notifications or by the
+   * name its app gave it (#7085). Only beside `mayMark` from an engine before that. Its app can't
+   * send an email yet.
+   */
   iphone?: true;
   /**
-   * Beside `iphone`: whether its app has said, since the engine started, that it can show the code
+   * Beside `iphone` and `mayMark`: whether its app has said, since the engine started, that it can show the code
    * to be marked (`connection.understands` with `markCode`).
    */
   markCode?: boolean;

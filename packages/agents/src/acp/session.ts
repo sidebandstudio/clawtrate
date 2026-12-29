@@ -708,10 +708,14 @@ export class AcpSession implements AgentSession {
       prompt[0] = { ...first!, text: `${WORDS_LEAD}${first!.text}` };
     turn.dispatched = true;
     const params = { sessionId: this.#sessionId, prompt };
+    // Whether Stop was sent before the answer was read: then the run is stopped, whatever end the
+    // program names, as OpenCode can name an ordinary one. An error still says what went wrong.
+    let stopped = false;
     const answered = (answer?: unknown) => {
       const ending = this.#ending(answer);
       const finished = "outcome" in ending && ending.outcome === "finished";
       turn.answered = finished ? "finished" : "over";
+      stopped = turn.stopping;
     };
     // Opening settings can differ from the prompt's. Read the confirmed values before
     // any later update, and report them only for this prompt.
@@ -734,7 +738,7 @@ export class AcpSession implements AgentSession {
     asked.then(
       async (answer) => {
         turn.costKept = true;
-        const ending = this.#ending(answer);
+        const ending: Ending = stopped ? { outcome: "stopped" } : this.#ending(answer);
         // An older OpenCode ends the turn of a conversation it doesn't have like any other.
         if (turn.heard === 0 && "outcome" in ending && ending.outcome === "finished") {
           const message = `${this.#agent.name} doesn't have this conversation any more. Send your message again to go on with what's in this chat.`;

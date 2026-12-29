@@ -132,6 +132,27 @@ async function app() {
             ...{ key: "Enter", nativeEvent: {}, preventDefault: none, stopPropagation: none },
           }),
         ),
+      escape: (repeat = false) =>
+        act(async () => {
+          class Field {
+            closest() {
+              return { dataset: { question: first.questions[0]!.questions[0]!.id } };
+            }
+          }
+          vi.stubGlobal("HTMLTextAreaElement", Field);
+          try {
+            those((tag) => tag === "section")[0]!.onKeyDown({
+              key: "Escape",
+              repeat,
+              target: new Field(),
+              nativeEvent: {},
+              preventDefault: none,
+              stopPropagation: none,
+            });
+          } finally {
+            vi.unstubAllGlobals();
+          }
+        }),
       close: () => act(() => tree.unmount()),
     };
     return at;
@@ -274,4 +295,30 @@ it("#6447: nothing in a chat sends the person to a private question whose run is
   expect(oldestPending(chat([asks()]), may)).toEqual(waits);
   expect(oldestPending(chat([asks(), ends]), may)).toBeNull();
   expect(oldestPending(chat([asks(false), ends]), may)).toEqual(waits);
+});
+
+it("#7157: holding Escape clears a draft but only a new press skips the question", async () => {
+  const here = await app();
+  const at = await here.card(chat([asks(false)]));
+  await at.type("By the pond");
+  await at.escape();
+  expect(at.fields()).toEqual([""]);
+  await at.escape(true);
+  expect(here.sent).toEqual([]);
+  await at.escape();
+  expect(here.sent).toMatchObject([{ type: "dismissQuestion", questionId: "u1:q1" }]);
+  await here.takes();
+  await at.close();
+});
+
+it("#7157: Escape while an answer is on its way leaves the words to try again", async () => {
+  const here = await app();
+  const at = await here.card(chat([asks(false)]));
+  await at.type("By the gate");
+  await at.enter();
+  await at.escape();
+  await here.fails("Error", "Couldn't send.");
+  expect(at.fields()).toEqual(["By the gate"]);
+  expect(here.sent).toMatchObject([{ type: "answerQuestion" }]);
+  await at.close();
 });

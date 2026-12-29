@@ -629,11 +629,15 @@ export interface TurnStartedEvent {
   readonly turnId: string;
 }
 
-/** Settings confirmed by the program at dispatch, after any per-turn changes. */
+/**
+ * Settings the program confirmed for this turn alone, after any per-turn changes: at dispatch, or
+ * later when another model answers. The last one said is the turn's.
+ */
 export interface TurnSettingsEvent {
   readonly type: "turn_settings";
   readonly turnId: string;
-  readonly model: string;
+  /** Left out when the program changed it without saying to which. */
+  readonly model?: string;
   readonly effort?: string;
 }
 

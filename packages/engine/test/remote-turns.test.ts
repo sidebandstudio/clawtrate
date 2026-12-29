@@ -4951,6 +4951,23 @@ describe("the home's remote adapter", () => {
     );
   });
 
+  it("#6629: hears from a machine that a run's model changed, with or without the new one's name", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const seen: AgentEvent[] = [];
+    (await opening).subscribe((event) => seen.push(event));
+    const known = [
+      { type: "turn_settings", turnId: "t1", model: "model-y" },
+      { type: "turn_settings", turnId: "t1" },
+    ];
+    const long = "n".repeat(NAME_CHARS + 1);
+    for (const event of [...known, { ...known[0], model: 7 }, { ...known[0], model: long }])
+      link.receive({ kind: "event", sid: open.sid, event });
+    expect(seen.filter(({ type }) => type === "turn_settings")).toEqual(known);
+  });
+
   it("#5080: takes what a machine says a bot works without only as far as it is known", async () => {
     const { sent, link, adapter } = linked();
     const opening = adapter.openSession(input);

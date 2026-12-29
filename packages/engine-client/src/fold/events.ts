@@ -365,6 +365,26 @@ const retryNow = (record: TaskRecord, { payload }: StoredEvent, now: Partial<Tur
 const deliveryIn = ({ payload }: StoredEvent) =>
   payload.delivery as NonNullable<AgentRequest["delivery"]>;
 
+/** The record without the message. What was passed over above it now stands above the one after it. */
+function withoutMessage(record: TaskRecord, messageId: string): TaskRecord {
+  const at = record.messages.findIndex(({ id }) => id === messageId);
+  if (at === -1) return record;
+  const messages = record.messages.filter(({ id }) => id !== messageId);
+  const above = record.skipped?.find(({ below }) => below === messageId);
+  const next = messages[at]?.id;
+  if (above === undefined || next === undefined) return { ...record, messages };
+  // With something passed over above that one too, the two are one place, from the older on.
+  const tooLarge = record.skipped!.some(
+    (each) => each.tooLarge && (each === above || each.below === next),
+  );
+  const skipped = record.skipped!.flatMap((each) => {
+    if (each !== above) return each.below === next ? [] : [each];
+    const { tooLarge: _, ...from } = above;
+    return [{ ...from, below: next, ...(tooLarge && { tooLarge: true as const }) }];
+  });
+  return { ...record, messages, skipped };
+}
+
 const editRequest = (
   record: TaskRecord,
   payload: Payload,
@@ -1013,11 +1033,7 @@ export const PROJECT: Record<string, Projector> = {
             const { answeredAt: _, answeredBy: __, ...open } = request;
             return { ...open, status: "open", answer: null };
           });
-    return {
-      ...reopened,
-      turns,
-      messages: record.messages.filter((message) => message.id !== messageId),
-    };
+    return { ...withoutMessage(reopened, messageId), turns };
   },
   "message.steered"(record, event) {
     const { payload } = event;
