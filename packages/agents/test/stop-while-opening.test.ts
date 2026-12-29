@@ -5,6 +5,7 @@ import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { RunQuery } from "../src/claude/launch.ts";
 import { ASKS_FIRST_FROM } from "../src/claude/version.ts";
+import { SYSTEM_CLOCK } from "../src/codex/rpc.ts";
 import { ClaudeAdapter, CodexAdapter } from "../src/index.ts";
 import { claude } from "./claude/harness.ts";
 
@@ -55,5 +56,27 @@ it("#6096: a Stop while Claude Code says its version starts no Claude Code", asy
   const env = { PATH: claude.dir };
   const opened = adapter.openSession({ ...asks, cwd: tempDir("stop-"), env, signal: stop.signal });
   await expect(opened).rejects.toBe(stopped);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("#6112: a Stop ends Claude Code's version check at once", async () => {
+  const stop = new AbortController();
+  const ended = vi.fn();
+  const run = vi.fn<RunQuery>(() => {
+    throw new Error("no program starts here");
+  });
+  const adapter = new ClaudeAdapter({
+    run,
+    // The check's own limit never comes: only the Stop can end it.
+    clock: { ...SYSTEM_CLOCK, sleep: () => new Promise(() => {}) },
+    startProgram: () => {
+      queueMicrotask(() => stop.abort(stopped));
+      return { ended: new Promise(() => {}), stop: ended };
+    },
+  });
+  const env = { PATH: claude.dir };
+  const opened = adapter.openSession({ ...asks, cwd: tempDir("stop-"), env, signal: stop.signal });
+  await expect(opened).rejects.toBe(stopped);
+  expect(ended).toHaveBeenCalled();
   expect(run).not.toHaveBeenCalled();
 });

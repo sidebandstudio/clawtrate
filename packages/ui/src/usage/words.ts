@@ -101,19 +101,21 @@ export function limitWords(
  * The note above the composer for a provider's limit near or at its end, in the app's words ("its
  * weekly limit", "its Opus limit", or "its limit" for one the gateway didn't name). `known`: the
  * limit is of the one subscription named, as the engine's are, where a gateway doesn't say which.
+ * `at`: when this limit was read, left out when that isn't known.
  */
 export function limitNoteWords(
   provider: string,
   window: Pick<LimitWindow, "label" | "usedPercent">,
-  at: string,
+  at: string | null,
   resetDay: string | null,
   known = false,
 ): string {
   const word = limitName(window.label).word;
   const limit = word ? `its ${word} limit` : "its limit";
+  const when = at === null ? "" : `, ${at}`;
   return window.usedPercent >= 100
-    ? `${provider} reports ${limit} reached, ${at}.${resetDay ? ` It resets ${resetDay}.` : ""}`
-    : `${provider} reports ${Math.round(window.usedPercent)}% of ${limit} used, ${at}.${known ? "" : ` It doesn't say which of your ${provider} accounts.`}`;
+    ? `${provider} reports ${limit} reached${when}.${resetDay ? ` It resets ${resetDay}.` : ""}`
+    : `${provider} reports ${Math.round(window.usedPercent)}% of ${limit} used${when}.${known ? "" : ` It doesn't say which of your ${provider} accounts.`}`;
 }
 
 /**

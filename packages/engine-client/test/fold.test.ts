@@ -99,6 +99,185 @@ const event = (kind: string, payload: Record<string, unknown>): StoredEvent => (
 });
 
 describe("the task record", () => {
+  it("#6491: folds only the report of the run that ended and ignores a later change of settings", () => {
+    const done = (n: number, report: Record<string, unknown>) => {
+      const turnId = "u" + n;
+      return [
+        event("message.sent", {
+          messageId: "m" + n,
+          role: "person",
+          ordinal: n,
+          text: "Go",
+          startsTurn: turnId,
+        }),
+        event("turn.began", { turnId, canSteer: false, ...(n === 2 && { model: "alias" }) }),
+        event("turn.ended", { turnId, status: "finished", ...report }),
+      ];
+    };
+    const record = applyEvents(empty, [
+      ...done(1, { ranModel: "gpt-5.4-2026-03-05", ranEffort: "high", tier: "private" }),
+      ...done(2, { ranModel: "next" }),
+      ...done(3, { ranEffort: "low" }),
+      ...done(4, { ranModel: "https://private.invalid/path", ranEffort: "private/level" }),
+      ...done(5, {}),
+      ...done(6, { ranModel: "folder/name" }),
+      ...done(7, { ranModel: "/folder/name" }),
+      ...done(8, { ranModel: "folder/inner/name" }),
+    ]);
+    const changed = { ...record, task: { ...task, model: "later", effort: "medium" } };
+    expect(
+      transcriptOf("t1", changed, 5).runs.map(({ model, reportedEffort }) => [
+        model,
+        reportedEffort,
+      ]),
+    ).toEqual([
+      ["gpt-5.4-2026-03-05", "high"],
+      ["next", null],
+      [null, "low"],
+      [null, null],
+      [null, null],
+      [null, null],
+      [null, null],
+      [null, null],
+    ]);
+  });
+
+  it("#6491: a refused request and an effort-only report never supply a model to the run", () => {
+    const turnId = "u1";
+    const began = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        ordinal: 1,
+        text: "Go",
+        startsTurn: turnId,
+      }),
+      event("turn.began", { turnId, model: "alias", subscriptionId: "first" }),
+    ]);
+    const refused = applyEvents(began, [
+      event("turn.ended", {
+        turnId,
+        status: "failed",
+        failureKind: "model-refused",
+        failureChoice: "alias",
+        handed: false,
+      }),
+    ]);
+    expect(refused.turns[0]).toMatchObject({ model: "alias", failureChoice: "alias" });
+    expect(transcriptOf("t1", refused, 1).runs[0]).toMatchObject({
+      model: null,
+      reportedEffort: null,
+    });
+    const partial = applyEvents(began, [
+      event("turn.ended", { turnId, status: "finished", handed: true, ranEffort: "low" }),
+    ]);
+    expect(transcriptOf("t1", partial, 1).runs[0]).toMatchObject({
+      model: null,
+      reportedEffort: "low",
+    });
+  });
+
+  it("#6788: a run keeps the model it asked for beside the one reported, and says so where none was recorded", () => {
+    const started = (model?: string) =>
+      applyEvents(empty, [
+        event("message.sent", {
+          ...{ messageId: "m1", role: "person", ordinal: 1, text: "Go", startsTurn: "u1" },
+        }),
+        event("turn.began", { turnId: "u1", ...(model !== undefined && { model }), handed: true }),
+      ]);
+    const ended = (model: string | undefined, end: Record<string, unknown>) =>
+      applyEvents(started(model), [
+        event("turn.ended", { turnId: "u1", status: "finished", handed: true, ...end }),
+      ]);
+    const run = (record: ReturnType<typeof started>) => {
+      const { model, asked } = transcriptOf("t1", record, 1).runs[0]!;
+      return { model, asked };
+    };
+    const model = "opencode/fern-1:free";
+    // Until it ends, only what it asked for is known.
+    expect(run(started(model))).toEqual({ model: null, asked: { model } });
+    expect(run(ended(model, {}))).toEqual({ model: null, asked: { model, unrecorded: true } });
+    // The same one reported needs no second name; another stands beside it.
+    expect(run(ended("fern-1", { ranModel: "fern-1" }))).toEqual({
+      model: "fern-1",
+      asked: undefined,
+    });
+    expect(run(ended("fern-1", { ranModel: "moss-2" }))).toEqual({
+      ...{ model: "moss-2", asked: { model: "fern-1" } },
+    });
+    // One with its maker, which the engine keeps only from the list of the run's subscription.
+    const on = { subscriptionId: "opencode" };
+    expect(run(ended(model, { ...on, ranModel: model }))).toEqual({ model, asked: undefined });
+    expect(run(ended("fern-1", { ...on, ranModel: model }))).toEqual({
+      ...{ model, asked: { model: "fern-1" } },
+    });
+    // From a run whose subscription isn't known, and what no list could have, count as none.
+    for (const end of [
+      { ranModel: model },
+      ...["https://private.invalid/m", "/folder/name", "a/../b", "private.invalid/m", "a b/c"].map(
+        (ranModel) => ({ ...on, ranModel }),
+      ),
+    ])
+      expect(run(ended("fern-1", end)), JSON.stringify(end)).toEqual({
+        ...{ model: null, asked: { model: "fern-1", unrecorded: true } },
+      });
+    // One that asked for the program's own pick names none, and none is taken from elsewhere.
+    expect(run(ended(undefined, {}))).toEqual({ model: null, asked: undefined });
+    // A model it refused, and a run its program never had, used none. What was typed as a model with
+    // a slash may be a folder: it is one only once a program took it.
+    for (const end of [
+      { status: "failed", failureKind: "model-refused", failureChoice: model },
+      { status: "stopped", handed: false },
+    ]) {
+      expect(run(ended("fern-1", end))).toEqual({ model: null, asked: { model: "fern-1" } });
+      expect(run(ended(model, end))).toEqual({ model: null, asked: undefined });
+    }
+    // Put back to wait, its next attempt may ask for another.
+    const waits = applyEvents(started(model), [event("turn.requeued", { turnId: "u1" })]);
+    expect(run(waits).asked).toBeUndefined();
+    // As the agents' lists have them.
+    for (const id of ["gpt-5.4", "opus[1m]", "a/b-3.5", "a/b/c-3.5:free", "a/c:8b", "a/@b/c/d"])
+      expect(run(ended(id, {})).asked, id).toEqual({ model: id, unrecorded: true });
+    // Neither an address, a place on a disk nor free text is a model's name.
+    const host = "private.invalid";
+    const number = [192, 0, 2, 1].join(".");
+    for (const odd of [
+      ...[`https://${host}/m`, host, `${host}/m`, "localhost:8080/v1"],
+      ...[number, `${number}:80`, `${number}/m`, `a/${number}/m`, "me@private/m"],
+      ...["a/me:pw@private/m", "a/private:8080/m", `a/${host}/m`, `me@${host}`],
+      ...["/folder/name", "~/m", "C:\\m", "C:/m", "./m", "../m", "a/../b", "a/./b", "a//b", "a/"],
+      ...["src/index.ts", "folder/name/m.gguf", "a/b/c/d/e", ".env", "a\nb", "a b", "a/b c"],
+      "x".repeat(101),
+      `a/${"x".repeat(99)}`,
+    ])
+      expect(run(ended(odd, {})).asked, odd).toBeUndefined();
+  });
+
+  it("#6491: a new attempt replaces its request and an end replaces the whole report", () => {
+    const turnId = "u1";
+    const again = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        ordinal: 1,
+        text: "Go",
+        startsTurn: turnId,
+      }),
+      event("turn.began", { turnId, model: "alias", subscriptionId: "first" }),
+      event("turn.requeued", { turnId }),
+      event("turn.began", { turnId }),
+    ]);
+    expect(again.turns[0]).not.toHaveProperty("model");
+    expect(again.turns[0]).not.toHaveProperty("subscriptionId");
+    const resumed = applyEvents(again, [
+      event("turn.resumed", { turnId, generation: 3, model: "last" }),
+      event("turn.ended", { turnId, status: "finished", ranEffort: "low" }),
+      event("turn.ended", { turnId, status: "finished", ranModel: "actual" }),
+    ]);
+    expect(resumed.turns[0]).toMatchObject({ model: "last", ranModel: "actual" });
+    expect(resumed.turns[0]).not.toHaveProperty("ranEffort");
+  });
+
   it("F-778 masks the device credential in waiting and sent quotes without changing the record", () => {
     const own = "example-device-credential";
     const quote = { messageId: "reply", at: 0, text: own, comment: own, from: own, cut: false };
@@ -1071,6 +1250,37 @@ it("#4187: an open card whose chat's accounts were closed says so, and asks for 
   expect(card({ ...action, closesAccounts: true }).action).toEqual(action);
   expect(card()).toMatchObject({ status: "pending", accountsClosed: true });
   expect(card()).not.toHaveProperty("action");
+});
+
+it("#6664: a draft's card closes with its reason as the bot's access ends, live and from a snapshot alike, and an answered one never does", () => {
+  const ids = { turnId: "u1", requestId: "engine:d1" };
+  const draft = { from: "desk@example.com", to: ["a@example.com"], cc: [], subject: "", body: "" };
+  const asked = {
+    ...ids,
+    kind: "approval",
+    prompt: "Save gmail draft: desk@example.com",
+    options: [
+      { id: "allow_once", label: "Allow" },
+      { id: "decline", label: "Decline" },
+    ],
+  };
+  const action = { kind: "access", draft };
+  const opened = event("request.changed", { ...asked, status: "open", action });
+  const ended = event("request.changed", {
+    ...asked,
+    status: "dismissed",
+    action: { ...action, accessEnded: true },
+  });
+  const cards = (...events: StoredEvent[]) =>
+    transcriptOf("t1", applyEvents(empty, events), 5).approvals;
+  expect(cards(opened)).toMatchObject([{ status: "pending", draft }]);
+  expect(cards(opened)[0]).not.toHaveProperty("accessEnded");
+  for (const events of [[opened, ended], [ended]])
+    expect(cards(...events)).toMatchObject([{ status: "closed", draft, accessEnded: true }]);
+  const answered = event("request.answered", { ...ids, answer: { optionId: "allow_once" } });
+  const allowed = cards(opened, answered, ended);
+  expect(allowed).toMatchObject([{ status: "allowed", decision: "allow-once" }]);
+  expect(allowed[0]).not.toHaveProperty("accessEnded");
 });
 
 it("#4187: the card that asked for an account, closed with the accounts, keeps that it was", () => {
@@ -2968,6 +3178,27 @@ describe("a task a bot started with start_task", () => {
     ]);
   });
 
+  it("#6512: an answer sent back from a bot's own task can be saved without a local run", () => {
+    const answer = event("message.sent", {
+      messageId: "m1",
+      role: "bot",
+      text: "The beans have sprouted.",
+      status: "whole",
+      fromTask: "a1",
+      ordinal: 1,
+    });
+    const shown = transcriptOf(
+      "t1",
+      applyEvents(empty, [answer]),
+      5,
+      undefined,
+      bots,
+      state.tasksByBot,
+    );
+    expect(shown.runs).toEqual([]);
+    expect(shown.items).toMatchObject([{ messageId: "m1", answerToSave: true }]);
+  });
+
   it("F-587: the call is the Started a task card, with the task's state, and opens that task", () => {
     const record = applyEvents(empty, [
       event("message.sent", {
@@ -3438,6 +3669,38 @@ describe("a bot's questions and the person's answers", () => {
       item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join(""),
       item.answers ?? null,
     ]);
+
+  it("#6368: only my answered question carries the recorded reply into the brief", () => {
+    const events = [
+      ...started,
+      ...answered("q1", { optionId: "roses" }, "a1", "Roses", 4),
+      bot("b2", "Roses it is.", 5),
+    ];
+    const link = (held: typeof empty) =>
+      transcriptOf("t1", held, 5).items.find((item) => item.id === "a1")?.answers?.replyId;
+    const end = { turnId: "u1", status: "finished" };
+    expect(link(applyEvents(empty, [...events, event("turn.ended", end)]))).toBeUndefined();
+    events.push(event("turn.ended", { ...end, answeredRequest: "q1", replyId: "b2" }));
+    const done = applyEvents(empty, events);
+    expect(link(done)).toBe("b2");
+    const other = events.map((each) =>
+      each.kind === "request.answered"
+        ? { ...each, payload: { ...each.payload, answeredBy: { name: "Sam" } } }
+        : each,
+    );
+    expect(link(applyEvents(empty, other))).toBeUndefined();
+    for (const change of [
+      { status: "closed" },
+      { status: "skipped" },
+      { answer: { text: "Roses" } },
+    ])
+      expect(
+        link({ ...done, requests: done.requests.map((q) => ({ ...q, ...change })) }),
+      ).toBeUndefined();
+    expect(
+      link({ ...done, messages: done.messages.map((m) => ({ ...m, from: { name: "Sam" } })) }),
+    ).toBeUndefined();
+  });
 
   it("keeps everything in time order across a long turn with steers, the open question last", () => {
     const transcript = transcriptOf("t1", applyEvents(empty, firstAnswered), 5);

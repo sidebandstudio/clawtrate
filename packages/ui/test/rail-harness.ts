@@ -186,18 +186,21 @@ function RailHarness(props: RailProps) {
   });
 }
 
-/** The rail drawn on `me`'s connection. */
-export const drawRail = async (me: Peer, props: RailProps = {}): Promise<Renderer> =>
-  (await changingRail(me, props)).tree;
+/** The rail drawn on `me`'s connection; `options` are the renderer's own. */
+export const drawRail = async (
+  me: Peer,
+  props: RailProps = {},
+  options?: unknown,
+): Promise<Renderer> => (await changingRail(me, props, options)).tree;
 
 /** The rail drawn on `me`'s connection, and `change` to draw it again with other props. */
-export async function changingRail(me: Peer, props: RailProps) {
+export async function changingRail(me: Peer, props: RailProps, options?: unknown) {
   const bridge = bridgeFor(me);
   const drawn = (now: RailProps) =>
     createElement(BridgeProvider, { bridge, children: createElement(RailHarness, now) });
   let tree!: Renderer;
   await act(async () => {
-    tree = create(drawn(props));
+    tree = create(drawn(props), options);
   });
   return { tree, change: (now: RailProps) => act(async () => tree.update(drawn(now))) };
 }
@@ -213,6 +216,13 @@ export const textOf = (node: Instance): string => {
   walk(node.props.children);
   return parts.join("");
 };
+
+/** Every word drawn under `root`: `textOf` reads what one element was given, not what it drew. */
+export const drawnText = (root: Instance): string =>
+  root
+    .findAll(({ type }) => typeof type === "string")
+    .flatMap(({ props }) => [props.children].flat(9).filter((each) => typeof each === "string"))
+    .join(" ");
 
 export const waitUntil = async (check: () => boolean, label: string, timeoutMs = 4_000) => {
   const start = Date.now();

@@ -152,6 +152,7 @@ export function useShelf(chat: {
         text: pressed?.words ?? look.text,
         chip: pressed?.chip ?? null,
         taskKeys: pressed?.taskKeys ?? look.links ?? [],
+        ...(look.app && { app: look.app }),
       });
       if (!kept) throw new Error(SHELF_WORDS.notKept);
     }
@@ -184,7 +185,10 @@ export function useShelf(chat: {
         latest.current.onAside();
       return;
     }
-    const put = returnedDraft({ text: drafts.get(key), chip: drafts.chip(key) }, [{ words, chip }]);
+    const put = returnedDraft(
+      { text: drafts.get(key), chip: drafts.chip(key), app: drafts.app(key) },
+      [{ words, chip, app: back.app ?? null }],
+    );
     // A message this composer didn't send keeps the tasks it links, which the engine took off its
     // words.
     const linked = pressed?.taskKeys ?? back.links;
@@ -193,6 +197,8 @@ export function useShelf(chat: {
       put.text,
       put.chip,
       linked && [...new Set([...linked, ...drafts.taskKeys(key)])],
+      undefined,
+      put.app ?? null,
     );
   };
 

@@ -655,6 +655,20 @@ export function MessageActions({
         blocked.filter((area) => !after.includes(area)),
       )
     ) {
+      // A multi-line reply can leave room beside a heading or short line. Use a gap
+      // inside this reply before moving the next message to fit the toolbar.
+      const within = nearestFree(
+        below,
+        leftmost,
+        rightmost,
+        Math.max(first, top),
+        Math.min(last, box.bottom - turnBox.top - height),
+        blocked,
+      );
+      if (within) {
+        setPlace(within);
+        return;
+      }
       turn.style.paddingBottom = `${kept + Math.max(...pushed.map((area) => below.top - area.top))}px`;
       setPlace(below);
       return;
@@ -709,6 +723,16 @@ export function MessageActions({
     };
   }, [showing, turnRef, placeSoon]);
 
+  // Scrolling can make room below a tall reply without resizing it or moving the
+  // pointer off it. Only track a bar the pointer has already brought up.
+  useEffect(() => {
+    if (!hovered || filesOnly || role !== "assistant") return;
+    const transcript = turnRef.current?.closest(".transcript");
+    if (!transcript) return;
+    transcript.addEventListener("scroll", placeSoon);
+    return () => transcript.removeEventListener("scroll", placeSoon);
+  }, [hovered, filesOnly, role, turnRef, placeSoon]);
+
   // A finger's bar is placed again when what is drawn over the transcript comes, goes or changes
   // size: Jump to latest when a reply comes, and the status strip, which widens the transcript's
   // mask without resizing it, when the connection drops. Also when the transcript's view or its
@@ -749,20 +773,18 @@ export function MessageActions({
     // a mouse attached.
     const hovering = (event: PointerEvent) =>
       event.pointerType === "mouse" || (event.pointerType === "pen" && event.buttons === 0);
-    const onEnter = (event: PointerEvent) => {
-      if (!hovering(event)) return;
-      measure();
-      turn.dataset.hover = "true";
-      setHovered(true);
-    };
-    // A tap takes the hover away; the mouse moving on over the message brings it back.
+    // Loading older messages can put a new reply under a stationary pointer. Wait for
+    // movement before showing its actions so their space cannot shift the reading line.
     const onHover = (event: PointerEvent) => {
       if (!hovering(event)) return;
       const file = filesOnly ? (event.target as Element).closest(FILE_ROW) : null;
       // The bar of files goes along to the file the mouse is on.
       const another = file !== null && file !== row.current;
       if (another) row.current = file;
-      if (another || !turn.dataset.hover) onEnter(event);
+      if (!another && turn.dataset.hover) return;
+      measure();
+      turn.dataset.hover = "true";
+      setHovered(true);
     };
     const onFocus = (event: FocusEvent) => {
       const file = (event.target as Element).closest(FILE_ROW);
@@ -775,7 +797,6 @@ export function MessageActions({
       delete turn.dataset.hover;
       setHovered(false);
     };
-    turn.addEventListener("pointerenter", onEnter);
     turn.addEventListener("pointermove", onHover);
     turn.addEventListener("pointerleave", onLeave);
     // Touch and hold on the message shows its actions; a tap elsewhere hides them. The finger that
@@ -888,7 +909,6 @@ export function MessageActions({
     turn.addEventListener("pointerdown", onDown);
     return () => {
       end();
-      turn.removeEventListener("pointerenter", onEnter);
       turn.removeEventListener("pointermove", onHover);
       turn.removeEventListener("pointerleave", onLeave);
       turn.removeEventListener("pointerdown", onDown);
@@ -963,7 +983,7 @@ export function MessageActions({
   // A message drawn in part is read whole first; one that can't be is said, and nothing is copied.
   const copyWhole = (of: MessageRef) =>
     wholeMessageText(of, reads).then(
-      (text) => copy(text, "text", htmlOfMarkdown(text)),
+      (text) => copy(text, "text", htmlOfMarkdown(text, of.role === "user")),
       (error: unknown) =>
         env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
     );

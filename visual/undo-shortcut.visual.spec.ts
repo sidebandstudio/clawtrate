@@ -103,7 +103,7 @@ test("#3355: settling a second task after pausing a routine makes that task the 
   await digest.getByRole("switch").click();
   await page.clock.runFor(400);
   const paused = routines.getByTestId("rail-notice");
-  await expect(paused).toContainText("Paused “Morning digest”");
+  await expect(paused).toContainText("Paused “Morning digest” for Marlow");
   await settleTask(page, "Certificate renewal warning", true);
   await page.keyboard.press("ControlOrMeta+z");
   await page.clock.runFor(400);

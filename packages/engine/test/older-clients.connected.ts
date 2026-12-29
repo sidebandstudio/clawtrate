@@ -33,8 +33,9 @@ import { botEffectHandlers, createAsker, type EngineRecord } from "../src/index.
 import { MAC_LEVEL_WORDS, macControlRequest } from "../src/bots/mac-level.ts";
 import { STOP_ASKING_WORDS, stopAskingRequest } from "../src/bots/stop-asking.ts";
 import { handBrief, handPayload, type BriefMaterial } from "../src/briefs/state.ts";
+import { macBlockedPrompt } from "../src/tools/computer-words.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
-import { KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
+import { ALLOW_RUN, CHECK_AGAIN, KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
 import { askControl } from "../src/control.ts";
 import { CLOSED_MS } from "../src/record-switch.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
@@ -2679,6 +2680,102 @@ describe.each(CARDS)(
     });
   },
 );
+
+// The card for the engine's Mac has a yes for one run beside the task's (#6463). An app from before
+// it knows only the task's and Always allow: it draws those, and its yes is for what its button says.
+describe.each(CARDS)("$tag, asked for this Mac", { timeout: 120_000 }, ({ tag, commit }) => {
+  it("#6463: offers the task and Always allow without the yes for one run, and its yes is the task's", async () => {
+    const dir = release(tag, commit);
+    const e = engine();
+    const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    const asks = (requestId: string) => {
+      e.ok("message.send", { taskId, text: "Look at the screen" }, Date.now());
+      const turnId = e.turns(taskId).at(-1)!.id;
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      e.ok("turn.request", {
+        ...{ turnId, requestId, kind: "approval", prompt: "Ada wants to use this Mac" },
+        options: [
+          { id: ALLOW_RUN, label: "Allow for this run" },
+          { id: "allow_once", label: "Allow for this task" },
+          { id: "always_allow", label: "Always allow" },
+        ],
+        ...{ status: "open", action: { kind: "access", computer: "consent" } },
+      });
+      return turnId;
+    };
+    const request = (id: string) =>
+      e
+        .record()
+        .snapshot(taskId)
+        .requests.find((each) => each.id === id);
+    const first = asks("look-1");
+    const { port } = await serve(e.record());
+    const older = await app(dir, port, taskId);
+    await holding(older);
+    const offers = async (count: number) => {
+      let last: string[] = [];
+      await vi.waitFor(async () => {
+        const seen = (await older.ask("cards none")) as {
+          cards: { offers: string[] }[];
+          thrown: string[];
+        };
+        expect(seen.thrown).toEqual([]);
+        expect(seen.cards).toHaveLength(count);
+        last = seen.cards.at(-1)!.offers;
+      }, 5000);
+      return last;
+    };
+    expect(await offers(1)).toEqual(["allow-once", "allow-always"]);
+    expect(await older.ask("approve allow-once")).toEqual({ approved: "allow-once", thrown: [] });
+    expect(request("look-1")).toMatchObject({ answer: { optionId: "allow_once" } });
+    e.ok("turn.end", { turnId: first, status: "finished" });
+
+    // A yes for one run, given in another app, reaches it without an error.
+    const second = asks("look-2");
+    await offers(2);
+    e.ok("request.answer", {
+      ...{ turnId: second, requestId: "look-2", answer: { optionId: ALLOW_RUN } },
+    });
+    e.ok("turn.end", { turnId: second, status: "finished" });
+    const last = e.record().snapshot(taskId).messages.at(-1)!.id;
+    await older.look((seen) => seen.history.includes(last));
+    await offers(2);
+    expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+  });
+
+  it("#6631: shows a Mac that isn't ready with what to do and the engine's own labels, never Allow", async () => {
+    const dir = release(tag, commit);
+    const e = engine();
+    const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    e.ok("message.send", { taskId, text: "Look at the screen" }, Date.now());
+    const turnId = e.turns(taskId).at(-1)!.id;
+    e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+    const prompt = macBlockedPrompt("copies", "studio");
+    e.ok("turn.request", {
+      ...{ turnId, requestId: "check-1", kind: "approval", prompt, status: "open" },
+      options: [
+        { id: CHECK_AGAIN, label: "Check again" },
+        { id: "decline", label: "Not now" },
+      ],
+      action: { kind: "access", macBlocked: "copies" },
+    });
+    const { port } = await serve(e.record());
+    const older = await app(dir, port, taskId);
+    await holding(older);
+    await vi.waitFor(async () => {
+      const seen = (await older.ask("cards none")) as { cards: unknown[]; thrown: string[] };
+      expect(seen.thrown).toEqual([]);
+      expect(seen.cards).toEqual([
+        expect.objectContaining({ words: prompt, offers: ["Check again", "Not now"] }),
+      ]);
+    }, 5000);
+    expect(await older.ask("choose Check again")).toEqual({ chosen: "Check again", thrown: [] });
+    const [request] = e.record().snapshot(taskId).requests;
+    expect(request).toMatchObject({ status: "answered", answer: { optionId: CHECK_AGAIN } });
+    expect(e.record().view((state) => state.canUseMac("ada", taskId))).toBe(false);
+    expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+  });
+});
 
 // A brief asked for in chat has no routine. Every client must keep the whole reply, including
 // when three full briefs exceed the 48 rows a client that understands briefs keeps in history.

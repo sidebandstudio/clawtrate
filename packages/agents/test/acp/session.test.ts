@@ -612,6 +612,24 @@ describe("a setting taken only when the agent confirms it", () => {
     return (ended as TurnEndedEvent & { failure: { kind: string; message: string } }).failure;
   }
 
+  it("#6491: a prompt keeps the effort in force when sent, even after a later update", async () => {
+    const options = [...CONFIG, EFFORT];
+    const acp = new ScriptedAcp()
+      .on("session/new", (call) => call.answer({ sessionId: SESSION, configOptions: options }))
+      .on("session/set_config_option", (call) =>
+        call.answer({ configOptions: withValues({ effort: "high" }, options) }),
+      );
+    const { session, heard } = await open(acp);
+    await session.startTurn({ turnId: "t1", text: "hi", ...choose("local/small", "high") });
+    const prompt = await acp.next("session/prompt");
+    acp.update({ sessionUpdate: "config_option_update", configOptions: options });
+    prompt.answer({ stopReason: "end_turn" });
+    await heard.ended("t1");
+    expect(heard.of("turn_settings")).toEqual([
+      { type: "turn_settings", turnId: "t1", model: "local/small", effort: "high" },
+    ]);
+  });
+
   it("is refused when the agent's answer confirms nothing", async () => {
     const acp = new ScriptedAcp().on("session/set_config_option", (call) => call.answer({}));
     expect(await refused(acp, choose("local/large"))).toEqual({
@@ -710,6 +728,26 @@ describe("a setting taken only when the agent confirms it", () => {
   });
 
   const RESTORED = { resumeSessionId: "ses_old", model: "local/large", mode: "plan" };
+
+  it.each(["session/load", "session/resume"])(
+    "#6839: a model update right after %s wins over the older model in its answer",
+    async (method) => {
+      const acp = new ScriptedAcp(method === "session/load" ? OPENCODE_CAPABILITIES : NO_LOAD);
+      acp.on(method, ({ id }) => {
+        acp.send({ jsonrpc: "2.0", id, result: { configOptions: CONFIG } });
+        acp.update(
+          {
+            sessionUpdate: "config_option_update",
+            configOptions: withValues({ model: "local/large" }),
+          },
+          RESTORED.resumeSessionId,
+        );
+      });
+      const { session, heard } = await open(acp, RESTORED);
+      expect(heard.events[0]).toMatchObject({ model: "local/large" });
+      await session.close();
+    },
+  );
 
   it.each(["session/load", "session/resume"])(
     "sets the saved mode and model again, confirmed, before the first prompt after %s",

@@ -1,0 +1,13 @@
+- paragraph: Choose a file to compare with trail-notes.md
+- list "Choose a file to compare with trail-notes.md":
+  - listitem:
+    - button "trail-notes.md · 1 of 2 Dec 1, 4:30:05 AM · 1.4 KB"
+  - listitem:
+    - button "trail-notes.md · 2 of 2 Dec 1, 4:30:05 AM · 1.4 KB"
+  - listitem:
+    - button "camp-log.txt Today 5:28 PM · 219 KB"
+  - listitem:
+    - button "packing-list.txt Today 5:22 PM · 212 B"
+  - listitem:
+    - button "reviews.txt Today 5:20 PM · 55 B"
+- button "Cancel"

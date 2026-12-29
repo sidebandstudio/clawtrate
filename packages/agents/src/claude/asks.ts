@@ -41,6 +41,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
   AgentEvent,
+  AskedPlace,
   RequestAction,
   RequestAnswer,
   RequestEvent,
@@ -56,6 +57,7 @@ import {
   pathReadings,
   systemPath,
 } from "../paths.ts";
+import { lookedAtHere, type Reach } from "../there.ts";
 import { ruleRefusal, WRITE_TOOLS, writeOnlyRule } from "../rule-check.ts";
 import {
   type Blocked,
@@ -89,7 +91,17 @@ import {
   type EngineServer,
 } from "../engine-tools.ts";
 import { cronDateWords, cronWords } from "../schedule-words.ts";
-import { cleanText, fromHome, offerWords, oneLine, plainly, shownPath } from "../text.ts";
+import {
+  APPROVAL_PATH_MAX_CHARS,
+  cleanText,
+  fromHome,
+  isPlainlyShown,
+  offerWords,
+  oneLine,
+  plainly,
+  shownPath,
+  startsIn,
+} from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 import { onlyLooks, programsOf } from "./looks.ts";
 import type { FolderLook } from "./plain.ts";
@@ -270,6 +282,10 @@ const PLACE_READ = new Map([
   ["LSP", "filePath"],
 ]);
 const PLACE_OPTIONAL = new Set(["Glob", "Grep"]);
+/** Those of them that search the place they are given. */
+const SEARCHES = PLACE_OPTIONAL;
+/** A pattern for names alone, at any depth: one with a folder in it can lead somewhere else. */
+const NAMES_ONLY = /^(?:\*\*\/)?(?!.*\.\.)[^/\\{}[\]~:]+$/u;
 /** What ends the part of a pattern that is a path. On Windows `\` parts names, as `/` does. */
 const WILDCARD = sep === "\\" ? /[*?[{]/u : /[*?[{\\]/u;
 /** The whole folders a pattern starts with: behind its last separator may be half a name. */
@@ -488,6 +504,9 @@ export class Asks {
    */
   #tasks: { turnId: string; count: number } | undefined;
   readonly #waiting = new Map<string, Waiting>();
+  /** The calls whose card waits for a look at the place they read, each with its turn. */
+  readonly #placing = new Set<{ readonly turnId: string }>();
+  readonly #reach: Reach | undefined;
 
   /**
    * `filesFolder`: the task's handed files, which a read takes without asking. `folder`: the bot's
@@ -500,7 +519,7 @@ export class Asks {
    * every mode, matched as `denyingRule` matches them (`OpenSessionInput.askFirst`); with any, the
    * bot's settings files are refused as with rules. `setup`: of a bot that asks before changes, or
    * every time; with `strict` it was started as one whose folder isn't plain. `home`: the user's, as
-   * the session's commands know it.
+   * the session's commands know it. `reach`: how the place a call reads is looked at (`#placeOf`).
    */
   constructor(
     emit: (event: AgentEvent) => void,
@@ -516,7 +535,9 @@ export class Asks {
     setup?: Setup,
     strict = false,
     home?: string,
+    reach?: Reach,
   ) {
+    this.#reach = reach;
     this.#emit = emit;
     this.#asking = asking;
     this.#filesFolder = filesFolder;
@@ -1192,6 +1213,55 @@ export class Asks {
     return { places, unclear };
   }
 
+  /**
+   * The one place a call reads or searches, for its card: where that really is, links followed. None
+   * where every way to read the path doesn't lead to one place on this computer, where it names no
+   * path or its pattern may lead on from it, or where the place can't be shown whole as it is. Only
+   * a path worth it is looked at, beside everything else, and one that takes too long has none.
+   */
+  #placeOf(
+    tool: string,
+    input: Record<string, unknown>,
+    cwd: string | undefined,
+  ): Promise<AskedPlace | undefined> | undefined {
+    const folder = this.#folder;
+    const search = SEARCHES.has(tool);
+    const path = search ? input.path : input.file_path;
+    if (folder === undefined || (!search && tool !== READ_TOOL)) return undefined;
+    if (typeof path !== "string" || path.trim() === "" || path.trim().startsWith("~"))
+      return undefined;
+    if (cwd === undefined && !isAbsolute(path)) return undefined;
+    if (tool === "Glob" && !(typeof input.pattern === "string" && NAMES_ONLY.test(input.pattern)))
+      return undefined;
+    const readings = pathReadings(path, cwd ?? folder);
+    const found = lookedAtHere((disk): AskedPlace | undefined => {
+      const look = near(folder, disk);
+      if (look.others(readings).length > 0) return undefined;
+      const [at, ...more] = new Set(readings.map((each) => systemPath(each, look)));
+      if (at === undefined || more.length > 0) return undefined;
+      const name = basename(at);
+      const home = systemPath(this.#home, look);
+      const folderIn = fromHome(dirname(at), home);
+      // The top of a disk has no name, and the user's own folder has theirs: it is said only as "~",
+      // so neither is one below it that is spelled in another case.
+      const rest = at.slice(home.length);
+      const own = at.slice(0, home.length).toLowerCase() === home.toLowerCase();
+      if (name === "" || (own && rest === "")) return undefined;
+      if (own && /^[\\/]/u.test(rest) && folderIn === dirname(at)) return undefined;
+      if (at.length > APPROVAL_PATH_MAX_CHARS || !isPlainlyShown(at)) return undefined;
+      const asGiven = at === path;
+      return {
+        ...{ name, folder: folderIn },
+        ...(search && { search }),
+        ...(asGiven && { asGiven }),
+      };
+    }, this.#reach);
+    return found.then(
+      (place) => (place === "silent" ? undefined : place),
+      () => undefined,
+    );
+  }
+
   /** The pattern this call of `tool` is put to the person for, whatever the mode, or none. */
   #askRule(tool: string, given: object): string | undefined {
     const input = given as Record<string, unknown>;
@@ -1413,11 +1483,19 @@ export class Asks {
   ): Promise<"once" | "always" | "no" | { readonly refused: string }> {
     const ruleAsked = this.#ruleAsks(toolName, input);
     const engineTool = this.#engineTool(toolName, mcpServer && { mcpServer });
-    const { exact, ...does } = approvalAction(toolName, input, this.#folder, unchecked);
+    const { exact, botReason, ...does } = approvalAction(toolName, input, this.#folder, unchecked);
     const cwd = from ?? this.#given.get(toolUseID)?.cwd;
     const there = other.length > 0;
+    const looks = there ? undefined : this.#placeOf(toolName, input, cwd);
+    const asked = { turnId };
+    this.#placing.add(asked);
+    // Any other call's card is up at once.
+    const place = looks && (await looks);
+    // Its turn ended meanwhile: no card is left for anyone to answer.
+    if (!this.#placing.delete(asked)) return "no";
     // The bot's own words for a command could take back what this says.
     const reason = otherComputerWords(other, sure);
+    const said = reason !== undefined ? { reason } : botReason && { botReason };
     const always =
       !this.#kept &&
       !there &&
@@ -1443,8 +1521,10 @@ export class Asks {
               // the app either. Nor can what a server offers, as its tools can't.
               action: {
                 ...does,
-                ...(reason !== undefined && { reason }),
+                ...said,
+                ...startsIn({ ...does, ...said }, this.#folder, cwd),
                 ...(server !== undefined && { tool: server }),
+                ...(place !== undefined && { place }),
                 ...(exact &&
                   !this.#kept &&
                   !there &&
@@ -1619,6 +1699,7 @@ export class Asks {
 
   /** Declines what a turn left waiting. Its events are settled with the turn's other open work. */
   forget(turnId: string): void {
+    for (const each of this.#placing) if (each.turnId === turnId) this.#placing.delete(each);
     this.#answered.clear();
     this.#letBe.clear();
     this.#given.clear();
@@ -1930,7 +2011,7 @@ function approvalAction(
     return {
       kind: "command",
       command: input.command,
-      ...(reason !== "" && { reason }),
+      ...(reason !== "" && { reason, botReason: true as const }),
       ...(unchecked ? {} : exact),
     };
   }

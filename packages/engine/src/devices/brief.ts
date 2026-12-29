@@ -186,6 +186,7 @@ function approval(action: RequestAction | undefined): string {
       if (action.draft !== undefined) return "Needs your approval.";
       if (action.computer === "consent")
         return `Wants to ${action.macLevel === "view" ? "see" : "use"} the Mac it runs on`;
+      if (action.macBlocked !== undefined) return "Can't use the Mac it runs on yet";
       if (action.macControl !== undefined) return "Wants to control the Mac it runs on";
       if (action.computer === "accessibility") return "Needs Accessibility permission";
       if (action.computer === "recording") return "Needs Screen Recording permission";

@@ -67,6 +67,7 @@ export function referenceCommands(
                 ? [
                     {
                       id: item.id,
+                      ...(item.revision === undefined ? {} : { revision: item.revision }),
                       scope: item.scope,
                       ...(item.taskId === undefined ? {} : { taskId: item.taskId }),
                       text: item.text,

@@ -368,6 +368,20 @@ describe("a card for one of the engine's tools", () => {
     );
   });
 
+  it("#6674: a message to a bot says each thing that goes with it: its files, and how much of the chat", () => {
+    const input = { bot: "Ada", message: "Look" };
+    const words = (files: string[], chat?: "whole" | "part") =>
+      engineToolPrompt("message_bot", { ...input, files }, { ...(chat && { chat }) });
+    expect(words([])).toBe('Message "Ada": Look');
+    expect(words([], "whole")).toBe('Message "Ada" with the conversation so far: Look');
+    expect(words(["a.csv"], "whole")).toBe(
+      'Message "Ada" with 1 file and the conversation so far: Look',
+    );
+    expect(words(["a.csv", "b.csv"], "part")).toBe(
+      'Message "Ada" with 2 files and part of the conversation so far: Look',
+    );
+  });
+
   it("still says something with its fields missing, and is never the bare title", () => {
     expect(engineToolPrompt("message_bot", {})).toBe("Message a bot");
     expect(engineToolPrompt("message_bot", { bot: "  ", message: 4 })).toBe("Message a bot");
@@ -433,6 +447,12 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   message_task: { task_id: "task-2", message: "Carry on with the notes." },
   read_task: { task_id: "task-2" },
   list_tasks: {},
+  list_apps: {},
+  read_app: { app: "app-1" },
+  read_app_records: { app: "app-1", collection: "sets" },
+  change_app_records: { app: "app-1", ops: [{ op: "add", collection: "sets", values: {} }] },
+  make_app: { name: "Workout tracker", jsx: "export default () => null" },
+  revise_app: { app: "app-1", note: "Adds notes.", edits: [] },
   start_brief: {},
   publish_brief: { title: "Morning", needs_you: [], today: [], overnight: [] },
   propose_brief: { days: [1, 2, 3, 4, 5], time: "08:00", time_zone: "America/New_York" },
@@ -1151,9 +1171,9 @@ describe("#4168: the whole text of a card", () => {
     expect(cardText("change_routine_message", { routine_id: 1, message: long })).toEqual({
       text: long,
     });
-    // A line break the words fold into a space is kept. A message goes without the spaces at its
-    // ends, so its card shows none.
-    expect(cardText("message_bot", { bot: "Ada", message: " Hi\nthere " })).toEqual({
+    // A line break the words fold into a space is kept. A message to a task goes without the spaces
+    // at its ends, so its card shows none.
+    expect(cardText("message_task", { task_id: "t", message: " Hi\nthere " })).toEqual({
       text: "Hi\nthere",
     });
     // A character the words leave out is kept, however short the text.
@@ -1169,6 +1189,12 @@ describe("#4168: the whole text of a card", () => {
     expect(cardText("set_bot_model", { bot: "Ada", model: long })).toBeUndefined();
     expect(cardText("set_effort", { effort: long })).toBeUndefined();
     expect(cardText("start_task", { message: long })).toEqual({ text: long });
+  });
+
+  it("#6522: is a message to another bot exactly as it is sent, with its first line's indentation", () => {
+    for (const message of ["    run: build\n    then: test\n", "    Hi", "Hi\n"])
+      expect(cardText("message_bot", { bot: "Ada", message })).toEqual({ text: message });
+    expect(cardText("message_bot", { bot: "Ada", message: " \n " })).toBeUndefined();
   });
 
   it("#4168: is a task's title and then its whole message, each as given, as the words show the title alone", () => {

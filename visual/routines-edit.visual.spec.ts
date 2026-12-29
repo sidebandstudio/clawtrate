@@ -5,8 +5,10 @@
 // changed elsewhere and with a schedule it doesn't write, Run now, the delete
 // confirmation and the row's menu. The read-only list and page are in routines.visual.spec.ts. The
 // fixture's routines are made up (apps/desktop/src/fixture/routines.ts).
-import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";
+import { test, type Locator, type Page } from "@playwright/test";
+import { contextFor, expect, openFixture, pictureOnly, settle, SIZES, THEMES } from "./fixture.ts";
+import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/index.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 import { onEngine } from "./routines-helpers.ts";
 import { pickFrom } from "../e2e/pick-from.ts";
 
@@ -59,6 +61,129 @@ async function editDigest(page: Page, phone: boolean) {
   } else await view(page).getByRole("button", { name: "Edit", exact: true }).click();
   await expect(editor(page).getByRole("heading", { name: "Edit routine" })).toBeVisible();
 }
+
+/** A short form can grow or scroll without hiding what the person is about to save. */
+async function summaryBesideSave(page: Page, name: string, link?: string) {
+  const footer = editor(page).locator("footer");
+  const summary = footer.getByTestId("routine-summary");
+  const button = footer.getByRole("button", { name, exact: true });
+  await expect(button).toBeEnabled();
+  for (const edge of ["bottom", "top"] as const) {
+    await editor(page)
+      .locator(".b-body")
+      .evaluate((body, edge) => {
+        body.scrollTop = edge === "top" ? 0 : body.scrollHeight;
+      }, edge);
+    await expect(summary).toBeInViewport({ ratio: 1 });
+    if (link)
+      await expect(summary.getByRole("button", { name: link })).toBeInViewport({ ratio: 1 });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    expect(
+      await summary.evaluate(
+        (line) => line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight,
+      ),
+    ).toBe(true);
+  }
+}
+
+/** How many rows the words of `line` take. */
+const rowsOf = (line: Locator) =>
+  line.evaluate((shown) => {
+    const range = document.createRange();
+    range.selectNodeContents(shown);
+    const middles = [...range.getClientRects()]
+      .filter(({ width }) => width > 0)
+      .map(({ top, bottom }) => (top + bottom) / 2)
+      .toSorted((a, b) => a - b);
+    return middles.filter((middle, n) => n === 0 || middle - middles[n - 1]! > 8).length;
+  });
+
+/** What the line above Save says of a routine in a team's chat, and its one link. */
+const TEAM_LINES: ["is as it was" | "changed" | "was removed" | "wants a look", string, string?][] =
+  [
+    [
+      "is as it was",
+      "The next answer will be in “Review”, with Pip and Otto. Pip asks before changes, so the run may wait for you. Bot settings",
+      "Bot settings",
+    ],
+    [
+      "changed",
+      "This can't run because its team changed: Otto left and Marlow joined. Put the team back as it was in Bot teams, or make a new routine.",
+      "Bot teams",
+    ],
+    ["was removed", "This can't run because its team was removed. Make a new routine."],
+    [
+      "wants a look",
+      "Check the team before this runs again: Pip and Otto. Keep using this team",
+      "Keep using this team",
+    ],
+  ];
+
+/** "Plan the week" in a team's chat, and the engine's answer of whether its next run is refused. */
+const teamIs = (page: Page, how: (typeof TEAM_LINES)[number][0], name: string) =>
+  page.evaluate(
+    ({ how, name }) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: Fixture & Pick<ClawtrateBridge, "invoke">;
+      };
+      const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+      const refused = "The team or its chat changed.";
+      const answer =
+        how === "is as it was"
+          ? { status: "not-held" }
+          : {
+              status: "read",
+              hold: { kind: how === "wants a look" ? "team-lost" : "team", reason: refused },
+              changes:
+                how === "changed"
+                  ? [
+                      { kind: "left", botId: "otto" },
+                      { kind: "joined", botId: "marlow" },
+                    ]
+                  : how === "was removed"
+                    ? [{ kind: "removed" }]
+                    : [],
+              ...(how === "wants a look" && {
+                confirmation: { proof: "review", chat: "Review", lead: "Pip" },
+              }),
+              chat: { key: "agent:pip:week", botId: "pip", settled: false, mayReopen: false },
+              resume: { refused },
+              mayRun: false,
+            };
+      clawtrateFixture.invoke = (async (command: BridgeCommand) =>
+        command.type === "readRoutineTeam" ? answer : invoke(command)) as ClawtrateBridge["invoke"];
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        botTeams: state.botTeams!.flatMap((team) => {
+          if (team.id !== "team-homes") return [team];
+          const members =
+            how === "changed" ? team.members.filter(({ botId }) => botId !== "otto") : team.members;
+          return how === "was removed" ? [] : [{ ...team, name, members }];
+        }),
+        tasksByBot: {
+          ...state.tasksByBot,
+          pip: state.tasksByBot.pip!.map((task) =>
+            task.key === "agent:pip:week"
+              ? {
+                  ...task,
+                  title: "Review",
+                  // A removed team's chat has no team on it any more.
+                  ...(how !== "was removed" && {
+                    teamChat: {
+                      teamId: "team-homes",
+                      route: "lead" as const,
+                      botIds: ["pip", "otto"],
+                      atWork: false,
+                    },
+                  }),
+                }
+              : task,
+          ),
+        },
+      }));
+    },
+    { how, name },
+  );
 
 const save = (page: Page) =>
   editor(page)
@@ -121,6 +246,7 @@ const SCENES: Scene[] = [
       await expect(editor(page).getByTestId("preview")).toHaveText(
         "Next run · Fri Nov 20 at 8:00 AM",
       );
+      await summaryBesideSave(page, "Create routine", "Bot settings");
     },
   },
   {
@@ -195,7 +321,7 @@ const SCENES: Scene[] = [
     ready: async (page, phone) => {
       await routinePage(page, phone);
       await view(page).getByRole("button", { name: "Run now" }).click();
-      await expect(page.getByTestId("b-announcer")).toHaveText("Queued Morning digest");
+      await expect(page.getByTestId("b-announcer")).toHaveText("Queued Morning digest for Marlow");
     },
   },
   {
@@ -216,7 +342,9 @@ const SCENES: Scene[] = [
         "Morning digest",
       );
       // Said in the view's notice, with Undo.
-      await expect(view(page).getByTestId("rail-notice")).toContainText("Paused “Morning digest”");
+      await expect(view(page).getByTestId("rail-notice")).toContainText(
+        "Paused “Morning digest” for Marlow",
+      );
     },
   },
 ];
@@ -239,6 +367,33 @@ for (const size of SIZES) {
   if (size.phone || size.name === "1440")
     test.describe(`${size.name} dark choice`, () => {
       test.use(contextFor(size, "dark"));
+      for (const [how, words, link] of TEAM_LINES)
+        test(`#6762: the line above Save when its team ${how} is short, whole and beside Save`, async ({
+          page,
+        }) => {
+          const name = "Review of this week's menus, groceries and plans for the weekend";
+          await openFixture(page, `${ADMIN}&teams=asks`, "dark");
+          await onEngine(page);
+          await teamIs(page, how, name);
+          await routines(page, size.phone === true);
+          await row(page, "Plan the week").locator(".r-row-main").click();
+          const summary = editor(page).getByTestId("routine-summary");
+          await expect(summary).toHaveText(words);
+          await expect(summary.getByRole("button")).toHaveText(link ? [link] : []);
+          expect(await rowsOf(summary)).toBeLessThanOrEqual(size.phone ? 3 : 2);
+          await summaryBesideSave(page, "Save changes", link);
+          await settle(page);
+          await pictureOnly(page).toHaveScreenshot(
+            `routines-editor-team-${how.replace(/ /gu, "-")}-dark-${size.name}.png`,
+          );
+          if (link !== "Bot teams") return;
+          // That team's own page, with the form gone from over it.
+          await summary.getByRole("button", { name: link }).click();
+          await expect(editor(page)).toHaveCount(0);
+          await expect(page.locator("#sp-team-name")).toHaveText(name);
+          await expect(page.locator("#sp-team-name")).toBeInViewport();
+        });
+
       test("routines: editor-repeats-open (#5148)", async ({ page }) => {
         await openFixture(page, ADMIN, "dark");
         await onEngine(page);

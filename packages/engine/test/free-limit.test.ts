@@ -323,7 +323,7 @@ it("#5810: while OpenCode loads the person's tools the run is running, and Stop 
   expect(running(pids[0]!)).toBe(true);
 });
 
-it("#5080: a bot's chat says once what it works without on OpenCode while it asks first, and again once that was off", async () => {
+it("#6641: a bot's chat says once what it does by itself on OpenCode while it asks first, and again once that was off", async () => {
   const { peer } = await engineOn(join(tempDir("engine-free-"), "home"));
   const { botId, taskId } = await otto(peer);
   /** What the chat says of it, as it is opened anew. */
@@ -335,12 +335,14 @@ it("#5080: a bot's chat says once what it works without on OpenCode while it ask
         ? (frame as unknown as { messages: { role: string; text: string; line: unknown }[] })
         : undefined,
     );
-    return messages.filter(({ text }) => text.includes("asks before changes"));
+    return messages.filter(({ text }) => text.includes("by itself"));
   };
   // In words of its own, with no kind of line an older app wouldn't show.
   const line = {
     ...{ role: "system", line: null },
-    text: "While Otto asks before changes, it works without helpers on OpenCode.",
+    text:
+      "With Ask before changes on, Otto can answer by itself and read most files on the computer " +
+      "it runs on, and asks before it changes files or runs a command.",
   };
   for (const [permissions, lines] of [
     ["full", []],

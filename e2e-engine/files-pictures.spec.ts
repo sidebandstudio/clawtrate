@@ -89,7 +89,7 @@ test("F-152 F-319: a file in the bot's folder opens with its content, and Save g
   expect(readFileSync(await download.path())).toEqual(botFileBytes(botId, "notes/scratch.md"));
 });
 
-test("F-449: a file over the reader's limit says so with that limit, and has no Save", async ({
+test("F-449: a file over the reader's limit says so with that limit and where it is, and has no Save in the browser", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Madder");
@@ -98,6 +98,7 @@ test("F-449: a file over the reader's limit says so with that limit, and has no 
   await row(page, "transcode.log").click();
   const reader = files(page).getByTestId("file-reader");
   await expect(reader).toContainText("transcode.log is 5.1 MB. Files up to 5 MB are shown here.");
+  await expect(reader).toContainText("The whole file is in Madder's workspace on ");
   await expect(reader.getByRole("button", { name: /^Save/ })).toHaveCount(0);
 });
 
@@ -208,7 +209,7 @@ test("F-784: a PDF in the bot's folder opens in the PDF viewer, its pages drawn 
   await expect(row(page, "ridge.pdf")).toBeFocused();
 });
 
-test("F-784: a PDF that won't parse, an Office file and a recording in the bot's folder have no preview here, name their type in words and can be saved", async ({
+test("F-784: a PDF and a Word file that won't parse and a recording in the bot's folder have no preview here, name their type in words and can be saved", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Mallow");
@@ -220,21 +221,28 @@ test("F-784: a PDF that won't parse, an Office file and a recording in the bot's
   });
   await openBotFolder(page, URL, "Mallow");
   const reader = files(page).getByTestId("file-reader");
-  for (const [name, type] of [
-    ["report.pdf", "PDF"],
-    ["plan.docx", "Word document"],
-    ["song.mp3", "Recording"],
+  const cannot = reader.getByTestId("reader-cannot");
+  for (const [name, type, reason] of [
+    [
+      "report.pdf",
+      "PDF",
+      "This PDF can't be shown here. Save it to try in another app, or ask for another copy.",
+    ],
+    [
+      "plan.docx",
+      "Word document",
+      "This Word document can't be shown here. Save gives the file as it is.",
+    ],
+    ["song.mp3", "Recording", "There's no preview for this kind of file."],
   ] as const) {
     await row(page, name).click();
-    await expect(reader.getByRole("heading", { name })).toBeVisible();
-    await expect(reader).toContainText("There's no preview for this kind of file.");
+    await expect(reader.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect(cannot.getByText(reason, { exact: true })).toBeVisible();
+    await expect(cannot.getByRole("button", { name: "Save", exact: true })).toBeVisible();
     await expect(
-      reader.getByTestId("reader-cannot").getByRole("button", { name: "Save" }),
-    ).toBeVisible();
-    await expect(
-      reader.getByRole("definition").filter({ hasText: new RegExp(`^${type}$`) }),
+      cannot.getByRole("definition").filter({ hasText: new RegExp(`^${type}$`) }),
     ).toHaveCount(1);
-    await expect(reader).not.toContainText("application/");
+    await expect(reader).not.toContainText(/(?:application|audio)\//i);
     await back(page).click();
   }
 });

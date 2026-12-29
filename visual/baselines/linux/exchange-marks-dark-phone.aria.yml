@@ -15,6 +15,8 @@
       - button "More for your message"
     - group:
       - text: Messaged Marlow · The nightly backup failed twice this week. How much room is left on the build server's disks? Replied
+      - button "Open this message in Marlow's task": Open in Marlow
+      - button "Open full exchange"
       - list:
         - listitem:
           - text: Otto sent
@@ -36,21 +38,22 @@
           - group "Terminal":
             - button "Copy the code"
             - code: du --human-readable --max-depth=1 /srv/build-caches /srv/releases /srv/logs | sort --human-numeric-sort --reverse
-          - table:
-            - rowgroup:
-              - row "Folder Size Last opened Owner What it is for":
-                - columnheader "Folder"
-                - columnheader "Size"
-                - columnheader "Last opened"
-                - columnheader "Owner"
-                - columnheader "What it is for"
-            - rowgroup:
-              - row "build-caches 41 GB December 2 Marlow Files the builds make again":
-                - cell "build-caches"
-                - cell "41 GB"
-                - cell "December 2"
-                - cell "Marlow"
-                - cell "Files the builds make again"
+          - group "Scrollable table":
+            - table:
+              - rowgroup:
+                - row "Folder Size Last opened Owner What it is for":
+                  - columnheader "Folder"
+                  - columnheader "Size"
+                  - columnheader "Last opened"
+                  - columnheader "Owner"
+                  - columnheader "What it is for"
+              - rowgroup:
+                - row "build-caches 41 GB December 2 Marlow Files the builds make again":
+                  - cell "build-caches"
+                  - cell "41 GB"
+                  - cell "December 2"
+                  - cell "Marlow"
+                  - cell "Files the builds make again"
           - paragraph: unbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbroken
         - listitem:
           - text: Marlow replied
@@ -58,10 +61,10 @@
           - paragraph:
             - strong: 59 GB
             - text: free.
-      - button "Open this message in Marlow's task": Open in Marlow
-      - button "Open full exchange"
     - group: Messaged Marlow · Can you clear the build caches older than two weeks? Tell me how much that frees. Replied
+    - button "Open this message in Marlow's task": Open in Marlow
     - group: Messaged Marlow · Thanks. Please list anything else over 10 GB that nobody has opened this year. Sent
+    - button "Open this message in Marlow's task": Open in Marlow
     - text: Today 5:18 PM
     - group "Otto":
       - paragraph: Marlow freed 41 GB, so tonight's backup has room. It is looking for what else can go.
@@ -102,21 +105,22 @@
           - button "Copy the code"
           - code: du --human-readable --max-depth=1 /srv/build-caches /srv/releases /srv/logs | sort --human-numeric-sort --reverse
           - status
-        - table:
-          - rowgroup:
-            - row "Folder Size Last opened Owner What it is for":
-              - columnheader "Folder"
-              - columnheader "Size"
-              - columnheader "Last opened"
-              - columnheader "Owner"
-              - columnheader "What it is for"
-          - rowgroup:
-            - row "build-caches 41 GB December 2 Marlow Files the builds make again":
-              - cell "build-caches"
-              - cell "41 GB"
-              - cell "December 2"
-              - cell "Marlow"
-              - cell "Files the builds make again"
+        - group "Scrollable table":
+          - table:
+            - rowgroup:
+              - row "Folder Size Last opened Owner What it is for":
+                - columnheader "Folder"
+                - columnheader "Size"
+                - columnheader "Last opened"
+                - columnheader "Owner"
+                - columnheader "What it is for"
+            - rowgroup:
+              - row "build-caches 41 GB December 2 Marlow Files the builds make again":
+                - cell "build-caches"
+                - cell "41 GB"
+                - cell "December 2"
+                - cell "Marlow"
+                - cell "Files the builds make again"
         - paragraph: unbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbroken
       - listitem:
         - paragraph:

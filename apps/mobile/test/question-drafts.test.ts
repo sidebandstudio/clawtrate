@@ -127,6 +127,21 @@ it("#6526: an Edit the store refused is in no write after it, also one already w
   expect(written.map((each) => each.includes('"edits"'))).toEqual([true, false, false]);
 });
 
+it("#6526: an Edit whose answer was lost brings back the app its message was about after a launch", async () => {
+  const storage = memoryStorage();
+  const first = createDrafts(storage);
+  await first.ready;
+  const key = `gw-1|${TASK}`;
+  const edit = { id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [], app: "lifts" };
+  expect(await first.keepEdit(key, edit)).toBe(true);
+  const next = createDrafts(storage);
+  await next.ready;
+  expect(next.lostEdits(key)).toEqual([edit]);
+  next.editEnded("e1", true);
+  expect(next.get(key)).toBe("Later");
+  expect(next.app(key)).toBe("lifts");
+});
+
 describe("words an answer set aside", () => {
   const key = `gw-1|${TASK}`;
   const held = async (storage: ReturnType<typeof memoryStorage>) => {

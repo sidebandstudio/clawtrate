@@ -42,7 +42,7 @@ import {
   type Sign,
 } from "./installation-room.ts";
 import { isBefore, Mentions } from "./listener/mentions.ts";
-import type { Deleted, Heard } from "./listener/protocol.ts";
+import { madeAt, type Deleted, type Heard } from "./listener/protocol.ts";
 import { DAY, KEEP_MS, MINUTE, minuteLimit } from "./room.ts";
 import type { Delivered, FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import { record, stableId, type CallAnswer } from "./slack.ts";
@@ -212,7 +212,8 @@ export class DiscordRoom extends InstallationRoom {
         t: "event",
         linkId: link.linkId,
         eventId: id,
-        sentAt: now,
+        // As a message has it, so what came late still goes before what was sent after it.
+        sentAt: madeAt(id),
         threadId: pressed?.threadId ?? id,
         reply: { token, until },
         signed,

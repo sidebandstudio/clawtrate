@@ -281,7 +281,7 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
       ]);
       await expect(page).toHaveScreenshot(`rich-workspace-links-dark-${size.name}.png`);
     });
-    test("#3091: a wide table and a long code line fade at each edge they continue past", async ({
+    test("#3091: wide tables and code fade at the edges and a focused table is named", async ({
       page,
     }) => {
       await reply(page, wide);
@@ -309,6 +309,8 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
         expect(await fades(box)).toEqual(["0px", "32px"]);
         expect(await box.evaluate((el) => getComputedStyle(el).maskImage)).toContain("gradient");
       }
+      const scroller = answer.getByRole("group", { name: "Scrollable table", exact: true });
+      await expect(scroller.getByRole("table")).toHaveCount(1);
       await expect(page).toHaveScreenshot(`rich-wide-dark-${size.name}.png`);
       for (const box of [table, code]) {
         await scroll(box, "middle");
@@ -331,6 +333,7 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
       ] as const) {
         await page.keyboard.press(key);
         await expect(box).toBeFocused();
+        if (box === table) await expect(scroller).toBeFocused();
         if (box === copy) continue;
         expect(await box.evaluate((el) => getComputedStyle(el).maskImage)).toBe("none");
         await expect(box).toHaveCSS("outline-style", "solid");

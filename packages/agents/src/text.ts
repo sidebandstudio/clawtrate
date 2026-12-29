@@ -60,8 +60,32 @@ export function shownPath(path: unknown, max = APPROVAL_PATH_MAX_CHARS): string 
   return `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
 }
 
+/**
+ * What an approval says of where its command starts (`RequestAction.folder`): the bot's `folder` when
+ * `cwd` is that folder, and only where the command names it or the bot's own words stand beside it.
+ */
+export function startsIn(
+  { command, botReason }: { readonly command?: string; readonly botReason?: true },
+  folder: string | undefined,
+  cwd: string | null | undefined,
+): { readonly folder?: string } {
+  if (command === undefined || folder === undefined || cwd !== folder) return {};
+  if (command.includes(folder)) return { folder };
+  return botReason ? { folder: "." } : {};
+}
+
 /** Text that shows as it is on one line: nothing hidden in it, and one space at a time inside it. */
 export const ONE_SPACED = /^[^\s\p{C}]+(?: [^\s\p{C}]+)*$/u;
+
+/** What shows as nothing though it is no control or format character, such as a filler letter. */
+const UNSEEN = /[\p{Default_Ignorable_Code_Point}\u2800]/u;
+/** The letters written from right to left, which can change the order of what is beside them. */
+const RIGHT_TO_LEFT =
+  /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
+/** Whether `path` reads on one line just as it is written, each character seen and in its order. */
+export const isPlainlyShown = (path: string): boolean =>
+  ONE_SPACED.test(path) && !UNSEEN.test(path) && !RIGHT_TO_LEFT.test(path);
 
 /**
  * A name or path a call gives, as it is where it is made of `plain` characters, else in quotes with

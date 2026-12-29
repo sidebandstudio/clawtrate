@@ -52,17 +52,18 @@ p.fr-line.bring-folder-note {
 }
 
 /* At phone width, a stop's sentence past two lines beside its button puts the button under it,
-   left-aligned (`data-long-stop`, measured in SourceRow). */
+   left-aligned (`data-long-stop`, measured in SourceRow). So do the two buttons of a bot that came
+   without a file (`data-not-read`). */
 @media (max-width: 520px) {
-  .bring-row[data-long-stop] {
+  .bring-row:is([data-long-stop], [data-not-read]) {
     flex-wrap: wrap;
   }
 
-  .bring-row[data-long-stop] > .fr-grow {
+  .bring-row:is([data-long-stop], [data-not-read]) > .fr-grow {
     flex-basis: calc(100% - 48px);
   }
 
-  .bring-row[data-long-stop] > .button {
+  .bring-row:is([data-long-stop], [data-not-read]) > .fr-grow + .button {
     margin-left: 48px;
   }
 }
@@ -94,6 +95,17 @@ p.fr-line.bring-folder-note {
   font-size: var(--text-md);
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+/* That another bot has its name goes under the whole row, from where the names start. */
+.bring-toggle:has(> .bring-separate) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.bring-separate {
+  flex-basis: 100%;
+  padding-left: 80px;
 }
 
 .bring-tick {
@@ -163,6 +175,16 @@ p.fr-line.bring-folder-note {
 
 .bring-pick .b-select .icon {
   right: 9px;
+}
+
+/* What the press waits for, and what free models may do: read before it, so not faint. */
+.bring-sheet p.bring-say {
+  color: var(--text);
+}
+
+/* Free models off on the computer: the model that waits for them, then the owner's button. */
+.bring-free-off > .b-free-choice {
+  margin-top: 8px;
 }
 
 .bring-word {

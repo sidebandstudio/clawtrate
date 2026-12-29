@@ -1,0 +1,56 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto. Show details.": Otto
+  - button "Hide work panel" [pressed]
+  - heading "Otto" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Otto anything. Bigger work can go in its own task.
+  - paragraph: Otto can answer by itself and read most files on the computer it runs on. It asks before it changes files or runs a command.
+  - button "Fill in an example"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Back"
+  - heading "Settings" [level=2]
+  - button "Close work panel"
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - region "Bot settings":
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition:
+        - 'button "What it''s for: Looks after the home server and tells me when something needs me. Change"': Looks after the home server and tells me when something needs me.
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+      - button "Knowledge"
+    - region "Permissions":
+      - heading "Permissions" [level=3]
+      - text: Ask before changes Otto asks you before it changes anything or runs a command. While Otto asks before changes, it can't hand parts of its work to helper agents on OpenCode.
+      - switch "Ask before changes" [checked]
+    - region "Model":
+      - heading "Model" [level=3]
+      - button "Runs on, OpenCode. Open.": Runs on OpenCode
+      - 'button "Model: OpenCode picks"': OpenCode picks
+    - region "Routines":
+      - button "Routines"
+    - heading "More" [level=3]
+    - text: Messages from other bots Any of your other bots can message Otto.
+    - 'button "Messages from other bots: Every bot"': Every bot
+    - heading "Skills" [level=3]
+    - paragraph: No skills yet.
+    - button "Add skill"
+    - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
+    - button "Delete bot…"
+  - status
+- status

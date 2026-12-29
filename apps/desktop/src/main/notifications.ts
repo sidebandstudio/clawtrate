@@ -20,6 +20,7 @@ import {
   MAX_NOTIFY_TASK_ID_CHARS,
   MAX_TASK_NOTIFY_CHOICES,
   noticeStillOpens,
+  noticeTaskOver,
   notifyTaskListed,
   offUntil,
   QUIET_HOURS_DEFAULT,
@@ -104,10 +105,10 @@ const requestIdOf = (notice: RequestOf): string | undefined =>
  * The id a question's or an approval's notification has in Notification Center: its request, by ids
  * alone, and a part of its own, so closing one never takes another for the same request.
  */
-const notificationIdOf = (notice: RequestNotice): string | undefined =>
+const notificationIdOf = (notice: RequestNotice, own: string): string | undefined =>
   notice.requestId === undefined
     ? undefined
-    : REQUEST_ID + JSON.stringify([...partsOf(notice), notice.card, randomUUID()]);
+    : REQUEST_ID + JSON.stringify([...partsOf(notice), notice.card, own]);
 
 /** What a notification's id is made of, in the order `notificationIdOf` puts it. */
 type IdParts = [
@@ -138,6 +139,12 @@ function requestIn(id: string): RequestNotice | null {
 }
 
 /**
+ * A notification's one choice: `spent` once it was chosen, or the app took it away. A close the app
+ * didn't ask for doesn't end it, since the system can say that before it says the click.
+ */
+type Choice = { spent: boolean };
+
+/**
  * A notification kept for its choice; `up` once it may be closed to make room, `made` once the
  * system has said it made it.
  */
@@ -146,6 +153,8 @@ type Kept = {
   up: boolean;
   made: boolean;
   gone: boolean;
+  /** Shared with the same notification as Notification Center gives it back (`keepDelivered`). */
+  choice: Choice;
   /**
    * Closed the moment it is made: this notification alone, never another for the same request.
    * On macOS a close before the system has delivered a notification misses it, and on Windows a
@@ -656,6 +665,32 @@ export function startNotifications(options: {
   // most `MAX_REQUESTS_KEPT`, the oldest let go first, so a system that never answers can't grow
   // it. On Windows a toast can still appear after its computer is removed.
   const ending = new Set<Kept>();
+  // The choices of the last `MAX_REQUESTS_KEPT` notifications with an id, by that id, for the launch's
+  // one look in Notification Center: one it gives back shares its choice with the one this launch
+  // shows, so a click on either spends both. Each holds that choice itself from then on, so it stays
+  // spent however many others come. One of this launch's (`launch`) no longer here opens nothing as
+  // it is given back: only the one this launch shows still can.
+  const launch = randomUUID();
+  let idsMade = 0;
+  const choices = new Map<string, Choice>();
+  const keepChoice = (id: string, choice: Choice) => {
+    choices.set(id, choice);
+    if (choices.size > MAX_REQUESTS_KEPT) choices.delete(choices.keys().next().value!);
+  };
+  // On macOS, those the system closed whose request may still wait: the click can still come, and the
+  // rows of an engine without `openRequests` tell that the request ended only until its task asks
+  // again. So it is with one whose engine gave its request no id. Each leaves once chosen, once its
+  // request is seen settled (`withdraw`), or once Notification Center gives it back. At most
+  // `MAX_REQUESTS_KEPT`, the oldest spent first.
+  const systemClosed = new Set<Kept>();
+  const watchClosed = (kept: Kept) => {
+    systemClosed.add(kept);
+    if (systemClosed.size > MAX_REQUESTS_KEPT) endClosed(systemClosed.values().next().value!);
+  };
+  const endClosed = (kept: Kept) => {
+    kept.choice.spent = true;
+    systemClosed.delete(kept);
+  };
   const endWhenMade = (kept: Kept) => {
     kept.closing = true;
     ending.add(kept);
@@ -679,6 +714,7 @@ export function startNotifications(options: {
       const oldest = counted.find((each) => each.up);
       if (oldest === undefined) break;
       forget(oldest);
+      oldest.choice.spent = true;
       oldest.handle!.close();
     }
     keepRequests();
@@ -696,6 +732,7 @@ export function startNotifications(options: {
   const takeAway = (some: Kept[]) => {
     for (const kept of some) {
       forget(kept);
+      kept.choice.spent = true;
       if (kept.made) close(kept);
       else endWhenMade(kept);
     }
@@ -742,10 +779,10 @@ export function startNotifications(options: {
     card: notice.card,
     ...(notice.requestId === undefined ? {} : { requestId: notice.requestId }),
   });
+  const stateOf = (notice: RequestNotice): NoticeState | undefined =>
+    options.homes ? options.homes.homeClients().get(notice.homeId ?? "")?.state : options.current();
   const canOpen = (notice: RequestNotice) => {
-    const state = options.homes
-      ? options.homes.homeClients().get(notice.homeId ?? "")?.state
-      : options.current();
+    const state = stateOf(notice);
     return state !== undefined && noticeStillOpens(targetOf(notice), state);
   };
   const chooseOnceRead = (notice: RequestNotice) => {
@@ -761,9 +798,15 @@ export function startNotifications(options: {
     kept.gone = true;
     forget(kept);
     ending.delete(kept);
+    systemClosed.delete(kept);
   };
   const chosen = (kept: Kept) => {
+    if (kept.choice.spent) return;
     done(kept);
+    kept.choice.spent = true;
+    // On macOS one the system closed is no longer here for `withdraw` when its request settles.
+    const state = mac ? stateOf(kept.notice) : undefined;
+    if (state && requestSettled(kept.notice, state)) return;
     if (kept.earlier) chooseOnceRead(kept.notice);
     else choose(targetOf(kept.notice), kept.notice.homeId);
   };
@@ -785,9 +828,12 @@ export function startNotifications(options: {
     // One request, one notification: an earlier launch's gives way to this one.
     for (const each of shown.filter((one) => one.earlier && requestIdOf(one.notice) === request)) {
       forget(each);
+      each.choice.spent = true;
       each.handle!.close();
     }
-    const id = mac ? notificationIdOf(notice) : undefined;
+    const id = mac ? notificationIdOf(notice, `${launch}:${(idsMade += 1)}`) : undefined;
+    const choice: Choice = { spent: false };
+    if (id !== undefined) keepChoice(id, choice);
     // The events can come before `show` returns.
     // A new notification starts with no close of its own, whatever was meant for an earlier one.
     const kept: Kept = {
@@ -795,6 +841,7 @@ export function startNotifications(options: {
       up: !windows,
       made: false,
       gone: false,
+      choice,
       closing: false,
       id,
       earlier: false,
@@ -825,7 +872,9 @@ export function startNotifications(options: {
           next();
         },
         closed: () => {
-          if (!windows) done(kept);
+          if (windows) return;
+          done(kept);
+          if (mac && !kept.choice.spent && notice.card !== null) watchClosed(kept);
         },
       },
     );
@@ -843,7 +892,7 @@ export function startNotifications(options: {
     if (stopped || !loaded || silent() || options.focused()) return null;
     const id = mac ? `${OWN_ID}${randomUUID()}` : undefined;
     let handle: { close(): void } | null = null;
-    let [made, over, gone] = [false, false, false];
+    let [made, over, gone, spent] = [false, false, false, false];
     const end = () => {
       over = true;
       own.delete(end);
@@ -860,7 +909,9 @@ export function startNotifications(options: {
       {
         chosen: () => {
           done();
-          if (!over && !stopped) chosen();
+          if (over || spent || stopped) return;
+          spent = true;
+          chosen();
         },
         shown: () => {
           made = true;
@@ -897,6 +948,11 @@ export function startNotifications(options: {
       for (let at = waiting.length - 1; at >= 0; at -= 1)
         if (settled(waiting[at]!)) waiting.splice(at, 1);
     takeAway(shown.filter((each) => settled(each.notice)));
+    for (const kept of systemClosed) {
+      const { notice } = kept;
+      const unnamed = notice.requestId === undefined && notice.homeId === id;
+      if (settled(notice) || (unnamed && noticeTaskOver(notice, state))) endClosed(kept);
+    }
   };
 
   // What is still in Notification Center from an earlier launch, on macOS: a question's or an
@@ -915,6 +971,9 @@ export function startNotifications(options: {
         up: true,
         made: true,
         gone: false,
+        choice: choices.get(handle.id) ?? {
+          spent: handle.id === options.openedWith || handle.id.includes(launch),
+        },
         closing: false,
         id: handle.id,
         earlier: true,
@@ -922,7 +981,10 @@ export function startNotifications(options: {
         notice,
       };
       handle.onChosen(() => chosen(kept));
-      if (own === undefined) earlier.push(kept);
+      if (own !== undefined) continue;
+      earlier.push(kept);
+      // Followed as this one from here on.
+      for (const each of systemClosed) if (each.choice === kept.choice) systemClosed.delete(each);
     }
     shown.unshift(...earlier);
     for (const [id, { state }] of notifiers) withdraw(id, state);

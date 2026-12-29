@@ -13,8 +13,10 @@ import {
   type FileFacts,
   type FileKind,
   type FileRead,
+  type GatewayStamp,
   type MenuRow,
   type TaskFile,
+  type WorkFilePlace,
   type WorkspaceEntry,
 } from "@clawtrate/core";
 import {
@@ -30,6 +32,7 @@ import type { EngineClock } from "../clock.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
+import { fileTooLarge } from "./files.ts";
 
 /**
  * Holds a read to the connection it began on: after each wait, it goes on only if that is still it.
@@ -335,6 +338,9 @@ function kindOf(type: string, bytes: Uint8Array): { kind: FileKind; mimeType: st
   return { kind: "text", mimeType: "text/plain" };
 }
 
+const CHANGED_WHILE_READ = "The file changed while it was read. Try again.";
+const NOT_READ = "The file's content could not be read.";
+
 /** A whole file by its exact path, a piece at a time, as the reader takes it. */
 async function readFile(
   viewer: Viewer,
@@ -367,7 +373,7 @@ async function readFile(
     hold();
     // Pieces of a file that changed between reads would join into a file that never was.
     if (facts && (piece.size !== facts.size || piece.changedAt !== facts.updatedAt))
-      return { status: "failed", message: "The file changed while it was read. Try again." };
+      return { status: "failed", message: CHANGED_WHILE_READ };
     facts = {
       name: shown(piece.name),
       path: asked.path!,
@@ -380,12 +386,12 @@ async function readFile(
         code: "text-too-large",
         size: piece.size,
         limit: MAX_TRANSFER_BYTES,
+        ...(piece.bytes !== null && { savable: true as const }),
       } as const;
       return { status: "cannot-show", facts, limit };
     }
     const bytes = fromBase64(piece.bytes);
-    if (bytes === null)
-      return { status: "failed", message: "The file's content could not be read." };
+    if (bytes === null) return { status: "failed", message: NOT_READ };
     parts.push(bytes);
     at += bytes.length;
     if (piece.done || bytes.length === 0) break;
@@ -413,6 +419,47 @@ async function readFile(
     bytes: data.length,
     hash: sha256Hex(data),
     transfer: transfers.start(viewer, data, policy.maxResultChars),
+  };
+}
+
+/**
+ * A file of a bot's folder for a save, as it is there now: its name, its size and its bytes a piece
+ * at a time, past what the reader shows and up to what the engine reads. Every read is held to the
+ * engine `stamp` names. A file that changes before its last piece ends the save, so what is saved
+ * is one version of it.
+ */
+export async function workFileForSave(
+  client: EngineClient,
+  stamp: GatewayStamp,
+  file: WorkFilePlace,
+): Promise<{ name: string; size: number; pieces(): AsyncGenerator<Uint8Array> }> {
+  const read = async (offset: number, length?: number) => {
+    heldTo(client, stamp);
+    const at = { path: file.path, offset, ...(length !== undefined && { length }) };
+    const piece = (await (file.kind === "task"
+      ? client.read("task.files.file", { taskId: file.key, ...at })
+      : client.read("bot.workspace.file", { botId: file.botId, ...at }))) as FolderFilePiece;
+    heldTo(client, stamp);
+    return piece;
+  };
+  const facts = await read(0, 1);
+  const name = shown(facts.name);
+  if (facts.bytes === null) throw new Error(fileTooLarge(name));
+  return {
+    name,
+    size: facts.size,
+    async *pieces() {
+      for (let at = 0; ;) {
+        const piece = await read(at);
+        if (piece.size !== facts.size || piece.changedAt !== facts.changedAt)
+          throw new Error(CHANGED_WHILE_READ);
+        const bytes = piece.bytes === null ? null : fromBase64(piece.bytes);
+        if (bytes === null || piece.offset !== at) throw new Error(NOT_READ);
+        if (bytes.length > 0) yield bytes;
+        at += bytes.length;
+        if (piece.done || bytes.length === 0) return;
+      }
+    },
   };
 }
 

@@ -63,7 +63,7 @@ test.describe("the turn time limit", () => {
       )
       .toBe(20);
     await expect(limit).toHaveValue("20");
-    // Kept on reopening (Settings opens on Providers: General is chosen again).
+    // Kept on reopening (General is chosen again).
     await page.keyboard.press("Escape");
     await page.keyboard.press("ControlOrMeta+,");
     await settingsPage(page).getByRole("button", { name: "General", exact: true }).click();

@@ -266,9 +266,9 @@ test("a pause and a delete are said with Undo, and Undo puts each back: the dele
   const notice = view(page).getByTestId("rail-notice");
   // Paused from its switch; Undo turns it on again, on the engine.
   await row(page, made.name).getByRole("switch").click();
-  await expect(notice).toContainText("Paused “Burnet log”");
+  await expect(notice).toContainText("Paused “Burnet log” for Burnet");
   await notice.getByRole("button", { name: "Undo" }).click();
-  await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log”");
+  await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log” for Burnet");
   await expect.poll(async () => (await readBack(made.id))?.enabled).toBe(true);
   // Deleted from its row's menu at once, with no confirmation: the engine keeps it, so Undo is
   // offered and puts it back.
@@ -277,9 +277,9 @@ test("a pause and a delete are said with Undo, and Undo puts each back: the dele
   await expect(page.getByTestId("routine-delete")).toHaveCount(0);
   await expect(row(page, made.name)).toHaveCount(0);
   expect(await readBack(made.id)).toBeNull();
-  await expect(notice).toContainText("Deleted “Burnet log”");
+  await expect(notice).toContainText("Deleted “Burnet log” for Burnet");
   await notice.getByRole("button", { name: "Undo" }).click();
-  await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log”");
+  await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log” for Burnet");
   await expect(row(page, made.name)).toBeVisible();
   expect(await readBack(made.id)).toMatchObject({ name: made.name, enabled: true });
   expect((await runsOf(made.id)).runs).toHaveLength(1);
@@ -294,7 +294,7 @@ test("a pause's Undo leaves the routine paused once another viewer resumed and p
   const notice = view(page).getByTestId("rail-notice");
   const toggle = row(page, made.name).getByRole("switch");
   await toggle.click();
-  await expect(notice).toContainText("Paused “Hollowmere hour”");
+  await expect(notice).toContainText("Paused “Hollowmere hour” for Hollowmere");
   // Another viewer resumes it, then pauses it again: the same state, but that viewer's pause.
   expect((await act("setRoutineEnabled", { id: made.id, enabled: true })).status).toBe("saved");
   await expect(toggle).toHaveAttribute("aria-checked", "true");
@@ -302,7 +302,9 @@ test("a pause's Undo leaves the routine paused once another viewer resumed and p
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await notice.getByRole("button", { name: "Undo" }).click();
   await expect(
-    notice.getByText("Couldn't resume: it changed meanwhile.", { exact: true }),
+    notice.getByText("Couldn't resume “Hollowmere hour” for Hollowmere: it changed meanwhile.", {
+      exact: true,
+    }),
   ).toBeVisible();
   expect((await readBack(made.id))?.enabled).toBe(false);
   await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -317,7 +319,7 @@ test("a delete's Undo can't put back another viewer's delete, once that viewer p
   const notice = view(page).getByTestId("rail-notice");
   await row(page, made.name).locator(".r-row-main").click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
-  await expect(notice).toContainText("Deleted “Bramblefen hour”");
+  await expect(notice).toContainText("Deleted “Bramblefen hour” for Bramblefen");
   // Another viewer puts it back, then deletes it again.
   const other = await seedCommand<{ status: string }>(url(), (stamp, state) => ({
     type: "restoreRoutine",
@@ -330,7 +332,9 @@ test("a delete's Undo can't put back another viewer's delete, once that viewer p
   expect((await act("removeRoutine", { id: made.id })).status).toBe("removed");
   await expect(row(page, made.name)).toHaveCount(0);
   await notice.getByRole("button", { name: "Undo" }).click();
-  await expect(notice).toContainText("Couldn't put back “Bramblefen hour”: it changed meanwhile.");
+  await expect(notice).toContainText(
+    "Couldn't put back “Bramblefen hour” for Bramblefen: it changed meanwhile.",
+  );
   expect(await readBack(made.id)).toBeNull();
   await expect(row(page, made.name)).toHaveCount(0);
 });

@@ -13,6 +13,8 @@ import {
   type QuestionStatus,
 } from "@clawtrate/core";
 import {
+  ALLOW_RUN,
+  CHECK_AGAIN,
   type AgentRequest,
   type AskedFile,
   type RequestAction,
@@ -82,6 +84,8 @@ export function questionCard(request: AgentRequest): QuestionCard {
     ordinary: true,
     sent: null,
     settledBy: [],
+    ...(request.delivery !== undefined && { delivery: request.delivery }),
+    ...(request.answeredAt !== undefined && { answeredAt: request.answeredAt }),
     ...(request.you !== undefined && { you: request.you }),
     ...(request.canAnswer !== undefined && { canAnswer: request.canAnswer }),
   };
@@ -91,12 +95,13 @@ export function questionCard(request: AgentRequest): QuestionCard {
  * What each approval option the agents give means on the screen, by the option's id: Codex's
  * (`accept`, `acceptForSession`, `decline`) and its older ones (`approved`, `approved_for_session`,
  * `denied`), Claude Code's (`allow_once`, `always_allow`, `decline`). The engine's options carry an
- * id and a label only, so the id is what tells.
+ * id and a label only, so the id is what tells. Its own `CHECK_AGAIN` goes ahead and allows nothing.
  */
 const DECISIONS: Readonly<Record<string, ApprovalDecision>> = {
   accept: "allow-once",
   approved: "allow-once",
   allow_once: "allow-once",
+  [CHECK_AGAIN]: "allow-once",
   acceptForSession: "allow-always",
   approved_for_session: "allow-always",
   always_allow: "allow-always",
@@ -105,7 +110,7 @@ const DECISIONS: Readonly<Record<string, ApprovalDecision>> = {
 };
 /** "Decline and stop" (Codex's `cancel` and `abort`): it denies, and is never sent for a Deny. */
 const STOPS = new Set(["cancel", "abort"]);
-const ORDER: readonly ApprovalDecision[] = ["allow-once", "allow-always", "deny"];
+const ORDER: readonly ApprovalDecision[] = ["allow-run", "allow-once", "allow-always", "deny"];
 
 const decisionOf = (optionId: string): ApprovalDecision | undefined =>
   Object.hasOwn(DECISIONS, optionId) ? DECISIONS[optionId] : undefined;
@@ -160,6 +165,11 @@ export function optionFor(request: AgentRequest, decision: ApprovalDecision): st
     const id = decision === "allow-once" ? setting : decision === "deny" ? "decline" : undefined;
     return request.options.find((option) => option.id === id)?.id;
   }
+  // Only the card for this Mac has a yes that lasts for one run.
+  if (decision === "allow-run")
+    return request.action?.computer === "consent"
+      ? request.options.find((option) => option.id === ALLOW_RUN)?.id
+      : undefined;
   const engines = decision === "allow-always" && !request.action?.computer;
   if (engines && !allowedActionOf(request.action && shownAction(request, request.action)))
     return undefined;
@@ -172,12 +182,13 @@ export const answeredByStanding = (request: AgentRequest): boolean =>
   (request.answer as { standing?: unknown } | null)?.standing === true;
 
 /** The decision the option chosen made, a "Decline and stop" being a Deny. */
-function chosen(request: AgentRequest): ApprovalDecision | null {
+export function chosen(request: AgentRequest): ApprovalDecision | null {
   const answer = request.answer as { optionId?: unknown; always?: unknown } | null;
   const optionId = answer?.optionId;
   if (typeof optionId !== "string") return null;
   if (request.action?.mail !== undefined && optionId === "send") return "allow-once";
   if (optionId === settingOption(request)) return "allow-once";
+  if (request.action?.computer === "consent" && optionId === ALLOW_RUN) return "allow-run";
   if (answer?.always === true) return "allow-always";
   return STOPS.has(optionId) ? "deny" : (decisionOf(optionId) ?? null);
 }
@@ -289,13 +300,18 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       detail: request.text ?? null,
       ...(request.textCut === true && { detailCut: true }),
       ...sentFilesOf(request.files),
+      ...(request.routineTarget && { routineTarget: request.routineTarget }),
+      ...(request.toBot !== undefined && { toBot: request.toBot }),
       severity: null,
       pluginId: null,
       toolName: null,
     },
     // A draft is what its card shows; the request is any engine tool's otherwise, with no action.
     ...(request.action?.draft !== undefined
-      ? { draft: request.action.draft }
+      ? {
+          draft: request.action.draft,
+          ...(request.action.accessEnded === true && { accessEnded: true as const }),
+        }
       : request.action && {
           action: { ...shownAction(request, request.action), ...givenOn(request) },
         }),

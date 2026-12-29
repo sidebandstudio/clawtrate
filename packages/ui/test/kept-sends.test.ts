@@ -15,11 +15,11 @@ import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, type Notice } from "../src/Composer.tsx";
 import { readDraftHandTo, writeDraftHandTo } from "../src/hand-to.ts";
-import { forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
-import { keptFilesOf } from "../src/kept-files.ts";
-import { keepsSend, keepSend, useNoRoom, type KeptSend } from "../src/kept-sends.ts";
+import { keptDraft, forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { attachedAs, keepFiles, keptFilesOf } from "../src/kept-files.ts";
+import { keepsSend, keepSend, useNoRoom, waitingSends, type KeptSend } from "../src/kept-sends.ts";
 import { addQuote, quotePlaces, quotesAt } from "../src/quotes.ts";
-import { takeBackBeforeSettling } from "../src/settle-waiting.ts";
+import { NO_ROOM_TO_SETTLE, takeBackBeforeSettling } from "../src/settle-waiting.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { setReadingAsk } from "../src/work/reading-ask.ts";
 import { act, create, setUpRailWorld } from "./rail-harness.ts";
@@ -88,12 +88,14 @@ async function box(
   take: (command: BridgeCommand) => unknown,
   transcript = QUIET,
   connected = true,
+  appId?: string,
 ) {
   const sent: BridgeCommand[] = [];
   const said: Omit<Notice, "id">[] = [];
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
   const connection = { ...initialState.connection, gatewayId: engine, ...may };
-  const state = { ...initialState, connection } as unknown as ClawtrateState;
+  const apps = [{ id: "garden", name: "Garden", icon: "leaf", tint: "green" }];
+  const state = { ...initialState, connection, apps } as unknown as ClawtrateState;
   const invoke = async (command: BridgeCommand) => {
     if (command.type === "listArchived") return { tasks: [], more: false };
     if (command.type === "readComposerMenu") {
@@ -121,6 +123,7 @@ async function box(
         children: createElement(Composer, {
           ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}` },
           ...{ gatewayId: engine, taskKey: "t1", transcript, canAnswer: true },
+          appId,
           ...{ connected: online, newTasks: true, notesHost: {}, quoteWrap: {}, notices: [] },
           ...{ limits: null, focusRef: { current: null }, onAnnounce: none, onReview: none },
           ...{ onNotice: (notice: Omit<Notice, "id">) => said.push(notice) },
@@ -196,7 +199,7 @@ it("#5864: a message is kept with all it holds before its box is empty, and unti
   const place1 = writes.indexOf(`set ${SENDING}engine:${engine}|t1|${command!.sendId}`);
   expect(place1).toBeGreaterThan(-1);
   expect([keepsSend(command!.sendId!), keepsSend("another")]).toEqual([true, false]);
-  expect(place1).toBeLessThan(writes.indexOf(`remove clawtrate.draft.engine:${engine}|t1`));
+  expect(place1).toBeLessThan(writes.indexOf(`remove clawtrate.draft-entry.engine:${engine}|t1`));
   await act(async () => answer.resolve({ messageId: "m2" }));
   expect(sendings()).toEqual([]);
   expect(at.said).toEqual([]);
@@ -229,7 +232,8 @@ it("#5864: a storage with no room for the words twice keeps them once the box is
   const engine = engineId();
   const at = await box(engine, () => new Promise(none));
   await at.type("Water the beds");
-  room = (name) => !name.startsWith(SENDING) || !kept.has(`clawtrate.draft.engine:${engine}|t1`);
+  room = (name) =>
+    !name.startsWith(SENDING) || !kept.has(`clawtrate.draft-entry.engine:${engine}|t1`);
   await at.press();
   expect(sendings()).toMatchObject([{ text: "Water the beds" }]);
   await at.close();
@@ -483,7 +487,7 @@ it.each([
     await at.close();
     const later = await box(engine, () => ({}));
     expect(later.words()).toBe("Water the beds");
-    expect(kept.get(`clawtrate.draft.engine:${engine}|t1`)).toBe("Water the beds");
+    expect(keptDraft(`engine:${engine}|t1`)).toBe("Water the beds");
     await later.press();
     expect(later.sent).toMatchObject([{ type: "sendMessage", text: "Water the beds" }]);
     await later.close();
@@ -504,7 +508,7 @@ it.each(["refused", "asked for"])(
     }
     expect(at.words()).toBe("Water the beds");
     const removed = writes.findLastIndex((each) => each.startsWith(`remove ${SENDING}`));
-    const draft = writes.lastIndexOf(`set clawtrate.draft.engine:${engine}|t1`);
+    const draft = writes.lastIndexOf(`set clawtrate.draft-entry.engine:${engine}|t1`);
     expect(draft).toBeGreaterThan(-1);
     expect(draft).toBeLessThan(removed);
     await at.close();
@@ -513,11 +517,11 @@ it.each(["refused", "asked for"])(
 
 it("#5864: a storage with no room for the words twice has them as a draft once they are kept no more", async () => {
   const engine = engineId();
-  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  const draft = `clawtrate.draft-entry.engine:${engine}|t1`;
   left(engine, { emptied: true });
   room = (name) => name !== draft || sendings().length === 0;
   const at = await box(engine, () => ({ found: "not-sent" }));
-  expect(kept.get(draft)).toBe("Water the beds");
+  expect(keptDraft(`engine:${engine}|t1`)).toBe("Water the beds");
   expect(sendings()).toEqual([]);
   await at.close();
 });
@@ -1194,6 +1198,81 @@ const EMPTY = { words: "", files: [], links: [], quotes: [] };
 const unanswered = () =>
   Object.assign(new Error("The engine didn't confirm it."), { kind: "send-unsure" });
 
+it("#6634: editing an untagged waiting message beside an app keeps it untagged", async () => {
+  const back = { text: "Another thing", attachments: [] };
+  const at = await box(engineId(), () => back, WAITS, true, "garden");
+  await at.edit();
+  await at.press();
+  expect(sends(at.sent)).toMatchObject([{ text: back.text }]);
+  expect(sends(at.sent)[0]).not.toHaveProperty("app");
+  await at.close();
+});
+
+it("#6634: the next draft stays untagged when the app chat reopens", async () => {
+  const engine = engineId();
+  const open = () => box(engine, () => ({ messageId: "sent" }), QUIET, true, "garden");
+  const at = await open();
+  await at.type("Add a chart");
+  await at.press();
+  expect(sends(at.sent)[0]?.app).toBe("garden");
+  await at.type("Another thing");
+  await at.close();
+  const again = await open();
+  await again.press();
+  expect(sends(again.sent)).toMatchObject([{ text: "Another thing" }]);
+  expect(sends(again.sent)[0]).not.toHaveProperty("app");
+  await again.close();
+});
+
+it("#6634: the first send takes the app even while the engine has yet to answer", async () => {
+  const answer = Promise.withResolvers<unknown>();
+  const at = await box(engineId(), () => answer.promise, QUIET, true, "garden");
+  await at.type("Add a chart");
+  await at.press();
+  await at.type("Another thing");
+  await at.press();
+  expect(sends(at.sent).map((command) => command.app)).toEqual(["garden", undefined]);
+  await act(async () => answer.resolve({ messageId: "m2" }));
+  await at.close();
+});
+
+it("#6634: returning a send to words for another app keeps both without an app", async () => {
+  const engine = engineId();
+  left(engine, { app: "garden", text: "Add a chart" });
+  writeDraft(`engine:${engine}|t1`, "Show my lifts");
+  kept.set(`clawtrate.draft-app.engine:${engine}|t1`, "workouts");
+  const at = await box(engine, () => ({ messageId: "m2" }));
+  expect(at.words()).toBe("Add a chart\nShow my lifts");
+  await at.press();
+  expect(sends(at.sent)[0]).not.toHaveProperty("app");
+  await at.close();
+});
+
+it("#6634: an edited message keeps its app through reopening and sends it only once", async () => {
+  const engine = engineId();
+  const back = { text: "Change the title", app: "garden", attachments: [] };
+  const at = await box(engine, () => back, WAITS);
+  await at.edit();
+  await at.close();
+  const again = await box(engine, () => ({ messageId: "sent" }));
+  await again.type("Change the heading");
+  await again.press();
+  await again.type("One more");
+  await again.press();
+  expect(sends(again.sent).map((command) => command.app)).toEqual(["garden", undefined]);
+  await again.close();
+});
+
+it("#6634: editing a message about an unavailable app still sends its words", async () => {
+  const back = { text: "Change the title", app: "gone", attachments: [] };
+  const at = await box(engineId(), () => back, WAITS);
+  await at.edit();
+  await at.press();
+  expect(sends(at.sent)).toMatchObject([{ text: back.text }]);
+  expect(sends(at.sent)[0]).not.toHaveProperty("app");
+  await at.close();
+});
+
 it("#5884: Edit keeps the whole message on this device before it leaves its chat, and until the box has it", async () => {
   const engine = engineId();
   const answer = Promise.withResolvers<unknown>();
@@ -1328,7 +1407,7 @@ it("#5884: an Edit the engine refuses says so, and leaves nothing on this device
 
 it("#5884: a device with room for the words only once has them in the draft after Edit", async () => {
   const engine = engineId();
-  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  const draft = `clawtrate.draft-entry.engine:${engine}|t1`;
   const at = await box(
     engine,
     editing(() => BACK),
@@ -1336,7 +1415,7 @@ it("#5884: a device with room for the words only once has them in the draft afte
   );
   room = (name) => name !== draft || sendings().length === 0;
   await at.edit();
-  expect([kept.get(draft), sendings()]).toEqual([BACK.text, []]);
+  expect([keptDraft(`engine:${engine}|t1`), sendings()]).toEqual([BACK.text, []]);
   await at.close();
 });
 
@@ -1426,12 +1505,559 @@ it("#5883: a message Stop and settle can't take back leaves no copy on this devi
 
 it("#5883: a device with room for the words only once has them in the draft after Stop and settle", async () => {
   const engine = engineId();
-  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  const draft = `clawtrate.draft-entry.engine:${engine}|t1`;
   room = (name) => name !== draft || sendings().length === 0;
   await settling(engine, async () => ({ ...BACK, quotes: [REPLY] })).done;
-  expect([kept.get(draft), sendings()]).toEqual([BACK.text, []]);
+  expect([keptDraft(`engine:${engine}|t1`), sendings()]).toEqual([BACK.text, []]);
   expect(inBox(engine)).toMatchObject({ words: BACK.text, files: [PLAN], links: ["t9"] });
-  // A chat on the engine is its own session.
-  const [quote] = quotesAt({ gatewayId: engine, taskKey: "t1", sessionId: "t1" });
+  // Where the box looks: a chat on the engine names no session.
+  const [quote] = quotesAt({ gatewayId: engine, taskKey: "t1" });
   expect(quote?.reply?.comment).toBe("This one");
+});
+
+const SIDES = ["north", "south"];
+/** Two messages that wait in the chat `t1` of `engine`, each with a file of the same name. */
+const queueOf = (
+  engine: string,
+  take = (back: () => unknown) => back(),
+  sides = SIDES,
+  /** An engine from before it said when each was written. */
+  older = false,
+) => {
+  const waits = (side: string, i: number) => ({
+    ...{ id: `m${i + 2}`, text: `Count ${side}`, ...(!older && { at: 1_000 + i }) },
+    attachments: [{ ...PLAN, id: side, fileName: "count.txt" }],
+  });
+  const queue = sides.map(waits);
+  const read = () => ({ count: queue.length, last: queue.at(-1)?.id ?? null });
+  const invoke = async (command: BridgeCommand) => {
+    if (command.type === "waitingToSettle") return read();
+    if (command.type !== "takeBackMessage") throw new Error(command.type);
+    expect(command.messageId).toBe(queue.at(-1)?.id);
+    return command.look ? queue.at(-1) : take(() => queue.pop());
+  };
+  const bridge = { invoke, getState: () => initialState } as unknown as ClawtrateBridge;
+  const stamp = { gatewayId: engine, target: 1 };
+  const add = (side: string) => void queue.push(waits(side, queue.length + 5));
+  return { queue, add, settle: () => takeBackBeforeSettling(bridge, "t1", stamp, read()) };
+};
+const rowsOf = (engine: string) =>
+  waitingSends([`engine:${engine}|t1`]).map(({ send: { text, handTo, files } }) => [
+    text,
+    handTo,
+    ...files.map(({ name, info }) => `${name} ${info?.id}`),
+  ]);
+const COUNTS = [
+  ["Count north", null, "count.txt north"],
+  ["Count south", null, "count.txt south"],
+];
+const forJuniper = (engine: string) => {
+  writeDraft(`engine:${engine}|t1`, "Reserve the keys.");
+  writeDraftHandTo(`engine:${engine}|t1`, JUNIPER);
+};
+
+it("#6649: Stop and settle keeps two waiting messages in order, each with its own file, beside a draft for another bot", async () => {
+  const engine = engineId();
+  forJuniper(engine);
+  const { queue, settle } = queueOf(engine);
+  await settle();
+  expect(queue).toEqual([]);
+  // Opened, and once more as after a restart.
+  for (let open = 0; open < 2; open++) {
+    const at = await box(engine, () => ({ found: "unsure" }));
+    expect([at.words(), at.goesTo(), at.sent]).toEqual(["Reserve the keys.", "Juniper", []]);
+    expect(keptFilesOf(`engine:${engine}`, "t1")).toEqual([]);
+    expect(rowsOf(engine)).toEqual(COUNTS);
+    await at.close();
+  }
+  // Once the draft went to its bot, both are in the box for this one. Neither is sent by itself.
+  const at = await box(engine, () => ({ messageId: "m9" }));
+  await at.press();
+  expect(sends(at.sent)).toMatchObject([
+    { text: "Reserve the keys.", handTo: "juniper", attachmentIds: [] },
+  ]);
+  expect([at.words(), at.goesTo()]).toEqual(["Count north\nCount south", null]);
+  expect(keptFilesOf(`engine:${engine}`, "t1").map(({ info }) => info?.id)).toEqual([
+    "north",
+    "south",
+  ]);
+  expect(rowsOf(engine)).toEqual([]);
+  await at.close();
+});
+
+it("#6649: with each answer to Stop and settle lost, the messages still wait in the order they were written", async () => {
+  const engine = engineId();
+  forJuniper(engine);
+  const { queue, settle } = queueOf(engine, (back) => {
+    back();
+    throw new HostReplyLost();
+  });
+  // The question is asked again after each.
+  for (const left of [1, 0]) {
+    await expect(settle()).rejects.toThrow(new HostReplyLost().message);
+    expect(queue).toHaveLength(left);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  const at = await box(engine, () => ({ found: "taken-back", reason: "" }));
+  expect([at.words(), at.goesTo(), sends(at.sent)]).toEqual(["Reserve the keys.", "Juniper", []]);
+  expect(rowsOf(engine)).toEqual(COUNTS);
+  await at.close();
+});
+
+it.each(["before", "after"])(
+  "#6649: a bot chosen %s the message leaves its chat keeps its draft apart",
+  async (when) => {
+    const engine = engineId();
+    writeDraft(`engine:${engine}|t1`, "Reserve the keys.");
+    if (when === "before") forJuniper(engine);
+    await queueOf(engine, (back) => {
+      forJuniper(engine);
+      return back();
+    }).settle();
+    expect(readDraft(`engine:${engine}|t1`)).toBe("Reserve the keys.");
+    expect(readDraftHandTo(`engine:${engine}|t1`)).toEqual(JUNIPER);
+    expect(rowsOf(engine)).toEqual(COUNTS);
+  },
+);
+
+it("#6649: with no room to keep a message apart, Stop and settle leaves it in its chat and says so", async () => {
+  const engine = engineId();
+  forJuniper(engine);
+  room = (name) => !name.startsWith(SENDING);
+  const { queue, settle } = queueOf(engine);
+  await expect(settle()).rejects.toThrow(NO_ROOM_TO_SETTLE);
+  expect(queue).toHaveLength(2);
+  expect(readDraft(`engine:${engine}|t1`)).toBe("Reserve the keys.");
+  expect(readDraftHandTo(`engine:${engine}|t1`)).toEqual(JUNIPER);
+});
+
+it("#6649: a bot named in the words of a draft for this one still gets the waiting messages in front", async () => {
+  const engine = engineId();
+  writeDraft(`engine:${engine}|t1`, "@Juniper asked about the keys.");
+  await queueOf(engine).settle();
+  expect(readDraft(`engine:${engine}|t1`)).toBe(
+    "Count north\n\nCount south\n\n@Juniper asked about the keys.",
+  );
+  expect(rowsOf(engine)).toEqual([]);
+});
+
+/** A draft for the chat's own bot, with a file of the same name as those that wait. */
+const ordinary = (engine: string) => {
+  const scope = `engine:${engine}`;
+  writeDraft(`${scope}|t1`, "Still typing");
+  keepFiles(scope, "t1", [
+    { ...attachedAs({ ...PLAN, id: "mine", fileName: "count.txt" }), onEngine: true },
+  ]);
+};
+const drafted = (engine: string) => ({
+  words: readDraft(`engine:${engine}|t1`),
+  to: readDraftHandTo(`engine:${engine}|t1`),
+  files: keptFilesOf(`engine:${engine}`, "t1").map(({ info }) => info?.id),
+});
+const lostReply = () => new HostReplyLost();
+/** Loses the answer to each take-back named here, counted from the first, once it is done. */
+const losing = (...which: number[]) => {
+  let taken = 0;
+  return (back: () => unknown) => {
+    const message = back();
+    if (which.includes(++taken)) throw lostReply();
+    return message;
+  };
+};
+/** Opens the chat, which answers what became of each in the order `first` has them. */
+const reopened = async (engine: string, first: string[] = []) => {
+  const waits = new Map(first.map((edit) => [edit, Promise.withResolvers<void>()]));
+  const at = await box(engine, async (command) => {
+    if (command.type !== "findSent") throw new Error(command.type);
+    await waits.get(command.edit!)?.promise;
+    return { found: "taken-back", reason: "" };
+  });
+  for (const edit of first) {
+    waits.get(edit)!.resolve();
+    await looked();
+  }
+  return at;
+};
+
+it.each([
+  ["the first is confirmed first", ["m2", "m3"]],
+  ["the second is confirmed first", ["m3", "m2"]],
+])(
+  "#6649: after a lost answer, both messages are in order in front of an ordinary draft when %s",
+  async (_, first) => {
+    const engine = engineId();
+    ordinary(engine);
+    const { queue, settle } = queueOf(engine, losing(1));
+    await expect(settle()).rejects.toThrow(lostReply().message);
+    // Asked again, from the question or from the menu.
+    await settle();
+    expect(queue).toEqual([]);
+    const whole = {
+      ...{ words: "Count north\nCount south\nStill typing", to: null },
+      files: ["north", "south", "mine"],
+    };
+    for (const each of [first, []]) {
+      const at = await reopened(engine, each);
+      expect(drafted(engine)).toEqual(whole);
+      expect([sends(at.sent), sendings()]).toEqual([[], []]);
+      await at.close();
+    }
+  },
+);
+
+it("#6649: with the answer for the one in the middle lost, three messages are in order in front of an ordinary draft", async () => {
+  const engine = engineId();
+  ordinary(engine);
+  const { settle } = queueOf(engine, losing(2), ["north", "east", "south"]);
+  await expect(settle()).rejects.toThrow(lostReply().message);
+  await settle();
+  const at = await reopened(engine);
+  expect(drafted(engine)).toEqual({
+    ...{ words: "Count north\nCount east\nCount south\n\nStill typing", to: null },
+    files: ["north", "east", "south", "mine"],
+  });
+  expect([sends(at.sent), sendings()]).toEqual([[], []]);
+  await at.close();
+});
+
+it.each([1, 2])(
+  "#6649: an engine that doesn't say when a message was written has them in order too, with the answer %s lost",
+  async (which) => {
+    const engine = engineId();
+    ordinary(engine);
+    const { settle } = queueOf(engine, losing(which), ["north", "east", "south"], true);
+    await expect(settle()).rejects.toThrow(lostReply().message);
+    await settle();
+    const at = await reopened(engine);
+    const { words, files } = drafted(engine);
+    expect(words.split(/\n+/)).toEqual([
+      ...["Count north", "Count east", "Count south", "Still typing"],
+    ]);
+    expect(files).toEqual(["north", "east", "south", "mine"]);
+    expect([sends(at.sent), sendings()]).toEqual([[], []]);
+    await at.close();
+  },
+);
+
+it("#6649: a take-back that never reached the engine leaves each message once, in order", async () => {
+  const engine = engineId();
+  ordinary(engine);
+  let lost = true;
+  const { settle } = queueOf(engine, (back) => {
+    if (!lost) return back();
+    lost = false;
+    throw lostReply();
+  });
+  await expect(settle()).rejects.toThrow(lostReply().message);
+  const [never] = sendings();
+  await settle();
+  // Under the id that never came, the engine says that the message can't be taken out.
+  const at = await box(engine, (command) =>
+    command.type === "findSent" && command.sendId === never!.id
+      ? { found: "sent" }
+      : { found: "taken-back", reason: "" },
+  );
+  expect(drafted(engine)).toEqual({
+    ...{ words: "Count north\n\nCount south\n\nStill typing", to: null },
+    files: ["north", "south", "mine"],
+  });
+  expect([sends(at.sent), sendings()]).toEqual([[], []]);
+  await at.close();
+});
+
+it("#6649: a message written after a lost answer comes after the one that was lost", async () => {
+  const engine = engineId();
+  forJuniper(engine);
+  const { add, settle } = queueOf(engine, losing(1), ["north"]);
+  await expect(settle()).rejects.toThrow(lostReply().message);
+  add("south");
+  await settle();
+  const at = await reopened(engine);
+  expect(rowsOf(engine)).toEqual(COUNTS);
+  expect([drafted(engine).words, sends(at.sent)]).toEqual(["Reserve the keys.", []]);
+  await at.close();
+});
+
+it("#6649: in an open chat, a message taken back behind a lost answer is in the box with it", async () => {
+  const engine = engineId();
+  ordinary(engine);
+  const at = await reopened(engine);
+  const { settle } = queueOf(engine, losing(1));
+  await expect(settle()).rejects.toThrow(lostReply().message);
+  await act(settle);
+  await looked();
+  expect(drafted(engine)).toEqual({
+    ...{ words: "Count north\nCount south\nStill typing", to: null },
+    files: ["north", "south", "mine"],
+  });
+  expect([sends(at.sent), sendings()]).toEqual([[], []]);
+  await at.close();
+});
+
+/** `engine` after a restart of the app: what its storage has, and nothing that was only in memory. */
+const restarted = (engine: string) => {
+  const next = engineId();
+  for (const [name, value] of [...kept]) {
+    if (!name.includes(`engine:${engine}|`)) continue;
+    // Under ids of its own: the page that ended still waits for its answers in this one.
+    const { id } = name.startsWith(SENDING) ? (JSON.parse(value) as KeptSend) : { id: "" };
+    const now = name.replace(`engine:${engine}|`, `engine:${next}|`);
+    if (id === "") kept.set(now, value);
+    else kept.set(`${now}-next`, value.replace(id, `${id}-next`));
+  }
+  return next;
+};
+
+it("#6649: with no room for a copy, Stop and settle leaves a message in its chat beside an ordinary draft too", async () => {
+  const engine = engineId();
+  ordinary(engine);
+  const before = drafted(engine);
+  room = (name) => !name.startsWith(SENDING);
+  const { queue, settle } = queueOf(engine, losing(1));
+  await expect(settle()).rejects.toThrow(NO_ROOM_TO_SETTLE);
+  expect([queue.length, sendings(), drafted(engine)]).toEqual([2, [], before]);
+  // Once there is room, both are taken back: the first as its answer is lost, too.
+  room = () => true;
+  await expect(settle()).rejects.toThrow(lostReply().message);
+  expect([queue.length, sendings().map(({ text }) => text)]).toEqual([1, ["Count south"]]);
+  await settle();
+  const at = await reopened(engine);
+  expect(drafted(engine)).toEqual({
+    ...{ words: "Count north\nCount south\nStill typing", to: null },
+    files: ["north", "south", "mine"],
+  });
+  await at.close();
+});
+
+it.each([
+  ["two messages", losing(1), SIDES, "Count north\nCount south\nStill typing"],
+  [
+    "three messages with the middle one lost",
+    losing(2),
+    ["north", "east", "south"],
+    "Count north\nCount east\nCount south\n\nStill typing",
+  ],
+])(
+  "#6649: a restart after only the first of %s is confirmed keeps them in order",
+  async (_, take, sides, words) => {
+    const engine = engineId();
+    ordinary(engine);
+    const { settle } = queueOf(engine, take, sides);
+    await expect(settle()).rejects.toThrow(lostReply().message);
+    await settle();
+    // The engine has said what became of the first alone as the app ends.
+    const first = await box(engine, (command) =>
+      command.type === "findSent" && command.edit === "m2"
+        ? { found: "taken-back", reason: "" }
+        : new Promise(none),
+    );
+    await first.close();
+    const next = restarted(engine);
+    const at = await reopened(next);
+    expect(drafted(next)).toEqual({ words, to: null, files: [...sides, "mine"] });
+    expect([sends(at.sent), rowsOf(next)]).toEqual([[], []]);
+    expect([...kept.keys()].filter((name) => name.startsWith(`${SENDING}engine:${next}|`))).toEqual(
+      [],
+    );
+    await at.close();
+  },
+);
+
+it("#6649: an earlier message shows while the engine is asked for a later one, and goes in right after it", async () => {
+  const engine = engineId();
+  ordinary(engine);
+  const { settle } = queueOf(engine, losing(1));
+  await expect(settle()).rejects.toThrow(lostReply().message);
+  await settle();
+  const later = Promise.withResolvers<unknown>();
+  const at = await box(engine, (command) =>
+    command.type === "findSent" && command.edit === "m3"
+      ? later.promise
+      : { found: "taken-back", reason: "" },
+  );
+  expect(rowsOf(engine)).toEqual([COUNTS[0]]);
+  expect(drafted(engine)).toEqual({ words: "Still typing", to: null, files: ["mine"] });
+  await act(async () => later.resolve({ found: "taken-back", reason: "" }));
+  await looked();
+  expect(drafted(engine)).toEqual({
+    ...{ words: "Count north\nCount south\nStill typing", to: null },
+    files: ["north", "south", "mine"],
+  });
+  expect([rowsOf(engine), sendings(), sends(at.sent)]).toEqual([[], [], []]);
+  await at.close();
+});
+
+it("#6649: a later message that turns out to be in its chat still lets the earlier one into the box", async () => {
+  const engine = engineId();
+  ordinary(engine);
+  const { settle } = queueOf(engine, losing(1));
+  await expect(settle()).rejects.toThrow(lostReply().message);
+  await settle();
+  const at = await box(engine, (command) =>
+    command.type === "findSent" && command.edit === "m3"
+      ? { found: "sent" }
+      : { found: "taken-back", reason: "" },
+  );
+  expect(drafted(engine)).toEqual({
+    ...{ words: "Count north\nStill typing", to: null },
+    files: ["north", "mine"],
+  });
+  expect([rowsOf(engine), sendings()]).toEqual([[], []]);
+  await at.close();
+});
+
+it("#6649: an older engine's messages stay in order when Stop and settle is cut short after the newest", async () => {
+  const engine = engineId();
+  forJuniper(engine);
+  let tries = 0;
+  const cut = (back: () => unknown) => {
+    if (++tries === 2) throw new Error("Not now.");
+    return back();
+  };
+  const { queue, add, settle } = queueOf(engine, cut, SIDES, true);
+  await expect(settle()).rejects.toThrow("Not now.");
+  expect([queue.length, rowsOf(engine)]).toEqual([1, [COUNTS[1]]]);
+  const clock = vi.spyOn(Date, "now");
+  try {
+    clock.mockReturnValue(Date.now() + 10_000);
+    await settle();
+    expect(rowsOf(engine)).toEqual(COUNTS);
+    // That one is over: what is written after it comes after it.
+    clock.mockReturnValue(Date.now() + 10_000);
+    add("east");
+    await settle();
+  } finally {
+    clock.mockRestore();
+  }
+  expect(rowsOf(engine)).toEqual([...COUNTS, ["Count east", null, "count.txt east"]]);
+  expect([drafted(engine).words, drafted(engine).to]).toEqual(["Reserve the keys.", JUNIPER]);
+});
+
+it("#6649: an older engine's message written after a lost answer comes after the one that was lost", async () => {
+  const engine = engineId();
+  forJuniper(engine);
+  const { add, settle } = queueOf(engine, losing(1), SIDES, true);
+  await expect(settle()).rejects.toThrow(lostReply().message);
+  add("east");
+  await settle();
+  const at = await reopened(engine);
+  expect(rowsOf(engine)).toEqual([...COUNTS, ["Count east", null, "count.txt east"]]);
+  await at.close();
+});
+
+it.each([
+  ["comes back", false],
+  ["is lost too", true],
+])(
+  "#6649: a take-back that never arrived and whose second answer %s leaves the message once, though the engine says nothing for minutes",
+  async (_, again) => {
+    const engine = engineId();
+    ordinary(engine);
+    let tries = 0;
+    const { queue, settle } = queueOf(
+      engine,
+      (back) => {
+        if (++tries === 1) throw lostReply();
+        const message = back();
+        if (again) throw lostReply();
+        return message;
+      },
+      ["north"],
+    );
+    await expect(settle()).rejects.toThrow(lostReply().message);
+    const [never] = sendings();
+    if (again) await expect(settle()).rejects.toThrow(lostReply().message);
+    else await settle();
+    expect(queue).toEqual([]);
+    // One copy at most, under the id it was first asked for.
+    const copies = sendings().map(({ id }) => id);
+    await clocked(async (wait) => {
+      const at = await box(engine, () => new Promise(none));
+      await wait(130_000);
+      const { words, files, to } = drafted(engine);
+      expect([words.split(/\n+/), files, to]).toEqual([
+        ["Count north", "Still typing"],
+        ["north", "mine"],
+        null,
+      ]);
+      expect([sends(at.sent), sendings()]).toEqual([[], []]);
+      await at.close();
+    });
+    expect(copies).toEqual(again ? [never!.id] : []);
+  },
+);
+
+it("#6649: a take-back asked for again while the first may still arrive never drops the only copy", async () => {
+  const engine = engineId();
+  ordinary(engine);
+  let tries = 0;
+  const { settle } = queueOf(engine, () => {
+    throw ++tries === 1 ? lostReply() : new Error("Not connected to the engine.");
+  }, ["north"]);
+  await expect(settle()).rejects.toThrow(lostReply().message);
+  await expect(settle()).rejects.toThrow("Not connected to the engine.");
+  expect(sendings()).toMatchObject([{ edit: "m2", text: "Count north" }]);
+  const at = await reopened(engine);
+  expect(drafted(engine)).toEqual({
+    ...{ words: "Count north\nStill typing", to: null },
+    files: ["north", "mine"],
+  });
+  await at.close();
+});
+
+it("#6649: a message the open chat has put back while Stop and settle asked again is there once", async () => {
+  const engine = engineId();
+  ordinary(engine);
+  let tries = 0;
+  let open: Awaited<ReturnType<typeof box>> | undefined;
+  const { settle } = queueOf(
+    engine,
+    async (back) => {
+      if (++tries === 1) throw lostReply();
+      // The chat asks under the same id first, and has the message in its box.
+      open = await reopened(engine);
+      return back();
+    },
+    ["north"],
+  );
+  await expect(settle()).rejects.toThrow(lostReply().message);
+  await settle();
+  const { words, files } = drafted(engine);
+  expect([words.split(/\n+/), files, sendings()]).toEqual([
+    ["Count north", "Still typing"],
+    ["north", "mine"],
+    [],
+  ]);
+  await open!.close();
+});
+
+it("#6649: a message that waits for a later one goes in once Edit has put that one in the box", async () => {
+  const engine = engineId();
+  left(engine, { edit: "m1", emptied: true, text: "Count north" });
+  const earlier = Promise.withResolvers<unknown>();
+  const taking = Promise.withResolvers<unknown>();
+  const at = await box(
+    engine,
+    (command) =>
+      command.type === "findSent"
+        ? earlier.promise
+        : command.type === "takeBackMessage" && command.look
+          ? BACK
+          : taking.promise,
+    WAITS,
+  );
+  await at.type("Still typing");
+  await at.edit();
+  // The engine says that the first is out while the other's Edit is on its way.
+  await act(async () => earlier.resolve({ found: "taken-back", reason: "" }));
+  await looked();
+  expect([at.words(), rowsOf(engine).map(([text]) => text)]).toEqual([
+    "Still typing",
+    ["Count north"],
+  ]);
+  await act(async () => taking.resolve(BACK));
+  await looked();
+  expect(at.words()).toBe(`Count north\n${BACK.text}\n\nStill typing`);
+  expect([sends(at.sent), sendings()]).toEqual([[], []]);
+  await at.close();
 });

@@ -1,7 +1,7 @@
 // Settings, opened with the rail's gear or Cmd/Ctrl+, (bots.md section 7). A page, not a window:
 // the rail's list of bots gives way to "Back to chats" and the list of sections, and the chosen
 // section stands where the chat was. A section is rows; a row that holds more opens a page one
-// level down, with a way back. It opens on Usage (Accounts on a gateway). Escape, or Back to
+// level down, with a way back. It opens on its first section. Escape, or Back to
 // chats, goes back to the chats, and focus returns to where it was. Where there is no rail (the
 // connection screen) it is the same two panes over the whole window.
 
@@ -43,6 +43,7 @@ import { NotificationsPage } from "./settings/NotificationsPage.tsx";
 import { VoicePage } from "./settings/VoicePage.tsx";
 import { useLanguages } from "./speech-languages.ts";
 import { useSpokenReplies } from "./call-offered.ts";
+import { isMembers } from "./access.ts";
 import { connectionDot } from "./connection-dot.ts";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
@@ -104,6 +105,7 @@ import {
   COMPUTER_USE_TITLE,
   sectionNameOn,
   settingsGroupsOn,
+  SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
   SettingsSlotsContext,
   TEAMS_NAME,
@@ -253,7 +255,7 @@ export function Settings({
   waitingMessages: string;
   /** The chat with a message still on its way (`chatStillSending`). */
   stillSending?: { botId: string; key: string } | null;
-  /** The section to open on; otherwise Usage (Accounts on a gateway). */
+  /** The section to open on; otherwise the first in the list. */
   initialSection: Section | null;
   /** With `initialSection` "accounts": the subscription whose page it opens on. */
   initialAccount?: string | null;
@@ -266,7 +268,7 @@ export function Settings({
   initialService?: AskedService | null;
   /** Told the service whose page in Connections is on screen, and null for none. */
   onServiceShown?: (service: ChatServiceName | null) => void;
-  /** With `initialSection`: the row it opens at, by its test id, with focus on its control. */
+  /** The row to focus by test id, or the team id when opening Bot teams. */
   initialRow?: string | null;
   /** With `initialSection` "updates": open at its OpenClaw section, with focus on its heading. */
   atOpenClaw?: boolean;
@@ -284,7 +286,8 @@ export function Settings({
   // Settings is two parts, the list and the section: in the shell they stand in different places.
   const navRef = useRef<HTMLElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
-  const openedAtRef = useRef(initialRow);
+  const openedAtRef = useRef(initialSection === "teams" ? null : initialRow);
+  const teamAtOpen = useRef(initialSection === "teams" ? initialRow : null);
   const parts = () => [navRef.current, sectionRef.current];
   /** The first element in Settings that matches: the section's first, then the list's. */
   const find = (selector: string) =>
@@ -296,7 +299,7 @@ export function Settings({
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
   // Connections: for the engine's owner, with an account or a service there, or a way to add one;
-  // for anyone, with T3 Code there.
+  // for a Member, to say who connects one; for anyone, with T3 Code there.
   const known = useClawtrateState();
   const { connections: google, serviceLinks } = known;
   const t3Code = useT3Code(known);
@@ -317,7 +320,7 @@ export function Settings({
   const accessNotYet = engine && !accessOwn && notYetOf(connection, botHomes).google;
   const shown = {
     people: known.people !== undefined,
-    access: accessOwn || t3CodeListed(t3Code, connection) || accessNotYet,
+    access: accessOwn || t3CodeListed(t3Code, connection) || accessNotYet || isMembers(connection),
     computerUse: computerUseShown(useClawtrateState(), bridge),
     teams: connection.botTeams === true,
     skills: skillsShown(connection),
@@ -325,7 +328,7 @@ export function Settings({
     voice: bridge.speech?.choice !== undefined || replies,
     runsBots: runsBots(known),
   };
-  const first: Section = !engine ? "accounts" : shown.runsBots ? "usage" : "general";
+  const first: Section = SETTINGS_GROUPS[0]![1][0]!;
   const [section, setSectionState] = useState<Section>(() => initialSection ?? first);
   // Opened for that line or for T3 Code alone, it goes with it, as when the engine started again
   // and can use accounts, or T3 Code is off and gone.
@@ -489,7 +492,8 @@ export function Settings({
       const current = find('.b-nav-item[aria-current="page"]');
       if (!sectionShown && current) return void current.focus();
       // Opened at a row (search found it by its words): that row's control, in view.
-      const row = initialRow ? find(`[data-testid="${initialRow}"]`) : null;
+      const row =
+        initialRow && initialSection !== "teams" ? find(`[data-testid="${initialRow}"]`) : null;
       if (row) return void focusAtRow(row, find("#b-section-title"));
       find("#b-section-title")?.focus();
     };
@@ -561,9 +565,10 @@ export function Settings({
   const accountsSection = useAccountsSection({
     // On the engine, Subscriptions stands in this section's place and looks at the agents itself,
     // once each time it is opened: this section's own look on opening and its finder ask nothing
-    // more, nor does Your plan, where Settings opens.
+    // more, nor does Usage, nor General, where Settings opens and nothing shows an account.
     refreshOnOpen:
-      section !== "updates" && !(engine && (section === "accounts" || section === "usage")),
+      section !== "updates" &&
+      !(engine && (section === "accounts" || section === "usage" || section === "general")),
     shown: section === "accounts" && !engine,
     accounts,
     bots,
@@ -743,9 +748,9 @@ export function Settings({
           body: (
             <BotTeamsSection
               announce={announce}
-              openedAtRef={openedAtRef}
+              openedAtRef={teamAtOpen}
               onOpenBot={onOpenBot}
-              onOpenTask={onOpenTask}
+              onOpenTask={sectionShown ? onOpenTask : null}
             />
           ),
           foot: null,
@@ -772,7 +777,14 @@ export function Settings({
         return {
           title: COMPUTER_USE_TITLE,
           back: toNav,
-          body: <ComputerUsePage announce={announce} openBot={onOpenBot} onWatch={onWatch} />,
+          body: (
+            <ComputerUsePage
+              announce={announce}
+              openBot={onOpenBot}
+              openTask={onOpenTask}
+              onWatch={onWatch}
+            />
+          ),
           foot: null,
         };
       case "allowed":
@@ -789,6 +801,7 @@ export function Settings({
           foot: null,
           body: (
             <UpdatesPage
+              showAllChanges={initialRow === "update-changes"}
               waitingMessages={waitingMessages}
               onOpenSending={
                 stillSending &&

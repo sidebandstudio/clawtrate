@@ -5,6 +5,7 @@ import {
   type BotChangedPart,
   type BotChangesSaid,
   boundHistoryBriefs,
+  boundRoutineMade,
   type BriefRow,
   type BriefSource,
   type BriefSummary,
@@ -21,6 +22,7 @@ import {
   type MessageReaction,
   type LimitLowered,
   type MissedRun,
+  type RoutineMade,
   MAX_HISTORY_ITEMS,
   MAX_REACTION_NAMES,
   MAX_REACTIONS_PER_MESSAGE,
@@ -52,11 +54,13 @@ import type {
   WorkItem,
 } from "@clawtrate/engine/wire";
 import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS } from "@clawtrate/engine/wire";
+import { scheduleOf } from "../schedule.ts";
 import {
   answeredByStanding,
   answerWords,
   approvalCard,
   cardId,
+  chosen,
   drawnAs,
   questionCard,
   sentFilesOf,
@@ -151,6 +155,7 @@ export function handedFile(
             ...sent,
             ...(file.updates && { updates: file.updates }),
             ...(file.page && { page: file.page }),
+            ...(file.app && { app: file.app }),
             ...documentOf(file),
           },
         ],
@@ -528,7 +533,18 @@ function answerOf(
   const request = requestByKey.get(requestKey(answers.turnId, answers.requestId));
   if (request === undefined) return null;
   const words = answerWords(request) ?? message.text;
-  return { answers: { id: cardId(request), question: request.prompt }, words };
+  const reply =
+    answers.replyId &&
+    request.kind === "question" &&
+    request.status === "answered" &&
+    !request.secret &&
+    typeof (request.answer as { optionId?: unknown } | null)?.optionId === "string" &&
+    (!request.answeredBy || request.answeredBy.you) &&
+    (!message.from || message.from.you) &&
+    !message.writerUnknown
+      ? { replyId: answers.replyId }
+      : {};
+  return { answers: { id: cardId(request), question: request.prompt, ...reply }, words };
 }
 
 // A brief is read as given, a field at a time: a newer engine can add a source's kind, an action's
@@ -705,6 +721,27 @@ function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
 }
 
 /**
+ * A routine its bot scheduled, whole, as it was saved then. One of a kind this app can't read is its
+ * text. An item keeps it within its bound (`boundRoutineMade`).
+ */
+export function madeRoutine({
+  role,
+  routineMade,
+}: Pick<Message, "role" | "routineMade">): RoutineMade | null {
+  if (role !== "system" || routineMade === undefined) return null;
+  const { checkInId, turnId, name, schedule, text, newTask, firstRunAt } = routineMade;
+  if (!isId(checkInId) || !isId(name) || typeof text !== "string") return null;
+  if (!["once", "every", "cron"].includes(schedule?.kind)) return null;
+  return {
+    routineId: checkInId,
+    ...(isId(turnId) && { runId: turnId }),
+    ...{ name, schedule: scheduleOf(schedule), text },
+    ...(newTask === true && { newTask }),
+    firstRunAt: isCount(firstRunAt) ? firstRunAt : null,
+  };
+}
+
+/**
  * `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's.
  * `answer`: the question it answers and the answer's words (`answerOf`). `handedAnswer`: the answer
  * that came back to a message sent straight to another bot (`handedAnswers`).
@@ -729,6 +766,8 @@ function itemOf(
   const bot = role === "assistant";
   const line = message.line === null ? null : drawnLine(message.line, message.id);
   const missedRun = missedLine(message);
+  const made = madeRoutine(message);
+  const routineMade = made && boundRoutineMade(made);
   const sender = brief ? "bot" : senderOf(message);
   const lowered = message.limitLowered ?? message.weekLowered;
   const item: TranscriptItem = {
@@ -744,6 +783,7 @@ function itemOf(
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
+    ...(message.status === "steered" && message.callsBefore === 0 ? { beforeFirstCall: true } : {}),
     ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
     ...(message.turnId !== null && (message.status === "steered" || message.answers !== undefined)
       ? { intoRun: message.turnId }
@@ -756,6 +796,7 @@ function itemOf(
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
+    ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
     ...((message.quotes || message.replyTo) &&
       message.commandId && { idempotencyKey: message.commandId }),
@@ -763,6 +804,7 @@ function itemOf(
     ...handedOf(message),
     ...handedOfItem(message, handedAnswer),
     ...(missedRun === null ? {} : { missedRun }),
+    ...(routineMade === null ? {} : { routineMade }),
     ...(role === "system" && isCount(message.runsUsed) ? { runsUsed: message.runsUsed } : {}),
     ...(lowered === undefined ? {} : { limitLowered: loweredOf(lowered) }),
     ...(message.chatStopped && {
@@ -779,6 +821,12 @@ function itemOf(
     ...(message.call === undefined ? {} : { callId: message.call.id }),
     ...(message.heardUpTo === undefined ? {} : { heardUpTo: message.heardUpTo }),
     ...(message.progress && { progress: true }),
+    ...(bot &&
+      message.status === "whole" &&
+      !message.progress &&
+      !message.importedReply &&
+      !message.file &&
+      (message.turnId !== null || message.fromTask !== undefined) && { answerToSave: true }),
     ...(bot && typeof message.brief === "object" && message.brief !== null
       ? { routineBrief: routineBriefOf(message.brief) }
       : {}),
@@ -1060,6 +1108,7 @@ function outgoing(
   message: Message,
   turn: Turn,
   answer: ReturnType<typeof answerOf>,
+  running: Turn | undefined,
 ): OutgoingMessage {
   return {
     id: message.id,
@@ -1072,6 +1121,7 @@ function outgoing(
     createdAt: message.createdAt,
     error: null,
     attachments: attachmentsOf(message),
+    ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
     ...(message.replyTo && {
       replyToId: message.replyTo.messageId,
@@ -1080,6 +1130,10 @@ function outgoing(
     ...(message.call && { callId: message.call.id }),
     // Where its turn was bound as it was queued, whatever its bot moved to since.
     ...(turn.worksOn !== undefined && { waitsFor: turn.worksOn }),
+    ...(turn.meantFor !== undefined && { meantFor: turn.meantFor }),
+    ...(turn.runsOn !== undefined &&
+      running?.runsOn !== undefined &&
+      turn.runsOn !== running.runsOn && { apart: true as const }),
     ...whoseOf(message),
   };
 }
@@ -1186,6 +1240,48 @@ function gaveBack(
         (steer === undefined || request.createdAt >= steer.createdAt),
     )
   );
+}
+
+/**
+ * Whose no the turn finished on (`Run.endedOnNo`): its last answer declined an approval for a step
+ * of its agent's own, and by the record's times no message, no question and no step but thinking
+ * began or went on after it. The refused step doesn't count, nor one whose card the run's end closed,
+ * which never ran. None on one of the engine's own cards, whose call hears the no itself.
+ */
+function endedOnNo(
+  turn: Turn,
+  work: readonly WorkItem[],
+  requests: readonly AgentRequest[],
+  messages: readonly Message[],
+): Run["endedOnNo"] {
+  if (turn.status !== "finished" || turn.stepsLeftOut === true) return undefined;
+  let no: AgentRequest | undefined;
+  for (const request of requests)
+    if (request.status === "answered" && (request.answeredAt ?? 0) >= (no?.answeredAt ?? 0))
+      no = request;
+  const at = no?.answeredAt;
+  if (no?.itemId === undefined || at === undefined) return undefined;
+  if (drawnAs(no) !== "approval" || chosen(no) !== "deny") return undefined;
+  const place = work.find((item) => item.id === no.itemId)?.ordinal ?? -1;
+  const neverRan = new Set([
+    no.itemId,
+    ...requests.flatMap(({ status, itemId }) => (status === "closed" ? [itemId] : [])),
+  ]);
+  // One that never ended was still running. An older engine kept no times: then its place says it.
+  const goesOn = ({ startedAt, endedAt, ordinal }: WorkItem) =>
+    endedAt === undefined ? startedAt !== undefined || ordinal > place : endedAt >= at;
+  const wentOn =
+    messages.some(
+      ({ turnId, createdAt, text, file, files }) =>
+        turnId === turn.id &&
+        createdAt >= at &&
+        (text.trim() !== "" || file !== null || files.length > 0),
+    ) ||
+    work.some((item) => item.kind !== "thinking" && !neverRan.has(item.id) && goesOn(item)) ||
+    requests.some((request) => drawnAs(request) === "question" && request.createdAt >= at);
+  if (wentOn) return undefined;
+  // Theirs only where the engine says so: a no from before a team began names nobody.
+  return no.answeredBy?.you === true ? "you" : "other";
 }
 
 /**
@@ -1340,8 +1436,9 @@ function foldTurn(
   messaged: (item: WorkItem) => Messaged | null,
   started: (item: WorkItem) => string | null,
   sentAgain = false,
+  onNo?: Run["endedOnNo"],
 ): Run {
-  const from = [work, requests, reply, messagedList, startedList, limit, gave, sentAgain];
+  const from = [work, requests, reply, messagedList, startedList, limit, gave, sentAgain, onNo];
   const prev = folded.get(turn);
   if (prev !== undefined && alike(prev.from, from)) return prev.run;
   const made = runOf(turn, work, requests, reply, messaged, started);
@@ -1350,6 +1447,7 @@ function foldTurn(
     ...(limit === undefined ? {} : { turnLimit: limit }),
     ...(gave ? { gaveBack: true as const } : {}),
     ...(sentAgain ? { sentAgain: true as const } : {}),
+    ...(onNo === undefined ? {} : { endedOnNo: onNo }),
   };
   folded.set(turn, { from, run });
   return run;
@@ -1421,6 +1519,7 @@ function staticFoldOf(
   const sentUnder = new Set<string>();
 
   const brief = briefOf(record);
+  const running = record.turns.find((turn) => turn.status === "running");
   const handed = handedAnswers(record.messages);
   for (let i = 0; i < record.messages.length; i += 1) {
     const message = record.messages[i]!;
@@ -1456,7 +1555,7 @@ function staticFoldOf(
     const own = message.role === "person" && senderOf(message) === null && message.id !== brief;
     if (from !== null) incoming.push(from);
     if (turn !== undefined && own) {
-      outbox.push(outgoing(message, turn, answerOf(turnIndexes.requestByKey, message)));
+      outbox.push(outgoing(message, turn, answerOf(turnIndexes.requestByKey, message), running));
     } else if (
       message.line &&
       message.line.kind !== "main-started" &&
@@ -1529,6 +1628,7 @@ function staticFoldOf(
           messaged,
           started,
           sentAgain,
+          endedOnNo(turn, work, reqs, record.messages),
         ),
         turn,
         repliesByTurn.get(turn.id) ?? [],
@@ -1688,12 +1788,28 @@ export function transcriptOf(
       ? { earlierLimit: true as const }
       : {}),
     live: active === undefined ? null : { runId: active.id, text: active.text },
+    ...runningOn(record.turns),
     linkedRuns: {},
     interSession: sf.incoming,
     mcpTools: NO_MCP_TOOLS,
     reactions: sf.reactions,
     loadedAt,
     ...callsOf(held.calls),
+  };
+}
+
+/** What the turn that runs now is on, as it began (`Transcript.running`); none while none runs. */
+function runningOn(turns: readonly Turn[]): Pick<Transcript, "running"> {
+  const turn = turns.findLast(({ status }) => status === "running");
+  if (turn === undefined) return {};
+  const { id, subscriptionId, worksOn, fast } = turn;
+  return {
+    running: {
+      runId: id,
+      ...(subscriptionId && { subscription: subscriptionId }),
+      ...(worksOn !== undefined && { worksOn }),
+      ...(fast !== undefined && { fast }),
+    },
   };
 }
 

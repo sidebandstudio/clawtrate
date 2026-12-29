@@ -244,6 +244,16 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
       (state.kind === "failed" && state.stage === "check")
     )
       return rest;
+    // One Mac update with its installation tip and a short or long list of changes.
+    const count = params.get("whatsNew");
+    if ("version" in state && (count === "3" || count === "4" || count === "27")) {
+      const items = [
+        "If it says “Couldn't install”: quit Clawtrate, drag it to Applications and open it again",
+        ...FIXTURE_BETA_NOTES[0]!.items,
+        ...Array.from({ length: Number(count) - 3 }, (_, i) => `Another change ${i + 4}`),
+      ];
+      return { ...rest, whatsNew: { coming: [{ version: state.version, items }], running: null } };
+    }
     const [offered, skipped] = notes;
     const coming =
       "version" in state && state.version === offered!.version ? [offered!, skipped!] : [];

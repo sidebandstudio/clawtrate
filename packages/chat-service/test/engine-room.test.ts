@@ -16,7 +16,6 @@ import {
   CALLS_KEPT,
   CLOSED,
   FRAMES_A_DAY,
-  HOLD_MS,
   IDLE_FRAMES_A_DAY,
   MAX_LATE,
   SIGN_IN_MS,
@@ -28,7 +27,7 @@ import {
   type Parts,
   type RoomSocket,
 } from "../src/handler.ts";
-import { DAY, KEEP_MS, MINUTE, sweep } from "../src/room.ts";
+import { DAY, HOLD_MS, KEEP_MS, MINUTE, sweep } from "../src/room.ts";
 import { engineKey, type EngineKey } from "./stand-ins.ts";
 
 afterEach(() => void vi.useRealTimers());
@@ -505,6 +504,19 @@ describe("a question its person read won't run", () => {
     text: "hello",
     files: [],
   };
+  it("#5896: a question deleted before arrival sends no frame and registers no file", async () => {
+    const { room, signed, values } = createRoom([link], {});
+    const { frames } = signed();
+    const sentAt = Date.now() + 0.25;
+    const files = [{ id: "F1", name: "plan.txt", type: "text/plain", size: 12 }];
+    await room.takeBack("link-1", { sentAt });
+    const delivery = { ...question, service: "slack", sentAt, files } as ChatDelivery;
+    const result = room.deliver(delivery);
+    expect(frames).toEqual([]);
+    expect(values.has("file:link-1:e1")).toBe(false);
+    expect(await result).toBe("taken-back");
+  });
+
   /** Has the engine send something about it, and gives what the service says of that. */
   const sender =
     (room: EngineRoom, made: RoomSocket, frames: unknown[]) =>

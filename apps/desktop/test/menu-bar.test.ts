@@ -256,20 +256,63 @@ describe("quitting while bots also run in the background on this Mac", () => {
   /** This engine, with each of these bots' first task waiting on what it asked. */
   const asking = (
     state: Engine,
-    asks: Record<string, "approval" | "question" | "ended">,
+    asks: Record<string, "approval" | "question" | "hidden" | "ended">,
   ): Engine => {
     for (const [id, kind] of Object.entries(asks))
       Object.assign(state.tasksByBot[id]![0]!, {
         asking: {
           requestId: "r",
-          kind: kind === "ended" ? "question" : kind,
+          kind: kind === "approval" ? "approval" : "question",
           prompt: "p",
           createdAt: 1,
           ...(kind !== "ended" && { live: true }),
         },
+        ...(kind === "hidden" && { liveHiddenQuestion: true }),
       });
     return state;
   };
+
+  it.each([
+    [
+      "one hidden answer",
+      asking(engine({ Otto: ["waiting"] }), { Otto: "hidden" }),
+      "Otto is waiting for a hidden answer. Quit and stop it?",
+    ],
+    [
+      "two hidden answers",
+      asking(engine({ Otto: ["waiting"], Ada: ["waiting"] }), { Otto: "hidden", Ada: "hidden" }),
+      "2 bots are waiting for you. Quit and stop them?",
+    ],
+    [
+      "a hidden answer and an approval",
+      asking(engine({ Otto: ["waiting"], Ada: ["waiting"] }), { Otto: "hidden", Ada: "approval" }),
+      "2 bots are waiting for you. Quit and stop them?",
+    ],
+    [
+      "a hidden answer and a bot at work",
+      asking(engine({ Otto: ["waiting"], Ada: ["running"] }), { Otto: "hidden" }),
+      "2 bots are still working or waiting for you. Quit and stop them?",
+    ],
+  ])("#7081: Quit and Restart to Update ask about %s", (_, own, message) => {
+    for (const update of [false, true])
+      expect(quitAsk(own, null, update)?.dialog).toEqual({ message, buttons: WORKING });
+  });
+
+  it("#7081: Quit checks again if another bot needs a hidden answer while the dialog is up", async () => {
+    const now = { own: engine({ Otto: ["running"] }), background: behind() };
+    const during = {
+      1: () => void (now.own = asking(engine({ Ada: ["waiting"] }), { Ada: "hidden" })),
+      2: () => void (now.own = asking(engine({ Ada: ["waiting"] }), { Ada: "question" })),
+    };
+    const { ask, log, shown } = quits(now, [1, 1], { during });
+    ask();
+    await decided();
+    expect(shown.map(({ message }) => message)).toEqual([
+      "Otto is still working. Quit and stop it?",
+      "Ada is waiting for a hidden answer. Quit and stop it?",
+    ]);
+    expect(log).toEqual(["quit: stop"]);
+  });
 
   it.each([
     [
@@ -445,6 +488,78 @@ describe("quitting while bots also run in the background on this Mac", () => {
     expect(log).toEqual(["quit: stop"]);
   });
 
+  /** The app's quits with each question on the window: `answers` are the ones that still stand. */
+  function onWindow(now: { own: Engine | null; background: Background }) {
+    const log: string[] = [];
+    const shown: string[] = [];
+    const answers: ((answer: number) => void)[] = [];
+    const ask = quitAsker({
+      now: () => now,
+      show({ message }) {
+        shown.push(message);
+        return new Promise<number>((resolve) => answers.push(resolve));
+      },
+      caughtUp: async () => {},
+      quit: () => void log.push(`quit: ${ask()}`),
+      stayed: (answer) => void log.push(answer),
+    });
+    const answer = (given: number) => {
+      answers.shift()!(given);
+      return decided();
+    };
+    return { ask, answer, log, shown };
+  }
+
+  it.each([
+    [0, "keep"],
+    [1, "quit: stop"],
+    [2, "cancel"],
+  ])(
+    "#6308: a question on the window holds the quit until its answer, and a second quit asks nothing (%s: %s)",
+    async (given, becomes) => {
+      const { ask, answer, log, shown } = onWindow({
+        own: engine({ Otto: ["running"] }),
+        background: null,
+      });
+      expect([ask(), ask()]).toEqual(["cancel", "cancel"]);
+      await decided();
+      expect([shown.length, log]).toEqual([1, []]);
+      await answer(given);
+      expect([shown.length, log]).toEqual([1, [becomes]]);
+    },
+  );
+
+  it.each([
+    [0, "keep"],
+    [1, "quit: stop"],
+    [2, "cancel"],
+  ])(
+    "#6308: with the run over while its question stands, the answer does what it says (%s: %s)",
+    async (given, becomes) => {
+      const now = { own: engine({ Otto: ["running"] }), background: null };
+      const { ask, answer, log, shown } = onWindow(now);
+      ask();
+      now.own = engine({ Otto: ["idle"] });
+      await answer(given);
+      expect([shown.length, log]).toEqual([1, [becomes]]);
+    },
+  );
+
+  it("#6308: a bot that starts working while the question stands on the window is asked about before it is stopped", async () => {
+    const now = { own: engine({ Otto: ["running"], Ada: ["idle"] }), background: null };
+    const { ask, answer, log, shown } = onWindow(now);
+    ask();
+    now.own = engine({ Otto: ["idle"], Ada: ["running"] });
+    await answer(1);
+    expect(log).toEqual([]);
+    expect(shown).toEqual([
+      "Otto is still working. Quit and stop it?",
+      "Ada is still working. Quit and stop it?",
+    ]);
+    await answer(2);
+    expect(log).toEqual(["cancel"]);
+  });
+
   it("#4124: a held quit waits for each engine's answer, and never past its limit", async () => {
     const engine = (
       status: "connected" | "reconnecting",
@@ -556,9 +671,10 @@ describe("the main process's own part of a quit", () => {
     const confirm = part("function confirmQuit(", "\n}");
     expect(confirm.indexOf("endingSession) return;")).toBeLessThan(confirm.indexOf("askQuit("));
     expect(confirm).toContain("endingSession) return;");
-    expect(part("const askQuit", "\n});")).toMatch(
-      /quitting \|\| endingSession\s+\? 1\s+: dialog\.showMessageBoxSync/,
-    );
+    expect(part("const askQuit", "\n});")).toContain("show: showQuit,");
+    const show = part("function showQuit(", "\n}");
+    expect(show).toContain("if (quitting || endingSession) return 1;");
+    expect(show.indexOf("return 1;")).toBeLessThan(show.indexOf("dialog"));
   });
 
   it("#5730: the move's small window closing doesn't quit a start that goes on, nor does one of Clawtrate's own come beside it", () => {
@@ -590,6 +706,70 @@ describe("the main process's own part of a quit", () => {
     expect(part("function menuState()", "\n}")).toContain("inBackground()?.client.state");
     expect(part("const next = afterLoginStart(", ");\n")).toContain("menuState()");
     expect(main).toContain("if (thisMac || backgroundEngine?.engine) {");
+  });
+});
+
+describe("#6835: Take control in the menu bar", () => {
+  /** Otto's first task has this Mac, on a connection that may take control of it. */
+  function using(task: Partial<Task> = {}, connection: object = {}) {
+    const state = engine({ Otto: ["running"], Pip: ["running"] });
+    Object.assign(state.connection, { scopes: ["read", "operate", "owner"], ...connection });
+    Object.assign(state.tasksByBot.Otto![0]!, { usesMac: true, ...task });
+    return state;
+  }
+
+  it("#6835: it is offered only while a bot has this Mac, and says what the bot's task says", () => {
+    expect(words(using())?.control).toEqual({ paused: false });
+    expect(words(using({ macPaused: true }))?.control).toEqual({ paused: true });
+    const without = using({ macPaused: true });
+    delete without.tasksByBot.Otto![0]!.usesMac;
+    expect(words(without)).not.toHaveProperty("control");
+  });
+
+  it.each([
+    ["without the owner's scope", { scopes: ["read", "operate", "manage"] }],
+    ["where the Mac can't be watched", { macAccessOnly: true }],
+    ["on a screen that is only watched", { virtualScreen: true }],
+    ["once the engine is gone", { status: "disconnected" }],
+  ])(
+    "#6835: who can't press it in the computer view isn't offered it here: %s",
+    (_, connection) => {
+      expect(words(using({}, connection))).not.toHaveProperty("control");
+    },
+  );
+
+  it("#6835: a background bot's use of the Mac offers none, as its computer view doesn't", () => {
+    const bar = menuBarOf("darwin", engine({}), { client: { state: using() }, joined: true });
+    expect(bar).not.toBeNull();
+    expect(bar).not.toHaveProperty("control");
+  });
+
+  it("#6835: one line under the bot's name takes control and, in the same place, gives it back", () => {
+    const press = vi.fn();
+    const stop = vi.fn();
+    const bot = { kind: "bot", name: "Otto", stop } as const;
+    const lines = (paused: boolean, actor: Parameters<typeof computerMenuTemplate>[0] = bot) =>
+      computerMenuTemplate(actor, [], { paused, press }) as { label: string; click?(): void }[];
+    expect(lines(false).map(({ label }) => label)).toEqual([
+      "Otto is using this Mac",
+      "Take control",
+      "Stop computer use",
+    ]);
+    expect(lines(true).map(({ label }) => label)).toEqual([
+      "Otto is paused on this Mac",
+      "Watching",
+      "Stop computer use",
+    ]);
+    lines(false)[1]!.click!();
+    lines(true)[1]!.click!();
+    expect(press.mock.calls).toEqual([[true], [false]]);
+    // A paired device at the Mac isn't a bot to take it from.
+    const desk = { kind: "controlling", name: "Desk", stop } as const;
+    expect(lines(false, desk).map(({ label }) => label)).toEqual([
+      "Desk is controlling this Mac",
+      "Stop computer use",
+    ]);
+    expect(stop).not.toHaveBeenCalled();
   });
 });
 

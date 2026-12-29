@@ -2,12 +2,7 @@
 // Queued, with no note, until its own turn starts; then Working, then Completed. Drawn from the
 // engine client's fold of the task's events. Every name and text is invented.
 
-import {
-  initialConnectionState,
-  type Bot,
-  type ClawtrateBridge,
-  type Transcript,
-} from "@clawtrate/core";
+import { initialConnectionState, initialState, type Bot, type Transcript } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -141,7 +136,7 @@ function row(transcript: Transcript, connected = true) {
       : createElement(ReceivedCardView, { message: incoming!, run });
   const markup = renderToStaticMarkup(
     createElement(BridgeProvider, {
-      bridge: {} as ClawtrateBridge,
+      bridge: { getState: () => initialState, subscribe: () => () => {} } as never,
       children: createElement(CardEnvContext.Provider, { value: env, children: card }),
     }),
   );
@@ -155,6 +150,53 @@ function row(transcript: Transcript, connected = true) {
     .trim();
   return { state, label, words };
 }
+
+it("#6494: only a routine's own finished turn can say No brief posted in chat", () => {
+  const begin = [...queuedBehind({ checkInId: "daily-disks" }), ...started()];
+  const end = (status: string) => event("turn.ended", { turnId: "u2", status, noBrief: true });
+  const partial = finished()[0]!;
+  const missing = row(folded([...begin, partial, end("finished")]), false);
+  expect(missing.state).toBe("no-brief");
+  expect(missing.label).toBe(`Routine: ${INSTRUCTION} No brief posted.`);
+  expect(missing.words).toContain("No brief posted");
+  expect(missing.words).toContain("This run finished without posting a brief.");
+  expect(missing.words).not.toContain("Completed");
+
+  // No reply in the loaded chat, and no flag from an older engine.
+  const silent = event("turn.ended", { turnId: "u2", status: "finished" });
+  expect(row(folded([...begin, silent])).state).toBe("completed");
+  expect(row(folded([...begin, end("stopped")])).state).toBe("stopped");
+  expect(row(folded([...begin, end("failed")])).state).toBe("failed");
+  const other = [...queuedBehind({ fromBot: "pip" }), ...started(), end("finished")];
+  expect(row(folded(other)).state).toBe("completed");
+});
+
+it("#6494: the opened card says why the last try was refused, without the source's id", () => {
+  const publish = (itemId: string, detail: string) => [
+    event("item.changed", {
+      itemId,
+      turnId: "u2",
+      kind: "tool",
+      status: "failed",
+      title: "publish_brief",
+      engineTool: "publish_brief",
+      detail,
+    }),
+  ];
+  const transcript = folded([
+    ...queuedBehind({ checkInId: "daily-disks" }),
+    ...started(),
+    ...publish("i1", "A row of a brief needs words."),
+    ...publish("i2", "The message task-37:message:84 was not handed to this run."),
+    event("turn.ended", { turnId: "u2", status: "finished", noBrief: true }),
+  ]);
+  const { words } = row(transcript);
+  expect(words).toContain(
+    "This run finished without posting a brief. The bot used a message it wasn't given for this brief.",
+  );
+  expect(words).not.toContain("task-37");
+  expect(words).not.toContain("needs words");
+});
 
 describe("a message queued behind a turn still running", () => {
   for (const [name, from, lead] of [

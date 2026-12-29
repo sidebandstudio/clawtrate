@@ -557,6 +557,8 @@ describe("migration 35", () => {
         used_account: 0,
         read_unproven: 0,
         files_before: null,
+        ran_model: null,
+        ran_effort: null,
       })),
     );
     // Migration 38 gives each item its times, none for one from before; 40 each message its reply,
@@ -594,6 +596,7 @@ describe("migration 35", () => {
       unproven: null,
       work: null,
       change_json: null,
+      app_id: null,
     }));
     const untimed = items?.map((row) => ({
       ...row,

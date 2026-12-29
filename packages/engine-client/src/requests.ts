@@ -16,6 +16,7 @@ import {
   isConnectionRefusal,
   LINK_ARCHIVED,
   LINK_GONE,
+  type AppRecord,
   type AskEndKind,
   type ClientFrame,
   type Payload,
@@ -46,6 +47,8 @@ export class EngineRefusal extends Error {
   readonly connectionId: string | undefined;
   readonly weekLimit: WeekLimitRefused | undefined;
   readonly oldest: string | undefined;
+  /** With `app-record-changed`: the record that moved on, as it is now. */
+  readonly record: { id: string; now: AppRecord | null } | undefined;
 
   constructor(
     reason: string,
@@ -55,6 +58,7 @@ export class EngineRefusal extends Error {
     connectionId?: string,
     weekLimit?: WeekLimitRefused,
     oldest?: string,
+    record?: { id: string; now: AppRecord | null },
   ) {
     super(reason);
     this.name = "EngineRefusal";
@@ -65,6 +69,7 @@ export class EngineRefusal extends Error {
     this.connectionId = kind === "already-connected" ? connectionId : undefined;
     this.weekLimit = weekLimit;
     this.oldest = oldest;
+    this.record = record;
   }
 }
 
@@ -74,7 +79,8 @@ const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "undo-blocked" ||
   kind === "undo-unfinished" ||
   kind === "undo-unknown" ||
-  kind === "group-unavailable"
+  kind === "group-unavailable" ||
+  kind === "app-record-changed"
     ? kind
     : undefined;
 
@@ -104,11 +110,21 @@ export type Went = { id: string | null; sends: number };
 /**
  * A command the engine took: the sequence it reached, the ids it made, in order, and when it took
  * it (`at`, none from an engine before it). `committed` false: it had taken one under this id
- * before, and this is that one's answer.
+ * before, and this is that one's answer. `runOutcome`: what a `checkin.run` did, when the engine
+ * said one this client knows.
  */
-export type Committed = { sequence: number; made: string[]; at?: number; committed?: false };
+export type Committed = {
+  sequence: number;
+  made: string[];
+  at?: number;
+  committed?: false;
+  runOutcome?: "sent" | "skipped-busy";
+};
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
+
+/** Said when a run can't be tried again only as it ran, on an engine that would run it anywhere. */
+export const UPDATE_TO_TRY_AGAIN = "Update the engine to try this again.";
 
 type Support = Pick<
   ConnectionState,
@@ -116,10 +132,12 @@ type Support = Pick<
   | "briefs"
   | "briefRoutines"
   | "routineGuards"
+  | "routineFiles"
   | "proposalReceipts"
   | "botTeamProposals"
   | "botEdits"
   | "queueSends"
+  | "sendsAsRun"
 >;
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
@@ -134,6 +152,9 @@ export function canRepeat(
 ): boolean {
   // A message asked to wait would steer on an engine that ignores `queue`.
   if (kind === "message.send" && payload.queue === true && now.queueSends !== true) return false;
+  // One held to its failed run's plan and computer would run wherever its bot is now.
+  if (kind === "message.send" && payload.asRun !== undefined && now.sendsAsRun !== true)
+    return false;
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
     return now.replyQuotes === true;
   if (kind === "bot.update" && payload.edit !== undefined) return now.botEdits === true;
@@ -149,6 +170,8 @@ export function canRepeat(
   if (kind !== "checkin.create" && kind !== "checkin.update") return true;
   // A press on a proposal's card goes only where its receipt is written with it.
   if (payload.proposal !== undefined && now.proposalReceipts !== true) return false;
+  // An engine that doesn't keep a routine's files would save it without them.
+  if (payload.files !== undefined && now.routineFiles !== true) return false;
   const { purpose, reads, deliver, taskId } = payload;
   if (purpose !== "brief" && reads === undefined && deliver === undefined) return true;
   if (now.briefs !== true) return false;
@@ -383,14 +406,18 @@ export function createRequests(prefix: string, support: () => Support = () => ({
             connectionId,
             weekLimit ?? undefined,
             oldest,
+            frame.t === "result" && frame.recordId !== undefined && frame.record !== undefined
+              ? { id: frame.recordId, now: frame.record }
+              : undefined,
           ),
         );
       }
       if (frame.t === "answer") return entry.resolve(frame.value);
-      const { sequence, made, at, committed } = frame;
+      const { sequence, made, at, committed, runOutcome } = frame;
       entry.resolve({
         ...(at === undefined ? { sequence, made } : { sequence, made, at }),
         ...(committed === false && { committed }),
+        ...((runOutcome === "sent" || runOutcome === "skipped-busy") && { runOutcome }),
       });
     },
   };

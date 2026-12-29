@@ -28,7 +28,7 @@ export type BotSettingsPart =
 export type BotSettingsRequest = {
   botId: string;
   part: BotSettingsPart;
-  /** For `knowledge`: the file to open on its page. For `skill`: the skill. */
+  /** For `knowledge`: the file to open on its page. For `skill`: the skill. For `memory`: the item to edit. */
   file?: string;
   seq: number;
 };

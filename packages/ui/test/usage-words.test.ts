@@ -344,6 +344,15 @@ describe("a provider's limit, in the app's words", () => {
     );
   });
 
+  it("#6734: the note leaves out a reading's time that isn't known", () => {
+    expect(limitNoteWords("Codex", { label: "5-hour", usedPercent: 100 }, null, "Dec 9")).toBe(
+      "Codex reports its 5-hour limit reached. It resets Dec 9.",
+    );
+    expect(limitNoteWords("Codex", { label: "5-hour", usedPercent: 92 }, null, null, true)).toBe(
+      "Codex reports 92% of its 5-hour limit used.",
+    );
+  });
+
   it("F-235: the Usage page's heading and spoken line name the window in the app's words", () => {
     const week = limitWords("OpenAI", { label: "168h", usedPercent: 92, resetAt: null }, null, 0);
     expect(week.heading).toBe("OpenAI · Weekly");

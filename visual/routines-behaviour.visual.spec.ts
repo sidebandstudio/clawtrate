@@ -109,7 +109,7 @@ test.describe("1440", () => {
     const main = (name: string) => row(name).locator(".r-row-main");
     await expect(row("Morning digest")).toContainText("Marlow · Weekdays");
     await expect(main("Morning digest")).toHaveAccessibleName(
-      /, Weekdays, next run tomorrow 8:00 AM, last today, done$/,
+      /, Weekdays, next run tomorrow 8:00 AM, done today at 8:00 AM$/,
     );
     await expect(row("Nightly backup check")).toContainText("Last run failed");
     await expect(main("Nightly backup check")).toHaveAccessibleName(/last today, failed$/);
@@ -719,10 +719,12 @@ test.describe("1440", () => {
     await expect(
       page.locator('.r-occ[data-past="true"]', { hasText: "Inbox tidy-up" }),
     ).toHaveCount(1);
-    // A failed run has its mark; future times follow the schedule.
+    // A failed run says so as History does; future times follow the schedule.
     await page.getByRole("button", { name: "Today" }).click();
     await expect(
-      page.getByRole("button", { name: "Nightly backup check, Otto, Mon Nov 16 3:30 AM, failed" }),
+      page.getByRole("button", {
+        name: "Nightly backup check, Otto, Mon Nov 16 3:30 AM, Failed: That bot is not ready.",
+      }),
     ).toBeVisible();
     await expect(
       page.locator(".r-occ:not([data-past])", { hasText: "Morning digest" }),

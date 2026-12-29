@@ -101,6 +101,7 @@ export const WorkPanel = memo(function WorkPanel({
   artifactRequest = null,
   onShowInChat,
   onShowArtifact,
+  onShowRequest,
   onFilePath,
   wide = false,
   onWide,
@@ -146,6 +147,8 @@ export const WorkPanel = memo(function WorkPanel({
   onShowInChat: ((step: StepRef, from: { path: string }) => void) | null;
   /** "Show in chat" on a handed-over file: its row in the conversation. */
   onShowArtifact?: (rowId: string) => void;
+  /** "Show request" on a file's change: the request before that change. */
+  onShowRequest?: (itemId: string) => void;
   onFilePath: (path: string | null) => void;
   /**
    * The pane has the whole window, and the way to give it back; `asked` when a question about
@@ -520,6 +523,7 @@ export const WorkPanel = memo(function WorkPanel({
               bridge={bridge}
               botId={bot.id}
               bot={name}
+              bots={bots}
               taskKey={task.key}
               transcript={transcript}
               visible={tab === "files"}
@@ -532,6 +536,7 @@ export const WorkPanel = memo(function WorkPanel({
               announce={announce}
               onShowInChat={onShowInChat}
               onShowArtifact={onShowArtifact}
+              onShowRequest={onShowRequest}
               onPathChange={onFilePath}
               wide={wide}
               onWide={onWide}

@@ -1501,7 +1501,9 @@ describe("a named subscription's sign-in is of its own folder", () => {
       at: 2,
     });
     expect(e.models()).toBeNull();
-    expect(e.signIn()).toEqual({ state: "unchecked", signingIn: false, lastSignIn: null });
+    expect(e.signIn()).toEqual({
+      ...{ state: "unchecked", signingIn: false, signingInId: null, lastSignIn: null },
+    });
     e.state.answer = {
       found: true,
       signedIn: true,
@@ -1573,7 +1575,9 @@ describe("a named subscription's sign-in is of its own folder", () => {
     expect(await e.look()).toMatchObject({ refused: expect.stringMatching(/moved or changed/) });
     expect(e.row().homeChanged).toBe(true);
     // Its folder can't be run: nothing of the old one is said, a look refused included.
-    expect(e.signIn()).toEqual({ state: "unchecked", signingIn: false, lastSignIn: null });
+    expect(e.signIn()).toEqual({
+      ...{ state: "unchecked", signingIn: false, signingInId: null, lastSignIn: null },
+    });
 
     // Confirmed as the folder now there: still nothing until a look of it.
     e.record.commit({
@@ -1583,13 +1587,18 @@ describe("a named subscription's sign-in is of its own folder", () => {
       at: 2,
     });
     expect(e.row().homeChanged).toBe(false);
-    expect(e.signIn()).toEqual({ state: "unchecked", signingIn: false, lastSignIn: null });
+    expect(e.signIn()).toEqual({
+      ...{ state: "unchecked", signingIn: false, signingInId: null, lastSignIn: null },
+    });
     // A look at once, inside the window a look is kept for, asks its program again.
     const looks = e.state.looks;
     e.state.answer = { found: true, signedIn: false };
     expect(await e.look()).toMatchObject({ value: { state: "not-signed-in" } });
     expect(e.state.looks).toBe(looks + 1);
-    expect(e.signIn()).toEqual({ state: "not-signed-in", signingIn: false, lastSignIn: null });
+    expect(e.signIn()).toEqual({
+      ...{ state: "not-signed-in", signingIn: false, signingInId: null, lastSignIn: null },
+      lookedAt: e.clock.now(),
+    });
   });
 
   it("keeps the last finished look of a folder that did not change when a look of it fails", async () => {
@@ -1605,7 +1614,10 @@ describe("a named subscription's sign-in is of its own folder", () => {
   it("tells a change when only why it is signed out appears, and when it clears", async () => {
     const e = named();
     await e.look();
-    expect(e.signIn()).toEqual({ state: "not-signed-in", signingIn: false, lastSignIn: null });
+    expect(e.signIn()).toEqual({
+      ...{ state: "not-signed-in", signingIn: false, signingInId: null, lastSignIn: null },
+      lookedAt: e.clock.now(),
+    });
     const steps = [
       { found: true, signedIn: false, signedOutBecause: "unreachable" },
       { found: true, signedIn: false },
