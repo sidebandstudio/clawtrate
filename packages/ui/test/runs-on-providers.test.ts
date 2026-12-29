@@ -16,6 +16,7 @@ import {
   type GatewayAccount,
   type HostInfo,
   type Run,
+  type Task,
   type Transcript,
 } from "@clawtrate/core";
 import type * as React from "react";
@@ -1198,6 +1199,29 @@ describe("a bot whose subscription is used up", () => {
     }
   };
   const times = (html: string, text: string) => html.split(text).length - 1;
+  it.each([
+    ["seven_day_opus", "Opus", "claude/opus", false],
+    ["seven_day_opus", "Opus", "claude/claude-opus-4-6", false],
+    ["seven_day_opus", "Opus", "claude/default", false],
+    ["seven_day_opus", "Opus", "claude/sonnet", true],
+    ["seven_day_sonnet", "Sonnet", "claude/claude-sonnet-4-5", false],
+    ["seven_day_sonnet", "Sonnet", "claude/opus", true],
+  ] as const)(
+    "#7196: after %s the card names %s and checks the task's %s before offering another try",
+    (choice, model, modelOverride, retry) => {
+      const state = recordWith({});
+      const key = "agent:juniper:task";
+      const task = { key, modelOverride, inheritedModel: "claude/opus" } as Task;
+      const failed = { kind: "usage-limit", subscription: "work", choice, resetsAt: UNTIL };
+      // A reader without a model-specific card keeps the ordinary failure message.
+      expect(usedUpOf({ error: failed }, state.accounts.accounts, NOW)).toBeNull();
+      const html = ordinaryCard({ ...state, tasksByBot: { juniper: [task] } }, failed);
+      expect(html).toContain(`The weekly limit for ${model} was reached.`);
+      expect(html).not.toContain("Work is used up");
+      expect(html.includes(">Try again<")).toBe(retry);
+    },
+  );
+
   const LIMIT = ">This turn hit a usage limit.<";
   const RESET = "The reported reset time is";
 

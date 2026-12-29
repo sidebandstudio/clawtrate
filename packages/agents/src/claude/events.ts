@@ -270,8 +270,10 @@ export function failureOf(
   if (status === 429 || lastError === "rate_limit" || limit?.status === "rejected") {
     // A limit told of while it still allowed says when it resets, not when this refusal ends.
     const resetsAt = limit?.status === "rejected" ? isoFromSeconds(limit.resetsAt) : undefined;
+    const window = limit?.status === "rejected" ? limitWindow(limit)?.id : undefined;
     return {
       kind: "usage_limit",
+      ...((window === "seven_day_opus" || window === "seven_day_sonnet") && { choice: window }),
       ...(resetsAt === undefined ? {} : { resetsAt }),
       ...message,
     };

@@ -122,6 +122,7 @@ import {
   LINE_WARNING_CHARS,
   MODEL_TEXT_MAX_CHARS,
   FREE_MODELS_CHOICE,
+  isModelLimitChoice,
   RULES_CHOICE,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
@@ -131,7 +132,8 @@ import {
   type FilesRefused,
   type MemoryScope,
 } from "../wire/frames.ts";
-import type { LimitReads } from "../subscriptions/limit-reads.ts";
+import { LIMITS_KEEP_MS, type LimitReads } from "../subscriptions/limit-reads.ts";
+import { onlyModelLimited } from "../subscriptions/record.ts";
 import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import {
@@ -1973,6 +1975,26 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             : saysWhatToDo
               ? (line ?? null)
               : null;
+    const { session } = turn;
+    const here = session !== undefined && session.machine === undefined;
+    const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
+    const window = failure?.kind === "usage_limit" && !failure.free ? failure.choice : undefined;
+    const limitedModel =
+      isModelLimitChoice(window) &&
+      here &&
+      sameAccount &&
+      session.agent === "claude" &&
+      record.view((state) =>
+        onlyModelLimited(
+          state.subscriptionState(session.subscription)?.limits,
+          window,
+          resetsAt,
+          clock.now(),
+          LIMITS_KEEP_MS,
+        ),
+      )
+        ? window
+        : null;
     // The model choice an authentication is asked for, or the one refused, one line; for a rule
     // its agent can't be held to, the bot's rules; for its agent's free models used up, those.
     const choice =
@@ -1984,7 +2006,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? RULES_CHOICE
             : failure?.kind === "usage_limit" && failure.free
               ? FREE_MODELS_CHOICE
-              : null;
+              : limitedModel;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
@@ -2006,7 +2028,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     markProgress(turn, turn.answer.end(), false);
     // ACP applies its settings after opening. Its startup model is never a prompt report,
     // including on an older machine that sends no turn settings.
-    const { session } = turn;
     const { model: ranModel, effort: ranEffort } = turn.settings ?? session?.report ?? {};
     // Its open items and requests are settled in the same commit.
     report(turn, "turn.end", {
@@ -2029,7 +2050,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           requestId,
         });
     // A skill the agent wrote in one program's place gets its link in the other's.
-    const here = session !== undefined && session.machine === undefined;
     if (here && session.ownFolder === undefined) void linkFor(turn, session.botId);
     sayLearned(turn);
     keepChanged(turn);
@@ -2037,8 +2057,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // A usage limit is the subscription's: a bot on another one goes on. One of the account before
     // says nothing of the one signed in since. Its agent's free models used up are all of it only
     // while it has no other: a bot on another provider's model goes on.
-    const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
-    const all = failure?.kind === "usage_limit" && (!failure.free || hasOnlyFree(session?.agent));
+    const all =
+      failure?.kind === "usage_limit" &&
+      !limitedModel &&
+      (!failure.free || hasOnlyFree(session?.agent));
     if (all && here && sameAccount) {
       commitAs(turn.taskId, `${turn.prefix}:out`, "subscription.out", {
         subscriptionId: session.subscription,
