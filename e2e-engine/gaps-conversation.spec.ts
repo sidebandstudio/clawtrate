@@ -927,7 +927,8 @@ test("F-066 F-067 F-283: on a turn of a progress bubble and a final one, each bu
     const thread = page.getByRole("dialog", { name: "Thread" });
     await thread.getByTestId("thread-input").fill("Which part?");
     await page.keyboard.press("Enter");
-    await expect(thread.getByTestId("thread-count")).toHaveText("1 reply");
+    // #7782: the bot's answer is in the thread too.
+    await expect(thread.getByTestId("thread-count")).toHaveText("2 replies");
     const replied = () =>
       viewer.state().transcripts[key]?.items.find((item) => item.replyTo !== undefined)?.replyTo;
     const quoted = { id: progressId, text: SAID.progress, sender: "Treecreeper" };
@@ -936,10 +937,46 @@ test("F-066 F-067 F-283: on a turn of a progress bubble and a final one, each bu
     const quote = transcript(page).getByTestId("reply-quote");
     await expect(quote).toHaveText(`Treecreeper: ${SAID.progress}`);
     await quote.click();
-    await expect(thread.getByTestId("thread-count")).toHaveText("1 reply");
+    await expect(thread.getByTestId("thread-count")).toHaveText("2 replies");
   } finally {
     viewer.close();
   }
+});
+
+test("#7782: the bot's answer to a question sent in a thread shows in the thread and in the chat, and counts, also after a reload; one to the chat stays out", async ({
+  page,
+}) => {
+  await botWithTask(page, "Serin", "Answers in a thread");
+  await send(page, "Two bubbles please");
+  await expect(said(page, SAID.final)).toBeVisible();
+  const root = transcript(page).getByTestId("message").filter({ hasText: SAID.final });
+  await root.locator(".msg > .bubble").hover();
+  await root
+    .getByTestId("message-actions")
+    .getByRole("button", { name: "Reply in a thread" })
+    .click();
+  const thread = page.getByRole("dialog", { name: "Thread" });
+  await thread.getByTestId("thread-input").fill("Which part?");
+  await page.keyboard.press("Enter");
+  const shown = async () => {
+    await expect(thread.getByTestId("thread-count")).toHaveText("2 replies");
+    await expect(thread.getByTestId("thread-message")).toContainText([
+      SAID.final,
+      "Which part?",
+      HELLO,
+    ]);
+    await expect(root.getByTestId("replies-link")).toHaveText("2 replies");
+  };
+  await shown();
+  await expect(said(page, HELLO)).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(thread).toHaveCount(0);
+  await send(page, "And in the chat?");
+  await expect(said(page, HELLO)).toHaveCount(2);
+  await page.reload();
+  await expect(said(page, HELLO)).toHaveCount(2);
+  await root.getByTestId("replies-link").click();
+  await shown();
 });
 
 test("#6511: two draft replies can be compared without copying or sending either", async ({

@@ -305,6 +305,42 @@ describe.each(products)("an import from %s cut short by a restart", (product) =>
 });
 
 describe("an import cut short", () => {
+  it.each(["import.messages", "import.landed"])(
+    "#7357: a damaged %s entry leaves the saved progress and chats intact at restart",
+    async (kind) => {
+      const { from } = SOURCES.OpenClaw();
+      const { e, importId, result } = await cut(from, nth(kind, 1));
+      const saved = whole(e.record);
+      expect(saved.chats.length).toBeGreaterThan(0);
+      e.record.close();
+
+      // As left running with an earlier report, before the last batch of messages.
+      const { source, botId } = result.bots[0]!;
+      const report = {
+        bots: [{ source, botId, came: {}, left: {} }],
+        progress: { ...result.progress, messages: { done: 0 } },
+      };
+      expect(result.progress.messages.done).toBeGreaterThan(0);
+      const db = new DatabaseSync(join(e.home, "record.sqlite"));
+      try {
+        db.prepare(
+          "UPDATE imports SET status = 'running', ended_at = NULL, counts_json = ? WHERE id = ?",
+        ).run(JSON.stringify(report), importId);
+        expect(
+          db.prepare("UPDATE events SET payload_json = '{' WHERE kind = ?").run(kind).changes,
+        ).toBe(1);
+      } finally {
+        db.close();
+      }
+      const after = open(from, e.home);
+      expect(after.result(importId)).toEqual(
+        expect.objectContaining({ status: "stopped", ...report }),
+      );
+      expect(whole(after.record)).toEqual(saved);
+      after.record.close();
+    },
+  );
+
   it("#6481: writes one landing for each bot, however many files it has", async () => {
     const e = open(SOURCES.Hermes().from);
     const kinds: string[] = [];

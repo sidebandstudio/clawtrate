@@ -125,6 +125,7 @@
     - group "You":
       - paragraph: Can you check the backup log from last night too?
     - paragraph: OpenCode's free models are used up for now.
+    - button "Use Claude Code instead"
     - button "View in Providers"
     - button "Get help"
     - status

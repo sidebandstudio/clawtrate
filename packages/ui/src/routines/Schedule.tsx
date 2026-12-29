@@ -9,7 +9,13 @@ import { ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
 import { RUN_LIMIT_DIDNT_RUN } from "../bots/run-limit-words.ts";
 import { awayWait } from "../bots/works-on-words.ts";
 import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
-import { RoutineSwitch, RunAtLimit, TimeZoneLine, type RoutineActions } from "./Actions.tsx";
+import {
+  noteTone,
+  RoutineSwitch,
+  RunAtLimit,
+  TimeZoneLine,
+  type RoutineActions,
+} from "./Actions.tsx";
 import { runNoteWords } from "./refusals.ts";
 import { AT_A_TIME, draftOf } from "./draft.ts";
 import {
@@ -31,6 +37,7 @@ import {
   missedWords,
   ordered,
   ownWhen,
+  skippedTime,
   TEAM_HOLD,
   teamHold,
   waitingSince,
@@ -173,6 +180,11 @@ const skippedOnce = (routine: Routine) =>
   routine.schedule.kind === "at" &&
   (routine.lastSkip === "run-limit" || routine.lastSkip === "plan-out");
 
+const skippingTime = (routine: Routine, now: number) =>
+  routine.skipAction === "undo" && routine.skipAt !== undefined
+    ? skippedTime(routine, routine.skipAt, now)
+    : null;
+
 /** A row's line under its name: who, how often, and what is happening now. */
 function RowLine({
   routine,
@@ -237,7 +249,9 @@ export function rowLabel(
   const waiting = routine.waitingSessionKey ? ", waiting for you" : "";
   const missed = missedWords(routine, now);
   const made = routine.madeBy === "bot" ? `, made by ${bot}` : "";
-  if (routine.runningAt !== null) return `${routine.name}, ${bot}, running`;
+  const skip = skippingTime(routine, now);
+  const pending = skip ? `, skipping ${skip}` : "";
+  if (routine.runningAt !== null) return `${routine.name}, ${bot}, running${pending}`;
   const how = cadence(routine, clock);
   if (!routine.enabled) {
     const over = isOver(routine, now);
@@ -252,7 +266,7 @@ export function rowLabel(
     const runs = runningNow(routine) ? `, ${(wait ?? "Running now").toLowerCase()}` : "";
     const last = over && !runs && !skipped ? `, ${lastWords(routine, now).toLowerCase()}` : "";
     const off = over ? `${how}, no next run` : `paused, ${how}`;
-    return `${routine.name}, ${bot}${waiting}, ${off}${runs}${skipped}${last}${made}`;
+    return `${routine.name}, ${bot}${waiting}, ${off}${runs}${skipped}${pending}${last}${made}`;
   }
   const said = missed ?? doneToday(routine, now);
   // A miss may come while an earlier run still waits or goes on: the row's line says that too.
@@ -264,7 +278,7 @@ export function rowLabel(
       : clock.next === null
         ? ", no next run"
         : `, next run ${clock.next}`;
-  return `${routine.name}, ${bot}${waiting}, ${how}${next}, ${last}${made}`;
+  return `${routine.name}, ${bot}${waiting}, ${how}${next}${pending}, ${last}${made}`;
 }
 
 function Mark({ routine, now, wait }: { routine: Routine; now: number; wait: string | undefined }) {
@@ -399,6 +413,7 @@ export function ScheduleList({
               const owner = ownerOf(routine.botId);
               const clock = rowClock(routine, now);
               const { time, zone, local } = clock;
+              const skip = skippingTime(routine, now);
               const since = waitingSince(routine, owner, now);
               const hold = teamHold(routine);
               const wait = awayWait(machines, routine);
@@ -428,7 +443,11 @@ export function ScheduleList({
                         ) {
                           event.preventDefault();
                           const rect = event.currentTarget.getBoundingClientRect();
-                          onMenu(routine, { x: rect.left + 48, y: rect.bottom });
+                          onMenu(
+                            routine,
+                            { x: rect.left + 48, y: rect.bottom },
+                            event.currentTarget,
+                          );
                         }
                       }}
                     >
@@ -450,6 +469,9 @@ export function ScheduleList({
                           {routine.name}
                         </span>
                         <RowLine routine={routine} bot={owner.name} now={now} wait={wait} />
+                        {skip && (
+                          <span className="r-row-line r-row-zone r-row-skip">Skipping {skip}</span>
+                        )}
                         {time && zone && (
                           <span className="r-row-line r-row-zone">
                             {zone}
@@ -551,7 +573,12 @@ export function ScheduleList({
                   />
                   {unreadLine?.(routine)}
                   {actions.notes[routine.id] && (
-                    <p className="r-row-note" role="alert" data-testid="row-note">
+                    <p
+                      className="r-row-note"
+                      role="alert"
+                      data-testid="row-note"
+                      data-tone={noteTone(actions.notes[routine.id])}
+                    >
                       {actions.notes[routine.id]}
                     </p>
                   )}

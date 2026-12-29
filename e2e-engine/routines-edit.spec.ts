@@ -987,6 +987,7 @@ test("F-192: a routine's menu edits, runs, copies and deletes it; its switch pau
   await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText([
     "Edit routine",
     /^Run now/,
+    /^Skip next run/,
     "Duplicate",
     "Delete routine",
   ]);

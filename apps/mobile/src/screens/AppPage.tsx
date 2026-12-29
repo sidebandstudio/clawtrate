@@ -219,6 +219,15 @@ export function AppPage({
           )}
         </ClockRow>
       )}
+      {!app.botId && (
+        <Txt
+          color="text-muted"
+          size={14}
+          style={{ textAlign: "center", paddingVertical: S["space-2"] }}
+        >
+          {W.botDeleted}
+        </Txt>
+      )}
       {(trying || (manage && app.proposed !== null)) && (
         <View
           testID="app-design"
