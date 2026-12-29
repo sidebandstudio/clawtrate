@@ -292,6 +292,7 @@ type Shown = Read & { editable: boolean; folder: string | undefined };
 
 /** One of the bot's own skills: its description and instructions to edit and save, as Add takes them, or remove. */
 export function SkillPage({
+  visible = true,
   botId,
   name,
   agent,
@@ -307,6 +308,7 @@ export function SkillPage({
   name: string;
   agent: string;
   skill: string;
+  visible?: boolean;
   /** The bot works without it while it asks first. */
   unused: boolean;
   admin: boolean;
@@ -510,14 +512,16 @@ export function SkillPage({
               )}
             </div>
           )}
-          <SkillSample
-            botId={botId}
-            skill={skill}
-            revision={read.revision}
-            folder={read.folder}
-            changed={changed}
-            busy={busy}
-          />
+          {visible && admin && connection.skillSamples && (
+            <SkillSample
+              botId={botId}
+              skill={skill}
+              revision={read.revision}
+              folder={read.folder}
+              changed={changed}
+              busy={busy}
+            />
+          )}
         </>
       )}
       {error && (

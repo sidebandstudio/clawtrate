@@ -513,6 +513,7 @@ export function BotSettings({
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         <SkillPage
+          visible={onScreen}
           key={JSON.stringify([
             state.botHomeId,
             bot.id,

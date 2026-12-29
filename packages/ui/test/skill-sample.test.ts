@@ -41,6 +41,7 @@ function view(target: number, id: string) {
         engine: true,
         canOperate: true,
         canManage: true,
+        skillSamples: true,
       },
     },
     {
@@ -68,6 +69,7 @@ const TRY = "Try on a sample";
 async function open(subscriptions = ["codex", "garden"]) {
   let state = view(1, "ada");
   let skill = "orders";
+  let visible = true;
   const saved = {
     description: "Filter orders",
     text: "Flag orders over $50.",
@@ -113,7 +115,8 @@ async function open(subscriptions = ["codex", "garden"]) {
         agent: "Codex",
         skill,
         unused: false,
-        admin: true,
+        admin: state.connection.canManage,
+        visible,
         connection: state.connection,
         announce: () => {},
         onBack: () => {},
@@ -133,6 +136,13 @@ async function open(subscriptions = ["codex", "garden"]) {
     });
   return {
     calls,
+    status: () => tree.root.findAllByProps({ role: "status" }).map(words),
+    show: (show: boolean, canManage = true, skillSamples = true) =>
+      act(async () => {
+        visible = show;
+        state = { ...state, connection: { ...state.connection, canManage, skillSamples } };
+        tree.update(draw());
+      }),
     holdRead: (until: Promise<void>) => {
       reading = until;
     },
@@ -176,7 +186,10 @@ it("#94: trying the saved edit uses the bot's own named subscription and starts 
   expect(prompt).toContain("$49, $50, $51");
   await page.answer("$50 and $51");
   expect(page.text()).toContain("$50 and $51");
-  expect(page.text()).toContain("Nothing was opened or sent.");
+  expect(page.text()).toContain(
+    "Nothing was opened or sent. The bot's own files and scripts weren't used.",
+  );
+  expect(page.status()).toEqual(["Nothing was opened or sent."]);
   expect(page.calls).toHaveLength(2);
 });
 
@@ -238,4 +251,50 @@ it("#94: a late answer never follows a change of skill, bot or computer", async 
     expect(page.button(TRY)!.props.disabled).toBe(true);
   }
   expect(page.calls.filter((call) => call.type === "stopAskingAgent")).toHaveLength(2);
+});
+
+it("#94: an older engine or a viewer who cannot change skills gets no sample field", async () => {
+  const page = await open();
+  await page.show(true, true, false);
+  expect(page.button(TRY)).toBeUndefined();
+  await page.show(true, false, true);
+  expect(page.button(TRY)).toBeUndefined();
+});
+
+it("#94: hiding Settings clears the sample and answer and cancels only this page’s question", async () => {
+  const page = await open();
+  await page.sample();
+  await page.press(TRY);
+  await page.answer("Private answer");
+  await page.show(false);
+  await page.show(true);
+  expect(page.text()).not.toContain("Private answer");
+  expect(page.button(TRY)!.props.disabled).toBe(true);
+  await page.sample();
+  await page.press(TRY);
+  const ask = page.calls.at(-1);
+  if (ask?.type !== "askAgent") throw new Error("Missing question");
+  expect(ask.sampleId).toBeTruthy();
+  await page.show(false);
+  expect(page.calls.at(-1)).toEqual({ type: "stopAskingAgent", sampleId: ask.sampleId });
+  await page.show(true);
+  await page.answer("Hidden answer");
+  expect(page.text()).not.toContain("Hidden answer");
+  expect(page.button(TRY)!.props.disabled).toBe(true);
+});
+
+it("#94: Try and Cancel keep one button and the live status never includes the answer", async () => {
+  const page = await open();
+  await page.sample();
+  const button = page.button(TRY);
+  await page.press(TRY);
+  expect(page.button("Cancel")).toBe(button);
+  expect(page.status()).toEqual(["Trying the sample…"]);
+  await page.press("Cancel");
+  expect(page.button(TRY)).toBe(button);
+  await page.answer("Ignored");
+  await page.press(TRY);
+  await page.answer("Here is a long answer");
+  expect(page.button(TRY)).toBe(button);
+  expect(page.status()).toEqual(["Nothing was opened or sent."]);
 });
