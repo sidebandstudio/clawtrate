@@ -13,9 +13,10 @@ import {
   type RoutineRunNow,
   type RoutineSchedule,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
-import { Dialog } from "../bots/Dialog.tsx";
+import { Dialog, DialogsWait } from "../bots/Dialog.tsx";
+import { ChatCovered } from "../settings-close.ts";
 import { Note, Select } from "../bots/parts.tsx";
 import { awayWait } from "../bots/works-on-words.ts";
 import { type MenuEntry } from "../Menu.tsx";
@@ -465,14 +466,18 @@ export function DeleteRoutine({
       setStatus("unknown");
     }
   };
-  return (
+  // Only a reply is pending while both buttons are disabled. If a new question comes back
+  // under Settings, keep it there until the person returns.
+  const covered = useContext(ChatCovered);
+  const pending = status === "deleting" || status === "checking";
+  const question = (
     <Dialog
       kind="confirm"
       labelledBy="r-delete-title"
       describedBy="r-delete-text"
       // An uncertain delete can be left: closing claims nothing, and the list says what the gateway has.
       onClose={() => {
-        if (status !== "checking" && status !== "deleting") onCancel();
+        if (!pending) onCancel();
       }}
       role="alertdialog"
       testId="routine-delete"
@@ -560,6 +565,11 @@ export function DeleteRoutine({
         </div>
       </div>
     </Dialog>
+  );
+  return (
+    <DialogsWait.Provider value={covered || pending ? covered : null}>
+      {question}
+    </DialogsWait.Provider>
   );
 }
 

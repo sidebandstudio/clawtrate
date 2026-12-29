@@ -151,14 +151,11 @@ const hasRoutine = (page: Page, id: string) =>
     id,
   );
 
-/** Deletes the routine whose page is open, from its More menu. */
-async function deleteOpen(page: Page) {
+/** Ask to delete the open routine, leaving the question for the person. */
+async function askDelete(page: Page) {
   await view(page).getByRole("button", { name: "More" }).click();
   await page.getByRole("menuitem", { name: "Delete…" }).click();
-  await page
-    .getByTestId("routine-delete")
-    .getByRole("button", { name: "Delete", exact: true })
-    .click();
+  return page.getByTestId("routine-delete").getByRole("button", { name: "Delete", exact: true });
 }
 
 /** Routines left for the conversation, from its page or its home. */
@@ -309,6 +306,41 @@ test.describe("Routines across a change of machine", () => {
     expect(await writes(page)).toEqual([]);
   });
 
+  test("#7097: the Mac menu opens Settings after Delete and a refusal waits until the person returns", async ({
+    page,
+  }) => {
+    await openPage(page, "Plan the week", `${ADMIN}&delete=fail`);
+    await holdDeleteReply(page);
+    const confirm = await askDelete(page);
+    const settings = page.getByTestId("settings");
+    const fromMenu = () =>
+      page.evaluate(() => {
+        const host = window as unknown as { windowMenuShortcut(shortcut: KeyboardEventInit): void };
+        host.windowMenuShortcut({ key: ",", code: "Comma", metaKey: true });
+      });
+    await expect(confirm).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+,");
+    await fromMenu();
+    await expect(settings).toHaveCount(0);
+    await confirm.click();
+    await expect.poll(() => writes(page)).toEqual(["removeRoutine"]);
+    const deleting = page.getByRole("button", { name: "Deleting…", exact: true });
+    await expect(deleting).toBeDisabled();
+    await fromMenu();
+    await expect(settings).toBeVisible();
+    await expect(page.getByTestId("routine-delete")).toBeHidden();
+    await page.evaluate(() => (window as unknown as { releaseDelete(): void }).releaseDelete());
+    const reason = page.getByTestId("delete-error");
+    await expect(reason).toContainText("missing scope: operator.admin");
+    await expect(reason).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(reason).toBeVisible();
+    await expect(confirm).toBeEnabled();
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settings).toHaveCount(0);
+    expect(await writes(page)).toEqual(["removeRoutine"]);
+  });
+
   /**
    * Ways Routines leaves the screen while A's delete is out and its confirmation waits (a person
    * can't close it then), B confirming meanwhile: a notification opening a conversation, and
@@ -354,7 +386,8 @@ test.describe("Routines across a change of machine", () => {
       }) => {
         await openPage(page, "Plan the week", `${ADMIN}&notify=on`);
         await holdDeleteReply(page);
-        await deleteOpen(page);
+        const confirm = await askDelete(page);
+        await confirm.click();
         await expect.poll(() => writes(page)).toEqual(["removeRoutine"]);
         // A has really removed it (the host applies a delete a moment later); only its reply to
         // this window is held.
