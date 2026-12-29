@@ -300,7 +300,6 @@ type OnGateway = { id: string; gatewayId: string | null; target: number };
 export function useSelection(
   state: ClawtrateState,
   gatewayOwnsUnread = false,
-  conversationVisible = true,
   visit?: RefObject<{ key: string; marker: number | null } | null>,
   /** `state` leaves out the lists, as another screen stands in for them: nothing is gone by that. */
   covered = false,
@@ -530,8 +529,9 @@ export function useSelection(
   // returns for activity that happens after this viewer saw it. A mark another
   // device made during the visit is not read: only the one it was opened with is.
   const markRead = useCallback(() => {
-    if (!conversationVisible || !task || openingHome === home || keptUnread.has(task.key)) return;
+    if (!task || openingHome === home || keptUnread.has(task.key)) return;
     const last = visit?.current;
+    if (visit && last?.key !== task.key) return;
     const read =
       last?.key === task.key && task.unreadMarker != null
         ? { ...task, unreadMarker: last.marker }
@@ -541,7 +541,7 @@ export function useSelection(
       if (next !== current) writePreference(seenKey, JSON.stringify(next));
       return next;
     });
-  }, [task, keptUnread, conversationVisible, setSeen, seenKey, openingHome, home, visit]);
+  }, [task, keptUnread, setSeen, seenKey, openingHome, home, visit]);
 
   /**
    * A read the gateway refused or that failed: this viewer forgets having read

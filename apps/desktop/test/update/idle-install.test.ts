@@ -747,9 +747,12 @@ describe("#4317: the update service", () => {
       expect(says((await service.setIdleInstall(true), service))).toBe(true);
       await service.setBackgroundDownload(false);
       expect(says(service)).toBe(false);
+      expect(service.get()).not.toHaveProperty("asksPassword");
       password = true;
       await service.setBackgroundDownload(true);
       expect(says(service)).toBe(false);
+      // Its switch says why then.
+      expect(service.get().asksPassword).toBe(true);
       const looks = vi.fn(async () => true);
       await service.installIfIdle(looks, working);
       expect(looks).not.toHaveBeenCalled();
