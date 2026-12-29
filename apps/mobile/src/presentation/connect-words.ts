@@ -88,6 +88,12 @@ export const ENGINE_CODE_WORDS = {
   forget: "Forget this computer",
   forgetTitle: (computer: string) => `Forget ${computer}?`,
   forgetMessage: "This iPhone will need a new setup code to connect again.",
+  forgetEntries: (count: number | null) =>
+    count === null
+      ? " You may lose app entries waiting to be saved."
+      : count === 0
+        ? ""
+        : ` ${count} unsaved app ${count === 1 ? "entry" : "entries"} will be lost.`,
   forgetChoice: "Forget",
   forgetting: "Forgetting…",
   forgetFailed: "Could not forget this computer",
