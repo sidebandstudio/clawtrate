@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { OpenAppContext } from "../src/apps/AppCard.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { InteractivePage } from "../src/work/InteractivePage.tsx";
+import { startVersion } from "../src/work/page-edits.ts";
 
 type Instance = {
   type: unknown;
@@ -26,10 +27,15 @@ vi.mock("react-dom", async (original) => ({
 }));
 
 const listeners = { addEventListener() {}, removeEventListener() {} };
+const sheet = { focus: vi.fn(), scrollIntoView: vi.fn() };
+const find = vi.fn(() => sheet);
+const dataset = { motion: "" };
+vi.stubGlobal("CSS", { escape: (id: string) => id });
 vi.stubGlobal("window", { ...listeners, matchMedia: () => ({ ...listeners }) });
 vi.stubGlobal("document", {
   ...listeners,
-  documentElement: {},
+  documentElement: { dataset },
+  querySelector: find,
   createElement: () => ({}),
 });
 
@@ -60,7 +66,9 @@ async function buttons(apps: boolean) {
   } as unknown as ClawtrateBridge;
   const opened = vi.fn();
   await act(async () => {
-    const shown = createElement(InteractivePage, { taskKey: "chat", file: files[0]! });
+    const shown = files.map((file) =>
+      createElement(InteractivePage, { key: file.artifactId, taskKey: "chat", file }),
+    );
     const place = createElement(OpenAppContext.Provider, { value: opened, children: shown });
     tree = create(createElement(BridgeProvider, { bridge, children: place }), {
       createNodeMock: () => ({ appendChild() {}, focus() {}, open: false }),
@@ -78,4 +86,30 @@ it("a page's later version saved as an app opens it in Apps, and has no such but
   const off = await buttons(false);
   expect(off.names).not.toContain("Open in Apps");
   expect(off.names).not.toContain("Save as app");
+});
+
+it("#7193: Show page focuses the named page before scrolling and respects both motion choices", async () => {
+  startVersion("v2");
+  await buttons(false);
+  const [group] = tree!.root.findAll((node) => node.props.role === "group");
+  const [show] = tree!.root.findAll(
+    (node) => node.type === "button" && node.props.children === "Show page",
+  );
+  for (const choice of ["usual", "system", "app"]) {
+    dataset.motion = choice === "app" ? "reduce" : "";
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: choice === "system" && query === "(prefers-reduced-motion: reduce)",
+    }));
+    sheet.focus.mockClear();
+    sheet.scrollIntoView.mockClear();
+    (show!.props.onClick as () => void)();
+    expect(sheet.focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(sheet.focus).toHaveBeenCalledBefore(sheet.scrollIntoView);
+    expect(sheet.scrollIntoView).toHaveBeenCalledWith({
+      block: "start",
+      behavior: choice === "usual" ? "smooth" : "instant",
+    });
+  }
+  expect(find).toHaveBeenCalledWith('[data-page="v1"] > [role="group"]');
+  expect(group!.props).toMatchObject({ "aria-label": "Budget", tabIndex: -1 });
 });
