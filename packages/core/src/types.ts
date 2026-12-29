@@ -825,6 +825,8 @@ export type Task = {
    * doesn't list them all: then a request it doesn't name may still be open.
    */
   openRequests?: string[];
+  /** One of the running turn's questions needs a hidden answer, which ends with the run. */
+  liveHiddenQuestion?: true;
   /**
    * On the engine, only for the person who linked the bot in Slack or Discord: what waits for them
    * there, or is going out for them, oldest first (#4187). Whatever the task's status is.
