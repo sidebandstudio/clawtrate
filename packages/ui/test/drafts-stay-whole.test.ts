@@ -215,14 +215,15 @@ describe("#3877: a new bot's draft with storage full", () => {
     }
   });
 
-  it("#3877: words storage neither moves nor takes back stay in their window, and count as not kept", async () => {
+  it("#3877: words stay saved at the stand-in when storage refuses every new write", async () => {
     const window = await openWindow();
     window.writeDraft(FROM, "Water the beds");
-    // Every write is refused from here on, one that puts back what stood there too.
+    // There is no room even to put the original back if the move deletes it.
     room = 0;
     expect(arrive(window)).toBe(true);
     expect(shown(window)).toBe("Water the beds");
-    expect(window.unkeptDrafts().get(FROM)).toBe(Infinity);
+    expect(window.unkeptDrafts().has(FROM)).toBe(false);
+    expect((await openWindow()).keptDraft(FROM)).toBe("Water the beds");
   });
 
   it("#3877: a draft kept in the arrived chat after storage refused a move has the other joined to it", async () => {
