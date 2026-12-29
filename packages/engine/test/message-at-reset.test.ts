@@ -79,6 +79,29 @@ function engine() {
 }
 
 describe("#5276: a message sent again when the plan resets", () => {
+  it("#7352: the reset never sends the words alone if their app was removed during the wait", async () => {
+    const e = engine();
+    const taskId = e.ok("task.create", { botId: "ada" }, undefined, ME).events[0]!.taskId!;
+    const app = e.ok("app.make", {
+      taskId,
+      botId: "ada",
+      name: "Lifts",
+      icon: "dumbbell",
+      tint: "green",
+      collections: [],
+      kind: "html",
+      source: "<p>Lifts</p>",
+    }).receipt.made[0]!;
+    const message = e.ok("message.send", { taskId, text: "Add 42", app }, undefined, ME);
+    const chat = { taskId, turnId: e.stops(message.receipt.made[0]!) };
+    expect(e.press(chat).error).toBeNull();
+    e.ok("app.remove", { appId: app }, undefined, ME);
+    e.restart();
+    await e.fire(chat);
+    expect(e.retry(chat)).toMatchObject({ state: "cancelled", why: "not-runnable" });
+    expect(e.messages(chat)).toMatchObject([{ app, text: "Add 42" }]);
+  });
+
   it("#5276: goes once, as a new message of the person's with a turn of its own", async () => {
     const e = engine();
     const chat = e.stopped();

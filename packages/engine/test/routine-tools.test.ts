@@ -977,6 +977,52 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
     expect(e.checkIn(id)).toMatchObject({ schedule: every, nextRunAt: slot + 60_000 });
   });
 
+  it("#7427: changing a bot's routine refuses a time it would skip and keeps the saved routine", async () => {
+    const e = await engine();
+    await e.call("schedule_check_in", {
+      text: "Look.",
+      every_minutes: 10,
+      new_task_each_time: true,
+    });
+    const [made] = JSON.parse((await e.call("list_routines", {})).text).routines as {
+      id: string;
+    }[];
+    const id = made!.id;
+    const slot = NOON + 10 * 60_000;
+    // Scheduled at 12:10, started two seconds later. The ten minutes count from 12:10.
+    e.clock.jump(10 * 60_000 + 2_000);
+    await nextTask(e, () => e.commit("checkin.fire", { checkInId: id, slot }));
+    const saved = e.checkIn(id);
+    expect(saved).toMatchObject({ madeBy: "bot", lastStatus: "sent" });
+    const advice = await e.call("change_routine_schedule", {
+      routine_id: id,
+      days: ["monday"],
+      time: "12:15",
+      time_zone: "UTC",
+    });
+    expect(advice.error).toBe(true);
+    expect(advice.text).toContain("less than 10 minutes");
+    expect(advice.text).not.toContain("The person can set a sooner time");
+
+    const change = (schedule: Frame) =>
+      e.commit("checkin.update", { checkInId: id, name: "New name", schedule }).receipt;
+    for (const schedule of [
+      { kind: "once", at: slot + 9 * 60_000 },
+      { kind: "cron", expression: "15 12 * * *", timeZone: "UTC" },
+      // Even with the first run far enough away, the repeats would be too close together.
+      { kind: "every", ms: 5 * 60_000, anchor: slot + HOUR },
+      { kind: "cron", expression: "0,5 14 * * *", timeZone: "UTC" },
+    ]) {
+      expect(change(schedule).error).toBe(
+        "A bot made this routine. Leave at least 10 minutes between scheduled runs.",
+      );
+      expect(e.checkIn(id)).toEqual(saved);
+    }
+    const at = slot + 10 * 60_000;
+    expect(change({ kind: "once", at }).status).toBe("accepted");
+    expect(e.checkIn(id)).toMatchObject({ name: "New name", nextRunAt: at });
+  });
+
   it("#4168: a check-in the bot schedules in a routine's run first runs no sooner than ten minutes after that run", async () => {
     const e = await engine();
     const run = await runNow(e, e.routine());

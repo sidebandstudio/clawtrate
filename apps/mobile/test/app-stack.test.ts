@@ -230,6 +230,7 @@ vi.mock("../src/screens/Home.tsx", () => ({
     onNewTask,
     onProfile,
     onSettings,
+    onSessionEnded,
   }: ComponentProps<typeof Home>) => {
     const rail = useVerticalBar();
     const navBar = useNavBar();
@@ -253,6 +254,7 @@ vi.mock("../src/screens/Home.tsx", () => ({
         apps,
         onPin: () => apps?.onOpen("workouts"),
         onSettings,
+        onSessionEnded,
         onNew: () => onNewTask("spruce"),
         onProfile: () => onProfile("spruce"),
       },
@@ -1206,7 +1208,7 @@ describe("F-207: a tapped notification", () => {
     expect(machines.get().map(machineLabel)).toEqual(["studio", "mini", "Machine"]);
   });
 
-  it("#2074: the active computer's session ended and its deletion and Forget both fail: the other saved one still opens from that screen", async () => {
+  function endedAndOther() {
     const machines = createStore<readonly Runtime[]>([]);
     const ended = pair(machines, 1);
     const store = createStore<ClawtrateState>({
@@ -1224,6 +1226,24 @@ describe("F-207: a tapped notification", () => {
     Object.assign(ended.engineSession!, { forget });
     const other = pair(machines, 2);
     machines.set([ended, other]);
+    return { machines, ended, other, forget };
+  }
+
+  it("#6613: Home opens the ended computer's setup and forget choices", async () => {
+    const { ended, other } = endedAndOther();
+    native.base = other;
+    const { root } = await draw();
+    const homes = host(root, "Home");
+    expect(homes[0]!.props.onSessionEnded).toBeUndefined();
+    expect(homes[1]!.props.engineId).toBe(ended.engineSession!.engineId);
+    await press(homes[1]!, "onSessionEnded");
+    const choices = host(root, "Button").map((button) => button.props.testID);
+    expect(choices).toContain("engine-ended-scan");
+    expect(choices).toContain("forget-computer");
+  });
+
+  it("#2074: the active computer's session ended and its deletion and Forget both fail: the other saved one still opens from that screen", async () => {
+    const { machines, ended, other, forget } = endedAndOther();
     native.base = ended;
     const { root } = await draw();
     const button = (testID: string) =>

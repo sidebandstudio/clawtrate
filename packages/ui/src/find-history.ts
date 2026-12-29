@@ -1,6 +1,6 @@
 import type { BridgeCommand, Transcript, TranscriptItem } from "@clawtrate/core";
 import { codeExcerpt } from "./work/code-lines.ts";
-import { foldCase } from "./work/reader-find.ts";
+import { foldCase } from "./work/fold-case.ts";
 
 type Page = Pick<
   Transcript,
