@@ -11,7 +11,14 @@ import { scrollToMessage } from "./reading-line.ts";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { canOperate } from "./access.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
-import { providerName, ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
+import {
+  agentName,
+  providerName,
+  ranOn,
+  RUNS_ON_WORDS,
+  untilWords,
+  usedUpOf,
+} from "./bots/runs-on-words.ts";
 import { canChangeBots } from "./bots/line-words.ts";
 import { modelsOf } from "./bots/words.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
@@ -43,7 +50,9 @@ import {
   type ComputerUseChange,
   isPersonsOwn,
   isTerminal,
+  parseModelRef,
   refusedWeekLimit,
+  rowAt,
   type Bot,
   type OutgoingMessage,
   type Run,
@@ -57,6 +66,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -485,7 +495,7 @@ export const RunEnding = memo(function RunEnding(props: {
 }) {
   const bots = useClawtrateSelector((s) => s.bots);
   const { run, transcript } = props;
-  const routineId = transcript.items.find((item) => item.id === run.anchorItemId)?.routineId;
+  const routineId = transcript.items[rowAt(transcript.items, run.anchorItemId)]?.routineId;
   const week = run.atReset?.week;
   const card =
     routineId === undefined ? (
@@ -520,9 +530,14 @@ function RoutineRunEnding({
   const env = useContext(CardEnvContext);
   const { run, transcript } = props;
   // The line of a later run that didn't happen, in the same chat, has the button.
-  const later = transcript.items
-    .slice(transcript.items.findIndex((item) => item.id === run.anchorItemId) + 1)
-    .some((item) => item.missedRun?.routineId === routineId);
+  const { items } = transcript;
+  const later = useMemo(
+    () =>
+      items
+        .slice(rowAt(items, run.anchorItemId) + 1)
+        .some((item) => item.missedRun?.routineId === routineId),
+    [items, run.anchorItemId, routineId],
+  );
   return (
     <RunNow
       routineId={routineId}
@@ -624,6 +639,10 @@ function RunEndingCard({
   // Another person's chat: nothing is sent again there, nor put away for everyone.
   const othersChat = useClawtrateSelector(
     (s) => s.tasksByBot[bot.id]?.find((task) => task.key === taskKey)?.cantWrite === true,
+  );
+  // The model this chat has of its own, before its bot's.
+  const chatsModel = useClawtrateSelector(
+    (s) => s.tasksByBot[bot.id]?.find((task) => task.key === taskKey)?.modelOverride,
   );
   // The failed call the turn ended on stands above the card with its reason (#3339).
   const reasonInView = useReasonInView(run.id);
@@ -762,7 +781,7 @@ function RunEndingCard({
   // that takes theirs.
   const elses = othersChat || isElses(transcript, run.anchorItemId) || !takesChats(bot);
   // Only the person's own message goes again: never another bot's, nor its bot's own brief.
-  const asked = transcript.items.find((item) => item.id === run.anchorItemId);
+  const asked = transcript.items[rowAt(transcript.items, run.anchorItemId)];
   const persons = asked && isPersonsOwn(asked, []) ? asked.id : null;
   // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
   // on it: a press then would be kept and go later, without a press.
@@ -1156,6 +1175,30 @@ function RunEndingCard({
   // one, only Try again is offered, for once it is put right there.
   const agent = binding?.provider;
   const missing = run.error?.kind === "not-found";
+  if (
+    missing &&
+    binding &&
+    run.error?.subscription !== undefined &&
+    binding.account !== `${agent}:${run.error.subscription}`
+  ) {
+    // Setup and Try again belong to the plan the run used. The new plan's
+    // readiness says nothing about that run, even on the same computer.
+    const previous = ranOn(run, accounts.accounts);
+    const current = accounts.accounts.find((each) => each.id === binding.account);
+    return (
+      <div className="card fr-notice" data-testid="agent-missing" data-run={run.id}>
+        <p className="fr-name">
+          {previous ? agentName(previous) : "The agent program"} was missing on{" "}
+          {ranAt ?? "this computer"} when this run started.
+        </p>
+        {current && (
+          <p className="fr-line">
+            Your next message uses {providerName(current, accounts.accounts)}.
+          </p>
+        )}
+      </div>
+    );
+  }
   // One plan is all its sign-in is for: refused for want of a sign-in, it is signed out.
   const onePlan =
     (agent === "kiro" || agent === "copilot") &&
@@ -1281,6 +1324,7 @@ function RunEndingCard({
         botName={bot.name}
         used={used}
         binding={binding}
+        model={parseModelRef(chatsModel)?.model ?? binding.model}
         accounts={accounts}
         connection={connection}
         help={askHelp}
