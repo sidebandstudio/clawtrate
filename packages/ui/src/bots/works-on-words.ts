@@ -8,6 +8,7 @@ import {
   type ConnectionState,
   type GatewayAccount,
   type MeantFor,
+  type RunWait,
   type WorkMachine,
 } from "@clawtrate/core";
 import { clockTime, computerLabel, daysAgo, machineName, stampTime } from "../format.ts";
@@ -126,13 +127,40 @@ export const waitingLine = (
         more: WORKS_ON_WORDS.seen(seenWords(machine.lastSeenAt)),
       };
 
-/** "Waiting for Spare laptop", for a run that starts there once it connects; undefined otherwise. */
+/** What a run waits for before it begins, as its chat says it. */
+export const RUN_WAIT_WORDS: Record<RunWait, string> = {
+  work: "Waiting for earlier work",
+  answer: "Waiting for your answer",
+  approval: "Waiting for your approval",
+  place: "Waiting for its turn",
+  start: "Waiting for its turn",
+};
+
+/** "Due at 8:15 AM. Waiting for earlier work", or with no time it was due, `words` alone. */
+export const dueAndWait = (due: number | undefined, words: string, now = Date.now()): string =>
+  due === undefined
+    ? words
+    : `Due ${daysAgo(due, now) <= 0 ? "at " : ""}${seenWords(due, now)}. ${words}`;
+
+/**
+ * What a run that hasn't begun waits for, outside its chat, after when it was due: "Waiting for
+ * Spare laptop", for one that starts there once it connects, or "Waiting for earlier work in “Shelf
+ * counts”"; undefined for one that began, or whose engine doesn't say.
+ */
 export function awayWait(
   machines: readonly WorkMachine[] | undefined,
-  run: { waitsFor?: string },
+  run: { waitsFor?: string; waitsOn?: RunWait; waitsIn?: string; waitsDue?: number },
 ): string | undefined {
   const machine = waitingMachine(machines, run.waitsFor);
-  return machine && WORKS_ON_WORDS.waitingFor(machine.name);
+  if (machine) return dueAndWait(run.waitsDue, WORKS_ON_WORDS.waitingFor(machine.name));
+  if (run.waitsOn === undefined) return undefined;
+  const where =
+    run.waitsOn === "start"
+      ? ""
+      : run.waitsOn === "place"
+        ? " behind other chats"
+        : ` in ${run.waitsIn ? `“${run.waitsIn}”` : "its chat"}`;
+  return dueAndWait(run.waitsDue, `${RUN_WAIT_WORDS[run.waitsOn]}${where}`);
 }
 
 export function waitingComputer(

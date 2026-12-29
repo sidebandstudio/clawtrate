@@ -60,9 +60,10 @@ function planOf(botId: string | null): string[] {
   const db = new DatabaseSync(path);
   onTestFinished(() => db.close());
   db.function("fold", (text) => text);
+  db.function("fold_phrase", (text) => text);
   return db
     .prepare(`EXPLAIN QUERY PLAN ${searchPage(db, botId)}`)
-    .all("plums", botId, botId, null, null, null, null, 10)
+    .all("plums", "plums", botId, botId, null, null, null, null, 10)
     .map((row) => String(row.detail));
 }
 

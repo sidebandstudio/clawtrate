@@ -132,6 +132,27 @@ async function app() {
             ...{ key: "Enter", nativeEvent: {}, preventDefault: none, stopPropagation: none },
           }),
         ),
+      escape: (repeat = false) =>
+        act(async () => {
+          class Field {
+            closest() {
+              return { dataset: { question: first.questions[0]!.questions[0]!.id } };
+            }
+          }
+          vi.stubGlobal("HTMLTextAreaElement", Field);
+          try {
+            those((tag) => tag === "section")[0]!.onKeyDown({
+              key: "Escape",
+              repeat,
+              target: new Field(),
+              nativeEvent: {},
+              preventDefault: none,
+              stopPropagation: none,
+            });
+          } finally {
+            vi.unstubAllGlobals();
+          }
+        }),
       close: () => act(() => tree.unmount()),
     };
     return at;
@@ -169,6 +190,25 @@ it("#6447: a private answer typed on its card is never in this device's storage,
   await plain.type("Plain words");
   expect(kept()).toContain("Plain words");
   await plain.close();
+});
+
+it("#5890: own words the engine refuses stay in the card's field with the reason, and a question that takes only its choices has no field", async () => {
+  const reason = "This question takes only the answers it offers. Pick one of them.";
+  const here = await app();
+  // As an app from before the mark draws it.
+  const at = await here.card(chat([asks(false)]));
+  await at.type("Coast path");
+  await at.enter();
+  await here.fails("Error", reason);
+  expect([at.fields(), at.says(reason), here.sent.length]).toEqual([["Coast path"], true, 1]);
+  expect(kept()).toContain("Coast path");
+  await at.close();
+
+  const options = [{ id: "lake", label: "Lake loop" }];
+  const request = { ...Q, ...QUESTION, options, optionsOnly: true };
+  const closed = await here.card(chat([["request.changed", request]], "t2"), { task: "t2" });
+  expect([closed.fields(), closed.says("Lake loop")]).toEqual([[], true]);
+  await closed.close();
 });
 
 it("#6447: an app opened again finds a private question open and its field empty, and says the answer never arrived only where the engine does", async () => {
@@ -274,4 +314,30 @@ it("#6447: nothing in a chat sends the person to a private question whose run is
   expect(oldestPending(chat([asks()]), may)).toEqual(waits);
   expect(oldestPending(chat([asks(), ends]), may)).toBeNull();
   expect(oldestPending(chat([asks(false), ends]), may)).toEqual(waits);
+});
+
+it("#7157: holding Escape clears a draft but only a new press skips the question", async () => {
+  const here = await app();
+  const at = await here.card(chat([asks(false)]));
+  await at.type("By the pond");
+  await at.escape();
+  expect(at.fields()).toEqual([""]);
+  await at.escape(true);
+  expect(here.sent).toEqual([]);
+  await at.escape();
+  expect(here.sent).toMatchObject([{ type: "dismissQuestion", questionId: "u1:q1" }]);
+  await here.takes();
+  await at.close();
+});
+
+it("#7157: Escape while an answer is on its way leaves the words to try again", async () => {
+  const here = await app();
+  const at = await here.card(chat([asks(false)]));
+  await at.type("By the gate");
+  await at.enter();
+  await at.escape();
+  await here.fails("Error", "Couldn't send.");
+  expect(at.fields()).toEqual(["By the gate"]);
+  expect(here.sent).toMatchObject([{ type: "answerQuestion" }]);
+  await at.close();
 });
