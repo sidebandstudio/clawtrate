@@ -40,6 +40,10 @@ import {
 } from "./fixtures/engine-chat.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 
+vi.mock("../../../packages/engine/src/tools/app-check.ts", () => ({
+  checkApp: async () => ({ problems: [] }),
+}));
+
 type Sheet = {
   options: {
     title?: string;
@@ -682,12 +686,62 @@ function answerAsItChanges(
 }
 
 describe("Delete and Stop and archive act on the task as the engine lists it now", () => {
+  it.each(["listed", "settled"])(
+    "#7853: saving one of two apps asks again before Delete removes the %s chat and just the unsaved app",
+    async (where) => {
+      const make = (name: string): ScriptStep => ({
+        type: "tool",
+        id: name,
+        tool: "make_app",
+        input: { name, icon: "dumbbell", tint: "green", html: `<p>${name}</p>` },
+      });
+      const { chat, renderer } = await listed({
+        turns: [[make("Lifts"), make("Steps"), { type: "say", pieces: ["Done."] }]],
+      });
+      await talk(chat);
+      const other = await peer(chat.address);
+      await connected(other.client);
+      const apps = () => other.client.state.apps;
+      await settle(() => apps()?.length === 2);
+      const row = where === "settled" ? `archived-task-${chat.key}` : `task-${chat.key}`;
+      if (where === "settled") {
+        await choose(await hold(renderer, chat.key), "Settle");
+        await settle(() => all(renderer, "archived-toggle").length === 1);
+        await press(one(renderer, "archived-toggle"));
+        await settle(() => all(renderer, row).length === 1);
+        await act(async () => one(renderer, row).props.onLongPress({ nativeEvent: {} }));
+        await choose(native.sheets.at(-1)!, "Delete…");
+      } else await choose(await hold(renderer, chat.key), "Delete…");
+      await settle(() => native.alerts.length === 1);
+      expect(native.alerts[0]!.message).toContain(
+        "2 apps made here that you haven't saved go too, with everything kept in them. Saved apps stay in Apps.",
+      );
+      const appId = apps()![0]!.id;
+      await act(() => other.apply({ type: "saveApp", appId, stamp: stamp(other.client) }));
+      await answer("Delete");
+      await settle(() => native.alerts.length === 2);
+      expect(native.alerts[1]!.message).toContain(
+        "The apps made here have changed since you looked.",
+      );
+      expect(native.alerts[1]!.message).toContain(
+        "1 app made here that you haven't saved goes too, with everything kept in it. Saved apps stay in Apps.",
+      );
+      expect(chat.sent("task.delete")).toMatchObject([{ reviewedApps: 2 }]);
+      expect(apps()).toHaveLength(2);
+      await answer("Delete");
+      await settle(() => all(renderer, row).length === 0 && apps()?.length === 1);
+      expect(chat.sent("task.delete")).toMatchObject([{ reviewedApps: 2 }, { reviewedApps: 1 }]);
+      expect(apps()).toMatchObject([{ id: appId, saved: true }]);
+    },
+  );
+
   it("a Delete whose question said nothing of a run, answered as the engine starts one, sends nothing and says the task changed", async () => {
     const pace = paced();
     const { chat, renderer } = await listed({ turns: [WORKING], pace });
     const other = await peer(chat.address);
     await connected(other.client);
     await choose(await hold(renderer, chat.key), "Delete…");
+    await settle(() => native.alerts.length === 1);
     expect(native.alerts.at(-1)!.message).not.toContain("Its run is stopped first.");
     await act(async () => {
       const pressed = answerAsItChanges(chat, "Delete", isActive);
@@ -727,6 +781,7 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
   it("an unchanged idle task's Delete sends one delete", async () => {
     const { chat, renderer } = await listed();
     await choose(await hold(renderer, chat.key), "Delete…");
+    await settle(() => native.alerts.length === 1);
     await answer("Delete");
     await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(chat.sent("task.delete")).toHaveLength(1);

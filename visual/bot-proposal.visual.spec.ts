@@ -30,6 +30,7 @@ async function put(page: Page, ...lines: Proposed[]) {
       clawtrateFixture.setState((state) => ({
         ...state,
         connection: { ...state.connection, engine: true, computer: "this Mac" },
+        bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, createdAt: 10 } : bot)),
         transcripts: {
           ...state.transcripts,
           [chat]: {
@@ -119,10 +120,20 @@ for (const [size, theme] of [
       await setUp(page).click();
       await expect(name).toHaveValue("Maple");
       await page.keyboard.press("Escape");
-      await put(page, { ...MAPLE, receipt: { botId: "pip", name: "Pip" } });
+      await put(page, { ...MAPLE, receipt: { botId: "pip", name: "Pip", createdAt: 10 } });
       await expect(cardOf(page)).toContainText("Pip is ready");
       await expect(cardOf(page).getByRole("button")).toHaveText(["Open"]);
       await shot(page, "made");
+    });
+
+    test("#7431: a bot with the same name and id cannot be opened from the old card", async ({
+      page,
+    }) => {
+      await open(page, theme);
+      await put(page, { ...MAPLE, receipt: { botId: "pip", name: "Pip", createdAt: 9 } });
+      await expect(cardOf(page)).toHaveText("Created Pip.");
+      await expect(cardOf(page).getByRole("button")).toHaveCount(0);
+      await shot(page, "replaced");
     });
   });
 }
@@ -155,7 +166,7 @@ test.describe("a suggested bot, one size", () => {
     await put(page, MAPLE);
     await setUp(page).click();
     await newBot(page).getByRole("textbox", { name: "Name" }).fill("Willow");
-    await put(page, { ...MAPLE, receipt: { botId: "pip", name: "Pip" } });
+    await put(page, { ...MAPLE, receipt: { botId: "pip", name: "Pip", createdAt: 10 } });
     await choose(page);
     await newBot(page).getByTestId("create").click();
     await expect(newBot(page)).toContainText("A bot was already made from that suggestion.");
