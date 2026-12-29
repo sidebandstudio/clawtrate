@@ -161,42 +161,54 @@ export const TUNNEL_OFF_SCRIPT = program("tunnel off");
 export const STATUS_SCRIPT = program("status --json");
 /** Reserved exit for a removal that couldn't confirm the installation on this SSH call. */
 export const UNVERIFIED = 125;
+/** The stopped engine has a journal that only a normal SQLite open can read. */
+export const UNSETTLED = 124;
 
 /**
  * The node shipped beside the engine can read its id even with an older, stopped program.
  * Read only meta.engine_id. An ordinary read-only open can still create SQLite's WAL and SHM
- * files. An immutable open creates neither, but ignores journals, so refuse an unsettled record.
+ * files. Before changing anything, refuse pending journals that an immutable open would ignore.
+ * Only after uninstall, read normally so a killed engine's last committed writes count.
  * With no arguments, report status to connect. With an expected id, fail this same shell before
  * it changes anything. A running engine must already have passed the app's live check.
  */
-const identity = [
-  'const fs = require("node:fs");',
-  'const status = JSON.parse(fs.readFileSync(0, "utf8"));',
-  "const [expected, allowed] = process.argv.slice(1);",
-  'if (status.starting === true || status.held || status.lastUpdate?.result === "running") process.exit(1);',
-  "if (status.running === false && status.engineId === undefined) {",
-  'const home = process.env.HOME + "/.clawtrate-engine";',
-  "if ([home, undefined].includes(status.home) === false) process.exit(1);",
-  'const file = home + "/record.sqlite";',
-  "if (fs.lstatSync(home).isDirectory() === false || fs.lstatSync(file).isFile() === false) process.exit(1);",
-  'for (const suffix of ["-wal", "-journal"]) {',
-  "const part = fs.lstatSync(file + suffix, { throwIfNoEntry: false });",
-  "if (part && (part.isFile() === false || part.size > 0)) process.exit(1);",
-  "}",
-  'const uri = require("node:url").pathToFileURL(file).href + "?mode=ro&immutable=1";',
-  'const db = new (require("node:sqlite").DatabaseSync)(uri, { readOnly: true });',
-  'status.engineId = db.prepare("SELECT value FROM meta WHERE key = ?").get("engine_id")?.value;',
-  "db.close();",
-  "}",
-  "if (expected === undefined) console.log(JSON.stringify(status));",
-  'else if (status.engineId === expected && (status.running === false || (allowed === "running" && status.running === true))) process.exit(0);',
-  "else process.exit(1);",
-].join(" ");
+const identity = (afterService: boolean) =>
+  [
+    'const fs = require("node:fs");',
+    'const status = JSON.parse(fs.readFileSync(0, "utf8"));',
+    "const [expected, allowed] = process.argv.slice(1);",
+    'if (status.starting === true || status.held || status.lastUpdate?.result === "running") process.exit(1);',
+    "if (status.running === false && status.engineId === undefined) {",
+    'const home = process.env.HOME + "/.clawtrate-engine";',
+    "if ([home, undefined].includes(status.home) === false) process.exit(1);",
+    'const file = home + "/record.sqlite";',
+    "if (fs.lstatSync(home).isDirectory() === false || fs.lstatSync(file).isFile() === false) process.exit(1);",
+    'for (const suffix of ["-wal", "-journal", "-shm"]) {',
+    "const part = fs.lstatSync(file + suffix, { throwIfNoEntry: false });",
+    "if (part && part.isFile() === false) process.exit(1);",
+    afterService
+      ? ""
+      : `if (suffix === "-shm") continue; if (part?.size > 0) process.exit(expected === undefined ? ${UNSETTLED} : 1);`,
+    "}",
+    afterService
+      ? "const uri = file;"
+      : 'const uri = require("node:url").pathToFileURL(file).href + "?mode=ro&immutable=1";',
+    'const db = new (require("node:sqlite").DatabaseSync)(uri, { readOnly: true });',
+    'status.engineId = db.prepare("SELECT value FROM meta WHERE key = ?").get("engine_id")?.value;',
+    "db.close();",
+    "}",
+    "if (expected === undefined) console.log(JSON.stringify(status));",
+    'else if (status.engineId === expected && (status.running === false || (allowed === "running" && status.running === true))) process.exit(0);',
+    "else process.exit(1);",
+  ].join(" ");
 
-export const REMOVAL_STATUS_SCRIPT = [
-  `[ -e ${PROGRAM} ] || exit ${NO_PROGRAM}`,
-  `${PROGRAM} status --json | "$HOME/.clawtrate-engine/program/current/lib/node" -e ${JSON.stringify(identity)} "$@" 2>/dev/null || exit ${UNVERIFIED}`,
-].join("; ");
+const removalStatus = (afterService: boolean) =>
+  [
+    `[ -e ${PROGRAM} ] || exit ${NO_PROGRAM}`,
+    `${PROGRAM} status --json | "$HOME/.clawtrate-engine/program/current/lib/node" -e ${JSON.stringify(identity(afterService))} "$@" 2>/dev/null || case $? in ${UNSETTLED}) exit ${UNSETTLED};; *) exit ${UNVERIFIED};; esac`,
+  ].join("; ");
+
+export const REMOVAL_STATUS_SCRIPT = removalStatus(false);
 
 /** `pair --here --json`: a code for the box itself, redeemed through the forward. No arguments. */
 export const PAIR_SCRIPT = program("pair --here --json");
@@ -253,12 +265,12 @@ export const REMOVE_SCRIPT = [
 ].join("; ");
 
 /** Each step may open a fresh SSH connection. Check on that connection before changing the box. */
-const checked = (step: string) =>
-  `${REMOVAL_STATUS_SCRIPT}; [ -n "$1" ] || exit ${UNVERIFIED}; ${step}`;
+const checked = (step: string, status = REMOVAL_STATUS_SCRIPT) =>
+  `${status}; [ -n "$1" ] || exit ${UNVERIFIED}; ${step}`;
 export const CHECKED_PAIR = checked(PAIR_SCRIPT);
 export const CHECKED_TUNNEL_OFF = checked(TUNNEL_OFF_SCRIPT);
 export const CHECKED_UNINSTALL = checked(SERVICE_UNINSTALL_SCRIPT);
-export const CHECKED_REMOVE = checked(REMOVE_SCRIPT);
+export const CHECKED_REMOVE = checked(REMOVE_SCRIPT, removalStatus(true));
 
 /** Every script the package runs with `scriptCommand`. */
 export const SCRIPTS = [

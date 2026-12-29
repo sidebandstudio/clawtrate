@@ -29,6 +29,7 @@ import {
   CHECKED_REMOVE,
   REMOVAL_STATUS_SCRIPT,
   UNVERIFIED,
+  UNSETTLED,
   INSTALL_LOCK_STALE_MINUTES,
   INSTALL_SCRIPT,
   REMOVE_SCRIPT,
@@ -482,6 +483,7 @@ describe("identifying a stopped installation over SSH", () => {
   it("#7862: a missing, linked or unsettled record cannot authorise an uninstall", () => {
     const { call, file, changed } = stopped();
     writeFileSync(file + "-wal", "unsettled");
+    expect(call(REMOVAL_STATUS_SCRIPT).status).toBe(UNSETTLED);
     expect(call(CHECKED_UNINSTALL, saved, "stopped").status).toBe(UNVERIFIED);
     rmSync(file + "-wal");
     writeFileSync(file + ".copy", readFileSync(file));

@@ -734,7 +734,7 @@ export type ConnectResult =
       readonly version: string | null;
     } & ConnectRoute)
   | { readonly state: "not-installed" }
-  | { readonly state: "installation-unverified" }
+  | { readonly state: "installation-unverified"; readonly at?: "unsettled" }
   | { readonly state: "not-running"; readonly engineId?: string }
   | ConnectFailed
   | { readonly state: "bad-name" };

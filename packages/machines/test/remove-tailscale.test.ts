@@ -10,10 +10,12 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -192,6 +194,7 @@ async function box(options: { engine?: boolean } = {}) {
   return {
     home,
     engineHome,
+    engineId,
     tailscale,
     clock,
     played,
@@ -218,6 +221,44 @@ async function lateAdd(on: Box) {
   expect(on.tailscale.at(443)).toBeUndefined();
   return `http://127.0.0.1:${on.port()}`;
 }
+
+describe("the record left by service uninstall", () => {
+  // Save the database and its last committed transaction separately, as after a crash.
+  // The main file alone always gives the wrong answer.
+  function leaveWal(on: Box, same: boolean) {
+    const file = join(on.engineHome, "record.sqlite");
+    const db = new DatabaseSync(file);
+    const set = db.prepare("UPDATE meta SET value = ? WHERE key = 'engine_id'");
+    set.run(same ? ENGINE_ID : on.engineId);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    const main = readFileSync(file);
+    set.run(same ? on.engineId : ENGINE_ID);
+    const wal = readFileSync(file + "-wal");
+    db.close();
+    expect(wal.length).toBeGreaterThan(0);
+    writeFileSync(file, main);
+    writeFileSync(file + "-wal", wal);
+  }
+
+  it.each(["same", "other", "missing", "clean"] as const)(
+    "#7862: the last check after service uninstall uses the committed id (%s)",
+    async (record) => {
+      const on = await box();
+      on.played.set(UNINSTALL, async () => {
+        await on.stopEngine();
+        if (record === "missing") rmSync(join(on.engineHome, "record.sqlite"));
+        if (record === "same" || record === "other") leaveWal(on, record === "same");
+        return answer({ stdout: '{"installed":false}\n' });
+      });
+      const removed = record === "same" || record === "clean";
+      expect(await on.remove()).toMatchObject(
+        removed ? { state: "removed" } : { state: "remove-failed", at: "program" },
+      );
+      expect(on.programThere()).toBe(!removed);
+      expect(on.ran).toEqual([TUNNEL_OFF, UNINSTALL, STATUS, REMOVE]);
+    },
+  );
+});
 
 describe("removing a box whose engine added an address on Tailscale", () => {
   it("#5139: an add Tailscale finishes after tunnel off is said, with the command that removes it", async () => {

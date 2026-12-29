@@ -11,6 +11,7 @@ import {
   REMOVAL_STATUS_SCRIPT,
   scriptCommand,
   STATUS_SCRIPT,
+  UNSETTLED,
 } from "./scripts.ts";
 import {
   SOCKET_PATH_LIMIT,
@@ -103,6 +104,7 @@ export async function connect(
   const said = lastJsonObject(status.stdout);
   const engineId = typeof said?.engineId === "string" ? said.engineId : "";
   if (options.removing !== undefined) {
+    if (status.code === UNSETTLED) return { state: "installation-unverified", at: "unsettled" };
     if (status.code !== 0 || !ENGINE_ID_PATTERN.test(engineId) || engineId !== options.removing)
       return { state: "installation-unverified" };
     if (said?.running === false) return { state: "not-running", engineId };

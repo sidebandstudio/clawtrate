@@ -56,12 +56,14 @@ export async function remove(
   const status = await box.run(scriptCommand(STATUS_SCRIPT, []), call);
   if (!isWhole(status) || status.code === SSH_FAILED)
     return { state: "remove-failed", at: "no-answer" };
-  if (noProgram(status)) return unverified;
+  // The service was taken off. A last check that fails leaves the program in place.
+  const partial = { state: "remove-failed", at: "program" } as const;
+  if (noProgram(status)) return partial;
   const running = lastJsonObject(status.stdout)?.running;
   if (running === true) return { state: "remove-failed", at: "running" };
   if (running !== false) return { state: "remove-failed", at: "no-answer" };
   const removed = await box.run(scriptCommand(CHECKED_REMOVE, [options.engineId, "stopped"]), call);
-  if (removed.code === UNVERIFIED || noProgram(removed)) return unverified;
+  if (removed.code === UNVERIFIED || noProgram(removed)) return partial;
   if (!isWhole(removed) || removed.code === SSH_FAILED)
     return { state: "remove-failed", at: "no-answer" };
   const lines = readLines(removed.stdout);

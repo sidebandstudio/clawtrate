@@ -1020,7 +1020,10 @@ describe("remove", () => {
     }
     // The program disappeared between service removal and the last check.
     const gone = fakeTransport(removeTable(uninstalled, undefined, { code: 127 }));
-    expect(await remove(gone, "box", expectedEngine)).toEqual({ state: "installation-unverified" });
+    expect(await remove(gone, "box", expectedEngine)).toEqual({
+      state: "remove-failed",
+      at: "program",
+    });
     expect(runs(gone)).toEqual([TUNNEL_OFF, UNINSTALL, STATUS]);
   });
 

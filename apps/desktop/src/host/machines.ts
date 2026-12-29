@@ -3111,7 +3111,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
               ? machine.unsure
                 ? { ...UNREACHED, ...UNSURE }
                 : UNREACHED
-              : { state: "installation-unverified" };
+              : there.state === "installation-unverified"
+                ? there
+                : { state: "installation-unverified" };
           refresh();
           return machine.removal;
         }
@@ -3139,7 +3141,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const at = (unreached as { at?: unknown } | null)?.at;
       const unreachable =
         unreached?.state === "connect-failed" && (at === "status" || at === "forward");
-      const ended = unreachable ? UNREACHED : { ...result };
+      const ended = unreachable && removalStop(result) !== "half" ? UNREACHED : { ...result };
       const stop = removalStop(ended);
       // Said with a try that couldn't reach it too; one that did shows that Clawtrate is there.
       machine.unsure = stop === "unknown" || (stop === "reach" && machine.unsure);

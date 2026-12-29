@@ -25,6 +25,7 @@ import {
   CHECKED_UNINSTALL,
   STATUS_SCRIPT,
   TRUE_COMMAND,
+  UNSETTLED,
   CHECKED_TUNNEL_OFF,
   TUNNEL_ON_SCRIPT,
   UPDATE_BEGUN,
@@ -464,6 +465,7 @@ export type Say = {
   stopped?: boolean;
   missingProgram?: boolean;
   missingRecord?: boolean;
+  unsettled?: boolean;
   /** Another engine's id, in place of its own, as `status` there says it. */
   engineId?: string;
   /** What the engine's own update there prints as it ends, or that it is cut off; it has begun. */
@@ -633,6 +635,8 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
           return answer({ code: 1 });
         case "status":
           if (say.missingProgram) return answer({ code: 127 });
+          if (say.unsettled && command === scriptCommand(REMOVAL_STATUS_SCRIPT, []))
+            return answer({ code: UNSETTLED });
           return json(
             uninstalled || say.stopped
               ? {

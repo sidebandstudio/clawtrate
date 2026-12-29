@@ -1670,6 +1670,17 @@ describe("a machine reached over SSH", () => {
     },
   );
 
+  it("#7862: a crash before removal keeps the restart hint without ending the pairing", async () => {
+    const { fake, runtime, box } = await inUse();
+    Object.assign(fake.say, { stopped: true, unsettled: true });
+    const before = fake.calls.length;
+    const failed = { state: "installation-unverified", at: "unsettled" };
+    expect(await runtime.remove()).toEqual(failed);
+    expect(keptOf(runtime)?.removal).toEqual(failed);
+    expect(await box.devices()).toHaveLength(1);
+    expect(fake.calls.slice(before)).toEqual(["status"]);
+  });
+
   it("#7862: a disconnected entry requests no pairing code from a running replacement", async () => {
     const { fake, runtime } = await inUse({}, 60_000);
     await runtime.useMachine("this");
