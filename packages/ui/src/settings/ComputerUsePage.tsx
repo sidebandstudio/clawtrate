@@ -31,6 +31,8 @@ import { Avatar } from "../Avatar.tsx";
 import { runsComputer } from "../access.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "../bots/MacLevel.tsx";
+import { MAC_CHANGE_WORDS, readSince, useMacChange } from "../bots/mac-change.ts";
+import { answerLost } from "../connections/words.ts";
 import { useAnnouncer } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import {
@@ -58,7 +60,7 @@ import {
 import { addLinkWords } from "../link-words.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
 import { CoveredBot } from "../settings-close.ts";
-import { botListStamp, screenStamp, shownStamp } from "../stamp.ts";
+import { botListStamp, screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import { liveRead } from "../task-model.ts";
 import mark from "../assets/logo-mark.png";
 import type { OpenTask } from "./BotTeams.tsx";
@@ -203,7 +205,7 @@ export const computerUseWords = {
   // Where nobody can watch from here, only that computer's own menu bar stops a session.
   stop: "Stop a session",
   stopLine: (mac: string) => `Choose Stop computer use from the Clawtrate menu bar icon on ${mac}.`,
-  failed: "Couldn’t change Mac access.",
+  failed: MAC_CHANGE_WORDS.failed,
   // The first card while macOS says a permission isn't given, and the card its button opens.
   setUp: "Set up this Mac",
   finish: "Finish setup",
@@ -394,10 +396,8 @@ function BotRow({
   /** Told once this bot's access has been turned on here. */
   onOn?: (botId: string) => void;
 }) {
-  const bridge = useBridge();
   const { connection } = useClawtrateState();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, change, clear, line } = useMacChange([bot], mac ?? "", announce);
   const on = bot.canUseMac === true;
   const told = mac !== undefined && connection.macTaskAccess === true;
   const how = on ? W.allowed : tasks > 0 ? W.asksBut(tasks) : told ? W.asks : W.asksUntold;
@@ -405,22 +405,11 @@ function BotRow({
   const save = (next: boolean) => {
     // Never `disabled` while it saves: that would drop the keyboard from the row.
     if (busy) return;
-    setError(null);
     level.clear();
-    setBusy(true);
-    screenStamp(bridge, shownStamp(connection))
-      .then((stamp) => bridge.invoke({ type: "setBotComputer", botId: bot.id, on: next, stamp }))
-      .then(
-        () => {
-          announce(next ? "Mac access on" : "Mac access off");
-          if (next) onOn?.(bot.id);
-        },
-        () => {
-          setError(W.failed);
-          announce(W.failed);
-        },
-      )
-      .finally(() => setBusy(false));
+    change(bot, { canUseMac: next }, { type: "setBotComputer", on: next }, () => {
+      announce(next ? "Mac access on" : "Mac access off");
+      if (next) onOn?.(bot.id);
+    });
   };
   if (mac === undefined)
     return (
@@ -438,7 +427,7 @@ function BotRow({
     <SettingsSwitchRow
       icon={<Avatar bot={bot} />}
       title={bot.name}
-      line={error ?? level.line ?? how}
+      line={line(bot.id) ?? level.line ?? how}
       beside={
         choice &&
         hasMacLevel(bot) && (
@@ -446,7 +435,7 @@ function BotRow({
             bot={bot}
             mac={mac}
             onChoose={(next) => {
-              setError(null);
+              clear();
               level.choose(next);
             }}
           />
@@ -831,9 +820,17 @@ function TaskAccessRow({
   heading: RefObject<HTMLHeadingElement | null>;
 }) {
   const bridge = useBridge();
-  const { connection } = useClawtrateState();
+  const state = useClawtrateState();
+  const { connection } = state;
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  // One that didn't go through; with no answer, where it was asked, until the bots are read again.
+  const [failed, setFailed] = useState<true | ShownStamp | null>(null);
+  useEffect(() => {
+    // Still listed then, it wasn't removed.
+    if (failed === null || failed === true || readSince(state, failed) === null) return;
+    setFailed(true);
+    announce(W.failed);
+  }, [failed, state, announce]);
   const row = useRef<HTMLSpanElement>(null);
   useLayoutEffect(
     () => () => {
@@ -844,29 +841,34 @@ function TaskAccessRow({
   const remove = () => {
     // Never `disabled` while it saves: that would drop the keyboard from the row.
     if (busy) return;
-    setFailed(false);
+    setFailed(null);
     setBusy(true);
-    screenStamp(bridge, shownStamp(connection))
+    const at = shownStamp(connection);
+    screenStamp(bridge, at)
       .then((stamp) => bridge.invoke({ type: "endTaskMac", key: task.key, stamp }))
       .then(
         () => announce(W.removed),
-        () => {
-          setFailed(true);
-          announce(W.failed);
+        (error: unknown) => {
+          const lost = answerLost(error);
+          setFailed(lost ? at : true);
+          announce(lost ? MAC_CHANGE_WORDS.unsure(mac) : W.failed);
         },
       )
       .finally(() => setBusy(false));
   };
   const title = railTaskTitle(task);
   const which = [title, bot.name, apart].filter(Boolean).join(", ");
-  const failure = apart
-    ? `${W.failed} ${sentence(apart[0]!.toUpperCase() + apart.slice(1))}`
-    : W.failed;
+  const why = failed === null || failed === true ? W.failed : MAC_CHANGE_WORDS.unsure(mac);
+  const failure = apart ? `${why} ${sentence(apart[0]!.toUpperCase() + apart.slice(1))}` : why;
   return (
     <SettingsRow
       icon={<Avatar bot={bot} />}
       title={title}
-      line={failed ? failure : W.taskLine(bot.name, mac, bot.macLevel === "view", apart, settled)}
+      line={
+        failed !== null
+          ? failure
+          : W.taskLine(bot.name, mac, bot.macLevel === "view", apart, settled)
+      }
       testId={`computer-use-task-${task.key}`}
     >
       {connection.macTaskAccess === true && (

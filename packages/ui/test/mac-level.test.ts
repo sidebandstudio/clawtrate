@@ -19,9 +19,11 @@ import { approvalCard } from "../../engine-client/src/fold/cards.ts";
 import type { Viewer } from "../../engine-client/src/session.ts";
 import { macControlRequest, MAC_LEVEL_WORDS as ENGINE } from "../../engine/src/bots/mac-level.ts";
 import type { AgentRequest } from "../../engine/src/wire/frames.ts";
+import { AllowedSection } from "../src/bots/AllowedSection.tsx";
+import { MAC_CHANGE_WORDS } from "../src/bots/mac-change.ts";
 import { MAC_LEVEL_WORDS as W } from "../src/bots/MacLevel.tsx";
 import { SettingLine } from "../src/bots/SettingLine.tsx";
-import { BridgeProvider } from "../src/bridge.tsx";
+import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { macControlWords } from "../src/cards/mac-control-words.ts";
@@ -68,7 +70,7 @@ const textOf = (node: Instance | string): string =>
 async function show(
   bots: Bot[],
   page: (state: ClawtrateState, said: string[]) => unknown,
-  { scopes = OWNER, refuses = false, holds = false, stops = true } = {},
+  { scopes = OWNER, refuses = false, loses = false, holds = false, stops = true } = {},
 ) {
   let state = {
     ...initialState,
@@ -96,10 +98,17 @@ async function show(
     subscribe: (watcher: () => void) => (watchers.add(watcher), () => watchers.delete(watcher)),
     send: () => new Promise(() => {}),
     invoke: (command: BridgeCommand) => {
-      if (!/^(setBotMacLevel|setBotComputer|undoMacLevel|stopMac)$/u.test(command.type))
+      if (!/^(setBotMacLevel|setBotComputer|undoMacLevel|stopMac|endTaskMac)$/u.test(command.type))
         return new Promise(() => {});
       sent.push(command);
       if (holds) return new Promise(() => {});
+      // As the desktop app passes on an answer lost with its connection.
+      if (loses)
+        return Promise.reject(
+          new Error(
+            "Error invoking remote method 'clawtrate:command': OutcomeUnknownError: The engine didn't confirm it.",
+          ),
+        );
       return refuses ? Promise.reject(new Error("refused")) : Promise.resolve(stops);
     },
   } as unknown as ClawtrateBridge;
@@ -230,6 +239,114 @@ describe("#4657: Settings › Computer use's choice", () => {
   });
 });
 
+/** The engine is back on a new connection, its bots read there; `engine` is another one. */
+const back = (engine = "engine-1"): Partial<ClawtrateState> => {
+  const read = { gatewayId: engine, target: 1, connectedAt: 2 };
+  return {
+    connection: {
+      ...initialState.connection,
+      ...{ ...read, status: "connected", engine: true, computer: "this Mac", scopes: OWNER },
+      ...{ canOperate: true, canManage: true, macTaskAccess: true },
+    },
+    discovery: { ...initialState.discovery, status: "ready", botsRead: read },
+  };
+};
+const away = (): Partial<ClawtrateState> => {
+  const { connection } = back();
+  return { connection: { ...connection!, status: "reconnecting", connectedAt: 1 } };
+};
+const UNSURE = MAC_CHANGE_WORDS.unsure("this Mac");
+
+describe("#7303: a change of Mac access whose answer was lost", () => {
+  const OFF = { ...PIP, canUseMac: false };
+  const LOOKS = { ...PIP, macLevel: "view" } as const;
+
+  it("#7303: it is said to be uncertain, and where to look, until the engine is read again", async () => {
+    const shown = await show([OFF], page, { loses: true });
+    await shown.press(row(shown, "pip"));
+    await shown.now([OFF], away());
+    expect(count(shown.text(), UNSURE)).toBe(1);
+    expect(shown.text()).not.toContain(W.failed);
+    expect(shown.said).toEqual([UNSURE]);
+    // The switch shows what the engine last said, and guesses nothing.
+    expect(row(shown, "pip").props["aria-checked"]).toBe(false);
+    // Connected, with the bots not read there yet, it is no more certain.
+    await shown.now([OFF], { ...back(), discovery: initialState.discovery });
+    expect(count(shown.text(), UNSURE)).toBe(1);
+  });
+
+  it("#7303: read again, one that was made shows with no sentence, and is said as made", async () => {
+    const turned = await show([OFF], page, { loses: true });
+    await turned.press(row(turned, "pip"));
+    await turned.now([PIP], back());
+    expect(row(turned, "pip").props["aria-checked"]).toBe(true);
+    expect(turned.text()).not.toContain(UNSURE);
+    expect(turned.text()).not.toContain(W.failed);
+    expect(turned.said).toEqual([UNSURE, "Mac access on"]);
+    await act(() => tree!.unmount());
+    const chosen = await show([PIP], page, { loses: true });
+    await chosen.press(chosen.choice("Pip")[1]);
+    await chosen.now([LOOKS], back());
+    expect(chosen.chosen("Pip")).toEqual(["View only"]);
+    expect(chosen.text()).not.toContain(UNSURE);
+    expect(chosen.said).toEqual([UNSURE, "View only"]);
+  });
+
+  it("#7303: one the engine told of before its answer was lost is so at once", async () => {
+    const shown = await show([OFF], page, { loses: true });
+    await shown.press(row(shown, "pip"));
+    await shown.now([PIP], away());
+    expect(shown.text()).not.toContain(UNSURE);
+    expect(shown.said).toEqual([UNSURE, "Mac access on"]);
+  });
+
+  it("#7303: read again, one that wasn't made says so, until the access is another", async () => {
+    const shown = await show([PIP], page, { loses: true });
+    await shown.press(shown.choice("Pip")[1]);
+    await shown.now([PIP], back());
+    expect(count(shown.text(), W.failed)).toBe(1);
+    expect(shown.text()).not.toContain(UNSURE);
+    expect(shown.said).toEqual([UNSURE, W.failed]);
+    await shown.now([LOOKS]);
+    expect(shown.text()).not.toContain(W.failed);
+  });
+
+  it("#7303: another engine's bot of the same id says nothing of it", async () => {
+    const shown = await show([OFF], page, { loses: true });
+    await shown.press(row(shown, "pip"));
+    await shown.now([PIP], back("engine-2"));
+    expect(shown.text()).not.toContain(UNSURE);
+    expect(shown.text()).not.toContain(W.failed);
+    expect(shown.said).toEqual([UNSURE]);
+  });
+
+  it("#7303: a refusal is still one at once, and goes with a change made elsewhere", async () => {
+    const shown = await show([OFF], page, { refuses: true });
+    await shown.press(row(shown, "pip"));
+    expect(shown.said).toEqual([W.failed]);
+    await shown.now([PIP]);
+    expect(shown.text()).not.toContain(W.failed);
+  });
+
+  it("#7303: Allowed without asking says it the same way, and the bot goes once it is so", async () => {
+    const allowed = (state: ClawtrateState, said: string[]) =>
+      createElement(AllowedSection, {
+        ...{ bots: state.bots, onClose: () => {}, announce: (text: string) => said.push(text) },
+      });
+    const Page = ({ said }: { said: string[] }) => allowed(useClawtrateState(), said);
+    const shown = await show([PIP], (_, said) => createElement(Page, { said }), { loses: true });
+    const [remove] = shown.find(
+      (node) =>
+        node.type === "button" && String(node.props["aria-label"]).startsWith("Remove from Pip"),
+    );
+    await shown.press(remove);
+    expect(count(shown.text(), UNSURE)).toBe(1);
+    await shown.now([OFF], back());
+    expect(shown.text()).not.toContain("Pip");
+    expect(shown.said).toEqual([UNSURE, "Mac access off"]);
+  });
+});
+
 describe("#4657: the choice in a bot's own settings", () => {
   const settings = (state: ClawtrateState, said: string[]) =>
     createElement(BotSettingsWithUsage, {
@@ -280,6 +397,19 @@ describe("#4657: the choice in a bot's own settings", () => {
     expect(shown.sent).toMatchObject([{ type: "setBotMacLevel", botId: "pip", level: "view" }]);
     expect(shown.text()).toContain(W.failed);
     expect(shown.said).toEqual([W.failed]);
+  });
+
+  it("#7303: an answer lost there says it isn't certain, on the switch and on the choice", async () => {
+    const shown = await drawn({}, { loses: true });
+    await shown.press(shown.choice("Pip")[1]);
+    expect(count(shown.text(), UNSURE)).toBe(1);
+    const [turn] = shown.find((node) => node.props["data-testid"] === "bot-computer-switch");
+    await shown.press(turn);
+    expect(count(shown.text(), UNSURE)).toBe(1);
+    expect(shown.text()).not.toContain(W.failed);
+    await shown.now([{ ...PIP, canUseMac: false }], back());
+    expect(shown.text()).not.toContain(UNSURE);
+    expect(shown.said).toEqual([UNSURE, UNSURE, "Mac access off"]);
   });
 
   it("#4657: an engine that names no level gets no choice there", async () => {

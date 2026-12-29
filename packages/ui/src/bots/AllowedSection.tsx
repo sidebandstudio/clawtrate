@@ -11,6 +11,7 @@ import { homeInside } from "../computer-title.ts";
 import { availableMac, machineName } from "../format.ts";
 import { sameShown, screenStamp, shownStamp } from "../stamp.ts";
 import { AllowedList, KeptList } from "./AllowedList.tsx";
+import { useMacChange } from "./mac-change.ts";
 import {
   ALLOWED_NONE,
   allowedDecides,
@@ -52,6 +53,11 @@ export function AllowedSection({
   const { gatewayId, target, connectedAt } = connection;
   const here = useCallback((botId: string) => `${gatewayId} ${botId}`, [gatewayId]);
   const [error, setError] = useState<{ bot: string; text: string } | null>(null);
+  const macChange = useMacChange(
+    bots,
+    availableMac(connection) ?? machineName(connection),
+    announce,
+  );
 
   // By bot: null where it can't be told what was kept, as on an engine from before.
   const [kept, setKept] = useState<Readonly<Record<string, KeptRules | null>>>({});
@@ -119,7 +125,9 @@ export function AllowedSection({
     pressed.current = at === -1 ? null : { button: removes()[at]!, at };
     setBusy(true);
     setError(null);
-    screenStamp(bridge, shownStamp(connection))
+    macChange.clear();
+    const shown = shownStamp(connection);
+    screenStamp(bridge, shown)
       .then((stamp) => bridge.invoke({ ...change, botId: bot.id, stamp } satisfies BridgeCommand))
       .then(
         (left) => {
@@ -131,14 +139,13 @@ export function AllowedSection({
           // connection it isn't asked: coming back reads it again.
           if (change.type === "removeKeptRule" && stillHere()) await readKept(bot.id);
           if (pressed.current) pressed.current.refused = true;
+          if (change.type === "setBotComputer")
+            return macChange.refused(bot, { canUseMac: false }, failure, shown, () =>
+              announce(said),
+            );
           setError({
             bot: here(bot.id),
-            text:
-              change.type === "setBotComputer"
-                ? "Couldn't change Mac access."
-                : failure instanceof Error
-                  ? failure.message
-                  : String(failure),
+            text: failure instanceof Error ? failure.message : String(failure),
           });
         },
       )
@@ -155,7 +162,8 @@ export function AllowedSection({
     );
     return { found: found && found.rules.length > 0 ? found : undefined, others };
   };
-  const errorOf = (bot: Bot) => (error?.bot === here(bot.id) ? error.text : undefined);
+  const errorOf = (bot: Bot) =>
+    (error?.bot === here(bot.id) ? error.text : macChange.line(bot.id)) ?? undefined;
   // One whose Remove was refused stays for its error, also with nothing left to list.
   const listed = bots.filter((bot) => {
     const { found, others } = keptBy(bot);

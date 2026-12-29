@@ -296,9 +296,15 @@ export function changeFailed(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   const name = OVER_IPC.exec(text)?.[1] ?? (error instanceof Error ? error.name : "");
   const words = text.replace(OVER_IPC, "");
-  const lost =
-    words === "failed" || /^(?:OutcomeUnknown|Type|Range|Reference|Syntax)Error$/.test(name);
-  return lost || /didn't confirm|Lost the preview host/.test(text) ? ACCESS_WORDS.unknown : words;
+  const fault = words === "failed" || /^(?:Type|Range|Reference|Syntax)Error$/.test(name);
+  return fault || answerLost(error) ? ACCESS_WORDS.unknown : words;
+}
+
+/** The change went, and its answer never came: whether it was made isn't known. */
+export function answerLost(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error);
+  const name = OVER_IPC.exec(text)?.[1] ?? (error instanceof Error ? error.name : "");
+  return name === "OutcomeUnknownError" || /didn't confirm|Lost the preview host/.test(text);
 }
 
 /** What an attempt was, as its row names it. */
