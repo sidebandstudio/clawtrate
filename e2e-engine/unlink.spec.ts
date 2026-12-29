@@ -94,7 +94,7 @@ test("a refused Unlink is said in the task's notices, and the chip stays", async
   await sentWithChip(page, "Cardamom", "Leek bed");
   await page.getByRole("button", { name: "Unlink Leek bed" }).click();
   const notice = page.locator(".composer").getByRole("alert");
-  await expect(notice).toContainText("Couldn't unlink this thread.");
+  await expect(notice).toContainText("Couldn't unlink this chat.");
   await expect(notice).toContainText("That message doesn't link that thread.");
   await expect(sentChip(page, "Leek bed")).not.toHaveAttribute("data-state");
   await expect(page.getByRole("button", { name: "Unlink Leek bed" })).toBeVisible();

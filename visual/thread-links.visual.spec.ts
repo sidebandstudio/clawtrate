@@ -6,6 +6,7 @@
 // and packages/ui/test/menu-rows.test.ts.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import { onEngine } from "./link-chips-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -123,10 +124,63 @@ const openChat = (page: Page) => openFixture(page, `scene=composer&${OTTO_DISK}&
 async function mention(page: Page, query: string, title: string) {
   await page.keyboard.type(`@${query}`);
   const option = page.getByRole("option").filter({ hasText: title });
-  await expect(option.locator(".composer-menu-tag")).toHaveText("Task");
+  await expect(option.locator(".composer-menu-tag")).toHaveText("Chat");
   await expect(option).toContainText("Otto");
   await page.keyboard.press("Enter");
 }
+
+test.describe("a chat's link pasted into the message box", () => {
+  test.use({ ...contextFor(WIDE), permissions: ["clipboard-read", "clipboard-write"] });
+  const paste = async (page: Page, text: string) => {
+    await page.evaluate((words) => navigator.clipboard.writeText(words), text);
+    await field(page).press("ControlOrMeta+V");
+  };
+
+  test("#7261: alone it is the chat's chip; Undo gives the text back, and Redo the chip", async ({
+    page,
+  }) => {
+    await openChat(page);
+    await onEngine(page);
+    const chip = page.getByTestId("thread-chip");
+    const offer = page.getByTestId("link-offer");
+    const link = `[Weekly backup check](clawtrate://thread/${gateway}/agent:otto:backup-check)`;
+    await field(page).click();
+    await page.keyboard.type("What did it find? ");
+    await paste(page, link);
+    await expect(chip).toContainText("Weekly backup check");
+    await expect(field(page)).toHaveValue("What did it find? ");
+    await expect(field(page)).toBeFocused();
+    await field(page).press("ControlOrMeta+Z");
+    await expect(field(page)).toHaveValue(`What did it find? ${link}`);
+    await expect(chip).toHaveCount(0);
+    await expect(offer).toContainText("Link “Weekly backup check” for");
+    await field(page).press("ControlOrMeta+Shift+Z");
+    await expect(field(page)).toHaveValue("What did it find? ");
+    await expect(chip).toHaveCount(1);
+    await expect(offer).toHaveCount(0);
+    // Typed on where the link was.
+    await page.keyboard.type("Today?");
+    await expect(field(page)).toHaveValue("What did it find? Today?");
+  });
+
+  test("#7261: among other words it stays, and the chip is offered by mouse and keyboard", async ({
+    page,
+  }) => {
+    await openChat(page);
+    await onEngine(page);
+    const text = `See [Weekly backup check](clawtrate://thread/${gateway}/agent:otto:backup-check) first`;
+    await field(page).click();
+    await paste(page, text);
+    await expect(field(page)).toHaveValue(text);
+    const link = page.getByTestId("link-offer").getByRole("button", { name: "Link chat" });
+    await link.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("thread-chip")).toContainText("Weekly backup check");
+    await expect(field(page)).toHaveValue(text);
+    await expect(field(page)).toBeFocused();
+    await expect(page.getByTestId("link-offer")).toHaveCount(0);
+  });
+});
 
 test.describe("a thread dragged onto a chat, or chosen from @", () => {
   test.use(contextFor(WIDE));
@@ -276,7 +330,7 @@ test.describe("what the composer keeps of a task: its key", () => {
     expect(await sentTexts(page)).toEqual(["What did it find?"]);
   });
 
-  test("a send reads the draft and the list again after its wait; a task added once it went stays", async ({
+  test("a send reads the list again after its wait and links what was there as Send was pressed; a chat added since stays", async ({
     page,
   }) => {
     // A quote behind a command typed by hand: the send first reads the "/" list, held here, and
@@ -300,6 +354,8 @@ test.describe("what the composer keeps of a task: its key", () => {
     });
     await page.getByTestId("ask-about-this").click();
     await dropData(page, link("Certificate", "agent:otto:cert-renewal"));
+    await dropData(page, link("Weekly backup check", "agent:otto:backup-check"));
+    await expect(page.getByTestId("thread-chip")).toHaveCount(2);
     await field(page).fill("/zz Which is it?");
     await page.evaluate(() => {
       const w = window as unknown as {
@@ -323,9 +379,9 @@ test.describe("what the composer keeps of a task: its key", () => {
         name,
       );
     await page.keyboard.press("Enter");
-    // While the "/" list is read: one task added, and the first one leaves the list.
-    await dropData(page, link("Weekly backup check", "agent:otto:backup-check"));
-    await expect(page.getByTestId("thread-chip")).toHaveCount(2);
+    // While the "/" list is read: one more added, and the first one leaves the list.
+    await dropData(page, link("Router firmware", "agent:otto:router-firmware"));
+    await expect(page.getByTestId("thread-chip")).toHaveCount(3);
     await page.locator(".show-all").click();
     const cert = row(page, "Certificate renewal warning");
     await cert.focus();
@@ -333,9 +389,10 @@ test.describe("what the composer keeps of a task: its key", () => {
     await page.getByRole("menu").getByRole("menuitem", { name: "Settle" }).click();
     await expect(cert).toHaveCount(0);
     await release("lookup");
-    // Once the message has gone, another is added.
-    await expect(page.locator('[data-testid="thread-chip"]:not([data-state])')).toHaveCount(0);
-    await dropData(page, link("Router firmware", "agent:otto:router-firmware"));
+    // The message goes with the one still listed; the one added since waits for the next.
+    await expect(page.locator('[data-testid="thread-chip"]:not([data-state])')).toHaveText([
+      "Router firmware",
+    ]);
     await release("message");
     await expect.poll(() => sentTexts(page)).toHaveLength(1);
     const [text] = await sentTexts(page);
@@ -388,7 +445,7 @@ test.describe("what the composer keeps of a task: its key", () => {
     await openFixture(page, `gateway=on&scene=composer&${OTTO_DISK}&panel=closed`);
     await field(page).click();
     await mention(page, "weekly", "Weekly backup check");
-    const words = "This command doesn't take tasks. Remove the command or the tasks to send it.";
+    const words = "This command doesn't take chats. Remove the command or the chats to send it.";
     // On Send, as a quote's refusal is; or in the notice when the "/" list wasn't read yet.
     const refused = page
       .getByText(words)
@@ -460,7 +517,7 @@ for (const size of [WIDE, PHONE]) {
       await expect(
         page
           .getByRole("option")
-          .filter({ has: page.locator(".composer-menu-tag", { hasText: /^Task$/ }) })
+          .filter({ has: page.locator(".composer-menu-tag", { hasText: /^Chat$/ }) })
           .first(),
       ).toBeVisible();
       await settle(page);
@@ -491,6 +548,26 @@ test.describe("a thread's row held over the chat 1440", () => {
     await expect(page).toHaveScreenshot("thread-drop-dark-1440.png");
     await page.mouse.up();
     await expect(page.getByTestId("thread-chip")).toHaveText("Weekly backup check");
+  });
+
+  test("#7263: the whole chat takes it, says which bot reads it, and a drop on the messages links it", async ({
+    page,
+  }) => {
+    await openChat(page);
+    const messages = page.getByTestId("transcript");
+    const from = (await row(page, "Weekly backup check").boundingBox())!;
+    const to = (await messages.boundingBox())!;
+    const over = page.getByTestId("chat-drop");
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + 120, { steps: 8 });
+    await page.mouse.move(to.x + to.width / 2 + 4, to.y + 120);
+    await expect(over).toHaveText("Let Otto read this chat");
+    await expect(page.getByTestId("file-drop")).toHaveCount(0);
+    await page.mouse.up();
+    await expect(over).toHaveCount(0);
+    await expect(page.getByTestId("thread-chip")).toHaveText("Weekly backup check");
+    await expect(field(page)).toBeFocused();
   });
 });
 
@@ -531,12 +608,12 @@ for (const size of [WIDE, PHONE]) {
       const matches = options(page);
       await expect(matches).toHaveCount(2);
       const labels = await matches.locator(".composer-menu-description").allInnerTexts();
-      expect([...labels].sort()).toEqual(["Otto · Task 1 of 2", "Otto · Task 2 of 2"]);
+      expect([...labels].sort()).toEqual(["Otto · Chat 1 of 2", "Otto · Chat 2 of 2"]);
       await page.keyboard.press("Enter");
       const chip = chipOpens(page);
       await expect(chip.locator(".thread-link-state")).toHaveText(labels[0]!.slice(7));
       await expect(chip.getByText("Open", { exact: true })).toBeVisible();
-      await expect(chip).toHaveAccessibleName(/^Open Weekly backup check, Task [12] of 2$/);
+      await expect(chip).toHaveAccessibleName(/^Open Weekly backup check, Chat [12] of 2$/);
       await chip.click();
       await page.getByTestId("way-back").click();
       await expect(field(page)).toHaveValue("Use ");
@@ -644,7 +721,7 @@ test.describe("looking at a linked task before it is sent", () => {
     await expect(reach).toHaveCount(0);
     await dropData(page, link("Heat pump", "agent:clawtrate-main-bot:heat-pump"));
     await expect(reach).toHaveText(
-      /^Sending this link may let Otto read .+'s task, including later messages\. You can unlink it\.$/,
+      /^Sending this link may let Otto read .+'s chat, including later messages\. You can unlink it\.$/,
     );
     await page.getByRole("button", { name: /^Remove Heat pump/ }).click();
     await expect(reach).toHaveCount(0);

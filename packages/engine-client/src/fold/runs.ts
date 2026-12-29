@@ -493,6 +493,7 @@ export function runOf(
     stopRequestedAt: turn.stopRequested ? (turn.endedAt ?? turn.startedAt ?? turn.createdAt) : null,
     // What a message sent now does: steer this turn, or wait for one of its own.
     ...(turn.status === "running" ? { steerable: turn.canSteer && !turn.stopRequested } : {}),
+    ...(turn.status === "running" && turn.worksOn !== undefined && { filesWait: true as const }),
     // What that Stop did to the runs the turn's messages to other bots started, as the record says.
     ...(turn.handoffs?.length
       ? { handoffs: turn.handoffs.map(({ taskId, botId, stop }) => ({ taskId, botId, stop })) }

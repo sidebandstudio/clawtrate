@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { PageSurface } from "../work/InteractivePage.tsx";
 import { pageResult } from "../work/page-values.ts";
+import { onEntryCopy } from "./entry-copy.ts";
 import { drawApp, openAlready, openApp, type OpenApp } from "./open-apps.ts";
 import "./surface.css";
 
@@ -89,6 +90,7 @@ function Surface({ app, trial, height, onHeight, onUnsaved }: SurfaceProps) {
           name={app.name}
           source={running.sources.get(shown.n)!.source}
           session={running.session}
+          atRisk={running.atRisk}
           canUndo={app.saved && canUndo}
           onUnsaved={onUnsaved}
           {...(trial === undefined &&
@@ -127,6 +129,7 @@ function Running({
   name,
   source,
   session,
+  atRisk,
   canUndo,
   result,
   height,
@@ -136,6 +139,7 @@ function Running({
   name: string;
   source: string;
   session: AppSession;
+  atRisk: () => number;
   canUndo: boolean;
   result?: string;
   height?: number;
@@ -156,8 +160,10 @@ function Running({
     onUnsaved?.(pending);
     return () => onUnsaved?.(0);
   }, [onUnsaved, pending]);
-  const waiting = !connected && why === null;
-  const count = unsaved === 1 ? "1 entry" : `${unsaved} entries`;
+  const lost = useSyncExternalStore(onEntryCopy, atRisk, atRisk);
+  const waiting = !lost && !connected && why === null;
+  const total = lost ? Math.max(lost, pending) : unsaved;
+  const count = total === 1 ? "1 entry" : `${total} entries`;
   const line = waiting ? `${count} waiting` : `${count} not saved`;
   if (status === "closed")
     return (
@@ -179,22 +185,33 @@ function Running({
           onHeight={(next) => onHeight?.(next)}
         />
       </div>
-      {unsaved > 0 ? (
+      {total > 0 ? (
         <div className="app-surface-bar" role="group" aria-label={line}>
-          <p role="status">
+          <p role={lost ? "alert" : "status"}>
             <b>{line}</b>
+            {lost > 0 && (
+              <span>
+                {lost < total
+                  ? `Quitting now will lose ${lost === 1 ? "1 entry" : `${lost} entries`}.`
+                  : lost === 1
+                    ? "Quitting now will lose this entry."
+                    : "Quitting now will lose these entries."}
+              </span>
+            )}
             {(why || waiting) && <span>{why ?? "Saves when you’re back online"}</span>}
           </p>
-          <button
-            type="button"
-            className="button"
-            data-variant="quiet"
-            data-size="sm"
-            onClick={() => session.discard()}
-          >
-            Discard
-          </button>
-          {connected && state.canRetry && (
+          {unsaved > 0 && (
+            <button
+              type="button"
+              className="button"
+              data-variant="quiet"
+              data-size="sm"
+              onClick={() => session.discard()}
+            >
+              Discard
+            </button>
+          )}
+          {connected && unsaved > 0 && state.canRetry && (
             <button
               type="button"
               className="button"
