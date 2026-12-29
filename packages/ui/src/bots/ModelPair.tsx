@@ -16,6 +16,7 @@ import {
   type WorkMachine,
 } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState } from "react";
+import { composing } from "../held-keys.ts";
 import { useBridge } from "../bridge.tsx";
 import { machineName } from "../format.ts";
 import { Select, type SelectRow } from "./parts.tsx";
@@ -433,6 +434,7 @@ export function ModelPair({
                 setTypedError(null);
               }}
               onKeyDown={(event) => {
+                if (composing(event)) return;
                 if (event.key === "Enter") {
                   event.preventDefault();
                   takeTyped();
