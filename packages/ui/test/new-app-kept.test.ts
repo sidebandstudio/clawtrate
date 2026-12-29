@@ -203,6 +203,7 @@ async function start(first = "e1", answer: () => Promise<unknown> = async () => 
       apps: AppSummary[],
       first: "present" | "ended" | "removed" | "replaced" = "present",
       levels: AppAccess[] = [],
+      connection: Partial<ClawtrateState["connection"]> = {},
     ) {
       await act(async () => {
         access = levels;
@@ -212,6 +213,7 @@ async function start(first = "e1", answer: () => Promise<unknown> = async () => 
           ...state,
           apps,
           botHomeId: id,
+          connection: { ...state.connection, ...connection },
           botHomes: homes.map((home) => ({
             id: home,
             name: home,
@@ -399,6 +401,30 @@ it.each(["removed", "ended", "replaced"] as const)(
     expect(window.page("garden")).toBeUndefined();
   },
 );
+
+it("#7959: the computer alone cannot replace a form before it confirms the pairing", async () => {
+  const window = await start();
+  const garden = sample("garden");
+  const pairing = { pairingId: "first" };
+  await window.switchHome("studio", [garden], "present", [], pairing);
+  await window.openApps("garden");
+  await act(async () =>
+    (window.page("garden")!.props.onChange as (event: object) => void)({
+      target: { value: "tomatoes" },
+    }),
+  );
+  await window.switchHome("desk", []);
+  // No library yet, then the engine id but no pairing id.
+  await window.switchHome("studio", [], "present", [], { status: "reconnecting", gatewayId: null });
+  expect(window.page("garden")?.props.value).toBe("tomatoes");
+  await window.switchHome("studio", [garden]);
+  await window.openApps("garden");
+  expect(window.page("garden")?.props.value).toBe("tomatoes");
+  await window.switchHome("studio", [garden], "present", [], pairing);
+  expect(window.page("garden")?.props.value).toBe("tomatoes");
+  await window.switchHome("studio", [garden], "present", [], { ...pairing, gatewayId: "new" });
+  expect(window.page("garden")?.props.value).not.toBe("tomatoes");
+});
 
 it.each(["deleted", "given less access"])(
   "#7959: on return the edited form goes if the app was %s",

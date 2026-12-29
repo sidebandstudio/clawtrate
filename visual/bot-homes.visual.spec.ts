@@ -220,20 +220,17 @@ const pairStudio = (page: Page, id: string) =>
     (window as unknown as Fixture).studioPairing = id;
   }, id);
 
-for (const from of ["Search", "the sidebar"]) {
-  test(`#7959: switching computers from ${from} keeps an unfinished app form only for its pairing`, async ({
-    page,
-  }) => {
-    await homes(page, "&apps=some&updates=ready");
-    await pairStudio(page, "first");
-    // Neither the form nor its app saves the text. Only the frame can keep it.
-    await page.evaluate(() => {
-      const fixture = (window as unknown as Fixture).clawtrateFixture;
-      const { invoke } = fixture;
-      fixture.invoke = async (command) => {
-        const answer = await invoke(command);
-        if (command.type !== "readAppSource" || command.appId !== "app-shopping") return answer;
-        const source = `<label>Item<input id="item"></label><button id="add">Add</button>
+async function editGroceries(page: Page) {
+  await homes(page, "&apps=some&updates=ready");
+  await pairStudio(page, "first");
+  // Neither the form nor its app saves the text. Only the frame can keep it.
+  await page.evaluate(() => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    const { invoke } = fixture;
+    fixture.invoke = async (command) => {
+      const answer = await invoke(command);
+      if (command.type !== "readAppSource" || command.appId !== "app-shopping") return answer;
+      const source = `<label>Item<input id="item"></label><button id="add">Add</button>
           <script>
             const item = document.getElementById("item");
             document.getElementById("add").addEventListener("click", async () => {
@@ -241,18 +238,38 @@ for (const from of ["Search", "the sidebar"]) {
               item.value = "";
             });
           </script>`;
-        return { ...(answer as object), source };
-      };
-    });
-    const groceries = page.locator(".rail-apps").getByRole("button", { name: "Groceries" });
-    const field = page.getByTestId("app-surface").frameLocator("iframe").getByLabel("Item");
-    const back = async () => {
-      await otto(page, "Studio").click();
-      await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Otto, Studio/);
-      await groceries.click();
+      return { ...(answer as object), source };
     };
-    await back();
-    await field.fill("Green beans");
+  });
+  const groceries = page.locator(".rail-apps").getByRole("button", { name: "Groceries" });
+  const field = page.getByTestId("app-surface").frameLocator("iframe").getByLabel("Item");
+  const back = async () => {
+    await otto(page, "Studio").click();
+    await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Otto, Studio/);
+    await groceries.click();
+  };
+  await back();
+  await field.fill("Green beans");
+  return { groceries, field, back };
+}
+
+async function addOnceInStudio(page: Page) {
+  const field = page.getByTestId("app-surface").frameLocator("iframe").getByLabel("Item");
+  await page.getByTestId("app-surface").frameLocator("iframe").getByText("Add").click();
+  await expect(field).toHaveValue("");
+  const writes = await page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.sent.filter((c) => c.type === "writeApp"),
+  );
+  expect(writes).toMatchObject([
+    { stamp: { gatewayId: "studio-engine" }, ops: [{ values: { name: "Green beans" } }] },
+  ]);
+}
+
+for (const from of ["Search", "the sidebar"]) {
+  test(`#7959: switching computers from ${from} keeps an unfinished app form only for its pairing`, async ({
+    page,
+  }) => {
+    const { field, back } = await editGroceries(page);
     if (from === "Search") {
       await page.locator(".rail-top").getByRole("button", { name: "Search", exact: true }).click();
       await page.getByRole("combobox", { name: "Search" }).fill("Otto");
@@ -280,14 +297,7 @@ for (const from of ["Search", "the sidebar"]) {
       return sent.slice(left + 1, returned).filter((c) => "appId" in c);
     });
     expect(sentAway).toEqual([]);
-    await page.getByTestId("app-surface").frameLocator("iframe").getByText("Add").click();
-    await expect(field).toHaveValue("");
-    const writes = await page.evaluate(() =>
-      (window as unknown as Fixture).clawtrateFixture.sent.filter((c) => c.type === "writeApp"),
-    );
-    expect(writes).toMatchObject([
-      { stamp: { gatewayId: "studio-engine" }, ops: [{ values: { name: "Green beans" } }] },
-    ]);
+    await addOnceInStudio(page);
 
     await field.fill("Sweet peas");
     await otto(page, "This Mac").click();
@@ -295,6 +305,65 @@ for (const from of ["Search", "the sidebar"]) {
     await pairStudio(page, "replacement");
     await back();
     await expect(field).toHaveValue("");
+  });
+}
+
+for (const pairing of ["first", "replacement"]) {
+  test(`#7959: returning to a sleeping computer keeps the form until its ${pairing} pairing connects`, async ({
+    page,
+  }) => {
+    const { groceries, field } = await editGroceries(page);
+    await otto(page, "This Mac").click();
+    await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Otto, This Mac/);
+    await page.evaluate(() => {
+      (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+        ...state,
+        botHomes: state.botHomes!.map((home) =>
+          home.id === "studio" ? { ...home, connected: false } : home,
+        ),
+      }));
+    });
+    await expect(page.getByRole("button", { name: "Retry Studio" })).toBeVisible();
+
+    // The host selects Studio before its connection has come back.
+    await page.evaluate(() => {
+      (window as unknown as Fixture).clawtrateFixture.setState((state) => {
+        const connection = { ...state.connection };
+        delete connection.pairingId;
+        return {
+          ...state,
+          botHomeId: "studio",
+          botHomes: state.botHomes!.map((home) => ({ ...home, current: home.id === "studio" })),
+          connection: {
+            ...connection,
+            computer: "Studio",
+            status: "reconnecting",
+            gatewayId: null,
+          },
+          discovery: { ...state.discovery, botsRead: null, tasksRead: null },
+        };
+      });
+    });
+    await expect(page.locator(".a-place")).toHaveCount(1);
+    await groceries.click();
+    const offline = page.getByTestId("app-surface").getByText("Not connected");
+    await expect(offline).toBeVisible();
+    await expect(field).toBeVisible();
+    await expect(field).toHaveValue("Green beans");
+
+    await pairStudio(page, pairing);
+    await page.evaluate(async () => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      await fixture.send({ type: "retryBotHome", homeId: "studio" });
+      await fixture.invoke({ type: "useBotHome", homeId: "studio" });
+    });
+    await expect(offline).toHaveCount(0);
+    if (pairing === "first") {
+      await expect(field).toHaveValue("Green beans");
+      await addOnceInStudio(page);
+    } else {
+      await expect(field).toHaveValue("");
+    }
   });
 }
 
