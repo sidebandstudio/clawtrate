@@ -48,6 +48,9 @@ export const widgetView = (db: DatabaseSync) => ({
     ).get(id)!;
     return MAX_WIDGETS_CHARS - Number(row.used) - 2;
   },
+  hasWidgetsFor(botId: string) {
+    return stmt(db, "SELECT 1 FROM widgets WHERE bot_id = ?").get(botId) !== undefined;
+  },
   hasWidget(id: string) {
     return stmt(db, `SELECT 1 ${VISIBLE} AND w.id = ?`).get(id) !== undefined;
   },
