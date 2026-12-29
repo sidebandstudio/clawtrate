@@ -168,10 +168,12 @@ describe("#7457: a widget a bot designed", () => {
       type: "button",
       text: "Swap it",
       say: "Swap soup",
+      icon: "repeat",
       symbol: "arrow.trianglehead.2.clockwise",
     });
     expect(() => shown("small")).toThrow("is for medium and large");
     expect(() => shown("medium", { ...button, say: " " })).toThrow("needs words on it");
+    expect(() => shown("medium", { ...button, say: "{dish} ".repeat(50) })).toThrow("over 200");
   });
 
   it("refuses a value of the wrong kind in words, and never shows a hole", () => {
