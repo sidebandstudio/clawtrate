@@ -362,28 +362,44 @@ export function readNotificationFile(text: string | null): NotificationSettings 
   } catch {
     return settings;
   }
-  const { enabled, off, offSavedAt, quiet, quietSaid, tasks, until, offFrom, offFor } = (value ??
-    {}) as Record<string, unknown>;
+  const {
+    enabled,
+    off,
+    offCreatedAt,
+    offSavedAt,
+    quiet,
+    quietSaid,
+    tasks,
+    until,
+    offFrom,
+    offFor,
+  } = (value ?? {}) as Record<string, unknown>;
   const forAWhile: OffForAWhile = { device: parseEnd(until), bots: [], tasks: [] };
   const saved = parseEnd(offSavedAt);
   if (saved !== null) settings.offSavedAt = saved;
   const from = parseEnd(offFrom);
   if (forAWhile.device !== null && from !== null) settings.offFrom = from;
   if (typeof enabled === "boolean") settings.enabled = enabled;
-  if (Array.isArray(off))
-    for (const raw of off) {
-      const id = parseBotKey(raw);
-      if (id !== null && !settings.off.includes(id) && settings.off.length < MAX_NOTIFICATIONS_OFF)
-        settings.off.push(id);
-    }
-  if (Array.isArray(offFor))
-    for (const raw of offFor) {
-      const { bot, until } = (raw ?? {}) as Record<string, unknown>;
-      const [id, end] = [parseBotKey(bot), parseEnd(until)];
-      if (id === null || end === null || forAWhile.bots.some((each) => each.id === id)) continue;
-      if (settings.off.length + forAWhile.bots.length < MAX_NOTIFICATIONS_OFF)
-        forAWhile.bots.push({ id, until: end });
-    }
+  // Creation times run alongside off, then offFor. Count even a bad entry in its original
+  // position so dropping it cannot transfer its time to another bot.
+  const switches = Array.isArray(off) ? off : [];
+  const pauses = Array.isArray(offFor) ? offFor : [];
+  const times =
+    Array.isArray(offCreatedAt) && offCreatedAt.length === switches.length + pauses.length
+      ? offCreatedAt
+      : [];
+  for (const [index, raw] of switches.entries()) {
+    const id = parseBotKey(raw, times[index]);
+    if (id !== null && !settings.off.includes(id) && settings.off.length < MAX_NOTIFICATIONS_OFF)
+      settings.off.push(id);
+  }
+  for (const [index, raw] of pauses.entries()) {
+    const { bot, until } = (raw ?? {}) as Record<string, unknown>;
+    const [id, end] = [parseBotKey(bot, times[switches.length + index]), parseEnd(until)];
+    if (id === null || end === null || forAWhile.bots.some((each) => each.id === id)) continue;
+    if (settings.off.length + forAWhile.bots.length < MAX_NOTIFICATIONS_OFF)
+      forAWhile.bots.push({ id, until: end });
+  }
   if (typeof quiet === "object" && quiet !== null) {
     const { on, from, to } = quiet as { on?: unknown; from?: unknown; to?: unknown };
     settings.quiet = {
@@ -416,15 +432,12 @@ const switchId = (id: string, bots: NoticeState["bots"]) => {
 };
 const withoutTime = (key: string) => key.split("@", 1)[0]!;
 
-/** A saved switch can also have a home prefix and the bot's creation time in milliseconds. */
-const parseBotKey = (raw: unknown): string | null => {
-  if (typeof raw !== "string") return null;
-  const bot = raw.replace(/^[a-f0-9]{32}:/, "");
-  const id = withoutTime(bot);
-  if (!parseBotId(id)) return null;
-  if (bot === id) return raw;
-  const made = bot.slice(id.length + 1);
-  return /^(0|[1-9]\d{0,15})$/.test(made) && Number.isSafeInteger(Number(made)) ? raw : null;
+/** Only the host uses @time. Released apps reject a saved id with that suffix. */
+const parseBotKey = (raw: unknown, made: unknown): string | null => {
+  if (typeof raw !== "string" || !parseBotId(raw.replace(/^[a-f0-9]{32}:/, ""))) return null;
+  return typeof made === "number" && Number.isSafeInteger(made) && made >= 0
+    ? `${raw}@${made}`
+    : raw;
 };
 
 /** How many tasks the file has an entry for: one with a setting and an end has one. */
@@ -444,9 +457,14 @@ export function notificationFileText(settings: NotificationSettings): string {
     key: taskKey,
     session: sessionId,
   });
+  const times = [...settings.off, ...bots.map(({ id }) => id)].map((key) => {
+    const made = key.split("@")[1];
+    return made === undefined ? null : Number(made);
+  });
   return JSON.stringify({
     enabled: settings.enabled,
-    off: settings.off,
+    off: settings.off.map(withoutTime),
+    ...(times.some((made) => made !== null) && { offCreatedAt: times }),
     offSavedAt: settings.offSavedAt,
     quiet: settings.quiet,
     ...(settings.quiet.on && settings.quietSaid !== undefined && { quietSaid: settings.quietSaid }),
@@ -461,7 +479,9 @@ export function notificationFileText(settings: NotificationSettings): string {
     ],
     ...(device !== null && { until: device }),
     ...(device !== null && settings.offFrom !== undefined && { offFrom: settings.offFrom }),
-    ...(bots.length > 0 && { offFor: bots.map(({ id, until }) => ({ bot: id, until })) }),
+    ...(bots.length > 0 && {
+      offFor: bots.map(({ id, until }) => ({ bot: withoutTime(id), until })),
+    }),
   });
 }
 

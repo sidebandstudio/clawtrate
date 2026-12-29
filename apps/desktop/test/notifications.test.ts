@@ -326,6 +326,47 @@ it("#3721: a background approval opens only its own home even when the same bot 
   expect(app.notifications.take()).toBeNull();
 });
 
+it("#7391: a return to the older app reads both bot switches and pauses under their original ids", () => {
+  const home = "a".repeat(32) + ":";
+  const away = "b".repeat(32) + ":";
+  const until = CLOCK + 60 * 60 * 1000;
+  const file = fileOf([home + "marlow@10", away + "pip"], {
+    offSavedAt: CLOCK,
+    forAWhile: {
+      device: null,
+      tasks: [],
+      bots: [
+        { id: home + "pip@20", until },
+        { id: away + "marlow", until },
+      ],
+    },
+  });
+  // Only these fields reach a bot in the released reader. An @ in either id loses that choice.
+  const { off, offFor } = JSON.parse(file);
+  expect(off).toEqual([home + "marlow", away + "pip"]);
+  expect(offFor).toEqual([
+    { bot: home + "pip", until },
+    { bot: away + "marlow", until },
+  ]);
+  expect(readNotificationFile(file)).toMatchObject({
+    off: [home + "marlow@10", away + "pip"],
+    offSavedAt: CLOCK,
+    forAWhile: {
+      bots: [
+        { id: home + "pip@20", until },
+        { id: away + "marlow", until },
+      ],
+    },
+  });
+  // A write by the old app leaves the original choices for adoption on the next list.
+  const rewritten = readNotificationFile(JSON.stringify({ off, offFor }));
+  expect(rewritten.off).toEqual(off);
+  expect(rewritten.forAWhile?.bots).toEqual([
+    { id: home + "pip", until },
+    { id: away + "marlow", until },
+  ]);
+});
+
 it("#7391: a new bot starts with notifications on even if its old id was muted", async () => {
   const key = "agent:marlow:a";
   const home = "a".repeat(32);
