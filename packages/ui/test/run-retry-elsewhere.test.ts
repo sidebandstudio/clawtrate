@@ -141,7 +141,11 @@ async function failed(
     ...then,
   ];
   const codex = scripted(place === "here" ? fails : [ANSWER]);
-  const opencode = scripted([ANSWER]);
+  // A bot goes to OpenCode only once that has a model for it: it starts on this one (#5968).
+  const model = { id: "made-up/model", name: "Made up", isDefault: true, efforts: [], fast: false };
+  const opencode = Object.assign(scripted([ANSWER]), {
+    look: async () => ({ ...(await SIGNED_IN()), models: [model] }),
+  });
   const agents = new Map([
     ["codex", codex],
     ["opencode", opencode],
@@ -200,7 +204,7 @@ async function failed(
   const move = async (to: Move, late = false) => {
     if (late) me.hold.when = (frame) => frame.t === "shell";
     await act(async () => {
-      await MOVES[to]({ owner, botId, work, mill, barn });
+      await MOVES[to]({ botId, work, mill, barn });
       await owner.client.command("bot.rename", { botId, name: "Moved" });
       if (!late) await until(me.client, ({ bots }) => bots.some((each) => each.name === "Moved"));
     });
@@ -209,7 +213,6 @@ async function failed(
 }
 
 type Moved = {
-  owner: Awaited<ReturnType<typeof peer>>;
   botId: string;
   work: string;
   mill: Awaited<ReturnType<typeof otherComputer>>;
@@ -218,11 +221,7 @@ type Moved = {
 const MOVES = {
   "another plan on the engine's computer": ({ mill, botId, work }: Moved) => mill.back(botId, work),
   "the engine's computer, on its default": ({ mill, botId }: Moved) => mill.back(botId, "codex"),
-  async "OpenCode on the engine's computer"({ owner, mill, botId }: Moved) {
-    await mill.back(botId, "opencode");
-    // It runs only on a model the person chose.
-    await owner.client.command("bot.update", { botId, model: "made-up/model" });
-  },
+  "OpenCode on the engine's computer": ({ mill, botId }: Moved) => mill.back(botId, "opencode"),
   "another computer": ({ barn, botId }: Moved) => barn.move(botId),
   "the first computer": ({ mill, botId }: Moved) => mill.move(botId),
 };
