@@ -398,7 +398,7 @@ export function QuoteNavigation({
   askEarlier: (source: "quote") => boolean;
   /** A quote's original is to be found: every message is drawn. */
   onOpen: () => void;
-  /** How many times Jump to latest was pressed. */
+  /** Jumps to the latest message in this window, including a send from its composer. */
   jumps: number;
 }) {
   const [pending, setPending] = useState<QuoteJump | null>(null);
@@ -413,11 +413,11 @@ export function QuoteNavigation({
   // The newest action wins (#3401): Jump to latest, a send or the reader's own scrolling drops a
   // quote still waiting for its page, with what it would say, light and offer as Back. The page
   // itself still comes.
-  const sent = transcript.outbox.at(-1)?.id;
-  const [seen, setSeen] = useState({ jumps, sent });
-  if (seen.jumps !== jumps || seen.sent !== sent) {
-    setSeen({ jumps, sent });
-    if (pending && (seen.jumps !== jumps || sent !== undefined)) {
+  // The outbox also changes when someone queues a message on another device or window.
+  const [seen, setSeen] = useState(jumps);
+  if (seen !== jumps) {
+    setSeen(jumps);
+    if (pending) {
       setPending(null);
       setStatus(null);
     }
