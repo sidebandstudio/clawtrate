@@ -954,7 +954,12 @@ test("F-192: a routine's menu edits, runs, copies and deletes it; its switch pau
   page,
 }) => {
   const botId = await seedBot(url(), "Hyssop");
-  const made = await seedRoutine(url(), { botId, name: "Hyssop menu", schedule: HOURLY });
+  const made = await seedRoutine(url(), {
+    botId,
+    name: "Hyssop menu",
+    text: "Ask me a question",
+    schedule: HOURLY,
+  });
   await openRoutines(page);
   const main = row(page, made.name).locator(".r-row-main");
   await main.click({ button: "right" });
@@ -973,6 +978,8 @@ test("F-192: a routine's menu edits, runs, copies and deletes it; its switch pau
   await page.getByRole("menuitem", { name: /^Run once now/ }).click();
   await expect.poll(async () => (await runsOf(made.id)).runs.length).toBe(1);
   expect((await readBack(made.id))?.enabled).toBe(false);
+  // The first run changes the row and closes a menu opened on its old version.
+  await expect(row(page, made.name)).toContainText("Waiting for you");
   await main.focus();
   await page.keyboard.press("Shift+F10");
   await page.getByRole("menuitem", { name: "Edit routine" }).click();
