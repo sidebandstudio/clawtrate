@@ -53,6 +53,8 @@ export type DialogSpec = {
   onConfirm: (value: string) => Promise<void>;
   /** Where focus goes when the dialog closes without acting. */
   returnTo: HTMLElement | null;
+  /** The question comes again, as its answer was refused: the keyboard starts on Cancel once more. */
+  again?: boolean;
 };
 
 /**
@@ -79,6 +81,10 @@ export function RailDialog({
     (field ?? dialog?.querySelector<HTMLElement>('[data-role="cancel"]'))?.focus();
     field?.select();
   }, []);
+  useEffect(() => {
+    if (spec.again && error !== null && !busy)
+      ref.current?.querySelector<HTMLElement>('[data-role="cancel"]')?.focus();
+  }, [spec.again, error, busy]);
 
   const cancel = () => {
     if (busy) return;
@@ -110,6 +116,11 @@ export function RailDialog({
       event.preventDefault();
       event.stopPropagation();
       cancel();
+      return;
+    }
+    // One held since the last answer is no answer to what the dialog says now.
+    if (event.key === "Enter" && event.repeat) {
+      event.preventDefault();
       return;
     }
     if (event.key === "Enter" && (event.target as HTMLElement).tagName === "INPUT") {
@@ -200,7 +211,11 @@ export function RailDialog({
             data-variant={spec.confirm.tone === "danger" ? "danger" : "primary"}
             data-role="confirm"
             disabled={busy}
-            onClick={() => void confirm()}
+            onClick={(event) => {
+              // The second click of a double-click was for what stood there at the first.
+              if (event.detail > 1) return;
+              void confirm();
+            }}
           >
             {busy ? "Working…" : spec.confirm.label}
           </button>

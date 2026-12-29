@@ -188,6 +188,7 @@ export const IMPORT_COMMANDS = {
         bots.push({
           source,
           name,
+          ...(typeof bot.namesakeLabel === "string" ? { namesakeLabel: bot.namesakeLabel } : {}),
           ...(typeof bot.model === "string" ? { model: bot.model } : {}),
           skills,
           schedules,

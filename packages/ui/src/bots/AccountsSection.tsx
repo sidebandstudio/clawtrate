@@ -13,6 +13,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { composing } from "../held-keys.ts";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { BackIcon, ChevronIcon, LockIcon } from "../icons.tsx";
@@ -262,6 +263,7 @@ export function useAccountsSection({
                     setLabelError(null);
                   }}
                   onKeyDown={(event) => {
+                    if (composing(event)) return;
                     if (event.key === "Enter") void save();
                     if (event.key === "Escape") {
                       event.preventDefault();

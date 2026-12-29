@@ -94,14 +94,26 @@ async function studio(
     return until(me, (frame) => frame.t === "task.snapshot" && frame.taskId === of);
   };
   const requests = async (of = taskId) => (await record(of)).requests as Frame[];
+  // Following the task gives us the snapshot and every change after it, even on a slow machine.
+  const changed = (of: string, kind: string) =>
+    until(
+      me,
+      (frame) =>
+        frame.t === "task.events" &&
+        frame.taskId === of &&
+        (frame.events as Frame[]).some((event) => event.kind === kind),
+    );
   /** The request that waits, once `count` were made. */
-  const waiting = (count: number, of = taskId) =>
-    vi.waitFor(async () => {
-      const all = await requests(of);
-      expect(all).toHaveLength(count);
-      expect(all.at(-1)).toMatchObject({ status: "open" });
-      return all.at(-1)!;
-    });
+  const waiting = async (count: number, of = taskId) => {
+    let all = await requests(of);
+    while (all.length < count) {
+      await changed(of, "request.changed");
+      all = await requests(of);
+    }
+    expect(all).toHaveLength(count);
+    expect(all.at(-1)).toMatchObject({ status: "open" });
+    return all.at(-1)!;
+  };
   const press = (peer: Peer, request: Frame, answer: Frame) =>
     send(peer, "command", "request.answer", {
       turnId: request.turnId,
@@ -109,12 +121,15 @@ async function studio(
       answer,
     });
   /** What the bot said once its turn ended. */
-  const said = (of = taskId) =>
-    vi.waitFor(async () => {
-      const { turns, messages } = await record(of);
-      expect((turns as Frame[]).some((turn) => turn.status === "running")).toBe(false);
-      return (messages as Frame[]).filter((each) => each.role === "bot").at(-1)?.text;
-    });
+  const said = async (of = taskId) => {
+    let snapshot = await record(of);
+    if ((snapshot.turns as Frame[]).some((turn) => turn.status === "running")) {
+      await changed(of, "turn.ended");
+      snapshot = await record(of);
+    }
+    expect((snapshot.turns as Frame[]).some((turn) => turn.status === "running")).toBe(false);
+    return (snapshot.messages as Frame[]).filter((each) => each.role === "bot").at(-1)?.text;
+  };
   return {
     ...{ me, desk, welcome, join: join_, botId, taskId, record, requests, waiting, press, said },
     begin: (of = taskId) =>
@@ -337,7 +352,7 @@ it.each(SETUPS)(
     await s.begin();
     expect((await s.waiting(1)).action).toMatchObject({ computer: "recording" });
     mac.granted = true;
-    const blocked = await vi.waitFor(() => s.waiting(2), { timeout: 4000 });
+    const blocked = await s.waiting(2);
     expect(blocked.action).toEqual({ kind: "access", macBlocked: block });
     const before = at === "setup" ? ["setup"] : ["setup", "screenshot"];
     expect(mac.did).toEqual(before);
@@ -366,7 +381,7 @@ it.each(SETUPS)(
     await s.begin();
     await s.waiting(1);
     mac.granted = true;
-    const blocked = await vi.waitFor(() => s.waiting(2), { timeout: 4000 });
+    const blocked = await s.waiting(2);
     const before = [...mac.did];
     mac.clear = true;
     await send(s.desk, "command", "turn.stop", { turnId: blocked.turnId });
@@ -394,7 +409,7 @@ it("#6609: a Mac that locks during a later setup, after the bot typed, ends the 
   await s.begin();
   expect((await s.waiting(1)).action).toMatchObject({ computer: "recording" });
   mac.granted = true;
-  expect(await vi.waitFor(() => s.said(), { timeout: 4000 })).toBe(computerWords("studio").locked);
+  expect(await s.said()).toBe(computerWords("studio").locked);
   expect(await s.requests()).toHaveLength(1);
   expect(mac.did).toEqual(["screenshot", "type", "setup"]);
 });
@@ -570,7 +585,8 @@ it("#6630: a click planned on a picture from before another task had the Mac is 
   const click = { action: "click", x: 8, y: 8 };
   const s = await studio(host, true, [{ action: "screenshot" }, click]);
   const other = await s.another();
-  const level = (to: string) => send(s.me, "call", "computer.level", { botId: s.botId, level: to });
+  // The screenshot changes the level while waiting() reads task snapshots on this same socket.
+  const level = (to: string) => s.me.call("computer.level", { botId: s.botId, level: to });
   await level("view");
   // Its level goes up as it looks, so the click asks again, and finds the Mac locked.
   perform.mockImplementationOnce(async () => {

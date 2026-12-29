@@ -20,12 +20,17 @@ export const lastRunFailed = (task: Pick<Task, "status" | "waitsForReset">): boo
   task.status === "failed" || task.waitsForReset === true;
 
 /**
- * Whether its run ends with its engine: one at work, or one still going that waits for approval. A
- * question stays open without its run, so a run that only waits for an answer loses nothing.
+ * A restart ends work, approvals and the chance to give a hidden answer. Ordinary questions
+ * stay open without their run.
  */
-export const endsWithEngine = (task: Pick<Task, "status" | "asking">): boolean =>
+export const endsWithEngine = (
+  task: Pick<Task, "status" | "asking" | "liveHiddenQuestion" | "liveApproval">,
+): boolean =>
   task.status === "running" ||
-  (task.status === "waiting" && task.asking?.live === true && task.asking.kind === "approval");
+  (task.status === "waiting" &&
+    (task.liveHiddenQuestion === true ||
+      task.liveApproval === true ||
+      (task.asking?.live === true && task.asking.kind === "approval")));
 
 /** Whether the task waits for the person: on a request of its run, or with one of these. */
 export const waitsForPerson = (task: Pick<Task, "status" | "serviceWaits">): boolean =>

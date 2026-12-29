@@ -43,7 +43,7 @@ import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
 import { allowedOn, atStart, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { aboutItsMac, macAsk, macScope } from "../needs-you/words.ts";
+import { aboutItsMac, macAllowedLine, macAsk, macScope } from "../needs-you/words.ts";
 import { nameOf, unmarkedAllowWords } from "../others-chat-words.ts";
 import { wasAllowedLine } from "../bots/rule-words.ts";
 import { RoutineSummary } from "../routines/RoutineSummary.tsx";
@@ -51,6 +51,7 @@ import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.ts
 import { hasMacLevel, MAC_LEVEL_WORDS } from "../bots/MacLevel.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
+import { refusalWords } from "../live.ts";
 
 /**
  * A resolved card's fold, kept by the approval's id. The live drawing and the
@@ -262,15 +263,13 @@ function macResult(
   if (reinstallFor !== undefined) {
     if (card.status === "denied") return "Computer use stopped.";
     if (card.status !== "allowed" || macAccess !== "granted") return null;
-    return `Clawtrate is installed on ${machine}. ${reinstallFor} can still ${use} it in every task.`;
+    // It may have been turned off since: what the bot could do then, never that it still can.
+    return `Clawtrate was installed on ${machine} again. ${reinstallFor} could already ${use} it in every task.`;
   }
   if (card.status === "denied")
     return `Access to ${machine} wasn't allowed. To change that, ${askAgain(env, bot)}.`;
   if (card.status !== "allowed") return `${atStart(bot)}'s request to ${use} ${machine} is closed.`;
-  const forTask = card.decision === "allow-once" && card.allowedDecisions.includes("allow-always");
-  const long =
-    card.decision === "allow-always" ? "in every task" : forTask ? "for this task" : "for this run";
-  return `${atStart(bot)} was allowed in Clawtrate to ${use} ${machine} ${long}.`;
+  return macAllowedLine(card, bot, machine);
 }
 
 /** The card with the bot's Mac named as this device knows it (`macAsk`). */
@@ -828,6 +827,8 @@ function PendingApproval({
     (formOpen ? saveButton : alwaysButton).current?.focus();
   }, [formOpen]);
   const phase = decisionPhase(card);
+  /** Why the engine didn't take the last press. It records none on the card, as a gateway does. */
+  const [refused, setRefused] = useState<{ words: string; lost: boolean } | null>(null);
   // The engine takes an allow of such a card from its owner's own app alone: here it only declines.
   const elsewhere = card.ownerOnly === true ? allowedOn(env.connection) : undefined;
   // With several people, or a card for the owner, the engine says whether it takes the yes, and the
@@ -861,6 +862,7 @@ function PendingApproval({
     // The engine's rule: a second decision while one is on its way is only ever a first Deny.
     if (!sendable.has(decision) || decisionRefusal(card, decision) !== null) return;
     setChosen(decision);
+    setRefused(null);
     void env
       .invoke({
         type: "resolveApproval",
@@ -870,7 +872,12 @@ function PendingApproval({
         expiresInDays: decision === "allow-always" && view.form.days ? daysValue : null,
         shownDigest: decision !== "deny" && whole ? whole.digest : null,
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (env.connection.engine !== true) return;
+        const words = refusalWords(error instanceof Error ? error.message : String(error));
+        // The desktop app passes only an error's words, so they say that no answer came.
+        setRefused({ words, lost: /didn't confirm/.test(words) });
+      });
   };
 
   const readWhole = () => {
@@ -949,6 +956,18 @@ function PendingApproval({
       <div className="standing-error" role="alert">
         <b>The gateway refused this decision.</b> {card.error}
         {card.stillOpen ? " The request is still open." : ""}
+      </div>
+    ) : refused !== null ? (
+      <div className="standing-error" role="alert">
+        {refused.lost ? (
+          <>
+            <b>The engine didn't confirm your decision.</b> It may or may not have been applied.
+          </>
+        ) : (
+          <>
+            <b>Couldn't send your decision.</b> {refused.words}
+          </>
+        )}
       </div>
     ) : phase === "unknown" ? (
       <div className="standing-note" role="status">
@@ -1032,7 +1051,7 @@ function PendingApproval({
     </button>
   );
 
-  const failureOrSending = phase !== "choose";
+  const failureOrSending = phase !== "choose" || refused !== null;
   const failed = phase === "unknown" || retrying;
   const formShown = formOpen && view.always;
   // An agent's own reason has no line breaks, and is said to be the bot's: any others are the engine's.
