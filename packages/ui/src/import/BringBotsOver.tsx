@@ -452,7 +452,7 @@ function Choose({
   asks: AskChoice | undefined;
   onAsks: (asks: AskChoice) => void;
   onSetUp: ((agent: EngineAgentKind | null, toggled: string[]) => void) | undefined;
-  onBring: (bots: BringRun["bots"]) => void;
+  onBring: (bots: BringRun["bots"], choice: AskChoice) => void;
 }) {
   // The shell draws the sheet again on each state, as `found` comes from it.
   const state = useBridgeIfAny()?.getState() ?? null;
@@ -753,6 +753,7 @@ function Choose({
                   ...(choice.starts && { starts: { ...choice.starts, permissions } }),
                 };
               }),
+              choiceOf(asking.asks, chosen),
             )
           }
         >
@@ -1424,7 +1425,7 @@ export function BringBotsOver({
         asks={asks}
         onAsks={setAsks}
         onSetUp={onSetUp && ((agent, bots) => onSetUp(agent, { home: choosing.id, bots }))}
-        onBring={(chosen) => {
+        onBring={(chosen, choice) => {
           if (recovery && bridge) {
             const state = bridge.getState();
             const now = state.connection;
@@ -1440,7 +1441,10 @@ export function BringBotsOver({
             )
               return;
           }
-          if (sameEngine()) over.start(choosing.id, choosing.product, chosen, choosing.path);
+          if (sameEngine()) {
+            setAsks(choice);
+            over.start(choosing.id, choosing.product, chosen, choosing.path);
+          }
         }}
       />
     );

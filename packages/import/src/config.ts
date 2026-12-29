@@ -67,7 +67,7 @@ const entryOf = (id: string, value: unknown): AgentEntry => {
     ...pick(value, ["name", "workspace", "agentDir"] as const),
     identity: pick(record(value).identity, ["name", "emoji", "theme", "avatar"] as const),
     ...(model === undefined ? {} : { model }),
-    policy: policyOf(record(value).tools, record(value).sandbox),
+    policy: policyOf(record(value).tools, record(value).sandbox, record(value)),
     isDefault: record(value).default === true,
   };
 };
@@ -142,7 +142,13 @@ export function readConfig(dir: string, skipped: Skipped[]): HomeConfig | undefi
     ...(entries === undefined ? {} : { entries }),
     ...(defaultWorkspace === undefined ? {} : { defaultWorkspace }),
     ...(defaultModel === undefined ? {} : { defaultModel }),
-    policy: policyOf(record(raw).tools, record(agents.defaults).sandbox),
+    policy: policyOf(
+      record(raw).tools,
+      record(agents.defaults).sandbox,
+      record(raw),
+      agents,
+      record(agents.defaults),
+    ),
     explicitOwnership: agents.ownership === "explicit",
     ...(systemAgent === undefined ? {} : { systemAgent }),
     ...(cronStore === undefined ? {} : { cronStore }),

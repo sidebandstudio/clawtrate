@@ -42,6 +42,9 @@ const limitWords = new Map([
   ["allowed", "could only use certain tools"],
   ["denied", "couldn't use some tools"],
   ["sandbox", "ran in a sandbox"],
+  ["someChats", "ran some chats in a sandbox"],
+  ["folderOnly", "could only use files in its folder"],
+  ["included", "may have had limits that Clawtrate couldn't read"],
   ["readOnly", "couldn't change files in its folder"],
   ["noWorkspace", "couldn't reach its folder"],
   ["ask", "asked before commands"],
@@ -59,8 +62,8 @@ export function limitsLine(name: string, limits: string[]): string {
 
 export const BRING_WORDS = {
   limitsStay: "These limits don't come along.",
-  chosenFor: (names: string[]) =>
-    `Chosen because ${new Intl.ListFormat("en").format(names)} had limits.`,
+  chosenFor: (names: string[], possible: boolean) =>
+    `Chosen because ${new Intl.ListFormat("en").format(names)} ${possible ? "may have had" : "had"} limits.`,
   title: "Bring your bots over",
   /** What Search finds it by, each from its first letters on. */
   foundBy: [

@@ -5,6 +5,9 @@ type Limit =
   | "allowed"
   | "denied"
   | "sandbox"
+  | "someChats"
+  | "folderOnly"
+  | "included"
   | "readOnly"
   | "noWorkspace"
   | "ask"
@@ -29,27 +32,38 @@ const profile = (value: unknown): Limit | null | undefined => {
   }
 };
 
-function toolsOf({ allow, deny }: Settings, limits: Set<Limit>, provider = false) {
-  for (const [key, list] of Object.entries({ allow, deny })) {
-    if (list === undefined) continue;
-    if (!Array.isArray(list) || !list.every((item) => typeof item === "string" && item.trim())) {
-      limits.add("unknown");
-      continue;
-    }
-    if (!list.length) continue;
-    if (key === "allow") {
-      if (!list.includes("*"))
-        limits.add(!provider && list.every((tool) => tool === "read") ? "read" : "allowed");
-    } else {
-      if (!provider && list.includes("exec")) limits.add("noCommands");
-      if (provider || list.some((tool) => tool !== "exec")) limits.add("denied");
-    }
+const included = (value: unknown) =>
+  value !== null && typeof value === "object" && Object.hasOwn(value, "$include");
+
+const commands = new Set(["exec", "bash", "group:runtime", "*"]);
+function toolList(list: unknown, allow: boolean, provider = false): Limit[] | undefined {
+  if (list === undefined || included(list)) return undefined;
+  if (!Array.isArray(list) || !list.every((item) => typeof item === "string" && item.trim()))
+    return ["unknown"];
+  if (!list.length) return [];
+  if (allow) {
+    if (list.includes("*")) return [];
+    return [!provider && list.every((tool) => tool === "read") ? "read" : "allowed"];
   }
+  if (provider || !list.some((tool) => commands.has(tool))) return ["denied"];
+  return list.some((tool) => !commands.has(tool)) ? ["noCommands", "denied"] : ["noCommands"];
+}
+
+// Only look for the directive in the settings already read. Never follow it.
+function includesFile(...pending: unknown[]) {
+  while (pending.length) {
+    const value = pending.pop();
+    if (!value || typeof value !== "object") continue;
+    if (included(value)) return true;
+    for (const child of Object.values(value)) pending.push(child);
+  }
+  return false;
 }
 
 /** A missing setting inherits. An explicit unrestricted value clears the default. */
-export function policyOf(tools: unknown, sandbox: unknown) {
+export function policyOf(tools: unknown, sandbox: unknown, ...parents: Settings[]) {
   const limits = new Set<Limit>();
+  if (parents.some(included) || includesFile(tools, sandbox)) limits.add("included");
   const fields = (value: unknown): Settings => {
     if (value && typeof value === "object" && !Array.isArray(value)) return value as Settings;
     if (value !== undefined) limits.add("unknown");
@@ -59,43 +73,58 @@ export function policyOf(tools: unknown, sandbox: unknown) {
     value: unknown,
     choices: Record<string, Limit | null>,
   ): Limit | null | undefined =>
-    value === undefined
+    value === undefined || included(value)
       ? undefined
       : typeof value === "string" && Object.hasOwn(choices, value)
         ? choices[value]
         : "unknown";
 
+  const addTools = ({ allow, deny }: Settings, provider = false) => {
+    for (const kind of toolList(allow, true, provider) ?? []) limits.add(kind);
+    for (const kind of toolList(deny, false, provider) ?? []) limits.add(kind);
+  };
   const all = fields(tools);
-  toolsOf(all, limits);
-  for (const value of Object.values(fields(all.byProvider))) {
+  addTools(all);
+  if (Object.hasOwn(all, "gatewayPolicy")) limits.add("unknown");
+  for (const [key, value] of Object.entries(fields(all.byProvider))) {
+    if (key === "$include") continue;
     const policy = fields(value);
-    if (!("allow" in policy || "deny" in policy || "profile" in policy || "alsoAllow" in policy))
+    if (policy.exec !== undefined) {
+      if (!included(policy.exec) && fields(policy.exec).mode !== "full") limits.add("unknown");
+    } else if (
+      !["allow", "deny", "profile", "alsoAllow", "$include"].some((name) =>
+        Object.hasOwn(policy, name),
+      )
+    ) {
       limits.add("unknown");
+    }
     const kind = profile(policy.profile);
     if (kind) limits.add(kind);
-    toolsOf(policy, limits, true);
+    addTools(policy, true);
   }
-  const inside = fields(all.sandbox).tools;
-  const confined = new Set<Limit>();
-  toolsOf(fields(inside), confined);
+  const inside = fields(fields(all.sandbox).tools);
   const box = fields(sandbox);
+  const folder = fields(all.fs).workspaceOnly;
+  let folderOnly: Limit | null | undefined;
+  if (typeof folder === "boolean") folderOnly = folder ? "folderOnly" : null;
+  else if (folder !== undefined && !included(folder)) folderOnly = "unknown";
   const exec = fields(all.exec);
+  // A saved mode sets both fields. A bot may then replace just one of them.
+  const mode = included(exec.mode) ? undefined : exec.mode;
+  const checks = mode === "ask" || mode === "auto";
+  const security = mode === undefined ? exec.security : checks ? "allowlist" : mode;
+  const ask = mode === undefined ? exec.ask : checks ? "on-miss" : "off";
   return {
     limits,
     profile: profile(all.profile),
-    confined: inside === undefined ? undefined : confined,
-    sandbox: setting(box.mode, { off: null, all: "sandbox", "non-main": "sandbox" }),
+    folder: folderOnly,
+    allow: toolList(inside.allow, true),
+    deny: toolList(inside.deny, false),
+    sandbox: setting(box.mode, { off: null, all: "sandbox", "non-main": "someChats" }),
     access: setting(box.workspaceAccess, { rw: null, ro: "readOnly", none: "noWorkspace" }),
     host: setting(exec.host, { auto: null, gateway: null, node: null, sandbox: "sandbox" }),
-    mode: setting(exec.mode, {
-      full: null,
-      deny: "noCommands",
-      allowlist: "commands",
-      ask: "askSome",
-      auto: "commands",
-    }),
-    ask: setting(exec.ask, { off: null, always: "ask", "on-miss": "askSome" }),
-    security: setting(exec.security, { full: null, deny: "noCommands", allowlist: "commands" }),
+    ask: setting(ask, { off: null, always: "ask", "on-miss": "askSome" }),
+    security: setting(security, { full: null, deny: "noCommands", allowlist: "commands" }),
   };
 }
 
@@ -108,22 +137,28 @@ export function limitsOf(defaults?: Policy, own?: Policy): Limit[] {
   const take = (kind: Limit | null | undefined) => {
     if (kind) limits.add(kind);
   };
-  const value = (key: Exclude<keyof Policy, "limits" | "confined">) =>
+  const value = (key: Exclude<keyof Policy, "limits" | "allow" | "deny">) =>
     own?.[key] === undefined ? defaults?.[key] : own[key];
   take(value("profile"));
+  take(value("folder"));
   const sandbox = value("sandbox");
+  const host = value("host");
   take(sandbox);
-  take(value("host"));
-  if (sandbox !== null || value("host") === "sandbox") {
-    take(value("access"));
-    for (const kind of own?.confined ?? defaults?.confined ?? []) take(kind);
+  take(host);
+  if (sandbox || host === "sandbox") {
+    const access = value("access");
+    take(access === undefined && sandbox !== "unknown" ? "noWorkspace" : access);
+    for (const kind of own?.allow ?? defaults?.allow ?? []) take(kind);
+    for (const kind of own?.deny ?? defaults?.deny ?? []) take(kind);
   }
-  // An agent's saved mode replaces the older pair of command settings, and vice versa.
-  if (own?.mode !== undefined) take(own.mode);
-  else if (own?.ask !== undefined || own?.security !== undefined || defaults?.mode === undefined) {
-    take(value("security"));
-    take(value("ask"));
-  } else take(defaults.mode);
+  const security = value("security");
+  const ask = value("ask");
+  // On a miss only matters with a list. A command outside the list can then be approved.
+  if (security === "commands" && (ask === "askSome" || ask === "ask")) take(ask);
+  else {
+    take(security);
+    if (ask !== "askSome") take(ask);
+  }
   if (limits.has("read")) limits.delete("allowed");
   if (limits.has("noCommands")) {
     limits.delete("commands");

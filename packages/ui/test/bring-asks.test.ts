@@ -75,7 +75,11 @@ const text = (node: Instance | string): string =>
 async function sheet(
   bots: ImportBotPreview[],
   agents: EngineAgent[] = [CLAUDE],
-  { cant = {}, old = false }: { cant?: Record<string, object>; old?: boolean } = {},
+  {
+    cant = {},
+    old = false,
+    refuse = false,
+  }: { cant?: Record<string, object>; old?: boolean; refuse?: boolean } = {},
 ) {
   const starts: Extract<BridgeCommand, { type: "importStart" }>[] = [];
   const state = {
@@ -102,13 +106,14 @@ async function sheet(
         starts.push(command);
         return { importId: String(starts.length) };
       }
-      // Each run is stopped before its last bot.
+      // The second bot is refused or the run stops before it.
       const { bots: sources } = starts.at(-1)!;
       const ended = sources.map((source, at) => ({
         ...{ source, botId: at === 0 ? source : null, came: {}, left: {} },
-        ...(at > 0 && { unfinished: true }),
+        ...(at > 0 &&
+          (refuse ? { refused: "Choose again.", left: { botsRefused: 1 } } : { unfinished: true })),
       }));
-      return { id: "1", status: "stopped", bots: ended };
+      return { id: "1", status: refuse ? "done" : "stopped", bots: ended };
     },
   } as unknown as ClawtrateBridge;
   let now = bots;
@@ -390,4 +395,31 @@ it("#7882: a bot already here and a preview from before limits say nothing about
   expect(at.choice()).toEqual(FREELY);
   expect(at.says()).not.toContain("limits");
   expect(at.says()).not.toContain("could only read");
+});
+
+it.each(["Try again", "Check again"])(
+  "#7882: %s keeps automatic asking when only the unrestricted bot remains",
+  async (action) => {
+    const fern = bot("Fern", { limits: ["folderOnly"] });
+    const scout = bot("Scout");
+    const at = await sheet([fern, scout], [CLAUDE], { refuse: action === "Try again" });
+    await at.click(/^Bring 2/);
+    expect(at.sent()).toEqual(["ask", "ask"]);
+    await at.click(action === "Try again" ? /^Try again$/ : /^Check again$/);
+    await at.look([{ ...fern, before: true, botId: "fern" }, scout]);
+    expect(at.choice()).toEqual(ASKING);
+    await at.click(/^Bring /);
+    expect(at.sent()).toEqual(["ask"]);
+  },
+);
+
+it("#7882: the page distinguishes possible limits from known ones and describes a sandbox for some chats", async () => {
+  const at = await sheet([bot("Fern", { limits: ["included"] })]);
+  expect(at.says()).toContain("Fern may have had limits that Clawtrate couldn't read.");
+  expect(at.choice()).toEqual(ASKING);
+  expect(at.says()).toContain("Chosen because Fern may have had limits.");
+  await at.look([bot("Fern", { limits: ["folderOnly"] })]);
+  expect(at.says()).toContain("Fern could only use files in its folder.");
+  await at.look([bot("Fern", { limits: ["someChats", "askSome"] })]);
+  expect(at.says()).toContain("Fern ran some chats in a sandbox and asked before some commands.");
 });

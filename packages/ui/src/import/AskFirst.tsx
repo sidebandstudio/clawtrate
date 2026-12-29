@@ -64,7 +64,12 @@ export function askingOf(
   const why = tooOld ? `Update Clawtrate on ${where} to use ${ASK_FIRST_LABEL}.` : (cant ?? null);
   const off = unheld || tooOld || (held.length > 0 && notYet.length === held.length);
   const reason =
-    automatic && !off ? BRING_WORDS.chosenFor(limited.map(({ bot }) => bot.name)) : null;
+    automatic && !off
+      ? BRING_WORDS.chosenFor(
+          limited.map(({ bot }) => bot.name),
+          limited.some(({ bot }) => bot.limits?.every((kind) => kind === "included")),
+        )
+      : null;
   return {
     asks,
     showChoice: held.length > 0 || unheld,
