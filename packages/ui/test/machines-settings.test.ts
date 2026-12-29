@@ -593,6 +593,22 @@ const sshHome = (id: string, name: string, connected = true): BotHome => ({
   bots: [],
   tasksByBot: {},
 });
+it("#7437: a temporary computer says when it will disappear and offers to save again", () => {
+  const home: BotHome = { ...sshHome("one", "Studio"), kind: "code" };
+  const machine: Machine = {
+    kind: "code",
+    name: home.name,
+    homeId: home.id,
+    current: false,
+    how: null,
+    state: "connected",
+  };
+  const temporary = page(base, machine, [{ ...home, unsavedPairing: true }]);
+  expect(temporary).toContain("until you quit");
+  expect(temporary).toContain(">Save again<");
+  expect(page(base, machine, [home])).not.toContain(">Save again<");
+});
+
 const hereHome: BotHome = { ...sshHome("here", "this Mac"), kind: "here", current: true };
 
 describe("#3973: several computers over SSH", () => {

@@ -66,6 +66,7 @@ import {
   OtherPhone,
   otherState,
   OTHER_WORDS,
+  SavePairing,
   ownCheck,
   passphraseWords,
   THIS_WINDOW,
@@ -919,6 +920,7 @@ export function MachinePage({
     workMachines = [],
   } = useClawtrateState();
   const homeId = machine.homeId ?? (machine.current ? botHomeId : undefined);
+  const temporary = botHomes?.find((home) => home.id === homeId && home.unsavedPairing);
   const live =
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
@@ -1091,6 +1093,7 @@ export function MachinePage({
   return (
     <div className="settings-cards mh-cards" data-testid="machine-page" onClickCapture={held}>
       {state}
+      {temporary && <SavePairing key={temporary.id} home={temporary} />}
       <ComputerBots machine={machine} />
       {live &&
         isThisMac(machine) &&

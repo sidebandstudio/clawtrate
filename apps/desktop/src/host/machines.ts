@@ -1223,6 +1223,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.engineVersion !== last.engineVersion ||
           home.engineUpdate !== last.engineUpdate ||
           home.ended !== last.ended ||
+          home.unsavedPairing !== last.unsavedPairing ||
           home.replaced !== last.replaced ||
           home.keyFound !== last.keyFound ||
           home.passphrase !== last.passphrase ||
@@ -3378,6 +3379,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       await computers.use(computer);
       await leave();
     },
+    savePairing: (homeId) => computers.savePairing(homeId),
     async forget(homeId) {
       const used = inUse();
       if (homeId !== undefined || used === null) return computers.forget(homeId);
