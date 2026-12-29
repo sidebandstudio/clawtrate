@@ -55,7 +55,7 @@ import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
 import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
-import { draftFiles, Files, filesProblem, useNamedFiles } from "./Files.tsx";
+import { draftFiles, Files, filesProblem, useNamedFiles, type Upload } from "./Files.tsx";
 import { ROUTINE_FILES } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
@@ -334,7 +334,8 @@ export function Editor({
   // sees the files first. It stands for this very draft, here and now (`endsPress`).
   const [pressed, setPressed] = useState<Pressed | "look" | null>(null);
   const pressedOn = JSON.stringify([mode.mode, id, fileChat, gateway, connection.connectedAt]);
-  const [adding, setAdding] = useState(false);
+  const [upload, setUpload] = useState<Upload>(null);
+  const adding = upload !== null && "name" in upload;
   const problemsAt = (at: number, asNew: boolean): Problems => {
     const file = filesProblem(files, asNew);
     return { ...problems(draft, at, engine), ...(file === undefined ? {} : { files: file }) };
@@ -410,6 +411,7 @@ export function Editor({
   };
 
   const submit = (against = accepted, asNew = mode.mode === "new") => {
+    if (adding) return;
     if (asNew && mode.mode === "edit" && !accepted?.canRecreate) return;
     const submittedAt = Date.now();
     setCheckedAt(submittedAt);
@@ -1183,7 +1185,8 @@ export function Editor({
                 readOnly={!canFile}
                 error={filesError}
                 onDraft={setDraft}
-                onAdding={setAdding}
+                upload={upload}
+                onUpload={setUpload}
               />
             )}
             <div className="r-timing">
