@@ -1,6 +1,7 @@
 import type { Bot, ConnectionState, Routine, RoutineChatFile, RoutineFile } from "@clawtrate/core";
 import {
   fullWhen,
+  offsetAt,
   otherZone,
   routineZone,
   scheduleWords,
@@ -242,7 +243,7 @@ export function nextRunWords(routine: Routine, now: number): string {
 }
 
 /** The time zone note below Next run in the routine's detail. */
-export function nextRunZoneWords(routine: Routine, now: number, on?: string): string | null {
+export function nextRunZoneWords(routine: Routine, _now: number, on?: string): string | null {
   const at = routine.nextRunAt;
   if (at === null || !routine.enabled) return null;
   const tz = routineZone(routine.schedule);
@@ -250,7 +251,8 @@ export function nextRunZoneWords(routine: Routine, now: number, on?: string): st
     return routine.schedule.kind === "cron"
       ? `Your time. The schedule itself runs in ${on ?? "the gateway"}'s time zone.`
       : "Your time";
-  return when(at, now, tz) === when(at, now, viewerZone())
+  // Both clocks can say “today 9:00 AM” on opposite sides of the date line.
+  return offsetAt(at, tz) === offsetAt(at, viewerZone())
     ? `${zoneCity(tz)} time`
     : yourTime(at, tz);
 }

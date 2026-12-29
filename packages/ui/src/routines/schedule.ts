@@ -80,7 +80,7 @@ export function partsIn(ms: number, tz: string): Parts {
   };
 }
 
-function offsetAt(at: number, tz: string): number {
+export function offsetAt(at: number, tz: string): number {
   const p = partsIn(at, tz);
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(at / MINUTE) * MINUTE;
 }

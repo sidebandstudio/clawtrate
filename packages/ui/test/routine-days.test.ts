@@ -191,6 +191,7 @@ describe("Tomorrow and Yesterday when the clocks change", () => {
   it("#7241: a plan that resets on Monday isn't said to reset tomorrow on Saturday night", () => {
     livesIn("America/New_York");
     expect(resetWhen(at("2027-03-15T04:15:00Z"), saturdayNight)).toBe("Mar 15");
+    expect(resetWhen(at("2027-03-05T17:00:00Z"), mondayMidnight)).toBe("Mar 5");
     expect(plain(resetWhen(at("2027-03-14T16:00:00Z"), saturdayNight))).toBe(
       "tomorrow at 12:00 PM",
     );
