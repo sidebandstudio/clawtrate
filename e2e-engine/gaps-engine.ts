@@ -408,6 +408,7 @@ async function startRelay(returned: (token: string, call: RelayedCall) => void) 
     }
   };
   const server = createServer((request, response) => {
+    response.shouldKeepAlive = false;
     relay(request, response).catch(() => {
       if (!response.headersSent) response.writeHead(502);
       response.end();

@@ -37,12 +37,14 @@ export function pastedFrom(clipboard: Pick<DataTransfer, "files" | "getData">): 
   const files = Array.from(clipboard.files);
   if (files.length === 0) return { files, text: true };
   // U+FFFC stands for a picture inside copied text.
-  const lines = clipboard
-    .getData("text/plain")
+  const plain = clipboard.getData("text/plain");
+  const lines = plain
     .split(/[\r\n]+/)
     .map((line) => line.replaceAll("\uFFFC", "").trim())
     .filter(Boolean);
   if (lines.length === 0) return { files, text: false };
+  // With words around an embedded picture, the picture isn't a rendering of the words.
+  if (plain.includes("\uFFFC")) return { files, text: true };
   const named = namesOnly(lines, files);
   if (!files.every(isLoosePicture)) return { files, text: !named };
   // A picture copied from a web page can bring its address as text.

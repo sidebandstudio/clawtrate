@@ -38,7 +38,7 @@ export const MACHINE_WORDS = {
         ? "Found on your Tailscale"
         : "Found in your SSH settings",
   here: (here: string) => sentence(here),
-  hereLine: (here: string, inApp: boolean) => `Ready now. Bots work while ${awake(here, inApp)}.`,
+  hereLine: (here: string, inApp: boolean) => `Bots work while ${awake(here, inApp)}.`,
   windows: "Clawtrate can't run bots on Windows yet.",
   offline: "Not online right now.",
   another: "Another computer",
@@ -51,8 +51,7 @@ export const MACHINE_WORDS = {
     `Clawtrate no longer connects to an OpenClaw gateway. It runs your bots itself, with the agent you have. Bringing bots over only reads OpenClaw, so your gateway and its bots keep running there until you stop them. Clawtrate ${version} still connects to an OpenClaw gateway, and stays available until ${until}.`,
   gatewayDownload: (version: string) => `Download ${version}`,
   /** The row of the machine the gateway ran on, first. */
-  gatewayHere: "Your OpenClaw gateway is here. Ready now.",
-  gatewayThere: "Your OpenClaw gateway is here.",
+  gatewayHere: "Your OpenClaw gateway is here.",
   // Add a machine.
   addTitle: "Add a computer",
   addLede: "The name you use with ssh, like homelab or you@server.example.com.",
@@ -537,7 +536,7 @@ export const MACHINES_WORDS = {
   removeSsh: (name: string) => `Remove Clawtrate from ${name}…`,
   removeSshTitle: (name: string) => `Remove Clawtrate from ${name}?`,
   removeSshLine: (name: string, here: string) =>
-    `Clawtrate stops there and ${here} disconnects. Your bots and their files stay on ${name}. Install again to bring them back.`,
+    `Clawtrate and its bots stop there, including any bot that's working, and ${here} disconnects. Your bots and their files stay on ${name}. Install again to bring them back.`,
   remove: "Remove",
   removing: "Removing…",
   cancel: "Cancel",

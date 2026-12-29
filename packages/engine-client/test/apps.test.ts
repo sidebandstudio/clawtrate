@@ -140,6 +140,60 @@ describe("apps, against an engine", () => {
     expect((await message(other)).app).toBe(appId);
   });
 
+  it("#7352: a queued message waits for a press to send it without its removed app", async () => {
+    const { home, key, appId } = await make();
+    const wait = Promise.withResolvers<void>();
+    const { address } = await engine(
+      [[{ type: "pause", ms: 1 }], [{ type: "say", pieces: ["OK"] }]],
+      {
+        home,
+        agent: { clock: { sleep: () => wait.promise } },
+      },
+    );
+    const me = await peer(address);
+    const other = await peer(address);
+    await until(me.client, () => app(me, appId));
+    await until(other.client, () => app(other, appId));
+    await me.apply({ type: "openSession", key });
+    try {
+      await me.apply({ type: "sendMessage", key, text: "First", mode: "auto", attachmentIds: [] });
+      await until(me.client, () => me.client.record(key)?.turns.at(-1)?.status === "running");
+      const { messageId } = await me.apply({
+        type: "sendMessage",
+        key,
+        text: "Add 42",
+        mode: "queue",
+        attachmentIds: [],
+        app: appId,
+      });
+      await other.apply({ type: "removeApp", ...on(other, appId) });
+      wait.resolve();
+      const turn = await until(me.client, () =>
+        me.client
+          .record(key)
+          ?.turns.find(
+            (t) => t.messageId === messageId && t.status !== "queued" && t.status !== "running",
+          ),
+      );
+      expect(turn).toMatchObject({
+        status: "failed",
+        failureMessage: "That app is no longer available.",
+      });
+      const original = () => me.client.record(key)?.messages.filter((m) => m.text === "Add 42");
+      expect(original()).toMatchObject([{ app: appId }]);
+      await expect(me.apply({ type: "sendAgain", key, messageId })).rejects.toThrow(
+        "That app is no longer available.",
+      );
+      expect(original()).toHaveLength(1);
+      await me.apply({ type: "sendAgain", key, messageId, withoutApp: appId });
+      await until(me.client, () => original()?.length === 2);
+      expect(original()).toHaveLength(2);
+      expect(original()?.at(-1)?.app).toBeUndefined();
+    } finally {
+      wait.resolve();
+    }
+  });
+
   it("#6634: editing a queued message keeps the app in an open or closed chat", async () => {
     const { home, key, appId } = await make();
     const wait = Promise.withResolvers<void>();

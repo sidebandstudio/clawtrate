@@ -158,6 +158,7 @@ export function deleteQuestion(
   unsavedApps = 0,
   /** It is another person's chat, whose apps were theirs to save. */
   theirs = false,
+  recording = false,
 ): TaskQuestion {
   const apps =
     unsavedApps === 1
@@ -174,6 +175,7 @@ export function deleteQuestion(
     body: [
       goes,
       ...(unsavedApps > 0 ? [apps] : []),
+      ...(recording ? ["Your Dictate recording in this task goes too."] : []),
       ...(active ? ["Its run is stopped first."] : []),
     ],
     confirm: "Delete",
