@@ -1097,10 +1097,13 @@ export function BotSettings({
                       const note = { of: here, text };
                       setEffortNote(note);
                       setTimeout(() => setEffortNote((now) => (now === note ? null : now)), 4000);
-                    }
+                    } else if (noted) setEffortNote(null);
                     void saveModel(next, kept);
                   }}
-                  onEffort={(effort) => model && void saveEffort({ provider, model }, effort)}
+                  onEffort={(effort) => {
+                    if (noted) setEffortNote(null);
+                    if (model) void saveEffort({ provider, model }, effort);
+                  }}
                 />
               </div>
               {machine && !there && (

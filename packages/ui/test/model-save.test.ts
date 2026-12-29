@@ -9,10 +9,11 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
 } from "@clawtrate/core";
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import type { Select } from "../src/bots/parts.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
@@ -54,7 +55,11 @@ async function settings() {
       discovery: { ...initialState.discovery, status: "ready", botsRead: read },
     } as ClawtrateState;
     const shell = {
-      ...{ sequence: 1, tasks: [], agents: [{ agent: "codex", state: "ready", models }] },
+      ...{
+        sequence: 1,
+        tasks: [],
+        agents: [{ agent: "codex", state: "ready", modelsListed: true, models }],
+      },
       subscriptions: [
         { id: "codex", agent: "codex", name: "Codex", isDefault: true, limits: null },
       ],
@@ -114,14 +119,16 @@ async function settings() {
   await act(async () => void (tree = create(at("pip"))));
   const select = (testId: string) =>
     tree.root.findAll(({ type, props }) => type === "button" && props["data-testid"] === testId)[0];
+  const shown = (testId: string) =>
+    textOf(select(testId)!.findAll(({ type }) => type === "span")[0]!);
   return {
     saves,
     rows,
     show: (bot: string) => act(async () => tree.update(at(bot))),
     /** What the two menus show, and whether the effort can be chosen. */
     shows: () => [
-      textOf(select("model-select")!),
-      textOf(select("effort-select")!),
+      shown("model-select"),
+      shown("effort-select"),
       select("effort-select")!.props.disabled !== true,
     ],
     /** Whether the model's menu and the effort's can't be opened now. */
@@ -132,12 +139,14 @@ async function settings() {
       return line ? textOf(line) : null;
     },
     async choose(menu: "model" | "effort", label: string) {
-      await act(async () => (select(`${menu}-select`)!.props.onClick as (e: unknown) => void)({}));
-      const [row] = tree.root.findAll(
-        ({ type, props }) => type === "button" && props["aria-label"] === label,
-      );
+      const testId = `${menu}-select`;
+      const { choices, onChoose } = tree.root.findAllByProps({ testId })[0]!
+        .props as ComponentProps<typeof Select>;
+      const choice = choices.find((each) => each.label === label)!;
+      expect(select(testId)!.props.disabled).not.toBe(true);
+      expect(choice.disabled).not.toBe(true);
       await act(async () => {
-        (row!.props.onClick as () => void)();
+        onChoose(choice.value);
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
     },
@@ -155,6 +164,7 @@ it("#7304: a chosen model shows at once with the effort it keeps, and the effort
   ]);
   await page.saves[0]!.answer();
   expect(page.shows()).toEqual(["SMALL", "Medium", true]);
+  expect(page.line()).toContain("is now Medium");
   // Chosen now, it is held to the effort the model came with.
   await page.choose("effort", "Low");
   expect(page.saves[1]!.command).toMatchObject({
@@ -179,6 +189,7 @@ it("#7304: while a choice is saved both menus wait, and the next one is made fro
   expect(page.saves[2]!.command).toMatchObject({ effort: "medium", shownEffort: "medium" });
   await page.saves[2]!.answer();
   expect(page.shows()).toEqual(["WIDE", "Medium", true]);
+  expect(page.line()).toBeNull();
   expect(page.rows.pip).toEqual({ model: "wide", effort: "medium" });
   // The same for an effort.
   await page.choose("effort", "High");
