@@ -32,6 +32,7 @@ import { listenForShortcuts } from "../window-keys.ts";
 import { markJump } from "../folds.ts";
 import { keepShown, scrollToMessage } from "../reading-line.ts";
 import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
+import { modalOver } from "../bots/on-top.ts";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
 import {
   CardEnvContext,
@@ -317,7 +318,7 @@ export function CardScope({
     const onKey = (event: KeyboardEvent) => {
       // Back through the places opened (F-625) may have taken the key first.
       if (event.defaultPrevented) return;
-      if ((event.metaKey || event.ctrlKey) && event.key === "[" && openTask) {
+      if ((event.metaKey || event.ctrlKey) && event.key === "[" && openTask && !modalOver()) {
         if (goBack(taskKey, openTask)) event.preventDefault();
       }
     };

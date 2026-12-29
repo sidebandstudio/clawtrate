@@ -52,6 +52,7 @@ import { createPortal } from "react-dom";
 import { composing } from "./held-keys.ts";
 import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
+import { modalOver } from "./bots/on-top.ts";
 import { waitingMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import {
   botListStamp,
@@ -554,17 +555,19 @@ type TaskActions = {
 };
 
 function BotChats({
+  held,
   open,
   unfolded,
   all,
   children,
 }: {
+  held: boolean;
   open: boolean;
   unfolded: boolean;
   all: boolean;
   children: () => ReactNode;
 }) {
-  const { ref, present } = useChatMotion(open, unfolded, all);
+  const { ref, present } = useChatMotion(open, unfolded, all, held);
   return (
     <div className="bot-chats" ref={ref} inert={!open}>
       {present && children()}
@@ -1472,7 +1475,17 @@ export const Rail = memo(function Rail({
   // "All N bots": the bot list takes the rail. Not in the rail of pictures, Settings or the search.
   const allBots = useAllBots(pictures || settings || query !== null);
 
-  const { atList, handlers: listHandlers } = useAtList();
+  // One whose session ended isn't offline: no retry works, and its card or page connects it again.
+  const offlineHomes = botHomes?.filter((home) => !home.connected && !home.ended) ?? [];
+  const {
+    atList,
+    holdHomes,
+    offlineRows,
+    handlers: listHandlers,
+  } = useAtList(
+    offlineHomes.map((home) => home.id),
+    !settings && query === null && !inert,
+  );
   const holding = atList || menu !== null;
   const recorded = useMemo(
     () => arrange(bots, tasksByBot, roster.prefs),
@@ -1522,8 +1535,7 @@ export const Rail = memo(function Rail({
     return { arranged: placed(recorded), combined: placed(all) };
   }, [recorded, all, homes, places]);
   const hasBots = botHomes ? homes.size > 0 : bots.length > 0;
-  // One whose session ended isn't offline: no retry works, and its card or page connects it again.
-  const offlineHomes = botHomes?.filter((home) => !home.connected && !home.ended) ?? [];
+  const justOffline = offlineHomes.filter((home) => !offlineRows.includes(home.id));
   const awayFrom = (bot: Bot) => {
     const home = homes.get(bot);
     return home && (!home.current || !home.connected) ? home : undefined;
@@ -1731,15 +1743,22 @@ export const Rail = memo(function Rail({
   };
 
   /** After a task left the list: F-424's Main when it was the last, then focus where it was. */
-  const afterRemoval = async (bot: Bot, task: Task, remaining: Task[], next: string | null) => {
+  const afterRemoval = async (
+    bot: Bot,
+    task: Task,
+    remaining: Task[],
+    next: string | null,
+    choice: number,
+  ) => {
     if (bridge.getState().botHomeId !== botHomeId) return;
     if (remaining.length === 0 && !bot.cantStartMain) {
       const { key } = await bridge.invoke({ type: "newMainTask", botId: bot.id });
-      if (bridge.getState().botHomeId !== botHomeId) return;
+      if (bridge.getState().botHomeId !== botHomeId || selection.choice.current !== choice) return;
       selection.selectTask(bot.id, key);
       setFocusTask({ key: null, bot: bot.id });
       return;
     }
+    if (selection.choice.current !== choice) return;
     if (selection.task?.key === task.key && next) selection.selectTask(bot.id, next);
     setFocusTask({ key: next, bot: bot.id });
   };
@@ -1805,6 +1824,7 @@ export const Rail = memo(function Rail({
     const next = neighbour(tasksBeside(tasks, task.key), task.key);
     // Where the row was listed: a restored copy has the same keys, so the host sends it nowhere else.
     const shown = listedOn();
+    const choice = selection.choice.current;
     const wasOpen = selection.task?.key === task.key;
     const act = async (stop: boolean) => {
       setSettling((current) => new Set(current).add(task.key));
@@ -1835,7 +1855,7 @@ export const Rail = memo(function Rail({
         // Reopened somewhere else, from Search or Settled, it is listed again: nothing to undo.
         still: () => !bridge.getState().tasksByBot[bot.id]?.some((other) => other.key === task.key),
       });
-      await afterRemoval(bot, task, remaining, next);
+      await afterRemoval(bot, task, remaining, next, choice);
     };
     // Asked again after a failure, it stays the dialog it was, which then says what failed.
     const askStop = async (nth = (asking.current += 1)) => {
@@ -1953,6 +1973,7 @@ export const Rail = memo(function Rail({
         body: question.body.map((line) => <p key={line}>{line}</p>),
         confirm: { label: question.confirm, tone: "danger" },
         onConfirm: async () => {
+          const choice = selection.choice.current;
           try {
             await bridge.invoke({
               type: "deleteTask",
@@ -1975,7 +1996,7 @@ export const Rail = memo(function Rail({
           forgetWords(shown.gatewayId, task.key);
           taskDeleted(shown.gatewayId, task.key);
           setAnnouncement(TASK_SAID.deleted(title));
-          if (listed) await afterRemoval(bot, task as Task, remaining, next);
+          if (listed) await afterRemoval(bot, task as Task, remaining, next, choice);
           else {
             goneFromArchive(task);
             setFocusTask({ key: null, bot: bot.id });
@@ -2318,6 +2339,7 @@ export const Rail = memo(function Rail({
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (inert || composing(event)) return;
       const command = event.metaKey || event.ctrlKey;
+      if ((!command && !event.altKey) || modalOver()) return;
       const typing = (event.target as HTMLElement | null)?.closest?.("input, textarea") != null;
       if (command && event.shiftKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
@@ -3326,6 +3348,9 @@ export const Rail = memo(function Rail({
   const announcer = (
     <p className="visually-hidden" role="status">
       {announcement}
+      {justOffline.map((home) => (
+        <span key={home.id}> {homeLabel(home)} offline.</span>
+      ))}
     </p>
   );
   // In one pane the sidebar isn't drawn beside a chat: the line floats over whichever shows, with
@@ -3422,6 +3447,7 @@ export const Rail = memo(function Rail({
     };
     return (
       <BotChats
+        held={holdHomes}
         open={unfolded || selected}
         unfolded={unfolded}
         all={selection.showAll.has(rowKey(bot, home))}
@@ -3839,29 +3865,40 @@ export const Rail = memo(function Rail({
                     setTip(null);
                   }}
                 >
-                  {offlineHomes.map((home) => (
-                    <li key={`offline:${home.id}`} className="rail-offline">
-                      {!pictures && (
-                        <span role="status">
-                          <bdi>{homeLabel(home)}</bdi> offline
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        className={pictures ? "icon-button" : "button"}
-                        data-size="sm"
-                        aria-label={`Retry ${homeInside(home)}`}
-                        title={`${homeLabel(home)} offline. Retry`}
-                        onClick={() =>
-                          void runner.run(`reconnect to ${homeInside(home)}`, () =>
-                            send({ type: "retryBotHome", homeId: home.id }),
-                          )
-                        }
+                  {offlineRows.map((id) => {
+                    const home = botHomes?.find((each) => each.id === id);
+                    if (!home) return null;
+                    const gone = home.connected || !!home.ended;
+                    return (
+                      <li
+                        key={`offline:${id}`}
+                        className="rail-offline"
+                        inert={gone}
+                        style={gone ? { visibility: "hidden" } : undefined}
                       >
-                        {pictures ? <RefreshIcon /> : "Retry"}
-                      </button>
-                    </li>
-                  ))}
+                        {!pictures && (
+                          <span role="status">
+                            <bdi>{homeLabel(home)}</bdi> offline
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className={pictures ? "icon-button" : "button"}
+                          data-size="sm"
+                          disabled={gone}
+                          aria-label={`Retry ${homeInside(home)}`}
+                          title={`${homeLabel(home)} offline. Retry`}
+                          onClick={() =>
+                            void runner.run(`reconnect to ${homeInside(home)}`, () =>
+                              send({ type: "retryBotHome", homeId: home.id }),
+                            )
+                          }
+                        >
+                          {pictures ? <RefreshIcon /> : "Retry"}
+                        </button>
+                      </li>
+                    );
+                  })}
                   {combined.pinned.some(allBots.accepts) && (
                     <li>
                       {pinnedFirst && (

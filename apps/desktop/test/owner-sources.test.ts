@@ -213,6 +213,8 @@ const ALLOWED: Record<string, string> = {
     "one call's paths, at most `MAX_STEP_PATHS`, returned to the caller",
   "packages/core/src/mapping.ts:NOT_FILES": "static, six block types that are never a file",
   "packages/core/src/mapping.ts:KNOWN_FILES": "static, three block types that hand a file over",
+  "packages/core/src/no-reply.ts:namesHeld":
+    "weak: one entry for each version of a chat's runs, gone with it",
   "packages/core/src/no-reply.ts:roundsHeld":
     "weak: one entry for each version of a chat's runs, gone with it",
   "packages/core/src/not-run.ts:PREFIXES":
@@ -344,6 +346,7 @@ const ALLOWED: Record<string, string> = {
   // Weak: an entry lives only as long as the object it is keyed by.
   "packages/core/src/bounds.ts:bounded": "weak, keyed by retained objects",
   "packages/core/src/bounds.ts:draws": "weak, keyed by bounds, which are static",
+  "packages/core/src/row-places.ts:held": "weak, keyed by retained lists of rows",
   "packages/core/src/runs.ts:saidRows": "weak, keyed by retained transcripts",
   "apps/desktop/src/main/index.ts:pageCommits": "weak, one number for each window's contents",
   "apps/desktop/src/main/index.ts:lastSentState":

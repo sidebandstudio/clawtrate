@@ -1618,8 +1618,17 @@ export type BridgeCommand =
   | { type: "setBotRunLimit"; botId: string; runsADay: number | null; stamp: GatewayStamp }
   /** On the engine: the bot's runs today, counted now. */
   | { type: "readBotRuns"; botId: string; stamp: GatewayStamp }
-  /** On the engine: how many tokens the bot may use in a week; null for no limit. */
-  | { type: "setBotWeekLimit"; botId: string; limit: WeekLimitAsked | null; stamp: GatewayStamp }
+  /**
+   * On the engine: how many tokens the bot may use in a week; null for no limit. `until`, to put back
+   * a limit for one week only: the end it had. The engine refuses it once that has passed.
+   */
+  | {
+      type: "setBotWeekLimit";
+      botId: string;
+      limit: WeekLimitAsked | null;
+      until?: number;
+      stamp: GatewayStamp;
+    }
   /** On the engine: the bot's tokens this week, counted now. */
   | { type: "readBotWeek"; botId: string; stamp: GatewayStamp }
   /**
@@ -3909,6 +3918,12 @@ function weekLimitOf(value: unknown): WeekLimitAsked {
   return { tokens, pause, once };
 }
 
+function weekLimitEnd(value: unknown): { until?: number } {
+  if (value === undefined) return {};
+  if (!Number.isSafeInteger(value)) throw new Error("invalid weekly limit");
+  return { until: value as number };
+}
+
 /** A bot's `closedTo` as a command gives it; the engine checks the ids are other bots'. */
 function closedTo(value: unknown): BotClosedTo | null {
   if (value === null || value === "all") return value;
@@ -4213,6 +4228,7 @@ function replyQuotes(value: unknown): ReplyQuote[] {
       text: shortText(quote.text, MAX_QUOTE_CHARS, "quote"),
       comment: shortText(quote.comment, MAX_QUOTE_CHARS, "comment"),
       ...(quote.cut === true && { cut: true }),
+      ...(quote.tags === true && { tags: true as const }),
     };
   });
 }
@@ -5237,6 +5253,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotWeekLimit",
         botId: botId(command.botId),
         limit: command.limit === null ? null : weekLimitOf(command.limit),
+        ...weekLimitEnd(command.until),
         stamp: gatewayStampOf(command.stamp),
       };
     case "readBotWeek":

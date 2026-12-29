@@ -17,6 +17,8 @@ const files = new Map<string, number>();
 const onlyHere = new Map<string, number>();
 /** The forms holding words on a step that isn't drawn, and since when. */
 const words = new Map<string, number>();
+/** Those of them that the disk has too, as a routine's. */
+const onDisk = new Set<string>();
 /** The recording: under way or waiting on screen, or the key of the draft it waits for. */
 let recording: string | boolean = false;
 const listeners = new Set<() => void>();
@@ -36,11 +38,16 @@ export function holdFiles(key: string, count: number, lost = count): void {
   tellAll();
 }
 
-/** A shown form's words that no field on screen has and nothing keeps; false once they are gone. */
-export function holdWords(key: string, holds: boolean): void {
-  if (words.has(key) === holds) return;
-  if (holds) words.set(key, Date.now());
-  else words.delete(key);
+/**
+ * A shown form's words that no field on screen has; false once they are gone. Nothing keeps them,
+ * unless the disk has them as they are now (`stored`).
+ */
+export function holdWords(key: string, holds: boolean, stored = false): void {
+  if (words.has(key) === holds && onDisk.has(key) === stored) return;
+  if (!holds) words.delete(key);
+  else if (!words.has(key)) words.set(key, Date.now());
+  if (stored) onDisk.add(key);
+  else onDisk.delete(key);
   tellAll();
 }
 
@@ -165,7 +172,8 @@ export function useUnsentHere(): { files: number; passages: number } {
 }
 
 /** Of `words`: a sheet's, until they are saved or discarded, and a bot's instructions with no room. */
-const hasPlace = (key: string) => /^(?:sheet |suggested-bot$|engine:)/.test(key);
+const hasPlace = (key: string) =>
+  /^(?:sheet |suggested-bot$|engine:)/.test(key) && !onDisk.has(key);
 
 /**
  * The keys of the words and passages a restart loses: those the browser's storage didn't take, and
