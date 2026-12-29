@@ -14,7 +14,16 @@ import {
   Live,
   TOOLS_RULES,
 } from "../src/index.ts";
-import { APP_ENTRY_REMOVED, APP_NOT_ITS_BOT, APP_READ_ONLY } from "../src/apps/apps.ts";
+import {
+  APP_ENTRY_REMOVED,
+  APP_ICON_BAD,
+  APP_NOT_ITS_BOT,
+  APP_NOTE_BAD,
+  APP_READ_ONLY,
+  APP_SOURCE_BAD,
+  APP_TINT_BAD,
+  APP_UNNAMED,
+} from "../src/apps/apps.ts";
 import type { AppCheck } from "../src/tools/app-check.ts";
 import {
   changeAppRecords,
@@ -27,27 +36,35 @@ import {
   reviseApp,
 } from "../src/tools/apps.ts";
 import { createFileStore } from "../src/tools/files.ts";
+import { NotLookedAt } from "../src/tools/page-preview.ts";
 import * as toolIds from "../src/tools/tool.ts";
 import { ToolRefusal, type Tool, type ToolContext, type ToolResult } from "../src/tools/tool.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { withRepliedPage } from "../src/turns/quotes.ts";
-import { MAX_TASK_FILE_BYTES, type AppRecord } from "../src/wire/frames.ts";
+import { MAX_APP_SOURCE_BYTES, MAX_TASK_FILE_BYTES, type AppRecord } from "../src/wire/frames.ts";
 import { appSetUp, JSX, OWNER, SETS, type AppSetUp } from "./app-record.ts";
 import { addPerson, openTestRecord } from "./helpers.ts";
 import { manualClock, serve } from "./socket.ts";
 
 type Given = Record<string, unknown>;
 
-const check = vi.hoisted(() => ({ answer: { problems: [] } as AppCheck, seen: [] as unknown[] }));
+const check = vi.hoisted(() => ({
+  answer: { problems: [] } as AppCheck,
+  seen: [] as unknown[],
+  /** What stops the look, if anything. */
+  fails: undefined as (() => Error) | undefined,
+}));
 vi.mock("../src/tools/app-check.ts", () => ({
   checkApp: async (given: unknown) => {
     check.seen.push(given);
+    if (check.fails) throw check.fails();
     return check.answer;
   },
 }));
 beforeEach(() => {
   check.answer = { problems: [], png: "iVBORw0KGgo=" };
   check.seen.length = 0;
+  check.fails = undefined;
 });
 
 const OWNERS: From = { allowed: "owner", owner: true };
@@ -93,9 +110,15 @@ async function tools(e?: AppSetUp) {
     commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
     return { botId, taskId, turnId };
   };
-  const contextOf = (by: { botId: string; taskId: string; turnId: string }): ToolContext =>
+  const contextOf = (by: {
+    botId: string;
+    taskId: string;
+    turnId: string;
+    signal?: AbortSignal;
+  }): ToolContext =>
     ({
-      ...{ ...by, record, botsRoot: set.botsRoot, signal: new AbortController().signal },
+      ...{ signal: new AbortController().signal, ...by, record, botsRoot: set.botsRoot },
+      startedThisTurn: () => ({ count: 0 }),
       sweepFiles: () => {},
       files: createFileStore(tempDir("app-files-")),
       commit: (kind: string, payload: Given, id = `report:tool:${randomUUID()}`) =>
@@ -107,12 +130,15 @@ async function tools(e?: AppSetUp) {
     by: Parameters<typeof contextOf>[0],
     tool: Tool,
     input: Given,
-  ): Promise<Partial<Exclude<ToolResult, string>> & { refused?: string }> => {
+  ): Promise<Partial<Exclude<ToolResult, string>> & { refused?: string; row?: string }> => {
     try {
       const result = await tool.run(input as never, contextOf(by));
       return typeof result === "string" ? { text: result } : result;
     } catch (error) {
-      if (error instanceof ToolRefusal) return { refused: error.message };
+      if (error instanceof ToolRefusal) {
+        const { message: refused, forPerson: row } = error;
+        return { refused, ...(row !== undefined && { row }) };
+      }
       throw error;
     }
   };
@@ -369,6 +395,35 @@ describe("#6634: which bot may", () => {
     expect(prompt()).toBe(text);
   });
 
+  it("#6634: a page reply keeps the page id with or without access to the linked app", async () => {
+    const e = await tools();
+    const app = e.make();
+    e.ok("app.save", { appId: app });
+    const access = (level: string) => e.ok("app.access.set", { appId: app, botId: "june", level });
+    access("read");
+    const { taskId } = e.asked("june");
+    e.commit("file.send", {
+      taskId,
+      name: "Plan.html",
+      type: "application/vnd.clawtrate.page",
+      size: 10,
+      hash: "a".repeat(64),
+    });
+    const page = e.record.view((state) => state.messages(taskId).find((m) => m.file)!)!;
+    const id = e.commit(
+      "message.send",
+      { taskId, app, replyTo: page.id, text: "Change this", queue: true },
+      OWNERS,
+    ).receipt.made[0]!;
+    const prompt = () =>
+      e.record.view((state) => withRepliedPage(state, state.message(id)!, "Change this"));
+    const reply = `> Replying to your page "Plan" (id ${page.file!.id})`;
+    expect(prompt()).toContain(app);
+    expect(prompt()).toContain(reply);
+    access("none");
+    expect(prompt()).toBe(reply + "\n\nChange this");
+  });
+
   it("#6634: words that aren't known to be one person's get to no app", async () => {
     const e = await tools();
     const app = e.make();
@@ -435,6 +490,21 @@ describe("#6634: which bot may", () => {
     expect(e.record.view((state) => state.googleReadIn(run.taskId))).toEqual(["mail", "calendar"]);
   });
 
+  it("#6634: a refused write leaves the app free of the chat's Google mark", async () => {
+    const e = await tools();
+    const app = e.make();
+    e.add(app, "one", { exercise: "Row", weight: 100 });
+    const run = e.asked();
+    e.db
+      .prepare("INSERT INTO meta (key, value) VALUES (?, 'mail')")
+      .run(`google-read-in:${run.taskId}`);
+    const op = { op: "update", id: "one", set: { weight: 125 }, was: { weight: 90 } };
+    expect((await e.call(run, changeAppRecords, { app, ops: [op] })).refused).toContain(
+      "Nothing was changed",
+    );
+    expect(e.record.view((state) => state.googleReadIn(app))).toEqual([]);
+  });
+
   it("#6634: what was read of a Google account stays marked through an app, both ways", async () => {
     const e = await tools();
     const app = e.make();
@@ -466,6 +536,8 @@ describe("#6634: a bot makes an app", () => {
   it("#6634: make_app checks it, makes it and shows it once, as the app", async () => {
     const e = await tools();
     const run = e.asked();
+    expect((await e.call(run, listApps, {})).title).toBeUndefined();
+    expect((await e.call(run, listApps, { making: true })).title).toBe("App guide");
     const made = await e.call(run, makeApp, WORKOUT);
     expect(made).toMatchObject({ title: "Workout tracker", png: "iVBORw0KGgo=" });
     const [app] = e.record.view((state) => state.appsFor("pip"));
@@ -494,6 +566,60 @@ describe("#6634: a bot makes an app", () => {
     expect((await e.call(run, reviseApp, revise)).text).toContain("Version 2 of Workout tracker");
     expect(files()).toHaveLength(1);
     expect(e.record.view((state) => state.appsFor("pip"))).toHaveLength(1);
+  });
+
+  it("#6634: Try again keeps one app and revision while a typed request can repeat both", async () => {
+    const e = await tools();
+    const run = e.asked();
+    await e.call(run, makeApp, WORKOUT);
+    const app = e.record.view((state) => state.appsFor("pip")[0]!.id);
+    const edit = { app, edits: [{ find: "Lifts", replace: "Lifts tracker" }], note: "Title" };
+    await e.call(run, reviseApp, edit);
+    const stop = (turnId: string) => {
+      e.commit("turn.hand", { turnId });
+      e.commit("turn.end", { turnId, status: "stopped" });
+    };
+    stop(run.turnId);
+    const original = e.record.view((state) => state.turn(run.turnId)!.messageId);
+    const again = e.asked("pip", OWNERS, run.taskId, sendAgainId(original, 1));
+    const made = await e.call(again, makeApp, WORKOUT);
+    const changed = await e.call(again, reviseApp, edit);
+    expect([made.existed, changed.existed]).toEqual([true, true]);
+    expect(e.get(app).version).toBe(2);
+    stop(again.turnId);
+    const fresh = e.asked("pip", OWNERS, run.taskId, newSendId());
+    await e.call(fresh, makeApp, WORKOUT);
+    await e.call(fresh, reviseApp, edit);
+    expect(e.record.view((state) => state.appsFor("pip"))).toHaveLength(2);
+    expect(e.get(app).version).toBe(3);
+  });
+
+  it("#6634: two apps with identical pages each get a card across a usage retry", async () => {
+    const e = await tools();
+    const run = e.asked();
+    await e.call(run, makeApp, WORKOUT);
+    const { turnId } = run;
+    e.commit("turn.hand", { turnId });
+    const resetsAt = e.clock.now + 3600000;
+    e.commit("turn.end", {
+      turnId,
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "Limit",
+      resetsAt,
+    });
+    e.commit("turn.retry.schedule", { turnId });
+    e.clock.now = resetsAt;
+    e.commit("turn.retry", { turnId });
+    run.turnId = e.record.view((state) => state.lastTurn(run.taskId)!.id);
+    e.commit("turn.begin", { turnId: run.turnId, subscriptionId: "codex" });
+    await e.call(run, makeApp, { ...WORKOUT, tint: "blue" });
+    const apps = e.record.view((state) => state.appsFor("pip").map((a) => a.id));
+    expect(apps).toHaveLength(2);
+    const shown = e.record.view((state) =>
+      state.messages(run.taskId).flatMap((m) => m.file?.app ?? []),
+    );
+    expect(shown.sort()).toEqual(apps.sort());
   });
 
   it("#6634: concurrent checks make one app and one revision", async () => {
@@ -620,11 +746,171 @@ describe("#6634: a bot makes an app", () => {
     );
   });
 
-  it("#6634: with no browser it is made, and the bot is told to say it was not checked", async () => {
+  it("#6634: with no browser it is made, and the bot is told what the look says of that", async () => {
     const e = await tools();
-    check.answer = { problems: [], unchecked: "Preview needs Chrome." };
+    check.answer = { problems: [], unchecked: "The app is there." };
     const { text } = await e.call(e.asked(), makeApp, WORKOUT);
-    expect(text).toContain("It was not checked: Preview needs Chrome. Say so");
+    expect(text).toMatch(/save it to Apps\. The app is there\.$/);
+  });
+});
+
+describe("#6955: an app no browser could look at", () => {
+  const WHY = "Could not capture the page in a temporary browser. Nothing was published.";
+  const NEXT = "Try once more. If it fails again, tell the person that the app couldn't be made.";
+
+  it("#6955: make_app tells the bot there is no app yet and what to do, and the next call needs only be made", async () => {
+    const e = await tools();
+    const run = e.asked();
+    check.fails = () => new NotLookedAt(WHY);
+    expect((await e.call(run, makeApp, WORKOUT)).refused).toBe(
+      `${WHY} There is no app yet. ${NEXT}`,
+    );
+    expect(e.record.view((state) => state.appsFor("pip"))).toEqual([]);
+    const files = "SELECT count(*) AS n FROM messages WHERE file_json IS NOT NULL";
+    expect(e.db.prepare(files).get()).toEqual({ n: 0 });
+    check.fails = undefined;
+    expect(await e.call(run, makeApp, {})).toMatchObject({ title: "Workout tracker" });
+  });
+
+  it("#6955: revise_app says the app stays as it was, and it and its waiting version do", async () => {
+    const e = await tools();
+    const app = e.make();
+    e.ok("app.save", { appId: app });
+    e.add(app, "s1", { weight: 185 });
+    const run = e.asked();
+    const jsx = `${JSX}\n`;
+    await e.call(run, reviseApp, { app, note: "First.", jsx });
+    const before = [e.get(app), e.rows(app)];
+    expect(before[0]).toMatchObject({ version: 1, proposed: 2 });
+    check.fails = () => new NotLookedAt(WHY);
+    const edits = [{ find: "Lifts", replace: "Sets" }];
+    expect((await e.call(run, reviseApp, { app, note: "Second.", edits })).refused).toBe(
+      `${WHY} The app stays as it was. ${NEXT}`,
+    );
+    expect([e.get(app), e.rows(app)]).toEqual(before);
+  });
+
+  it("#6955: a cancelled look, and a refusal of what the bot gave, say nothing of another try", async () => {
+    const e = await tools();
+    const stop = new AbortController();
+    check.fails = () => {
+      stop.abort();
+      return new NotLookedAt(WHY);
+    };
+    const run = { ...e.asked(), signal: stop.signal };
+    expect((await e.call(run, makeApp, WORKOUT)).refused).toBe(WHY);
+    check.fails = () => new ToolRefusal("sample: the app has no collection x.");
+    expect((await e.call(e.asked(), makeApp, WORKOUT)).refused).toBe(
+      "sample: the app has no collection x.",
+    );
+  });
+});
+
+describe("#6966: what the row of a refused app says to the person", () => {
+  const LOOK = "Clawtrate tried the app first and found something for the bot to put right.";
+  const CODE = "The app's code has a mistake for the bot to put right.";
+  const SIZE = "The app's code is empty or too long.";
+  const EDIT = "The bot's change doesn't match the app's code.";
+  const FIELDS = "What the app keeps isn't set up right. That is for the bot to put right.";
+  const GIVEN = "The bot left out something the app needs, or gave something that doesn't fit.";
+  const STAYS = " The app stays as it was.";
+  const PUT_RIGHT =
+    "Nothing was made yet. Put these right, then call this again with only edits and what else changes; the rest of the call is kept.\n- a: Do b.";
+  const WAYS = "Give exactly one of jsx, html, path or edits.";
+  const KEY =
+    "A key starts with a small letter and has at most 40 letters and digits, such as startedAt. It can't be id, createdAt, updatedAt, by or a word JavaScript keeps for objects.";
+  const BAD_FIELDS = [{ key: "sets", fields: [{ key: "Not a key", type: "text" }] }];
+  const nowhere = [{ find: "Nowhere", replace: "x" }];
+  const large = `<p>${"x".repeat(MAX_APP_SOURCE_BYTES)}</p>`;
+
+  it("#6966: make_app tells the bot all of it as before, and the person only what went wrong", async () => {
+    const e = await tools();
+    const { jsx: _jsx, ...bare } = WORKOUT;
+    const { name: _name, ...unnamed } = WORKOUT;
+    const cases: [Given, string, string][] = [
+      [bare, WAYS, GIVEN],
+      [{ ...WORKOUT, html: "<p>Lifts</p>" }, WAYS, GIVEN],
+      [{ ...bare, path: "app.txt" }, "Use a .jsx, .tsx or .html file.", GIVEN],
+      [{ ...bare, edits: nowhere }, "There is no source here to edit yet. Give all of it.", GIVEN],
+      [unnamed, APP_UNNAMED, GIVEN],
+      [{ ...WORKOUT, icon: "whale" }, APP_ICON_BAD, GIVEN],
+      [{ ...WORKOUT, tint: "beige" }, APP_TINT_BAD, GIVEN],
+      [{ ...bare, html: large }, APP_SOURCE_BAD, SIZE],
+      [{ ...bare, html: " " }, APP_SOURCE_BAD, SIZE],
+      [{ ...WORKOUT, collections: BAD_FIELDS }, KEY, FIELDS],
+      // Refused for its name before its fields, as before.
+      [{ ...unnamed, collections: BAD_FIELDS }, APP_UNNAMED, GIVEN],
+    ];
+    for (const [input, refused, row] of cases)
+      expect(await e.call(e.asked(), makeApp, input)).toEqual({ refused, row });
+    const broken = await e.call(e.asked(), makeApp, { ...WORKOUT, jsx: "export default (" });
+    expect(broken.refused).toMatch(/^Fix the JSX before rendering\. /);
+    expect(broken.row).toBe(CODE);
+    check.answer = { problems: ["a: Do b."] };
+    expect(await e.call(e.asked(), makeApp, WORKOUT)).toEqual({ refused: PUT_RIGHT, row: LOOK });
+    expect(e.record.view((state) => state.appsFor("pip"))).toEqual([]);
+  });
+
+  it("#6966: revise_app also says that the app stays as it was, and it does", async () => {
+    const e = await tools();
+    const app = e.make();
+    const before = e.get(app);
+    const cases: [Given, string, string][] = [
+      [{ note: "x", jsx: JSX, html: "<p>Lifts</p>" }, WAYS, GIVEN],
+      [
+        { note: "x", edits: nowhere },
+        'edits: "Nowhere" is in the source nowhere. Nothing was changed.',
+        EDIT,
+      ],
+      [{ jsx: `${JSX}\n` }, "Give note: what changes for the person.", GIVEN],
+      [{ note: "a\u0000b", jsx: `${JSX}\n` }, APP_NOTE_BAD, GIVEN],
+      [{ note: "x", jsx: `${JSX}\n`, adds: BAD_FIELDS }, KEY, FIELDS],
+    ];
+    for (const [input, refused, row] of cases)
+      expect(await e.call(e.asked(), reviseApp, { app, ...input })).toEqual({
+        ...{ refused, row: row + STAYS },
+      });
+    check.answer = { problems: ["a: Do b."] };
+    const look = { app, note: "x", jsx: `${JSX}\n` };
+    expect(await e.call(e.asked(), reviseApp, look)).toEqual({
+      ...{ refused: PUT_RIGHT, row: LOOK + STAYS },
+    });
+    expect(e.get(app)).toEqual(before);
+  });
+
+  it("#6966: a change that another one overtook says so, and not that the app stayed as it was", async () => {
+    const e = await tools();
+    const app = e.make();
+    const slow = e.call(e.asked(), reviseApp, { app, jsx: JSX, note: "Earlier" });
+    const later = { kind: "jsx", source: `${JSX} `, adds: [], note: "Later" };
+    e.ok("app.revise", { appId: app, botId: "pip", ...later });
+    expect(await slow).toEqual({
+      refused: "The app changed. Use read_app again before revising it.",
+      row: "The app changed while the bot worked on it, so the bot's change wasn't used.",
+    });
+  });
+
+  it("#6966: an app no browser could look at keeps the engine's sentence for the person", async () => {
+    const e = await tools();
+    const why = "Could not capture the page in a temporary browser. Nothing was published.";
+    check.fails = () => new NotLookedAt(why);
+    expect((await e.call(e.asked(), makeApp, WORKOUT)).row).toBe(why);
+    const look = { app: e.make(), note: "x", jsx: `${JSX}\n` };
+    expect((await e.call(e.asked(), reviseApp, look)).row).toBe(why + STAYS);
+  });
+
+  it("#6966: a refusal a person can read or act on has no other words for them", async () => {
+    const e = await tools();
+    const gone = await e.call(e.asked(), reviseApp, { app: "none", note: "x", jsx: JSX });
+    expect(gone).toEqual({ refused: NOT_THERE });
+    const theirs = await e.call(e.asked("june"), reviseApp, { app: e.make(), note: "x", jsx: JSX });
+    expect(theirs).toEqual({ refused: NOT_THERE });
+    const run = e.asked();
+    const full = { name: "Full", type: "text/plain", size: MAX_TASK_FILE_BYTES };
+    e.commit("file.send", { taskId: run.taskId, ...full, hash: "a".repeat(64) });
+    expect(await e.call(run, makeApp, WORKOUT)).toEqual({
+      refused: "This task has no room for more files.",
+    });
   });
 });
 

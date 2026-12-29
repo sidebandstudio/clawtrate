@@ -266,11 +266,11 @@ export function ReplyCodeBlock({
   const { copied, copy: copyNow } = useCopied();
   const pre = useRef<HTMLPreElement>(null);
 
-  // What a search reads of the message (`newerMention`) is all of it.
+  // What a search (`newerMention`) and Find read of the message is all of it.
   useLayoutEffect(() => {
     const cut = foldedCount === null ? null : pre.current;
     if (!cut) return;
-    cutBlocks.set(cut, text);
+    cutBlocks.set(cut, { text, showAll: () => setAll(true) });
     return () => void cutBlocks.delete(cut);
   }, [foldedCount, text]);
 

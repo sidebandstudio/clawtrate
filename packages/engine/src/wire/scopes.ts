@@ -99,6 +99,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.restore": "manage",
   "checkin.line.undo": "manage",
   "checkin.run": "operate",
+  "checkin.run.reviewed": "operate",
   // A call is the task's messages, said instead of typed: what sends a message starts and ends one.
   "call.start": "operate",
   "call.settle": "operate",
@@ -172,6 +173,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.list": "read",
   "checkin.get": "read",
   "checkin.created": "manage",
+  "checkin.files": "manage",
   // What became of a bot.create or a bot.duplicate, by its command's exact id.
   "bot.created": "manage",
   "checkin.removed": "read",
@@ -181,6 +183,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.unread": "read",
   // Whether the team chat a held routine was made for can be used again, and what may be done.
   "checkin.teamRecovery": "read",
+  // The same of any routine whose next run would be held for its team.
+  "checkin.nextTeam": "read",
   // How many runs started since a time, by bot, routine and source: counts, never a share.
   "work.counts": "read",
   // What runs used by hour or day, by bot, subscription and model: as their programs reported it.

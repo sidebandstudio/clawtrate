@@ -163,15 +163,50 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(shown.getByText(`${offer}.`, { exact: true })).toBeVisible();
     });
 
-    test("one is ready: Start is the one white button", async ({ page }) => {
+    test("one is ready: Set up your first bot is the one white button", async ({ page }) => {
       const shown = await firstRun(page, [row("claude", "ready"), row("codex", "not-found")]);
       await expect(agentRow(page, "claude")).toContainText("Ready");
       await expect(agentRow(page, "codex")).toContainText(
         "Works with any ChatGPT plan, even the free one. Not on this Mac.",
       );
-      await expect(shown.getByRole("button", { name: "Start" })).toBeEnabled();
+      await expect(shown.getByRole("button", { name: "Set up your first bot" })).toBeEnabled();
       await expect(shown.getByRole("button", { name: "Skip for now" })).toHaveCount(0);
       await picture(page, "ready", size.name);
+    });
+
+    test("a Cancel the engine doesn't confirm says so, with Check again and Cancel", async ({
+      page,
+    }) => {
+      await firstRun(page, [row("claude", "not-signed-in"), row("codex", "not-signed-in")]);
+      const claude = agentRow(page, "claude");
+      await claude.getByRole("button", { name: "Sign in" }).click();
+      await agents(page, [
+        row("claude", "not-signed-in", { signingIn: true }),
+        row("codex", "not-signed-in"),
+      ]);
+      await expect(claude).toContainText("Waiting for Claude Code");
+      await release(page, "signInAgent", { result: "started", id: "one" });
+      await answers(page, { stopAgentSignIn: "refuse", refreshAccounts: undefined });
+      await claude.getByRole("button", { name: "Cancel" }).click();
+      await expect(claude.getByRole("status")).toHaveText("Sign-in may still be running.");
+      await expect(claude).toContainText(
+        "Couldn't confirm that it stopped, so check again or cancel it again.",
+      );
+      await expect(claude.getByRole("button")).toHaveText(["Check again", "Cancel"]);
+      await picture(page, "cancel-unconfirmed", size.name);
+      await claude.getByRole("button", { name: "Cancel" }).click();
+      await expect(claude.getByRole("button", { name: "Cancel" })).toBeEnabled();
+      expect(await calls(page)).toEqual([
+        { type: "stopAgentSignIn", agent: "claude" },
+        { type: "stopAgentSignIn", agent: "claude" },
+      ]);
+      // The engine's own record of how that sign-in ended settles it.
+      await agents(page, [
+        row("claude", "not-signed-in", { lastSignIn: "not-finished", lastSignInId: "one" }),
+        row("codex", "not-signed-in"),
+      ]);
+      await expect(claude).toContainText("Sign-in didn't finish.");
+      await expect(claude.getByRole("button")).toHaveText(["Sign in", "Check again"]);
     });
   });
 
@@ -230,7 +265,7 @@ test.describe("The engine's first run at 1440", () => {
     // Scrolled, Start's row is at the bottom of the window, on the page with a hairline above it.
     const box = (await foot.boundingBox())!;
     expect(Math.round(box.y + box.height)).toBe(900);
-    await expect(foot.getByRole("button", { name: "Start" })).toBeInViewport();
+    await expect(foot.getByRole("button", { name: "Set up your first bot" })).toBeInViewport();
     await expect.poll(line).not.toBe("rgba(0, 0, 0, 0)");
     await picture(page, "seven-agents", "1440");
   });
@@ -238,7 +273,7 @@ test.describe("The engine's first run at 1440", () => {
   test("looking: each row waits on its line, and Start waits", async ({ page }) => {
     const shown = await firstRun(page, [row("claude", "looking"), row("codex", "looking")]);
     await expect(shown.getByText("Looking on this Mac…")).toHaveCount(2);
-    await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
+    await expect(shown.getByRole("button", { name: "Set up your first bot" })).toBeDisabled();
     await picture(page, "looking", "1440");
   });
 
@@ -340,7 +375,9 @@ test.describe("The engine's first run at 1440", () => {
     await shown.getByRole("button", { name: "Set up both" }).click();
     await agents(page, [row("claude", "ready"), row("codex", "not-signed-in")]);
     await expect(agentRow(page, "codex")).toContainText("Step 2 of 2");
-    await expect(shown.locator('[data-variant="primary"]:enabled')).toHaveText("Start");
+    await expect(shown.locator('[data-variant="primary"]:enabled')).toHaveText(
+      "Set up your first bot",
+    );
     expect(await calls(page)).toEqual([
       { type: "installAgent", agent: "claude" },
       { type: "installAgent", agent: "codex" },
@@ -552,7 +589,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const shown = await firstRun(page, rows({ freeModels: "offered" }));
       await answers(page, { useFreeModels: "hold" });
       const openCode = agentRow(page, "opencode");
-      const start = shown.getByRole("button", { name: "Start" });
+      const start = shown.getByRole("button", { name: "Set up your first bot" });
       await expect(openCode.getByRole("button")).toHaveText(["Set up"]);
       await expect(start).toBeDisabled();
       await picture(page, "opencode-installed", size.name);
@@ -599,7 +636,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const openCode = agentRow(page, "opencode");
       await expect(openCode).toContainText("Update OpenCode on this Mac to use it.");
       await expect(openCode.getByRole("button")).toHaveText(["Check again"]);
-      await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
+      await expect(shown.getByRole("button", { name: "Set up your first bot" })).toBeDisabled();
       await picture(page, "opencode-needs-update", size.name);
     });
 
@@ -617,7 +654,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const openCode = agentRow(page, "opencode");
       await expect(openCode).toContainText("OpenCode 2 doesn't work with Clawtrate yet.");
       await expect(openCode.getByRole("button")).toHaveText(["Check again"]);
-      await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
+      await expect(shown.getByRole("button", { name: "Set up your first bot" })).toBeDisabled();
       await picture(page, "opencode-version-2", size.name);
     });
 

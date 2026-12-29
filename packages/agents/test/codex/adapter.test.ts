@@ -245,10 +245,11 @@ describe("the Codex adapter", () => {
       "UI flexibility",
       "decline",
     ]);
-    await session.respond({
+    const given = await session.respond({
       requestId: question.id,
       answer: { optionId: "Strict schemas (Recommended)" },
     });
+    expect(given).toEqual([question.id]);
     expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
     await play.events.until(closed);
     play.player.finish();

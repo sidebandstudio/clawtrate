@@ -50,6 +50,8 @@
     - listitem:
       - button "Show all 5 bots": All 5 bots
   - status
+  - group "Apps":
+    - button "Apps"
   - button "Routines"
   - button "Devbox, running."
   - button "Settings"
@@ -72,7 +74,6 @@
     - group "Garden club budget":
       - text: Garden club budget
       - status
-      - button "Save as app"
       - button "Save Garden club budget.html"
       - button "Mark an edit"
       - button "Restart page"

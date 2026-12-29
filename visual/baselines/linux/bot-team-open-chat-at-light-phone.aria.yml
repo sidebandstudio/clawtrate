@@ -57,5 +57,6 @@
   - button "Attach files"
   - textbox "Message Pip": How many bathrooms does it have? @
   - button "Send to Pip"
+  - text: Runs on Claude Code
   - status
 - status

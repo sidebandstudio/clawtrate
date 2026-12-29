@@ -70,6 +70,37 @@ describe("#6307: a message that waited", () => {
     expect(lastAt(record, taskId)).toEqual([told, told]);
   });
 
+  it.each([
+    ["the line under a chat brought over", 1, "import-line:openclaw:import-1", "fresh-start"],
+    ["a line only the owner is sent", 0, null, "bot-changed"],
+  ])(
+    "#6307: stands last, older than the reply above it, and %s between them, newer than both, isn't the chat's time",
+    (_, imported, source, kind) => {
+      const { record, db, taskId, send, begins, says, ends, now } = chat();
+      const [start, one] = [send("Start"), send("One")];
+      begins(start);
+      says(start, "Looking");
+      const said = now();
+      ends(start);
+      const line = send("Line");
+      db.prepare("UPDATE tasks SET imported = ? WHERE id = ?").run(imported, taskId);
+      db.prepare("UPDATE messages SET role = 'system', source = ?, line_json = ? WHERE id = ?").run(
+        source,
+        JSON.stringify({ kind }),
+        line.messageId,
+      );
+      begins(one);
+      const rows = db
+        .prepare("SELECT text, created_at AS at FROM messages WHERE task_id = ? ORDER BY ordinal")
+        .all(taskId);
+      expect(rows.map(({ text }) => text)).toEqual(["Start", "Looking", "Line", "One"]);
+      const at = rows.map((row) => Number(row.at));
+      expect(at[2]).toBeGreaterThan(said);
+      expect(at[3]).toBeLessThan(said);
+      expect(lastAt(record, taskId)).toEqual([said, said]);
+    },
+  );
+
   it("#6307: takes the next place once a later one was told ahead of it, and keeps its own while nothing ran below it", () => {
     const { record, taskId, send, runs, tellNow } = chat();
     const [one, two, three] = [send("One"), send("Two"), send("Three")];

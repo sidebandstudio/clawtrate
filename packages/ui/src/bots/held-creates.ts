@@ -39,6 +39,7 @@ import {
 } from "./first-request-window.ts";
 import { requestFound, requestIdOf } from "./request-kept.ts";
 import { askedAlone, endForm, freeForm, pressedForms } from "./bot-forms.ts";
+import { awaitsLook } from "./words.ts";
 
 /** The engine refuses a name with nothing in it. */
 const NO_NAME = " ";
@@ -66,7 +67,11 @@ const accountsRead = ({ accounts, connection }: ClawtrateState, { choices }: Cre
   accounts.modelsStatus === "ready" &&
   accounts.readOn !== null &&
   sameShown(accounts.readOn, connection) &&
-  accounts.accounts.find((each) => each.id === choices.account)?.status !== "unchecked";
+  accounts.accounts.every(
+    (each) =>
+      each.id !== choices.account ||
+      (each.status !== "unchecked" && !awaitsLook(each, connection.computer ?? "this computer")),
+  );
 
 async function finish(bridge: Bridge): Promise<void> {
   const state = bridge.getState();
@@ -173,7 +178,7 @@ export function useHeldCreates(bridge: Bridge, state: ClawtrateState): void {
   const ready = due !== null && accountsRead(state, due);
   const looks = due !== null && !ready ? connectionKey(state.connection) : null;
   useEffect(() => {
-    if (looks !== null) void bridge.send({ type: "refreshAccounts" }).catch(() => {});
+    if (looks !== null) void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
   }, [bridge, looks]);
   useEffect(() => {
     if (ready) void finish(bridge);

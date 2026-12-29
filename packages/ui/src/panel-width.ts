@@ -40,17 +40,18 @@ export function panelWidthAfterKey(
   key: string,
   shift: boolean,
   widest: number,
+  narrowest = PANEL_DEFAULT,
 ): number | null {
   const step = shift ? PANEL_STEP * 4 : PANEL_STEP;
   switch (key) {
     case "Home":
-      return PANEL_DEFAULT;
+      return narrowest;
     case "End":
       return widest;
     case "ArrowLeft":
       return Math.min(widest, width + step);
     case "ArrowRight":
-      return Math.max(PANEL_DEFAULT, width - step);
+      return Math.max(narrowest, width - step);
     default:
       return null;
   }

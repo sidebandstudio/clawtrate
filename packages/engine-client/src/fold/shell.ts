@@ -118,6 +118,13 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
     ...(bot.usedAt !== undefined && { usedAt: bot.usedAt }),
     ...(bot.checkIns ? { routinesOn: bot.checkIns } : {}),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
+    ...(bot.settledMac !== undefined && {
+      settledMac: bot.settledMac.map(({ id, title, createdAt }) => ({
+        key: id,
+        title: titleOf(title),
+        createdAt,
+      })),
+    }),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
     ...(bot.needsSubscription === true && { needsSubscription: true as const }),
     ...(needsModel(bot) && { needsModel: true as const }),
@@ -222,6 +229,15 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
               ? { paths: [...action.paths] }
               : {}),
             ...(kind === "tool" && words(action.tool) ? { tool: action.tool } : {}),
+            ...(kind === "tool" && words(action.place?.name) && words(action.place.folder)
+              ? {
+                  place: {
+                    name: action.place.name,
+                    folder: action.place.folder,
+                    ...(action.place.search === true && { search: true as const }),
+                  },
+                }
+              : {}),
           },
         }),
     ...(asking.ownerOnly === true && { ownerOnly: true }),
@@ -336,6 +352,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...((task.macNeeds === "accessibility" || task.macNeeds === "recording") && {
       macNeeds: task.macNeeds,
     }),
+    ...(task.macPaused === true && { macPaused: true as const }),
+    ...(task.macWaits === true && { macWaits: true as const }),
     ...(task.mayUseMac === true && { mayUseMac: true as const, createdAt: task.createdAt }),
     ...(task.cantChange === true && { cantChange: true as const }),
     ...(task.cantDelete === true && { cantDelete: true as const }),
@@ -406,6 +424,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   lastSignIn: agent.lastSignIn,
   // Absent from an engine that gives no mark: the page then keeps to what it saw running.
   ...(agent.lastSignInId === undefined ? {} : { lastSignInId: agent.lastSignInId }),
+  ...(agent.signingInId === undefined ? {} : { signingInId: agent.signingInId }),
   ...(agent.checkFailed === undefined ? {} : { checkFailed: agent.checkFailed }),
   lookedAt: agent.lookedAt,
 });

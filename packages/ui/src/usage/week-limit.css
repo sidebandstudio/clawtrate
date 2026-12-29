@@ -288,6 +288,11 @@
   margin: 0;
 }
 
+/* Where a card said its bot's pause outlasts the plan's reset, once the limit was changed there. */
+.week-changed > .rail-notice {
+  margin: 8px 0 0;
+}
+
 /* Over a thread's reply field, clear of it. */
 .thread-reply > .week-refusal,
 .thread-reply > .rail-notice {

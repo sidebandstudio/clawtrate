@@ -33,6 +33,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/app-session.ts:createAppSession>recent":
     "at most MOST_WRITES times in the last WRITES_WITHIN_MS",
   "packages/core/src/apps.ts:APP_ICONS": "static, the icons an app may have",
+  "packages/core/src/apps.ts:pageValueChanges>before":
+    "one frame's last snapshot, at most MAX_PAGE_VALUE_KEYS and MAX_PAGE_VALUE_BYTES until it closes",
   "packages/core/src/apps.ts:TAKEN": "static, the field names reserved for the record",
   // Capped: what the app keeps of the Computers requests an engine sent it (#3873).
   "apps/desktop/src/host/computer-requests.ts:carryOn>kept":
@@ -61,6 +63,8 @@ const ALLOWED: Record<string, string> = {
     "one id per failed direct file validation while listing is blocked, cleared on listing, release or rewrite",
   "apps/desktop/src/host/waiting-files.ts:store>full":
     "local to one call: those of its ids, at most MAX_PENDING_ATTACHMENTS, that found the disk full",
+  "apps/desktop/src/main/unsent-words.ts:unsentWords>drafts":
+    "one entry per part of an unsent message in the page's storage, one storage's worth at most",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",
@@ -298,6 +302,8 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, oldest released first. Each leaves when made and closed, failed or chosen. Kept through stop on both platforms and through computer removal on Windows",
   "apps/desktop/src/main/notifications.ts:startNotifications>choices":
     "on macOS, whether each of the last `MAX_REQUESTS_KEPT` notifications with an id was chosen or taken away, the oldest let go first",
+  "apps/desktop/src/main/notifications.ts:startNotifications>systemClosed":
+    "on macOS, at most `MAX_REQUESTS_KEPT` questions' and approvals' notifications the system closed, the oldest let go first; each goes when chosen, given back by Notification Center or its request no longer waits",
   "apps/desktop/src/main/notifications.ts:startNotifications>late":
     "on macOS, the ids of questions' and approvals' notifications closed lately, each dropped after its `LATE_LOOKS` looks, one every `LATE_LOOK_MS`",
   "apps/desktop/src/main/notifications.ts:startNotifications>several":

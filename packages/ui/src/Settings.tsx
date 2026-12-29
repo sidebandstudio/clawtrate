@@ -801,6 +801,7 @@ export function Settings({
           foot: null,
           body: (
             <UpdatesPage
+              showAllChanges={initialRow === "update-changes"}
               waitingMessages={waitingMessages}
               onOpenSending={
                 stillSending &&

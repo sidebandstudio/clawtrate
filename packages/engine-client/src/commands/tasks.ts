@@ -1,6 +1,7 @@
 // The connection, tasks and chat: each command as the engine's own.
 import {
   type BridgeCommand,
+  randomId,
   type ReplyQuote,
   takenBackSend,
   unansweredSend,
@@ -178,26 +179,33 @@ export const TASK_COMMANDS = {
   // Followed before its first message, so nothing of the reply is missed. A message that links
   // threads, or is to a bot with a weekly limit, is made with its task in one write instead, so a
   // link or a limit that refuses it makes nothing; one that went and whose answer was lost is never
-  // given back, as any send's isn't: it may be in its task.
+  // given back, as any send's isn't: it may be in its task. One made `aside` is never the viewer's
+  // to hold: it is followed only while its message goes, beside the viewer's own hold if the person
+  // opens it meanwhile, so letting go here never closes what they opened (#5888).
   async createTask(command, { client, created }) {
     const { botId, text, label } = command;
+    const aside = async (make: () => Promise<string>) => ({ key: await make() });
+    const makes = command.aside ? aside : created;
     const links = await checkedLinks(client, botId, command.linkKeys);
     const limited = Boolean(client.bot(botId)?.weekLimit) || command.pastWeekLimit;
     if (text !== "" && (limited || links.links !== undefined)) {
-      return created(async () => {
+      return makes(async () => {
         const past = command.pastWeekLimit && { pastWeekLimit: true as const };
         const payload = { botId, title: label ?? "", text, ...links, ...past };
         return (await client.sendingNew("task.create", payload)).made[0]!;
       });
     }
-    const task = await givenBack(created(() => newTask(client, botId, label)));
+    const task = await givenBack(makes(() => newTask(client, botId, label)));
     if (text === "") return task;
+    if (command.aside) client.follow(task.key, true);
     // The task is made, by the engine's answer: only its message's own answer may be lost. One
     // whose message the task holds, by the command that sent it, started as it should.
-    await send(client, task.key, text).catch((error: unknown) => {
-      if (arrivedSend(error)) return;
-      throw unansweredSend(error) ? Object.assign(error as Error, { taskMade: true }) : error;
-    });
+    await send(client, task.key, text)
+      .catch((error: unknown) => {
+        if (arrivedSend(error)) return;
+        throw unansweredSend(error) ? Object.assign(error as Error, { taskMade: true }) : error;
+      })
+      .finally(() => command.aside && client.unfollow(task.key, true));
     return task;
   },
   async newTask(command, { client }) {
@@ -358,9 +366,9 @@ export const TASK_COMMANDS = {
     if (waits && (command.look || client.endWait(key, command.messageId, new Withdrawn()))) {
       const links = [...(going.links ?? [])];
       const text = wordsOf({ text: going.text, links: links.map((taskId) => ({ taskId })) });
-      return { text, attachments: [], links };
+      return { text, attachments: [], links, ...(going.app && { app: going.app }) };
     }
-    type Waits = Pick<Message, "id" | "text" | "files" | "links" | "quotes">;
+    type Waits = Pick<Message, "id" | "text" | "files" | "links" | "quotes" | "app">;
     // An engine from before it said when, or what sent it, leaves those out.
     type Said = Partial<Pick<Message, "createdAt" | "commandId">>;
     let message: (Waits & Said) | undefined;
@@ -375,6 +383,7 @@ export const TASK_COMMANDS = {
     const sendId = message.commandId === undefined ? inChat()?.commandId : message.commandId;
     const back = {
       text: wordsOf(message),
+      ...(message.app && { app: message.app }),
       attachments: message.files.map((file) => ({
         id: file.id,
         fileName: file.name,
@@ -418,16 +427,23 @@ export const TASK_COMMANDS = {
   },
 
   async answerQuestion(command, { client, mine }) {
-    const request = requestOf(client, mine(command.key), command.questionId, "question");
+    const key = mine(command.key);
+    const request = requestOf(client, key, command.questionId, "question");
+    if (request.secret) {
+      // Only the run that asked takes it, whichever engine this is.
+      const turn = client.record(key)?.turns.find((each) => each.id === request.turnId);
+      if (request.status !== "open" || turn?.status !== "running" || turn.stopRequested)
+        throw new Error(NOT_OPEN_QUESTION);
+    }
     const keys = Object.keys(command.answers);
     const given = command.answers[ANSWER];
     if (keys.length !== 1 || given?.length !== 1) throw new Error(ONE_ANSWER);
     const answer = answerOf(request, given[0]);
-    await client.command("request.answer", {
-      turnId: request.turnId,
-      requestId: request.id,
-      answer,
-    });
+    const payload = { turnId: request.turnId, requestId: request.id, answer };
+    // A private one goes once. After a drop its question says whether it is needed again.
+    if (request.secret)
+      await client.commandOnce("request.answer", payload, `private-answer:${randomId()}`);
+    else await client.command("request.answer", payload);
   },
   async dismissQuestion(command, { client, mine }) {
     const request = requestOf(client, mine(command.key), command.questionId, "question");
@@ -436,6 +452,7 @@ export const TASK_COMMANDS = {
   async answerLateQuestion(command, { client, mine }) {
     const id = cardId({ turnId: command.runId, id: command.toolCallId });
     const request = requestOf(client, mine(command.key), id, "question");
+    if (request.secret && command.choice !== "skip") throw new Error(NOT_OPEN_QUESTION);
     const ids = { turnId: request.turnId, requestId: request.id };
     const { made } =
       command.choice === "skip"

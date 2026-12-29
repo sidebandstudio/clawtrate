@@ -67,8 +67,9 @@ import { WorkLinksContext, type WorkLinks } from "../work/links.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
+import { WaitingChat } from "./WaitingChat.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
-import { History } from "./History.tsx";
+import { STARTED_BY_HAND, History } from "./History.tsx";
 import { RunNow } from "./RunNow.tsx";
 import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
@@ -99,7 +100,9 @@ import {
   omittedWords,
   ofBot,
   ROUTINE_SAID,
+  ROUTINE_FILES,
   ROUTINES_EMPTY,
+  RUN_CHATS,
   scheduleLine,
   teamHold,
   teamHoldWords,
@@ -150,7 +153,15 @@ const RunIcon = () => (
   </svg>
 );
 
-function OpenChat({ onClick, waiting }: { onClick: () => void; waiting?: boolean }) {
+function OpenChat({
+  onClick,
+  waiting,
+  label = "Open chat",
+}: {
+  onClick: () => void;
+  waiting?: boolean;
+  label?: string;
+}) {
   return (
     <button
       type="button"
@@ -159,7 +170,7 @@ function OpenChat({ onClick, waiting }: { onClick: () => void; waiting?: boolean
       data-variant={waiting ? "primary" : undefined}
       onClick={onClick}
     >
-      Open chat
+      {label}
     </button>
   );
 }
@@ -352,6 +363,7 @@ function Page({
   unread,
   oldRuns,
   runsRef,
+  onChooseFile,
 }: {
   routine: Routine;
   runs: Read<RoutineRuns>;
@@ -373,6 +385,8 @@ function Page({
   /** What settles the chats of its old runs, and the heading it hands focus to (`OldRuns`). */
   oldRuns: ReactNode;
   runsRef: RefObject<HTMLHeadingElement | null>;
+  /** Opens the editor to choose a file that is gone; absent where this person can't. */
+  onChooseFile?: (() => void) | undefined;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
   const olderRef = useRef<HTMLButtonElement>(null);
@@ -410,12 +424,23 @@ function Page({
   const schedule = scheduleLine(routine, on);
   const viewer = viewerZone();
   const { workMachines } = useClawtrateState();
+  const lost = routine.files?.some((file) => file.lost) === true;
   const nextZone = routine.schedule.kind === "at" ? null : nextRunZoneWords(routine, now, on);
   return (
     <>
       {folderWait ?? held ?? (
         <p className="r-state" role="status" data-testid="routine-state">
-          {routine.runningAt !== null ? (
+          {lost ? (
+            <>
+              <span className="glyph" data-state="failed" aria-hidden="true" />
+              {ROUTINE_FILES.lost(routine.files!)}
+              {onChooseFile && (
+                <button type="button" className="button" data-size="sm" onClick={onChooseFile}>
+                  Choose again
+                </button>
+              )}
+            </>
+          ) : routine.runningAt !== null ? (
             <>
               <span className="glyph" data-state="working" aria-hidden="true" />
               Running since {when(routine.runningAt, now, zoneOf(routine))}
@@ -479,6 +504,14 @@ function Page({
               </dd>
             </div>
           )}
+          {routine.files && !lost && (
+            <div>
+              <dt>Files</dt>
+              <dd data-testid="routine-files">
+                {routine.files.map((file) => file.name).join(", ")}
+              </dd>
+            </div>
+          )}
         </dl>
         {answers}
       </section>
@@ -526,7 +559,7 @@ function Page({
                     className={run.waiting ? "r-row-main" : "r-run"}
                     data-testid="run-row"
                     data-run-at={run.runAt}
-                    aria-label={`${at}${run.manual ? ", started by hand" : ""}, ${outcome.text}`}
+                    aria-label={`${at}${run.manual ? `, ${STARTED_BY_HAND}` : ""}, ${outcome.text}`}
                     onClick={() => onRun(run)}
                   >
                     <span className="r-row-mark">
@@ -537,7 +570,7 @@ function Page({
                     <span className="r-run-text">
                       <span className="r-run-when">
                         {capital(at)}
-                        {run.manual && <span className="r-faint"> · started by hand</span>}
+                        {run.manual && <span className="r-faint"> · {STARTED_BY_HAND}</span>}
                       </span>
                       <span
                         className="r-run-how"
@@ -551,7 +584,11 @@ function Page({
                     <ChevronIcon className="icon r-chevron" />
                   </button>
                   {run.waiting && run.sessionKey && (
-                    <OpenChat waiting onClick={() => onOpenTask(routine.botId, run.sessionKey!)} />
+                    <WaitingChat
+                      botId={run.waitingSessionKey ? null : routine.botId}
+                      taskKey={run.waitingSessionKey ?? run.sessionKey}
+                      onOpenTask={onOpenTask}
+                    />
                   )}
                 </li>
               );
@@ -606,6 +643,7 @@ function RunView({
   gateway,
   routine,
   run,
+  runs,
   on,
   connected,
   reading,
@@ -617,6 +655,8 @@ function RunView({
   gateway: string;
   routine: Routine;
   run: RoutineRun;
+  /** The routine's runs, this one among them. */
+  runs: Read<RoutineRuns>;
   /** The machine the routine runs on. */
   on: string;
   connected: boolean;
@@ -649,7 +689,9 @@ function RunView({
   const chatState =
     key === null ? null : { key, mark: task?.unreadMarker ?? null, unread: !!task?.unread };
   const read = useReadRun(chatState, first, readIt, connected, reading);
-  const waiting = read.status === "ready" && read.value.status === "kept" && read.value.waiting;
+  const direct = read.status === "ready" && read.value.status === "kept" && read.value.waiting;
+  const helper = !direct && run.turn === "running" && run.waiting && run.waitingSessionKey;
+  const waiting = direct || !!helper;
   const chat = key !== null && (
     <OpenChat waiting={!!waiting} onClick={() => onOpenTask(routine.botId, key)} />
   );
@@ -676,7 +718,7 @@ function RunView({
       {waiting && (
         <div className="r-run-status" role="status">
           <strong>Waiting for you</strong>
-          {chat}
+          {helper ? <WaitingChat botId={null} taskKey={helper} onOpenTask={onOpenTask} /> : chat}
         </div>
       )}
       {unsent ? (
@@ -696,19 +738,23 @@ function RunView({
               connected={connected}
               onOpenTask={onOpenTask}
               look="plain"
+              runs={runs}
             >
               {({ button, under }) => (
-                <>
-                  <div className="b-actions">
-                    {button}
-                    {chat}
-                    <GetHelpButton
-                      quiet={false}
-                      subject={{ botId: routine.botId, routine: routine.id }}
+                <div className="b-actions">
+                  {button}
+                  {key !== null && (
+                    <OpenChat
+                      label={RUN_CHATS.failed}
+                      onClick={() => onOpenTask(routine.botId, key)}
                     />
-                  </div>
+                  )}
+                  <GetHelpButton
+                    quiet={false}
+                    subject={{ botId: routine.botId, routine: routine.id }}
+                  />
                   {under}
-                </>
+                </div>
               )}
             </RunNow>
           ) : (
@@ -824,6 +870,7 @@ export function RoutinesView({
   narrow,
   phone,
   openBot = null,
+  openChat = null,
   reading,
   onUnsaved,
 }: {
@@ -841,6 +888,8 @@ export function RoutinesView({
   phone: boolean;
   /** The bot open beside Routines, which a new routine starts on when no bot is chosen here. */
   openBot?: string | null;
+  /** That bot's open chat, whose files a routine's instructions may name. */
+  openChat?: Task | null;
   /** How the window reads chats, for a run read here. */
   reading: Reading;
   /** Told whether the open editor holds changes that aren't saved. */
@@ -1280,7 +1329,7 @@ export function RoutinesView({
             <p>
               <Avatar bot={shown.bot} />
               {runLabel
-                ? `${shown.bot.name} · ${capital(runLabel)}`
+                ? `${shown.bot.name} · ${capital(runLabel)}${run?.manual ? ` · ${STARTED_BY_HAND}` : ""}`
                 : (madeWords(shown.routine, shown.bot.name) ?? shown.bot.name)}
             </p>
           </div>
@@ -1368,6 +1417,7 @@ export function RoutinesView({
                 gateway={gateway}
                 routine={shown.routine}
                 run={run}
+                runs={runs}
                 taskStatus={run.turn === "running" ? runTask(state, run)?.status : undefined}
                 announce={announce}
                 onOpenTask={onOpenTask}
@@ -1410,6 +1460,11 @@ export function RoutinesView({
                 onRun={(each) => onNav({ ...nav, run: each })}
                 on={on}
                 runsRef={runsRef}
+                onChooseFile={
+                  live && admin && !live.cantReword && state.connection.routineFiles
+                    ? () => edit({ mode: "edit", routine: live })
+                    : undefined
+                }
                 unread={
                   live && (
                     <UnreadRunsLine
@@ -1689,6 +1744,18 @@ export function RoutinesView({
         <Editor
           state={state}
           target={editor}
+          openChat={openChat}
+          onOpenTask={onOpenTask}
+          onKeepTeam={(routine, proof) => {
+            closeEditor();
+            void actions.setEnabled(
+              routine,
+              routine.unconfirmedTeam !== true,
+              false,
+              undefined,
+              proof,
+            );
+          }}
           onClose={closeEditor}
           {...(onUnsaved ? { onUnsaved } : {})}
           onSaved={(routine, created) => {

@@ -132,6 +132,11 @@ export type GatewayAccount = {
   ownLastSignIn?: NonNullable<EngineAgent["lastSignIn"]>;
   ownLastSignInId?: string;
   /**
+   * The mark of the sign-in `ownSigningIn` shows; null while none runs. Absent from an engine that
+   * can't stop a sign-in by its mark alone.
+   */
+  ownSigningInId?: string | null;
+  /**
    * On the engine, when the look that found `ownSignIn` ended, by the engine's clock; absent before
    * one has, and from an engine that doesn't say.
    */

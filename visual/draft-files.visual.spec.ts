@@ -3,6 +3,12 @@ import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
 import { onEngine, OPEN } from "./link-chips-helpers.ts";
 
 type Hooks = { clawtrateFixture: { takeNoFile(why: "full" | "other"): void } };
+type Command = { type: string; attachmentIds: string[] };
+/** The page's fixture, whose reads and writes of a file come once `go` is called. */
+type Held = {
+  clawtrateFixture: { invoke(command: Command): Promise<unknown> };
+  go: Record<"read" | "write", () => void>;
+};
 const picture = {
   name: "beds.png",
   mimeType: "image/png",
@@ -20,6 +26,59 @@ const files = ["schedule.txt", "notes.md", "agenda.txt"].map((name) => ({
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`draft files at ${size.name}`, () => {
     test.use(contextFor(size));
+
+    test("#6574: a file says that it is being saved while it is read and written", async ({
+      page,
+    }) => {
+      await openFixture(page, `${OPEN}&engine=on`);
+      await onEngine(page);
+      await page.evaluate(() => {
+        const w = window as unknown as Held;
+        const [read, write] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+        w.go = { read: () => read.resolve(), write: () => write.resolve() };
+        const { arrayBuffer } = File.prototype;
+        File.prototype.arrayBuffer = async function (this: File) {
+          await read.promise;
+          return arrayBuffer.call(this);
+        };
+        const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+        w.clawtrateFixture.invoke = async (command) => {
+          if (command.type !== "storeAttachments") return invoke(command);
+          await write.promise;
+          return { there: command.attachmentIds, full: [] };
+        };
+      });
+      const chips = page.locator(".composer .attachments .chip");
+      const rings = page.locator(".composer .attachments .chip-saving");
+      const send = page.getByTestId("send");
+      await page.locator('.composer input[type="file"]').setInputFiles([files[0]!, picture]);
+      const saving = ["schedule.txtSaving…", "beds.png Saving…"];
+      await expect(chips).toHaveText(saving);
+      await expect(page.getByTestId("chip-preview")).toHaveCount(1);
+      await expect(rings).toHaveCount(1);
+      await expect(send).toBeDisabled();
+      // On the picture, clear of its Remove.
+      const [tile, ring, remove] = await Promise.all(
+        [chips.nth(1), rings, chips.nth(1).locator(".chip-remove")].map(
+          async (each) => (await each.boundingBox())!,
+        ),
+      );
+      expect(ring!.x).toBeGreaterThanOrEqual(tile!.x);
+      expect(ring!.y).toBeGreaterThanOrEqual(tile!.y);
+      expect(ring!.x + ring!.width).toBeLessThanOrEqual(remove!.x);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`draft-files-saving-dark-${size.name}.png`);
+
+      // Read, it can be sent, but the disk has none of it yet.
+      await page.evaluate(() => (window as unknown as Held).go.read());
+      await expect(send).toBeEnabled();
+      await expect(chips).toHaveText(saving);
+      await expect(rings).toHaveCount(1);
+      await page.evaluate(() => (window as unknown as Held).go.write());
+      await expect(chips).toHaveText(["schedule.txt6 B", "beds.png 68 B"]);
+      await expect(rings).toHaveCount(0);
+      await expect(page.locator(".composer .chip[aria-busy=true]")).toHaveCount(0);
+    });
 
     for (const [why, room] of [
       ["full", " This computer is full."],
@@ -56,6 +115,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           }
         }
         await expect(page.getByTestId("send")).toBeEnabled();
+        // So do the words, once there are any (#6853).
+        const words = page.locator(".composer .attachments-note");
+        await expect(words).toHaveCount(0);
+        if (why === "full") {
+          await page.getByTestId("composer-input").fill("Water the beds");
+          await expect(words).toHaveText(note);
+        }
         await settle(page);
         await expect(page).toHaveScreenshot(`draft-files-unkept-${why}-dark-${size.name}.png`);
       });

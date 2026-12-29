@@ -169,7 +169,12 @@ function asking(secret: boolean): object {
   return transcriptOf("t1", asked, 50);
 }
 
-/** The app as it starts on `dir`, null for a disk that takes no file, with the storage as it is. */
+const { store: storeFiles } = WindowFiles.prototype;
+/**
+ * The app as it starts on `dir`, null for a disk that takes no file, with the storage as it is. What
+ * it still writes as the test ends is waited for before the folder is removed: a file can be in the
+ * folder under its first name, or not at all, long before its write is over (#6937).
+ */
 async function start(engine: string, dir: string | null, platform = globalThis.navigator.platform) {
   vi.resetModules();
   const { userAgent, language, languages } = globalThis.navigator;
@@ -188,6 +193,7 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
   const { useUnsentHere } = await import("../src/unsent-here.ts");
   const files = new WindowFiles();
   if (dir !== null) files.keepIn(dir);
+  onTestFinished(async () => void (await storeFiles.call(files, [])));
   /** Each message that went, with its files as the engine got them. */
   const sent: { text: string; files: string[] }[] = [];
   /** The bytes of each file that went. */
@@ -342,6 +348,11 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
     const loses = () => Number(textOf(tree.root.findAll(({ type }) => type === "output")[0]!));
     return {
       chips,
+      /** What each file's Remove is named. */
+      removes: () =>
+        tree.root
+          .findAll(({ type, props }) => type === "button" && props.className === "chip-remove")
+          .map(({ props }) => String(props["aria-label"])),
       said,
       /** Opens the system's picker from the box, for a file chosen later. */
       async openPicker() {
@@ -385,9 +396,15 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
       },
       loses,
       /** Adds a file as a drop on the chat or a paste does, and waits for it to be on the disk. */
-      async add(name: string, words = "Beds first.", type = "text/plain", written = dir !== null) {
+      async add(
+        name: string,
+        words = "Beds first.",
+        type = "text/plain",
+        written = dir !== null,
+        lastModified = Date.now(),
+      ) {
         const [shown, there] = [chips().length, dir === null ? 0 : inFolder(dir).length];
-        const file = new File([words], name, { type });
+        const file = new File([words], name, { type, lastModified });
         await act(() => attachFiles.current!([file] as unknown as FileList));
         await waitUntil(() => chips().length > shown, `${name} in the box`);
         if (written)
@@ -426,6 +443,11 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
           return type === "button" && (says === label || says.startsWith(`${label} · `));
         });
         await act(() => (button!.props as unknown as { onClick(): void }).onClick());
+        await settled();
+      },
+      /** Adds `file`, and waits for nothing but its chip. */
+      async addHeld(file: File) {
+        await act(() => attachFiles.current!([file] as unknown as FileList));
         await settled();
       },
       async close() {
@@ -662,6 +684,96 @@ it("#6484: after a restart, Remove takes off the file that had its place in the 
   expect([list("held"), list("engine")]).toEqual([[], ["west"]]);
   expect(inFolder(dir)).toEqual([]);
   await next.quit();
+});
+
+describe("#6575: files of one name and size, changed at different times", () => {
+  const [EAST, WEST] = [
+    { words: "East gate open.", changed: new Date(2026, 10, 14, 9, 14).getTime() },
+    { words: "West gate shut.", changed: new Date(2026, 10, 15, 16, 2).getTime() },
+  ];
+  const listOf = (engine: string) => `clawtrate.draft-held-files.engine:${engine}|t1`;
+  /** Both in the box of an app that then ends, and what the box said of them. */
+  async function both(engine: string, dir: string) {
+    const app = await start(engine, dir);
+    const at = await app.chat();
+    for (const { words, changed } of [EAST, WEST])
+      await at.add("map.txt", words, "text/plain", true, changed);
+    const was = {
+      chips: at.chips(),
+      removes: at.removes(),
+      ids: app.files().map(({ info }) => info!.id),
+    };
+    await app.quit();
+    return was;
+  }
+
+  it.each([
+    ["first", 0, WEST.words],
+    ["second", 1, EAST.words],
+  ] as const)(
+    "#6575: both times survive restart and removing the %s file sends the other intact",
+    async (_, off, left) => {
+      const [engine, dir] = [engineId(), folder()];
+      const was = await both(engine, dir);
+      expect(was.chips).toEqual([
+        expect.stringMatching(/^map\.txt1 of 2 · Changed .*9:14.*15 B$/),
+        expect.stringMatching(/^map\.txt2 of 2 · Changed .*(?:4|16):02.*15 B$/),
+      ]);
+      expect(was.removes).toEqual([
+        expect.stringMatching(/^Remove map\.txt, 1 of 2 · Changed .*9:14/),
+        expect.stringMatching(/^Remove map\.txt, 2 of 2 · Changed .*(?:4|16):02/),
+      ]);
+      for (const which of ["once", "twice"]) {
+        const next = await start(engine, dir);
+        const back = await next.chat();
+        expect(back.chips(), which).toEqual(was.chips);
+        expect(back.removes(), which).toEqual(was.removes);
+        expect(next.files().map(({ info }) => info!.id)).toEqual(was.ids);
+        expect(next.files().map(({ changed }) => changed)).toEqual([EAST.changed, WEST.changed]);
+        await next.quit();
+      }
+      const last = await start(engine, dir);
+      const at = await last.chat();
+      await at.takeOff(`map.txt, ${off + 1} of 2`);
+      expect(at.removes()).toEqual(["Remove map.txt"]);
+      expect(inFolder(dir)).toEqual([was.ids[1 - off]]);
+      await at.press();
+      expect(last.sent).toEqual([{ text: "", files: [left] }]);
+      await last.quit();
+    },
+  );
+
+  it.each([
+    ["none, as an app from before kept it", undefined],
+    ["one that is no time", "yesterday"],
+    ["outside the date range", Number.MAX_SAFE_INTEGER],
+  ])("#6575: whose kept time is %s are there with their places alone", async (_, changed) => {
+    const [engine, dir] = [engineId(), folder()];
+    await both(engine, dir);
+    const list = JSON.parse(kept.get(listOf(engine))!) as object[];
+    kept.set(listOf(engine), JSON.stringify(list.map((file) => ({ ...file, changed }))));
+    const next = await start(engine, dir);
+    const back = await next.chat();
+    expect(next.files().map(({ changed }) => changed)).toEqual([undefined, undefined]);
+    expect(back.removes()).toEqual(["Remove map.txt, 1 of 2", "Remove map.txt, 2 of 2"]);
+    await back.press();
+    expect(next.sent).toEqual([{ text: "", files: [EAST.words, WEST.words] }]);
+    await next.quit();
+  });
+
+  it("#6575: added beside a secret leave neither themselves nor their time", async () => {
+    const [engine, dir] = [engineId(), folder()];
+    const app = await start(engine, dir);
+    const at = await app.chat("t1", asking(true));
+    for (const { words, changed } of [EAST, WEST])
+      await at.add("map.txt", words, "text/plain", false, changed);
+    expect(at.removes()).toHaveLength(2);
+    expect(inFolder(dir)).toEqual([]);
+    expect(kept.has(listOf(engine))).toBe(false);
+    for (const { changed } of [EAST, WEST])
+      expect(JSON.stringify([...kept])).not.toContain(String(changed));
+    await app.quit();
+  });
 });
 
 it("#6428: a file that came back with its message is there after another restart, however soon that was", async () => {
@@ -973,6 +1085,93 @@ function refusing(why: "full" | "other") {
   onTestFinished(() => spy.mockRestore());
   return { takes: (how: typeof store = store) => void spy.mockImplementation(how) };
 }
+
+describe("#6574: a new file that is still being saved", () => {
+  const { store } = WindowFiles.prototype;
+  /** A file whose bytes come once the test says so, and a disk that takes it once told. */
+  function held(name = "plan.txt", words = "Rows one to four") {
+    const [read, write] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const file = new File([words], name, { type: "text/plain" });
+    const { arrayBuffer } = file;
+    file.arrayBuffer = () => read.promise.then(() => arrayBuffer.call(file));
+    const spy = vi.spyOn(WindowFiles.prototype, "store").mockImplementation(async function (
+      this: WindowFiles,
+      ids,
+    ) {
+      await write.promise;
+      return store.call(this, ids);
+    });
+    onTestFinished(() => spy.mockRestore());
+    return { file, read, write, writing: () => spy.mock.calls.length > 0 };
+  }
+
+  it("#6574: says so while it is read and while it is written, and no more once a restart has it", async () => {
+    const [engine, dir] = [engineId(), folder()];
+    const first = await start(engine, dir);
+    const at = await first.chat();
+    const { file, read, write, writing } = held();
+    await at.addHeld(file);
+    expect(at.chips()).toEqual(["plan.txtSaving…"]);
+    expect([at.busy(), at.loses(), first.files()[0]!.info]).toEqual([1, 1, null]);
+
+    read.resolve();
+    await waitUntil(writing, "the disk write started");
+    // The app holds it now, and it could be sent. The disk has nothing yet.
+    expect(first.files()[0]!.info).not.toBe(null);
+    expect(inFolder(dir)).toEqual([]);
+    expect(at.chips()).toEqual(["plan.txtSaving…"]);
+    expect([at.busy(), at.loses()]).toEqual([1, 1]);
+
+    write.resolve();
+    await waitUntil(() => at.busy() === 0, "it saved");
+    expect(at.chips()).toEqual(["plan.txt16 B"]);
+    expect([inFolder(dir).length, at.loses()]).toEqual([1, 0]);
+    await first.quit();
+
+    const next = await start(engine, dir);
+    const back = await next.chat();
+    expect(back.chips()).toEqual(["plan.txt16 B"]);
+    await back.press();
+    expect(next.sent).toEqual([{ text: "", files: ["Rows one to four"] }]);
+    await next.quit();
+  });
+
+  it("#6574: gives way to what went wrong, when its bytes can't be read or the disk is full", async () => {
+    const app = await start(engineId(), folder(), "MacIntel");
+    const at = await app.chat();
+    const lost = held("lost.txt");
+    await at.addHeld(lost.file);
+    expect(at.chips()).toEqual(["lost.txtSaving…"]);
+    lost.read.reject(new Error("It could not be read."));
+    await waitUntil(() => at.busy() === 0, "the read refused");
+    expect(at.chips()).toEqual(["lost.txtIt could not be read."]);
+
+    const full = held("full.txt");
+    await at.addHeld(full.file);
+    full.read.resolve();
+    await waitUntil(full.writing, "the disk write started");
+    expect(at.chips()[1]).toBe("full.txtSaving…");
+    disk.full = true;
+    full.write.resolve();
+    await waitUntil(() => at.busy() === 0, "the disk full");
+    expect(at.chips()[1]).toBe(`full.txt${CLOSES} This Mac is full.`);
+    await app.quit();
+  });
+
+  it("#6574: is never said of one added beside a secret, which isn't saved", async () => {
+    const [engine, dir] = [engineId(), folder()];
+    const app = await start(engine, dir);
+    const at = await app.chat("t1", asking(true));
+    const { file, read } = held("key.txt", "made-up-gate-key");
+    await at.addHeld(file);
+    expect([at.chips(), at.busy()]).toEqual([["key.txt16 B"], 1]);
+    read.resolve();
+    await waitUntil(() => at.chips()[0]!.includes(CLOSES), "that it won't be kept");
+    expect(at.chips()[0]).not.toContain("Saving…");
+    expect(inFolder(dir)).toEqual([]);
+    await app.quit();
+  });
+});
 
 for (const [why, platform, note] of [
   ["full", "MacIntel", `${CLOSES} This Mac is full.`],

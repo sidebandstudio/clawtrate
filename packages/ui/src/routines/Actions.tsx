@@ -42,6 +42,9 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 export type { RunNote };
 
+/** A run Run now started, as the engine answered. */
+type RunStarted = Extract<RoutineRunNow, { status: "started" }>;
+
 function assign<T>(all: Record<string, T>, id: string, value: T | null): Record<string, T> {
   const next = { ...all };
   if (value === null) delete next[id];
@@ -176,9 +179,14 @@ export function useRoutineActions(
     [bridge, bots, announce, tell, listedOn, gatewayId, target, connectedAt],
   );
 
-  /** Whether the run started. */
+  /** The run it started, or null when none did. */
   const runNow = useCallback(
-    async (routine: Routine, pastWeek = false): Promise<boolean> => {
+    async (
+      routine: Routine,
+      pastWeek = false,
+      /** The engine's guard for the routine as its review showed it: it runs only as that. */
+      runGuard?: string,
+    ): Promise<RunStarted | null> => {
       const press = (presses.current.get(routine.id) ?? 0) + 1;
       presses.current.set(routine.id, press);
       clearTimeout(timers.current.get(routine.id));
@@ -191,17 +199,18 @@ export function useRoutineActions(
           listedOn,
           stamp: await screenStamp(bridge, { gatewayId, target, connectedAt }),
           ...(pastWeek && { pastWeekLimit: true as const }),
+          ...(runGuard !== undefined && { runGuard }),
         });
       } catch (error) {
         result = { status: "unknown", error: errorText(error) };
       }
       // A press from the menu can come while an earlier one waits: that one's answer says nothing.
-      if (presses.current.get(routine.id) !== press) return false;
+      if (presses.current.get(routine.id) !== press) return null;
       if (result.status === "started") {
         putRun(routine.id, null);
         queued.current.add(routine.id);
         announce(`Queued ${routine.name} for ${ownerOf(bots, routine.botId).name}`);
-        return true;
+        return result;
       }
       putRun(
         routine.id,
@@ -222,7 +231,7 @@ export function useRoutineActions(
           setTimeout(() => putRun(routine.id, null), 4000),
         );
       }
-      return false;
+      return null;
     },
     [bridge, bots, announce, listedOn, gatewayId, target, connectedAt],
   );

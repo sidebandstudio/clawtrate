@@ -77,7 +77,7 @@
     - heading "Paused" [level=2]
     - list:
       - listitem:
-        - button "Plan the week, Otto, paused, Once, Nov 16, 2026, didn't run at its bot's weekly limit":
+        - button "Plan the week, Otto, paused, Once, Nov 16, 2026 at 4:40 PM, didn't run at its bot's weekly limit":
           - time: 4:40 PM
           - text: Plan the week Otto · Once, Nov 16, 2026
         - switch "Plan the week, Otto, runs on schedule"

@@ -10,7 +10,7 @@
 // (`drop`), which a late outcome of one of them doesn't bring back.
 
 import type { ConnectionState, LateChoice, QuestionAnswer, Transcript } from "@clawtrate/core";
-import { oldestPending } from "../../../packages/ui/src/cards/placement.ts";
+import { pendingCards } from "../../../packages/ui/src/cards/placement.ts";
 import type { Drafts as Choices } from "../../../packages/ui/src/cards/question-draft.ts";
 import { draftKey, gatewayOf } from "./drafts.ts";
 
@@ -28,14 +28,18 @@ export function answerTarget(
       card.runId === waiting?.id &&
       waiting?.pendingCards.some((item) => item.kind === "question" && item.id === card.id),
   );
-  const pending = (cards: typeof questions) =>
-    oldestPending({ questions: cards, approvals: [] }, { canAnswer: true, canApprove: false });
-  const selected = questions.find(
-    (card) => card.id === (draft ?? own) && card.status === "pending",
+  const pending = pendingCards(
+    { questions, runs, approvals: [] },
+    { canAnswer: true, canApprove: false },
   );
-  const oldest = pending(live) ?? pending(questions);
-  const card = selected ?? questions.find((card) => card.id === oldest?.id);
+  const selected =
+    pending.find(({ id }) => id === (draft ?? own)) ??
+    pending.find(({ id }) => live.some((card) => card.id === id)) ??
+    pending[0];
+  const card = questions.find((card) => card.id === selected?.id);
   if (!card?.ordinary || !card.questions[0]?.allowsOther) return null;
+  // A message already in the box must never become a secret answer.
+  if (draft === null && card.questions.some((item) => item.secret)) return null;
   const active =
     draft !== undefined
       ? draft === card.id

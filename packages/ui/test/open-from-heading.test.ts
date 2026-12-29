@@ -1,11 +1,14 @@
 // The way from a message between bots to the other bot's task (#6717): on the card's first row, the
 // first thing the keyboard comes to under its heading, however long the messages are. Beside the folded
-// line once that bot replied (#6763). Made-up bots.
+// line once that bot replied (#6763). There, the message is placed by its height as drawn (#4887). Made-up
+// bots.
 import {
+  emptyActivity,
   initialState,
   type Bot,
   type ClawtrateBridge,
   type ClawtrateState,
+  type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
 import { createElement, type ReactElement } from "react";
@@ -21,6 +24,7 @@ import {
   takeArrival,
   takeReturnPoint,
 } from "../src/cards/MessagedCard.tsx";
+import { CardScope } from "../src/cards/TranscriptCards.tsx";
 import {
   act,
   create,
@@ -223,3 +227,59 @@ it("#6763: a folded line offers no way to a task that can't be opened, or before
   const working = createElement(HandedCard, { item, handed: { ...unanswered, state: "open" } });
   expect((await opened(working, true, true)).beside).toEqual([]);
 });
+
+/** What a message takes up as it is written, before it is drawn, in a chat 600 high. */
+const WRITTEN = 300;
+for (const [what, drawn, block] of [
+  ["a long one shows its line, at the top", 2400, "start"],
+  ["a short one is in the middle", 400, "center"],
+] as const)
+  it(`#4887: the message opened in the other bot's task is placed as it is drawn, not as it is written: ${what}`, async () => {
+    const { ways } = await opened(sent());
+    await press(ways[0]!);
+    const did: unknown[] = [];
+    let height = WRITTEN;
+    const chat = { clientHeight: 600, addEventListener() {}, removeEventListener() {} };
+    const line = {
+      ...{ open: false, parentElement: null, setAttribute() {}, removeAttribute() {} },
+      // Opened, its Markdown is read and drawn.
+      dispatchEvent: ({ type }: Event) => type === "toggle" && (height = drawn) > 0,
+      getBoundingClientRect: () => ({ height }),
+      closest: (selector: string) => (selector === ".transcript" ? chat : null),
+      scrollIntoView: (to: { block: unknown }) => void did.push(to.block),
+      querySelector: () => ({ focus: () => void did.push("focus") }),
+    };
+    for (const name of ["Element", "HTMLDetailsElement"]) vi.stubGlobal(name, class {});
+    vi.stubGlobal("CSS", { escape: (text: string) => text });
+    vi.spyOn(document, "querySelector").mockImplementation((selector) =>
+      selector.includes("moss-run") ? (line as never) : null,
+    );
+    const bridge = {
+      getState: () => initialState,
+      subscribe: () => () => {},
+      invoke: () => new Promise(() => {}),
+    } as unknown as ClawtrateBridge;
+    try {
+      await act(async () => {
+        create(
+          createElement(BridgeProvider, {
+            bridge,
+            children: createElement(CardScope, {
+              taskKey: THEIRS,
+              transcript: {
+                ...emptyActivity,
+                ...{ linkedRuns: {}, interSession: [], mcpTools: {}, sessionKey: THEIRS },
+                ...{ status: "ready", items: [], error: null, hasMore: false, live: null },
+              } as unknown as Transcript,
+              children: null,
+            }),
+          }),
+        );
+      });
+      expect(line.open).toBe(true);
+      expect(did).toEqual([block, "focus"]);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });

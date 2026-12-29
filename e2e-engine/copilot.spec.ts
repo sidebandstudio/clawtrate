@@ -51,7 +51,7 @@ async function picture(page: Page, name: string) {
 }
 
 /**
- * A bot made from first run's Start, on the subscription `account`, asked one first request;
+ * A bot made from the first run, on the subscription `account`, asked one first request;
  * `chosen` sees it chosen.
  */
 async function makeBot(
@@ -60,7 +60,10 @@ async function makeBot(
   account: string,
   chosen: (choice: Locator) => Promise<void> = async () => {},
 ) {
-  await page.getByTestId("first-run").getByRole("button", { name: "Start" }).click();
+  await page
+    .getByTestId("first-run")
+    .getByRole("button", { name: "Set up your first bot" })
+    .click();
   const dialog = page.getByTestId("new-bot");
   await dialog.getByRole("textbox", { name: "Name" }).fill(name);
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps the notes in order.");

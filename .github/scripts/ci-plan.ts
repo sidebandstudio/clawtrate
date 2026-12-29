@@ -30,6 +30,7 @@ export const SWITCHES = {
   "visual-linux": "visual",
   "engine-package": "engine",
   windows: "windows",
+  "windows-engine": "windows",
   "windows-probe": "windows",
   "windows-package": "windows-package",
   keychain: "keychain",
@@ -359,6 +360,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/computer-name.ts",
   // Every screen names a subscription with the engine's own function.
   "packages/engine/src/wire/subscription-name.ts",
+  // The message field says a run is fast by the rule the engine starts runs by.
+  "packages/engine/src/turns/runs-fast.ts",
   // A run's row names what a bot used of a connected service by the engine's own rule.
   "packages/engine/src/wire/service-call.ts",
   // Adding a device says the engine's own two sentences about its key.
@@ -596,7 +599,7 @@ const jobInputs = (globs: readonly string[]) => {
 const inMacos = jobInputs(MACOS_PATHS);
 const inMacPackage = jobInputs(MACOS_PACKAGE_PATHS);
 const windowsInput = jobInputs(WINDOWS_PATHS);
-/** The windows job runs every test file with this name, whole. Adding one changes no list. */
+/** The Windows jobs run every test file with this name, whole. Adding one changes no list. */
 const inWindows = (path: string) => path.endsWith(".windows.test.ts") || windowsInput(path);
 const inWindowsPackage = jobInputs(WINDOWS_PACKAGE_PATHS);
 const inEngine = jobInputs(ENGINE_PATHS);
@@ -689,6 +692,7 @@ const CLIENT_TESTS = [
   "packages/engine/test/chat-work.test.ts",
   "packages/engine/test/chat-service-read.test.ts",
   "packages/engine/test/chat-service-work.test.ts",
+  "packages/engine/test/mac-level.test.ts",
   "tools/credits/test/**/*.test.ts",
   "tools/brand/test/**/*.test.ts",
 ];

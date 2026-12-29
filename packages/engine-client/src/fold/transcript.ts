@@ -61,6 +61,7 @@ import {
   answerWords,
   approvalCard,
   cardId,
+  chosen,
   drawnAs,
   questionCard,
   sentFilesOf,
@@ -1262,6 +1263,48 @@ function gaveBack(
 }
 
 /**
+ * Whose no the turn finished on (`Run.endedOnNo`): its last answer declined an approval for a step
+ * of its agent's own, and by the record's times no message, no question and no step but thinking
+ * began or went on after it. The refused step doesn't count, nor one whose card the run's end closed,
+ * which never ran. None on one of the engine's own cards, whose call hears the no itself.
+ */
+function endedOnNo(
+  turn: Turn,
+  work: readonly WorkItem[],
+  requests: readonly AgentRequest[],
+  messages: readonly Message[],
+): Run["endedOnNo"] {
+  if (turn.status !== "finished" || turn.stepsLeftOut === true) return undefined;
+  let no: AgentRequest | undefined;
+  for (const request of requests)
+    if (request.status === "answered" && (request.answeredAt ?? 0) >= (no?.answeredAt ?? 0))
+      no = request;
+  const at = no?.answeredAt;
+  if (no?.itemId === undefined || at === undefined) return undefined;
+  if (drawnAs(no) !== "approval" || chosen(no) !== "deny") return undefined;
+  const place = work.find((item) => item.id === no.itemId)?.ordinal ?? -1;
+  const neverRan = new Set([
+    no.itemId,
+    ...requests.flatMap(({ status, itemId }) => (status === "closed" ? [itemId] : [])),
+  ]);
+  // One that never ended was still running. An older engine kept no times: then its place says it.
+  const goesOn = ({ startedAt, endedAt, ordinal }: WorkItem) =>
+    endedAt === undefined ? startedAt !== undefined || ordinal > place : endedAt >= at;
+  const wentOn =
+    messages.some(
+      ({ turnId, createdAt, text, file, files }) =>
+        turnId === turn.id &&
+        createdAt >= at &&
+        (text.trim() !== "" || file !== null || files.length > 0),
+    ) ||
+    work.some((item) => item.kind !== "thinking" && !neverRan.has(item.id) && goesOn(item)) ||
+    requests.some((request) => drawnAs(request) === "question" && request.createdAt >= at);
+  if (wentOn) return undefined;
+  // Theirs only where the engine says so: a no from before a team began names nobody.
+  return no.answeredBy?.you === true ? "you" : "other";
+}
+
+/**
  * With a team, everyone's reactions on a message, counted, with the first others by name. Of more
  * than the state keeps, one's own stay and then the newest.
  */
@@ -1413,8 +1456,9 @@ function foldTurn(
   messaged: (item: WorkItem) => Messaged | null,
   started: (item: WorkItem) => string | null,
   sentAgain = false,
+  onNo?: Run["endedOnNo"],
 ): Run {
-  const from = [work, requests, reply, messagedList, startedList, limit, gave, sentAgain];
+  const from = [work, requests, reply, messagedList, startedList, limit, gave, sentAgain, onNo];
   const prev = folded.get(turn);
   if (prev !== undefined && alike(prev.from, from)) return prev.run;
   const made = runOf(turn, work, requests, reply, messaged, started);
@@ -1423,6 +1467,7 @@ function foldTurn(
     ...(limit === undefined ? {} : { turnLimit: limit }),
     ...(gave ? { gaveBack: true as const } : {}),
     ...(sentAgain ? { sentAgain: true as const } : {}),
+    ...(onNo === undefined ? {} : { endedOnNo: onNo }),
   };
   folded.set(turn, { from, run });
   return run;
@@ -1607,6 +1652,7 @@ function staticFoldOf(
           messaged,
           started,
           sentAgain,
+          endedOnNo(turn, work, reqs, record.messages),
         ),
         turn,
         repliesByTurn.get(turn.id) ?? [],
@@ -1766,12 +1812,28 @@ export function transcriptOf(
       ? { earlierLimit: true as const }
       : {}),
     live: active === undefined ? null : { runId: active.id, text: active.text },
+    ...runningOn(record.turns),
     linkedRuns: {},
     interSession: sf.incoming,
     mcpTools: NO_MCP_TOOLS,
     reactions: sf.reactions,
     loadedAt,
     ...callsOf(held.calls),
+  };
+}
+
+/** What the turn that runs now is on, as it began (`Transcript.running`); none while none runs. */
+function runningOn(turns: readonly Turn[]): Pick<Transcript, "running"> {
+  const turn = turns.findLast(({ status }) => status === "running");
+  if (turn === undefined) return {};
+  const { id, subscriptionId, worksOn, fast } = turn;
+  return {
+    running: {
+      runId: id,
+      ...(subscriptionId && { subscription: subscriptionId }),
+      ...(worksOn !== undefined && { worksOn }),
+      ...(fast !== undefined && { fast }),
+    },
   };
 }
 

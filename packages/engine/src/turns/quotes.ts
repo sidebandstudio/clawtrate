@@ -2,6 +2,7 @@ import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { APPS_OFF } from "../apps/on.ts";
 import { keptFromBot } from "../connections/google-models.ts";
 import type { Message, Payload, StateView, Task } from "../types.ts";
 import {
@@ -107,12 +108,16 @@ export function withQuotes(text: string, quotes: Message["quotes"]): string {
   return [...parts, text].filter(Boolean).join("\n\n");
 }
 
-/** What a person wrote from an app of the bot's begins by naming it, by its id for the app tools. */
+/**
+ * What a person wrote from an app of the bot's begins by naming it, by its id for the app tools. With
+ * apps off (`apps/on.ts`) the bot has none of those, and gets the words alone.
+ */
 export function withApp(state: StateView, message: Message, text: string): string {
   const app = state.app(message.app);
   const { taskId } = message;
   const botId = state.task(taskId)?.botId;
   if (
+    APPS_OFF !== undefined ||
     !app ||
     !botId ||
     state.appLevel(app, botId) === "none" ||
@@ -129,7 +134,7 @@ export function withApp(state: StateView, message: Message, text: string): strin
  * and the bot gives the id as `render_page`'s `revises`.
  */
 export function withRepliedPage(state: StateView, message: Message, text: string): string {
-  if (message.app !== undefined) return withApp(state, message, text);
+  if (message.app !== undefined) text = withApp(state, message, text);
   const id = message.replyTo?.messageId;
   const replied = id === undefined ? undefined : state.message(id);
   const page = replied?.role === "bot" ? replied.file : null;
