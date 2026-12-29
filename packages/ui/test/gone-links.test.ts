@@ -38,9 +38,9 @@ afterEach(() => {
 const none = () => {};
 const settled = () => act(() => new Promise<void>((resolve) => setTimeout(resolve)));
 const GONE = "That thread is no longer there.";
-const NOT_READ = "Its tasks couldn't be read. Send it again.";
-const NOTE = "Remove the unavailable link to send. To link another task, type @.";
-const NAMED = "Remove the unavailable link “Order” to send. To link another task, type @.";
+const NOT_READ = "Its linked chats couldn't be read. Send it again.";
+const NOTE = "Remove the unavailable link to send. To link another chat, type @.";
+const NAMED = "Remove the unavailable link “Order” to send. To link another chat, type @.";
 const WORDS = "Check this count";
 const gone = (taskId: string) => Object.assign(new Error(GONE), { taskId, linkState: "gone" });
 
@@ -235,7 +235,7 @@ it("#6482: a task removed while its message is sent is named on the link to repl
 
 it("#6479 #6482: beside a link that is gone, only one the message can go with is said to be shared", async () => {
   const shares =
-    "Sending this link may let Ada read another bot's task, including later messages. You can unlink it.";
+    "Sending this link may let Ada read another bot's chat, including later messages. You can unlink it.";
   const two = await box(["old", "t9"], [PLAN, { ...BEDS, botId: "otto" }]);
   expect(two.notes()).toEqual([shares, NOTE]);
   await two.takeOff("Task");
@@ -275,7 +275,7 @@ it("#6482: while the list is still arriving no link is called gone, and the same
 it("#6482: with the connection lost a missing link says nothing, and several gone share one line", async () => {
   const at = await box(["old", "older", "t9"], [PLAN, BEDS]);
   expect(at.notes()).toEqual([
-    "Remove the unavailable links to send. To link other tasks, type @.",
+    "Remove the unavailable links to send. To link other chats, type @.",
   ]);
   expect(at.marked()).toHaveLength(2);
   const as = (status: "reconnecting" | "connected") =>

@@ -191,7 +191,7 @@ test("#6479: of two tasks of one name, the one looked at from the draft is the o
   await expect(page.locator("h1.task-line")).toContainText("Plan");
   await field(page).fill("Use the count ");
   const options = page.getByRole("option", {
-    name: /^Orders Pignut · (?:Updated .+|Task [12] of 2) Task$/,
+    name: /^Orders Pignut · (?:Updated .+|Chat [12] of 2) Chat$/,
   });
   const back = page.getByTestId("way-back");
   // The older one, then the one with the message: each chip opens its own chat.
@@ -231,7 +231,7 @@ test("#6479: a link to another bot's task says who will read it, until this chat
   await chip(page, "Letters");
   const reach = page.locator(".attachments-reach");
   await expect(reach).toHaveText(
-    "Sending this link may let Bogbean read Moschatel's task, including later messages. You can unlink it.",
+    "Sending this link may let Bogbean read Moschatel's chat, including later messages. You can unlink it.",
   );
   // Sent to the task's own bot instead, it lets nobody new read it.
   await field(page).fill("@Moschatel");
@@ -239,7 +239,7 @@ test("#6479: a link to another bot's task says who will read it, until this chat
   await expect(page.getByTestId("hand-to-chip")).toBeVisible();
   await expect(reach).toHaveCount(0);
   await page.getByTestId("hand-to-chip").getByRole("button").click();
-  await expect(reach).toContainText("Bogbean read Moschatel's task");
+  await expect(reach).toContainText("Bogbean read Moschatel's chat");
   await send(page, "Read these");
   await expect(sentChips(page)).toContainText("Letters");
   await expect(reach).toHaveCount(0);
@@ -247,12 +247,12 @@ test("#6479: a link to another bot's task says who will read it, until this chat
   await chip(page, "Letters");
   await expect(reach).toHaveCount(0);
   await sentChips(page).getByRole("button", { name: "Unlink Letters" }).click();
-  await expect(reach).toContainText("Bogbean read Moschatel's task");
+  await expect(reach).toContainText("Bogbean read Moschatel's chat");
   // To a third bot, Unlink in this chat would end nothing.
   await field(page).fill("@Milkweed");
   await page.getByRole("option", { name: /^@Milkweed/ }).click();
   await expect(reach).toHaveText(
-    "Sending this link may let Milkweed read Moschatel's task, including later messages.",
+    "Sending this link may let Milkweed read Moschatel's chat, including later messages.",
   );
 });
 
@@ -272,7 +272,7 @@ test("#6482: a draft with a deleted task's link says to remove it, and then goes
   await field(page).fill("Check this count");
   await seedDelete(URL, order);
   const note = page.getByText(
-    "Remove the unavailable link “Order” to send. To link another task, type @.",
+    "Remove the unavailable link “Order” to send. To link another chat, type @.",
   );
   await expect(note).toBeVisible();
   await expect(stale).toHaveAttribute("data-tone", "danger");

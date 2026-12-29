@@ -94,6 +94,7 @@ import {
   EditIcon,
   EyeIcon,
   HideIcon,
+  LinkIcon,
   MachineIcon,
   MoreIcon,
   PanelIcon,
@@ -198,7 +199,7 @@ import { chatOn, forgetLastRead } from "./return-place.ts";
 import { dropQuotes } from "./quotes.ts";
 import { taskDeleted } from "./unsent-here.ts";
 import { forgetWords } from "./kept-drafts.ts";
-import { dragThread } from "./thread-links.ts";
+import { dragThread, LINK_CHAT_WORDS, linksHere } from "./thread-links.ts";
 import { useComputerQuestion } from "./joining/ComputerQuestion.tsx";
 import { useJoinQuestion } from "./joining/JoinQuestion.tsx";
 import { needsYouRows } from "./needs-you/fold.ts";
@@ -2780,6 +2781,7 @@ export const Rail = memo(function Rail({
             },
           ]
         : []),
+      ...linkHere(linkOffered(task, tasks) ? task : null),
       { kind: "rule" },
       !roster.editable
         ? { kind: "rule" }
@@ -2939,6 +2941,25 @@ export const Rail = memo(function Rail({
     ]);
   };
 
+  /** Links a chat in the message box beside the list: what dragging its row there does. */
+  const linkHere = (task: Task | null): MenuEntry[] => {
+    const link = task && connection.engine ? linkOf(task) : null;
+    const box = task && link !== null ? linksHere(task.key) : null;
+    if (box === null || link === null) return [];
+    return [
+      {
+        kind: "item",
+        label: LINK_CHAT_WORDS.here,
+        icon: <LinkIcon />,
+        // The focus goes to the message box, where the chat went.
+        onSelect: () => {
+          setMenu(null);
+          box.link(link);
+        },
+      },
+    ];
+  };
+
   /** A task's menu: on its row, by right-click, Shift+F10 or the Menu key. */
   const taskEntries = (bot: Bot, task: Task): MenuEntry[] => {
     const unread =
@@ -3030,6 +3051,7 @@ export const Rail = memo(function Rail({
           copyLink(task);
         },
       },
+      ...linkHere(listed ? task : null),
       // The gateway never archives or deletes a bot's main session: neither is offered for it.
       ...(items.includes("archive")
         ? [
