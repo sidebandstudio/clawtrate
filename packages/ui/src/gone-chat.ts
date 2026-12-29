@@ -72,6 +72,16 @@ export const GONE_WORDS = {
   onlyFiles: "Attach them again where you send them. Discard removes them from here.",
 } as const;
 
+/** What became of a chat that is no more, in a line. */
+export const goneLine = ({ bot, botToo, movedTo, unsure }: GoneChat): string =>
+  movedTo !== undefined
+    ? GONE_WORDS.botMoved(bot.name, movedTo)
+    : !botToo
+      ? GONE_WORDS.deleted
+      : unsure
+        ? GONE_WORDS.botGone(bot.name)
+        : GONE_WORDS.botDeleted(bot.name);
+
 /** What a press here is settling or deleting, chats and bots, by their engine. */
 const leaving = new Set<string>();
 const at = (gatewayId: string | null, id: string) => JSON.stringify([gatewayId, id]);

@@ -1,5 +1,5 @@
 import { keepTabInside } from "./chat-focus.ts";
-import { GONE_WORDS, type GoneChat } from "./gone-chat.ts";
+import { GONE_WORDS, goneLine, type GoneChat } from "./gone-chat.ts";
 import { SettledChat } from "./SettledChat.tsx";
 import { BesideAppContext } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
@@ -2730,7 +2730,10 @@ export function Conversation({
   onBack: () => void;
   /** The chat is with an open app, not a place of its own: its bar closes it. */
   beside?: { id: string; close: () => void; over: boolean } | undefined;
-  /** The open chat left the engine's lists by no press here (#7283): it stays, and Send waits. */
+  /**
+   * The open chat left the engine's lists by no press here (#7283): it stays, and Send waits. Deleted,
+   * it is the line over the first run, which has its place.
+   */
   gone?: GoneChat | null;
   /** Reload the open task's transcript. */
   onReload: () => void;
@@ -3432,7 +3435,7 @@ export function Conversation({
   let transcriptState: "normal" | "loading" | null = null;
   if (firstRun) {
     body = (
-      <EmptyState title="Set up your first bot" body={null}>
+      <EmptyState title="Set up your first bot" body={gone && goneLine(gone)}>
         {signInSlot && <div ref={signInSlot} className="fr-home" />}
         <button type="button" className="button" data-variant="primary" onClick={onFirstBot}>
           {signInWaits ? FIRST_RUN_WORDS.resume : "Get started"}
