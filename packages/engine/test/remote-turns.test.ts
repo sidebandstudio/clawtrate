@@ -4997,6 +4997,21 @@ describe("the home's remote adapter", () => {
     expect(seen.filter(({ type }) => type === "loading")).toEqual([said(true), said(false)]);
   });
 
+  it("#7313: takes nothing from a machine of a model that is asked again, and the run goes on", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const seen: AgentEvent[] = [];
+    (await opening).subscribe((event) => seen.push(event));
+    const trying = { attempt: 1, of: 10, reason: "a word" };
+    const word = { type: "message", turnId: "t1", id: "m", text: "Hi.", streaming: false };
+    for (const event of [{ type: "trying_again", turnId: "t1", trying }, word])
+      link.receive({ kind: "event", sid: open.sid, event });
+    expect(seen.map(({ type }) => type)).not.toContain("trying_again");
+    expect(seen.at(-1)).toEqual(word);
+  });
+
   it("#5080: hears from a machine that a run which needs a sign-in had no plugins", async () => {
     const { sent, link, adapter } = linked();
     const opening = adapter.openSession(input);

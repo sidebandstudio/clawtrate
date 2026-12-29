@@ -96,6 +96,9 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
     (f.task === null || isObject(f.task)) &&
     arrays(f, ["messages", "turns", "items", "requests"]),
   "task.live": (f) => strings(f, ["taskId", "turnId", "messageId", "text"]),
+  "task.trying-again": (f) =>
+    strings(f, ["taskId", "turnId"]) &&
+    (f.trying === null || (isObject(f.trying) && numbers(f.trying, ["attempt", "of"]))),
   "join.waiting": (f) =>
     numbers(f, ["expiresAt"]) && (f.command === undefined || strings(f, ["command"])),
   "join.ended": (f) => f.end === "declined" || f.end === "expired",

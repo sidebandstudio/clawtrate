@@ -1937,6 +1937,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     saysWhatToDo = false,
   ): void => {
     if (turn.ended) return;
+    live.triedAgain(turn.taskId, turn.id);
     if (
       endsLater !== undefined &&
       failure?.kind === "process_ended" &&
@@ -2081,6 +2082,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /** A restart's attempt ended before its input went, as the restart ends a turn (`turn.restart.end`). */
   const endedByRestart = (turn: Running, reasons: readonly string[] = []): void => {
     if (turn.ended) return;
+    live.triedAgain(turn.taskId, turn.id);
     mustCommit(turn.taskId, `${turn.prefix}:restart-end`, "turn.restart.end", {
       turnId: turn.id,
       reasons: [...reasons],
@@ -2105,6 +2107,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    */
   const waitsAgain = (turn: Running, line = MACHINE_GONE, after?: number): void => {
     if (turn.ended) return;
+    live.triedAgain(turn.taskId, turn.id);
     const requeued = mustCommit(turn.taskId, `${turn.prefix}:requeue`, "turn.requeue", {
       turnId: turn.id,
       ...(after !== undefined && { after }),
@@ -2920,6 +2923,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     if (event.type === "loading") return loading?.set(taskId, event.loading);
+    if (event.type === "trying_again" && event.trying !== null)
+      return live.tryAgain(taskId, turn.id, event.trying);
     // Kept as the turn ends, in that commit, whatever ends it.
     if (event.type === "usage") {
       const { type: _type, turnId: _turnId, ...said } = event;
@@ -2929,6 +2934,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       else turn.usage.set(held.ownFolder, { ...said, of: "turn", conversation: null });
       return;
     }
+    // The model answered: a word, a step or the end, whichever comes first.
+    live.triedAgain(taskId, turn.id);
+    if (event.type === "trying_again") return;
     if (
       event.type !== "turn_ended" &&
       (event.type !== "message" || `${turn.prefix}/${event.id}` !== turn.echo)

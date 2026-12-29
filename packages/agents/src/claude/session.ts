@@ -44,7 +44,7 @@ import { Untaken } from "../untaken.ts";
 import { addTokens, NO_TOKENS } from "../usage.ts";
 import { Asks } from "./asks.ts";
 import { engineServer } from "../engine-tools.ts";
-import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
+import { failureOf, limitWindow, stampOf, Translator, tryingAgain } from "./events.ts";
 import {
   allowedWithTicket,
   CLAUDE_ENGINE_TICKETS,
@@ -169,6 +169,8 @@ interface Turn {
   queued: boolean;
   /** Claude Code has taken this turn's prompt, so a stop now reaches the turn. */
   begun: boolean;
+  /** Claude Code said it asks the model again, and the model hasn't answered since. */
+  tryingAgain: boolean;
   stopping: boolean;
   /** Claude Code is being told the turn's model, effort or speed; nothing is sent yet. */
   choosing: boolean;
@@ -416,6 +418,7 @@ export class ClaudeSession implements AgentSession {
       leftQueued: undefined,
       queued: false,
       begun: false,
+      tryingAgain: false,
       stopping: false,
       choosing: false,
       answered: false,
@@ -1034,6 +1037,17 @@ export class ClaudeSession implements AgentSession {
       return;
     }
     if (message.type === "system" && this.#tracked(message)) return;
+    if (message.type === "system" && message.subtype === "api_retry") {
+      const trying = tryingAgain(message);
+      if (!turn?.begun || turn.stopping || trying === undefined) return;
+      turn.tryingAgain = true;
+      this.#emit({ type: "trying_again", turnId: turn.id, trying });
+      return;
+    }
+    if (turn?.tryingAgain && (message.type === "stream_event" || message.type === "assistant")) {
+      turn.tryingAgain = false;
+      this.#emit({ type: "trying_again", turnId: turn.id, trying: null });
+    }
     if (message.type === "rate_limit_event") {
       this.#limit = message.rate_limit_info;
       this.#learnLimits(message.rate_limit_info);

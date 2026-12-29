@@ -1018,6 +1018,26 @@ export interface LoadingEvent {
   readonly loading: boolean;
 }
 
+/**
+ * The model didn't answer, and the program asks it again by itself: which attempt this is, and of
+ * how many. `reason` is one of these words and never the program's own; none when it is another.
+ */
+export interface TryingAgain {
+  readonly attempt: number;
+  readonly of: number;
+  readonly reason?: "rate_limit" | "busy" | "connection";
+}
+
+/**
+ * The turn's model is asked again (`trying`), or answers again (null). It is over too with the
+ * turn's next message, work item or request, and with its end, whether or not null is said.
+ */
+export interface TryingAgainEvent {
+  readonly type: "trying_again";
+  readonly turnId: string;
+  readonly trying: TryingAgain | null;
+}
+
 /** What a bot can do without of its folder, in the order it is said. */
 export const FOLDER_PARTS = ["helpers", "commands", "tools", "plugins"] as const;
 export type FolderPart = (typeof FOLDER_PARTS)[number];
@@ -1077,6 +1097,7 @@ export type AgentEvent =
   | TurnEndedEvent
   | UsageEvent
   | LoadingEvent
+  | TryingAgainEvent
   | LimitsEvent
   | CommandsEvent
   | ToolsEvent

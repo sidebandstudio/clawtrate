@@ -852,6 +852,66 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(of(watched.events, "message")).toEqual([]);
   });
 
+  /** What the usage limit's turn says of its retries, each retry's frame given by `edit`. */
+  async function retried(edit: (frame: Record<string, unknown>, nth: number) => unknown) {
+    let nth = 0;
+    const played = play(
+      edited("usage_limit", (frame) =>
+        frame.subtype === "api_retry" ? edit(frame, ++nth) : frame,
+      ),
+    );
+    const watched = await open(played);
+    const text = prompts(played.recording)[0]!;
+    await watched.session.startTurn({ turnId: "t1", text, files: [] });
+    await watched.ended("t1");
+    played.player.finish();
+    const said = of(watched.events, "trying_again").map(({ trying }) => trying);
+    return { said, events: watched.events, logged: played.logged };
+  }
+
+  it("#7313: says each retry's attempt, and that they are over before the turn ends", async () => {
+    const { said, events } = await retried((frame) => frame);
+    expect(said).toEqual([
+      ...Array.from({ length: 10 }, (_, n) => ({ attempt: n + 1, of: 10, reason: "rate_limit" })),
+      null,
+    ]);
+    const kinds = events.map(({ type }) => type);
+    expect(kinds.lastIndexOf("trying_again")).toBeLessThan(kinds.indexOf("turn_ended"));
+    expect(of(events, "trying_again").every(({ turnId }) => turnId === "t1")).toBe(true);
+  });
+
+  it("#7313: says why in one of three words or not at all, and nothing else Claude Code said", async () => {
+    const PRIVATE = ["juniper@example.test", "Juniper Garden Club"];
+    const words = `${PRIVATE[0]} of ${PRIVATE[1]} is over its limit`;
+    const why: [error: string, status: number | null][] = [
+      ["rate_limit", null],
+      ["unknown", 429],
+      ["overloaded", null],
+      ["server_error", 529],
+      ["unknown", null],
+      ["server_error", 500],
+      [words, 503],
+    ];
+    const { said, events, logged } = await retried((frame, nth) => {
+      const [error, error_status] = why[nth - 1] ?? [words, 500];
+      return { ...frame, error, error_status, message: words, account: { email: PRIVATE[0] } };
+    });
+    expect(said.map((trying) => trying?.reason)).toEqual([
+      ...["rate_limit", "rate_limit", "busy", "busy", "connection"],
+      ...Array.from({ length: 6 }, () => undefined),
+    ]);
+    const everywhere = JSON.stringify([events, logged]);
+    for (const each of PRIVATE) expect(everywhere).not.toContain(each);
+  });
+
+  it("#7313: a retry whose numbers say no attempt is not said", async () => {
+    const odd = [0, -1, 1.5, "2", null, undefined, 11];
+    const { said } = await retried((frame, nth) =>
+      nth <= odd.length ? { ...frame, attempt: odd[nth - 1] } : { ...frame, max_retries: "10" },
+    );
+    expect(said).toEqual([]);
+  });
+
   it("reports each limit window it is told of, once a value in it changes", async () => {
     // Hand-made with made-up values: the recorded events name no window.
     const played = play("rate_limits/claude_transcript.ndjson");

@@ -717,6 +717,11 @@ interface Connection {
    * mark (`older-view.ts`). Only reads carry it, so it may change at any time.
    */
   dailyNotRun: boolean;
+  /**
+   * It said it reads that a turn's model is asked again (`connection.understands` with
+   * `tryingAgain`); no other is sent `task.trying-again`, and it may say so at any time.
+   */
+  tryingAgain: boolean;
   /** The app asked for each turn's own noBrief mark before reading any task. */
   briefOutcomes: boolean;
   /**
@@ -3253,6 +3258,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.dailyNotRun !== undefined && typeof payload.dailyNotRun !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.tryingAgain !== undefined && typeof payload.tryingAgain !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.markCode !== undefined && typeof payload.markCode !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -3292,6 +3300,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.briefOutcomes = payload.briefOutcomes;
     }
     if (payload.dailyNotRun !== undefined) connection.dailyNotRun = payload.dailyNotRun;
+    if (payload.tryingAgain !== undefined) connection.tryingAgain = payload.tryingAgain;
     if (!connection.delivered && payload.t3Code !== undefined) {
       connection.t3Code = payload.t3Code;
     }
@@ -3334,6 +3343,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.mailFiles === undefined ? {} : { mailFiles: connection.mailFiles }),
         ...(payload.briefOutcomes === undefined ? {} : { briefOutcomes: connection.briefOutcomes }),
         ...(payload.dailyNotRun === undefined ? {} : { dailyNotRun: connection.dailyNotRun }),
+        ...(payload.tryingAgain === undefined ? {} : { tryingAgain: connection.tryingAgain }),
         ...(payload.t3Code === undefined ? {} : { t3Code: connection.t3Code }),
         ...(payload.drafts === undefined ? {} : { drafts: connection.drafts }),
         ...(payload.parts === undefined ? {} : { parts: connection.parts }),
@@ -3487,6 +3497,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           : eventFor(event, connection),
       );
       send(connection, { t: "task.events", taskId, events: sent });
+      sendTrying(connection, taskId);
       // A device marked, or no longer, while it was away: no event says so, so its open email
       // or card for the owner alone does, with a team any about a connected account, and to anyone a
       // line that names a device. So does what the chat says in other words since its person's role
@@ -3543,6 +3554,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(upToDate && { upToDate }),
     });
     if (task === undefined) unfollowTask(connection, taskId);
+    else sendTrying(connection, taskId);
+  };
+
+  /** After what answers a follow: that the task's turn has its model asked again, if it does now. */
+  const sendTrying = (connection: Connection, taskId: string): void => {
+    const now = connection.tryingAgain ? live?.tryingIn(taskId) : undefined;
+    if (now !== undefined) send(connection, { t: "task.trying-again", taskId, ...now });
   };
 
   /**
@@ -4354,6 +4372,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       progress: false,
       mailFiles: false,
       dailyNotRun: false,
+      tryingAgain: false,
       briefOutcomes: false,
       t3Code: false,
       drafts: false,
@@ -4794,6 +4813,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribePerson = tools?.personAtMac?.subscribe(queueShell);
   const unsubscribeSession = tools?.macSession?.subscribe(queueShell);
   const unsubscribeLoading = loading?.subscribe(queueShell);
+  const unsubscribeTrying = live?.onTrying((taskId, turnId, trying) => {
+    for (const connection of connections)
+      if (connection.tryingAgain && connection.tasks.has(taskId))
+        send(connection, { t: "task.trying-again", taskId, turnId, trying });
+  });
 
   const shutDown = async (): Promise<void> => {
     cancelSaves();
@@ -4813,6 +4837,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribePerson?.();
     unsubscribeSession?.();
     unsubscribeLoading?.();
+    unsubscribeTrying?.();
     devices.close();
     marks.requests.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));

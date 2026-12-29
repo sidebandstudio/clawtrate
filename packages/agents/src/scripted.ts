@@ -22,6 +22,7 @@ import type {
   SessionEvent,
   TurnFailure,
   ToolServer,
+  TryingAgainEvent,
   TurnInput,
   UsageEvent,
   WorkItemEvent,
@@ -90,6 +91,8 @@ export type ScriptStep =
   | { readonly type: "limits"; readonly limits: AgentLimits }
   /** Says what was used so far, as a program does once a call to its model came back. */
   | ({ readonly type: "usage" } & Pick<UsageEvent, "of" | "count" | "atLeast" | "covers">)
+  /** Says its model is asked again, or answers again, as a program does while it retries. */
+  | ({ readonly type: "trying_again" } & Pick<TryingAgainEvent, "trying">)
   /** Reports what it offers by name, as a program does when it learns it or it changes. */
   | { readonly type: "commands"; readonly commands: readonly AgentCommand[] }
   /** Says the tools the session has, by the program's names (`ToolsEvent`). */
@@ -408,7 +411,7 @@ class ScriptedSession implements AgentSession {
           this.#say(turn, { type: "say", pieces: [step.reply(answer)] });
       } else if (step.type === "limits") {
         this.#emit({ type: "limits", limits: step.limits });
-      } else if (step.type === "usage") {
+      } else if (step.type === "usage" || step.type === "trying_again") {
         this.#emitFor(turn, { ...step, turnId: turn.id });
       } else if (step.type === "commands") {
         this.#emit({ type: "commands", commands: step.commands });
