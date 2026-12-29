@@ -21,6 +21,7 @@ import {
   namedInAutoLabel,
   pastFailures,
   refusedActiveRun,
+  refusedNewMessages,
   routinesUnder,
   taskLinkMarkdown,
   threadLinkMarkdown,
@@ -48,6 +49,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { composing } from "./held-keys.ts";
 import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
 import { waitingMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
@@ -192,7 +194,12 @@ import {
 } from "./OtherComputer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
-import { chatLinkUnready, chatLinkWaitsFor, useChatLinkWait } from "./chat-link-ready.ts";
+import {
+  chatLinkUnready,
+  chatLinkWaitsFor,
+  noticeUnready,
+  useChatLinkWait,
+} from "./chat-link-ready.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { chatOn, forgetLastRead } from "./return-place.ts";
 import { dropQuotes } from "./quotes.ts";
@@ -1550,6 +1557,8 @@ export const Rail = memo(function Rail({
       ],
     [matches, combined],
   );
+  // Filtering reveals hidden matches without changing the fold the person chose.
+  const hidden = allBots.needle ? combined.hidden.filter(allBots.accepts) : combined.hidden;
   const openBot = selection.bot;
   const inline = !pictures && query === null && !allBots.needle;
   const selectedKey = selection.task?.key ?? null;
@@ -1756,8 +1765,11 @@ export const Rail = memo(function Rail({
       ? null
       : taskLinkMarkdown({ key: task.key, title: "" }, listedOn().gatewayId);
   /** A task by the name its row has, which tells team chats of one title apart. */
-  const titleIn = (botId: string, task: Pick<Task, "key" | "title">): string => {
-    const tasks = tasksByBot[botId] ?? [];
+  const titleIn = (
+    botId: string,
+    task: Pick<Task, "key" | "title">,
+    tasks: readonly Task[] = tasksByBot[botId] ?? [],
+  ): string => {
     const listed = tasks.find((each) => each.key === task.key);
     return listed ? railTaskTitles(tasks, bots, botTeams)(listed) : task.title;
   };
@@ -1913,14 +1925,25 @@ export const Rail = memo(function Rail({
     listed: boolean,
     // Where the row was read; a menu that holds its task passes the stamp it opened with.
     shown: ShownStamp = listedOn(),
-  ) => {
-    const nth = (asking.current += 1);
-    const title = titleIn(bot.id, task);
-    const tasks = tasksByBot[bot.id] ?? [];
+    // The bot's tasks as they are when the question comes again. It stays the dialog it was, which
+    // then says why.
+    again?: readonly Task[],
+    nth = (asking.current += 1),
+  ): Promise<void> => {
+    const tasks = again ?? tasksByBot[bot.id] ?? [];
+    const title = titleIn(bot.id, task, tasks);
     const remaining = tasks.filter((other) => other.key !== task.key);
     // The row focus moves to: a task listed under the bot, never its main conversation, which has
     // no row (the bot's own row takes focus then).
     const next = neighbour(tasksBeside(tasks, task.key), task.key);
+    // On an engine: how far the person has seen as the question opens. It deletes nothing newer.
+    const opened: Promise<{ seen?: number }> = connection.engine
+      ? screenStamp(bridge, shown).then((stamp) =>
+          bridge.invoke({ type: "readTaskDelete", key: task.key, stamp }),
+        )
+      : Promise.resolve({});
+    // One that failed is said once Delete is pressed.
+    opened.catch(() => {});
     const question = deleteQuestion(
       title,
       bot.name,
@@ -1938,11 +1961,23 @@ export const Rail = memo(function Rail({
         confirm: { label: question.confirm, tone: "danger" },
         onConfirm: async () => {
           const choice = selection.choice.current;
-          await bridge.invoke({
-            type: "deleteTask",
-            key: task.key,
-            stamp: await screenStamp(bridge, shown),
-          });
+          try {
+            await bridge.invoke({
+              type: "deleteTask",
+              key: task.key,
+              stamp: await screenStamp(bridge, shown),
+              ...(await opened),
+            });
+          } catch (failure) {
+            // The question comes again about the chat as it is now, and says what is new.
+            if (refusedNewMessages(failure)) {
+              const its = bridge.getState().tasksByBot[bot.id] ?? [];
+              const now = its.find(({ key }) => key === task.key);
+              const inList = listed || now !== undefined;
+              await remove(bot, now ?? task, trigger, inList, shown, its, nth);
+            }
+            throw failure;
+          }
           // Its passages quoted with "Ask about this" go with it, and what was typed in it.
           dropQuotes(shown.gatewayId, task.key);
           forgetWords(shown.gatewayId, task.key);
@@ -1955,6 +1990,7 @@ export const Rail = memo(function Rail({
           }
         },
         returnTo: trigger,
+        again: again !== undefined,
       },
       nth,
     );
@@ -2288,7 +2324,7 @@ export const Rail = memo(function Rail({
       if (inList && !awayFrom(bot)) focusAfter.current = "selected";
     };
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (inert) return;
+      if (inert || composing(event)) return;
       const command = event.metaKey || event.ctrlKey;
       const typing = (event.target as HTMLElement | null)?.closest?.("input, textarea") != null;
       if (command && event.shiftKey && event.key.toLowerCase() === "f") {
@@ -2340,6 +2376,7 @@ export const Rail = memo(function Rail({
   }, [inert, openSearch, onOpen, selection, ordered, interactive, routinesOpen, appsOpen]);
 
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (composing(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -3238,6 +3275,18 @@ export const Rail = memo(function Rail({
         (home) => chatLink?.status === "valid" && home.gatewayId === chatLink.link.gateway,
       )?.name ?? null)
     : LINK_WORDS.here;
+  // A notification whose computer didn't come back in time: said until it does, or is dismissed.
+  const [unreached, setUnreached] = useState<string | null>(null);
+  const unreachedText = unreached === null ? null : noticeUnready(unreached, linkMachines);
+  if (unreached !== null && unreachedText === null) setUnreached(null);
+  const sayUnreached = useEffectEvent((homeId: string) => {
+    const text = noticeUnready(homeId, linkMachines);
+    if (text === null) return;
+    linkNotices.dismiss();
+    setUnreached(homeId);
+    setAnnouncement(text);
+  });
+  useEffect(() => bridge.notifications?.onUnreached?.((homeId) => sayUnreached(homeId)), [bridge]);
   // It stays until the link opens, is refused, dismissed or replaced by a newer one.
   const linkNotice: RailNotice | null =
     chatLink && linkWait === "offered"
@@ -3255,7 +3304,8 @@ export const Rail = memo(function Rail({
         }
       : linkWait === "waiting"
         ? { text: LINK_WORDS.waiting(linkFor ?? null), tone: "info" }
-        : linkNotices.notice;
+        : (linkNotices.notice ??
+          (unreachedText === null ? null : { text: unreachedText, tone: "danger" }));
   // A wait and an offer are each said once by the announcer, where they can be heard: an inert
   // sidebar says the one that came under it as it comes back. A link for another computer is a wait
   // of its own. The line keeps quiet, as a line that comes with its words may not be read.
@@ -3276,6 +3326,7 @@ export const Rail = memo(function Rail({
       quiet={!!linkWait}
       dismiss={() => {
         linkNotices.dismiss();
+        setUnreached(null);
         if (chatLink) heldLink.done(chatLink.id);
       }}
       onHold={linkNotices.hold}
@@ -3854,35 +3905,41 @@ export const Rail = memo(function Rail({
                         </ul>
                       </li>
                     ))}
-                  {combined.hidden.some(allBots.accepts) && (
+                  {hidden.length > 0 && (
                     <li className="rail-hidden">
-                      <button
-                        type="button"
-                        className="hidden-toggle"
-                        aria-expanded={showHidden}
-                        aria-label={pictures ? `Hidden bots, ${combined.hidden.length}` : undefined}
-                        title={pictures ? "Hidden bots" : undefined}
-                        onClick={() => setShowHidden((open) => !open)}
-                      >
-                        <ChevronIcon />
-                        Hidden bots
-                        <span className="hidden-count">{combined.hidden.length}</span>
-                      </button>
+                      {allBots.needle ? (
+                        <p className="rail-section">
+                          Hidden bots <span className="hidden-count">{hidden.length}</span>
+                        </p>
+                      ) : (
+                        <button
+                          type="button"
+                          className="hidden-toggle"
+                          aria-expanded={showHidden}
+                          aria-label={
+                            pictures ? `Hidden bots, ${combined.hidden.length}` : undefined
+                          }
+                          title={pictures ? "Hidden bots" : undefined}
+                          onClick={() => setShowHidden((open) => !open)}
+                        >
+                          <ChevronIcon />
+                          Hidden bots
+                          <span className="hidden-count">{combined.hidden.length}</span>
+                        </button>
+                      )}
                       {inline &&
                         !showHidden &&
                         openBot &&
                         combined.hidden.includes(openBot) &&
                         renderChats(openBot, false)}
-                      {showHidden && (
+                      {(showHidden || allBots.needle) && (
                         <ul className="hidden-list" aria-label="Hidden bots">
-                          {combined.hidden
-                            .filter(allBots.accepts)
-                            .map((bot) => renderRow(bot, "hidden"))}
+                          {hidden.map((bot) => renderRow(bot, "hidden"))}
                         </ul>
                       )}
                     </li>
                   )}
-                  {allBots.needle && !ordered.some(allBots.accepts) && (
+                  {allBots.needle && !hidden.length && !ordered.some(allBots.accepts) && (
                     <li className="rail-empty" role="status">
                       <strong>No bots match</strong>
                     </li>

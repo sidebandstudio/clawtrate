@@ -44,6 +44,11 @@ export const SAVED_TASK_GUARD = 4_194_304;
 export const SAVED_TOTAL_BYTES = 32 * 1_048_576;
 /** How long a change waits so the changes after it are written with it. */
 export const SAVED_WRITE_MS = 1_000;
+/**
+ * After this many writes the records are counted at the disk again: one somebody else changed there
+ * is counted wrong until then.
+ */
+export const SAVED_LOOK_AGAIN = 600;
 /** A sidebar unchanged this long is written again, so its time says when it was last confirmed. */
 const SIDEBAR_AGAIN_MS = 60_000;
 /** The tasks of one bot and the bots a sidebar keeps. */
@@ -446,11 +451,23 @@ export function savedViews(
   const written = new Map<string, string>();
   const sidebarAt = new Map<string, number>();
   const from = new Map<string, string>();
+  /** The size of each file kept, of every pairing; null until they were counted (`look`). */
+  let sizes: Map<string, number> | null = null;
+  let sinceLook = 0;
+  /** A pairing's folder is gone, and its files with it. */
+  const uncount = (folder: string) => {
+    for (const path of [...(sizes?.keys() ?? [])]) if (path.startsWith(folder)) sizes!.delete(path);
+  };
 
   const seal = async (path: string, record: Json) => {
     const next = `${path}.next`;
-    await writeFile(next, await box!.encrypt(JSON.stringify(record)), { mode: 0o600 });
+    const bytes = await box!.encrypt(JSON.stringify(record));
+    // Counted from here on: a write that fails can leave it.
+    sizes?.set(next, bytes.length);
+    await writeFile(next, bytes, { mode: 0o600 });
     await rename(next, path);
+    sizes?.delete(next);
+    sizes?.set(path, bytes.length);
   };
   /** A record's fields, when it is this version's, this profile's and this pairing's; else null. */
   const unseal = async (
@@ -571,6 +588,7 @@ export function savedViews(
     for (const name of await readdir(folder).catch(() => [] as string[])) {
       if (files.has(name)) continue;
       await rm(join(folder, name), { force: true });
+      sizes?.delete(join(folder, name));
       // Gone, so written afresh if it is listed and opened again.
       written.delete(join(folder, name));
       for (const key of [...from.keys()])
@@ -578,11 +596,14 @@ export function savedViews(
           from.delete(key);
     }
     // Something removed it meanwhile: nothing written stays.
-    if (stale()) await rm(folder, { recursive: true, force: true });
+    if (stale()) {
+      await rm(folder, { recursive: true, force: true });
+      uncount(folder);
+    }
   };
 
-  /** Past the total, the chats used least recently go first, then the oldest sidebars. */
-  const evict = async () => {
+  /** Looks at every file kept, and counts them. */
+  const look = async () => {
     const entries: { path: string; folder: string; size: number; at: number; sidebar: boolean }[] =
       [];
     for (const id of await readdir(dir).catch(() => [] as string[])) {
@@ -600,22 +621,44 @@ export function savedViews(
           });
       }
     }
+    sizes = new Map(entries.map(({ path, size }) => [path, size]));
+    sinceLook = 0;
+    return entries;
+  };
+
+  /**
+   * Past the total, the chats used least recently go first, then the oldest sidebars. The disk is
+   * looked at only then: within it, the sizes counted so far say so.
+   */
+  const evict = async () => {
+    const counted = [...(sizes?.values() ?? [])].reduce((sum, size) => sum + size, 0);
+    if (counted <= totalBytes) return;
+    const entries = await look();
     let total = entries.reduce((sum, entry) => sum + entry.size, 0);
     entries.sort((a, b) => Number(a.sidebar) - Number(b.sidebar) || a.at - b.at);
     for (const entry of entries) {
       if (total <= totalBytes) break;
-      if (entry.sidebar) await rm(entry.folder, { recursive: true, force: true });
-      else await rm(entry.path, { force: true });
+      if (entry.sidebar) {
+        await rm(entry.folder, { recursive: true, force: true });
+        uncount(entry.folder);
+      } else await rm(entry.path, { force: true });
+      sizes?.delete(entry.path);
       written.delete(entry.path);
       total -= entry.size;
     }
   };
 
+  /** A write waits its turn. It takes what is newest by then, so another never waits behind it. */
+  let waits = false;
   const writePending = () => {
     timer = undefined;
-    const batch = [...pending.entries()];
-    pending.clear();
+    if (waits) return;
+    waits = true;
     void queue(async () => {
+      waits = false;
+      const batch = [...pending.entries()];
+      pending.clear();
+      if (sizes === null || ++sinceLook >= SAVED_LOOK_AGAIN) await look();
       for (const [id, { state, selected, places, opened, removed }] of batch)
         await write(id, state, selected, places, opened, removed).catch(() => {});
       await evict().catch(() => {});
@@ -630,7 +673,10 @@ export function savedViews(
     for (const path of [...written.keys()])
       if (path.startsWith(join(dir, id))) written.delete(path);
     for (const key of [...from.keys()]) if (key.startsWith(`${id}\n`)) from.delete(key);
-    return queue(() => rm(join(dir, id), { recursive: true, force: true }));
+    return queue(async () => {
+      await rm(join(dir, id), { recursive: true, force: true });
+      uncount(join(dir, id));
+    });
   };
 
   return {
@@ -687,7 +733,10 @@ export function savedViews(
           // Opened: the last chat to go when room is needed.
           const at = new Date(now());
           await utimes(path, at, at).catch(() => {});
-        } else if (record !== "missing") await rm(path, { force: true });
+        } else if (record !== "missing") {
+          await rm(path, { force: true });
+          sizes?.delete(path);
+        }
       }
       return {
         at: kept.at as number,

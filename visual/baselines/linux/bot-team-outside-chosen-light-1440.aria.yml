@@ -7,3 +7,4 @@
 - button "Attach files"
 - textbox "Message Juniper the Neighborhood Research Helper"
 - button "Send to Juniper the Neighborhood Research Helper" [disabled]
+- text: Runs on Claude Code

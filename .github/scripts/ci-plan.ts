@@ -162,6 +162,7 @@ const DESKTOP_TEST_PATHS = [
   "vitest.config.ts",
   "playwright.updates.config.ts",
   "apps/desktop/test/update/**",
+  "test/own-folders.ts",
   "test/run-temp.ts",
   "test/temp-dir.ts",
   "e2e/ports.ts",
@@ -360,6 +361,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/computer-name.ts",
   // Every screen names a subscription with the engine's own function.
   "packages/engine/src/wire/subscription-name.ts",
+  // The message field says a run is fast by the rule the engine starts runs by.
+  "packages/engine/src/turns/runs-fast.ts",
   // A run's row names what a bot used of a connected service by the engine's own rule.
   "packages/engine/src/wire/service-call.ts",
   // Adding a device says the engine's own two sentences about its key.

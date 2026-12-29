@@ -41,7 +41,7 @@ import { keyKindOf, workTogether } from "../key-files/index.ts";
 import { writtenIn } from "../moved-writer.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import { recheckFolder, type DirectRequest } from "../bots/work.ts";
-import { holdsCorrection, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
+import { holdsCorrection, takeIn, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
 import type { EngineRecord } from "../record.ts";
 import { isOffered, MODEL_TEXT_MAX_CHARS, type ReviewedStart } from "../wire/frames.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
@@ -52,6 +52,7 @@ import {
   CHOSEN_REFUSED,
   importCommandId,
   isChosenPath,
+  labelBesideNamesake,
   newEntries,
   notReached,
   type Carry,
@@ -265,6 +266,9 @@ const cut = (text: string, max: number): string =>
 const labelOf = (theme: string | undefined): string | undefined =>
   checkLabel(theme ?? null) ?? undefined;
 
+/** The name a bot comes over with. */
+const nameOf = (bot: OpenClawBot): string => cut(bot.name.trim(), TITLE_MAX_CHARS) || bot.id;
+
 /** A schedule's own time zone, or this computer's: the one the other product ran it in. */
 const zoneOf = (tz: string | undefined): string =>
   tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -454,9 +458,16 @@ export function importReaders(options: {
           };
         });
         const model = modelOf(bot);
+        const namesakeLabel =
+          since === undefined
+            ? record.view((state) =>
+                labelBesideNamesake(state, found.product, nameOf(bot), labelOf(bot.theme)),
+              )
+            : undefined;
         return {
           source,
           name: bot.name,
+          ...(namesakeLabel === undefined ? {} : { namesakeLabel }),
           ...(model === undefined ? {} : { model }),
           picture,
           files,
@@ -631,6 +642,10 @@ function holdFolder(record: EngineRecord, botsRoot: string, botId: string): Held
   const held = { seen: seen ?? { dev: 0n, ino: 0n }, createdAt, written: false, confirm };
   return held;
 }
+
+/** Whether a bot can be given more: it is ready, or only its folder is missing, which is said apart. */
+const isStillHere = (row: BotRow | undefined): boolean =>
+  row !== undefined && (row.status === "ready" || row.failure === "missing");
 
 /** The worker's handler for `import.run`. */
 export function importEffectHandlers(options: {
@@ -832,6 +847,8 @@ export function importEffectHandlers(options: {
             folder.written = true;
             // The engine's own work, no change from outside: the next look starts again.
             record.keepLastLook(botId, null);
+            // Before anyone else writes in it, so what came over is told from what is added here.
+            takeIn(place, botId, file.name);
           } catch (error) {
             confirm();
             left(
@@ -1091,8 +1108,9 @@ export function importEffectHandlers(options: {
         if (botId === undefined) {
           const made = commit("import.bot", `bot:${hash(source)}`, {
             source,
-            name: cut(bot.name.trim(), TITLE_MAX_CHARS) || bot.id,
+            name: nameOf(bot),
             label: labelOf(bot.theme),
+            product,
             agent: typeof agent === "string" ? agent : agent[source],
             ...(here.has(source) && { wasHere: true }),
             picture:
@@ -1115,8 +1133,7 @@ export function importEffectHandlers(options: {
         // not at all, and it is confirmed before each routine, chat and page is recorded.
         await recheckFolder(record, botsRoot, botId, new AbortController().signal);
         const row = record.view((state) => state.bot(botId as string));
-        if (row === undefined || (row.status !== "ready" && row.failure !== "missing"))
-          return gone(`bot${upper(row?.status ?? "removed")}`);
+        if (!isStillHere(row)) return gone(`bot${upper(row?.status ?? "removed")}`);
         // Checked again as it is now, after the waits: nothing is copied into such a bot.
         if (!offered(botId)) return gone("botNotOffered");
         const folder = holdFolder(record, botsRoot, botId);
@@ -1128,12 +1145,22 @@ export function importEffectHandlers(options: {
         if (!skillsFinished) throw new Stopped();
         // An OpenClaw bot's main chat has the key OpenClaw stores "main" under; Hermes has none.
         const mainKey = product === "openclaw" ? storeKey(bot.id, "main") : undefined;
-        for (const chat of bot.chats) {
+        const isMain = (chat: OpenClawChat) =>
+          mainKey !== undefined && storeKey(bot.id, chat.key) === mainKey;
+        // Its main chat first: the bot's main task is there to write in from the first turn given.
+        const chats = bot.chats.toSorted((a, b) => Number(isMain(b)) - Number(isMain(a)));
+        for (const chat of chats) {
           checkStop();
-          const main = mainKey !== undefined && storeKey(bot.id, chat.key) === mainKey;
+          // Deleted since the last chat: nothing more is written for it.
+          const there = await settled(botId);
+          if (!isStillHere(there)) return gone(`bot${upper(there?.status ?? "removed")}`);
+          const main = isMain(chat);
           await copyChat(chat, chatSource(source, chat), botId, result, product, main, folder);
           progress.chats.done += 1;
           report();
+          // Everything else of the engine gets a turn between two chats, a Stop among it. Never
+          // inside one, so nobody writes in a chat, and no run starts there, before it is whole.
+          await new Promise<void>((resolve) => setImmediate(resolve));
         }
       };
 

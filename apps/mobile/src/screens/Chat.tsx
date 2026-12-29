@@ -1430,6 +1430,7 @@ export function Chat({
   const [onOpen] = useState(() => (target: OpenTarget) => openTask.current?.(target));
   // A waiting message's buttons; Edit puts it back in the field, with its reply, and the focus.
   const [focusAt, setFocusAt] = useState(0);
+  const [asideAt, setAsideAt] = useState(0);
   const { drafts, attached, questions } = runtime;
   const draftKey = drafts.place(state.connection, task.key).key;
   const waitingId = transcript?.runs.find((run) => run.state === "waiting")?.id;
@@ -1521,11 +1522,13 @@ export function Chat({
     setOwn(active ? { draftKey, id, waitingId } : null);
     const words = drafts.get(draftKey);
     // The box's message waits aside while it answers, and comes back in front of a message.
+    const question = transcript?.questions.find((card) => card.id === id);
     const parks =
       active &&
       words !== "" &&
-      drafts.questionId(draftKey) === null &&
-      drafts.separateFor(draftKey) !== id;
+      (question?.questions.some((item) => item.secret)
+        ? drafts.questionId(draftKey) !== id
+        : drafts.questionId(draftKey) === null && drafts.separateFor(draftKey) !== id);
     const aside = [drafts.aside(draftKey), parks ? words : ""].filter(Boolean).join("\n");
     drafts.set(
       draftKey,
@@ -1551,6 +1554,7 @@ export function Chat({
       if (quote) actions.env?.reply(quote);
       setFocusAt((count) => count + 1);
     },
+    onAside: () => setAsideAt((count) => count + 1),
   });
 
   // The one Try again, shared with the strip; `failed` is the task as its failure is said.
@@ -3313,6 +3317,7 @@ export function Chat({
               replyToId={actions.replying?.messageId ?? null}
               quote={actions.replying}
               focusAt={focusAt}
+              asideAt={asideAt}
               outside={outside}
               replyPreview={
                 // Until the chat is read, as when it opens again, its question may still be open.
