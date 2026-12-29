@@ -271,13 +271,13 @@ describe("#5961: Make routine from your own message on the Mac", () => {
   });
 
   const main: Task = { ...TASK, key: "main", isMain: true };
-  const openFrom = async (tasks: Task[], task = TASK) => {
+  const openFrom = async (tasks: Task[], task = TASK, routineFiles = true) => {
     if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const state = stateFor(true);
     await mount(
       {
         ...state,
-        connection: { ...state.connection, gatewayId: "files", routineFiles: true },
+        connection: { ...state.connection, gatewayId: "files", routineFiles },
         tasksByBot: { otto: tasks },
       },
       task,
@@ -308,6 +308,12 @@ describe("#5961: Make routine from your own message on the Mac", () => {
     expect(asked.filter(({ type }) => type === "createRoutine")).toMatchObject([
       { input: { files: [{ name: "beds.txt", id: "garden-file" }] } },
     ]);
+  });
+
+  it("#7348: an engine without routine files shows no warning about the original chat", async () => {
+    await openFrom([main, TASK], TASK, false);
+    expect(textOf(editors()[0]!)).not.toContain("Couldn't look for files in the original chat.");
+    expect(asked.some(({ type }) => type === "readRoutineFiles")).toBe(false);
   });
 
   it.each(["gone", "read only"])(

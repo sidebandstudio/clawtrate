@@ -1188,7 +1188,7 @@ export function Editor({
                 </p>
               )}
             </Field>
-            {fromMessage !== null && admin && fileChat === null && (
+            {fromMessage !== null && canFile && !chat && (
               <p className="r-hint" role="status">
                 Couldn&apos;t look for files in the original chat.
               </p>
