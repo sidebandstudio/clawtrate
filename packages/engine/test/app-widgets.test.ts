@@ -173,11 +173,11 @@ it("#7457: writes coalesce, undo refreshes, lost access freezes and a restart ca
   access("none");
   s.add(appId, "third");
   vi.advanceTimersByTime(1000);
-  expect(changed()).toBe(2);
+  expect(changed()).toBe(3);
   access("read");
   s.ok("app.remove", { appId });
   vi.advanceTimersByTime(1000);
-  expect(changed()).toBe(2);
+  expect(changed()).toBe(3);
   s.ok("app.restore", { appId });
   vi.advanceTimersByTime(1000);
   expect(shown()).toMatchObject({ text: "2 sets" });
@@ -185,7 +185,77 @@ it("#7457: writes coalesce, undo refreshes, lost access freezes and a restart ca
   s.reopen();
   vi.advanceTimersByTime(1000);
   expect(shown()).toMatchObject({ text: "3 sets" });
-  expect(changed()).toBe(4);
+  expect(changed()).toBe(5);
+});
+
+it("#7457: seven days of notes, lists and long charts refresh from one read of the app", async () => {
+  const s = await appSetUp();
+  vi.useFakeTimers({ now });
+  s.clock.now = now;
+  const id = s.make();
+  s.ok("app.save", { appId: id });
+  const make = (name: string, small: object, q: object) =>
+    s.ok("widget.make", {
+      botId: "pip",
+      taskId: s.taskId,
+      design: { name, sizes: { small } },
+      data: { values: {} },
+      app: { id, values: { n: { ...count, ...q } } },
+    });
+  make("Latest", { type: "text", text: "{n}" }, { take: "latest", field: "exercise", days: 7 });
+  make(
+    "List",
+    { type: "list", each: "n", row: { type: "text", text: "{exercise}" } },
+    { take: "list", days: 7 },
+  );
+
+  make("Count", { type: "chart", points: "{n}" }, { each: "day", last: 112 });
+  s.add(id, "first", { exercise: "z".repeat(1200) });
+  const entry = s.db
+    .prepare("SELECT values_json FROM app_records WHERE app_id = ?")
+    .get(id)!.values_json;
+  const parse = vi.spyOn(JSON, "parse");
+  vi.advanceTimersByTime(1000);
+  const reads = parse.mock.calls.filter(([text]) => text === entry).length;
+  parse.mockRestore();
+  expect(reads).toBe(1);
+  const [latest, list, chart] = s
+    .record()
+    .view((state) => state.shellWidgets().map((w) => w.widget.moments));
+  expect(latest![0]!.sizes.small).toMatchObject({ text: expect.stringMatching(/^zz/) });
+  expect(list![6]!.sizes.small).toMatchObject({ items: [{ text: expect.stringMatching(/^zz/) }] });
+  expect(list![7]!.sizes.small).toBeUndefined();
+  expect(chart![0]!.sizes.small).toMatchObject({
+    points: expect.arrayContaining([expect.objectContaining({ value: 1 })]),
+  });
+  s.add(id, "large", { exercise: "水".repeat(3200) });
+  vi.advanceTimersByTime(1000);
+  const rows = s.record().view((state) => state.shellWidgets()[1]!.widget.moments);
+  expect(rows[6]!.sizes.small).toMatchObject({ items: [{ text: expect.stringMatching(/^水/) }] });
+});
+
+it("#7457: an undrawable refresh shows its age until the app recovers", async () => {
+  const s = await appSetUp();
+  vi.useFakeTimers({ now });
+  s.clock.now = now;
+  const id = s.make();
+  s.ok("app.save", { appId: id });
+  s.add(id, "first", { exercise: "1" });
+  s.ok("widget.make", {
+    botId: "pip",
+    taskId: s.taskId,
+    design: { name: "Score", sizes: { small: { type: "meter", value: "{n}" } } },
+    data: { values: {} },
+    app: { id, values: { n: { ...count, take: "latest", field: "exercise" } } },
+  });
+  const current = () => s.record().view((state) => state.shellWidgets()[0]!.widget);
+  const first = current();
+  s.add(id, "bad", { exercise: "missing" });
+  vi.advanceTimersByTime(1000);
+  expect(current()).toMatchObject({ ...first, staleAt: first.asOf });
+  s.add(id, "fixed", { exercise: "1" });
+  vi.advanceTimersByTime(1000);
+  expect(current().staleAt).toBeUndefined();
 });
 
 it("#7457: at midnight the timeline rolls forward even with no new entry", async () => {

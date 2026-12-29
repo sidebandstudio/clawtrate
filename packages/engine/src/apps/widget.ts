@@ -2,6 +2,7 @@ import {
   MAX_WIDGET_DATA_BYTES,
   MAX_WIDGET_POINTS,
   MAX_WIDGET_ROWS,
+  WIDGET_TEXT_MAX_CHARS,
   WidgetProblem,
   type WidgetData,
   type WidgetDesign,
@@ -149,11 +150,20 @@ export function appWidgetData(
   questions: WidgetApp["values"],
   fixed: WidgetData,
   now: number,
+  shared?: Map<string, Entry[]>,
 ): WidgetData {
   const values = { ...fixed.values };
   // A chart and a total often read the same entries.
   const loaded = new Map<string, { since: number; rows: Entry[] }>();
   const readRecords: Records = (key, since, limit) => {
+    if (shared) {
+      let rows = shared.get(key);
+      if (!rows) {
+        rows = records(key, EARLIEST, -1);
+        shared.set(key, rows);
+      }
+      return limit < 0 ? rows : rows.slice(0, limit);
+    }
     const prior = loaded.get(key);
     if (prior && prior.since <= since) return prior.rows;
     const rows = records(key, since, limit);
@@ -183,7 +193,7 @@ export function appWidgetData(
       moment.values[key] = results[i]!;
     }
   }
-  return { values, later: [...(fixed.later ?? []), ...later] };
+  return { values, later };
 }
 
 // Inspect paths even in hidden buttons and empty lists. A future entry can make them visible.
@@ -239,8 +249,9 @@ export function fitAppValues(
   visit(design.sizes, []);
   if (!lists.size) return;
 
-  const shown: WidgetValue[][] = [];
-  for (const values of [data.values, ...(data.later ?? []).map((m) => m.values)]) {
+  for (const moment of [{ values: data.values }, ...(data.later ?? [])]) {
+    const { values } = moment;
+    const shown: WidgetValues[][] = [];
     for (const [key, fields] of lists) {
       const rows = values[key];
       if (!Array.isArray(rows)) continue;
@@ -252,11 +263,23 @@ export function fitAppValues(
       values[key] = kept;
       shown.push(kept);
     }
-  }
-  let excess = Buffer.byteLength(JSON.stringify(data)) - MAX_WIDGET_DATA_BYTES;
-  while (excess > 0) {
-    const longest = shown.reduce((a, b) => (a.length > b.length ? a : b));
-    if (!longest.length) break;
-    excess -= Buffer.byteLength(JSON.stringify(longest.pop())) + (longest.length ? 1 : 0);
+    if (!shown.length) continue;
+    let excess = Buffer.byteLength(JSON.stringify(moment)) - MAX_WIDGET_DATA_BYTES;
+    while (excess > 0) {
+      const longest = shown.reduce((a, b) => (a.length > b.length ? a : b));
+      if (longest.length <= 1) {
+        for (const [row] of shown) {
+          if (!row) continue;
+          for (const [key, value] of Object.entries(row))
+            if (typeof value === "string" && Array.from(value).length > WIDGET_TEXT_MAX_CHARS)
+              row[key] =
+                Array.from(value)
+                  .slice(0, WIDGET_TEXT_MAX_CHARS - 1)
+                  .join("") + "…";
+        }
+        break;
+      }
+      excess -= Buffer.byteLength(JSON.stringify(longest.pop())) + 1;
+    }
   }
 }

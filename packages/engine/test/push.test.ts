@@ -1460,6 +1460,7 @@ describe("notifications to a closed device", () => {
     const snapshot = JSON.parse(key.open(parsed(sender)[0]!.sealed!, true));
     const changed = { widget: { moments: [{ sizes: { small: { text: "1" } } }] } };
     expect(snapshot.widgets).toMatchObject([changed, changed]);
+    await settle();
     clock.advance(60_000);
     await settle();
     expect(sender.bodies).toHaveLength(1);

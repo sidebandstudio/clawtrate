@@ -17,6 +17,8 @@ import { stmt } from "./statements.ts";
 import type { Decider, Projector, StateView } from "./types.ts";
 
 const MAX_WIDGETS = 12;
+// Leave room for staleAt even when the last successful layout filled the shell.
+const STALE_BYTES = 32;
 const GONE = "This bot has no such widget. Check widget_guide for its widgets.";
 const VISIBLE = "FROM widgets w JOIN bots b ON b.id = w.bot_id WHERE b.status <> 'removed'";
 
@@ -65,7 +67,7 @@ export const widgetView = (db: DatabaseSync) => ({
   widgetRoom(id: string) {
     const row = stmt(
       db,
-      "SELECT coalesce(sum(octet_length(summary_json) + 1), 0) AS used FROM widgets WHERE id <> ?",
+      `SELECT coalesce(sum(octet_length(summary_json) + 1 + CASE WHEN app_json IS NULL THEN 0 ELSE ${STALE_BYTES} END), 0) AS used FROM widgets WHERE id <> ?`,
     ).get(id)!;
     return MAX_WIDGETS_CHARS - Number(row.used) - 2;
   },
@@ -91,6 +93,7 @@ function draw(
   data: WidgetData,
   asOf: number,
   app?: WidgetApp,
+  shared?: Map<string, ReturnType<StateView["widgetRecords"]>>,
 ) {
   if (!app) return showWidget(design, data, asOf);
   const saved = state.app(app.id);
@@ -107,10 +110,11 @@ function draw(
     app.values,
     data,
     asOf,
+    shared,
   );
   fitAppValues(design, app.values, saved.collections, shown);
   try {
-    const widget = showWidget(design, shown, asOf);
+    const widget = showWidget(design, { ...data, values: shown.values }, asOf, shown.later);
     delete widget.staleAt;
     return widget;
   } catch (error) {
@@ -188,7 +192,7 @@ const write: Decider = (state, { kind, payload, at }, newId) => {
     widget,
   };
   const json = JSON.stringify(summary);
-  if (Buffer.byteLength(json) > state.widgetRoom(id))
+  if (Buffer.byteLength(json) + (app ? STALE_BYTES : 0) > state.widgetRoom(id))
     return {
       refused: "The widgets together are too large. Show fewer rows, sizes or later moments.",
     };
@@ -238,12 +242,9 @@ export const WIDGET_PROJECTORS: Record<string, Projector> = {
   },
   "widget.changed"(db, { payload, occurredAt }, { design, data, app, asOf, json }) {
     if (!design) {
-      db.prepare("UPDATE widgets SET summary_json = ?, as_of = ?, changed_at = ? WHERE id = ?").run(
-        String(json),
-        occurredAt,
-        occurredAt,
-        String(payload.widgetId),
-      );
+      db.prepare(
+        "UPDATE widgets SET summary_json = ?1, as_of = json_extract(?1, '$.widget.asOf'), changed_at = ?2 WHERE id = ?3",
+      ).run(String(json), occurredAt, String(payload.widgetId));
       return;
     }
     db.prepare(
@@ -282,11 +283,13 @@ export function followAppWidgets(record: EngineRecord, db: DatabaseSync, clock =
         ${VISIBLE} AND json_extract(w.app_json, '$.id') = ?`,
       ).all(appId);
       const at = clock();
+      const shared =
+        rows.length > 1 ? new Map<string, ReturnType<StateView["widgetRecords"]>>() : undefined;
       for (const row of rows) {
         const summary: WidgetSummary = JSON.parse(String(row.summary_json));
         const { id: widgetId, taskId, botId, widget } = summary;
         const json = record.view((state) => {
-          let next: WidgetSummary["widget"];
+          let next: WidgetSummary["widget"] | undefined;
           try {
             next = draw(
               state,
@@ -296,19 +299,28 @@ export function followAppWidgets(record: EngineRecord, db: DatabaseSync, clock =
               JSON.parse(String(row.data_json)),
               at,
               JSON.parse(String(row.app_json)),
+              shared,
             );
           } catch (error) {
-            if (error instanceof WidgetProblem) return;
-            throw error;
+            if (!(error instanceof WidgetProblem)) throw error;
           }
           // The first moment starts at the refresh itself, even when nothing changed.
           if (
+            next &&
+            widget.staleAt === undefined &&
             JSON.stringify(next.moments[0]!.sizes) === JSON.stringify(widget.moments[0]!.sizes) &&
             JSON.stringify(next.moments.slice(1)) === JSON.stringify(widget.moments.slice(1))
           )
             return;
-          const text = JSON.stringify({ ...summary, widget: next });
-          if (Buffer.byteLength(text) <= state.widgetRoom(widgetId)) return text;
+          if (next) {
+            const text = JSON.stringify({ ...summary, widget: next });
+            if (Buffer.byteLength(text) + STALE_BYTES <= state.widgetRoom(widgetId)) return text;
+          }
+          if (widget.staleAt !== undefined) return;
+          return JSON.stringify({
+            ...summary,
+            widget: { ...widget, staleAt: widget.asOf, moments: widget.moments.slice(0, 1) },
+          });
         });
         if (json)
           record.commit({
@@ -330,6 +342,7 @@ export function followAppWidgets(record: EngineRecord, db: DatabaseSync, clock =
   record.subscribe(({ kind, payload }) => {
     if (
       kind === "app.written" ||
+      kind === "app.removed" ||
       kind === "app.restored" ||
       kind === "app.access.changed" ||
       kind === "app.version.used"
