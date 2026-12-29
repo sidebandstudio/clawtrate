@@ -205,6 +205,17 @@ for (const [size, theme] of [
       await expect(page.getByTestId("new-bot")).toBeVisible();
     });
 
+    test("#7756: a team left with one bot says a team needs two and opens New bot", async ({
+      page,
+    }) => {
+      const settings = await open(page, theme, "one-left");
+      await expect(settings.getByTestId("new-team")).toHaveCount(0);
+      await expect(settings.getByTestId("edit-team")).toHaveCount(0);
+      await shot(page, "one-left");
+      await settings.getByRole("button", { name: "New bot", exact: true }).click();
+      await expect(page.getByTestId("new-bot")).toBeVisible();
+    });
+
     for (const editing of [false, true]) {
       test(`#6471: Open chat stays put after ${editing ? "editing" : "creating"} a team`, async ({
         page,

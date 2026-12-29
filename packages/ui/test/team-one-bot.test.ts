@@ -2,6 +2,7 @@
 import {
   initialState,
   type Bot,
+  type BotTeam,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -19,9 +20,22 @@ setUpRailWorld();
 const NEEDS = "A team needs at least two bots.";
 const bots = ["Pip", "June"].map((name) => ({ id: name.toLowerCase(), name }) as Bot);
 const KEPT = sheetKey("engine", null, "new-team");
-afterEach(() => keepSheet(KEPT, null));
+const KEPT_EDIT = sheetKey("engine", null, "team", "orchard");
+afterEach(() => [KEPT, KEPT_EDIT].forEach((key) => keepSheet(key, null)));
 
-async function page(count: number, may: Partial<ConnectionState> = {}, makes = true) {
+/** A team of Pip and whoever is still on it. */
+const orchard = (...others: BotTeam["members"]): BotTeam => ({
+  ...{ id: "orchard", name: "Orchard", goal: "Pick the pears", example: null },
+  ...{ leadBotId: "pip", revision: 1, route: "lead", chatKey: null },
+  members: [{ botId: "pip", role: "" }, ...others],
+});
+
+async function page(
+  count: number,
+  may: Partial<ConnectionState> = {},
+  makes = true,
+  botTeams: BotTeam[] = [],
+) {
   let state: ClawtrateState = {
     ...initialState,
     connection: {
@@ -30,7 +44,7 @@ async function page(count: number, may: Partial<ConnectionState> = {}, makes = t
       ...{ connectedAt: 1, gatewayId: "engine", engine: true },
       ...{ botTeams: true, canManage: true, canOperate: true, ...may },
     },
-    botTeams: [],
+    botTeams,
     bots: bots.slice(0, count),
   };
   const listeners = new Set<() => void>();
@@ -94,4 +108,42 @@ it("#7756: a new team's words left from when there were two bots can still be op
   const shown = await page(1);
   expect(shown.has("New bot")).toBe(true);
   expect(shown.has("New team")).toBe(true);
+});
+
+it("#7756: a team left with one bot says what it needs and opens New bot, and can be edited once a second one is there", async () => {
+  const shown = await page(1, {}, true, [orchard()]);
+  expect(shown.text()).toContain(NEEDS);
+  expect(shown.has("New team")).toBe(false);
+  expect(shown.has("Edit team")).toBe(false);
+  await shown.press("New bot");
+  expect(shown.asked()).toBe(1);
+  await shown.now(2);
+  expect(shown.text()).not.toContain(NEEDS);
+  expect(shown.has("New team")).toBe(true);
+  expect(shown.has("Edit team")).toBe(true);
+});
+
+it("#7756: a team that lost its lead for good asks for a new one only when it can have two bots", async () => {
+  const shown = await page(1, {}, true, [{ ...orchard(), leadBotId: null }]);
+  expect(shown.has("Choose a new lead")).toBe(false);
+  await shown.now(2);
+  expect(shown.has("Choose a new lead")).toBe(true);
+});
+
+it("#7756: a team can still be edited with one bot while a removed one is on it, or with an edit left", async () => {
+  const removed = await page(1, {}, true, [orchard({ botId: "june", role: "", removed: "June" })]);
+  expect(removed.has("Edit team")).toBe(true);
+  expect(removed.has("New team")).toBe(false);
+  keepSheet(KEPT_EDIT, {
+    ...{ team: orchard(), step: "bots", name: "Orchard", goal: "Pick the plums", example: "" },
+    ...{ roles: {}, picked: ["pip"], leadId: "pip", route: "lead" },
+  });
+  const left = await page(1, {}, true, [orchard()]);
+  expect(left.has("Edit team")).toBe(true);
+});
+
+it("#7756: whoever can't change teams sees a team with one bot as it is", async () => {
+  const shown = await page(1, { canManage: false }, false, [orchard()]);
+  expect(shown.text()).toContain("Pick the pears");
+  expect(shown.text()).not.toContain(NEEDS);
 });

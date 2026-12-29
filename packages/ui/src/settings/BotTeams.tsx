@@ -337,9 +337,9 @@ export function BotTeamsSection({
     const keptAs = sheetKey(engineId, null, ...(of ? ["team", of.id] : ["new-team"]));
     setSheet({ team: teamToOpen(keptAs, of), step, keptAs });
   };
-  // Too few bots for a first team: New bot is offered instead of a form that can't be finished,
-  // unless one was left with words in it.
-  const tooFew = teams.length === 0 && bots.length < BOT_TEAM_MIN_BOTS;
+  // Too few bots for a team: New bot is offered instead of a form that can't be finished, unless
+  // one was left with words in it.
+  const tooFew = bots.length < BOT_TEAM_MIN_BOTS;
   const newTeamKept = keptSheet(sheetKey(connection.gatewayId ?? "", null, "new-team")) !== null;
   const openNewBot = useContext(OpenNewBot);
   const [describing, setDescribing] = useState(false);
@@ -351,6 +351,11 @@ export function BotTeamsSection({
   useLayoutEffect(() => cancelOpen, [cancelOpen, describing, sheet]);
   const rows = team === null ? [] : botTeamRows(team, bots);
   const lead = rows.find((row) => row.lead && row.bot !== null) ?? null;
+  // A removed bot still counts while it's on the team, so the team can be changed without another.
+  const canFinish =
+    bots.length + rows.filter((row) => row.bot === null).length >= BOT_TEAM_MIN_BOTS ||
+    (team !== null &&
+      keptSheet(sheetKey(connection.gatewayId ?? "", null, "team", team.id)) !== null);
 
   const stamp = () => screenStamp(bridge, shownStamp(connection));
   /** The title, which stays while what was pressed may go: the keyboard goes there, and the page. */
@@ -486,6 +491,12 @@ export function BotTeamsSection({
       Remove team
     </button>
   );
+  const newBot = makesBot && (
+    <button type="button" className="button" data-testid="teams-new-bot" onClick={makesBot}>
+      <PlusIcon />
+      New bot
+    </button>
+  );
   return (
     <SettingsPage>
       {canManage && botTeams && (
@@ -540,17 +551,7 @@ export function BotTeamsSection({
               {tooFew ? TEAM_PAGE_WORDS.needsBots : TEAM_PAGE_WORDS.noneLine}
               {tooFew && makesBot && ` ${TEAM_PAGE_WORDS.makeNew}`}
             </p>
-            {tooFew && makesBot && (
-              <button
-                type="button"
-                className="button"
-                data-testid="teams-new-bot"
-                onClick={makesBot}
-              >
-                <PlusIcon />
-                New bot
-              </button>
-            )}
+            {tooFew && newBot}
           </div>
         )}
         {team !== null && (
@@ -604,7 +605,8 @@ export function BotTeamsSection({
                         Open chat
                       </button>
                     )
-                  : canManage && (
+                  : canManage &&
+                    canFinish && (
                       <button
                         type="button"
                         className="button"
@@ -621,10 +623,23 @@ export function BotTeamsSection({
                     )}
               </div>
             </section>
+            {tooFew && canManage && (
+              <div className="sp-teams-few">
+                <SettingsCard>
+                  <SettingsRow
+                    title={TEAM_PAGE_WORDS.needsBots}
+                    line={makesBot && TEAM_PAGE_WORDS.makeNew}
+                  >
+                    {newBot}
+                  </SettingsRow>
+                </SettingsCard>
+              </div>
+            )}
             <SettingsGroup
               heading="How they work"
               action={
-                canManage && (
+                canManage &&
+                canFinish && (
                   <button
                     type="button"
                     className="link-button sp-team-link"
