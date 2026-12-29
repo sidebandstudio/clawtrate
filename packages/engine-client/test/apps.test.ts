@@ -721,6 +721,8 @@ describe("apps, against an engine", () => {
     ["undo", "after"],
     ["partial undo", "before"],
     ["partial undo", "after"],
+    ["list undo", "before"],
+    ["list undo", "after"],
     ["undo", "no other tab"],
   ])(
     "#7032: an offline %s survives reconnect (reply from another tab: %s)",
@@ -732,9 +734,14 @@ describe("apps, against an engine", () => {
               ["count", count],
             ]
           : [["name", text]];
-      const { me, address, appId } = await savedPage(name("Pear", "1"));
-      const changed = name("Plum", "2");
-      const next = name(action === "edit" ? "Apple" : "Pear", "2");
+      const list = action === "list undo";
+      const { me, address, appId } = await savedPage(
+        list ? [["ticks", "[false,false]"]] : name("Pear", "1"),
+      );
+      const changed: PageValues = list ? [["ticks", "[true,false]"]] : name("Plum", "2");
+      const next: PageValues = list
+        ? [["ticks", "[false,true]"]]
+        : name(action === "edit" ? "Apple" : "Pear", "2");
       const kept = new Map<string, string>();
       vi.stubGlobal("localStorage", {
         get length() {
@@ -777,6 +784,7 @@ describe("apps, against an engine", () => {
           await vi.waitFor(() => expect(second.state.pending).toBe(0));
         };
       }
+      if (list) frame.receive({ kept: [["ticks", "[true,true]"]] });
       frame.receive({ kept: next });
       if (order === "before") await answer!();
       me.clock.advance(RETRY_FIRST_MS);

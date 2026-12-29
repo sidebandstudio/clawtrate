@@ -17,7 +17,13 @@ import {
   type AppWriteOutcome,
   type PageValues,
 } from "./apps.ts";
-import { APP_VALUES_BAD, PAGE_ENGINE_UPDATE, PAGE_UPDATE, type PageWrite } from "./page-merge.ts";
+import {
+  APP_VALUES_BAD,
+  PAGE_ENGINE_UPDATE,
+  PAGE_UPDATE,
+  mergePageValues,
+  type PageWrite,
+} from "./page-merge.ts";
 import { randomId } from "./bytes.ts";
 import { asRecord } from "./mapping.ts";
 import type { ClawtrateState } from "./types.ts";
@@ -26,14 +32,16 @@ export type AppWriteChange = { ops: AppOp[] } | PageWrite;
 type PageChange = { values: PageValues; before?: PageValues };
 type StoredChange = { ops: AppOp[] } | PageChange;
 
-// Combining away an undo would omit its key even if another tab sent the first write.
-function undoes(change: PageChange, values: PageValues) {
-  const before = new Map(change.before);
-  const changed = new Map(change.values);
-  const next = new Map(values);
-  for (const key of new Set([...before.keys(), ...changed.keys()]))
-    if (before.get(key) !== changed.get(key) && before.get(key) === next.get(key)) return true;
-  return false;
+// Another tab may have sent any version of this write. Only a refusal makes a mismatch visible.
+function canCombine(change: PageChange, values: PageValues, versions: PageValues[]) {
+  if (versions.length >= MAX_APP_WRITES) return false;
+  const combined = outgoing({ ...change, values });
+  if (!combined || "ops" in combined) return false;
+  const expected = JSON.stringify(values);
+  return versions.every((current) => {
+    const merged = mergePageValues(current, combined.was, combined.set);
+    return "refused" in merged || JSON.stringify(merged) === expected;
+  });
 }
 
 function outgoing(change: StoredChange): AppWriteChange | null {
@@ -147,7 +155,7 @@ interface Write {
   order: number;
   stands: "queued" | "going" | "held" | "blocked";
   seen: string | undefined;
-  fresh?: boolean;
+  versions?: PageValues[] | null;
   again: boolean;
   refused: string | null;
   reply(error?: string): void;
@@ -451,7 +459,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       const missing = new Set<string>();
       active = { write, before, missing, taken: false };
       // Once sent, a lost reply must not let a later offline edit replace this write.
-      write.fresh = false;
+      write.versions = null;
       tell();
       if ("ops" in write.change)
         for (const op of write.change.ops) {
@@ -510,12 +518,14 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       return reply();
     }
     if (writes.length >= MAX_APP_WRITES) return reply(TOO_MANY);
-    const order = Math.max(Date.now(), (writes.at(-1)?.order ?? 0) + 1);
+    const last = writes.at(-1);
+    if (last) last.versions = null;
+    const order = Math.max(Date.now(), (last?.order ?? 0) + 1);
     const missing = missingEntry(change);
     writes.push({
       ...{ id: randomId(), order, change, seen: removalSnapshot(change) },
       stands: missing ? "held" : "queued",
-      fresh: "values" in change,
+      versions: "values" in change ? [change.values] : null,
       again: false,
       refused: missing ? NO_RECORD : null,
       reply,
@@ -693,14 +703,18 @@ export function createAppSession(options: AppSessionOptions): AppSession {
             pageError = null;
             const last = writes.at(-1);
             if (
-              last?.fresh &&
+              last?.versions &&
               last.stands !== "held" &&
               "values" in last.change &&
               JSON.stringify(last.change.values) === JSON.stringify(before) &&
-              (!store?.current || (store.current(last.id) === true && !undoes(last.change, values)))
+              (!store?.current ||
+                (store.current(last.id) === true && canCombine(last.change, values, last.versions)))
             ) {
               // A private queue needs the same receipt if an undo outpaces its storage.
-              if (store?.current) last.id = randomId();
+              if (store?.current) {
+                last.id = randomId();
+                last.versions.push(values);
+              }
               last.change.values = values;
               keepWrites();
             } else {

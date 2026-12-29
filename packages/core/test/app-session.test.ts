@@ -1279,6 +1279,86 @@ describe("an app that was a page", () => {
     ]);
   });
 
+  it("#7032: offline edits sent by another tab end up saved or held for review", async () => {
+    for (let seed = 1; seed <= 700; seed++) {
+      let state = seed * 7032;
+      const pick = (n: number) => {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        return Math.floor((state / 2 ** 32) * n);
+      };
+      let text = "";
+      const ticks = [false, false];
+      const items = new Set<number>();
+      const values = (): PageValues => [
+        ["text", text],
+        ["ticks", JSON.stringify(ticks)],
+        ["items", JSON.stringify([...items].map((id) => ({ id })))],
+      ];
+      const edits = [values()];
+      const count = 1 + pick(5);
+      const sent = 1 + pick(count);
+      for (let i = 0; i < count; i++) {
+        const key = pick(3);
+        const index = pick(2);
+        if (key === 0) text = index === 1 && text ? text.slice(0, -1) : text + "x";
+        else if (key === 1) ticks[index] = !ticks[index];
+        else if (!items.delete(index)) items.add(index);
+        edits.push(values());
+      }
+
+      for (const first of [true, false]) {
+        const { engine, link } = fakeEngine();
+        engine.values = edits[0]!;
+        const shared = new Map<string, { id: string }>();
+        function tab(connection: AppLink) {
+          let seen = [...shared.keys()];
+          const store = {
+            read: () => JSON.stringify([...shared.values()]),
+            current: (id: string) => shared.has(id),
+            write(kept: string | null) {
+              const next: { id: string }[] = JSON.parse(kept ?? "[]");
+              for (const id of seen) if (!next.some((entry) => entry.id === id)) shared.delete(id);
+              for (const entry of next) if (!seen.includes(entry.id)) shared.set(entry.id, entry);
+              seen = next.map(({ id }) => id);
+            },
+          };
+          return createAppSession({
+            appId: "app",
+            gatewayId: "g",
+            values: engine.values,
+            link: connection,
+            store,
+          });
+        }
+        const a = tab(link);
+        const { frame } = page(a);
+        for (const kept of edits.slice(1, sent + 1)) frame.receive({ kept });
+        const reply = Promise.withResolvers<void>();
+        const b = tab({
+          ...link,
+          async write(id, change) {
+            const answer = await link.write(id, change);
+            await reply.promise;
+            return answer;
+          },
+        });
+        b.follow(known(0));
+        await settled();
+        for (const kept of edits.slice(sent + 1)) frame.receive({ kept });
+        const reconnect = () => a.follow(known(0));
+        const order = first ? [reply.resolve, reconnect] : [reconnect, reply.resolve];
+        for (const resume of order) {
+          resume();
+          await settled();
+        }
+        if (!a.state.review?.canRetry && !b.state.review?.canRetry)
+          expect(engine.values, `seed ${seed}, other tab first: ${first}`).toEqual(edits.at(-1));
+        a.close();
+        b.close();
+      }
+    }
+  });
+
   it("#7032: restarting offline preserves every restored write before a later undo", async () => {
     let kept: string | null = null;
     const store = { read: () => kept, write: (next: string | null) => void (kept = next) };
