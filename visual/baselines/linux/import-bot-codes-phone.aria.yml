@@ -70,6 +70,7 @@
   - text: What is it for?
   - paragraph: This has characters that don't show, or that change the order of the text. Each is written here as its code, such as [U+202E]. Wren gets the text as it is.
   - text: Keeps the [U+202E]garden[U+202C] notes.
+  - paragraph: This bot will run on Codex.
   - paragraph: "Label: Gar[U+202E]den · wren.clawtrate-bot.json. The file says it was written by Clawtrate 0.4.0."
   - paragraph: "What it's for and How it works will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot."
   - paragraph:

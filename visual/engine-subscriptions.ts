@@ -105,14 +105,18 @@ export async function engineSubscriptions(page: Page, signedOut = false) {
   }, signedOut);
 }
 
-/** The failed turn names its own subscription. Its program has since confirmed it is signed out. */
+/**
+ * The failed turn names its own subscription. Its program has since confirmed it is signed out, or,
+ * `unpaid`, signed in with no paid plan named; the other rows' own subscriptions are listed then.
+ */
 export async function signedOutRun(
   page: Page,
   rows: EngineAgent[],
   kind: "not-signed-in" | "auth-required",
+  unpaid = false,
 ) {
   await page.evaluate(
-    ({ rows, kind }) => {
+    ({ rows, kind, unpaid }) => {
       const { clawtrateFixture } = window as unknown as {
         clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
       };
@@ -133,21 +137,20 @@ export async function signedOutRun(
           engineAgents: rows.map((row) => ({ ...row, lookedAt: ended + 1_000 })),
           accounts: {
             ...state.accounts,
-            accounts: [
-              {
-                id: account,
-                provider,
-                subscription: provider,
-                label: "Default",
-                type: null,
-                status: "missing",
-                expiresAt: null,
-                kind: "subscription",
-                made: null,
-                keptBy: null,
-                logoutSupported: false,
-              },
-            ],
+            accounts: (unpaid ? rows : rows.slice(0, 1)).map(({ agent, state }) => ({
+              id: `${agent}:${agent}`,
+              provider: agent,
+              subscription: agent,
+              label: "Default",
+              type: null,
+              status: unpaid && state === "needs-plan" ? "ok" : "missing",
+              expiresAt: null,
+              kind: "subscription",
+              made: null,
+              keptBy: null,
+              logoutSupported: false,
+              ...(unpaid && agent === provider && { namesNoPaidPlan: true as const }),
+            })),
             bindings: state.accounts.bindings.map((each) =>
               each.botId === "otto" ? { ...each, provider, account } : each,
             ),
@@ -168,6 +171,6 @@ export async function signedOutRun(
         };
       });
     },
-    { rows, kind },
+    { rows, kind, unpaid },
   );
 }

@@ -41,6 +41,7 @@ import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  AppState: { addEventListener: () => ({ remove: () => {} }) },
   View: "View",
   Text: "Text",
   Switch: "Switch",
@@ -501,12 +502,28 @@ describe("a bot's profile on the engine", () => {
     expect(modifierOf(toggle().props, "disabled")).toBe(true);
   });
 
+  it("#7065: Ask before changes says that a bot on OpenCode asks before every command", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    act(() => {
+      chosen.engine.store.update((state) => ({
+        ...state,
+        accounts: {
+          ...state.accounts,
+          bindings: state.accounts.bindings.map((each) => ({ ...each, provider: "opencode" })),
+        },
+      }));
+    });
+    expect(tree(view)).toContain("Pip asks you before it changes anything or runs a command.");
+  });
+
   it("#6942: Ask before changes says what the bot does on, off, and off with a rule to ask", async () => {
     const chosen = await pip();
     const view = await profile(chosen);
     const says = (words: string) =>
       view.root.findAll((node) => node.children.some((child) => child === words)).length > 0;
-    const on = "Pip asks you before it changes anything or runs a command that changes something.";
+    const on =
+      "Pip asks you before it changes anything or runs a command that changes something, unless that was already allowed.";
     const off = "Pip can change or delete files and run commands without checking with you.";
     expect(says(on)).toBe(true);
     await act(async () =>
@@ -804,6 +821,33 @@ describe("a bot's profile on the engine", () => {
     expect(record()).toBe("all");
   });
 
+  it("#7632: the bot’s pause uses its own id and disappears on an older engine", async () => {
+    const chosen = await pip();
+    const choices = createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT });
+    const setBot = vi.fn((id: string, on: boolean | number) =>
+      choices.set({ ...choices.get(), bots: typeof on === "number" ? [{ id, until: on }] : [] }),
+    );
+    runtime.mockReturnValue({
+      ...runtime(),
+      push: { permission: createStore("granted"), choices, setBot, device: createStore(true) },
+    });
+    const view = await profile(chosen);
+    await pressButton(view, "bot-notifications-hour");
+    expect(setBot).toHaveBeenCalledWith(chosen.botId, expect.any(Number));
+    expect(tree(view)).toContain("Off until ");
+    await pressButton(view, "bot-notifications-on");
+    expect(setBot).toHaveBeenLastCalledWith(chosen.botId, true);
+    expect(tree(view)).not.toContain("Off until ");
+    act(() =>
+      chosen.engine.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, pushOffUntil: false },
+      })),
+    );
+    expect(ids(view)).toContain("bot-notifications");
+    expect(ids(view)).not.toContain("bot-notifications-pause");
+  });
+
   it("F-795: a Notifications switch, on until switched, shows once iOS lets notifications through and sends the bot's choice", async () => {
     const chosen = await pip();
     const permission = createStore<Permission | null>("undetermined");
@@ -811,17 +855,20 @@ describe("a bot's profile on the engine", () => {
     const setBot = vi.fn((botId: string, on: boolean) =>
       choices.set({ ...choices.get(), off: on ? [] : [botId] }),
     );
-    runtime.mockReturnValue({ ...runtime(), push: { permission, choices, setBot } });
+    runtime.mockReturnValue({
+      ...runtime(),
+      push: { permission, choices, setBot, device: createStore(true) },
+    });
     const view = await profile(chosen);
     expect(ids(view)).not.toContain("bot-notifications");
     act(() => permission.set("granted"));
     const toggle = () => view.root.findByProps({ testID: "bot-notifications" });
-    expect(toggle().props.value).toBe(true);
-    expect(toggle().props.accessibilityLabel).toBe("Notifications");
+    expect(toggle().props.isOn).toBe(true);
+    expect(modifierOf(toggle().props, "accessibilityLabel")).toBe("Notifications");
     expect(tree(view)).toContain("On this iPhone.");
-    await act(async () => toggle().props.onValueChange(false));
+    await act(async () => toggle().props.onIsOnChange(false));
     expect(setBot).toHaveBeenCalledExactlyOnceWith(chosen.botId, false);
-    expect(toggle().props.value).toBe(false);
+    expect(toggle().props.isOn).toBe(false);
   });
 
   it("has no Usage row, since one bot's usage is counts the engine doesn't keep; Routines and Files stay", async () => {

@@ -762,8 +762,9 @@ describe("#4146: at the yes in the Terminal", () => {
     const code = await codeOf(mac.peer);
     expect(
       await ask(s.me, "call", "device.owner.set", { deviceId: mac.id, ownerDevice: true, code }),
-    ).toEqual({ refused: "failed" });
+    ).toEqual({ refused: "The engine couldn't mark “MacBook” as yours. Nothing changed." });
     expect(await endsOf(mac.peer)).toEqual(["failed", "failed"]);
+    expect(String(s.started.lastError)).toContain("disk full");
     expect(await isMarked(s.me, mac.id)).toBe(false);
     expect(account.send()).toHaveLength(1);
     // That request is over; a new one works once there is room.
@@ -773,6 +774,27 @@ describe("#4146: at the yes in the Terminal", () => {
     await again.done;
     expect(again.said.at(-1)).toEqual({ marked: true });
     expect(await isMarked(s.me, mac.id)).toBe(true);
+  });
+
+  it("#7094: a mark that can't be taken back is said to be there still, wherever that is asked", async () => {
+    const path = recordPath();
+    const s = await server(async () => "yes", testRecord(path));
+    sending(s.record);
+    const mac = await device(s.port, s.me);
+    await markOwn(s.me, mac.peer, mac.id);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.exec(`CREATE TRIGGER full BEFORE INSERT ON connection_log
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    const still = { refused: "“MacBook” is still marked as yours. Nothing changed." };
+    const off = { deviceId: mac.id, ownerDevice: false };
+    expect(await ask(s.me, "call", "device.owner.set", off)).toEqual(still);
+    expect(await ask(s.me, "call", "device.owner.unmark", { deviceId: mac.id })).toEqual(still);
+    expect(await ask(mac.peer, "call", "device.owner.drop")).toEqual(still);
+    expect(await isMarked(s.me, mac.id)).toBe(true);
+    db.exec("DROP TRIGGER full");
+    expect(await ask(mac.peer, "call", "device.owner.drop")).toEqual({ value: null });
+    expect(await isMarked(s.me, mac.id)).toBe(false);
   });
 
   it.each([true, false])(

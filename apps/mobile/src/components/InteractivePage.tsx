@@ -33,6 +33,7 @@ import {
   versionsOf,
   versionStarted,
 } from "../../../../packages/ui/src/work/page-edits.ts";
+import { OFFERS_SAVE_AS_APP } from "../../../../packages/ui/src/work/save-as-app.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
@@ -200,6 +201,7 @@ function PageSheet({
   const [failure, setFailure] = useState<string | null>(null);
   // Saving replaces the page in this chat, so only its writer can do it.
   const canSaveAsApp =
+    OFFERS_SAVE_AS_APP &&
     controls &&
     failure === null &&
     state.apps &&
