@@ -4,6 +4,8 @@
 // that starts again, or in another place, has its records and what was half typed in it.
 
 import {
+  PAGE_CHANGED,
+  PAGE_UPDATE,
   pageValueChanges,
   pageValuesOf,
   toBase64,
@@ -250,6 +252,9 @@ function Page({
   const notSaved = unsaved > 0 ? W.unsaved(unsaved, waiting) : null;
   const said = trouble ?? notSaved ?? why;
   useEffect(() => {
+    if (onScreen && show !== null && why === PAGE_CHANGED && !unsaved) session.conflictShown();
+  }, [onScreen, show, why, unsaved, session]);
+  useEffect(() => {
     if (show !== null && said !== null) AccessibilityInfo.announceForAccessibility(said);
   }, [said, show]);
 
@@ -340,7 +345,7 @@ function Page({
             testID="app-unsaved-discard"
             onPress={() => session.discard()}
           />
-          {connected && (
+          {connected && why !== PAGE_UPDATE && (
             <Button
               small
               variant="primary"

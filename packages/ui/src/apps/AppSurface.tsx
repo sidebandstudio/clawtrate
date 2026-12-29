@@ -1,6 +1,7 @@
-import type { AppSession, AppSummary } from "@clawtrate/core";
+import { PAGE_CHANGED, PAGE_UPDATE, type AppSession, type AppSummary } from "@clawtrate/core";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
+import { useOnScreen } from "../work/PageFrame.tsx";
 import { PageSurface } from "../work/InteractivePage.tsx";
 import { pageResult } from "../work/page-values.ts";
 import { drawApp, openAlready, openApp, type OpenApp } from "./open-apps.ts";
@@ -145,6 +146,10 @@ function Running({
     onUnsaved?.(pending);
     return () => onUnsaved?.(0);
   }, [onUnsaved, pending]);
+  const [visible, watch] = useOnScreen<HTMLParagraphElement>();
+  useEffect(() => {
+    if (visible && why === PAGE_CHANGED && !unsaved) session.conflictShown();
+  }, [visible, why, unsaved, session]);
   const waiting = !connected && why === null;
   const count = unsaved === 1 ? "1 entry" : `${unsaved} entries`;
   const line = waiting ? `${count} waiting` : `${count} not saved`;
@@ -183,7 +188,7 @@ function Running({
           >
             Discard
           </button>
-          {connected && (
+          {connected && why !== PAGE_UPDATE && (
             <button
               type="button"
               className="button"
@@ -206,7 +211,9 @@ function Running({
         </div>
       ) : why ? (
         <div className="app-surface-bar">
-          <p role="status">{why}</p>
+          <p ref={watch} role="status">
+            {why}
+          </p>
         </div>
       ) : (
         !connected && (

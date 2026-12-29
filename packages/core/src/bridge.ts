@@ -6960,9 +6960,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
-        ...("was" in command || "set" in command
-          ? { was: givenValues(command.was), set: givenValues(command.set) }
-          : { values: givenValues(command.values) }),
+        was: givenValues(command.was),
+        set: givenValues(command.set),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoAppChange":

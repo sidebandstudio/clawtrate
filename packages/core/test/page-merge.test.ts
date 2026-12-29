@@ -55,3 +55,24 @@ it("#7032: JSON merges only edits with an unambiguous common base", () => {
     else expect(JSON.parse(merged![0]![1])).toEqual(expected);
   }
 });
+
+it("#7032: a tick stays on its item in a list without ids, in either order", () => {
+  const a = { name: "A", done: false };
+  const b = { name: "B", done: false };
+  const tick = { ...a, done: true };
+  const other = { ...b, done: true };
+  const value = (items: readonly unknown[]): [string, string][] => [
+    ["packing", JSON.stringify({ items })],
+  ];
+  const base = value([a, b]);
+  const left = value([tick, b]);
+  for (const [changed, expected] of [
+    [[b, a], null],
+    [[{ name: "C", done: false }, b], null],
+    [[a, other], value([tick, other])],
+  ] as const) {
+    const right = value(changed);
+    expect.soft(mergePageValues(left, base, right)).toEqual(expected);
+    expect.soft(mergePageValues(right, base, left)).toEqual(expected);
+  }
+});

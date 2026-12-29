@@ -66,13 +66,17 @@ function storeOf(id: string) {
       try {
         for (const key of seen.keys()) if (!stored(key)) seen.delete(key);
         const local = storage();
-        for (let i = 0; i < local.length && seen.size < MAX_APP_WRITES; i++) {
+        let remaining = MAX_APP_WRITES - seen.size;
+        for (let i = 0; i < local.length && seen.size < MAX_APP_WRITES + 1; i++) {
           const key = local.key(i);
           if (!key?.startsWith(prefix) || seen.has(key)) continue;
           const value = local.getItem(key);
           if (!value) continue;
           try {
-            if (prefix + JSON.parse(value)?.id === key) seen.set(key, value);
+            const entry = JSON.parse(value);
+            if (prefix + entry?.id !== key) continue;
+            if (entry.conflict !== true && remaining-- <= 0) continue;
+            seen.set(key, value);
           } catch {
             // One damaged entry leaves the others readable.
           }
@@ -190,7 +194,7 @@ async function readApp(
   const goesOn =
     now &&
     now.session.state.status !== "closed" &&
-    (values === undefined || now.places > 0 || store.read() !== null);
+    (values === undefined || now.places > 0 || now.session.state.pending > 0);
   if (goesOn) {
     now.sources.set(n, source);
     return now;
@@ -229,7 +233,7 @@ export function drawApp(app: OpenApp, gatewayId: string, appId: string): () => v
     if (app.places > 0) return;
     if (open.get(id) !== app) return app.stop();
     const resting = [...open].filter(
-      ([each, { places }]) => places === 0 && storeOf(each).read() === null,
+      ([, { places, session }]) => places === 0 && session.state.pending === 0,
     );
     for (const [, { stop }] of resting.slice(0, -MOST_RESTING)) stop();
   };

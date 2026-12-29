@@ -111,8 +111,8 @@ export const APP_COMMANDS = {
   },
   writeApp: ({ appId, writeId, ops, stamp }, { client }) =>
     written(client, stamp, "app.write", { appId, ops }, writeId),
-  setAppValues: ({ appId, writeId, stamp, type: _type, ...change }, { client }) =>
-    written(client, stamp, "app.values.set", { appId, ...change }, writeId),
+  setAppValues: ({ appId, writeId, stamp, was, set }, { client }) =>
+    written(client, stamp, "app.values.set", { appId, was, set }, writeId),
   listRemovedApps: async ({ stamp }, { client }) =>
     (await read<{ apps: RemovedApp[] }>(client, stamp, "apps.removed", {})).apps,
   readApp: ({ appId, stamp }, { client }) => read<AppDetail>(client, stamp, "app.get", { appId }),

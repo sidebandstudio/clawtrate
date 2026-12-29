@@ -426,8 +426,8 @@ describe("a write", () => {
       ...{ taskId: s.taskId, fileId: s.page(), source: `<p>${secret}</p>` },
       values: [["k", secret]],
     });
-    s.ok("app.values.set", { appId: pageId, values: [["k", `${secret} four`]] });
-    s.send("app.values.set", { appId: pageId, values: [[secret]] });
+    s.ok("app.values.set", { appId: pageId, was: [["k", secret]], set: [["k", `${secret} four`]] });
+    s.send("app.values.set", { appId: pageId, was: [], set: [[secret]] });
     for (const table of ["events", "receipts", "effects"])
       expect(JSON.stringify(s.db.prepare(`SELECT * FROM ${table}`).all()), table).not.toContain(
         secret,
@@ -1042,6 +1042,21 @@ describe("a page kept as an app", () => {
     ]);
   });
 
+  it("#7032: a whole page from an older device cannot erase a more recent edit", async () => {
+    const s = await appSetUp();
+    const values = [["list", "[true]"]];
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page("Packing.html"),
+      source: "<p>Packing</p>",
+      values,
+    });
+    expect(s.send("app.values.set", { appId, values: [] }).error).toContain(
+      "Update Clawtrate on this device",
+    );
+    expect(s.get(appId).values).toEqual(values);
+  });
+
   it("#7032: saved pages compare edits and removals and merge only independent changes", async () => {
     const s = await appSetUp();
     const appId = s.ok("app.save-page", {
@@ -1099,13 +1114,13 @@ describe("a page kept as an app", () => {
     expect(file()).toMatchObject({ id: fileId, app: appId });
     expect(s.send("app.save-page", page).error).toBe(APP_PAGE_KEPT);
 
-    s.ok("app.values.set", { appId, values: [["rent", "950"]] });
-    s.ok("app.values.set", { appId, values: [] });
+    s.ok("app.values.set", { appId, was: [["rent", "900"]], set: [["rent", "950"]] });
+    s.ok("app.values.set", { appId, was: [["rent", "950"]], set: [] });
     expect(s.get(appId).values).toEqual([]);
     const large = [["k", "é".repeat(16 * 1024)]];
     for (const values of [large, [["k"]], [["k", 1]], { k: "v" }, undefined])
-      expect(s.send("app.values.set", { appId, values }).error).toBe(APP_VALUES_BAD);
-    expect(s.send("app.values.set", { appId: s.make(), values: [] }).status).toBe("refused");
+      expect(s.send("app.values.set", { appId, was: [], set: values }).error).toBe(APP_VALUES_BAD);
+    expect(s.send("app.values.set", { appId: s.make(), was: [], set: [] }).status).toBe("refused");
     expect(s.write(appId, add("a")).status).toBe("refused");
 
     // Deleted for good, the page can be kept again.

@@ -6,6 +6,7 @@
 // place, by the desktop's rules (packages/ui/src/work/page-edits.ts).
 
 import {
+  PAGE_CHANGED,
   createStore,
   initialState,
   type AppRecordsPage,
@@ -748,6 +749,34 @@ it.each([null, { error: true }, { kept: [["name", "Changed"]] }])(
     expect(views()).toHaveLength(0);
   },
 );
+
+it("#7032: a parked page keeps a conflict warning until the person opens it", async () => {
+  const { open, say, drawn } = await recentApps("saved");
+  await say({ ready: true });
+  await say({ opened: true });
+  await say({ started: true });
+  const state = store.get();
+  await act(async () =>
+    store.set({ ...state, connection: { ...state.connection, status: "reconnecting" } }),
+  );
+  await say({ kept: [["name", "Pearl"]] });
+  await open(null);
+  const usual = send.getMockImplementation()!;
+  await send.withImplementation(
+    async (cmd) =>
+      cmd.type === "setAppValues" ? { outcome: "refused", why: PAGE_CHANGED } : usual(cmd),
+    async () => {
+      await act(async () => store.set(state));
+    },
+  );
+  await act(async () => memory.warn?.());
+  await open("saved");
+  expect(JSON.stringify(drawn.toJSON())).toContain(PAGE_CHANGED);
+  await open(null);
+  await act(async () => memory.warn?.());
+  await open("saved");
+  expect(JSON.stringify(drawn.toJSON())).not.toContain(PAGE_CHANGED);
+});
 
 it("#6634: storing the same draft in another order keeps the parked page", async () => {
   const { open, say, views } = await recentApps();

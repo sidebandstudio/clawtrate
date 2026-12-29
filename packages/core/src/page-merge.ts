@@ -2,7 +2,9 @@ import type { PageValues } from "./apps.ts";
 
 export const PAGE_CHANGED = "Your last change wasn’t saved because this page changed elsewhere.";
 
-export type PageWrite = { values: PageValues } | { was: PageValues; set: PageValues };
+export const PAGE_UPDATE = "Update Clawtrate on this device to save changes to this page.";
+
+export type PageWrite = { was: PageValues; set: PageValues };
 
 /** Missing from set means removed, missing from was means new. A conflict refuses the whole edit. */
 export function mergePageValues(
@@ -107,7 +109,12 @@ function merge(base: unknown, mine: unknown, theirs: unknown, depth = 0): unknow
       return [...new Set([...b, ...a])].map((id) => merged.get(id));
     }
     if (base.length === mine.length && base.length === theirs.length)
-      return base.map((item, i) => merge(item, mine[i], theirs[i], depth + 1));
+      return base.map((item, i) => {
+        // Without an id, merging fields could put a tick on a different item after a swap.
+        if (same(item, mine[i]) || same(mine[i], theirs[i])) return theirs[i];
+        if (same(item, theirs[i])) return mine[i];
+        throw new Error(PAGE_CHANGED);
+      });
   }
   throw new Error(PAGE_CHANGED);
 }

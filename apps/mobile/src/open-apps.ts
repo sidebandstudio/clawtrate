@@ -34,10 +34,6 @@ export type OpenApps = {
   forget(): Promise<void>;
 };
 
-type Opened = OpenApp & {
-  /** Whether something entered isn't in the engine yet. */
-  waits(): boolean;
-};
 type Kept = Record<string, { writes?: string; drafts?: PageValues }>;
 
 function keptOf(stored: string | null): Kept {
@@ -61,7 +57,7 @@ export function createOpenApps(
 ): OpenApps {
   const item = `engine.apps.${scope}`;
   const sessions = new Set<AppSession>();
-  const shared = new Map<string, { places: number; opened: Promise<Opened> }>();
+  const shared = new Map<string, { places: number; opened: Promise<OpenApp> }>();
   let reading: Promise<Kept> | null = null;
   let saving = Promise.resolve();
   let waiting = false;
@@ -160,7 +156,7 @@ export function createOpenApps(
         stamp: stamp(),
       }),
   });
-  async function start(appId: string, trial?: AppCollection[]): Promise<Opened> {
+  async function start(appId: string, trial?: AppCollection[]): Promise<OpenApp> {
     const [kept, { values }] = await whenConnected(() =>
       Promise.all([read(), send({ type: "readApp", appId, stamp: stamp() })]),
     );
@@ -195,7 +191,6 @@ export function createOpenApps(
         mine.drafts = drafts;
         save(kept);
       },
-      waits: () => mine.writes !== undefined,
     };
   }
   const end = (session: AppSession) => {
@@ -206,9 +201,9 @@ export function createOpenApps(
   const leave = (appId: string) => {
     const app = shared.get(appId);
     void app?.opened.then(
-      ({ session, waits }) => {
+      ({ session }) => {
         if (app.places > 0 || shared.get(appId) !== app) return;
-        if (waits() && session.state.status !== "closed") return;
+        if (session.state.pending) return;
         shared.delete(appId);
         end(session);
       },

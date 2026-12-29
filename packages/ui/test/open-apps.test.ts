@@ -127,6 +127,20 @@ describe("the apps open in a window", () => {
     expect(kept.size).toBe(0);
   });
 
+  it("#7032: reserving room for a warning never discards another window's waiting edit", async () => {
+    values = [];
+    const prefix = `clawtrate.app-writes.eng.${id}:`;
+    for (let n = 0; n <= 100; n++) {
+      const entry = { id: String(n), change: { values: [["name", String(n)]] } };
+      kept.set(prefix + n, JSON.stringify(entry));
+    }
+    const app = await open();
+    await settled();
+    expect(app.session.state.unsaved).toBe(100);
+    expect(kept.size).toBe(101);
+    app.stop();
+  });
+
   it("#6634: before the page opens, Export counts only restorable writes for this app and engine", () => {
     const prefix = `clawtrate.app-writes.eng.${id}:`;
     const entry = JSON.stringify({ id: "one", change: { values: [["name", "A"]] } });

@@ -424,8 +424,15 @@ describe("apps, against an engine", () => {
     await vi.waitFor(() => expect(pageFile(other.client)?.app).toBe(appId));
     const values = async () => (await me.apply({ type: "readApp", ...on(me, appId) })).values;
     expect(await values()).toEqual([["rent", "900"]]);
-    const set = { ...on(me, appId), writeId: "values-1", values: [["rent", "950"]] };
-    expect(await me.apply({ type: "setAppValues", ...set } as never)).toEqual({ outcome: "taken" });
+    expect(
+      await me.apply({
+        type: "setAppValues",
+        ...on(me, appId),
+        writeId: "values-1",
+        was: [["rent", "900"]],
+        set: [["rent", "950"]],
+      }),
+    ).toEqual({ outcome: "taken" });
     expect(await values()).toEqual([["rent", "950"]]);
     await me.apply({ type: "removeApp", ...on(me, appId) });
     const [deleted] = await me.apply({ type: "listRemovedApps", stamp: stamp(me.client) });

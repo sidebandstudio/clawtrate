@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createAppSession,
   mergePageValues,
+  PAGE_CHANGED,
   type PageValues,
   initialState,
   MAX_APP_OPS,
@@ -107,10 +108,11 @@ function fakeEngine(rows: Record<string, AppRecord["values"]> = {}) {
       const before = answers.get(id);
       if (before) return before;
       let answer: AppWriteOutcome = { outcome: "taken" };
-      if ("values" in change) engine.values = change.values;
-      else if ("was" in change)
-        engine.values = mergePageValues(engine.values, change.was, change.set)!;
-      else for (const op of change.ops) if (answer.outcome === "taken") answer = engine.take(op);
+      if ("was" in change) {
+        const merged = mergePageValues(engine.values, change.was, change.set);
+        if (merged) engine.values = merged;
+        else answer = { outcome: "refused", why: PAGE_CHANGED };
+      } else for (const op of change.ops) if (answer.outcome === "taken") answer = engine.take(op);
       answers.set(id, answer);
       return answer;
     },
@@ -1032,7 +1034,7 @@ describe("an app that was a page", () => {
     expect([engine.values, session.values(), session.state.unsaved]).toEqual([[], [], 0]);
   });
 
-  it("#7032: a reopened page sends only offline edits and still delivers an older whole-page write", async () => {
+  it("#7032: a reopened page sends only offline edits", async () => {
     let kept: string | null = null;
     const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
     const initial: PageValues = [
@@ -1072,10 +1074,77 @@ describe("an app that was a page", () => {
       ["note", "away"],
     ]);
     expect(kept).toBeNull();
-    kept = JSON.stringify([{ id: "older", change: { values: initial } }]);
-    const older = await opened({}, { values: [], store });
-    expect(older.engine.values).toEqual(initial);
+  });
+
+  it("#7032: an older stored page with no base stays unsaved even after retry", async () => {
+    const values: PageValues = [["note", "new"]];
+    let kept: string | null = JSON.stringify([
+      { id: "older", change: { values: [["note", "old"]] } },
+    ]);
+    const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
+    const { engine, session, page: here } = await opened({}, { values, store });
+    session.retry();
+    await settled();
+    expect(engine.writes).toEqual([]);
+    expect(session.state.unsaved).toBe(1);
+    expect(session.state.why).toContain("Update Clawtrate on this device");
+    expect(kept).not.toBeNull();
+    here.frame.receive({
+      kept: [
+        ["note", "old"],
+        ["bag", "packed"],
+      ],
+    });
+    session.close();
+    const again = await opened({}, { values, store });
+    expect(again.engine.writes).toEqual([]);
+    expect(again.session.state.unsaved).toBe(2);
+    again.session.discard();
+    expect(again.session.values()).toEqual(values);
     expect(kept).toBeNull();
+  });
+
+  it("#7032: an offline undo follows a tick whose reply was lost", async () => {
+    const values: PageValues = [["item", "0"]];
+    const { engine, link, page: here, follow, session } = await opened({}, { values });
+    const send = link.write;
+    link.write = async (id, change) => {
+      const answer = await send(id, change);
+      if (engine.writes.length !== 1) return answer;
+      follow(false);
+      return { outcome: "unknown" };
+    };
+    here.frame.receive({ kept: [["item", "1"]] });
+    await settled();
+    expect(engine.values).toEqual([["item", "1"]]);
+    here.frame.receive({ kept: values });
+    follow();
+    await settled();
+    expect(engine.values).toEqual(values);
+    expect(engine.writes[1]).toEqual(engine.writes[0]);
+    expect(session.state.pending).toBe(0);
+  });
+
+  it("#7032: a conflict after leaving the page is shown on the next opening, even after restart", async () => {
+    let kept: string | null = null;
+    const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
+    const first = await opened({}, { values: [], store });
+    first.follow(false);
+    first.page.frame.receive({ kept: [["note", "mine"]] });
+    first.page.frame.close();
+    first.engine.values = [["note", "theirs"]];
+    first.follow();
+    await settled();
+    expect(first.session.state.pending).toBe(0);
+    first.session.close();
+    const next = await opened({}, { values: first.engine.values, store });
+    expect(next.session.state.why).toBe(PAGE_CHANGED);
+    expect(next.session.values()).toEqual([["note", "theirs"]]);
+    expect(next.engine.writes).toEqual([]);
+    expect(kept).not.toBeNull();
+    next.session.conflictShown();
+    expect(kept).toBeNull();
+    expect(next.session.state.why).toBe(PAGE_CHANGED);
   });
 
   it("#6634: discarding returns the page to the last values the engine took", async () => {

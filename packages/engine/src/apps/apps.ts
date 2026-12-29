@@ -6,7 +6,7 @@
 // that an app changed, and what is written goes beside it (`NewEvent.beside`), into these tables.
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
-import { mergePageValues, PAGE_CHANGED } from "@clawtrate/core/page-merge";
+import { mergePageValues, PAGE_CHANGED, PAGE_UPDATE } from "@clawtrate/core/page-merge";
 import { forgetGoogleReadIn, passGoogleRead } from "../connections/google-models.ts";
 import { stmt } from "../statements.ts";
 import { cutAtWord } from "../tasks/commands.ts";
@@ -155,8 +155,8 @@ export interface AppView {
   expiringPages(before: number): PageApp[];
   /** A move would leave even a recently removed app behind. */
   hasApps(botId: string): boolean;
-  pageValues(id: string): AppPageValues;
   pageKept(fileId: string): boolean;
+  pageValues(id: string): AppPageValues;
   appVersion(id: string, n: unknown): KeptAppVersion | undefined;
   /** The version made last, whatever became of it. */
   lastAppVersion(id: string): number;
@@ -279,8 +279,8 @@ export const appView = (db: DatabaseSync): AppView => {
         .all(before)
         .map(pageApp),
     hasApps: (botId) => one("SELECT 1 FROM apps WHERE bot_id = ? LIMIT 1", botId) !== undefined,
-    pageValues: (id) => json(one("SELECT values_json FROM apps WHERE id = ?", id)?.values_json),
     pageKept: (fileId) => one(`SELECT 1 ${IN_USE} AND apps.file_id = ?`, fileId) !== undefined,
+    pageValues: (id) => json(one("SELECT values_json FROM apps WHERE id = ?", id)?.values_json),
     appVersion(id, n) {
       if (!Number.isSafeInteger(n)) return undefined;
       const row = one("SELECT * FROM app_versions WHERE app_id = ? AND n = ?", id, n as number);
@@ -780,22 +780,19 @@ export const APP_DECIDERS: Record<string, Decider> = {
     return written(app, by, [{ op: "add", before: null, after: back }], app.recordCount + 1);
   },
 
-  /** Older devices send the whole page. A partial edit must never look like one to an old engine. */
   "app.values.set"(state, { payload }) {
     const app = state.app(payload.appId);
     if (app === undefined) return { refused: APP_GONE };
     if (app.fileId === null) return { refused: APP_NO_VALUES };
-    let values = appPageValues(payload.values);
-    if ("was" in payload || "set" in payload) {
-      const was = appPageValues(payload.was);
-      const set = appPageValues(payload.set);
-      if (!was || !set || "values" in payload) return { refused: APP_VALUES_BAD };
-      const current = state.pageValues(app.id);
-      const merged = mergePageValues(current, was, set);
-      if (!merged) return { refused: PAGE_CHANGED };
-      if (isDeepStrictEqual(current, merged)) return NOTHING;
-      values = appPageValues(merged);
-    }
+    if ("values" in payload) return { refused: PAGE_UPDATE };
+    const was = appPageValues(payload.was);
+    const set = appPageValues(payload.set);
+    if (!was || !set) return { refused: APP_VALUES_BAD };
+    const current = state.pageValues(app.id);
+    const merged = mergePageValues(current, was, set);
+    if (!merged) return { refused: PAGE_CHANGED };
+    if (isDeepStrictEqual(current, merged)) return NOTHING;
+    const values = appPageValues(merged);
     if (values === undefined) return { refused: APP_VALUES_BAD };
     return only({ kind: "app.valued", payload: { appId: app.id }, beside: { values } });
   },

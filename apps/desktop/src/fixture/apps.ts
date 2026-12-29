@@ -361,10 +361,7 @@ function answer(
       return Promise.resolve(outcome);
     }
     case "setAppValues": {
-      const values =
-        "values" in command
-          ? command.values
-          : mergePageValues(app.values ?? [], command.was, command.set);
+      const values = mergePageValues(app.values ?? [], command.was, command.set);
       if (!values) return Promise.resolve({ outcome: "refused", why: PAGE_CHANGED });
       app.values = values;
       void change({ updatedAt: listed!.updatedAt + 1 });
