@@ -614,19 +614,17 @@ it("#4146: on that page a connection lost while the password is typed is said in
   stop();
 });
 
-it("#4146: with another program there the page says what helps, and has the other ways", async () => {
+it.each([
+  ["other-program", "Clawtrate on Studio doesn't look the way this Mac expects"],
+  ["unproven", "Clawtrate couldn't make sure that this is Studio, so no password was sent."],
+])("#4146: with %s there the page says what helps, and has the other ways", async (kind, why) => {
   const { join } = await shared(true);
   const { laptop, id } = await join();
-  const answers = {
-    ...byPassword,
-    ownMarkAsk: () => ({ kind: "other-program" }),
-  };
+  const answers = { ...byPassword, ownMarkAsk: () => ({ kind }) };
   const stop = await show(laptop, id, answers, false, STUDIO);
   await waitFor(() => expect(button("Mark as yours")).toBeDefined());
   await press("Mark as yours");
-  await waitFor(() =>
-    expect(text()).toContain("Clawtrate on Studio doesn't look the way this Mac expects"),
-  );
+  await waitFor(() => expect(text()).toContain(why));
   expect(text()).not.toContain("Enter the password");
   await press("Other ways");
   await waitFor(() => expect(code()).toBeDefined());

@@ -653,25 +653,44 @@ describe("#4146: marking it with that computer's password", () => {
     expect(buttons(sheet()!)).toEqual(["Copy command", "Open Terminal"]);
   });
 
-  it.each(["before the password is asked for", "after it was given"])(
-    "#4146: with another program there, found %s, it says what helps and has the other ways",
-    async (when) => {
+  const NOT_THE_ONE = {
+    "other-program":
+      "Clawtrate on Studio doesn't look the way this Mac expects, so nothing was sent. Set it up again there, then mark this Mac.",
+    unproven: "Clawtrate couldn't make sure that this is Studio, so no password was sent.",
+  } as const;
+  it.each([
+    ["other-program", "before the password is asked for"],
+    ["other-program", "after it was given"],
+    ["unproven", "before the password is asked for"],
+    ["unproven", "after it was given"],
+  ] as const)(
+    "#4146: with %s found %s, the sheet says what helps and has the other ways",
+    async (kind, when) => {
       if (when.startsWith("before")) {
-        found = { kind: "other-program" };
+        found = { kind };
         await asks();
       } else {
         await asks();
         await send();
-        await answer("other-program");
+        await answer(kind);
       }
-      expect(textOf(sheet()!)).toContain(
-        "Clawtrate on Studio doesn't look the way this Mac expects, so nothing was sent. Set it up again there, then mark this Mac.",
-      );
+      expect(textOf(sheet()!)).toContain(NOT_THE_ONE[kind]);
       expect(tree!.root.findAll((each) => each.type === "input")).toEqual([]);
       await press("Other ways");
       expect(textOf(sheet()!)).toContain("ABCD 2345");
     },
   );
+
+  it("#4146: where it can't be told what the computer asks for, that is said, with the other ways", async () => {
+    await asks();
+    await send();
+    await answer("cant-tell");
+    expect(textOf(sheet()!)).toContain(
+      "Clawtrate can't tell what Studio will ask for, so no password was sent.",
+    );
+    await press("Other ways");
+    expect(textOf(sheet()!)).toContain("ABCD 2345");
+  });
 
   it("#4146: closed, the field is emptied and the host told, and a run that goes is called off", async () => {
     await asks();

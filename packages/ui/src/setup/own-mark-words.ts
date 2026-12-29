@@ -33,6 +33,11 @@ const TRIED: Record<NotTried, (here: string, there: string) => string> = {
   "not-administrator": (_here, there) => OWN_MARK_WORDS.notAdministrator(there),
   unconfirmable: (_here, there) => OWN_MARK_WORDS.unconfirmable(there),
   "asks-more": (_here, there) => `${there} asks for a second step that Clawtrate can't show here.`,
+  // Said after the look, or after a press with the password: nothing went either way.
+  "cant-tell": (_here, there) =>
+    `Clawtrate can't tell what ${there} will ask for, so no password was sent.`,
+  unproven: (_here, there) =>
+    `Clawtrate couldn't make sure that this is ${there}, so no password was sent.`,
   locked: (_here, there) =>
     `${atStart(there)} isn't taking any more passwords right now. Try again later.`,
   "key-changed": (_here, there) => `This isn't the ${there} Clawtrate knows. Nothing was sent.`,
@@ -43,6 +48,13 @@ const TRIED: Record<NotTried, (here: string, there: string) => string> = {
     `The connection broke before ${there} answered. Open this page again to see whether ${here} is marked.`,
   failed: ENDED.failed,
 };
+
+/** The tries that leave the other ways: said in the sheet, which has them under it. */
+const LEAVES_OTHER_WAYS = ["asks-more", "cant-tell", "other-program", "unproven"] as const;
+export const leavesOtherWays = <K extends string>(
+  kind: K,
+): kind is K & (typeof LEAVES_OTHER_WAYS)[number] =>
+  (LEAVES_OTHER_WAYS as readonly string[]).includes(kind);
 
 /** Why no device can be marked as the owner's on `there`. */
 export const cannotMark = (why: MarkMissing["why"], there: string): string =>

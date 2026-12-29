@@ -14,7 +14,7 @@ import { CopyFace, useCopied } from "../copied.tsx";
 import { CheckIcon } from "../icons.tsx";
 import { clock, PhoneSheetHead } from "../PhoneCodeSheet.tsx";
 import { MarkPassword, type Asks, type Tried } from "./MarkPassword.tsx";
-import { OWN_MARK_ROW, OWN_MARK_WORDS as W } from "./own-mark-words.ts";
+import { leavesOtherWays, OWN_MARK_ROW, OWN_MARK_WORDS as W } from "./own-mark-words.ts";
 import { outcomeNote, type Note } from "./PairedDevices.tsx";
 import { PAIRED_WORDS } from "./paired-device-words.ts";
 
@@ -142,7 +142,7 @@ export function OwnMark({
     setPending(null);
     if (answer.kind === "asks") return setSheet({ asks: answer, homeId });
     // Said in the sheet, as it has the other ways under it.
-    if (answer.kind === "other-program") return setSheet({ tried: answer.kind });
+    if (leavesOtherWays(answer.kind)) return setSheet({ tried: answer.kind });
     const read = await load();
     // What keeps it from being marked at all the row says itself.
     if (lived === life.current && read.kind === "offered")
@@ -468,7 +468,7 @@ function TriedPanel({
           {failed}
         </p>
       )}
-      {(tried === "asks-more" || tried === "other-program") && (
+      {leavesOtherWays(tried) && (
         <div className="b-actions phone-sheet-foot">
           <button
             type="button"

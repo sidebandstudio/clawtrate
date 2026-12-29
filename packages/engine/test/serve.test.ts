@@ -51,6 +51,7 @@ import {
   SERVE_FILE,
 } from "../src/serve.ts";
 import { launcherFile } from "../src/control-client.ts";
+import { provenMark } from "../src/devices/mark-proof.ts";
 import { LAN_FOLDER, LAN_KEY_FILE, PIN_PATTERN, pinOf } from "../src/lan/key.ts";
 import { KEY_GONE } from "../src/key-words.ts";
 import { LAN_NO_ADDRESS, lanPortTaken } from "../src/lan/lan.ts";
@@ -209,6 +210,7 @@ async function serveIn(
   workHome?: string,
   google?: (home: string) => GoogleOptions | undefined,
   programRoot?: string,
+  sshFolder?: string,
 ) {
   const out = output();
   const stop = new AbortController();
@@ -228,6 +230,7 @@ async function serveIn(
     ...(workHome === undefined ? {} : { workHome }),
     ...(google && { google }),
     ...(programRoot === undefined ? {} : { programRoot }),
+    ...(sshFolder === undefined ? {} : { sshFolder }),
   });
   onTestFinished(async () => {
     stop.abort();
@@ -1734,6 +1737,7 @@ describe("how long a request waits", () => {
       codeInstead: async () => undefined,
       noKey: () => undefined,
       key: () => undefined,
+      proveMark: () => undefined,
       markFromTerminal: () => {},
     };
     return { engine: { port: 1, engineId: "engine", owner }, made };
@@ -2157,6 +2161,41 @@ describe("pair", () => {
     await expect(pairIn(personHome, ["--home", home, "--here"])).rejects.toMatchObject({
       reason: "no-engine",
     });
+  });
+
+  it("#4146: status signs an app's word for a device that joined, and for no other", async () => {
+    const { personHome, home } = homes();
+    const ssh = tempDir("ssh-");
+    writeFileSync(join(ssh, "ssh_host_ed25519_key.pub"), "ssh-ed25519 AAAAC3Nzastudio studio\n");
+    const serving = await onFreePort((port) => {
+      const args = ["--home", home, "--port", String(port)];
+      const none = undefined;
+      return serveIn(personHome, args, none, none, {}, none, none, none, ssh);
+    });
+    const peer = await connect(serving.engine.port);
+    const code = codeOf(await pairIn(personHome, ["--home", home, "--here"]));
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Mac" } });
+    const { device } = (await peer.next()) as unknown as { device: { id: string } };
+    const word = "clawtrate-0f8f7f0e-1c1f-4a3b-9b0c-0000000000aa";
+    const status = async (...more: string[]) => {
+      const out = output();
+      const argv = ["--home", home, "--json", ...more];
+      await runStatus({ argv, personHome, platform: process.platform, stdout: out.stream });
+      return JSON.parse(out.text) as Record<string, unknown>;
+    };
+    const { engineId, key, proof } = await status("--word", word, "--device", device.id);
+    const known = { engineId: String(engineId), key: keyOf(home), word };
+    expect(key).toBe(known.key);
+    expect(provenMark(proof, { ...known, deviceId: device.id })).toEqual([
+      "ssh-ed25519 AAAAC3Nzastudio",
+    ]);
+    for (const more of [
+      [],
+      ["--word", word],
+      ["--word", "short", "--device", device.id],
+      ["--word", word, "--device", "nobody"],
+    ])
+      expect(await status(...more)).not.toHaveProperty("proof");
   });
 
   it("says to run serve when no engine runs in the home", async () => {

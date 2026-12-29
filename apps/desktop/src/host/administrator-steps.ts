@@ -3,6 +3,7 @@
 // host; a page gives the password and no more. It is given for that one run, whose only use for it is
 // to write it to `sudo` there. The bytes made of it here are cleared once the run ends; the text they
 // were made from is not.
+import { provenMark } from "@clawtrate/engine/mark-proof";
 import {
   asAdministrator,
   whoIsThere,
@@ -16,8 +17,8 @@ import {
 import { randomUUID } from "node:crypto";
 
 /**
- * Wrong passwords for one computer before it is given no more, and for how long. One is enough where
- * something else was asked for after it.
+ * Passwords one computer is given with none of them taken before it is given no more, and for how
+ * long. One is enough where something else was asked for after it.
  */
 export const WRONG_TRIES = 3;
 export const WRONG_REST_MS = 5 * 60_000;
@@ -34,7 +35,8 @@ type Make<T> = () => Promise<AdministratorStep<T> | null>;
 export interface AdministratorSteps {
   /**
    * Before a person is asked for a password: whether `ssh` reaches that engine's computer by `name`,
-   * the account it signs in as, and whether `program` is the one the app installs there.
+   * the account it signs in as, and whether `program` is the one the app installs there. That engine
+   * signs a word made for this look (`whoIsThere`).
    */
   look(name: string, engine: KnownEngine, program: string): ReturnType<typeof whoIsThere>;
   /** On the computer `ssh` reaches by `name`, as long as it is `known`. */
@@ -60,13 +62,21 @@ export function administratorSteps({
 }): AdministratorSteps {
   /** One run at a time, whichever computer it is on. */
   let running: { stop(): void } | null = null;
-  /** When each computer's latest passwords were wrong. */
-  const wrong = new Map<string, number[]>();
+  /**
+   * When each computer was given its latest passwords, by its engine, whatever `ssh` calls it. One counts
+   * from when it goes, however its run ends, until one is taken there.
+   */
+  const given = new Map<string, number[]>();
   /** When each computer took a password and then asked for something else. */
   const askedMore = new Map<string, number>();
 
+  /** The app's word for one connection: nobody can have it before. */
+  const newWord = () => `clawtrate-${randomUUID()}`;
+
   const look: AdministratorSteps["look"] = (name, engine, program) =>
-    whoIsThere(transport, name, engine, program).catch(() => ({ kind: "failed" }));
+    whoIsThere(transport, name, engine, program, { word: newWord(), signed: provenMark }).catch(
+      () => ({ kind: "failed" }),
+    );
 
   const there = async <T>(
     name: string,
@@ -77,8 +87,9 @@ export function administratorSteps({
   ): Promise<StepRan<T>> => {
     if (running !== null) return { kind: "failed" };
     const isRecent = (at: number) => now() - at < WRONG_REST_MS;
-    const lately = (wrong.get(name) ?? []).filter(isRecent);
-    if (lately.length >= WRONG_TRIES || isRecent(askedMore.get(name) ?? -Infinity))
+    const { engineId } = known;
+    const lately = (given.get(engineId) ?? []).filter(isRecent);
+    if (lately.length >= WRONG_TRIES || isRecent(askedMore.get(engineId) ?? -Infinity))
       return { kind: "locked" };
     const ends = new AbortController();
     let step: AdministratorStep<T> | null = null;
@@ -93,13 +104,16 @@ export function administratorSteps({
       const ended = await asAdministrator(ssh, name, step, {
         known,
         password: bytes,
-        question: `clawtrate-${randomUUID()}`,
+        word: newWord(),
+        signed: provenMark,
+        on: (what) => {
+          if (what === "given") given.set(engineId, [...lately, now()]);
+          else given.delete(engineId);
+        },
         allowed: () => allowed() && !ends.signal.aborted,
         signal: ends.signal,
       });
-      if (ended.kind === "wrong") wrong.set(name, [...lately, now()]);
-      if (ended.kind === "asks-more" && ended.given) askedMore.set(name, now());
-      if (ended.kind === "answered") wrong.delete(name);
+      if (ended.kind === "asks-more" && ended.given) askedMore.set(engineId, now());
       return ended;
     } catch {
       return { kind: ends.signal.aborted ? "stopped" : "failed" };

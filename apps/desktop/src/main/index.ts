@@ -157,6 +157,7 @@ import {
   loginItemKeeper,
   opensWindow,
 } from "./login-item.ts";
+import { whenLeftAlone } from "./left-alone.ts";
 import {
   backgroundBots,
   caughtUp,
@@ -679,6 +680,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     win.on("hide", menuItem.windowChanged);
     win.on("minimize", menuItem.windowChanged);
     win.on("restore", menuItem.windowChanged);
+    whenLeftAlone(win, () => ownMark.stop());
     followColorAlone(win);
   } else if (process.platform === "win32") {
     // Keep the application menu and its accelerators. Only Menu, F10 or Alt should open it.
@@ -2106,7 +2108,8 @@ async function startInterface(): Promise<void> {
         }),
       }),
   });
-  // A password being typed for it goes with the person: nothing of it waits on a Mac asleep.
+  // A password being typed for it goes with the person: nothing of it waits on a Mac asleep, nor in a
+  // window that was closed (`putAwayWindow`) or left hidden (`whenLeftAlone`).
   powerMonitor.on("lock-screen", () => ownMark.stop());
   powerMonitor.on("suspend", () => ownMark.stop());
   // Paste in Connect to another computer: only a setup link leaves the clipboard, only for the
@@ -2648,13 +2651,15 @@ function bringForward(): void {
 
 /**
  * The window closed on a Mac goes out of sight as it is. The person has gone: a call ends and a
- * voice sample stops, as a closed window's would; Dictate ends by itself, its words in the box.
+ * voice sample stops, as a closed window's would; Dictate ends by itself, its words in the box. A
+ * password for another computer is asked for no more, and what was typed of it goes.
  */
 function putAwayWindow(win: BrowserWindow): void {
   putAway = true;
   saveWindow.abort();
   saveWindow = new AbortController();
   calling?.stop(null);
+  ownMark.stop();
   windowAway?.(true);
   // Hidden in full screen, the window would leave its empty space behind.
   if (!win.isFullScreen()) win.hide();

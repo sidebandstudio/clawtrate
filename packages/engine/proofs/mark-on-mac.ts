@@ -134,6 +134,9 @@ async function must(what: string, running: Promise<Ran>): Promise<string> {
   return stdout;
 }
 
+/** This Mac's own SSH keys, as the known hosts have them: the app's connections here take no other. */
+let hostLines: string[] = [];
+
 /** The runner's account runs `sudo` without a password; the one made here must not. */
 const asRoot = (args: readonly string[], input?: string) =>
   run("/usr/bin/sudo", ["-n", ...args], input);
@@ -215,6 +218,7 @@ async function remoteLogin(): Promise<void> {
   mkdirSync(mine, { recursive: true, mode: 0o700 });
   const hostKeys = await must("reading the host's key", run("/usr/bin/ssh-keyscan", ["localhost"]));
   appendFileSync(join(mine, "known_hosts"), hostKeys, { mode: 0o600 });
+  hostLines = hostKeys.split("\n").filter((line) => line !== "" && !line.startsWith("#"));
   appendFileSync(
     join(mine, "config"),
     `\nHost localhost\n  User ${ACCOUNT}\n  IdentityFile ${key}\n  IdentitiesOnly yes\n`,
@@ -519,6 +523,7 @@ async function sudoFirstAsks(
   let [asked, before, sent]: [string | null, string, number] = [null, "", 0];
   const { stdout } = await talks.talk("localhost", scriptCommand(script, []), {
     timeoutMs: WAIT_MS,
+    keys: hostLines,
     hears({ stderr, quiet }) {
       if (asked !== null) return {};
       if (stderr !== before) pieces.push(stderr.slice(before.length));
@@ -604,7 +609,7 @@ async function markingInTheApp(
   const status = await must("status", asPerson([LAUNCHER, "status", "--json"]));
   const { key } = JSON.parse(status) as { key?: unknown };
   hold(typeof engineId === "string" && typeof key === "string", "the engine says no id or no key");
-  const engine = { engineId, key };
+  const engine = { engineId, key, deviceId };
   const isMine = async () =>
     ((await device.call("device.owner.get", {})) as { mine: boolean }).mine;
 
@@ -614,13 +619,18 @@ async function markingInTheApp(
   const found = await steps.look("localhost", engine, LAUNCHER);
   hold(found.kind === "there", `the engine isn't found over ssh: ${found.kind}`);
   hold(found.account === ACCOUNT, "ssh signs in as another account");
-  proved("over ssh it is the engine that is known, and its program is the installed one");
+  proved(
+    "over ssh the engine that is known signs for this Mac's SSH keys, and its program is the installed one",
+  );
+  const others = await steps.look("localhost", { ...engine, deviceId: "another" }, LAUNCHER);
+  hold(others.kind === "unproven", `the engine signs for a device it doesn't know: ${others.kind}`);
+  proved("the engine signs for no device but one it can mark");
 
   const codes: string[] = [];
   /** One press with `typed`: how it ended, and how often a password was sent. */
   const press = async (typed: string, steps: ReturnType<typeof newSteps>) => {
     [passwords, shown] = [0, ""];
-    const known = { ...engine, account: found.account };
+    const known = { ...engine, account: found.account, keys: found.keys };
     const make = async () => {
       const { code, program, name } = (await device.call("device.owner.ask", {})) as Record<
         string,
@@ -667,7 +677,8 @@ async function markingInTheApp(
   await ends(password, "asks-more", 1, after, held);
   await ends(password, "locked", 0, "and the next press sends it nothing", held);
   await sudoAsks("after", true);
-  await ends(password, "asks-more", 1, "nor one that asks for it in the words of the first");
+  const same = "one that puts the same words over every question is sent nothing";
+  await ends(password, "cant-tell", 0, same);
 
   hold(processes.includes("pair --mine"), "the list of processes was not read while sudo ran");
   const log = await must(

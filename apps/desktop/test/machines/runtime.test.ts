@@ -2568,7 +2568,10 @@ describe("a computer this one never signed in to", () => {
     };
     const mark = ownMarkHost(devices, {
       steps: {
-        look: async (name) => (reached.push(`look ${name}`), { kind: "there", account: "maria" }),
+        look: async (name) => (
+          reached.push(`look ${name}`),
+          { kind: "there", account: "maria", keys: [] }
+        ),
         there: async (name) => (reached.push(`there ${name}`), { kind: "failed" }),
         stop: () => {},
       },

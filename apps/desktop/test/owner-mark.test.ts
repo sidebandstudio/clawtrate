@@ -2,6 +2,7 @@
 // engine in this process, with a stand-in for `sudo`'s answer there and for this Mac's Terminal.
 import { parseBridgeCommand, type ClawtrateState } from "@clawtrate/core";
 import { createEngineClient, type EngineSocket, type PairedDevice } from "@clawtrate/engine-client";
+import { proveMark } from "@clawtrate/engine/mark-proof";
 import { MARK_WORDS } from "@clawtrate/engine/mark-words";
 import {
   MARK_CODE_QUESTION,
@@ -10,15 +11,22 @@ import {
   type Talks,
   type Transport,
 } from "@clawtrate/machines";
+import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
-import { administratorSteps, WRONG_REST_MS, WRONG_TRIES } from "../src/host/administrator-steps.ts";
+import {
+  administratorSteps,
+  WRONG_REST_MS,
+  WRONG_TRIES,
+  type AdministratorSteps,
+} from "../src/host/administrator-steps.ts";
 import { CODE_LASTS_MS, ownMarkHost, type OwnMarkOptions } from "../src/host/owner-mark.ts";
 import type { DevicesOn } from "../src/host/paired-devices.ts";
 import { answerOwnMarkCommand, isOwnMarkCommand } from "../src/main/own-mark-commands.ts";
 import { machineName } from "../../../packages/ui/src/format.ts";
+import { pinOf } from "../../../packages/engine/src/lan/key.ts";
 import { othersChatWords } from "../../../packages/ui/src/others-chat-words.ts";
 import { engineBox, seedBox, until } from "./machines/engine-box.ts";
 
@@ -54,17 +62,28 @@ async function deviceOn(box: Awaited<ReturnType<typeof engineBox>>, name = "MacB
   return { client, id: paired!.id, connect, dropped, reconnected };
 }
 
-/** The pin of the engine's key, as the app keeps it. */
-const KEY = `${"k".repeat(42)}A`;
+const newKey = () => {
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const key = privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+  return { key, pin: pinOf(privateKey) };
+};
+/** The engine's key, and its pin as the app keeps it. */
+const ENGINE = newKey();
+const KEY = ENGINE.pin;
+/** Another engine's. */
+const OTHER = newKey();
+/** The SSH key Studio shows, as `ssh` here knows it. */
+const HOST_KEY = "ssh-ed25519 AAAAC3Nzastudio";
 
 async function setup(
   terminal: "yes" | "unconfirmable" | "no" = "yes",
   { program = PROGRAM, ...options }: OwnMarkOptions & { program?: string } = {},
+  name = "studio",
 ) {
   const box = await engineBox({ markTerminal: async () => terminal, markProgram: program });
   const { client, id, ...connection } = await deviceOn(box);
   const opened: string[] = [];
-  const ssh = { homeId: "home-1", name: "studio", key: KEY };
+  const ssh = { homeId: "home-1", name, key: KEY };
   let at: DevicesOn | null = { client, self: id, ssh };
   const host = ownMarkHost(() => at, {
     openTerminal: async (line) => {
@@ -308,6 +327,9 @@ describe("#4146: this device's own mark on the host", () => {
 
 const PASSWORD = "open sesame";
 
+/** What answers at one name: a look, and a step. */
+type Way = { ssh: Talks; transport: Transport };
+
 /**
  * A made-up computer over SSH, whose engine is the box's: `sudo` there takes `PASSWORD`, and the yes
  * marks the device as the program there would. `meet` is told each thing said to it before it is
@@ -321,7 +343,9 @@ async function overSsh({
   first = () => false,
   more = () => false,
   terminal = "yes",
+  looking = () => {},
   now,
+  beside,
 }: {
   /** Before it asks for the password. */
   asked?: () => unknown;
@@ -334,23 +358,41 @@ async function overSsh({
   /** Whether it does after the password. */
   more?: () => boolean;
   terminal?: "yes" | "no";
+  /** While it is looked at, before it answers. */
+  looking?: () => unknown;
   now?: () => number;
+  /** Another computer the same app reaches, by its own name. */
+  beside?: { name: string; ways: Map<string, Way>; steps: AdministratorSteps };
 } = {}) {
   /** Who it says is there, and each time it was asked before any password was. */
-  const there = { account: "maria", program: "ours", engineId: "", key: "" };
+  const there = {
+    account: "maria",
+    program: "ours",
+    engineId: "",
+    key: "",
+    /** Whose key signs there, and the SSH key that computer shows. */
+    signs: ENGINE.key,
+    hostKey: HOST_KEY,
+  };
   const looks: string[] = [];
-  const who = () => {
-    const { account, program, ...engine } = there;
-    return `account=${account}\nprogram=${program}\nengine=${JSON.stringify({ running: true, ...engine })}\n`;
+  /** The words it was given: each is good for one connection. */
+  const words: string[] = [];
+  const who = (command: string) => {
+    const { account, program, engineId, key, signs, hostKey } = there;
+    const [, word, deviceId] = / '(clawtrate-[0-9a-f-]{36})' '([^']+)'/.exec(command)!;
+    words.push(word!);
+    const text = { engineId, deviceId: deviceId!, word: word!, hostKeys: [hostKey] };
+    const status = { running: true, engineId, key, proof: proveMark(signs, text) };
+    return `account=${account}\nprogram=${program}\nengine=${JSON.stringify(status)}\n`;
   };
   const commands: string[] = [];
   const said: string[] = [];
-  const given: Uint8Array[] = [];
+  const bytes: Uint8Array[] = [];
   const at: { use?: (code: string) => Promise<unknown>; id?: string } = {};
   const ssh: Talks = {
-    async talk(name, command, { hears, signal }) {
+    async talk(name, command, { hears, keys, signal }) {
       commands.push(`${name}: ${command}`);
-      const question = / sh '(clawtrate-\S+)' /.exec(command)![1]!;
+      expect(keys).toEqual([`studio ${HOST_KEY}`]);
       let [stdout, stderr] = ["", ""];
       const over = (): Answer => ({ code: 1, stdout, stderr, timedOut: false, cut: false });
       const waits = (): Answer => ({ ...over(), code: null, timedOut: true });
@@ -358,22 +400,28 @@ async function overSsh({
         if (signal?.aborted) throw signal.reason;
         stdout += more.out ?? "";
         stderr += more.err ?? "";
-        const { send } = hears({ stdout, stderr });
+        const now = hears({ stdout, stderr });
+        // Nothing more comes: it is asked again.
+        const { send } = now.quietMs === undefined ? now : hears({ stdout, stderr, quiet: true });
         if (send === undefined) return null;
         const text = typeof send === "string" ? send : new TextDecoder().decode(send);
-        if (typeof send !== "string") given.push(send);
+        if (typeof send !== "string") bytes.push(send);
+        if (text === `${words.at(-1)}\n`) return text;
         said.push(text);
         await meet(text);
         if (signal?.aborted) throw signal.reason;
         return text;
       };
       await asked();
+      if ((await prints({ out: who(command) })) === null) return over();
       if (first()) {
-        await prints({ out: who(), err: "Verification code: " });
+        await prints({ err: "\nVerification code: " });
         return waits();
       }
-      if ((await prints({ out: who(), err: question })) !== `${PASSWORD}\n`) {
-        await prints({ err: `Sorry, try again.\n${question}` });
+      const given = await prints({ err: "\nPassword:" });
+      if (given === null) return over();
+      if (given !== `${PASSWORD}\n`) {
+        await prints({ err: "Sorry, try again.\nPassword:" });
         return over();
       }
       if (more()) {
@@ -392,14 +440,35 @@ async function overSsh({
       return over();
     },
   };
+  const answers = (stdout: string): Answer => ({
+    ...{ code: 0, stdout, stderr: "", timedOut: false, cut: false },
+  });
   const transport = {
-    run: async (name: string) => {
+    resolve: async () =>
+      answers("user maria\nhostname studio\nport 22\nuserknownhostsfile ~/.ssh/known_hosts\n"),
+    known: async () => answers(`studio ${HOST_KEY}\n`),
+    run: async (name: string, command: string) => {
       looks.push(name);
-      return { code: 0, stdout: who(), stderr: "", timedOut: false, cut: false };
+      const said = who(command);
+      await looking();
+      return answers(said);
     },
   } as unknown as Transport;
-  const steps = administratorSteps({ ssh, transport, ...(now && { now }) });
-  const made = await setup(terminal, { steps });
+  const name = beside?.name ?? "studio";
+  const ways = beside?.ways ?? new Map<string, Way>();
+  ways.set(name, { ssh, transport });
+  const wayTo = (name: string) => ways.get(name) ?? ways.get("studio")!;
+  const steps =
+    beside?.steps ??
+    administratorSteps({
+      ssh: { talk: (name, ...rest) => wayTo(name).ssh.talk(name, ...rest) },
+      transport: {
+        ...transport,
+        run: (name, ...rest) => wayTo(name).transport.run(name, ...rest),
+      },
+      ...(now && { now }),
+    });
+  const made = await setup(terminal, { steps }, name);
   const { gatewayId } = made.client.state.connection;
   Object.assign(there, { engineId: gatewayId, key: KEY });
   Object.assign(at, { use: use ?? made.use, id: made.id });
@@ -409,14 +478,14 @@ async function overSsh({
     await asks();
     return made.host.password(made.ssh.homeId, password, caller);
   };
-  return { ...made, there, looks, asks, tries, commands, said, given };
+  return { ...made, ways, steps, there, looks, words, asks, tries, commands, said, bytes };
 }
 
 describe("#4146: marked with that computer's password", () => {
   it("#4146: over SSH the password is asked for here, and this device is marked with it", async () => {
     // The question the app waits for before it gives the code is the engine's own.
     expect(MARK_CODE_QUESTION).toBe(MARK_WORDS.typeCode);
-    const { host, id, tries, commands, said, given } = await overSsh();
+    const { host, id, tries, commands, said, bytes } = await overSsh();
     expect(await host.read(page)).toEqual({ kind: "offered", by: "password" });
     expect(await tries()).toEqual({ kind: "marked" });
     expect(await host.read(page)).toEqual({ kind: "mine" });
@@ -426,12 +495,12 @@ describe("#4146: marked with that computer's password", () => {
       '{"yes":true}\n',
     ]);
     // Only the program's path is the engine's, and neither the password nor the code is in the line.
-    expect(commands).toEqual([expect.stringContaining(` '${PROGRAM}' 'pair' '--mine'`)]);
-    expect(commands[0]).toMatch(/^studio: sh -c '.*exec .* \/usr\/bin\/sudo -k -S "\$@"' sh /);
+    expect(commands).toEqual([expect.stringMatching(` sh '${PROGRAM}' .* 'pair' '--mine'$`)]);
+    expect(commands[0]).toMatch(/^studio: sh -c '.*exec .* \/usr\/bin\/sudo -k -S \S+ "\$@"' sh /);
     expect(commands[0]).not.toContain(PASSWORD);
     expect(commands[0]).not.toContain(JSON.parse(said[1]!).code);
     // Its bytes are cleared once it ended.
-    expect(given.map((bytes) => bytes.every((byte) => byte === 0))).toEqual([true]);
+    expect(bytes.map((each) => each.every((byte) => byte === 0))).toEqual([true]);
   });
 
   it("#4146: the engine is never told the password, and no error or answer has it", async () => {
@@ -469,7 +538,7 @@ describe("#4146: marked with that computer's password", () => {
     expect(await host.ask(ssh.homeId, () => false)).toEqual({ kind: "failed" });
     expect(looks).toEqual([]);
     // Another engine answers at that name.
-    there.key = `${"z".repeat(42)}A`;
+    there.key = OTHER.pin;
     expect(await asks()).toEqual({ kind: "key-changed" });
     expect(await given()).toEqual({ kind: "failed" });
     expect(commands).toEqual([]);
@@ -536,14 +605,96 @@ describe("#4146: marked with that computer's password", () => {
     time += WRONG_REST_MS - 1;
     expect(await tries()).toEqual({ kind: "locked" });
     expect(said).toEqual([`${PASSWORD}\n`]);
-    // Another computer is given one meanwhile, and the first one is still given none.
+    // Under another name it is the same computer, by its engine.
     on({ client, self: id, ssh: { ...ssh, homeId: "home-2", name: "homelab" } });
     await host.ask("home-2", page);
-    expect(await host.password("home-2", "not it", page)).toEqual({ kind: "wrong" });
+    expect(await host.password("home-2", PASSWORD, page)).toEqual({ kind: "locked" });
     on({ client, self: id, ssh });
     expect(await tries()).toEqual({ kind: "locked" });
     time += 1;
     expect(await tries()).toEqual({ kind: "marked" });
+  });
+
+  it("#4146: another engine's computer is given one meanwhile", async () => {
+    let more = true;
+    const one = await overSsh({ more: () => more });
+    expect(await one.tries()).toEqual({ kind: "asks-more" });
+    more = false;
+    // Another engine, and the same app: what it counts is one.
+    const other = await overSsh({ beside: { ...one, name: "homelab" } });
+    expect(await one.tries()).toEqual({ kind: "locked" });
+    expect(await other.tries()).toEqual({ kind: "marked" });
+    expect(await one.tries()).toEqual({ kind: "locked" });
+  });
+
+  it("#4146: a password counts from when it goes, also for a sheet closed before its answer", async () => {
+    const at: { stop?: () => void } = {};
+    const made = await overSsh({ meet: (told) => told === "not it\n" && at.stop!() });
+    at.stop = made.host.stop;
+    for (let i = 0; i < WRONG_TRIES; i++)
+      expect(await made.tries("not it")).toEqual({ kind: "stopped" });
+    expect(await made.tries()).toEqual({ kind: "locked" });
+    expect(made.said).toHaveLength(WRONG_TRIES);
+  });
+
+  it("#4146: one that was taken there starts the count anew", async () => {
+    let cut = true;
+    const made = await overSsh({
+      meet: (told) => cut && told.includes("code") && made.host.stop(),
+    });
+    for (let i = 1; i < WRONG_TRIES; i++)
+      expect(await made.tries("not it")).toEqual({ kind: "wrong" });
+    // `sudo` took it, and the sheet was closed before the device was marked.
+    expect(await made.tries()).toEqual({ kind: "stopped" });
+    cut = false;
+    for (let i = 1; i < WRONG_TRIES; i++)
+      expect(await made.tries("not it")).toEqual({ kind: "wrong" });
+    expect(await made.tries()).toEqual({ kind: "marked" });
+  });
+
+  it.each([
+    ["another engine's signature under this one's id and key", { signs: OTHER.key }],
+    ["the engine's own, passed on by a computer in between", { hostKey: "ssh-ed25519 AAAAother" }],
+  ])("#4146: with %s no password is asked for, and none is sent", async (_what, says) => {
+    const { host, ssh, asks, there, said } = await overSsh();
+    const { signs, hostKey } = there;
+    Object.assign(there, says);
+    expect(await asks()).toEqual({ kind: "unproven" });
+    expect(await host.password(ssh.homeId, PASSWORD, page)).toEqual({ kind: "failed" });
+    Object.assign(there, { signs, hostKey });
+    await asks();
+    // It is so only by the time the password is given.
+    Object.assign(there, says);
+    expect(await host.password(ssh.homeId, PASSWORD, page)).toEqual({ kind: "unproven" });
+    expect(said).toEqual([]);
+  });
+
+  it("#4146: each connection has a word of its own", async () => {
+    const { tries, words } = await overSsh();
+    await tries("not it");
+    await tries();
+    expect(words).toHaveLength(4);
+    expect(new Set(words).size).toBe(4);
+  });
+
+  it("#4146: a sheet called off while the computer is looked at asks for nothing", async () => {
+    const at: { stop?: () => void } = {};
+    const made = await overSsh({ looking: () => at.stop?.() });
+    // The window was closed, or this Mac locked, before it answered.
+    at.stop = made.host.stop;
+    expect(await made.asks()).toEqual({ kind: "failed" });
+    expect(await made.host.password(made.ssh.homeId, PASSWORD, page)).toEqual({ kind: "failed" });
+    delete at.stop;
+    expect(await made.asks()).toMatchObject({ kind: "asks" });
+    expect(made.commands).toEqual([]);
+  });
+
+  it("#4146: called off before sudo asks, no password goes", async () => {
+    const at: { stop?: () => void } = {};
+    const made = await overSsh({ asked: () => at.stop!() });
+    at.stop = made.host.stop;
+    expect(await made.tries()).toEqual({ kind: "stopped" });
+    expect(made.said).toEqual([]);
   });
 
   it("#4146: where something else is asked for first, no password was sent, and none is held back", async () => {

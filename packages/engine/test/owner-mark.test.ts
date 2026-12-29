@@ -885,6 +885,7 @@ describe("#4146: at the yes in the Terminal", () => {
           codeInstead: async () => undefined,
           noKey: () => undefined,
           key: () => undefined,
+          proveMark: () => undefined,
           async markFromTerminal(talk) {
             await talk.hear(60_000);
             talk.say({ device: { name: "MacBook", joinedAt: 1, sends: false } });
