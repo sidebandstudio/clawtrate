@@ -800,6 +800,8 @@ export type Task = {
   lastInteractionAt?: number;
   /** When the gateway says the run named by the session's status began. */
   runStartedAt?: number;
+  /** On the engine, the turn that runs, also while it waits on someone. */
+  running?: { turnId: string; startedAt: number };
   status: TaskStatus;
   unread: boolean;
   /**
