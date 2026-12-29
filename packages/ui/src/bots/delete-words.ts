@@ -16,6 +16,7 @@ import {
 } from "@clawtrate/core";
 import {
   appsGoLine,
+  appsStayLine,
   botGoesLine,
   FOLDER_LINE,
   leadLine,
@@ -241,7 +242,14 @@ export function deleteLines(
   name: string,
   read: Pick<
     BotDeleteRead,
-    "workspace" | "folder" | "createdAt" | "sharedWith" | "sharedOmitted" | "ends" | "apps"
+    | "workspace"
+    | "folder"
+    | "createdAt"
+    | "sharedWith"
+    | "sharedOmitted"
+    | "ends"
+    | "apps"
+    | "unsavedApps"
   >,
   removeFolder: boolean,
   /** On the engine, the machine the bot lives on. */
@@ -257,12 +265,21 @@ export function deleteLines(
   // pauses its routines (packages/engine/src/bots/record.ts, "bot.purged").
   if (on !== undefined) {
     const bot = botGoesLine(name);
-    const apps = read.apps ? [appsGoLine(read.apps)] : [];
+    const apps = read.apps && !read.apps.stay ? [appsGoLine(read.apps)] : [];
+    const kept = read.apps?.stay ? [appsStayLine(read.apps.count, read.apps.names)] : [];
+    if (read.unsavedApps) {
+      const what = read.unsavedApps === 1 ? "1 unsaved app" : `${read.unsavedApps} unsaved apps`;
+      const loss = folder
+        ? `${what} and all entries in ${read.unsavedApps === 1 ? "it" : "them"} will be deleted.`
+        : `${what} and ${read.unsavedApps === 1 ? "its" : "their"} entries will be hidden.`;
+      apps.push(kept.length ? loss : `${loss} Saved apps stay in Apps.`);
+    }
     return folder
-      ? { goes: [bot, "Its tasks", "Its routines", ...apps, FOLDER_LINE], stays: [said] }
+      ? { goes: [bot, "Its tasks", "Its routines", ...apps, FOLDER_LINE], stays: [...kept, said] }
       : {
           goes: [bot, ...apps, ...(undo ? [endsLine(read.ends)] : [])],
           stays: [
+            ...kept,
             undo ? TASKS_STAY : `${TASKS_STAY}; the app can't bring them back`,
             shared ? `${FOLDER_LINE}. ${shared}.` : FOLDER_LINE,
             said,
@@ -550,6 +567,8 @@ export function changedLine(name: string, outcome: BotDeleteOutcome, on?: string
       return `${name}'s workspace folder has changed on the gateway. Nothing was sent, and the folder box is cleared. Check what goes, then delete again.`;
     case "shared":
       return `${sharedLine(outcome.read) ?? "Another bot now uses this folder"}, so Clawtrate won't ask to remove its workspace folder. Nothing was sent. Check what goes, then delete again.`;
+    case "apps":
+      return `${name}'s apps have changed since you looked. Nothing was deleted. Check what goes, then delete again.`;
     case "changed":
       return `${name} has changed on ${at} since you looked. Nothing was sent. Check what goes, then delete again.`;
     case "messages":

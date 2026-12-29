@@ -564,6 +564,25 @@ test("#4658: with the account out of credit the line says so and leads to the se
   await expect(field(page)).toHaveValue(SAID);
 });
 
+test("#7245: Settings stops a service recording and leaves it unsent until Transcribe", async ({
+  page,
+}) => {
+  await open(page, "dark", "words", OWN);
+  await mic(page).click();
+  await run(page, 2_000);
+  expect((await scripted(page)).microphoneOn).toBe(true);
+  await page.clock.resume();
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(settingsPage(page).first()).toBeVisible();
+  await expect.poll(async () => (await scripted(page)).microphoneOn).toBe(false);
+  await escapeSettings(page);
+  expect((await scripted(page)).finishes).toBe(0);
+  await expect(field(page)).toHaveValue("");
+  await expect(line(page)).toContainText("Transcribe Discard");
+  await line(page).getByRole("button", { name: "Transcribe" }).click();
+  await expect(field(page)).toHaveValue(SAID);
+});
+
 test("#4658: a recording left for another task waits in its own, unsent, until it is asked for", async ({
   page,
 }) => {

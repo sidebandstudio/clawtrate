@@ -128,6 +128,50 @@ describe("the speech services", () => {
     expect(store.dictation()).toBe("openai");
   });
 
+  it("#7442: an unreadable saved key leaves dictation on this Mac until a new key is given", async () => {
+    const first = check();
+    await first.page.use("openai", KEY);
+    await first.page.leave("device");
+    const box = fakeBox();
+    const decrypt = vi.fn(box.decrypt).mockRejectedValueOnce(new Error("Unavailable"));
+    const { page, store, send, changed, said } = check({
+      folder: first.folder,
+      box: { ...box, decrypt },
+    });
+    expect(await page.use("openai", null)).toEqual(
+      refused("Couldn’t read the saved key on this Mac. Paste a new API key."),
+    );
+    expect(send).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+    expect(store.dictation()).toBe("device");
+    expect(check({ folder: first.folder }).store.dictation()).toBe("device");
+    expect(await store.key("openai")).toBe(KEY);
+    expect(await page.use("openai", KEY + "new")).toEqual(USED);
+    expect(await store.key("openai")).toBe(KEY + "new");
+    expect(JSON.stringify(said)).not.toContain(KEY);
+  });
+
+  it("#7442: leaving while the saved key opens cancels the switch", async () => {
+    const reading = Promise.withResolvers<string>();
+    const began = Promise.withResolvers<void>();
+    const { page, store } = check({
+      box: fakeBox({
+        decrypt: () => {
+          began.resolve();
+          return reading.promise;
+        },
+      }),
+    });
+    await page.use("openai", KEY);
+    await page.leave("device");
+    const using = page.use("openai", null);
+    expect(await Promise.race([began.promise, using])).toBeUndefined();
+    store.stopUse();
+    reading.resolve(KEY);
+    expect(await using).toEqual(refused(null));
+    expect(store.dictation()).toBe("device");
+  });
+
   it("#4658: what isn't a key or a service is refused, and changes nothing", async () => {
     const { store, folder } = check();
     for (const key of [

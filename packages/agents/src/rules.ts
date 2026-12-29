@@ -684,6 +684,11 @@ export interface Blocked {
 /** The rule of a denied pattern, as a row names it. */
 export const denyRule = (pattern: string): string => `no ${pattern}`;
 
+/** The resolved file or folder on the computer that asked. Separators are always slashes. */
+export type ReadScope =
+  | { readonly kind: "read_file"; readonly path: string }
+  | { readonly kind: "read_folder"; readonly path: string };
+
 /**
  * One action a person answered "Always allow" for, kept by the engine for that bot: a command by
  * its exact text, a change of one file by its exact path, or a built-in tool by name. The engine
@@ -693,6 +698,7 @@ export const denyRule = (pattern: string): string => `no ${pattern}`;
  */
 export type AllowedAction = AllowedCall & { readonly on?: string };
 type AllowedCall =
+  | (ReadScope & { readonly folderId?: string })
   | { readonly kind: "command"; readonly command: string }
   | { readonly kind: "file_change"; readonly path: string }
   | { readonly kind: "tool"; readonly tool: string };
@@ -772,9 +778,9 @@ export function allowedOf(
 export const allowedText = (allowed: NamedAllowed): string =>
   allowed.kind === "command"
     ? allowed.command
-    : allowed.kind === "file_change"
-      ? allowed.path
-      : allowed.tool;
+    : allowed.kind === "tool"
+      ? allowed.tool
+      : allowed.path;
 
 export const sameAllowed = (a: AllowedAction, b: AllowedAction): boolean =>
   a.kind === b.kind && allowedText(a) === allowedText(b) && a.on === b.on;
@@ -805,6 +811,8 @@ export function ruledOut(rules: BotRules | null | undefined, allowed: AllowedAct
   if (rules == null) return false;
   if (allowed.kind === "command") return denyingRule(rules.deny, "Bash") !== undefined;
   if (allowed.kind === "tool") return denyingRule(rules.deny, allowed.tool) !== undefined;
+  if (allowed.kind === "read_file" || allowed.kind === "read_folder")
+    return denyingRule(rules.deny, "Read") !== undefined;
   return rules.writeOnly !== undefined || FILE_TOOLS.some((tool) => rules.deny.includes(tool));
 }
 

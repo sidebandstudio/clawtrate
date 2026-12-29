@@ -18,6 +18,7 @@ import {
 import { composing } from "../held-keys.ts";
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CloseIcon, SearchIcon } from "../icons.tsx";
 import { focusNextFrame } from "../chat-focus.ts";
+import { menuHasKeyboard } from "../window-keys.ts";
 import { useOutline } from "./MarkdownOutline.tsx";
 import { heldHeight, useHeldHead } from "./reader-head.ts";
 import {
@@ -135,6 +136,8 @@ export function useReaderTools({
 
   const onKeyDown = (event: KeyboardEvent): boolean => {
     if (!scope || composing(event) || !isFindKey(event, isMac())) return false;
+    // Find belongs to this reader's outline too. Other menus keep the shortcut.
+    if (menuHasKeyboard() && !document.activeElement?.closest(".reader-outline-list")) return false;
     // The reader's own: the conversation's Find, which takes the key elsewhere, never sees it.
     event.preventDefault();
     event.stopPropagation();
