@@ -161,7 +161,7 @@
         - text: Run a command git status Nov 8
         - 'button "Remove Run a command: git status"': Remove
       - listitem:
-        - text: Change plan.md notes/plan.md Oct 12, 2025
+        - text: Change plan.md notes/plan.md This answer doesn’t apply while Only these files is on. Oct 12, 2025
         - 'button "Remove Change plan.md: notes/plan.md"': Remove
       - listitem:
         - text: Search the web Every search. Earlier

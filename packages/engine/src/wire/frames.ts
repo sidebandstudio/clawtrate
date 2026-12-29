@@ -35,6 +35,8 @@ export {
   type ServiceCall,
 } from "./service-call.ts";
 
+// The app offers a saved answer only where the engine can use it.
+export { allowedOf, ruledOut } from "@clawtrate/agents/rules";
 export type {
   AllowedAction,
   AskKind,
