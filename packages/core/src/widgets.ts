@@ -270,6 +270,8 @@ export type ShownBlock =
       card?: true;
       /** The rows of a list: they take more room when there is some. */
       list?: true;
+      /** Every row is a row that starts with a time or a short word: those share a column's width. */
+      leads?: true;
     }
   | { type: "grid"; columns: number; items: ShownBlock[]; gap: WidgetGap }
   | { type: "space" }
@@ -358,7 +360,8 @@ const fail = (where: string, what: string): never => {
   throw new WidgetProblem(`${where}: ${what}`);
 };
 
-function fill(text: string, scopes: readonly WidgetValues[]): string {
+function fill(text: unknown, scopes: readonly WidgetValues[], where: string): string {
+  if (typeof text !== "string") return fail(where, "needs words.");
   const filled = text.replace(PATHS, (_, path: string) => words(read(path.trim(), scopes)));
   const letters = Array.from(filled.replace(/\s+/g, " ").trim());
   return letters.length > WIDGET_TEXT_MAX_CHARS
@@ -419,6 +422,7 @@ function show(
   if (!isValues(block as unknown)) return fail(where, "needs a block with a type.");
   if (depth > MAX_WIDGET_DEPTH) return fail(where, `is more than ${MAX_WIDGET_DEPTH} blocks deep.`);
   if (block.when !== undefined) {
+    if (typeof block.when !== "string") return fail(`${where}.when`, "needs a path.");
     const not = block.when.startsWith("!");
     const path = block.when.replace(/^!/, "").replace(WHOLE, "$1").trim();
     if (has(read(path, scopes)) === not) return null;
@@ -467,13 +471,12 @@ function show(
     case "line":
       return { type: block.type };
     case "text": {
-      if (typeof block.text !== "string") return fail(`${at}.text`, "needs words.");
       return {
         type: "text",
-        text: fill(block.text, scopes),
+        text: fill(block.text, scopes, `${at}.text`),
         style: oneOf(block.style, WIDGET_TEXT_STYLES, "body", `${at}.style`),
         tone: tone(block.style === "note" || block.style === "label" ? "quiet" : "plain"),
-        lines: Math.min(6, Math.max(1, Math.floor(block.lines ?? 1))),
+        lines: Math.min(6, Math.max(1, Math.floor(numberOf(block.lines ?? 1, `${at}.lines`)))),
       };
     }
     case "icon": {
@@ -503,7 +506,7 @@ function show(
         ...(shape === "steps" && {
           steps: Math.min(MAX_WIDGET_STEPS, Math.max(1, Math.round(max))),
         }),
-        ...(block.text !== undefined && { text: fill(block.text, scopes) }),
+        ...(block.text !== undefined && { text: fill(block.text, scopes, `${at}.text`) }),
         tone: tone("tint"),
       };
     }
@@ -534,7 +537,13 @@ function show(
       if (rows !== undefined && rows !== null && !Array.isArray(rows))
         return fail(`${at}.each`, `"${block.each}" isn't a list in the values.`);
       const shown = ((rows as WidgetValue[] | null | undefined) ?? [])
-        .slice(0, Math.min(MAX_WIDGET_ROWS, Math.max(1, block.max ?? MAX_WIDGET_ROWS)))
+        .slice(
+          0,
+          Math.min(
+            MAX_WIDGET_ROWS,
+            Math.max(1, numberOf(block.max ?? MAX_WIDGET_ROWS, `${at}.max`)),
+          ),
+        )
         .flatMap((row, index) => {
           const under = [isValues(row) ? row : { it: row }, ...scopes];
           const each = show(block.row, under, size, `${at}[${index}]`, count, depth + 1);
@@ -545,12 +554,19 @@ function show(
           ? null
           : {
               type: "text",
-              text: fill(block.empty, scopes),
+              text: fill(block.empty, scopes, `${at}.empty`),
               style: "note",
               tone: "quiet",
               lines: 2,
             };
-      return { type: "column", items: shown, gap: gap("small"), align: "start", list: true };
+      return {
+        type: "column",
+        items: shown,
+        gap: gap("small"),
+        align: "start",
+        list: true,
+        ...(shown.every(leads) && { leads: true as const }),
+      };
     }
     case "time":
       return {
@@ -600,14 +616,21 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
   if (utf8Length(JSON.stringify(data)) > MAX_WIDGET_DATA_BYTES)
     fail("values", `are over ${MAX_WIDGET_DATA_BYTES / 1024} KB. Keep only what is shown.`);
   if (!isValues(data.values)) fail("values", "needs an object.");
-  const sizes = WIDGET_SIZES.filter((size) => design.sizes?.[size] !== undefined);
+  const sizes = WIDGET_SIZES.filter(
+    (size) => isValues(design.sizes) && design.sizes[size] !== undefined,
+  );
   if (sizes.length === 0) fail("sizes", `needs a layout for one of ${WIDGET_SIZES.join(", ")}.`);
   for (const key of Object.keys(design.sizes))
     if (!(WIDGET_SIZES as readonly string[]).includes(key))
       fail(`sizes.${key}`, `isn't one of ${WIDGET_SIZES.join(", ")}.`);
   checkPaths(design.sizes, "sizes");
-  const later = [...(data.later ?? [])]
-    .map((each, index) => ({ ...each, at: widgetMoment(each.at, `later[${index}].at`) }))
+  if (data.later !== undefined && !Array.isArray(data.later)) fail("later", "needs a list.");
+  const later = (data.later ?? [])
+    .map((each: unknown, index) => {
+      const where = `later[${index}]`;
+      if (!isValues(each) || !isValues(each.values)) return fail(where, "needs at and values.");
+      return { values: each.values, at: widgetMoment(each.at, `${where}.at`) };
+    })
     .sort((a, b) => a.at - b.at);
   if (later.length > MAX_WIDGET_MOMENTS)
     fail("later", `has more than ${MAX_WIDGET_MOMENTS} moments.`);
@@ -641,6 +664,12 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
     }),
     moments,
   };
+}
+
+function leads(row: ShownBlock): boolean {
+  if (row.type !== "row" || row.card || row.items.length < 2) return false;
+  const first = row.items[0]!;
+  return first.type === "time" || (first.type === "text" && Array.from(first.text).length <= 8);
 }
 
 function smaller(block: ShownBlock): ShownBlock {

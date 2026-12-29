@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { showWidget, WidgetProblem, type WidgetBlock, type WidgetValues } from "../src/widgets.ts";
+import {
+  showWidget,
+  WidgetProblem,
+  type WidgetBlock,
+  type WidgetData,
+  type WidgetDesign,
+  type WidgetValues,
+} from "../src/widgets.ts";
 import { NOW, SAMPLES } from "./widget-samples.ts";
 
 const small = (block: WidgetBlock, values: WidgetValues = {}) =>
@@ -113,5 +120,67 @@ describe("#7457: a widget a bot designed", () => {
     };
     const rows = Array.from({ length: 8 }, () => 1);
     expect(() => small({ type: "list", each: "rows", row }, { rows })).toThrow("Show fewer rows");
+  });
+
+  it("says when a list's rows start with something short, so that the rest lines up", () => {
+    const list = (first: string) =>
+      small(
+        {
+          type: "list",
+          each: "rows",
+          row: {
+            type: "row",
+            items: [
+              { type: "text", text: "{a}" },
+              { type: "text", text: "{b}" },
+            ],
+          },
+        },
+        {
+          rows: [
+            { a: "9:30", b: "Dentist" },
+            { a: first, b: "Lunch" },
+          ],
+        },
+      );
+    expect(list("12:15")).toMatchObject({ leads: true });
+    expect(list("A quarter past twelve")).not.toHaveProperty("leads");
+  });
+
+  it("refuses a value of the wrong kind in words, and never shows a hole", () => {
+    const wrong = ["two", -1, null, {}, [], true, Number.NaN];
+    const problems = new Set<string>();
+    /** Every copy of `value` with one of its parts replaced. */
+    const spoiled = function* (value: unknown): Generator<unknown> {
+      if (typeof value !== "object" || value === null) return;
+      for (const key of Object.keys(value)) {
+        const part = (value as Record<string, unknown>)[key];
+        const put = (next: unknown) =>
+          Array.isArray(value) ? value.with(Number(key), next) : { ...value, [key]: next };
+        for (const each of wrong) yield put(each);
+        for (const each of spoiled(part)) yield put(each);
+      }
+    };
+    const holes = (value: unknown): boolean =>
+      typeof value === "object" && value !== null
+        ? Object.values(value).some(holes)
+        : value === null || (typeof value === "number" && !Number.isFinite(value));
+    for (const { design, data } of Object.values(SAMPLES)) {
+      for (const each of spoiled(design)) {
+        try {
+          if (holes(showWidget(each as WidgetDesign, data, NOW))) problems.add("a hole");
+        } catch (error) {
+          if (!(error instanceof WidgetProblem)) problems.add(String(error));
+        }
+      }
+      for (const each of spoiled(data)) {
+        try {
+          if (holes(showWidget(design, each as WidgetData, NOW))) problems.add("a hole");
+        } catch (error) {
+          if (!(error instanceof WidgetProblem)) problems.add(String(error));
+        }
+      }
+    }
+    expect([...problems]).toEqual([]);
   });
 });
