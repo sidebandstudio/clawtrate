@@ -38,6 +38,7 @@ import {
   chatsOwnModel,
   echoesRunError,
   gatewayStamp,
+  HostReplyLost,
   modelsThere,
   withModelsOf,
   type ComputerUseChange,
@@ -137,18 +138,26 @@ export function OutgoingBubble({
   connected: boolean;
 }) {
   const bridge = useBridge();
-  const retry = () =>
-    void bridge.send({ type: "retryMessage", key: taskKey, messageId: message.id });
-  const remove = () =>
-    void bridge.send({ type: "deleteMessage", key: taskKey, messageId: message.id });
+  /** Why the last press wasn't done, until the message goes on. */
+  const [refused, setRefused] = useState<{ status: string; words: string } | null>(null);
+  const press = async (type: "retryMessage" | "deleteMessage" | "cancelQueued", title: string) => {
+    setRefused(null);
+    try {
+      await bridge.send({ type, key: taskKey, messageId: message.id });
+    } catch (error) {
+      if (error instanceof HostReplyLost) return;
+      const why = error instanceof Error ? error.message : String(error);
+      setRefused({ status: message.status, words: `${title} ${why}` });
+    }
+  };
+  const retry = () => void press("retryMessage", "Couldn't send this message.");
+  const remove = () => void press("deleteMessage", "Couldn't delete this message.");
   // It goes back to the composer, whatever became of the connection.
   const takeBack = (
     <button
       type="button"
       className="link-button"
-      onClick={() =>
-        void bridge.send({ type: "cancelQueued", key: taskKey, messageId: message.id })
-      }
+      onClick={() => void press("cancelQueued", "Couldn't take this message back.")}
     >
       Take back
     </button>
@@ -267,6 +276,11 @@ export function OutgoingBubble({
       {caption && (
         <div className="msg-caption" data-tone={message.status === "failed" ? "danger" : undefined}>
           {caption}
+        </div>
+      )}
+      {refused?.status === message.status && (
+        <div className="msg-caption" data-tone="danger" role="alert">
+          {refused.words}
         </div>
       )}
       {noRoom && (
