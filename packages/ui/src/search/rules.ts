@@ -82,6 +82,18 @@ export const SEARCH_WORDS = {
   /** After the bot or sender of a result in a settled chat, and after its title as it is read. */
   settled: "Settled",
   settledTitle: (title: string) => `${title}, settled`,
+  /** The person's saved answers, listed by the button beside the field. */
+  savedLoading: "Loading saved answers…",
+  savedNone: "No saved answers yet. Choose Save answer from a reply’s More menu.",
+  /** On a device that can only read. */
+  savedNoneHere: "No saved answers yet.",
+  savedFailed: "Couldn't load saved answers.",
+  moreSaved: "Show more saved answers",
+  remove: "Remove",
+  putBack: "Put back",
+  removed: "Removed from saved answers.",
+  notRemoved: "Couldn't remove this answer.",
+  notPutBack: "Couldn't put this answer back.",
   loadFailed: (why: string) => `Couldn't load this conversation: ${why}.`,
 } as const;
 
@@ -662,6 +674,7 @@ export const GROUP_WORD = {
   routines: ["routine", "routines"],
   settings: ["setting", "settings"],
   themes: ["theme", "themes"],
+  saved: ["saved answer", "saved answers"],
 } as const satisfies Record<string, readonly [string, string]>;
 
 export type GroupId = keyof typeof GROUP_WORD;

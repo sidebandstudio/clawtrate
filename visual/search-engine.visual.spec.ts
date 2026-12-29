@@ -770,3 +770,112 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+/** Three saved answers of Otto's: two in chats of the list, one in a settled chat. */
+async function savedAnswers(page: Page) {
+  await onEngine(page);
+  await page.evaluate(
+    async ({ now }) => {
+      type Fixture = {
+        getState(): ClawtrateState;
+        setState(change: (state: ClawtrateState) => ClawtrateState): void;
+        invoke(command: Record<string, unknown>): Promise<unknown>;
+      };
+      const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+      const original = fixture.invoke.bind(fixture);
+      const { tasks } = (await original({ type: "listArchived", botId: "otto" })) as {
+        tasks: { key: string; title: string }[];
+      };
+      const day = 86_400_000;
+      const chat = "agent:otto:disk-space";
+      const last = fixture
+        .getState()
+        .transcripts[chat]!.items.findLast((item) => item.role === "assistant")!;
+      const saved = (messageId: string, taskId: string, savedAt: number, text: string) => ({
+        ...{ messageId, taskId, botId: "otto", savedAt, saveId: messageId, text },
+      });
+      let answers = [
+        saved(last.messageId!, chat, now - 60_000, "Done. The disk is now at 61%."),
+        saved("m-backup", "agent:otto:backup-check", now - 3 * day, "**All six** backups ran."),
+        {
+          ...saved("m-settled", tasks[0]!.key, now - 9 * day, "Use the driver from the maker."),
+          archivedTitle: tasks[0]!.title,
+        },
+      ];
+      const all = answers;
+      fixture.invoke = async (command) => {
+        if (command.type === "readSavedAnswers")
+          return {
+            answers: answers.filter(
+              ({ messageId }) => (command.messageId ?? messageId) === messageId,
+            ),
+            next: null,
+          };
+        if (command.type !== "saveAnswer") return original(command);
+        const kept = new Set(answers.map(({ messageId }) => messageId));
+        if (command.saved) kept.add(String(command.messageId));
+        else kept.delete(String(command.messageId));
+        answers = all.filter(({ messageId }) => kept.has(messageId));
+        return undefined;
+      };
+      fixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, savedAnswers: 0 },
+      }));
+    },
+    { now: NOW.getTime() },
+  );
+}
+
+for (const size of [
+  ...SIZES.filter(({ name }) => name === "1440" || name === "phone"),
+  { name: "320", width: 320, height: 568, phone: true },
+])
+  test.describe(`Saved answers in Search at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#6512: Saved lists the answers beside the field, takes a mark away and puts it back, and opens the chat at the reply", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
+      await savedAnswers(page);
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      const field = palette.getByRole("combobox", { name: "Search" });
+      const button = palette.getByRole("button", { name: "Saved answers" });
+      await expect(field).toBeFocused();
+      const wide = (await field.boundingBox())!.width;
+      if (size.phone) expect(wide).toBeGreaterThan(170);
+      await field.press("Tab");
+      await expect(button).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(field).toBeFocused();
+      const rows = palette.getByRole("option", { name: /, saved / });
+      await expect(rows).toHaveCount(3);
+      await expect(rows.nth(1)).toContainText("All six backups ran.");
+      await expect(rows.nth(2)).toContainText("Settled");
+      // Nothing is wider than the list, and no row covers its own Remove.
+      const body = palette.locator(".s-body");
+      expect(await body.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+      await palette.getByRole("option", { name: /^Remove, Weekly backup check/ }).click();
+      const back = palette.getByRole("option", { name: /^Put back, Weekly backup check/ });
+      await expect(back).toBeInViewport({ ratio: 1 });
+      await expect(rows.nth(1)).toContainText("Removed from saved answers.");
+      await expect(palette.getByTestId("search-announcer")).toHaveText(
+        "Removed from saved answers.",
+      );
+      await settle(page);
+      await (size.name === "320" ? pictureOnly(page) : expect(page)).toHaveScreenshot(
+        `search-engine-saved-dark-${size.name}.png`,
+      );
+      await back.click();
+      await expect(
+        palette.getByRole("option", { name: /^Remove, Weekly backup check/ }),
+      ).toBeVisible();
+      await expect(palette.getByText("Removed from saved answers.")).toHaveCount(0);
+      await rows.first().click();
+      await expect(palette).toHaveCount(0);
+      await expect(page.locator("[data-found]")).toContainText("The disk is now at 61%");
+      expect(await sent(page, "sendMessage")).toEqual([]);
+    });
+  });

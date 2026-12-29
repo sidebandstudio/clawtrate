@@ -42,13 +42,14 @@ import { notYetOf } from "../background-engine.ts";
 import { useBridge } from "../bridge.tsx";
 import { useSpokenReplies } from "../call-offered.ts";
 import { findHistory, searchEarlier } from "../find-history.ts";
-import { gatewayLabel, rowTime } from "../format.ts";
+import { gatewayLabel, rowTime, stampTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { offersLanguage, useLanguages } from "../speech-languages.ts";
 import { useSpeechServices } from "../speech-services.ts";
 import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
 import { railTaskTitles } from "../rail-task-title.ts";
+import { savedViewer, useSavedAnswers, type SavedMark } from "../saved-answers.ts";
 import {
   CLAWTRATE_HELP,
   sectionNameOn,
@@ -208,6 +209,8 @@ type Row = {
   note?: { text: string; tone?: "danger" };
   /** A task's: what its row carries when dragged onto a composer, as its rail row did. */
   drag?: { key: string; link: string };
+  /** A second thing to do with it, at its right end: → goes there, ← comes back. */
+  aside?: Row;
   /** The key of the chat it is, or is in: it can be settled or deleted elsewhere. */
   chat?: string | undefined;
   /** Its name or its message has the query's words as typed, not inside longer words: ranked first. */
@@ -233,6 +236,12 @@ type Group = {
   searching: boolean;
   /** It is reading on, which its own action says. */
   reading?: boolean;
+};
+
+const SAVED_NOTE: Partial<Record<SavedMark["state"], NonNullable<Row["note"]>>> = {
+  removed: { text: SEARCH_WORDS.removed },
+  "not-removed": { text: SEARCH_WORDS.notRemoved, tone: "danger" },
+  "not-added": { text: SEARCH_WORDS.notPutBack, tone: "danger" },
 };
 
 /** A name with the characters the device found drawn in medium weight. */
@@ -502,6 +511,11 @@ export function SearchPalette({
   const [themeFilter, setThemeFilter] = useState<string | null>(themesFirst ? "" : null);
   const choosing = themeFilter !== null;
   const query = choosing ? "" : text.trim();
+  // The person's saved answers, listed while nothing is typed. Words search everything, as ever.
+  const [savedOn, setSavedOn] = useState(false);
+  const savedOffered = !choosing && !query && savedViewer(state);
+  if (savedOn && (choosing || query)) setSavedOn(false);
+  const saved = useSavedAnswers(state, savedOn && savedOffered);
   const appearance = useAppearance();
   const side = appearanceStore().shownMode();
   const current = appearance[side];
@@ -525,6 +539,7 @@ export function SearchPalette({
   const [said, setSaid] = useState("");
 
   const connected = state.connection.status === "connected";
+  const { canOperate } = state.connection;
   const gatewayName = gatewayLabel(state.connection.gatewayUrl);
   // On the engine, the machine searched, as its lines name it.
   const where = searchPlace(state.connection, bridge.info?.engine === true);
@@ -918,6 +933,14 @@ export function SearchPalette({
     },
     [bridge, themesFirst],
   );
+
+  /** Lists the saved answers, or stops: an answer still being opened is let go. */
+  const showSaved = (on: boolean) => {
+    restart("", connected);
+    setSavedOn(on);
+    fieldRef.current?.focus();
+  };
+  const leave = () => (saved ? showSaved(false) : back());
 
   useEffect(() => {
     callLatest.current = { ask, close: onClose };
@@ -1327,7 +1350,7 @@ export function SearchPalette({
         },
       ];
     }
-    if (!query) return [];
+    if (!query) return saved ? [savedGroup(saved)] : [];
     const gen = generation.current;
     const out: Group[] = [];
     if (
@@ -1974,11 +1997,95 @@ export function SearchPalette({
       };
     }
 
+    function savedGroup({
+      answers,
+      marks,
+      next,
+      busy,
+      failed,
+      more,
+      mark,
+    }: NonNullable<typeof saved>): Group {
+      const rows = answers.flatMap((answer): Row[] => {
+        const { messageId, botId, taskId, savedAt, archivedTitle, text: line } = answer;
+        const task = taskByKey.get(taskId);
+        const bot = botsById.get(botId);
+        // The chat's title from the list while it is there, from its settled record after.
+        const title = task?.title ?? (bot?.archivedTasks ? archivedTitle : undefined);
+        if (!bot || title === undefined || (task && task.botId !== botId)) return [];
+        const settled = !task;
+        const key = `saved:${messageId}`;
+        const hit = {
+          botId,
+          sessionKey: taskId,
+          sessionId: task?.sessionId ?? null,
+          messageId,
+          timestamp: null,
+          role: "assistant" as const,
+        };
+        const go = () => openMessage(key, hit, true, title);
+        const did = marks.get(messageId)?.state;
+        const note = did && SAVED_NOTE[did];
+        const gone = did === "removed" || did === "adding" || did === "not-added";
+        const idle = did === "removing" || did === "adding";
+        const does = gone ? SEARCH_WORDS.putBack : SEARCH_WORDS.remove;
+        const aside: Row = {
+          key: `${key}:aside`,
+          chat: taskId,
+          kind: "action",
+          name: `${does}, ${title}, ${botName(botId)}: ${line}`,
+          first: does,
+          ...(idle && { idle: true as const }),
+          open: () => mark(answer, gone),
+        };
+        return [
+          {
+            key,
+            chat: taskId,
+            kind: "message",
+            name: `${settled ? SEARCH_WORDS.settledTitle(title) : title}, ${botName(botId)}, saved ${stampTime(savedAt)}: ${line}`,
+            lead: <Avatar bot={bot} />,
+            first: (
+              <>
+                <span className="s-title">{title}</span>
+                <span className="s-meta">
+                  {" · "}
+                  {botName(botId)}
+                  {settled && ` · ${SEARCH_WORDS.settled}`}
+                  <ResultAge at={savedAt} className="s-time" />
+                </span>
+              </>
+            ),
+            second: <span className="s-clamp">{line}</span>,
+            hint: settled ? TASK_MENU_WORDS.restore : "Go to message",
+            ...(note && { note }),
+            open: () => (settled ? reopen(key, { botId, key: taskId }, title, go) : go()),
+            ...(canOperate && { aside }),
+          },
+        ];
+      });
+      return {
+        id: "saved",
+        name: "Saved answers",
+        count: rows.length,
+        lines: failed ? [SEARCH_WORDS.savedFailed] : [],
+        ...(failed && { tone: "danger" as const }),
+        sections: [{ line: null, rows }],
+        actions:
+          !busy && (failed || next)
+            ? [action("saved:more", failed ? SEARCH_WORDS.tryAgain : SEARCH_WORDS.moreSaved, more)]
+            : [],
+        searching: busy !== undefined,
+      };
+    }
+
     function action(key: string, label: string, run: () => void): Row {
       return { key, kind: "action", name: label, first: label, open: run };
     }
   }, [
     query,
+    saved,
+    canOperate,
     themeFilter,
     appearance.saved,
     current,
@@ -2044,7 +2151,7 @@ export function SearchPalette({
   const noneAbove = found - (below ? below.rows.length - 1 : 0) === 0;
   // The quiet lines of the search itself (`searchStatus`). After "Search each bot for more" each
   // bot's own line says what its reply left out, under Messages.
-  const status = choosing
+  const searched = choosing
     ? found
       ? []
       : ["No themes found."]
@@ -2068,12 +2175,25 @@ export function SearchPalette({
         where,
       });
 
+  const status = !saved
+    ? searched
+    : drawn.length > 0
+      ? []
+      : [
+          pending
+            ? SEARCH_WORDS.savedLoading
+            : canOperate
+              ? SEARCH_WORDS.savedNone
+              : SEARCH_WORDS.savedNoneHere,
+        ];
+
   /** The rows and actions shown, in order, with the opening line and its action under its row. */
   const view = useMemo(() => {
     const options: Row[] = [];
     const out = drawn.map((group) => {
       const total = group.sections.reduce((sum, section) => sum + section.rows.length, 0);
-      const full = group.id === "themes" || shown.has(group.id) || total <= FIRST_ROWS;
+      const full =
+        group.id === "themes" || group.id === "saved" || shown.has(group.id) || total <= FIRST_ROWS;
       let left = FIRST_ROWS;
       const drawnRows = (rows: Row[]) =>
         rows.flatMap((row): Row[] => {
@@ -2175,7 +2295,9 @@ export function SearchPalette({
 
   const options = view.options;
   const preferred = choosing ? `theme:${current}` : null;
-  const held = options.find((row) => row.key === (activeKey ?? preferred));
+  const held = options
+    .flatMap((row) => (row.aside ? [row, row.aside] : [row]))
+    .find((row) => row.key === (activeKey ?? preferred));
   // The active row went because its chat was settled or deleted elsewhere: no other row takes its
   // place, or Enter would act on one nobody chose. It is active again if it comes back.
   const away =
@@ -2203,11 +2325,12 @@ export function SearchPalette({
     },
     [select],
   );
+  const listing = choosing || query !== "" || saved !== null;
   const activeId = active ? `s-opt-${cssId(active.key)}` : undefined;
 
   // The live region says only what the screen says, once nothing in view is pending.
   useEffect(() => {
-    if (!query || pending || reading) {
+    if ((!query && !saved) || pending || reading) {
       setSaid("");
       return;
     }
@@ -2218,11 +2341,12 @@ export function SearchPalette({
         lines: [...group.lines, ...(group.below?.rows[0]?.idle ? [group.below.rows[0].name] : [])],
         sections: [...group.sections, ...(group.below ? [group.below] : [])],
       }));
-      setSaid(announcement(facts, status));
+      const did = [...(saved?.marks.values() ?? [])].at(-1);
+      setSaid((did && SAVED_NOTE[did.state]?.text) ?? announcement(facts, status));
     }, SAY_AFTER_MS);
     return () => clearTimeout(timer);
     // `drawn` follows from `groups`, and `status` from them, the query and the connection.
-  }, [query, pending, reading, groups, status.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query, saved, pending, reading, groups, status.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -2249,7 +2373,7 @@ export function SearchPalette({
     )
     .filter((row): row is Row => row !== undefined)
     .map((row) => options.indexOf(row));
-  const index = active ? options.indexOf(active) : -1;
+  const index = active ? options.findIndex((row) => row === active || row.aside === active) : -1;
 
   // A desktop menu choice goes straight to the window. A keystroke targets the field.
   useEffect(() => {
@@ -2291,6 +2415,12 @@ export function SearchPalette({
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       move(index - 1);
+    } else if (event.key === "ArrowRight" && active?.aside) {
+      event.preventDefault();
+      pick(active.aside);
+    } else if (event.key === "ArrowLeft" && options[index]?.aside === active && active) {
+      event.preventDefault();
+      pick(options[index]!);
     } else if (event.key === "PageDown") {
       event.preventDefault();
       const next = groupStarts.find((start) => start > index);
@@ -2301,14 +2431,15 @@ export function SearchPalette({
       if (previous !== undefined) move(previous);
     } else if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      if (!active) return;
+      // Held from the press on Saved, or on Remove, it does nothing more.
+      if (!active || (saved && event.repeat)) return;
       pick(active);
       active.open();
     } else if (event.key === "Enter") {
       // Shift+Enter hands a link to the browser only once the link confirmation exists (#71).
       event.preventDefault();
-    } else if (event.key === "Tab" && !cancelRef.current?.checkVisibility()) {
-      // The field is the palette's one stop; where Cancel shows (the phone), Tab reaches it.
+    } else if (event.key === "Tab" && !savedOffered && !cancelRef.current?.checkVisibility()) {
+      // The field is the palette's one stop, unless Saved or Cancel (on the phone) shows beside it.
       event.preventDefault();
     }
   };
@@ -2418,7 +2549,7 @@ export function SearchPalette({
       data-testid="search-palette"
       onCancel={(event) => {
         event.preventDefault();
-        back();
+        leave();
       }}
     >
       <div className="s-scrim" onClick={onClose} />
@@ -2433,10 +2564,10 @@ export function SearchPalette({
             type="text"
             role="combobox"
             aria-label={choosing ? "Filter themes" : "Search"}
-            aria-expanded={choosing || query !== ""}
+            aria-expanded={listing}
             aria-controls="s-results"
             aria-autocomplete="list"
-            aria-activedescendant={choosing || query ? activeId : undefined}
+            aria-activedescendant={listing ? activeId : undefined}
             placeholder={
               choosing
                 ? "Filter themes"
@@ -2462,12 +2593,24 @@ export function SearchPalette({
             type="button"
             className="button s-cancel"
             data-variant="quiet"
-            onClick={back}
+            onClick={leave}
           >
-            {choosing && !themesFirst ? "Back" : "Cancel"}
+            {saved || (choosing && !themesFirst) ? "Back" : "Cancel"}
           </button>
+          {savedOffered && (
+            <button
+              type="button"
+              className="button s-filter"
+              data-size="sm"
+              aria-label="Saved answers"
+              aria-pressed={savedOn}
+              onClick={() => showSaved(!savedOn)}
+            >
+              Saved
+            </button>
+          )}
         </div>
-        {choosing || query !== "" ? (
+        {listing ? (
           <div
             className="s-body"
             ref={listRef}
@@ -2511,15 +2654,22 @@ export function SearchPalette({
                           <span className="s-sub-line">{section.line}</span>
                         </div>
                       )}
-                      {section.rows.map((row) => (
-                        <Option
-                          key={row.key}
-                          row={row}
-                          active={row === active}
-                          onPick={pick}
-                          drag={optionDrag(row)}
-                        />
-                      ))}
+                      {section.rows.map((row) =>
+                        row.aside ? (
+                          <div key={row.key} className="s-pair" role="presentation">
+                            <Option row={row} active={row === active} onPick={pick} />
+                            <Option row={row.aside} active={row.aside === active} onPick={pick} />
+                          </div>
+                        ) : (
+                          <Option
+                            key={row.key}
+                            row={row}
+                            active={row === active}
+                            onPick={pick}
+                            drag={optionDrag(row)}
+                          />
+                        ),
+                      )}
                     </div>
                   ))}
                   {actions.map((row) => (
@@ -2543,8 +2693,9 @@ export function SearchPalette({
           where !== undefined && <p className="s-status s-idle">Results appear here as you type.</p>
         )}
         <p className="s-foot">
-          ↑↓ Move · ↵ {choosing ? "Choose" : "Open"} · Esc{" "}
-          {choosing && !themesFirst ? "Back" : "Close"}
+          ↑↓ Move · ↵ {choosing ? "Choose" : "Open"}
+          {active?.aside && <> · → {active.aside.first}</>} · Esc{" "}
+          {saved || (choosing && !themesFirst) ? "Back" : "Close"}
         </p>
         <p
           className="visually-hidden"

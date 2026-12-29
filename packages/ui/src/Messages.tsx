@@ -473,6 +473,10 @@ function nearestFree(
   return best;
 }
 
+/** Said, and shown under the reply for a moment. */
+const ANSWER_SAVED = "Answer saved. It's in Search, under Saved.";
+const SAVED_NOTE_MS = 4000;
+
 /**
  * React, reply and more, shown beside a message while it is hovered, while focus is in
  * them, or after a touch and hold. One tab stop: Left and Right move between them. A message with
@@ -498,7 +502,12 @@ export function MessageActions({
   const reads = useWholeReadsContext();
   const bridge = useBridge();
   const [menu, setMenu] = useState<null | "react" | "more">(null);
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [saveNote, setSaveNote] = useState<null | "saved" | "failed">(null);
+  useEffect(() => {
+    if (saveNote !== "saved") return;
+    const timer = setTimeout(() => setSaveNote(null), SAVED_NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [saveNote]);
   const [place, setPlace] = useState<Placement | null>(null);
   const [held, setHeld] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -1022,7 +1031,7 @@ export function MessageActions({
       const { gatewayId, target, hello } = connection;
       saved.push(
         more("Save answer", () => {
-          setSaveFailed(false);
+          setSaveNote(null);
           void bridge
             .invoke({
               type: "saveAnswer",
@@ -1031,8 +1040,11 @@ export function MessageActions({
               saved: true,
             })
             .then(
-              () => env.announce("Answer saved in Search"),
-              () => setSaveFailed(true),
+              () => {
+                setSaveNote("saved");
+                env.announce(ANSWER_SAVED);
+              },
+              () => setSaveNote("failed"),
             );
         }),
       );
@@ -1131,7 +1143,12 @@ export function MessageActions({
   return (
     <>
       {actions}
-      {saveFailed && (
+      {saveNote === "saved" && (
+        <p className="load-note" data-tone="quiet" aria-hidden="true">
+          {ANSWER_SAVED}
+        </p>
+      )}
+      {saveNote === "failed" && (
         <p className="load-note" role="alert">
           Couldn't save this answer.
         </p>

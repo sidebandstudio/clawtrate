@@ -1,19 +1,25 @@
 import type { BridgeResultByType, ClawtrateState, HelloStamp } from "@clawtrate/core";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { wordsOf } from "./cards/first-words.ts";
 import { botListStamp } from "./stamp.ts";
 
 type Page = BridgeResultByType["readSavedAnswers"];
-type Answer = Page["answers"][number];
+export type SavedAnswer = Page["answers"][number];
 type Saved = Page & {
   stamp: HelloStamp;
   deletion: number | undefined;
   listed: ReadonlyMap<string, ReadonlySet<string>>;
   pages: number;
-  selected?: Answer;
-  busy?: "listing" | "refreshing" | "reading" | "removing";
-  error?: string;
+  /** `refreshing` reads the pages shown again, and shows what it had until they are in. */
+  busy?: "listing" | "refreshing";
+  failed?: true;
+};
+/** What the person did to a row here. A removed one stays, to be put back. */
+export type SavedMark = {
+  state: "removing" | "removed" | "adding" | "kept" | "not-removed" | "not-added";
+  /** Its save, once it was put back: another one than the list read. */
+  saveId?: string;
 };
 
 export function savedViewer({ connection, discovery }: ClawtrateState) {
@@ -25,17 +31,20 @@ export function savedViewer({ connection, discovery }: ClawtrateState) {
   );
 }
 
-// Keep the words only while Search is idle on this connection. The opening read and each
-// press replace the pending view, so a late reply can't restore a previous selection.
-export function useSavedAnswers(state: ClawtrateState, idle: boolean) {
+/**
+ * The person's saved answers while `on`, newest first, read when asked for and kept nowhere else.
+ * Null while they aren't shown.
+ */
+export function useSavedAnswers(state: ClawtrateState, on: boolean) {
   const bridge = useBridge();
-  const { gatewayId, target, hello, canOperate, savedAnswers: deletion } = state.connection;
-  const show = idle && savedViewer(state);
+  const { gatewayId, target, hello, savedAnswers: deletion } = state.connection;
+  const show = on && savedViewer(state);
   const stamp = useMemo(
     () => (show ? { gatewayId, target, hello } : null),
     [show, gatewayId, target, hello],
   );
   const [view, setView] = useState<Saved | null>(null);
+  const [marks, setMarks] = useState<ReadonlyMap<string, SavedMark>>(new Map());
 
   const listed = useMemo(
     () =>
@@ -47,11 +56,16 @@ export function useSavedAnswers(state: ClawtrateState, idle: boolean) {
       ),
     [show, state.bots, state.tasksByBot],
   );
-  if (view && view.stamp !== stamp) setView(null);
+  if (stamp === null ? view !== null : view?.stamp !== stamp) {
+    setMarks(new Map());
+    setView(
+      stamp && { stamp, deletion, listed, answers: [], next: null, pages: 0, busy: "listing" },
+    );
+  }
   // Settled tasks have no row in the shell. Only a fresh read can rule out a deletion there.
   else if (
     view &&
-    ((view.deletion !== deletion && (view.busy === "listing" || view.busy === "refreshing")) ||
+    ((view.deletion !== deletion && view.busy) ||
       view.answers.some(({ botId, taskId }) => {
         const live = listed.get(botId)?.has(taskId);
         return (
@@ -59,149 +73,97 @@ export function useSavedAnswers(state: ClawtrateState, idle: boolean) {
         );
       }))
   ) {
-    setView({
-      stamp: view.stamp,
-      deletion,
-      listed,
-      answers: [],
-      next: null,
-      pages: view.pages,
-      busy: "refreshing",
-      ...(view.selected && { selected: view.selected }),
-    });
+    const { failed: _, ...rest } = view;
+    setView({ ...rest, deletion, listed, busy: "refreshing" });
   }
 
   useEffect(() => {
-    if (view?.busy !== "listing" && view?.busy !== "refreshing") return;
-    const { busy, selected, ...list } = view;
+    if (!view?.busy) return;
+    const { busy, ...list } = view;
+    const again = busy === "refreshing";
     let current = true;
     const readPages = async () => {
-      const answers = [...list.answers];
-      let next = list.next;
-      const wanted = busy === "refreshing" ? Math.max(1, list.pages) : 1;
-      let kept: Answer | undefined;
-      // A new save can push the open answer onto the next page. Look one page past
-      // the list, without scanning the rest of the person's saves for a deleted answer.
-      for (let i = 0; i < wanted || (i === wanted && selected && !kept); i++) {
+      const answers = again ? [] : [...list.answers];
+      let next = again ? null : list.next;
+      let read = 0;
+      do {
         const page = await bridge.invoke({
           type: "readSavedAnswers",
           stamp: list.stamp,
           ...(next && { after: next }),
         });
         if (!current) return;
-        if (selected && page.answers.some((answer) => answer.saveId === selected.saveId))
-          kept = selected;
-        if (i === wanted && !kept) break;
-        list.pages = busy === "refreshing" ? i + 1 : list.pages + 1;
-        // A private preview lives only in this list, outside the folded cards' cache.
+        read += 1;
         for (const answer of page.answers) {
           const line = wordsOf(answer.text) || answer.text.trim().split("\n", 1)[0]!.trim();
           answers.push({ ...answer, text: line });
         }
         next = page.next;
-        if (!next) break;
-      }
-      setView((now) =>
-        now === view ? { ...list, answers, next, ...(kept && { selected: kept }) } : now,
-      );
+      } while (again && next && read < list.pages);
+      if (again) setMarks(new Map());
+      const pages = again ? read : list.pages + read;
+      setView((now) => (now === view ? { ...list, answers, next, pages } : now));
     };
     void readPages().catch(() => {
-      const pages = busy === "listing" ? view.pages : 0;
-      if (current)
-        setView((now) =>
-          now === view ? { ...list, pages, error: "Couldn't load saved answers." } : now,
-        );
+      // What couldn't be read again may be gone: it isn't shown on.
+      const kept = again ? { ...list, answers: [], next: null, pages: 0 } : list;
+      if (current) setView((now) => (now === view ? { ...kept, failed: true } : now));
     });
     return () => {
       current = false;
     };
   }, [bridge, view]);
 
-  if (!stamp) return null;
-  if (view?.stamp !== stamp)
-    return {
-      open: () =>
-        setView({ stamp, deletion, listed, answers: [], next: null, pages: 0, busy: "listing" }),
-    };
-  const { answers, next, selected, pages } = view;
-  const list = { stamp, deletion, listed, pages, answers, next };
-  const read = (messageId?: string, more?: Answer) => {
-    if (view.busy === "removing") return;
-    if (!messageId) {
-      if (!view.busy) setView({ ...list, busy: "listing" });
-      return;
-    }
-    const pending: Saved = {
-      ...list,
-      busy: "reading",
-      ...(more && { selected: more }),
-    };
-    setView(pending);
-    const done = (change: Partial<Saved>) =>
-      setView((now) => (now === pending ? { ...list, ...change } : now));
-    void bridge
-      .invoke({
-        type: "readSavedAnswers",
-        stamp,
-        messageId,
-        ...(more && { offset: more.nextOffset }),
-      })
-      .then(
-        (page) => {
-          const answer = page.answers.find((each) => each.messageId === messageId);
-          if (answer && !more) done({ selected: answer });
-          else if (answer && more && answer.saveId === more.saveId)
-            done({ selected: { ...answer, text: more.text + answer.text } });
-          else if (answer) done({ error: "This answer was saved again. Open it to refresh." });
-          else
-            done({
-              answers: answers.filter((each) => each.messageId !== messageId),
-              error: "This answer is no longer saved here.",
-            });
-        },
-        () =>
-          done(
-            more
-              ? { selected: more, error: "Couldn't load more of this answer." }
-              : { error: "Couldn't load saved answers." },
-          ),
-      );
-  };
+  const more = useCallback(
+    () =>
+      setView((now) => {
+        if (!now || now.busy) return now;
+        const { failed: _, ...rest } = now;
+        return { ...rest, busy: "listing" };
+      }),
+    [],
+  );
 
-  const remove = () => {
-    if (!selected || view.busy) return;
-    const pending: Saved = { ...list, busy: "removing" };
-    setView(pending);
-    void bridge
-      .invoke({
-        type: "saveAnswer",
-        stamp,
-        messageId: selected.messageId,
-        saved: false,
-        saveId: selected.saveId,
-      })
-      .then(
-        () =>
-          setView((now) =>
-            now === pending
-              ? {
-                  ...list,
-                  answers: answers.filter((each) => each.messageId !== selected.messageId),
-                }
-              : now,
-          ),
-        () =>
-          setView((now) =>
-            now === pending
-              ? { ...list, error: "Couldn't remove this answer. Open it to refresh." }
-              : now,
-          ),
+  /** Takes away the person's own mark, or puts it back. The chat and its reply stay as they are. */
+  const mark = useCallback(
+    (answer: SavedAnswer, saved: boolean) => {
+      if (!stamp) return;
+      const { messageId } = answer;
+      const was = marks.get(messageId);
+      if (was?.state === "removing" || was?.state === "adding") return;
+      const pending: SavedMark = { state: saved ? "adding" : "removing" };
+      const set = (next: SavedMark) =>
+        setMarks((now) =>
+          now.get(messageId) === pending ? new Map(now).set(messageId, next) : now,
+        );
+      // The one done last stands last, for what is said of it.
+      setMarks((now) =>
+        new Map([...now].filter(([id]) => id !== messageId)).set(messageId, pending),
       );
-  };
-  return {
-    ...view,
-    read,
-    back: () => setView(list),
-    remove: canOperate ? remove : null,
-  };
+      const saveIdNow = async () => {
+        const page = await bridge.invoke({ type: "readSavedAnswers", stamp, messageId });
+        return page.answers.find((each) => each.messageId === messageId)?.saveId;
+      };
+      const change = async (): Promise<SavedMark> => {
+        if (saved) {
+          await bridge.invoke({ type: "saveAnswer", stamp, messageId, saved: true });
+          const saveId = await saveIdNow();
+          return saveId === undefined ? { state: "removed" } : { state: "kept", saveId };
+        }
+        // After a refusal it may have been saved again elsewhere: the next press goes by that save.
+        const saveId =
+          was?.state === "not-removed" ? await saveIdNow() : (was?.saveId ?? answer.saveId);
+        if (saveId !== undefined)
+          await bridge.invoke({ type: "saveAnswer", stamp, messageId, saved: false, saveId });
+        return { state: "removed" };
+      };
+      void change().then(set, () => set({ state: saved ? "not-added" : "not-removed" }));
+    },
+    [bridge, stamp, marks],
+  );
+
+  return useMemo(
+    () => (stamp && view?.stamp === stamp ? { ...view, marks, more, mark } : null),
+    [stamp, view, marks, more, mark],
+  );
 }
