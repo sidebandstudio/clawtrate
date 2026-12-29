@@ -11,8 +11,11 @@ import { ROUTINE_FILES, RUN_REVIEW as W } from "./words.ts";
 export type RunReview =
   | { status: "checking" }
   | { status: "failed"; error: string }
-  /** It can't be run from here, and why. Nothing of the routine is shown with it. */
-  | { status: "blocked"; why: string }
+  /**
+   * It can't be run from here, and why. Nothing of the routine is shown with it. `update`: until its
+   * computer is updated, whose new connection reads the routine again by itself.
+   */
+  | { status: "blocked"; why: string; update?: true }
   | { status: "ready"; routine: Routine; runGuard: string };
 
 /**
@@ -60,7 +63,9 @@ export function useRunReview(
   if (routine.textCut) return blocked(W.tooLong);
   // An engine that keeps routines' files gives guards too: both came in one release.
   if (!isRoutineRunGuard(routine.runGuard))
-    return blocked(connection.routineFiles ? W.noGuard : W.older(machineName(connection)));
+    return connection.routineFiles
+      ? blocked(W.noGuard)
+      : [{ status: "blocked", why: W.older(machineName(connection)), update: true }, again];
   return [{ status: "ready", routine, runGuard: routine.runGuard }, again];
 }
 
@@ -133,7 +138,7 @@ export function RunReviewCard({
               ? W.failed(review.error)
               : review.why}
         </p>
-        {review.status !== "checking" && (
+        {review.status !== "checking" && !(review.status === "blocked" && review.update) && (
           <button
             type="button"
             className="button"
