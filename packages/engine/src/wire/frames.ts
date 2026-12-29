@@ -149,6 +149,11 @@ export interface Message {
    */
   handed?: boolean;
   /**
+   * With `handed`, when that was: what came before it stands above the message, though it was
+   * written earlier when it waited first (#6307). Absent from an engine before it said so.
+   */
+  handedAt?: number;
+  /**
    * The bot whose agent sent it with `message_bot`, or the task's own bot for one it sent with
    * `message_task`; null for anyone else's.
    */
@@ -159,6 +164,13 @@ export interface Message {
    * from with `message_task`.
    */
   fromTask?: string;
+  /**
+   * On the answer to a person's message handed to another bot (`handedTo`): the message of
+   * `fromTask` its words begin at, for an app to open there. Absent on every other message, on the
+   * engine's own word in place of an answer, once that message is gone, and from an engine before
+   * it: nothing then says which message it was.
+   */
+  fromMessage?: string;
   /**
    * On a person's message handed from this task straight to another bot (`task.handTo`): that bot,
    * the task it started there, and, as the record has it when served, what has become of that task
@@ -4356,8 +4368,8 @@ export interface BotTeamMember {
 /** A bot team as the shell carries it to a client that follows it with `botTeams`. */
 export interface ShellBotTeam extends BotTeam {
   /**
-   * Its newest chat, a task of its lead's, that still has the lead, the bots and the route the team
-   * has now; null when there is none, and `botTeam.chat` opens one.
+   * The newest chat this person can write in with the team's current lead, bots and route.
+   * Null when there is none and `botTeam.chat` opens one.
    */
   chatId: string | null;
   /** A removed bot with its name, as the shell lists none that is removed. */
@@ -5443,6 +5455,11 @@ export type ServerFrame =
       items: WorkItem[];
       requests: AgentRequest[];
       earlier: boolean;
+      /**
+       * The person's own messages older than `messages` that still wait for their turn, in their
+       * order. Absent with none, and from an engine from before them.
+       */
+      waits?: Message[];
       /** The calls of the messages it carries, and any call on; absent from an engine before calls. */
       calls?: Call[];
       /** The connection was sent every event before it: the older messages it holds are as they were. */

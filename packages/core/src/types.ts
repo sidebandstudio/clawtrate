@@ -1233,6 +1233,11 @@ export type TranscriptItem = {
   id: string;
   role: "user" | "assistant" | "system";
   timestamp: number | null;
+  /**
+   * When the bot was given a person's message, later than it was written (`timestamp`): it stands
+   * among the rows by this (`standsAt`). Absent when the engine doesn't say.
+   */
+  wentAt?: number;
   blocks: TranscriptBlock[];
   model: string | null;
   /** The pictures the bot's messages of this item hand over, in their order. Absent when none. */
@@ -1473,9 +1478,10 @@ export type HandedTo = {
   end?: "failed" | "stopped" | "no-reply";
   /**
    * The first answer that came back to this task: a message from that bot, an item of its own here
-   * (`interSession`), so an app that draws no card for the hand-off still shows it.
+   * (`interSession`), so an app that draws no card for the hand-off still shows it. `theirId`: the
+   * message it begins at in that bot's own task (`taskKey`), absent where the engine doesn't say.
    */
-  answer?: { messageId: string; at: number };
+  answer?: { messageId: string; at: number; theirId?: string };
 };
 
 /**

@@ -28,13 +28,17 @@ const PNG = Buffer.from(
   "base64",
 );
 
-function withoutFileTurns(me: Peer, key: string) {
+function withoutFileTurns(me: Peer, key: string, places: Record<string, number> = {}) {
   const record = me.client.record(key)!;
   vi.spyOn(me.client, "record").mockReturnValue({
     ...record,
-    messages: record.messages.map((message) =>
-      message.file ? { ...message, turnId: null } : message,
-    ),
+    messages: record.messages
+      .map((message) => ({
+        ...message,
+        ...(message.file && { turnId: null }),
+        ordinal: places[message.text] ?? message.ordinal,
+      }))
+      .sort((a, b) => a.ordinal - b.ordinal),
   });
   return record;
 }
@@ -1060,10 +1064,21 @@ describe("routines on the engine", () => {
         conversation.items.flatMap((item) => item.pictures ?? []).map((picture) => picture.alt),
       ).toEqual(["garden.png"]);
     }
+    const sent = async () => {
+      const reply = await me.apply(read);
+      if (reply.status !== "kept") throw new Error("not kept");
+      return reply.items.flatMap((item) => [
+        ...(item.files ?? []).map((file) => file.name),
+        ...(item.pictures ?? []).map((picture) => picture.alt),
+      ]);
+    };
+    // The queued message stands where it began (#6307), so what is above it came from this run.
     withoutFileTurns(me, key);
-    const older = await me.apply(read);
-    if (older.status !== "kept") throw new Error("not kept");
-    expect(older.items.filter((item) => item.files || item.pictures)).toEqual([]);
+    expect(await sent()).toEqual(["AGENTS.md", "garden.png"]);
+    // From an engine before that, it stands where it was written, above the files: either could be.
+    vi.restoreAllMocks();
+    withoutFileTurns(me, key, { More: 2 });
+    expect(await sent()).toEqual([]);
   });
 
   it("leaves no task followed when a run's conversation is never read", async () => {

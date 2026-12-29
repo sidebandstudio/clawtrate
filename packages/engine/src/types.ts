@@ -229,6 +229,13 @@ export interface StateView
   tasksOnTheirOwn(botId: string): string[];
   messages(taskId: string): Message[];
   /**
+   * Whether the message is a person's own and something below it in its task is part of a turn
+   * already: a reply, or a message that has begun a turn or gone into one. As its own turn begins, or
+   * as it is told to the running one, it takes the task's next place. Never when another message
+   * would then stand first that says something else of what the task is, such as a routine's.
+   */
+  overtaken(messageId: string): boolean;
+  /**
    * The task's messages from here on: in one holding a conversation brought over, only what came
    * after the last line saying so.
    */
@@ -837,6 +844,8 @@ export interface Snapshot {
   requests: AgentRequest[];
   /** True when older messages were left out: `task.history` reads them. */
   earlier: boolean;
+  /** Of those left out, the person's own that still wait for their turn, in their order. */
+  waits?: Message[];
   /** The calls of its messages, those started among them, and any call on (`pageCalls`). */
   calls: Call[];
 }

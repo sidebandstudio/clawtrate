@@ -24,7 +24,11 @@ import { themePanel } from "./appearance/theme-panel.ts";
 import { keepShown, landOn } from "./reading-line.ts";
 import { canOperate, runsComputer } from "./access.ts";
 import { SetUpSuggested } from "./bots/BotProposal.tsx";
+import type { OpenTask } from "./cards/context.tsx";
+import { HANDED_WORDS } from "./cards/handed-words.ts";
 import { OpenTaskContext } from "./cards/index.ts";
+import { findHistory, searchEarlier } from "./find-history.ts";
+import { transcriptInSync } from "./live-flags.ts";
 import {
   useCallback,
   useEffect,
@@ -108,7 +112,7 @@ import { ShortcutList } from "./Shortcuts.tsx";
 import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
-import { setBotSettingsOpener } from "./bots/settings-request.ts";
+import { requestBotSettings, setBotSettingsOpener } from "./bots/settings-request.ts";
 import { setChatOpener, type ChatOpener } from "./memory/source-chat.ts";
 import { leaveTaskModelRequest, setTaskModelOpener } from "./task-model-request.ts";
 import { waitingLine, waitingMachine, workPlace } from "./bots/works-on-words.ts";
@@ -702,6 +706,11 @@ export function Shell({
     said: string;
     /** The words searched for, marked in the message. */
     term: string;
+    /**
+     * Another bot's answer, opened from its card: earlier pages of its chat are read until one holds
+     * it, and these words are shown when none does.
+     */
+    missing?: string;
   } | null>(null);
   /** The words typed when a result was opened: Search opens with them again over a chat, until closed. */
   const [searchTerm, setSearchTerm] = useState("");
@@ -1860,6 +1869,25 @@ export function Shell({
     },
     [scopeHere, selectTask],
   );
+  /** From a card: the task at its latest, or at the very message the card names. */
+  const openFromCard = useCallback<OpenTask>(
+    (id, key, answer) => {
+      if (answer === undefined) {
+        openLinked(id, key);
+        return setReveal(null);
+      }
+      const at = { key, messageId: answer.messageId, term: "" };
+      flushSync(() => {
+        openLinked(id, key);
+        setLanded({ ...at, shown: false });
+        setReveal({ ...at, said: HANDED_WORDS.shown, missing: HANDED_WORDS.notThere });
+      });
+      // The card goes with its chat: this one takes focus in the press, as a search result's does.
+      const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
+      if (canFocus(shown)) shown.focus({ preventScroll: true });
+    },
+    [openLinked],
+  );
   const [, setNoticesChosen] = useState(0);
   const chatAsked = useRef<boolean | "from-larger">(false);
   const heldLink = useHeldChatLink();
@@ -2135,7 +2163,8 @@ export function Shell({
   const openFromSearch = useCallback(
     (target: SearchTarget, term = "", pressed = true) => {
       // A setting is no list of results to go back to: the next search starts empty.
-      setSearchTerm(target.kind === "setting" || target.kind === "zoom-shortcuts" ? "" : term);
+      const setting = ["setting", "bot-model", "zoom-shortcuts"].includes(target.kind);
+      setSearchTerm(setting ? "" : term);
       if (target.kind === "zoom-shortcuts") {
         // Focus goes back first: the list gives it back there as it closes.
         closePalette(true);
@@ -2157,6 +2186,13 @@ export function Shell({
       if (target.kind === "setting") {
         closePalette(false);
         onOpenSettings(target.section, false, target.row ?? null);
+        return;
+      }
+      if (target.kind === "bot-model") {
+        closePalette(false);
+        if (settingsShown) closeSettingsNow.current?.();
+        choose();
+        requestBotSettings(target.botId, "model");
         return;
       }
       if (target.kind === "bring-over") {
@@ -2320,7 +2356,41 @@ export function Shell({
       }),
     [],
   );
-  const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
+  // An answer opened from its card can be further back than its chat has loaded: the pages before are
+  // read, one at a time, until one holds it. Only its id finds it, never its words.
+  const unloaded =
+    reveal?.missing !== undefined &&
+    reveal.key === taskKey &&
+    transcript?.status === "ready" &&
+    itemOf(transcript, reveal.messageId) === undefined
+      ? reveal
+      : null;
+  // What was kept of the chat from before can lack it: only what the engine has answered since counts.
+  const further =
+    unloaded &&
+    findHistory(
+      unloaded.key,
+      transcript,
+      state.connection.status === "connected" && transcriptInSync(state.connection, transcript),
+    );
+  const firstLoaded = transcript?.items[0]?.id;
+  const showNotice = themeNotice.show;
+  useEffect(() => {
+    // Offline, or not read again yet, it waits.
+    if (unloaded === null || further === "unavailable") return;
+    const notThere = () => {
+      setReveal(null);
+      setLanded(null);
+      showNotice({ text: unloaded.missing!, tone: "info" });
+    };
+    if (further !== "searching") return notThere();
+    return searchEarlier(() => bridge.send({ type: "loadEarlier", key: unloaded.key }), notThere);
+  }, [unloaded, further, firstLoaded, bridge, showNotice]);
+  const revealReady =
+    reveal !== null &&
+    unloaded === null &&
+    reveal.key === taskKey &&
+    transcript?.status === "ready";
   const [commandsShown] = useShowCommands();
   /** The open task's transcript as of the last render: what a reveal's frames read its items from. */
   const shownTranscript = useRef(transcript);
@@ -2362,6 +2432,7 @@ export function Shell({
           // Not drawn, or never on screen: no ring, and the chat as it opened.
           setReveal(null);
           setLanded((now) => (now?.messageId === reveal.messageId ? null : now));
+          if (reveal.missing !== undefined) showNotice({ text: reveal.missing, tone: "info" });
         }
         return;
       }
@@ -2395,7 +2466,7 @@ export function Shell({
     };
     raf = requestAnimationFrame(find);
     return () => cancelAnimationFrame(raf);
-  }, [revealReady, reveal, stillOnMachine, sayInChat]);
+  }, [revealReady, reveal, stillOnMachine, sayInChat, showNotice]);
 
   // The mark stays while its chat is the one shown: another chat, Routines, Settings or the list
   // opened after it ends it, and coming back shows none.
@@ -2403,7 +2474,11 @@ export function Shell({
     if (!landed || taskKey === null) return;
     if (landed.key === taskKey && chatShown) {
       if (!landed.shown) setLanded({ ...landed, shown: true });
-    } else if (landed.shown) setLanded(null);
+    } else if (landed.shown) {
+      setLanded(null);
+      // An answer still being looked for no longer is: coming back opens the chat where it was left.
+      setReveal(null);
+    }
   }, [landed, taskKey, chatShown]);
   // The ring goes with the mark, and with an item the record no longer holds; nothing restores it.
   const ringed = landed !== null && landed.key === taskKey ? landed.messageId : null;
@@ -2419,7 +2494,8 @@ export function Shell({
   // once that one is ringed, and again as a message is kept or a reply starts or ends, never on
   // each word of a reply still arriving.
   const [mention, setMention] = useState<ReturnType<typeof newerMention>>(null);
-  const foundTerm = ringed !== null && landed ? landed.term : null;
+  // An answer opened from its card was not searched for: there are no words to find again.
+  const foundTerm = ringed !== null && landed?.term ? landed.term : null;
   const revealing = reveal !== null;
   const messagesKept = useMemo(
     () =>
@@ -3256,7 +3332,7 @@ export function Shell({
                   onFailed={onConversationFailed}
                   {...(onePane ? { back: { label: "Back to tasks", onClick: backToList } } : {})}
                 >
-                  <OpenTaskContext.Provider value={openLinked}>
+                  <OpenTaskContext.Provider value={openFromCard}>
                     <SetUpSuggested.Provider
                       value={interactive && makesHere ? setUpSuggested : null}
                     >
@@ -3486,6 +3562,7 @@ export function Shell({
             themesFirst={palette === "themes"}
             // Over Settings a search is for a setting, not back to what a chat was found by.
             term={palette === "search" && !settingsShown ? searchTerm : ""}
+            bot={bot?.id ?? null}
             state={state}
             mac={mac}
             onOpen={openFromSearch}

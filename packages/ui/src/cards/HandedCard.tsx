@@ -87,7 +87,9 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
   const canOpen = task !== undefined && env.openTask !== null;
   const openTheirs = (from: Element) => {
     rememberReturn(env.taskKey, env.bot?.id ?? null, domId, from);
-    env.openTask!(to.id, handed.taskKey);
+    // At the answer itself, whatever that bot did in the task since.
+    const theirs = handed.answer?.theirId;
+    env.openTask!(to.id, handed.taskKey, theirs === undefined ? undefined : { messageId: theirs });
   };
   const openButton = canOpen && (
     <button

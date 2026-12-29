@@ -842,3 +842,25 @@ it("#4626: while a bot waits for the person, the Mac's menu says so and keeps St
     { label: "Stop computer use", click: stop },
   ]);
 });
+
+it("#7301: Quit asks about entries held only in memory, even with no bot running", () => {
+  expect(quitAsk(null, null, false, undefined, 1)?.dialog).toEqual({
+    message: "Quit and lose 1 unsaved app entry?",
+    buttons: ["Keep working", "Quit anyway", "Cancel"],
+  });
+  expect(quitAsk(engine({ Otto: ["running"] }), null, false, undefined, 2)?.dialog).toMatchObject({
+    message: "Otto is still working. Quit and stop it?",
+    detail: "Quitting now will lose 2 unsaved app entries.",
+  });
+  expect(quitAsk(null, null, false, undefined, 0)).toBeNull();
+  // Words and an entry together are one question, and none of them goes unsaid.
+  const words = new Map([["t1", "Ada's main task"]]);
+  expect(quitAsk(null, null, false, words, 1)).toMatchObject({
+    loses: ["t1"],
+    entries: 1,
+    dialog: {
+      message: "Some of your words can't be kept. Quit and lose them?",
+      detail: "They're in Ada's main task. Quitting now will lose 1 unsaved app entry.",
+    },
+  });
+});

@@ -606,7 +606,14 @@ export function useProvidersSection({
     });
     const moves =
       to && (running.length > 0 ? W.newWorkTo : W.movesTo)(on, providerName(to, accounts.accounts));
-    const becomes = [...running, ...(moves ? [moves] : [])];
+    const isOut =
+      to !== undefined &&
+      (signedOut(to) ||
+        (to.ownSignIn === "not-signed-in" && to.ownSignedOutBecause !== "unreachable"));
+    const waits =
+      isOut &&
+      W.waitsForSignIn(providerName(to, accounts.accounts), running.length > 0 || on.length === 1);
+    const becomes = [...running, ...(moves ? [moves] : []), ...(waits ? [waits] : [])];
     const remove = async () => {
       const shownOn = accounts.readOn ?? shownStamp(connection);
       const mine = (removals.current += 1);

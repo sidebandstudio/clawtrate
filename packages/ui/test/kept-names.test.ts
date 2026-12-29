@@ -24,6 +24,7 @@ const writes = sources.flatMap(({ file, code }) =>
 
 const COPIED = [
   "apps/open-apps.ts storage().setItem(key",
+  "apps/entry-copy.ts localStorage.setItem(name",
   "Composer.tsx localStorage.setItem(key",
   "bots/BotKnowledge.tsx usePageDraft(DRAFT",
   "bots/BotSkills.tsx usePageDraft(SKILL_DRAFT",

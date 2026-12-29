@@ -4187,6 +4187,16 @@ function rowIdempotencyKey(message: RawRecord): string | null {
 }
 
 /**
+ * The time an item stands at among the rows: its own, but for a person's message the bot was given
+ * later, which stands below what came while it waited (#6307). Null for an item with no time.
+ */
+export const standsAt = ({
+  timestamp,
+  wentAt,
+}: Pick<TranscriptItem, "timestamp" | "wentAt">): number | null =>
+  timestamp === null ? null : (wentAt ?? timestamp);
+
+/**
  * Whether a row key names a message this client kept pictures of, to find that copy
  * (`readSentPicture`): its own id, bare or with `:user` after it, or, for a message that isn't a
  * steer, `:user` after the run id its send's answer named. This is a lookup of the client's own

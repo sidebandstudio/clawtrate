@@ -27,6 +27,7 @@ import {
   type Message,
   type ServerFrame,
   type StoredEvent,
+  type Turn,
   type WorkItem,
 } from "@clawtrate/engine/wire";
 import {
@@ -3389,6 +3390,24 @@ describe("a task a bot started with start_task", () => {
       expect(earlierFrom(met)).toBe("hidden");
       // A message with nothing passed over above it takes no line with it.
       expect(applyEvents(both, [gone("m3")]).skipped).toBe(both.skipped);
+    });
+
+    it("#6307: a waiting message that moves to where it ran leaves the line for messages too large to show in its place", () => {
+      const all = record([message("m1", 5), message("m2", 6), message("m3", 7)]);
+      const waits = { id: "u9", messageId: "m1", status: "queued" } as Turn;
+      const skipped = [{ below: "m1", from: "large", tooLarge: true as const }];
+      const held = { ...all, turns: [waits], skipped };
+      const moves = [
+        event("turn.began", { turnId: "u9", handed: true, ordinal: 8 }),
+        event("message.steered", { messageId: "m1", turnId: "u1", queuedTurnId: "u9", ordinal: 8 }),
+      ];
+      for (const moved of moves) {
+        const now = applyEvents(held, [moved]);
+        expect(now.messages.map(({ id }) => id)).toEqual(["m2", "m3", "m1"]);
+        expect(now.skipped).toEqual([{ ...skipped[0], below: "m2" }]);
+        // The page before is still read from what was passed over.
+        expect(earlierFrom(now)).toBe("large");
+      }
     });
 
     it("F-565: never waits in the person's outbox while its turn is queued", () => {

@@ -10,4 +10,8 @@ export const HANDED_WORDS = {
   stopped: (bot: string) => `${bot}'s run for this message was stopped before it replied.`,
   noReply: (bot: string) => `${bot}'s run finished without a reply.`,
   open: (bot: string) => `Open in ${bot}`,
+  /** Said once that bot's task shows the answer. */
+  shown: "Showing the answer",
+  /** Shown when that task has it no more, or further back than the app keeps. */
+  notThere: "That answer can't be shown here. This task is open at its latest message.",
 } as const;

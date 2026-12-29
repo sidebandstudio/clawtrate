@@ -422,6 +422,7 @@ let committedPage: {
   computerKeys: boolean;
   /** What a restart would lose of it: no update installs by itself (`IdleFacts.unsent`). */
   unsent: boolean | number;
+  entries?: number;
   /** The words of it that a quit loses, by the keys the page holds them under (`lostWords`). */
   lost: string[];
 } | null = null;
@@ -459,7 +460,10 @@ function trackPage(contents: WebContents): void {
   });
   contents.on("render-process-gone", () => {
     // What only it held has gone with it: a quit asks nothing about that.
-    if (committedPage?.contents === contents) committedPage.lost = [];
+    if (committedPage?.contents === contents) {
+      committedPage.lost = [];
+      committedPage.entries = 0;
+    }
     gone();
   });
   contents.on("destroyed", gone);
@@ -2222,8 +2226,10 @@ async function startInterface(): Promise<void> {
   ipcMain.on("clawtrate:app-setting:answer", (event, id: unknown, answer: unknown) => {
     if (fromAppPage(event)) pageSettingsHere.answered(id, answer);
   });
-  ipcMain.on("clawtrate:unsent", (event, unsent: unknown, lost: unknown) => {
+  ipcMain.on("clawtrate:unsent", (event, unsent: unknown, lost: unknown, entries: unknown) => {
     if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;
+    committedPage.entries =
+      typeof entries === "number" && Number.isSafeInteger(entries) && entries > 0 ? entries : 0;
     committedPage.unsent = typeof unsent === "number" ? unsent : unsent === true;
     committedPage.lost = Array.isArray(lost) ? lost.filter((key) => typeof key === "string") : [];
   });
@@ -2568,6 +2574,7 @@ const askQuit = quitAsker({
     own: thisMac?.state ?? null,
     background: inBackground(),
     lost: lostWords(pageHere()?.lost ?? [], engine?.client.state ?? null),
+    entries: pageHere()?.entries ?? 0,
   }),
   show: showQuit,
   caughtUp: () => {

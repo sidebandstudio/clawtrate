@@ -13,6 +13,7 @@ import {
   type BotWeek,
   type GatewayAccount,
   type LimitWindow,
+  type Task,
   type UsageGrouping,
   type UsageHistory,
   type UsageRange,
@@ -1433,7 +1434,10 @@ function WhatUsed({
   }, [bridge, key]);
   const held = answer?.key === key ? answer : null;
   const known = state.accounts.accounts;
-  const tasks = Object.values(state.tasksByBot).flat();
+  // By its key, so that naming each of the bot's tasks doesn't go through all of them again.
+  const tasks = new Map<string, Task>();
+  for (const task of Object.values(state.tasksByBot).flat())
+    if (task && !tasks.has(task.key)) tasks.set(task.key, task);
   const cards =
     held?.counts &&
     planCards(
@@ -1450,7 +1454,7 @@ function WhatUsed({
         bot: () => bot.name,
         routine: (id) => state.routines.routines.find((each) => each.id === id)?.name ?? null,
         task: (id) => {
-          const task = tasks.find((each) => each?.key === id);
+          const task = tasks.get(id);
           return task ? railTaskTitle(task) : null;
         },
         machine: (id) => state.workMachines?.find((each) => each.id === id)?.name ?? null,

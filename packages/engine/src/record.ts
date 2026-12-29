@@ -373,13 +373,17 @@ export class EngineRecord {
     return transaction(db, read, "DEFERRED");
   }
 
-  /** `at`, the time now, leaves out a usage limit whose reset has passed. */
-  shell(at = Date.now(), computer = false, apps = false): Shell {
+  /**
+   * `at`, the time now, leaves out a usage limit whose reset has passed. With several people,
+   * `teamChats` takes the matching chats for each team so the server can pick each person's.
+   */
+  shell(at = Date.now(), computer = false, apps = false, teamChats?: Map<string, string[]>): Shell {
+    const state = this.#state(this.#db);
     return transaction(
       this.#db,
       () => ({
         sequence: log.headSequence(this.#db),
-        tasks: withTeamChats(this.#db, this.#state(this.#db), shellTasks(this.#db, computer)),
+        tasks: withTeamChats(this.#db, state, shellTasks(this.#db, computer)),
         bots: withLastUse(
           this.#db,
           withArchivedTasks(
@@ -402,7 +406,7 @@ export class EngineRecord {
             computer,
           ),
         ),
-        botTeams: shellBotTeams(this.#db),
+        botTeams: shellBotTeams(this.#db, teamChats && state.team() ? teamChats : undefined),
         ...(apps && { apps: shellApps(this.#db) }),
         ...shellImport(this.#db),
         connections: shellConnections(this.#db),

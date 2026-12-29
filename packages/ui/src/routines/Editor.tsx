@@ -42,6 +42,7 @@ import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog, focusInside } from "../bots/Dialog.tsx";
 import { Note, Select } from "../bots/parts.tsx";
+import { RoutineModel } from "../bots/BotsModel.tsx";
 import {
   draftOf,
   AT_A_TIME,
@@ -1410,6 +1411,14 @@ export function Editor({
                 </div>
               )}
             </div>
+            {engine && bot && (
+              <RoutineModel
+                key={bot.id}
+                state={state}
+                bot={bot}
+                taskKey={draft.target === "isolated" ? undefined : kept?.sharedSessionKey}
+              />
+            )}
             <Field id="e-text" label="Instructions" error={errors.text}>
               <textarea
                 className="input"

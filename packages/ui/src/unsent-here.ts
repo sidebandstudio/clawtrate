@@ -7,6 +7,7 @@
 // itself, as all added files do.
 
 import { useSyncExternalStore } from "react";
+import { atRisk, onEntryCopy } from "./apps/entry-copy.ts";
 import { onUnkept, unkeptDrafts } from "./kept-drafts.ts";
 import { heldQuoteCount, onQuotes, quotePlaces } from "./quotes.ts";
 import { followTyped } from "./typed-words.ts";
@@ -156,7 +157,7 @@ const holdsAny = () =>
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  const stops = [onQuotes(listener), onUnkept(listener)];
+  const stops = [onQuotes(listener), onUnkept(listener), onEntryCopy(listener)];
   return () => {
     listeners.delete(listener);
     for (const stop of stops) stop();
@@ -193,23 +194,28 @@ const HOUR_MS = 60 * 60_000;
  * Tells what a restart would lose now, then each change: `true` while files, passages, a recording
  * or words the browser's storage didn't take wait to be sent; else the hour words were last typed
  * in a field of the page `doc` that keeps them nowhere, in epoch ms; else false. With it, the keys
- * of the words that couldn't be kept (`lostHere`): a quit asks about those (#6988).
+ * of the words that couldn't be kept (`lostHere`) and how many app entries: a quit asks about those
+ * (#6988, #7301).
  */
 export function followUnsent(
-  tell: (unsent: boolean | number, lost: readonly string[]) => void,
+  tell: (unsent: boolean | number, lost: readonly string[], entries: number) => void,
   doc: Document | undefined = globalThis.document,
 ): () => void {
   let told: boolean | number | undefined;
   let toldLost = "";
+  let toldEntries = 0;
   const typed = doc && followTyped(doc, () => look());
   const look = () => {
     const unkept = [...unkeptDrafts()].flatMap(([key, at]) => (reachable(key) ? [at] : []));
     const since = Math.max(typed?.since() ?? 0, ...words.values(), ...unkept);
     const lost = lostHere();
-    const unsent = holdsAny() || since === Infinity || (since > 0 && since - (since % HOUR_MS));
-    if (unsent === told && toldLost === lost.join("\n")) return;
+    const entries = atRisk();
+    const unsent =
+      entries > 0 || holdsAny() || since === Infinity || (since > 0 && since - (since % HOUR_MS));
+    if (unsent === told && toldLost === lost.join("\n") && toldEntries === entries) return;
     toldLost = lost.join("\n");
-    tell((told = unsent), lost);
+    toldEntries = entries;
+    tell((told = unsent), lost, entries);
   };
   look();
   const stop = subscribe(look);

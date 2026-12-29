@@ -1,7 +1,9 @@
+import { dropEntry, extraEntries } from "./apps/entry-copy.ts";
+
 // Drafts are the person's unsent words: kept per gateway and task for this
 // viewer, in memory and, where the browser allows it, across reloads.
 const drafts = new Map<string, string>();
-type Kept = {
+export type Kept = {
   readonly length: number;
   key(at: number): string | null;
   getItem(key: string): string | null;
@@ -440,6 +442,7 @@ export function forgetWords(engineId: string | null, taskKey?: string): void {
 /** The entries waiting for that app, or for any app of an engine that was removed, go for good. */
 export function forgetAppWrites(engineId: string, appId?: string): void {
   const start = `clawtrate.app-writes.${engineId}.${appId === undefined ? "" : `${appId}:`}`;
+  for (const [name] of extraEntries()) if (name.startsWith(start)) dropEntry(name);
   try {
     const local = storage();
     const keys = Array.from({ length: local.length }, (_, i) => local.key(i));
