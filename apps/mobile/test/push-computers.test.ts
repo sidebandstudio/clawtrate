@@ -399,3 +399,24 @@ it("#108: replacing a pairing detaches its token listener and keeps shared names
   expect(forgetNames).not.toHaveBeenCalled();
   expect(call).not.toHaveBeenCalled();
 });
+
+it("#108: a computer paired after the start token arrived gets its current address", async () => {
+  const { host, emit, store } = widgetPhone();
+  emit({ apnsToken: "b1" });
+  emit({ apnsToken: "c3" });
+  const call = vi.fn(async () => null);
+  Object.assign(store.get().connection, { gatewayId: "second", pushActivities: true });
+  const other = createPush(
+    host,
+    { call, store, onShell: () => () => {} },
+    { get: () => "on", set: () => {} },
+    "second",
+  );
+  other.connected();
+  await vi.waitFor(() =>
+    expect(call).toHaveBeenCalledWith(
+      "device.push.set",
+      expect.objectContaining({ activityStart: "activity-start" }),
+    ),
+  );
+});

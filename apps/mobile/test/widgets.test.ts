@@ -46,7 +46,7 @@ it("#7457: a widget opens its own task through the notification route", () => {
   expect(widgetTap("file:///garden.json")).toBeNull();
 });
 
-function setup() {
+function setup(notifications = () => true) {
   vi.useFakeTimers();
   const task = { botId: "fern", key: "garden", updatedAt: NOW, status: "running" };
   const store = createStore({
@@ -64,13 +64,14 @@ function setup() {
     faces: vi.fn(),
     widgetToken: vi.fn(),
     widgetPush: vi.fn(),
+    storedEngines: () => [],
     forget: vi.fn(),
     reload: vi.fn(),
     addListener: vi.fn(),
   };
   const ended = vi.fn(() => false);
   const shellSequence = vi.fn(() => 42);
-  followWidgets({ store, shellSequence }, phone, ended);
+  followWidgets({ store, shellSequence }, phone, ended, notifications);
   const update = async (status: string, widgets: unknown[] = []) => {
     task.status = status;
     store.set({ ...store.get(), widgets } as ClawtrateState);
@@ -214,4 +215,15 @@ it("#7457: a new connection restores both records once, even if they match the l
   expect(phone.keep).toHaveBeenCalledTimes(2);
   expect(phone.working).toHaveBeenCalledTimes(2);
   expect(JSON.parse(phone.working.mock.calls[1]![1]).sequence).toBe(57);
+});
+
+it("#108: switching notifications off lets a Live Activity finish but starts no more", async () => {
+  let on = true;
+  const { phone, update } = setup(() => on);
+  await update("running");
+  on = false;
+  await update("done");
+  await update("running");
+  expect(phone.activity.mock.calls.map((call) => call[4])).toEqual(["working", "done"]);
+  expect(JSON.parse(phone.working.mock.calls.at(-1)![1]).items).toHaveLength(1);
 });

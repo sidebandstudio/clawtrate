@@ -1188,15 +1188,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ? { value: null }
         : { refused: "That Live Activity can't be updated." };
     },
-    "device.push.set"(payload, caller) {
-      const answered = ownDeviceCalls["device.push.set"]!(payload, caller);
-      if ("value" in answered && caller.deviceId && !payload.activityStart)
-        screens?.forgetActivities(caller.deviceId);
-      return answered;
-    },
     "device.push.clear"(payload, caller) {
       const answered = ownDeviceCalls["device.push.clear"]!(payload, caller);
-      if ("value" in answered && caller.deviceId) screens?.forget(caller.deviceId);
+      if ("value" in answered && caller.deviceId) screens?.forgetWidgets(caller.deviceId);
       return answered;
     },
     "device.rename"(payload, caller) {

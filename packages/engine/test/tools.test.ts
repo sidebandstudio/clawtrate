@@ -520,6 +520,13 @@ describe("tools for agents", () => {
     },
   );
 
+  it("#7457: a bot without a paired iPhone that shows widgets gets no widget tools", async () => {
+    const e = await engine();
+    const { token } = await e.working();
+    const { mcp } = await e.client(token);
+    expect((await mcp.listTools()).tools.filter(({ name }) => name.includes("widget"))).toEqual([]);
+  });
+
   it("F-141 keeps computer use out of an ordinary launch", async () => {
     const e = await engine();
     const { token } = await e.working();

@@ -148,6 +148,10 @@ private extension ShownBlock {
 }
 
 struct Kept: Decodable {
+  static func inflate(_ data: Data) throws -> Data {
+    try (data as NSData).decompressed(using: .zlib) as Data
+  }
+
   static func envelopes(_ body: Data) -> [String] {
     // The sender keeps up to four computers, each with 64 KiB of base64url text.
     guard body.count <= 4 * 66000,
@@ -159,15 +163,19 @@ struct Kept: Decodable {
 
   struct List: Decodable {
     let engineId: String?
+    let startedAt: Double?
     let sequence: Int?
     let widgets: [Kept]
     let working: [Working.Item]?
 
     func updatedBoard(_ data: Data?, at date: Date) -> Data? {
       guard let working, let sequence, let data,
-        var board = try? JSONDecoder().decode(Working.self, from: data),
-        sequence >= (board.sequence ?? 0)
+        var board = try? JSONDecoder().decode(Working.self, from: data)
       else { return nil }
+      // A restored engine can start with a shorter record than the phone has seen.
+      if let old = board.startedAt, (startedAt ?? 0) < old { return nil }
+      if sequence < (board.sequence ?? 0), (startedAt ?? 0) <= (board.startedAt ?? board.asOf ?? 0) { return nil }
+      board.startedAt = startedAt
       board.sequence = sequence
       board.items = working
       board.asOf = date.timeIntervalSince1970 * 1000
@@ -186,6 +194,7 @@ struct Working: Codable {
     let since: Double
   }
 
+  var startedAt: Double?
   var sequence: Int?
   var asOf: Double?
   var names: [String: String] = [:]
@@ -193,6 +202,8 @@ struct Working: Codable {
   var owners: [String: String] = [:]
   var idle: String?
   var items: [Item] = []
+
+  var expires: Date? { confirmed?.addingTimeInterval(3600) }
 
   var confirmed: Date? {
     asOf.map { Date(timeIntervalSince1970: $0 / 1000) }

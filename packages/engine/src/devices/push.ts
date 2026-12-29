@@ -216,6 +216,7 @@ export interface PushChoices {
   activityStart?: string;
   // Engine only. The phone can supply an address for one turn through device.activity.set.
   activities?: KeptActivity[];
+  widgetSentAt?: number;
   /** As the desktop's `QuietHours`: `on: false` is none at all. */
   quiet?: { on?: boolean; from: PushClockTime; to: PushClockTime; timeZone: string };
   /** Kinds the device wants none of, whatever the bot or task. */

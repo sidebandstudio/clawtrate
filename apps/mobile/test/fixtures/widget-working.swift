@@ -33,3 +33,12 @@ let finished = try snapshot(#","working":[]"#)
 let quiet = try decoder.decode(Working.self, from: finished.updatedBoard(saved, at: date)!)
 precondition(quiet.items.isEmpty)
 print("Updated, kept names, ended")
+
+let compressed = Data(base64Encoded: "q1ZKzUvPzEv1TFGyUsrIz01V0lEqLkksKklNcSxRsjIyMDAACqQWlqbmJacqWRnrKJVnpqSnlhQrWUXHAjn5RdmZeekgTi0A")!
+let restored = try decoder.decode(Kept.List.self, from: Kept.inflate(compressed))
+let reset = restored.updatedBoard(saved, at: date)!
+let previous = try snapshot(#","startedAt":1000,"working":[]"#, sequence: 50)
+precondition(previous.updatedBoard(reset, at: date) == nil)
+let delayed = try snapshot(#","startedAt":2000,"working":[]"#, sequence: 2)
+precondition(delayed.updatedBoard(reset, at: date) == nil)
+precondition(changed.expires == date.addingTimeInterval(3600))
