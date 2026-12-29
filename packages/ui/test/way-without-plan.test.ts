@@ -188,6 +188,17 @@ describe("who sees the way on without a paid plan", () => {
     expect((await card({ run: { error: other } })).offered()).toBe(true);
   });
 
+  it("#7963: a failure on another computer never borrows the Claude plan here after a move home", async () => {
+    const error = { kind: "other" as const, message: "No.", subscription: "claude" };
+    const at = await card({
+      run: { failedOn: "air", error },
+      others: [[account("codex"), agent("codex")]],
+    });
+    expect(at.offered()).toBe(false);
+    expect(at.text()).not.toContain(NO_PLAN_WORDS.line);
+    expect(at.buttons()).not.toContain("Use Codex instead");
+  });
+
   it("#7464: without an alternative, the card explains the missing plan and offers Check again and Try again", async () => {
     for (const state of ["needs-plan", "ready"] as const) {
       const at = await card({ others: [], look: { state } });

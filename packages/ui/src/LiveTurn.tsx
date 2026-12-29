@@ -20,7 +20,7 @@ import {
   usedUpOf,
 } from "./bots/runs-on-words.ts";
 import { canChangeBots } from "./bots/line-words.ts";
-import { modelsOf } from "./bots/words.ts";
+import { ENGINE_AGENT_NAMES, modelsOf } from "./bots/words.ts";
 import { useRetryUpdate } from "./bots/retry-update.tsx";
 import { shouldRetryAsRun, retryPlace, retryTarget } from "./bots/retry-target.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
@@ -987,8 +987,15 @@ function RunEndingCard({
       ? ranOn(run, accounts.accounts)
       : undefined;
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  // One whose program was missing or signed out on another computer names that one.
-  const there = run.error?.worksOn;
+  const there = run.failedOn ?? run.error?.worksOn;
+  // Another computer runs only its program's default sign-in. Its subscription id names
+  // the program, even if the bot now uses another one and this computer has no such account.
+  const runSubscription = run.error?.subscription;
+  const remoteAgent =
+    there !== undefined && runSubscription && Object.hasOwn(ENGINE_AGENT_NAMES, runSubscription)
+      ? runSubscription
+      : undefined;
+  const remoteName = remoteAgent && ENGINE_AGENT_NAMES[remoteAgent];
   const ranAt =
     there === undefined ? connection?.computer : ranOnComputer(programs.workMachines, there);
   const error = turnErrorOf(
@@ -1002,15 +1009,18 @@ function RunEndingCard({
   // A turn the engine's agent wouldn't run on its model, effort or speed: the model it asked for by
   // the name its agent gives it, else the engine's words, and its program's own under Details.
   const refused = connection?.engine === true && run.error?.kind === "model-refused";
+  const modelAgent = remoteAgent ?? binding?.provider;
   const refusedModel =
     refused && run.error?.choice !== undefined
       ? (modelsOf(
           withModelsOf(
             accounts,
-            ranOn(run, accounts.accounts)?.id ?? binding?.account,
-            modelsThere(programs.workMachines, there, binding?.provider),
+            there === undefined
+              ? (ranOn(run, accounts.accounts)?.id ?? binding?.account)
+              : undefined,
+            modelsThere(programs.workMachines, there, modelAgent),
           ),
-          binding?.provider ?? "",
+          modelAgent ?? "",
         ).find((m) => m.id === run.error?.choice)?.name ?? run.error.choice)
       : null;
   const { notRun, repeated, cause, title, reason, resentAway, ...planned } = refused
@@ -1298,7 +1308,7 @@ function RunEndingCard({
     return (
       <div className="card fr-notice" data-testid="agent-missing" data-run={run.id}>
         <p className="fr-name">
-          {previous ? agentName(previous) : "The agent program"} was missing on{" "}
+          {previous ? agentName(previous) : (remoteName ?? "The agent program")} was missing on{" "}
           {ranAt ?? "this computer"} when this run started.
         </p>
         {current && (
@@ -1325,7 +1335,9 @@ function RunEndingCard({
     const where = ranAt ?? "this computer";
     // A sign-in is one subscription's: named as Settings names it, for the one the run ran on.
     const ran = missing || there !== undefined ? undefined : ranOn(run, accounts.accounts);
-    const name = ran ? providerName(ran, accounts.accounts) : AGENT_FACTS[agent].name;
+    const name = ran
+      ? providerName(ran, accounts.accounts)
+      : (remoteName ?? AGENT_FACTS[agent].name);
     // Ready only by a look that ended after the turn did: an earlier one said ready before it failed.
     const look = programs.engineAgents?.find((each) => each.agent === agent);
     const plan =

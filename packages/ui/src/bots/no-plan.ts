@@ -30,8 +30,8 @@ export function ranWithoutPlan(
 ): GatewayAccount | undefined {
   const { error, endedAt } = run;
   if (connection.engine !== true || endedAt === null || error === null) return undefined;
-  // One on another computer, and one that Clawtrate ended itself with its own way on, say their own.
-  if (error.worksOn !== undefined || error.rules || error.detail !== undefined) return undefined;
+  // Clawtrate already gave a way on for a run it ended itself.
+  if (error.rules || error.detail !== undefined) return undefined;
   if (error.kind !== "not-signed-in" && error.kind !== "other") return undefined;
   if (didAnything(run, replied)) return undefined;
   const account = ranOn(run, accounts.accounts);
