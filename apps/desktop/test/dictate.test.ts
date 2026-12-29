@@ -694,6 +694,32 @@ describe("the Dictate window", () => {
     expect(off.speech.choice!.on()).toBe(false);
   });
 
+  it("#7227: a window that stops responding releases the microphone and gets its words on return", () => {
+    const { win, start, helpers, reports, event, host } = windowCheck();
+    const pending: (() => void)[] = [];
+    const reply = event.reply;
+    event.reply = (...args) => {
+      pending.push(() => reply(...args));
+      return true;
+    };
+    start();
+    const child = helpers[0]!;
+    child.say(ready);
+    child.say({ words: "Draft" });
+    win.emit("unresponsive");
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(host.on()).toBe(false);
+    child.say({ words: "Late" });
+    expect(reports).toEqual([]);
+    event.reply = reply;
+    win.emit("responsive");
+    for (const deliver of pending) deliver();
+    expect(reports).toEqual([{ kind: "ready" }, result, { kind: "hidden" }]);
+    expect(helpers).toHaveLength(1);
+    start().cancel();
+    expect(helpers).toHaveLength(2);
+  });
+
   it("#3636: locking the Mac or its going to sleep ends a dictation and keeps its words", () => {
     for (const event of ["lock-screen", "suspend"]) {
       const { host, start, helpers, reports } = windowCheck();

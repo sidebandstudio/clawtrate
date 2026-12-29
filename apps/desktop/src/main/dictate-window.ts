@@ -74,6 +74,7 @@ export function bindDictate(
   };
   win.on("hide", checkWindow);
   win.on("minimize", hide);
+  win.on("unresponsive", () => active?.session?.hide("Clawtrate stopped responding."));
   win.on("close", hide);
   win.on("closed", gone);
   contents.on("destroyed", gone);
@@ -128,6 +129,10 @@ export function bindDictate(
       if (command === "keep") leave();
       if (command === "finish") active?.session?.finish();
       if (command === "received") active?.session?.received();
+      if (command === "at-limit") {
+        if (away()) hide();
+        else active.session?.atLimit?.();
+      }
       return;
     }
     if (active?.id === arg) return;
@@ -169,6 +174,7 @@ export function bindDictate(
       if (
         update.kind !== "ready" &&
         update.kind !== "level" &&
+        update.kind !== "at-limit" &&
         update.kind !== "limit" &&
         update.kind !== "sending" &&
         !(update.kind === "words" && !update.final)

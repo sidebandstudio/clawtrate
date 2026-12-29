@@ -318,14 +318,19 @@ export function check(
   return end;
 }
 
-export type Report = SpeechEvent | { kind: "hidden" };
+type ListeningReport = SpeechEvent | { kind: "hidden" };
+/** Only the preload sees this question. The bar hears "limit" once the window answers. */
+export type Report = ListeningReport | { kind: "at-limit" };
 /** `keep` ends it as the person leaves: a recording is held for them, and nothing is sent. */
 export type Dictate = {
   finish(): void;
   cancel(): void;
   keep(): void;
-  hide(): void;
+  /** A recording interrupted by a window that stopped responding reports what it kept. */
+  hide(reason?: string): void;
   received(): void;
+  /** The window answered this recording's limit, separately from Ready and the levels. */
+  atLimit?(): void;
 };
 
 /**
@@ -336,7 +341,7 @@ export type Dictate = {
  */
 export function listen(
   start: StartHelper,
-  send: (event: Report) => void,
+  send: (event: ListeningReport) => void,
   chosen: string | null = null,
 ): Dictate {
   const run = inLanguage(start, chosen);
@@ -355,7 +360,7 @@ export function listen(
     running?.stdin.end();
     running?.kill();
   };
-  const end = (last?: Report) => {
+  const end = (last?: ListeningReport) => {
     if (closed) return;
     closed = true;
     stopCheck?.();
