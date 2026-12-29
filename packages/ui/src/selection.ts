@@ -256,6 +256,24 @@ export const chatBotId = (home: string): string | null => readPreference(onHome(
 /** The chat each bot of this home had open last, by the bot's id, as the shell keeps them. */
 export const chatTasks = (home: string): Record<string, string> => readJson(onHome("tasks", home));
 
+/**
+ * The bot a window shows of those `listed`: the one it kept (`saved`), when it is still in view or
+ * the person keeps it open (`kept`), else the first in view.
+ */
+export function botOnScreen(
+  listed: readonly Bot[],
+  bots: readonly Bot[],
+  showGatewayBot: boolean,
+  saved: string | null,
+  kept: string | null,
+): Bot | undefined {
+  const inView = (each: Bot) => !gatewayBotHidden(each, bots, showGatewayBot);
+  const chosen = bots.find((each) => each.id === saved);
+  return chosen && (kept === chosen.id || (inView(chosen) && listed.includes(chosen)))
+    ? chosen
+    : (listed.find(inView) ?? listed[0]);
+}
+
 // A late reply updates only the selection it started on, even when two homes use the same keys.
 function useHomeValue<T>(home: string, initial: () => T) {
   const [values, setValues] = useState(() => new Map([[home, initial()]]));
@@ -385,10 +403,7 @@ export function useSelection(
     kept === null
       ? byRule
       : listedBots({ bots: state.bots, tasksByBot: state.tasksByBot, showGatewayBot }, kept);
-  const bot =
-    chosen && (kept === chosen.id || (shownByRule(chosen) && listed.includes(chosen)))
-      ? chosen
-      : (listed.find(shownByRule) ?? listed[0]);
+  const bot = botOnScreen(listed, state.bots, showGatewayBot, botId, kept);
   // A saved bot out of view gives way, and the bot opened in its place becomes the saved one.
   if (chosen && bot && bot !== chosen) {
     setBotId(bot.id);

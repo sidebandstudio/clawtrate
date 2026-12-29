@@ -1,5 +1,5 @@
 // A sidebar preview belongs to this window, and is never the task the window remembers.
-import { initialState, type BridgeCommand, type ClawtrateState } from "@clawtrate/core";
+import { initialState, type Bot, type BridgeCommand, type ClawtrateState } from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DesktopHostApi } from "../src/preload/index.ts";
 import { AHEAD_MS, askLastChatAhead } from "../../../packages/ui/src/last-chat.ts";
@@ -7,6 +7,10 @@ import { createDesktopBridge } from "../src/renderer/bridge-desktop.ts";
 
 const first = "first";
 const next = "next";
+const bot = (id: string, isDefault = false): Bot => ({
+  ...{ id, name: id, emoji: null, avatarUrl: null, theme: null, model: null },
+  isDefault,
+});
 const starting: ClawtrateState = {
   ...initialState,
   connection: {
@@ -15,6 +19,7 @@ const starting: ClawtrateState = {
     engine: true,
     gatewayId: "test-engine",
   },
+  bots: [bot("a")],
   tasksByBot: {
     a: [first, next].map((key) => ({
       key,
@@ -257,11 +262,35 @@ describe("#7238: the chat that was open last, asked for before the window is dra
     expect(studio.commands).toEqual([ahead(next)]);
   });
 
-  it("#7238: with nothing kept, nothing is asked for", async () => {
+  it("#7238: with no bot kept, or one that is gone, the chat of the first bot in view is asked for", async () => {
+    const [one, two] = starting.tasksByBot.a!;
+    // The first in the list is the gateway's own bot, which is out of view beside another.
+    const state = {
+      ...starting,
+      bots: [bot("own", true), bot("a"), bot("b")],
+      tasksByBot: {
+        own: [{ ...one!, key: "of-own", botId: "own" }],
+        a: [one!, { ...two!, isMain: true }],
+        b: [{ ...one!, key: "of-b", botId: "b" }],
+      },
+    };
+    for (const values of [{}, { bot: "gone" }] as Record<string, string>[]) {
+      kept(values);
+      const { bridge, commands } = await windowBridge(state);
+      askLastChatAhead(bridge);
+      expect(commands).toEqual([ahead(next)]);
+    }
+  });
+
+  it("#7238: with no bot at all, nothing is asked for", async () => {
     kept({});
-    const { bridge, commands, show } = await windowBridge();
+    const { bridge, commands, show } = await windowBridge({
+      ...starting,
+      bots: [],
+      tasksByBot: {},
+    });
     askLastChatAhead(bridge);
-    show({ ...starting });
+    show({ ...starting, bots: [], tasksByBot: {} });
     vi.runAllTimers();
     expect(commands).toEqual([]);
   });
