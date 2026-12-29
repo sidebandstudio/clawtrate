@@ -270,6 +270,8 @@ export type ConnectionState = {
    */
   canManage: boolean;
   deviceId: string | null;
+  /** Engine device id that keeps local drafts and app data separate by pairing, even offline. */
+  pairingId?: string;
   pairing: PairingRequest | null;
   error: ConnectionError | null;
   /** Epoch ms of the next reconnect attempt, when one is scheduled. */
@@ -628,6 +630,12 @@ export type Bot = {
   usedAt?: number;
   /** On the engine, where its running tasks run; absent while none runs on the engine's computer. */
   jobsOn?: JobsOn[];
+  /**
+   * On the engine, how many of its chats have a model or an effort of their own (`effort`: one of
+   * them an effort alone), which a move to another agent puts back to the bot's; absent when none,
+   * and from an engine that leaves them.
+   */
+  ownModels?: { chats: number; effort?: true };
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
   /**

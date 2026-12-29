@@ -649,7 +649,7 @@ describe("a bot's question card in a chat on the engine", () => {
     await settle(() => transcript().approvals[0]?.status === "denied");
     expect(chat.sent("request.answer")).toHaveLength(1);
     expect(textOf(one(renderer, "approval-folded"))).toContain(
-      `${name} still asks you before changes.`,
+      `Ask before changes stayed on for ${name}.`,
     );
   });
 

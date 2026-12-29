@@ -1532,22 +1532,26 @@ it("#5884: a device with room for the quotes only once has them in the draft aft
   await at.close();
 });
 
-it("#5884: with no room for a copy, Edit still works, and says when it couldn't", async () => {
+it("#7144: without room for a copy, Edit only looks and the whole message can be edited once there is room", async () => {
   const engine = engineId();
   room = (name) => !name.startsWith(SENDING);
-  const answers = [Promise.reject(unanswered()), Promise.resolve(BACK)];
-  answers[0]!.catch(none);
   const at = await box(
     engine,
-    editing(() => answers.shift()),
+    editing(() => BACK),
     WAITS,
   );
   await at.edit();
-  expect(at.said).toEqual([
-    { title: "Couldn't take this message back.", reason: "The engine didn't confirm it." },
+  expect(at.sent).toEqual([
+    { type: "takeBackMessage", key: "t1", messageId: "m2", replyQuotes: true, look: true },
   ]);
+  expect(at.said).toEqual([
+    { title: "Couldn't take this message back.", reason: NO_ROOM_TO_SETTLE },
+  ]);
+  expect([inBox(engine), sendings()]).toEqual([EMPTY, []]);
+  room = () => true;
   await at.edit();
   expect(inBox(engine)).toEqual(WHOLE);
+  expect(sendings()).toEqual([]);
   await at.close();
 });
 

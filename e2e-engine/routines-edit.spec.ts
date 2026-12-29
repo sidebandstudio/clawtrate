@@ -307,7 +307,7 @@ test("F-189: a create whose answer never came is checked, and saving again never
   await save(page).click();
   const unknown = editor(page).getByTestId("editor-unknown");
   await unknown.getByRole("button", { name: "Check now" }).click();
-  await expect(unknown).toContainText("if the first save arrives too, there will be two");
+  await expect(unknown).toContainText("Saving again won’t make a second routine");
   expect(await named(botId, name)).toEqual([]);
   // The first create arrives after all, and another viewer changes it.
   late.land();
@@ -316,11 +316,9 @@ test("F-189: a create whose answer never came is checked, and saving again never
   await change(first!, { text: "Please wait" });
   await unknown.getByRole("button", { name: "Save again" }).click();
   await expect(editor(page)).toHaveCount(0);
-  // The other viewer's change stands; saving again made a routine of its own.
+  // The same create reached the engine twice. The other viewer's change stands.
   expect((await readBack(first!.id))?.text).toBe("Please wait");
-  const both = await named(botId, name);
-  expect(both).toHaveLength(2);
-  expect(both.map((each) => each.text).sort()).toEqual(["Please wait", "Say hello"]);
+  expect(await named(botId, name)).toHaveLength(1);
 });
 
 test("F-195: a schedule that never runs is refused before it is sent, and keeps what was typed", async ({
