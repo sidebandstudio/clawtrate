@@ -8,6 +8,7 @@
 import { test, type Locator, type Page } from "@playwright/test";
 import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings&notify=on`;
 const TRIP = "Trip: Harbour Line.\nDeparts 9:15 AM from platform 4.\nSeat: coach C, aisle.\n";
@@ -169,6 +170,16 @@ for (const size of sizes)
       }) => {
         await openFixture(page, PANE, theme);
         await onEngine(page);
+        // About you is available only to a bot that uses the profile.
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            bots: state.bots.map((bot) =>
+              bot.id === "otto" ? { ...bot, usesProfile: true } : bot,
+            ),
+          }));
+        });
         await openKnowledge(page);
         const pane = knowledge(page);
         const has = pane.getByTestId("knowledge-has");
