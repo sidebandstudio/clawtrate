@@ -60,6 +60,7 @@ import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 import { takeBackWaiting } from "../../../../packages/ui/src/take-back-waiting.ts";
 import {
+  APPS_CHANGED,
   deleteQuestion,
   isActive,
   linkOffered,
@@ -778,22 +779,43 @@ export function useTaskActions({
   };
 
   /** Delete, asked first. A listed task leaves its list; an archived one, the group. */
-  const remove = (
-    task: { key: string; title: string; archivedAt?: number | null },
+  const remove = async (
+    task: Task | ArchivedTask,
     held: HeldTask,
     at: GatewayStamp,
-    note?: string,
-  ) => {
+    retry?: { failure: unknown; reviewedApps: number | undefined },
+  ): Promise<void> => {
+    const pending = (asked.current += 1);
     const opened = engine ? send({ type: "readTaskDelete", key: task.key, stamp: at }) : null;
     // Report a failed read only if the person presses Delete.
     opened?.catch(() => {});
+    // An older or slow engine may give no count. Only send one the person actually saw.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 2_000);
+    });
+    const waiting = await Promise.race([waitingIn(task.key, at).catch(() => null), late]);
+    clearTimeout(timer);
+    const reviewedApps = waiting?.unsavedApps;
+    if (pending !== asked.current || changed(at, held, { active: true })) {
+      if (retry) throw retry.failure;
+      return;
+    }
     const question = deleteQuestion(
       task.title,
       bot.name,
       held.active,
       engineMachine(state.connection),
+      reviewedApps,
+      task.cantWrite === true,
     );
-    if (note) question.body.unshift(note);
+    if (retry) {
+      if (refusedNewMessages(retry.failure))
+        question.body.unshift(refusalWords(retry.failure, redact));
+      else if (reviewedApps && reviewedApps !== retry.reviewedApps)
+        question.body.unshift(APPS_CHANGED);
+      else throw retry.failure;
+    }
     ask(
       question,
       at,
@@ -806,14 +828,23 @@ export function useTaskActions({
           if (ticket !== asked.current || changed(at, held, { active: true })) return;
           marked(task.key, true);
           try {
-            await send({ type: "deleteTask", key: task.key, stamp: at, ...read });
+            await send({
+              type: "deleteTask",
+              key: task.key,
+              stamp: at,
+              ...read,
+              ...(reviewedApps && { reviewedApps }),
+            });
           } catch (failure) {
-            if (!refusedNewMessages(failure) || ticket !== asked.current) throw failure;
-            if (changed(at, held)) return;
+            if (!engine || ticket !== asked.current) throw failure;
+            if (changed(at, held)) {
+              if (refusedNewMessages(failure)) return;
+              throw failure;
+            }
             const now = listedNow().find((each) => each.key === task.key);
             const archived = archivedRead.current?.find((each) => each.key === task.key);
-            if (now) remove(now, heldListed(now), at, refusalWords(failure, redact));
-            else if (archived) remove(archived, held, at, refusalWords(failure, redact));
+            if (now) return remove(now, heldListed(now), at, { failure, reviewedApps });
+            if (archived) return remove(archived, held, at, { failure, reviewedApps });
             return;
           } finally {
             marked(task.key, false);
@@ -906,7 +937,7 @@ export function useTaskActions({
       case "archive":
         return archive(task, at);
       case "delete":
-        return remove(task, heldListed(task), at);
+        return void remove(task, heldListed(task), at);
     }
   };
 
@@ -984,7 +1015,7 @@ export function useTaskActions({
     const why = changed(at, held);
     if (why) return tell({ text: why, tone: "danger" });
     if (action === "restore") restore(task, held, at, false, open);
-    else remove(task, held, at);
+    else void remove(task, held, at);
   };
 
   /** A listed task's circle, or none where it can't be settled from this list. */

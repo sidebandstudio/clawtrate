@@ -423,14 +423,18 @@ const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ 
 /** Touch and hold a row: the system's context menu it opens, if any. */
 const hold = async (drawn: Drawn, key: string) => heldMenu(row(drawn, key));
 /** Choose a sheet's option, or a menu's row, by its words. */
-const choose = (shown: HeldMenuShown | Sheet, words: string) =>
-  "titles" in shown
-    ? shown.choose(words)
-    : act(async () => {
-        const index = shown.options.options.indexOf(words);
-        expect(index, words).toBeGreaterThanOrEqual(0);
-        shown.choose(index);
-      });
+async function choose(shown: HeldMenuShown | Sheet, words: string) {
+  if ("titles" in shown) {
+    const before = native.alerts.length;
+    await shown.choose(words);
+    if (words === "Delete…") await settle(() => native.alerts.length > before);
+  } else
+    await act(async () => {
+      const index = shown.options.options.indexOf(words);
+      expect(index, words).toBeGreaterThanOrEqual(0);
+      shown.choose(index);
+    });
+}
 /** Answer the last alert with the button of these words. */
 const answer = (words: string) =>
   act(async () => {
@@ -740,6 +744,26 @@ describe("the line after a settle, floating over the bot's list (#4820)", () => 
 });
 
 describe("Delete (F-278)", () => {
+  it.each(["older engine", "failed read"])(
+    "#7853: Delete neither claims nor sends a missing app count (%s)",
+    async (why) => {
+      const made = await phone();
+      const drawn = await draw(made, {
+        answer: (command, result) => {
+          if (command.type !== "waitingToSettle") return result;
+          if (why === "failed read") throw new Error("Read failed.");
+          return { count: 0, last: null };
+        },
+      });
+      await choose((await hold(drawn, made.disk))!, "Delete…");
+      expect(drawn.commands.some((c) => c.type === "waitingToSettle")).toBe(true);
+      expect(native.alerts[0]!.message).not.toContain("app");
+      await answer("Delete");
+      await settle(() => made.chat.sent("task.delete").length === 1);
+      expect(made.chat.sent("task.delete")[0]).not.toHaveProperty("reviewedApps");
+    },
+  );
+
   it("#7842: a message from another device keeps the chat until a second Delete", async () => {
     const made = await phone({ reply: "Done." });
     const other = await another(made);
