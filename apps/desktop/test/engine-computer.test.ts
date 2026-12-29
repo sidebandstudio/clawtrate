@@ -35,6 +35,7 @@ it("#3348: the native Mac computer code never accesses the keychain", () => {
     "permission-probe.h",
     "paired-frame.h",
     "own-window.h",
+    "front-window.h",
     "sharing-sessions.h",
     "own-window-rule.h",
   ]) {
@@ -137,7 +138,7 @@ it("#4192: the check before input reads where windows are, never what they say, 
   expect(guard).toContain('hasPrefix:@"dev.clawtrate."');
   // Both the app's own engine and the installed app ask the same question.
   expect(native("console.m")).toMatch(
-    /if \(!paired && role && !strcmp\(role, "input"\)\) return answerInputs\(\);/,
+    /if \(!paired && role && !strcmp\(role, "input"\)\) \{\s+fromApp = appParent\(\);\s+return answerInputs\(\);/,
   );
   expect(native("permission-probe.h")).toContain("if (answerInput(command)) continue;");
 });
@@ -156,6 +157,64 @@ it("#4626: what the person does is only counted, never which key, where or in wh
   );
   expect(counts).not.toMatch(/\[NS|\[\w+ \w|@"|kAX/);
   expect(counts.match(/printf\("[^"]*"/g)).toEqual(['printf("%u "', 'printf("%u %.3f "']);
+});
+
+it("#7296: of the windows in front the helper says only numbers, never a title or an app's name", () => {
+  const front = native("front-window.h");
+  // Every format it prints, and nothing that is no number.
+  expect(front.match(/(?:printf|puts)\("[^"]*"/g)).toEqual([
+    'printf("-"',
+    'printf("~"',
+    'printf("%d %lld %u %u"',
+    'printf(";%u %.0f %.0f %.0f %.0f %d"',
+  ]);
+  // Nothing of Clawtrate's own is ever where an input may go, asked as late as the rest.
+  expect(front).toMatch(
+    /clear = !strcmp\(pressAt\(x\[i\], y\[i\], &hit\), "clear"\);\s+printf\(i \? " %u" : "%u", clear \? hit : 0\);/,
+  );
+  expect(front).toContain("if (!mayType(all, count, ownerOf(app))) keyboard = -1;");
+  expect(front.match(/kAX\w+/g)).toEqual([
+    "kAXFocusedWindowAttribute",
+    "kAXPositionAttribute",
+    "kAXValueCGPointType",
+    "kAXSizeAttribute",
+    "kAXValueCGSizeType",
+  ]);
+  expect(front).not.toMatch(/@"|kCGWindow|CGEvent|bundleIdentifier|localizedName|programOf/);
+  // The routines it calls read no title either, and say nothing by themselves.
+  const helper = native("own-window.h");
+  const called = [
+    "focusedApp",
+    "frontApp",
+    "screenWindows",
+    "packagedDriver",
+    "valueOf",
+    "hitAt",
+    "pressAt",
+  ];
+  for (const name of called) {
+    const from = helper.search(new RegExp(`^static [^\\n]*\\b${name}\\(`, "m"));
+    expect(from, name).toBeGreaterThan(0);
+    const body = helper.slice(from, helper.indexOf("\n}\n", from));
+    expect(body, name).not.toMatch(/Name\b|Title|printf|puts|NSLog/);
+  }
+  // Windows, points and use in one answer: nothing is asked in between.
+  expect(front).toMatch(
+    /windowsInFront\(\);\s+putchar\('\|'\);.*pressAt.*putchar\('\|'\);\s+inputUse\(\);\s+sharingSessions\(\);/s,
+  );
+});
+
+it("#7296: only the app the helper is packaged in is told which windows are in front, on both ways in", () => {
+  expect(native("own-window.h")).toContain(
+    "else if (command == 'w') { if (!fromApp || !answerLast()) return NO; }",
+  );
+  const console = native("console.m");
+  // Nothing else says yes: the signed parent of a paired helper, and that of the app's own.
+  expect(console.match(/fromApp = .*;/g)).toEqual(["fromApp = YES;", "fromApp = appParent();"]);
+  expect(console).toMatch(/if \(!desktopParent\(\)\) return 1;\s+fromApp = YES;/);
+  expect(console).toMatch(
+    /static BOOL appParent\(void\) \{\s+#if LINK_ENABLED\s+return desktopParent\(\);\s+#else/,
+  );
 });
 
 it("#4830: of screen sharing the helper says only how many sessions are open, never whose", () => {

@@ -46,6 +46,7 @@ import {
   MOVE_OTHER_JOIN,
   MOVE_UNKNOWN_JOIN,
   MOVE_NOT_TAKEN,
+  leavingFor,
   MOVE_NO_ASK_FIRST,
   MOVE_NO_LIMITS,
   MOVE_NO_WEEK_LIMIT,
@@ -705,6 +706,54 @@ describe("moving this computer's bots to the engine it joined", () => {
       until: expect.any(Number),
       held: true,
     });
+  });
+
+  it("#7347: a routine file stops the check and the move before an older computer gets any part", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await at.restartMac((db) => {
+      db.prepare(`INSERT INTO check_in_files (id, check_in_id, ordinal, name, type, size, hash)
+        SELECT 'plan', id, 0, 'plan.txt', 'text/plain', 4, ? FROM check_ins WHERE bot_id = ?`).run(
+        "a".repeat(64),
+        at.wren,
+      );
+    });
+    const own = at.mac.running.own!;
+    const parent = join(at.work, "bots", at.home.running.engineId);
+    mkdirSync(parent, { recursive: true });
+    const sent: Payload[] = [];
+    const ask = async (part: Payload) => {
+      sent.push(part);
+      throw new MoveRefused(MOVE_NOT_ALLOWED);
+    };
+    // The home takes all of each bot's limits. Only routine files are missing.
+    const takes = [true, true, MOVED_LIMITS] as const;
+    const move = (botId: string) =>
+      moveOut(own, ask, parent, "home/join", [botId], undefined, ...takes);
+    const why = "Update Clawtrate on";
+    await expect(leavingFor(own, parent, "home/join", at.wren, ...takes)).rejects.toThrow(why);
+    await expect(move(at.wren)).rejects.toThrow(why);
+    expect(sent).toEqual([]);
+    await stillHere(at);
+    await expect(move(at.otto)).rejects.toThrow(MOVE_NOT_ALLOWED);
+    expect(sent).toHaveLength(1);
+    const link = at.startLink();
+    await at.allowed();
+    expect(await link.running.check([at.wren])).toBeUndefined();
+    const [moved] = await link.running.move([at.wren]);
+    // The destination holds its record exclusively until it closes.
+    link.stop();
+    await at.home.running.close();
+    const db = new DatabaseSync(join(at.homeHome, "record.sqlite"), { readOnly: true });
+    try {
+      expect(
+        db
+          .prepare(`SELECT f.name FROM check_in_files f JOIN check_ins c
+        ON c.id = f.check_in_id WHERE c.bot_id = ? AND f.lost_at IS NOT NULL`)
+          .all(moved!.botId),
+      ).toEqual([{ name: "plan.txt" }]);
+    } finally {
+      db.close();
+    }
   });
 
   it("#4659: a bot held to a weekly limit isn't sent to an engine from before those, and the move says why; with the limit removed it goes", async () => {

@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { NotTakenError, ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createTurnRunner, Live, type Command } from "../src/index.ts";
+import { createMachineHub } from "../src/remote.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
@@ -21,8 +22,13 @@ const ask = (id: string, secret = true): ScriptStep => ({
 
 type Given = { requestId: string; answer: unknown };
 /** An engine on the record at `path`, whose bots each play `turns`. */
-function start(path: string, turns: ScriptStep[][]) {
+function start(path: string, turns: ScriptStep[][], remote = false) {
   const record = testRecord(path, { newId: randomUUID });
+  if (remote) {
+    const db = new DatabaseSync(path);
+    db.exec("UPDATE bots SET works_on = 'remote', subscription = 'codex'");
+    db.close();
+  }
   const clock = manualClock();
   clock.advance(10_000);
   const agent = new ScriptedAgent({
@@ -57,6 +63,14 @@ function start(path: string, turns: ScriptStep[][]) {
   const runner = createTurnRunner({
     record,
     agents: new Map([["scripted", agent]]),
+    ...(remote && {
+      machines: {
+        ...createMachineHub({ names: () => [] }),
+        linked: () => true,
+        adapter: () => agent,
+        canAskEveryTimeNow: async () => {},
+      },
+    }),
     resolveBot: async () => ({
       ...{ folder: "/bots/ada", agent: "scripted", subscription: "codex" },
       instructions: "Be brief.",
@@ -397,6 +411,17 @@ it("#6447: of private questions a bot asked together, none has arrived until the
     ],
   ]);
   for (const each of [MOSS, FERN]) expect(holding(engine, each)).toEqual([]);
+
+  const earlier = start(recordPath(), turns, true);
+  const chat = await waiting(earlier);
+  earlier.act("request.answer", {
+    turnId: chat.turnId,
+    requestId: "first",
+    answer: { text: MOSS },
+  });
+  await vi.waitFor(() => expect(asked(earlier, chat.taskId)[0]).toEqual(UNSURE));
+  expect(earlier.program.given.flat()).toHaveLength(1);
+  expect(holding(earlier, MOSS)).toEqual([]);
 });
 
 const refuses = () => Promise.reject(new NotTakenError("The program still waits for it."));

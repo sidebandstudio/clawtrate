@@ -1,9 +1,10 @@
 import type { AppAccess, AppSummary, Bot, GatewayStamp } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Select } from "../bots/parts.tsx";
+import { botsToldApart } from "../connections/bot-words.ts";
 import { CloseIcon } from "../icons.tsx";
 import { SettingsCard, SettingsRow } from "../settings/parts.tsx";
 import { APP_WORDS } from "./words.ts";
@@ -18,7 +19,7 @@ const LEVELS: { value: Level; label: string }[] = [
 /** Which bots may read an app's records or change them. Each choice is kept as it is made. */
 export function AppAccessSheet({
   app,
-  bots,
+  bots: listedBots,
   stamp,
   onClose,
 }: {
@@ -81,6 +82,7 @@ export function AppAccessSheet({
       setSaving((ids) => ids.filter((id) => id !== botId));
     }
   };
+  const bots = useMemo(() => botsToldApart(listedBots), [listedBots]);
   const own = bots.find((bot) => bot.id === app.botId);
   return (
     <Dialog
