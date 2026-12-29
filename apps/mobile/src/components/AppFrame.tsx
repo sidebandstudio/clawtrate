@@ -195,7 +195,9 @@ function Page({
   const theme = useTheme();
   const { fontScale } = useWindowDimensions();
   const state = useSyncExternalStore(session.subscribe, () => session.state);
-  const { status, connected, unsaved, why, valuesVersion, canRefresh, review } = state;
+  const { status, connected, unsaved, why, review } = state;
+  const [valuesVersion, setValuesVersion] = useState(0);
+  const [refresh, setRefresh] = useState<(() => void) | null>(null);
   const [ready, setReady] = useState(false);
   const [started, setStarted] = useState(false);
   const [drawn, setDrawn] = useState(false);
@@ -220,13 +222,19 @@ function Page({
   // The other copy may have edited the draft while this one was away.
   useLayoutEffect(() => {
     if (show === null) parkedAt.current = Date.now();
-    else if (onScreen && draft.current && !sameDraft(draft.current, app.values()))
+    else if (
+      onScreen &&
+      !session.keepsValues &&
+      draft.current &&
+      !sameDraft(draft.current, app.values())
+    )
       setStarts((n) => n + 1);
-  }, [app, show, onScreen]);
+  }, [app, show, onScreen, session.keepsValues]);
 
   useEffect(() => {
     if (!ready) return;
-    setEdited(null);
+    if (source.n === requested) setEdited(null);
+    setRefresh(null);
     setStarted(false);
     setDrawn(false);
     setTrouble(null);
@@ -266,14 +274,14 @@ function Page({
   }, [ready, started, trouble, version]);
   const waiting = !connected && why === null;
   const notSaved = unsaved > 0 ? W.unsaved(unsaved, waiting) : null;
-  const said = trouble ?? notSaved ?? why ?? (canRefresh ? PAGE_REFRESH.text : null);
+  const said = trouble ?? notSaved ?? why ?? (refresh ? PAGE_REFRESH.text : null);
   const details = review && !waiting ? reviewLines(source.collections, review) : [];
   useEffect(() => {
     if (show !== null && said !== null) AccessibilityInfo.announceForAccessibility(said);
   }, [said, show]);
 
   const keep = (pairs: PageValues) => {
-    const kept = changes.current?.(app.values(), pairs);
+    const kept = session.keepsValues ? pairs : changes.current?.(app.values(), pairs);
     if (!kept) return;
     draft.current = new Map(pairs);
     app.keep(kept);
@@ -299,8 +307,13 @@ function Page({
     }
     if (data.opened === true) {
       frame.current?.close();
-      frame.current = session.open((told) =>
-        run(`tell(${JSON.stringify(told)}, ${JSON.stringify(version)})`),
+      frame.current = session.open(
+        (told) => run(`tell(${JSON.stringify(told)}, ${JSON.stringify(version)})`),
+        (offer) => {
+          setRefresh(() => offer);
+          if (!offer) setValuesVersion((n) => n + 1);
+        },
+        draft.current ? [...draft.current] : undefined,
       );
     } else if (typeof data.editing === "boolean") frame.current?.receive({ editing: data.editing });
     else if (typeof data.edited === "boolean") {
@@ -387,14 +400,9 @@ function Page({
       </Line>
     ) : why ? (
       <Line text={why} />
-    ) : canRefresh ? (
+    ) : refresh ? (
       <Line text={PAGE_REFRESH.text} more={PAGE_REFRESH.more}>
-        <Button
-          small
-          label={PAGE_REFRESH.button}
-          testID="app-refresh"
-          onPress={session.refreshPage}
-        />
+        <Button small label={PAGE_REFRESH.button} testID="app-refresh" onPress={refresh} />
       </Line>
     ) : connected ? null : (
       <Txt

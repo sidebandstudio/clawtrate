@@ -143,24 +143,32 @@ function page(session: ReturnType<typeof createAppSession>) {
     connected: null as boolean | null,
     replies: new Map<number, string[] | string>(),
     messages: [] as AppToPage[],
+    version: 0,
+    refresh: null as (() => void) | null,
   };
   let n = 0;
-  const frame = session.open((message) => {
-    seen.messages.push(message);
-    if ("appConnected" in message) seen.connected = message.appConnected;
-    else if ("appReply" in message)
-      seen.replies.set(
-        message.appReply.n,
-        "error" in message.appReply ? message.appReply.error : message.appReply.ids,
-      );
-    else {
-      const { reset, changed, removed, loading } = message.appRecords;
-      if (reset) seen.items.clear();
-      for (const each of changed) seen.items.set(each.id, each);
-      for (const id of removed) seen.items.delete(id);
-      seen.loading = loading === true;
-    }
-  });
+  const frame = session.open(
+    (message) => {
+      seen.messages.push(message);
+      if ("appConnected" in message) seen.connected = message.appConnected;
+      else if ("appReply" in message)
+        seen.replies.set(
+          message.appReply.n,
+          "error" in message.appReply ? message.appReply.error : message.appReply.ids,
+        );
+      else {
+        const { reset, changed, removed, loading } = message.appRecords;
+        if (reset) seen.items.clear();
+        for (const each of changed) seen.items.set(each.id, each);
+        for (const id of removed) seen.items.delete(id);
+        seen.loading = loading === true;
+      }
+    },
+    (offer) => {
+      seen.refresh = offer;
+      if (!offer) seen.version++;
+    },
+  );
   return {
     ...seen,
     seen,
@@ -1115,8 +1123,55 @@ describe("an app that was a page", () => {
       } else {
         expect(session.values()).toEqual(value(100));
         expect(session.state.why).toContain("not saved");
-        expect(session.state.valuesVersion).toBe(1);
+        expect(here.seen.version).toBe(1);
       }
+    },
+  );
+
+  it("#7032: different offline edits in chat and Apps are both visible on reopening", async () => {
+    let kept: string | null = null;
+    const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
+    const { session, page: chat, follow } = await opened({}, { values: [], store });
+    const app = page(session);
+    follow(false);
+    chat.frame.receive({ kept: [["note", "check list"]] });
+    app.frame.receive({ kept: [["packed", "true"]] });
+    session.close();
+    const { link } = fakeEngine();
+    const again = createAppSession({ appId: "app", gatewayId: "g", link, values: [], store });
+    expect(again.values()).toEqual([
+      ["note", "check list"],
+      ["packed", "true"],
+    ]);
+  });
+
+  it.each(["refresh", "discard"])(
+    "#7032: %s in Apps leaves the chat's draft and its own Refresh offer",
+    async (action) => {
+      const { session, engine, page: chat } = await opened({}, { values: [["note", "initial"]] });
+      const app = page(session);
+      chat.frame.receive({ edited: true });
+      engine.values = [["note", "elsewhere"]];
+      if (action === "discard") {
+        app.frame.receive({ kept: [["note", "refused"]] });
+        await settled();
+        expect(session.state.why).toBe(PAGE_CHANGED);
+        session.discard();
+      } else {
+        app.frame.receive({ edited: true });
+        session.follow(known(1));
+        await settled();
+        app.seen.refresh!();
+      }
+      expect(chat.seen.version).toBe(0);
+      expect(chat.seen.refresh).toBeTypeOf("function");
+      expect(app.seen.version).toBe(1);
+      expect(app.seen.refresh).toBeNull();
+      expect(session.values()).toEqual(engine.values);
+      chat.frame.receive({ kept: [["note", "draft"]] });
+      await settled();
+      expect(session.state.why).toBe(PAGE_CHANGED);
+      expect(engine.values).toEqual([["note", "elsewhere"]]);
     },
   );
 
@@ -1126,12 +1181,12 @@ describe("an app that was a page", () => {
     engine.values = [["packed", "10"]];
     session.follow(known(1));
     await settled();
-    expect(session.state.canRefresh).toBe(true);
+    expect(here.seen.refresh).toBeTypeOf("function");
     here.frame.receive({ editing: true });
     here.frame.receive({ edited: false });
-    expect(session.state).toMatchObject({ canRefresh: true, valuesVersion: 0 });
+    expect(here.seen).toMatchObject({ refresh: expect.any(Function), version: 0 });
     here.frame.receive({ editing: false });
-    expect(session.state).toMatchObject({ canRefresh: false, valuesVersion: 1 });
+    expect(here.seen).toMatchObject({ refresh: null, version: 1 });
     expect(session.values()).toEqual(engine.values);
   });
 
@@ -1145,12 +1200,12 @@ describe("an app that was a page", () => {
       engine.values = [["away", "1"]];
       session.follow(known(1));
       await settled();
-      expect(session.state.canRefresh).toBe(true);
+      expect(here.seen.refresh).toBeTypeOf("function");
       engine.next.write = () => NEVER;
       here.frame.receive({ kept: [["note", "here"]] });
-      if (pressed) session.refreshPage();
-      else expect(session.state.canRefresh).toBe(true);
-      expect(session.state.valuesVersion).toBe(0);
+      if (pressed) here.seen.refresh!();
+      else expect(here.seen.refresh).toBeTypeOf("function");
+      expect(here.seen.version).toBe(0);
       session.close();
       const again = createAppSession({
         appId: "app",
@@ -1305,9 +1360,10 @@ describe("an app that was a page", () => {
     expect(session.state.why).toBe(PAGE_CHANGED);
     here.frame.receive({ edited: true });
     session.discard();
-    expect(session.state).toMatchObject({ unsaved: 0, valuesVersion: 0, canRefresh: true });
-    session.refreshPage();
-    expect(session.state).toMatchObject({ valuesVersion: 1, canRefresh: false });
+    expect(session.state.unsaved).toBe(0);
+    expect(here.seen.version).toBe(0);
+    here.seen.refresh!();
+    expect(here.seen).toMatchObject({ refresh: null, version: 1 });
     expect(session.values()).toEqual(engine.values);
   });
 

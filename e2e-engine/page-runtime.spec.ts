@@ -904,6 +904,36 @@ test("#7032: choosing the original radio option clears the edit", async ({ page 
   await expect(host).toHaveAttribute("data-edited", "false");
 });
 
+for (const control of ["text", "textarea", "checkbox"]) {
+  test(`#7032: an unrelated or unchanged write leaves a ${control} edit alone`, async ({
+    page,
+  }) => {
+    const toggle = control === "checkbox";
+    const field = control === "textarea" ? "<textarea></textarea>" : `<input type="${control}">`;
+    const html = `${field}<button>Save</button><script>
+      const note = document.querySelector("input,textarea");
+      note.oninput = () => localStorage.setItem("tab", "notes");
+      document.querySelector("button").onclick = () => localStorage.setItem("note", note.value);
+    </script>`;
+    const app = await mount(
+      page,
+      { html },
+      [
+        ["tab", control === "textarea" ? "home" : "notes"],
+        ["old", "Draft"],
+      ],
+      { app: { connected: true, keepsValues: true } },
+    );
+    const input = app.locator("input,textarea");
+    if (toggle) await input.check();
+    else await input.fill("Draft");
+    await input.blur();
+    const host = page.locator("body");
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "true");
+  });
+}
+
 test("#7032: a field that saves trimmed text is clean, a write after an await leaves it unsaved", async ({
   page,
 }) => {
@@ -918,9 +948,15 @@ test("#7032: a field that saves trimmed text is clean, a write after an await le
   await app.locator("input").fill(" a ");
   await expect(host).toHaveAttribute("data-kept", '[["note","a"]]');
   await expect(host).toHaveAttribute("data-edited", "false");
-  await app.locator("input").pressSequentially("b ");
+  await app.locator("input").pressSequentially("b");
   await app.locator("input").blur();
   await expect(host).toHaveAttribute("data-editing", "false");
+  await expect(host).toHaveAttribute("data-edited", "false");
+  await app.locator("input").pressSequentially(" ");
+  await app.locator("input").blur();
+  await expect(host).toHaveAttribute("data-editing", "false");
+  await expect(host).toHaveAttribute("data-edited", "true");
+  await app.locator("input").pressSequentially("c");
   await expect(host).toHaveAttribute("data-edited", "false");
   await app.locator("textarea").fill("b");
   await expect(host).toHaveAttribute("data-kept", /later/);

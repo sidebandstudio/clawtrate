@@ -234,6 +234,8 @@ function Running({
     () => session.state,
   );
   const { status, connected, pending, unsaved, why } = state;
+  const [valuesVersion, setValuesVersion] = useState(0);
+  const [refresh, setRefresh] = useState<(() => void) | null>(null);
   useEffect(() => {
     onUnsaved?.(pending);
     return () => onUnsaved?.(0);
@@ -255,7 +257,12 @@ function Running({
     <>
       <div className="interactive-content app-surface-page" style={height ? { height } : undefined}>
         <PageSurface
-          key={state.valuesVersion}
+          key={valuesVersion}
+          synced={valuesVersion > 0}
+          onRefresh={(offer) => {
+            setRefresh(() => offer);
+            if (!offer) setValuesVersion((n) => n + 1);
+          }}
           title={name}
           source={source}
           app={session}
@@ -342,13 +349,13 @@ function Running({
         <div className="app-surface-bar">
           <p role="status">{why}</p>
         </div>
-      ) : state.canRefresh ? (
+      ) : refresh ? (
         <div className="app-surface-bar">
           <p role="status">
             <b>{PAGE_REFRESH.text}</b>
             <span>{PAGE_REFRESH.more}</span>
           </p>
-          <button type="button" className="button" onClick={session.refreshPage}>
+          <button type="button" className="button" onClick={refresh}>
             {PAGE_REFRESH.button}
           </button>
         </div>

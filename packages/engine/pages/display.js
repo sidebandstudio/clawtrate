@@ -1018,6 +1018,7 @@
       data.check || "",
     ].join("\n;\n");
     url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+    let previous = new Map(input.kept);
     worker = new Worker(url);
     worker.onerror = (event) => stop(event.message || "The page stopped.");
     worker.onmessage = ({ data: msg }) => {
@@ -1077,13 +1078,27 @@
         editing = false;
         tell({ editing: false });
       }
-      if (msg.kept && !synced) {
+      if (msg.kept) {
         const kept = pageValuesOf(msg.kept);
         if (kept) {
-          tell({ kept });
+          if (!synced) tell({ kept });
           const field = nodes.get(msg.field);
-          // In a records app, local storage holds a draft until the entry itself is saved.
-          if (data.app?.keepsValues && field && edits.get(field) === msg.edit) checkFields(field);
+          // A page can save its active tab on input while the note still needs a press of Save.
+          if (data.app?.keepsValues && field && edits.get(field) === msg.edit) {
+            const choice = field.matches(
+              'select,input[type=checkbox],input[type=radio],[role="switch"]',
+            );
+            const text = field.value?.trim();
+            if (
+              (choice && previous.size !== kept.length) ||
+              kept.some(
+                ([key, value]) =>
+                  previous.get(key) !== value && (choice || (text && value.includes(text))),
+              )
+            )
+              checkFields(field);
+          }
+          previous = new Map(kept);
         }
       }
       if (asApp && Number.isSafeInteger(msg.appWrite?.n)) {

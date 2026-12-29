@@ -583,13 +583,12 @@ const storage = (kept = new Map(), changed) => {
       const name = String(key);
       const text = String(value);
       if (kept.get(name) !== text) write(name, text);
-      else if (savingField) changed?.();
     },
     removeItem: (key) => {
-      if (kept.delete(String(key)) || savingField) changed?.();
+      if (kept.delete(String(key))) changed?.();
     },
     clear: () => {
-      if (!kept.size && !savingField) return;
+      if (!kept.size) return;
       kept.clear();
       changed?.();
     },

@@ -1126,12 +1126,18 @@ it.each(["counter", "saved"])(
       drawn.update(createElement(AppFrame, { appId, version: 3, title: "Counter" })),
     );
     expect(lastOpened()).toBe("2.0");
-    if (appId === "saved") expect(button("app-refresh")).toBeDefined();
+    if (appId === "saved") {
+      const before = opens().length;
+      await act(async () => button("app-refresh").props.onPress({ nativeEvent: {} }));
+      expect(opens()).toHaveLength(before + 1);
+      expect(lastOpened()).toBe("2.1");
+      expect(opens().at(-1)).toContain('"kept":[["name","Plum"]]');
+    }
     await act(async () => button("app-switch-design").props.onPress({ nativeEvent: {} }));
     const [, body, choices] = vi.mocked(Alert.alert).mock.lastCall!;
     expect(body).toBe("Switching will discard your unsaved changes.");
     expect(choices![0]!.text).toBe("Keep editing");
-    expect(lastOpened()).toBe("2.0");
+    expect(lastOpened()).toBe(appId === "saved" ? "2.1" : "2.0");
     await act(async () => choices![1]!.onPress!());
     expect(lastOpened()).toMatch(/^3[.]/);
   },

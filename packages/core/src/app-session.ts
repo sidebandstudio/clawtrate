@@ -70,9 +70,6 @@ export interface AppSessionState {
   /** `closed`: the app was removed, or this person may not see it any more. */
   status: "loading" | "ready" | "failed" | "closed";
   connected: boolean;
-  /** Restart a saved page with values() when a new snapshot changes this number. */
-  valuesVersion: number;
-  canRefresh: boolean;
   /** All unconfirmed writes, including those still on their way. */
   pending: number;
   unsaved: number;
@@ -92,9 +89,13 @@ export interface AppSession {
   readonly state: AppSessionState;
   subscribe(listener: () => void): () => void;
   follow(state: ClawtrateState): void;
-  open(send: (message: AppToPage) => void): AppFrame;
+  /** A refresh restarts just this frame. With an unfinished edit, offer the action first. */
+  open(
+    send: (message: AppToPage) => void,
+    onRefresh?: (offer: (() => void) | null) => void,
+    initial?: PageValues,
+  ): AppFrame;
   values(): PageValues;
-  refreshPage(): void;
   retry(shown?: AppSessionState): void;
   discard(shown?: AppSessionState): void;
   close(): void;
@@ -156,13 +157,11 @@ const shown = (record: AppRecord): PageRecord => {
 export function createAppSession(options: AppSessionOptions): AppSession {
   const { appId, gatewayId, link, trial, store } = options;
   const listeners = new Set<() => void>();
-  const frames = new Set<{ say(message: AppToPage): void; editing: boolean; edited: boolean }>();
+  const frames = new Set<{ say(message: AppToPage): void; show(): void }>();
   const records = new Map<string, AppRecord>();
   let writes = restored(store?.read() ?? null);
   let savedValues = options.values ?? [];
-  let valuesVersion = 0;
   let updatedAt: number | undefined;
-  let changedElsewhere = false;
   let pageError: string | null = null;
   const latest = writes.at(-1)?.change;
   let values = options.values && latest && "values" in latest ? latest.values : savedValues;
@@ -196,7 +195,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       ? pageValueChanges(change.before)(savedValues, change.values)
       : change.values;
   }
-  function stateNow(offered = false): AppSessionState {
+  function stateNow(): AppSessionState {
     const stalled = writes.filter(waiting);
     const one =
       stalled.find(retryable) ?? stalled.find((write) => write.stands === "held") ?? stalled[0];
@@ -211,9 +210,6 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     return {
       status: closed ? "closed" : failed ? "failed" : loaded ? "ready" : "loading",
       connected,
-      valuesVersion,
-      // Clearing a field can leave focus in it. Keep the offer until the page actually refreshes.
-      canRefresh: changedElsewhere && (offered || [...frames].some((frame) => frame.edited)),
       pending: writes.length - (active?.taken ? 1 : 0),
       unsaved: stalled.length,
       ...(one && {
@@ -244,7 +240,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     return shown(record);
   };
   const tell = () => {
-    const next = stateNow(state.canRefresh);
+    const next = stateNow();
     if (JSON.stringify(next) === JSON.stringify(state)) return;
     state = next;
     for (const listener of listeners) listener();
@@ -292,17 +288,9 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   }
 
   function showSaved() {
-    if (
-      changedElsewhere &&
-      ![...frames].some((frame) => frame.editing || frame.edited) &&
-      !writes.length &&
-      !asked &&
-      !failed &&
-      !reading
-    ) {
-      values = savedValues;
-      valuesVersion++;
-      changedElsewhere = false;
+    if (options.values && !writes.length && !asked && !failed && !reading) {
+      if (!frames.size) values = savedValues;
+      for (const frame of frames) frame.show();
     }
     tell();
   }
@@ -312,7 +300,6 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       const latest = await link.values();
       if (closed) return;
       savedValues = latest;
-      if (!writes.length) changedElsewhere = JSON.stringify(values) !== JSON.stringify(savedValues);
       if (!loaded) {
         loaded = true;
         if (writes.length) keepWrites();
@@ -373,9 +360,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
   const landed = ({ change }: Write) =>
     "ops" in change && change.ops.some(({ op, id }) => op === "add" && records.has(id));
   const settle = (write: Write, error?: string) => {
-    const last = writes.at(-1) === write;
     writes = writes.filter((each) => each !== write);
-    if (error && "values" in write.change && last) changedElsewhere = true;
     keepWrites();
     write.reply(error);
   };
@@ -634,12 +619,36 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       }
       if (asked) void drain();
     },
-    open(tellFrame) {
+    open(tellFrame, onRefresh, initial = values) {
       let open = true;
       const say = (message: AppToPage) => {
         if (open) tellFrame(message);
       };
-      const frame = { say, editing: false, edited: false };
+      let current = initial;
+      let editing = false;
+      let edited = false;
+      let offered = false;
+      function refresh() {
+        if (!open || closed || !offered) return;
+        edited = false;
+        showSaved();
+      }
+      function show() {
+        if (!editing && !edited) values = savedValues;
+        const changed = JSON.stringify(current) !== JSON.stringify(savedValues);
+        if (!changed && !offered) return;
+        if (editing || edited) {
+          if (edited && !offered) {
+            offered = true;
+            onRefresh?.(refresh);
+          }
+          return;
+        }
+        current = savedValues;
+        offered = false;
+        onRefresh?.(null);
+      }
+      const frame = { say, show };
       frames.add(frame);
       say({ appConnected: connected });
       const all = [...records.values()].map(shown);
@@ -652,16 +661,20 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         });
       }
       return {
-        receive({ appWrite, kept, editing, edited }) {
+        receive({ appWrite, kept, editing: busy, edited: dirty }) {
           if (!open || closed) return;
-          if (options.values && (editing !== undefined || edited !== undefined)) {
-            frame.editing = editing ?? frame.editing;
-            frame.edited = edited ?? frame.edited;
-            if (changedElsewhere) showSaved();
+          if (options.values && (busy !== undefined || dirty !== undefined)) {
+            editing = busy ?? editing;
+            edited = dirty ?? edited;
+            showSaved();
           }
           const next = kept === undefined ? null : pageValuesOf(kept);
-          if (next && options.values && JSON.stringify(next) !== JSON.stringify(values)) {
-            let before = values;
+          if (next && options.values && JSON.stringify(next) !== JSON.stringify(current)) {
+            // Keep the other frame's keys on both sides, but compare this edit with what it saw.
+            const prior = pageValueChanges(next)(values, current);
+            const combined = pageValueChanges(current)(values, next);
+            let before = prior && combined ? prior : current;
+            current = next;
             let last = writes.at(-1);
             while (
               last?.fresh &&
@@ -674,12 +687,13 @@ export function createAppSession(options: AppSessionOptions): AppSession {
               writes.pop();
               last = writes.at(-1);
             }
-            values = next;
+            values = prior && combined ? combined : next;
             pageError = null;
-            write({ values: next, before }, (error) => {
+            write({ values, before }, (error) => {
               if (error !== TOO_MANY) return;
               values = before;
-              valuesVersion++;
+              current = before;
+              onRefresh?.(null);
               pageError = "Your last change was not saved. Too many changes are waiting.";
               tell();
             });
@@ -709,15 +723,11 @@ export function createAppSession(options: AppSessionOptions): AppSession {
           if (!open) return;
           open = false;
           frames.delete(frame);
-          if (changedElsewhere && !closed) showSaved();
+          if (!closed && options.values) showSaved();
         },
       };
     },
     values: () => values,
-    refreshPage() {
-      for (const frame of frames) frame.edited = false;
-      showSaved();
-    },
     retry(shown = state) {
       if (shown !== state || !connected || reading || asked) return;
       if (failed) {
