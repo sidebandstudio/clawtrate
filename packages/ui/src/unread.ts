@@ -47,7 +47,11 @@ export function markSeen(seen: SeenMap, task: Task): SeenMap {
 export const quietOnCall = (task: Task, calling: string | null) =>
   task.key === calling && !lastRunFailed(task) && !waitsForPerson(task);
 
-export type HiddenTask = Pick<Task, "key" | "updatedAt"> & { onCall?: boolean };
+export type HiddenTask = Pick<Task, "key" | "updatedAt"> & {
+  onCall?: boolean;
+  /** It turned unread since, so its turning read again is somebody reading it elsewhere. */
+  unread?: boolean;
+};
 
 /**
  * A task may be both waiting and unread, but gets only one place on the badge, and another person's
