@@ -71,8 +71,10 @@ export function useSentInChat({
   }, [bridge, taskKey, visible, online, older, connectedAt]);
   const { gatewayId, target } = bridge.getState().connection;
   const current = listedHere(listed, { taskKey, gatewayId, target, at: connectedAt });
+  // A word of a reply changes the transcript but not its messages: the list stays the same one.
+  const items = transcript?.sessionKey === taskKey ? transcript.items : undefined;
   return useMemo(
-    () => sentList(transcript?.sessionKey === taskKey ? transcript : undefined, current),
-    [transcript, taskKey, current],
+    () => sentList(items && { items, hasMore: older === true }, current),
+    [items, older, current],
   );
 }

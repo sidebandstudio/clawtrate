@@ -14,7 +14,7 @@
 // so a pin kept on one format before stays, and a pin is kept under its first format's key.
 
 import type { ChatFile, TaskFile, TaskFileList } from "@clawtrate/core";
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { readPreference, writePreference } from "../preferences.ts";
 import { rosterScope } from "../roster.ts";
 
@@ -226,5 +226,6 @@ export function useLibraryPins(
     },
     [scope, fallback, botId, keysOf],
   );
-  return { available: scope !== null, rankOf, toggle };
+  const available = scope !== null;
+  return useMemo(() => ({ available, rankOf, toggle }), [available, rankOf, toggle]);
 }

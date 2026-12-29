@@ -14,6 +14,7 @@ import {
 } from "@clawtrate/core";
 import {
   Fragment,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -202,6 +203,15 @@ export function taskListForm(
   if (files.error) return "failed";
   // Never asked: connected, it is about to be.
   return online ? "loading" : "away";
+}
+
+/** `press` as a function that stays the same, and does what `press` does when it is called. */
+function useSteady<Args extends unknown[]>(press: (...args: Args) => void) {
+  const latest = useRef(press);
+  useLayoutEffect(() => {
+    latest.current = press;
+  });
+  return useCallback((...args: Args) => latest.current(...args), []);
 }
 
 export function FilesTab({
@@ -585,9 +595,48 @@ export function FilesTab({
     connectedAt,
     filesRev,
   });
-  const marks = useMemo(
-    () => (transcript ? fileMarks(transcript) : new Map<string, FileMark>()),
+  // The same marks stay the same map, so a word in the chat draws no list again.
+  const marked = useMemo(
+    () => JSON.stringify(transcript ? [...fileMarks(transcript)] : []),
     [transcript],
+  );
+  const marks = useMemo(() => new Map(JSON.parse(marked) as Array<[string, FileMark]>), [marked]);
+  // What the Library is given, the same from one word of a reply to the next.
+  const { list, loading, error } = files;
+  const refresh = useSteady(files.refresh);
+  const library = useMemo(
+    () => ({ list, loading, error, refresh }),
+    [list, loading, error, refresh],
+  );
+  const ranCommands =
+    list !== null && transcript !== undefined && commandsSince(transcript, list.checkedAt) === true;
+  const toTop = useSteady(() => {
+    const el = scroller();
+    if (el) el.scrollTop = 0;
+  });
+  const openSentRow = useSteady(openSent);
+  const openTaskFile = useSteady((file: TaskFile) =>
+    push(
+      {
+        kind: "file",
+        source: "task",
+        path: file.path,
+        ...(connection.engine
+          ? {
+              name: file.name,
+              folder: file.workspacePath === null ? null : folderOf(file.workspacePath),
+              ...(file.worksOn !== undefined && { worksOn: file.worksOn }),
+            }
+          : {}),
+        size: file.size,
+        open: null,
+        from: null,
+      },
+      taskFileKey(file),
+    ),
+  );
+  const openWorkspace = useSteady(() =>
+    push({ kind: "folder", path: "", from: null }, "workspace"),
   );
   // The Library's search, kind and order: kept while the task's Library is open, a file opened
   // from it and closed again included.
@@ -656,11 +705,8 @@ export function FilesTab({
         <TaskLevel
           taskKey={taskKey}
           pins={pins}
-          onTop={() => {
-            const el = scroller();
-            if (el) el.scrollTop = 0;
-          }}
-          files={files}
+          onTop={toTop}
+          files={library}
           marks={marks}
           bot={bot}
           online={online}
@@ -670,32 +716,13 @@ export function FilesTab({
           onEarlier={setEarlierOpen}
           thumbFor={thumbFor}
           documentCover={documentCover}
-          transcript={transcript}
+          ranCommands={ranCommands}
           now={now}
           sent={sent}
           hostReads={hostReadsSave(bridge, connection.engine === true)}
-          onOpenSent={openSent}
-          onOpen={(file) =>
-            push(
-              {
-                kind: "file",
-                source: "task",
-                path: file.path,
-                ...(connection.engine
-                  ? {
-                      name: file.name,
-                      folder: file.workspacePath === null ? null : folderOf(file.workspacePath),
-                      ...(file.worksOn !== undefined && { worksOn: file.worksOn }),
-                    }
-                  : {}),
-                size: file.size,
-                open: null,
-                from: null,
-              },
-              taskFileKey(file),
-            )
-          }
-          onWorkspace={() => push({ kind: "folder", path: "", from: null }, "workspace")}
+          onOpenSent={openSentRow}
+          onOpen={openTaskFile}
+          onWorkspace={openWorkspace}
         />
       )}
       {level.kind === "folder" && (
@@ -911,7 +938,11 @@ type PinnedRow =
       file?: undefined;
     };
 
-function TaskLevel({
+/**
+ * The Library. The chat can change behind it on every word, so it is drawn again only when what it
+ * lists changes: everything it is given stays the same until then.
+ */
+const TaskLevel = memo(function TaskLevel({
   taskKey,
   pins,
   onTop,
@@ -925,7 +956,7 @@ function TaskLevel({
   onEarlier,
   thumbFor,
   documentCover,
-  transcript,
+  ranCommands,
   now,
   sent,
   hostReads,
@@ -937,7 +968,7 @@ function TaskLevel({
   pins: LibraryPins;
   /** Scrolls the Library to its top. */
   onTop: () => void;
-  files: ReturnType<typeof useTaskFiles>;
+  files: ListState & { refresh: () => void };
   marks: Map<string, FileMark>;
   bot: string;
   online: boolean;
@@ -948,7 +979,8 @@ function TaskLevel({
   onEarlier: (open: boolean) => void;
   thumbFor: (file: TaskFile) => ((icon: ReactNode) => ReactNode) | undefined;
   documentCover: (document: SentDocument, icon: ReactNode) => ReactNode;
-  transcript: Transcript | undefined;
+  /** Whether the task ran a command since its files were listed. */
+  ranCommands: boolean;
   now: number;
   sent: SentList;
   /** The host saves a handed file by its ids, as the conversation's row does (`hostReadsSave`). */
@@ -1157,10 +1189,9 @@ function TaskLevel({
   );
   // Only unpinned rows use pinFor. A missing file can lose an existing pin but cannot gain one.
   const pinFor = (file: TaskFile) => (file.missing ? undefined : rowPin(taskPin(file)));
-  const commands =
-    list && transcript && commandsSince(transcript, list.checkedAt)
-      ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
-      : null;
+  const commands = ranCommands
+    ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
+    : null;
 
   // One row held at the Library's foot, the lists scrolling above it: the folder, "Workspace" and
   // the chevron. Its name says whose workspace it is and what it holds. Its key keeps it the same
@@ -1355,7 +1386,7 @@ function TaskLevel({
       {workspaceRow}
     </>
   );
-}
+});
 
 type TaskRowProps = {
   marks: Map<string, FileMark>;
@@ -1470,13 +1501,41 @@ function FolderLevel({
   const title = path ? (name ?? path.split("/").pop()!) : `${bot}'s workspace`;
   const [filter, setFilter] = useState("");
   const query = filter.trim().toLowerCase();
-  const sorted = [...folder.entries].sort((a, b) => {
-    if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
-    if (sort === "modified")
-      return (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name);
-    return a.name.localeCompare(b.name);
-  });
-  const shown = query ? sorted.filter((entry) => entry.name.toLowerCase().includes(query)) : sorted;
+  const sorted = useMemo(
+    () =>
+      [...folder.entries].sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
+        if (sort === "modified")
+          return (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name);
+        return a.name.localeCompare(b.name);
+      }),
+    [folder.entries, sort],
+  );
+  const shown = useMemo(
+    () => (query ? sorted.filter((entry) => entry.name.toLowerCase().includes(query)) : sorted),
+    [sorted, query],
+  );
+  // Drawn again only when they change, not on every word of the chat behind them.
+  const open = useSteady(onOpen);
+  const rows = useMemo(
+    () =>
+      shown.map((entry) => (
+        <FileRow
+          key={entry.path}
+          rowKey={`folder:${entry.path}`}
+          name={entry.name}
+          folder={null}
+          size={entry.size}
+          updatedAt={entry.updatedAt}
+          isFolder={entry.kind === "directory"}
+          mark={marks.get(entry.path)}
+          bot={bot}
+          now={now}
+          onOpen={() => open(entry)}
+        />
+      )),
+    [shown, marks, bot, now, open],
+  );
   const partial = folder.entries.length < folder.totalEntries;
   const moreRef = useRef<HTMLButtonElement>(null);
   return (
@@ -1626,21 +1685,7 @@ function FolderLevel({
             <p className="files-note">This folder is empty.</p>
           ) : (
             <ul className="file-list" onKeyDown={onRowKeys} aria-label={title}>
-              {shown.map((entry) => (
-                <FileRow
-                  key={entry.path}
-                  rowKey={`folder:${entry.path}`}
-                  name={entry.name}
-                  folder={null}
-                  size={entry.size}
-                  updatedAt={entry.updatedAt}
-                  isFolder={entry.kind === "directory"}
-                  mark={marks.get(entry.path)}
-                  bot={bot}
-                  now={now}
-                  onOpen={() => onOpen(entry)}
-                />
-              ))}
+              {rows}
               {partial && (
                 <li>
                   <button
