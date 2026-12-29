@@ -12,7 +12,6 @@ import {
   DEVICE_SESSION_ENDED,
   type EngineClient,
   type EngineSocket,
-  type HostClient,
 } from "@clawtrate/engine-client";
 import { GIVE_UP_MS, RESTART_WAIT_MS, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
@@ -662,7 +661,7 @@ describe("bots on another computer", () => {
     const here = await mac("laptop", "Mia");
     const there = await mac("studio", "Ada");
     // Its own engine's client, as its owner: a host is typed with less of it.
-    const owner = there.runtime.client as HostClient & Pick<EngineClient, "call">;
+    const owner = there.runtime.client as typeof there.runtime.client & Pick<EngineClient, "call">;
     const { code } = (await owner.call("device.code.create", {})) as { code: string };
     const sockets: EngineSocket[] = [];
     const { runtime } = await app(
