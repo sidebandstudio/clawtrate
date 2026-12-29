@@ -90,16 +90,20 @@ describe("a one-time routine's page once its time has passed", () => {
     [
       "missed",
       {
-        ...{ lastRunAt: at("2026-11-16T13:40:00Z"), lastDueAt: at(DUE) },
-        ...{ lastStatus: "skipped", lastSkip: "missed" },
+        lastRunAt: at("2026-11-16T13:40:00Z"),
+        lastDueAt: at(DUE),
+        lastStatus: "skipped",
+        lastSkip: "missed",
       },
       "Didn't run today at 8:15 AM.",
     ],
     [
       "at its bot's daily limit",
       {
-        ...{ lastRunAt: at(DUE), lastStatus: "skipped" },
-        ...{ lastSkip: "run-limit", notRun: "run-limit" },
+        lastRunAt: at(DUE),
+        lastStatus: "skipped",
+        lastSkip: "run-limit",
+        notRun: "run-limit",
       },
       "Didn't run: its bot had reached its daily run limit.",
     ],
