@@ -144,6 +144,7 @@
   // but cannot report an edit. Keep comparisons here and send only the flag.
   const originalFields = new WeakMap();
   const editedFields = new Set();
+  const savingFields = new Map();
   function fieldState(field) {
     if (field.type === "checkbox" || field.type === "radio") return field.checked;
     if (field.localName === "select" && field.multiple)
@@ -154,13 +155,18 @@
   function observeField(field) {
     if (!editedFields.has(field)) originalFields.set(field, fieldState(field));
   }
-  function checkFields() {
+  function checkFields(saved) {
     if (!editedFields.size) return;
     for (const field of editedFields) {
       // A partial number such as "-" still shows in the field, but its value is empty.
       if (field.isConnected && field.type === "number" && field.validity.badInput) continue;
       const now = fieldState(field);
-      if (!field.isConnected || now === "" || now === originalFields.get(field)) {
+      if (
+        field === saved ||
+        !field.isConnected ||
+        now === "" ||
+        now === originalFields.get(field)
+      ) {
         editedFields.delete(field);
         observeField(field);
       }
@@ -938,8 +944,12 @@
           ++writes > 50
             ? "This app writes too often."
             : "An entry has only text up to 4000 characters, numbers, true, false and null.";
-        if (appWrite && writes <= 50) tell({ appWrite });
-        else worker.postMessage({ appReply: { n, error } });
+        if (appWrite && writes <= 50) {
+          const field = nodes.get(msg.field);
+          if (field && editedFields.has(field) && edits.get(field) === msg.edit)
+            savingFields.set(n, { field, edit: msg.edit });
+          tell({ appWrite });
+        } else worker.postMessage({ appReply: { n, error } });
       }
       if (msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
       if (msg.blur) nodes.get(msg.blur)?.blur();
@@ -998,6 +1008,13 @@
     if (Array.isArray(data.pins)) {
       pins = data.pins.slice(0, 50);
       lookAgain();
+    }
+    if (asApp && data.appReply) {
+      const { n, ids } = data.appReply;
+      const saved = savingFields.get(n);
+      savingFields.delete(n);
+      if (saved && Array.isArray(ids) && edits.get(saved.field) === saved.edit)
+        checkFields(saved.field);
     }
     if (asApp)
       for (const key of ["appConnected", "appRecords", "appReply"])

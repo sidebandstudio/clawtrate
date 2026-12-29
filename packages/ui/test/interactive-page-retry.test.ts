@@ -416,3 +416,94 @@ it("#7011: only a person's edits reach the host, as a flag, until the fields are
   checkFields();
   expect(told.at(-1)).toEqual({ edited: false });
 });
+
+it.each(["tick", "choice", "button", "another field", "failure", "later edit"])(
+  "#7011: a field releases the update only after its own write succeeds (%s)",
+  (kind) => {
+    const display = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
+    const runtime = readFileSync(new URL("../../engine/pages/worker.js", import.meta.url), "utf8");
+    const part = (code: string, first: string, last: string) => {
+      const start = code.indexOf(first);
+      const end = code.indexOf(last, start);
+      expect(start).toBeGreaterThan(0);
+      expect(end).toBeGreaterThan(start);
+      return code.slice(start, end);
+    };
+    const flags: boolean[] = [];
+    const writes: number[] = [];
+    const field = {
+      isConnected: true,
+      localName: kind === "choice" ? "select" : "input",
+      type: kind === "button" ? "text" : kind === "choice" ? "select-one" : "checkbox",
+      checked: false,
+      value: "",
+    };
+    const other = { isConnected: true, localName: "input", type: "text", value: "" };
+    const edits = new WeakMap<object, number>();
+    // Run the worker's event dispatch and records API, then the display's write and reply paths.
+    const { input, save, reply, checkFields } = runInNewContext(
+      [
+        part(display, "  const MAX_APP_OPS", "  const body ="),
+        part(display, "  const originalFields =", "  function draw("),
+        part(runtime, "let told =", "const rectOf ="),
+        "const worker = { postMessage: data => told(data) }; let writes = 0;",
+        "function send(msg) {",
+        part(display, "      if (msg.kept)", "      if (msg.focus)"),
+        "}",
+        "function reply(data) {",
+        part(display, "    if (Array.isArray(data.pins))", "    // Marking and pins"),
+        "}",
+        "function save(data) {",
+        "const node = {dispatchEvent: () => env.app.records('sets').add({done:true}).catch(() => {})};",
+        part(runtime, "  const bubbles = !/^(mouseenter", "\n});"),
+        "}",
+        "function input(target) { edits.set(target,(edits.get(target) ?? 0)+1); editField({isTrusted:true,type:'input',target}); }",
+        "observeField(nodes.get(1)); observeField(nodes.get(2));",
+        "({ input, save, reply, checkFields })",
+      ].join("\n"),
+      {
+        asApp: true,
+        nodes: new Map([
+          [1, field],
+          [2, other],
+        ]),
+        edits,
+        TextEncoder,
+        env: { dispatchEvent() {} },
+        lift() {},
+        invalidate() {},
+        HostEvent: Event,
+        kindOf: () => Event,
+        tell: (data: { edited?: boolean; appWrite?: { n: number } }) => {
+          if (data.edited !== undefined) flags.push(data.edited);
+          if (data.appWrite) writes.push(data.appWrite.n);
+        },
+      },
+    ) as {
+      input(target: object): void;
+      save(data: object): void;
+      reply(data: object): void;
+      checkFields(): void;
+    };
+    field.checked = true;
+    field.value = "A";
+    input(field);
+    if (kind === "another field") {
+      other.value = "B";
+      input(other);
+    }
+    const id = kind === "another field" ? 2 : kind === "button" ? 3 : 1;
+    save({ type: kind === "button" ? "click" : "change", id, edit: 1 });
+    expect(writes).toEqual([1]);
+    expect(flags.at(-1)).toBe(true);
+    if (kind === "later edit") input(field);
+    reply({ appReply: kind === "failure" ? { n: 1, error: "Not saved" } : { n: 1, ids: ["row"] } });
+    checkFields();
+    expect(flags.at(-1)).toBe(kind !== "tick" && kind !== "choice");
+    if (kind === "button") {
+      field.value = "";
+      checkFields();
+      expect(flags.at(-1)).toBe(false);
+    }
+  },
+);
