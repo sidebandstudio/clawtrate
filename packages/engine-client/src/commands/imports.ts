@@ -13,14 +13,7 @@ import {
   type ImportProduct,
   type ReadStamp,
 } from "@clawtrate/core";
-import {
-  BOT_REMOVED,
-  CHAT_CHANGED,
-  CHAT_WRITTEN_IN,
-  NO_SUCH_BOT,
-  NO_SUCH_TASK,
-  settleIdOf,
-} from "@clawtrate/engine/wire";
+import { CHAT_CHANGED, CHAT_WRITTEN_IN, NO_SUCH_TASK, settleIdOf } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
@@ -29,12 +22,6 @@ import { randomHex, type HeldStart } from "../start-recovery.ts";
 import { heldToHello } from "./bots.ts";
 
 type Counts = Record<string, number>;
-
-/**
- * The engine's refusals of `bot.remove` for a bot it no longer has (`request` in its bots record):
- * only these count a bot as gone. A bot at work, or any other refusal, is still there.
- */
-const BOT_GONE_REFUSALS: readonly string[] = [NO_SUCH_BOT, BOT_REMOVED];
 
 /** Why an Undo removed nothing: its import is still running, and adds bots as it goes. */
 export const IMPORT_STILL_RUNNING = "That import is still running, so nothing was removed.";
@@ -206,7 +193,7 @@ export const IMPORT_COMMANDS = {
     return { product, bots: bots.slice(0, MAX_IMPORT_BOTS) };
   },
   async importStart(
-    { home, path, bots, agent, pictures, stamp, ref: requested },
+    { home, path, bots, existing, agent, pictures, stamp, ref: requested },
     { client, signal, recovery },
   ) {
     onThisConnection(client, stamp, signal);
@@ -223,6 +210,7 @@ export const IMPORT_COMMANDS = {
         home,
         ...(path === undefined ? {} : { path }),
         bots,
+        ...(existing && { existing }),
         agent,
         ...(pictures === undefined ? {} : { pictures }),
       };
@@ -294,31 +282,33 @@ export const IMPORT_COMMANDS = {
       status: result.status,
       // A bot the run made but that isn't ready (`left` has its `bot<Status>`) isn't here to open,
       // though the engine gives its id for Undo.
-      bots: result.bots.map(({ source, botId: given, came, left, items, added, refused }, at) => {
-        const botId = notReady(left) ? null : given;
-        const chats = Object.keys(added ?? {}).length;
-        return {
-          source,
-          botId,
-          came,
-          left,
-          ...(items === undefined ? {} : { items }),
-          // Not read, it is left out rather than said as none.
-          ...(paused === undefined
-            ? {}
-            : { paused: botId === null ? 0 : (paused.get(botId) ?? 0) }),
-          ...(chats > 0 ? { added: chats } : {}),
-          ...(refused ? { refused } : {}),
-          ...(at >= finished ? { unfinished: true as const } : {}),
-        };
-      }),
+      bots: result.bots.map(
+        ({ source, botId: given, came, left, items, added, refused, made }, at) => {
+          const botId = notReady(left) ? null : given;
+          const chats = Object.keys(added ?? {}).length;
+          return {
+            source,
+            botId,
+            came,
+            left,
+            ...(items === undefined ? {} : { items }),
+            // Not read, it is left out rather than said as none.
+            ...(paused === undefined
+              ? {}
+              : { paused: botId === null ? 0 : (paused.get(botId) ?? 0) }),
+            ...(chats > 0 ? { added: chats } : {}),
+            ...(refused ? { refused } : {}),
+            ...(made === true && { made: true as const }),
+            ...(at >= finished ? { unfinished: true as const } : {}),
+          };
+        },
+      ),
     };
   },
   // The bots of `sources` the run made, each removed with its chats and routines. Made by the run
   // is the engine's record (`made`), never a screen's. One an earlier run made, which this run only
   // added to, stays, and loses only the chats this run made for it (`added`), but for one written
-  // in or changed since, which it keeps. One the engine no longer has (`BOT_GONE_REFUSALS`) counts
-  // as removed.
+  // in or changed since, which it keeps. The engine counts a replaced bot as gone.
   // Each removal is sent only while still on the connection the window wrote on, and Undo stops at
   // the first bot it can't remove: not on that connection, refused (a bot at work), not sent, or
   // sent with no confirmation, which it says as `unsure`. Refused before anything is sent, it throws.
@@ -345,13 +335,13 @@ export const IMPORT_COMMANDS = {
     for (const bot of made) {
       if (!stillOnIt(client, stamp, signal)) return stoppedAt(0);
       try {
-        await client.command("bot.remove", { botId: bot.botId });
+        // An older engine must stop here. Removing by id alone could remove a replacement.
+        await client.command("import.undo.bot", { importId, botId: bot.botId });
       } catch (error) {
         // Answered, and only the shell's catching up lost: the engine took it.
         const taken = error instanceof OutcomeUnknownError && error.made !== undefined;
         if (error instanceof OutcomeUnknownError && !taken) return stoppedAt(1);
-        const gone = error instanceof EngineRefusal && BOT_GONE_REFUSALS.includes(error.reason);
-        if (!taken && !gone) return stoppedAt(0);
+        if (!taken) return stoppedAt(0);
       }
       removed += 1;
     }

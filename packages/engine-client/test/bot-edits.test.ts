@@ -7,7 +7,8 @@ import {
   initialState,
   parseBridgeCommand,
 } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { BOT_COMMANDS } from "../src/commands/bots.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { welcomed } from "../src/fold/connection.ts";
 import { RETRY_FIRST_MS } from "../src/index.ts";
@@ -162,6 +163,39 @@ describe("#4486: a change to a bot's list sends what the person changed", () => 
       { botId: ada, closedTo: "all" },
       { botId: ada, closedTo: [otto] },
       { botId: ada, closedTo: null },
+    ]);
+  });
+
+  it("#5718: asking again removes only this computer's wide Read permission in one edit", async () => {
+    const { phone, ada } = await twoDevices();
+    const command = vi.fn();
+    const client = {
+      state: phone.client.state,
+      command,
+      bot: () => ({
+        allowed: [{ kind: "tool", tool: "Read" }],
+        allowedOn: ["studio"],
+        allowedReads: [{ kind: "read_folder", path: "/work/May", at: 1 }],
+      }),
+      hideOwn: (text: string) => text.replace("May", "…"),
+    };
+    const remove = (action: Extract<BridgeCommand, { type: "removeAllowedAction" }>["action"]) =>
+      BOT_COMMANDS.removeAllowedAction(
+        { type: "removeAllowedAction", botId: ada, stamp: stamp(phone.client), action },
+        { client } as unknown as Parameters<typeof BOT_COMMANDS.removeAllowedAction>[1],
+      );
+    const action = { kind: "tool", tool: "Read", on: "studio" } as const;
+    await remove(action);
+    await remove({ kind: "read_folder", path: "/work/…" });
+    expect(command.mock.calls).toEqual([
+      ["bot.update", { botId: ada, edit: { allowed: { remove: [action] } } }],
+      [
+        "bot.update",
+        {
+          botId: ada,
+          edit: { allowed: { remove: [{ kind: "read_folder", path: "/work/May", on: null }] } },
+        },
+      ],
     ]);
   });
 

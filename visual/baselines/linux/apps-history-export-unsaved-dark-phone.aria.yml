@@ -6,7 +6,7 @@
   - button "More for Workouts"
   - iframe
   - group "1 entry not saved":
-    - status: 1 entry not saved This set changed on another device.
+    - status: 1 entry not saved Add to Sets · Exercise Squat · Weight in kg 102.5 · Reps 3 · Date Nov 16 This set changed on another device.
     - button "Discard"
     - button "Try again"
   - status

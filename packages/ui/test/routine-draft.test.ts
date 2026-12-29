@@ -438,13 +438,19 @@ describe("F-196: a new routine's time zone", () => {
     expect(line({ when: "once", date: "2026-11-20", time: "09:30" })).toBe(
       "Next run · Fri Nov 20 at 9:30 AM",
     );
-    // Kept in another zone: the time here beside it.
-    const away = here === "Asia/Tokyo" ? "Pacific/Honolulu" : "Asia/Tokyo";
-    expect(line({ when: "daily", time: "08:00", tz: away })).toMatch(
-      /^Next run · \w{3} \w{3} \d{1,2} at 8:00 AM \(\d{1,2}:\d{2}\s[AP]M your time\)$/u,
-    );
     // With no next run, what it does in words.
     expect(line({ when: "once", date: "2026-11-01", time: "09:00" })).toMatch(/^Runs once\b/u);
+  });
+
+  it("#7240: Thursday morning in Tokyo shows Wednesday evening in New York", ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv("TZ", NY);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const tokyo = draft({ when: "daily", time: "08:00", tz: "Asia/Tokyo" });
+    expect(nextRunLine(tokyo, NOW, "this Mac").text.replaceAll("\u202f", " ")).toBe(
+      "Next run · Thu Nov 19 at 8:00 AM (Wed 6:00 PM your time)",
+    );
   });
 });
 

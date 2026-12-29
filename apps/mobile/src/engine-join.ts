@@ -117,7 +117,8 @@ export type EngineJoin = {
     device: PairedDevice,
     name: string,
     engineId: string,
-    pin?: string,
+    pin: string | undefined,
+    saved: () => void,
   ) => Promise<void>;
   /** A code read from a link, to be scrubbed wherever it could show. */
   learn: (code: string) => void;
@@ -181,9 +182,12 @@ export function engineCodes(join: EngineJoin): SetupCodes {
         done = true;
         clearTimeout(timer);
         stop();
-        client.stop();
         cancel = null;
-        resolve(outcome);
+        if (outcome instanceof Promise) resolve(outcome.finally(() => client.stop()));
+        else {
+          client.stop();
+          resolve(outcome);
+        }
       };
       cancel = () => {
         const went = sent;
@@ -195,11 +199,24 @@ export function engineCodes(join: EngineJoin): SetupCodes {
         const { status, error, gatewayId, join: wait } = client.state.connection;
         if (status === "connected" && paired && gatewayId) {
           const device = paired;
+          // Once the session is saved, even a failure showing the next screen must leave it usable.
+          let saved = false;
           end(
-            join.joined(host, device, name, gatewayId, pin).then(
-              () => "paired" as const,
-              () => "failed" as const,
-            ),
+            join
+              .joined(host, device, name, gatewayId, pin, () => {
+                saved = true;
+              })
+              .then(
+                () => "paired" as const,
+                async () => {
+                  if (!saved) {
+                    timer = setTimeout(() => client.stop(), REVOKE_WAIT_MS);
+                    await client.call("device.revoke", { deviceId: device.id }).catch(() => {});
+                    clearTimeout(timer);
+                  }
+                  return "failed" as const;
+                },
+              ),
           );
         } else if (status === "error")
           end(

@@ -206,6 +206,8 @@ export function signInState(
     account.ownLookedAt !== undefined &&
     account.ownLookedAt > Math.max(plan.endedAt, check?.lookedAt ?? 0);
   if (!check) return lookedSince ? (account.ownSignIn ?? "unchecked") : "unchecked";
+  if (account.ownSignIn === "needs-plan" && (lookedSince || check.namedState === "needs-plan"))
+    return "needs-plan";
   if (lookedSince && account.ownSignIn === "ready") return "ready";
   if (
     check.attempt !== undefined &&
