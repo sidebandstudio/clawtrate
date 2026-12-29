@@ -783,14 +783,38 @@ it("#7832: on launch only listed apps with entries for this computer send them i
   });
 });
 
-it("#7832: a failed start waits for a reconnect and a refused entry stays held", async () => {
-  const writes = JSON.stringify([
-    { id: "one", change: { values: [] }, refused: "An entry changed." },
-  ]);
+it("#7832: restoring an app during its first read sends its waiting entry once", async () => {
+  const writes = JSON.stringify([{ id: "one", change: { values: [] } }]);
   const keychain = memoryStorage({ "engine.apps.": JSON.stringify({ sets: { writes } }) });
   const state = withApps([app("sets")]);
   const store = createStore(state);
-  const write = appEngine().mockRejectedValueOnce(new Error("Unavailable"));
+  const read = deferred<Record<string, never>>();
+  const write = appEngine().mockReturnValueOnce(read.promise);
+  const open = createOpenApps(keychain, { store }, write as Runtime["send"]);
+  await sleep(0);
+  store.set(withApps([]));
+  store.set(state);
+  const page = open.hold("sets");
+  read.resolve({});
+  await page.opened;
+  await sleep(0);
+  expect(write.mock.calls.filter(([c]) => c.type === "setAppValues")).toHaveLength(1);
+  page.release();
+});
+
+it("#7832: a failed start waits for a reconnect and a refusal waits for the person", async () => {
+  const writes = JSON.stringify([{ id: "one", change: { values: [] } }]);
+  const keychain = memoryStorage({ "engine.apps.": JSON.stringify({ sets: { writes } }) });
+  const state = withApps([app("sets")]);
+  const store = createStore(state);
+  const engine = appEngine();
+  const write = vi
+    .fn(async (command: BridgeCommand) =>
+      command.type === "setAppValues"
+        ? { outcome: "refused", why: "An entry changed." }
+        : engine(command),
+    )
+    .mockRejectedValueOnce(new Error("Unavailable"));
   const open = createOpenApps(keychain, { store }, write as Runtime["send"]);
   await sleep(0);
   store.set(withApps([app("sets", { version: 2 })]));
@@ -804,10 +828,17 @@ it("#7832: a failed start waits for a reconnect and a refused entry stays held",
     "readApp",
     "readAppRecords",
     "readAppChanges",
+    "setAppValues",
   ]);
+  write.mockClear();
+  store.set(withApps(state.apps!, { status: "reconnecting" }));
+  store.set(state);
+  await sleep(0);
+  expect(write).not.toHaveBeenCalled();
+  expect(keychain.data.get("engine.apps.")).toContain("An entry changed.");
   const page = open.hold("sets");
   expect((await page.opened).session.state).toMatchObject({ unsaved: 1, why: "An entry changed." });
-  expect(write).toHaveBeenCalledTimes(4);
+  expect(write.mock.calls.filter(([c]) => c.type === "readApp")).toHaveLength(1);
   page.release();
 });
 

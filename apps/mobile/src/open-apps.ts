@@ -6,6 +6,7 @@
 import {
   createAppSession,
   gatewayStamp,
+  hasQueuedAppWrites,
   pageValuesOf,
   type AppCollection,
   type AppLink,
@@ -36,7 +37,7 @@ export type OpenApps = {
 };
 
 type Opened = OpenApp & {
-  /** Whether something entered isn't in the engine yet. */
+  /** A refusal waits for the person to open the app. */
   waits(): boolean;
 };
 type Kept = Record<string, { writes?: string; drafts?: PageValues }>;
@@ -123,7 +124,12 @@ export function createOpenApps(
     for (const [id, mine] of Object.entries(loaded)) {
       if (live.has(id)) {
         // A failed start waits for another connection, even if the list changes meanwhile.
-        if (mine.writes && !shared.has(id) && !previous?.some((app) => app.id === id))
+        if (
+          mine.writes &&
+          !shared.has(id) &&
+          !previous?.some((app) => app.id === id) &&
+          hasQueuedAppWrites(mine.writes)
+        )
           open.hold(id).release();
         continue;
       }
@@ -171,11 +177,16 @@ export function createOpenApps(
         stamp: stamp(),
       }),
   });
-  async function start(appId: string, trial?: AppCollection[]): Promise<Opened> {
+  async function start(
+    appId: string,
+    trial?: AppCollection[],
+    current?: () => boolean,
+  ): Promise<Opened> {
     const [kept, { values }] = await whenConnected(() =>
       Promise.all([read(), send({ type: "readApp", appId, stamp: stamp() })]),
     );
     if (forgotten) throw new Error("This computer was forgotten.");
+    if (current && !current()) throw new Error("This app was removed.");
     const mine = trial ? {} : (kept[appId] ??= {});
     const session = createAppSession({
       appId,
@@ -207,14 +218,14 @@ export function createOpenApps(
         mine.drafts = drafts;
         save(kept);
       },
-      waits: () => mine.writes !== undefined,
+      waits: () => mine.writes !== undefined && hasQueuedAppWrites(mine.writes),
     };
   }
   const end = (session: AppSession) => {
     sessions.delete(session);
     session.close();
   };
-  /** An app shown nowhere goes on until the engine has all that was entered. */
+  /** Keep an app shown nowhere only while it can still send entries. */
   const leave = (appId: string) => {
     const app = shared.get(appId);
     void app?.opened.then(
@@ -242,7 +253,10 @@ export function createOpenApps(
             ),
         };
       }
-      const app = shared.get(appId) ?? { places: 0, opened: start(appId) };
+      const app = shared.get(appId) ?? {
+        places: 0,
+        opened: start(appId, trial, (): boolean => shared.get(appId) === app),
+      };
       shared.set(appId, app);
       app.opened.catch(() => shared.get(appId) === app && shared.delete(appId));
       app.places += 1;
