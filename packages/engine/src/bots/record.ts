@@ -33,7 +33,7 @@ import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
-import { forgetBotApps } from "../apps/apps.ts";
+import { leaveBotApps } from "../apps/apps.ts";
 import { leaveBotTeams } from "./teams.ts";
 import { asksNotYetLine, type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
 import { askRefused, type AskingBot } from "./can-ask.ts";
@@ -2625,7 +2625,10 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       db.prepare("DELETE FROM connection_grants WHERE bot_id = ?").run(id);
       forgetBotChat(db, id);
     }
-    if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
+    if (is === "removed" && was !== "removed") {
+      leaveBotApps(db, id, false);
+      botChanged(db, id, "removed", event.occurredAt);
+    }
     if (is === "ready" && was === "removed") {
       botChanged(db, id, "restored", event.occurredAt);
       forgetDeleted(db, id);
@@ -2694,7 +2697,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare("DELETE FROM bots WHERE id = ?").run(id);
     // It leaves its teams: a bot made later under its id is in none.
     leaveBotTeams(db, id);
-    forgetBotApps(db, id);
+    leaveBotApps(db, id, true);
     // The files it was given go with it: a bot made later under its id was given none.
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM bot_changes WHERE bot_id = ?").run(id);

@@ -1408,17 +1408,19 @@ A client reads an app with `app.get`, and `app.source` for the document of a ver
 | --------------------------- | --------------------------------------------------------------------------------------------------- |
 | Its chat is archived        | Stays.                                                                                              |
 | Its chat is deleted         | Goes if nobody saved it. A saved one stays, with `taskId: null`.                                    |
-| Its bot is removed          | Is hidden, and comes back with the bot.                                                             |
-| Its bot is deleted for good | Goes, with its records.                                                                             |
+| Its bot is removed          | Goes if nobody saved it. A saved app stays and gets its bot back on Undo.                           |
+| Its bot is deleted for good | A saved app stays. A new bot with the same id has no access to it.                                  |
 | Its bot is copied           | Isn't copied.                                                                                       |
 | Its bot would move          | Stops the move until deleted for good, even if it was removed or only lives in a chat (`HAS_APPS`). |
 | Another bot is deleted      | Loses that bot's access. What it wrote keeps its name.                                              |
+
+While its bot is gone, a saved app has `botId: ""` and `taskId: null`. Older clients expect a string, and no bot has an empty id. The app keeps its entries, history, designs, pin and access for other bots. A person can still accept or discard a proposed design. A removed app keeps its original deadline. The engine keeps the links for Undo and clears them on purge.
 
 While a bot moves, the engine it leaves refuses `app.make`, `app.save`, `app.save-page` and `app.restore` for that bot (`APP_BOT_MOVING`). If the move stops, the bot can have apps again, even when the engine keeps the join for a retry.
 
 #### A build without apps
 
-A build given `CLAWTRATE_APPS=off` has no apps ([`apps/on.ts`](../packages/engine/src/apps/on.ts)). Its `welcome` has no `apps` and its shell carries none, so no client shows any. It refuses every `app.*` command and read, takes a message that names an app as its words alone, and gives a bot none of the app tools and no word of them. The record is migrated and kept as in any other build, so a build with apps on the same record has every app, entry and pin. The 30 days of a removed app still run, a deleted chat still takes the apps nobody saved, and a bot deleted for good still takes its own.
+A build given `CLAWTRATE_APPS=off` has no apps ([`apps/on.ts`](../packages/engine/src/apps/on.ts)). Its `welcome` has no `apps` and its shell carries none, so no client shows any. It refuses every `app.*` command and read, takes a message that names an app as its words alone, and gives a bot none of the app tools and no word of them. The record is migrated and kept as in any other build, so a build with apps on the same record has every app, entry and pin. The 30 days of a removed app still run. Deleting a chat or bot still takes only the apps nobody saved.
 
 The engine's word decides. A Mac app packaged without apps shows them on another computer whose engine has them, and one packaged with them shows none on an engine without.
 

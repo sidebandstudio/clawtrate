@@ -1004,21 +1004,64 @@ describe("what goes with an app's chat and bot", () => {
     expect(s.get(saved)).toMatchObject({ taskId: null, recordCount: 1 });
   });
 
-  it("#6634: a removed bot's apps are hidden, come back with it, and go once it is deleted for good", async () => {
+  it("#7785: only saved apps stay, with their entries, designs, pin and access, through Undo and deletion for good", async () => {
+    const s = await appSetUp();
+    const unsaved = s.make();
+    const appId = s.make();
+    s.ok("app.save", { appId });
+    s.ok("app.pin", { appId, pinned: true });
+    s.ok("app.access.set", { appId, botId: "june", level: "change" });
+    s.add(appId, "a");
+    revise(s, appId);
+    const before = s.get(appId);
+    const who = { ...OWNER, kinds: new Set(["codex"]) };
+    await s.settled("bot.remove", { botId: "pip" });
+    expect(s.shell().apps).toMatchObject([{ id: appId, botId: "", taskId: null }]);
+    expect(s.read("app.get", { appId }, who)).toEqual({ ...before, botId: "", taskId: null });
+    expect(s.record().view((state) => state.appsFor("pip"))).toEqual([]);
+    await s.settled("bot.restore", { botId: "pip" });
+    expect(s.get(appId)).toEqual(before);
+    expect(s.answer("app.get", { appId: unsaved })).toEqual({ refused: APP_GONE });
+    await s.settled("bot.remove", { botId: "pip" });
+    await s.settled("bot.purge", { botId: "pip" });
+    await s.settled("bot.create", { name: "Pip", job: "Another.", agent: "codex" });
+    expect(s.record().view((state) => state.bot("pip")?.status)).toBe("ready");
+    expect(s.record().view((state) => state.hasApps("pip"))).toBe(false);
+    expect(revise(s, appId).error).toBe(APP_GONE);
+    expect(s.send("app.write.bot", { botId: "pip", appId, ops: [add("b")] }).error).toBe(APP_GONE);
+    expect(s.read("app.get", { appId }, who)).toEqual({ ...before, botId: "", taskId: null });
+    s.ok("app.version.use", { appId, n: 2 });
+    s.ok("app.version.use", { appId, n: 1 });
+    s.ok("app.write.bot", { botId: "june", appId, ops: [add("b")] });
+    s.ok("app.write", { appId, ops: [set("a", { weight: 65 }, { weight: null })] });
+    expect(s.activity(appId).changes).toHaveLength(3);
+    s.ok("app.undo", { appId, change: 3 });
+    expect(s.read("app.export", { appId }, who)).toMatchObject({
+      records: [{ id: "a", values: { exercise: "Squat" } }, { id: "b" }],
+    });
+  });
+
+  it("#7785: deleting a bot leaves a removed app's deadline and pending design alone", async () => {
     const s = await appSetUp();
     const appId = s.make();
     s.ok("app.save", { appId });
-    s.add(appId, "a");
-    await s.settled("bot.remove", { botId: "pip" });
-    expect(s.shell().apps).toEqual([]);
-    expect(s.answer("app.records", { appId })).toEqual({ refused: APP_GONE });
-    expect(s.write(appId, add("b")).error).toBe(APP_GONE);
-    await s.settled("bot.restore", { botId: "pip" });
-    expect(s.records(appId).records).toHaveLength(1);
+    revise(s, appId);
+    s.ok("app.remove", { appId });
+    const removedAt = s.clock.now;
+    const who = { ...OWNER, kinds: new Set(["codex"]) };
     await s.settled("bot.remove", { botId: "pip" });
     await s.settled("bot.purge", { botId: "pip" });
-    expect(s.db.prepare("SELECT * FROM apps").all()).toEqual([]);
-    expect(s.db.prepare("SELECT * FROM app_records").all()).toEqual([]);
+    expect(s.read("apps.removed", {}, who)).toMatchObject({
+      apps: [
+        { id: appId, botId: "", taskId: null, removedAt, purgedAt: removedAt + 30 * 86_400_000 },
+      ],
+    });
+    s.ok("app.restore", { appId });
+    s.ok("app.version.setAside", { appId, n: 2 });
+    expect(s.get(appId).proposed).toBeNull();
+    s.ok("app.remove", { appId });
+    s.ok("app.purge", { appId, removedAt: s.clock.now });
+    expect(s.read("apps.removed", {})).toEqual({ apps: [] });
   });
 
   it("#6634: a copy of a bot has none of its apps", async () => {

@@ -274,7 +274,8 @@ export function readApp(
   payload: Payload,
   who: AppReadFor,
 ): Read {
-  const reads = (botId: string) => who.kinds?.has(state.bot(botId)?.agent ?? "") ?? true;
+  const reads = (botId: string) =>
+    !botId || !who.kinds || who.kinds.has(state.bot(botId)?.agent ?? "");
   if (kind === "apps.removed") {
     const apps = stmt(db, `${REMOVED} ORDER BY apps.removed_at DESC`)
       .all()
