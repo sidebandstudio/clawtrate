@@ -814,7 +814,7 @@ test("F-759 F-760: a routine made from a template, its schedule changed, run now
   await pickFrom(editor(page).getByLabel("Repeats"), "Choose days");
   await editor(page).getByRole("button", { name: "Monday" }).click();
   await expect(editor(page).getByTestId("preview")).toHaveText(
-    /^Next run · (Mon|Wed) \w{3} \d{1,2} at 5:00 PM/u,
+    /^Next run · (Mon|Wed) \w{3} \d{1,2} at 5:00\u202fPM/u,
   );
   await save(page).click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();

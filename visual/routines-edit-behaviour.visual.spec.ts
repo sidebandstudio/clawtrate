@@ -170,7 +170,7 @@ test.describe("1440", () => {
     await expect(view(page).locator('button[data-variant="primary"]')).toHaveCount(1);
     const templates = view(page).getByTestId("routine-templates");
     await expect(templates.getByRole("heading")).toHaveText("Create your first routine");
-    await expect(templates.getByRole("button")).toHaveCount(2);
+    await expect(templates.getByRole("button")).toHaveCount(3);
   });
 
   test("F-191: the bot filter's arrow sits inside it", async ({ page }) => {
