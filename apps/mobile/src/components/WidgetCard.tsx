@@ -127,11 +127,11 @@ function Preview({
         marginTop: S["space-2"],
         gap: S["space-2"],
         paddingVertical: 8,
-        paddingHorizontal: 12,
+        paddingHorizontal: S["space-3"],
         borderRadius: S["radius-md"],
         borderWidth: 1,
         borderColor: c.border,
-        backgroundColor: c["bg-inset"],
+        overflow: "hidden",
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
@@ -161,8 +161,9 @@ function Preview({
         snapToOffsets={offsets}
         decelerationRate="fast"
         disableIntervalMomentum
-        onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
-        contentContainerStyle={{ gap: S["space-3"] }}
+        style={{ marginHorizontal: -S["space-3"] }}
+        onLayout={(event) => setWidth(event.nativeEvent.layout.width - 2 * S["space-3"])}
+        contentContainerStyle={{ paddingHorizontal: S["space-3"], gap: S["space-3"] }}
       >
         {shown.map((size) => {
           const [label, points] = sizes[size];
