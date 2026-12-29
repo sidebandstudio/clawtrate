@@ -26,6 +26,7 @@ import { HandedNote, handedNote, useHandedText, type HandedRead } from "../Hande
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
 import { pressedIn } from "../reading-line.ts";
+import { pageEditsHere } from "../unsent-here.ts";
 import { useLiveFrame } from "./live-frame.ts";
 import { useOnScreen } from "./PageFrame.tsx";
 import {
@@ -246,6 +247,7 @@ export function PageSurface({
     const frame = element.current;
     if (!frame || !runtime) return;
     let started = false;
+    const edited = pageEditsHere();
     let records: AppFrame | null = null;
     const root = document.documentElement;
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
@@ -297,7 +299,12 @@ export function PageSurface({
         pressedIn(frame, data.pressed);
         return;
       }
+      if (typeof data.edited === "boolean") {
+        if (started) edited(data.edited);
+        return;
+      }
       if (data.listening) {
+        edited(false);
         started = false;
         // What was pressed in the page before is gone.
         pressedIn(frame, false);
@@ -381,6 +388,7 @@ export function PageSurface({
     scheme.addEventListener("change", update);
     window.addEventListener("message", receive);
     return () => {
+      edited(false);
       records?.close();
       clearTimeout(timeout);
       theme.disconnect();
