@@ -283,7 +283,13 @@ export function quitAsker(app: {
     asking = false;
     return named(ask, shown);
   };
-  return Object.assign(choose, { losses: () => current(true)?.loses ?? [] });
+  // An app's unsaved entries have only a count: one more than the question said is a new loss.
+  const losses = () => {
+    const ask = current(true);
+    const entries = Array.from({ length: ask?.entries ?? 0 }, (_, at) => `app entry ${at + 1}`);
+    return [...(ask?.loses ?? []), ...entries];
+  };
+  return Object.assign(choose, { losses });
 }
 
 /**

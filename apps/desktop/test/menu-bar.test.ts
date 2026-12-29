@@ -421,6 +421,26 @@ describe("quitting while bots also run in the background on this Mac", () => {
     expect(say).toHaveBeenCalledTimes(3);
   });
 
+  it("#7165: an app entry typed after the window answered needs a fresh yes, and a saved one doesn't", () => {
+    const now = { own: null, background: null, entries: 1 };
+    const { ask: askQuit, shown } = quits(now, [1, 1]);
+    const ask = restartQuestion(
+      () => null,
+      () => askQuit(true),
+      askQuit.losses,
+    );
+    expect(ask()).toBeUndefined();
+    expect(ask()).toBeUndefined();
+    now.entries = 2;
+    expect(ask()).toBe("again");
+    now.entries = 1;
+    expect(ask()).toBeUndefined();
+    expect(shown.map(({ message }) => message)).toEqual([
+      "Quit and lose 1 unsaved app entry?",
+      "Quit and lose 2 unsaved app entries?",
+    ]);
+  });
+
   it("#7165: if the pause expired while Restart asked, a new bot needs its own yes", () => {
     let own = engine({ Otto: ["running"] });
     const shown: string[] = [];
