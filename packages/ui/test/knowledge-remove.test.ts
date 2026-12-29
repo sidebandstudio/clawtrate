@@ -13,6 +13,8 @@ import {
   OPTIONS,
   REMOVE,
   REMOVE_MEMORY,
+  REMOVE_STEPS,
+  STEPS_NOT_REMOVED,
 } from "../src/bots/knowledge-words.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { act, bridgeFor, create, setUpRailWorld, type Instance } from "./rail-harness.ts";
@@ -30,7 +32,7 @@ function words(node: Instance | string): string {
 }
 
 /** The page of a bot that remembers the plan from a passage given here, and has a note of its own. */
-async function page() {
+async function page(withSteps = false) {
   const { address, home } = await engine([]);
   const me = await peer(address);
   const botId = await bot(me, "Ada", "Helps with the garden.");
@@ -45,6 +47,18 @@ async function page() {
   });
   expect(readFileSync(at, "utf8")).toBe(PLAN);
   writeFileSync(at, PLAN + OTHER);
+  const steps = join(home, "bots", botId, "skills", "watering", "SKILL.md");
+  const stamp = gatewayStamp(me.client.state.connection);
+  if (withSteps)
+    await me.apply({
+      type: "addBotSkill",
+      botId,
+      name: "watering",
+      description: "Water the beds.",
+      text: "Start inside.",
+      from: { kind: "passage" },
+      stamp,
+    });
   const said: string[] = [];
   const nothing = () => {};
   function Page({ activity }: { activity: string }) {
@@ -82,6 +96,10 @@ async function page() {
     await act(async () => (found.props.onClick as () => void)());
   };
   return {
+    steps,
+    me,
+    botId,
+    stamp,
     said,
     until,
     press,
@@ -101,6 +119,41 @@ async function page() {
     },
   };
 }
+
+it("#7551: a question in Knowledge cannot take away steps changed under the same name", async () => {
+  const e = await page(true);
+  await e.press(OPTIONS("watering"));
+  await e.press(REMOVE);
+  await e.until(() => e.button(REMOVE_STEPS));
+  const { steps } = await e.me.apply({ type: "listBotReferences", botId: e.botId });
+  const next = readFileSync(e.steps, "utf8").replace("Start inside.", "Start outside.");
+  expect(next).toContain("Start outside.");
+  writeFileSync(e.steps, next);
+  await e.press(REMOVE_STEPS);
+  await e.until(() => e.said.length > 0);
+  expect(e.said).toEqual([STEPS_NOT_REMOVED]);
+  expect(e.text()).toContain(STEPS_NOT_REMOVED);
+  expect(e.button(REMOVE_STEPS)).toBeUndefined();
+  expect(readFileSync(e.steps, "utf8")).toBe(next);
+
+  // The engine checks too if the steps changed after the page's last read.
+  const stepsRevision = steps[0]!.revision!;
+  expect(stepsRevision).toMatch(/^[a-f0-9]{64}$/);
+  await expect(
+    e.me.apply({
+      type: "removeBotSkill",
+      botId: e.botId,
+      name: "watering",
+      stepsRevision,
+      stamp: e.stamp,
+    }),
+  ).rejects.toThrow();
+  expect(readFileSync(e.steps, "utf8")).toBe(next);
+  await e.press(REMOVE);
+  await e.press(REMOVE_STEPS);
+  await e.until(() => e.said.length > 1);
+  expect((await e.me.apply({ type: "listBotReferences", botId: e.botId })).steps).toEqual([]);
+});
 
 describe("#6390: Remove on a memory in Knowledge", () => {
   it("#6390: a link changed elsewhere stays when the page lists it before the answer", async () => {

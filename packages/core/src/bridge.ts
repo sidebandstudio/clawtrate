@@ -1748,7 +1748,13 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   /** On the engine: one of the bot's own skills archived; `restoreBotSkill` puts it back. */
-  | { type: "removeBotSkill"; botId: string; name: string; stamp: GatewayStamp }
+  | {
+      type: "removeBotSkill";
+      botId: string;
+      name: string;
+      stepsRevision?: string;
+      stamp: GatewayStamp;
+    }
   | { type: "restoreBotSkill"; botId: string; archived: string; stamp: GatewayStamp }
   /** On an engine with shared skills (`connection.library`): those, and each bot's own. */
   | { type: "listSharedSkills" }
@@ -5363,7 +5369,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "removeBotSkill":
+      if (
+        command.stepsRevision !== undefined &&
+        (typeof command.stepsRevision !== "string" || !/^[a-f0-9]{64}$/.test(command.stepsRevision))
+      )
+        throw new Error("invalid steps revision");
       return {
+        ...(command.stepsRevision !== undefined && { stepsRevision: command.stepsRevision }),
         type: command.type,
         botId: botId(command.botId),
         name: ownSkillName(command.name),

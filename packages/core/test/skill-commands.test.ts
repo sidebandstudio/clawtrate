@@ -18,6 +18,18 @@ const change = {
 };
 
 describe("Settings › Skills' commands", () => {
+  it("#7551: removing steps keeps the revision Knowledge showed", () => {
+    const command = {
+      type: "removeBotSkill",
+      botId: "otto",
+      name: "tide",
+      stamp,
+      stepsRevision: "a".repeat(64),
+    };
+    expect(parseBridgeCommand(command)).toEqual(command);
+    expect(() => parseBridgeCommand({ ...command, stepsRevision: "" })).toThrow();
+  });
+
   it("#4321: each command passes as it was sent, and nothing else in it does", () => {
     const text = { description: "Reads the tide.", text: "Ask which harbor.\n" };
     for (const command of [

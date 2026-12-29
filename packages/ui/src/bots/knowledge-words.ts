@@ -128,6 +128,8 @@ export const MEMORY_REMOVED = "Memory removed.";
 export const notRemovedLine = (name: string, bot: string, missing: boolean) =>
   `${name} changed, so it wasn't removed.${missing ? "" : ` It's still in ${bot}'s files.`}`;
 /** The same for a memory: something in its file changed, a link's address for one. */
+export const STEPS_NOT_REMOVED =
+  "These steps changed, so nothing was removed. Check them and try again.";
 export const MEMORY_NOT_REMOVED = "Memory changed, so nothing was removed. Check it and try again.";
 /** A memory whose file was removed: said under it, so it isn't taken for the file. */
 export const fileGoneLine = (file: string) =>

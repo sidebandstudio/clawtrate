@@ -74,7 +74,7 @@ import {
   writeBotFile,
 } from "./index.ts";
 import { worksElsewhere } from "./bot.ts";
-import { asMessage, BotError, inTurns } from "./files.ts";
+import { asMessage, BotError, hashText, inTurns } from "./files.ts";
 import { afterFolderRequests } from "./hold-windows.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
 import { keepChanges, lookOutside } from "./changes.ts";
@@ -1303,6 +1303,19 @@ const listedItem = (payload: Payload): Listed => ({
   ...(payload.entryId !== undefined && { entryId: payloadText(payload, "entryId") }),
 });
 
+/** A skill made from Knowledge, held to its file and, where available, its folder's identity. */
+function listedSteps(botsRoot: string, botId: string, name: string) {
+  if (!isSkillName(name)) return;
+  const path = `skills/${name}/SKILL.md`;
+  const { text, hash } = readBotFile(botsRoot, botId, path);
+  const from = skillFrom(text);
+  if (!hash || !from) return;
+  const made = skillMade(botsRoot, botId, path);
+  const addedAt = Math.floor(lstatSync(join(botsRoot, botId, path)).mtimeMs);
+  const revision = hashText(JSON.stringify([hash, made, addedAt]));
+  return { name, description: splitSkill(text).description, from, addedAt, revision };
+}
+
 /**
  * What the bot has of what a person gave it (`bot.references`): each file the person gave and
  * hasn't taken back, `missing` once it is gone, can't be read or isn't what they gave; the memory
@@ -1346,19 +1359,11 @@ function botReferences(
     skills = [];
   }
   const steps = skills.flatMap((name) => {
-    const path = `skills/${name}/SKILL.md`;
-    let text: string;
     try {
-      text = readBotFile(botsRoot, botId, path).text;
+      return listedSteps(botsRoot, botId, name) ?? [];
     } catch {
       return [];
     }
-    const from = skillFrom(text);
-    if (from === undefined) return [];
-    const addedAt = Math.floor(
-      lstatSync(join(folder, path), { throwIfNoEntry: false })?.mtimeMs ?? 0,
-    );
-    return [{ name, description: splitSkill(text).description, from, addedAt }];
   });
   return { files, memory, steps };
 }
@@ -1627,6 +1632,12 @@ export function botCallers(options: {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
       const name = payloadText(payload, "name");
+      if (
+        payload.stepsRevision !== undefined &&
+        listedSteps(botsRoot, botId, name)?.revision !== payload.stepsRevision
+      ) {
+        throw new BotError("changed", "the steps changed since they were listed");
+      }
       const at = Date.now();
       const archived =
         shared?.remove(botId, name, at, caller?.from) ?? removeSkill(botsRoot, botId, name, at);

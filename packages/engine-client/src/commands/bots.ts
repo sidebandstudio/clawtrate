@@ -771,8 +771,12 @@ export const BOT_COMMANDS = {
   },
   async removeBotSkill(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, name } = command;
-    return (await client.call("bot.skill.remove", { botId, name })) as { archived: string };
+    const { botId, name, stepsRevision } = command;
+    return (await client.call("bot.skill.remove", {
+      botId,
+      name,
+      ...(stepsRevision !== undefined && { stepsRevision }),
+    })) as { archived: string };
   },
   async restoreBotSkill(command, { client }) {
     heldTo(client, command.stamp);
