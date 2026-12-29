@@ -302,6 +302,10 @@ describe("what came over", () => {
     expect(text(sheet({ run: kept, every: true }))).toContain("\n45 more aren't listed.\n");
   });
 
+  it("#5873: never says of a bot deleted while it was brought over that it couldn't be read", () => {
+    expect(leftGroups({ botRemoved: 1 }, "openclaw")).toEqual({ groups: [], total: 0 });
+  });
+
   it("counts what stayed behind in plain groups, a person's own changes left out", () => {
     expect(text(sheet({ run: run(3, 3) }))).toContain("\n45 things stayed behind\n");
     expect(
@@ -328,7 +332,7 @@ describe("what came over", () => {
     expect(leftGroups({ skillNameTaken: 1 }, "openclaw").groups).toEqual([
       expect.objectContaining({
         title: "Skills with a name already used",
-        line: "Your bot has a skill whose name differs only in capitals.",
+        line: "Your bot already has a different skill with this name.",
         count: 1,
       }),
     ]);
@@ -638,6 +642,21 @@ describe("the desk's round 2", () => {
     );
     expect(html).toContain('aria-label="About Bring your bots over"');
     expect(text(html)).toContain("Bots here use the agents on this Mac.");
+  });
+
+  it("#6688: says which files come with a bot before the press, and lists the others after", () => {
+    const opened = text(sheet({ choose: true }));
+    expect(opened).toContain(
+      "\nA bot's instructions, picture, memory and skills with their files come with it. Its other files, such as a CSV or PDF, stay where they are. It hasn't read",
+    );
+    expect(opened).not.toContain("memory, skills and files come with it");
+    expect(leftGroups({ filesBeside: 2 }, "openclaw").groups).toMatchObject([
+      {
+        title: "Other files in a bot's folder",
+        line: "They stay where they are. Copy the ones your bot needs by hand.",
+        count: 2,
+      },
+    ]);
   });
 
   it("#2112: says which sign-ins and keys stay behind, and which keys can come along", () => {

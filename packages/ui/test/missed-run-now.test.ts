@@ -28,6 +28,7 @@ const missed = (day: number, routineId = "brief"): MissedRun => ({
   timeZone: "UTC",
   wallAt: null,
 });
+const GUARD = "a".repeat(64);
 const first = missed(12);
 const last = missed(14);
 const items = [first, last, missed(15, "backups")].map((missedRun, at) => ({
@@ -38,6 +39,9 @@ const routine = {
   id: "brief",
   botId: "ada",
   name: "Morning brief",
+  text: "Write my brief.",
+  textCut: false,
+  target: "isolated",
   enabled: true,
   lastStatus: "skipped",
   lastSkip: "missed",
@@ -78,6 +82,9 @@ async function drawn(
       return () => listeners.delete(listener);
     },
     invoke: (command: BridgeCommand) => {
+      // Its review (missed-run-review.test.ts): the routine as listed.
+      if (command.type === "readRoutine")
+        return Promise.resolve({ ...state.routines.routines[0], runGuard: GUARD });
       sent.push(command);
       return new Promise((resolve) => (answer = resolve));
     },
@@ -106,6 +113,7 @@ async function drawn(
       {
         createNodeMock: ({ props }: { props: Record<string, unknown> }) => ({
           focus: () => focused.push(props["data-testid"]),
+          querySelector: () => null,
         }),
       },
     );
@@ -118,7 +126,8 @@ async function drawn(
     focused,
     button,
     words: () => tree.root.findAll((node) => node.type === "p").map((node) => textOf(node)),
-    press: () => act(async () => (button()!.props.onClick as () => void)()),
+    press: () =>
+      act(async () => (button()!.props.onClick as (event: object) => void)({ detail: 1 })),
     /** What the engine lists after: the routine as it is now, and its bot's chats. */
     now: (next: { [K in keyof Routine]?: Routine[K] | undefined }, tasks: Task[] = []) =>
       act(async () => {
@@ -181,6 +190,7 @@ describe("Run now on a missed run's line", () => {
         id: "brief",
         listedOn: 4,
         stamp: { gatewayId: "engine-a", target: connection.target },
+        runGuard: GUARD,
       },
     ]);
     // On its way: a second press has nothing to press.
@@ -219,6 +229,10 @@ describe("Run now on a missed run's line", () => {
     await line.now({ lastStatus: "ok", lastSkip: undefined, lastTurn: "running" }, here);
     expect(line.words().at(-1)).toBe("Running Morning brief");
     expect(line.button()).toBeUndefined();
+    // One that hasn't begun says what it waits for (#6700).
+    const waits = { waitsOn: "answer" as const, waitsIn: "Shelf counts" };
+    await line.now({ lastStatus: "ok", lastSkip: undefined, lastTurn: "running", ...waits });
+    expect(line.words().at(-1)).toBe("Waiting for your answer in “Shelf counts”");
     // Over: only the missed line stays.
     await line.now({ lastStatus: "ok", lastSkip: undefined, lastTurn: "done" }, here);
     expect(line.words()).toHaveLength(1);
@@ -229,7 +243,27 @@ describe("Run now on a missed run's line", () => {
     await line.press();
     await line.answer({ status: "refused", error: "Ada has no subscription." });
     expect(line.words()).toContain("Couldn't start a run: Ada has no subscription.");
+    // Its review first (#6501), then Run now again.
+    expect(textOf(line.button()!)).toBe("Review");
+    await line.press();
+    expect(textOf(line.button()!)).toBe("Run now");
     expect(line.button()!.props.disabled).toBe(false);
+  });
+
+  it("#6700: Run now in chat follows the queued report until it actually starts", async () => {
+    const line = await drawn();
+    await line.press();
+    const busy = { lastTurn: "running", lastSkip: "busy" } as const;
+    await line.now({ ...busy, waitsOn: "work", waitsIn: "Shelf counts" });
+    await line.answer({ status: "already-running" });
+    expect(line.words().at(-1)).toBe("Waiting for earlier work in “Shelf counts”");
+    await line.now({ ...busy, waitsOn: "approval" });
+    expect(line.words().at(-1)).toBe("Waiting for your approval in its chat");
+    await line.now(busy);
+    expect(line.words().at(-1)).toBe("Already running");
+    expect(line.sent.filter(({ type }) => type === "runRoutineNow")).toHaveLength(1);
+    expect(line.opened).toEqual([]);
+    expect(line.said).toEqual([]);
   });
 
   it("#6426: a press that finds it already running says so, and opens no run", async () => {
@@ -237,6 +271,11 @@ describe("Run now on a missed run's line", () => {
     await line.press();
     await line.answer({ status: "already-running" });
     expect(line.words()).toContain("Already running");
+    expect(textOf(line.button()!)).toBe("Review");
+    await line.press();
+    expect(textOf(line.button()!)).toBe("Run now");
+    expect(line.sent).toHaveLength(1);
+    expect(line.opened).toEqual([]);
     expect(line.button()!.props.disabled).toBe(false);
     expect(line.said).toEqual([]);
   });

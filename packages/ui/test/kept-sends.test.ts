@@ -12,13 +12,15 @@ import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
+import * as theme from "../src/appearance/designer/theme-command.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, type Notice } from "../src/Composer.tsx";
 import { readDraftHandTo, writeDraftHandTo } from "../src/hand-to.ts";
-import { forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { keptDraft, forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { attachedAs, keepFiles, keptFilesOf } from "../src/kept-files.ts";
 import { keepsSend, keepSend, useNoRoom, waitingSends, type KeptSend } from "../src/kept-sends.ts";
 import { addQuote, quotePlaces, quotesAt } from "../src/quotes.ts";
+import { OpenSettings } from "../src/settings-close.ts";
 import { NO_ROOM_TO_SETTLE, takeBackBeforeSettling } from "../src/settle-waiting.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { setReadingAsk } from "../src/work/reading-ask.ts";
@@ -89,6 +91,7 @@ async function box(
   transcript = QUIET,
   connected = true,
   appId?: string,
+  subscriptions?: Promise<unknown>,
 ) {
   const sent: BridgeCommand[] = [];
   const said: Omit<Notice, "id">[] = [];
@@ -98,6 +101,7 @@ async function box(
   const state = { ...initialState, connection, apps } as unknown as ClawtrateState;
   const invoke = async (command: BridgeCommand) => {
     if (command.type === "listArchived") return { tasks: [], more: false };
+    if (command.type === "listAskableSubscriptions") return subscriptions;
     if (command.type === "readComposerMenu") {
       await listing;
       return [];
@@ -110,12 +114,16 @@ async function box(
     return take(command);
   };
   const bridge = {
-    ...{ getState: () => state, subscribe: () => none, info: { kind: "desktop" } },
+    ...{ getState: () => state, subscribe: () => none },
+    info: { kind: "desktop", engine: !!subscriptions },
     ...{ invoke, send: invoke },
   } as unknown as ClawtrateBridge;
   const value = { engine: true, gatewayId: engine, tasks: [{ key: "t9", title: "Beds" }] };
   let tree!: ReturnType<typeof create>;
+  const opened = vi.fn();
   const drawn = (online: boolean) =>
+    createElement(OpenSettings.Provider, { value: opened }, chat(online));
+  const chat = (online: boolean) =>
     createElement(BridgeProvider, {
       bridge,
       children: createElement(ThreadLinksContext, {
@@ -136,6 +144,8 @@ async function box(
   type Field = { value: string; onChange(event: unknown): void; onKeyDown(event: unknown): void };
   const field = () =>
     tree.root.findAllByProps({ "data-testid": "composer-input" })[0]!.props as unknown as Field;
+  const change = (value: string) =>
+    field().onChange({ target: { value, selectionStart: value.length } });
   /** Enter in the box as it is drawn now, also once it is drawn anew. */
   const enter = () => {
     const { onKeyDown } = field();
@@ -146,13 +156,16 @@ async function box(
   return {
     sent,
     said,
+    opened,
+    change,
+    value: () => field().value,
     enter,
     async press() {
       await act(async () => enter()());
       await looked();
     },
     async type(text: string) {
-      await act(() => field().onChange({ target: { value: text, selectionStart: text.length } }));
+      await act(() => change(text));
       await looked();
     },
     /** Presses Edit on the message that waits. */
@@ -199,7 +212,7 @@ it("#5864: a message is kept with all it holds before its box is empty, and unti
   const place1 = writes.indexOf(`set ${SENDING}engine:${engine}|t1|${command!.sendId}`);
   expect(place1).toBeGreaterThan(-1);
   expect([keepsSend(command!.sendId!), keepsSend("another")]).toEqual([true, false]);
-  expect(place1).toBeLessThan(writes.indexOf(`remove clawtrate.draft.engine:${engine}|t1`));
+  expect(place1).toBeLessThan(writes.indexOf(`remove clawtrate.draft-entry.engine:${engine}|t1`));
   await act(async () => answer.resolve({ messageId: "m2" }));
   expect(sendings()).toEqual([]);
   expect(at.said).toEqual([]);
@@ -210,12 +223,15 @@ it.each([
   ["the storage has says so as it goes", true],
   ["no storage took doesn't, so it is given back as the app ends", false],
 ])("#5864: a message %s", async (_, has) => {
-  const at = await box(engineId(), () => new Promise(none));
+  const answer = Promise.withResolvers<unknown>();
+  const at = await box(engineId(), () => answer.promise);
   await at.type("Water the beds");
   room = (name) => has || !name.startsWith(SENDING);
   await at.press();
   expect(sendings()).toHaveLength(has ? 1 : 0);
   expect(sends(at.sent).map(({ kept }) => kept)).toEqual([has ? true : undefined]);
+  // Until it is answered it looks for room every five seconds, in the tests after this one too.
+  await act(async () => answer.resolve({ messageId: "m2" }));
   await at.close();
 });
 
@@ -228,11 +244,29 @@ it("#5864: one its engine refuses is back in the box, and kept nowhere else", as
   await at.close();
 });
 
+it("#6971: a message whose quote its engine refuses is back in the box, words, quote and comment", async () => {
+  const engine = engineId();
+  const reply = { messageId: "m1", at: 13, comment: "This one", tags: true as const };
+  const place = { gatewayId: engine, taskKey: "t1" };
+  addQuote(place, { title: "Ada", where: null, text: "beside", cut: false, reply });
+  const refused = "That passage doesn't match the reply.";
+  const at = await box(engine, () => Promise.reject(new Error(refused)));
+  await at.type("Water the beds");
+  await at.press();
+  expect(sends(at.sent)).toMatchObject([{ quotes: [{ ...reply, text: "beside" }] }]);
+  expect(at.words()).toBe("Water the beds");
+  expect(quotesAt(place)).toMatchObject([{ text: "beside", reply }]);
+  expect(sendings()).toEqual([]);
+  expect(JSON.stringify(at.said)).toContain(refused);
+  await at.close();
+});
+
 it("#5864: a storage with no room for the words twice keeps them once the box is empty", async () => {
   const engine = engineId();
   const at = await box(engine, () => new Promise(none));
   await at.type("Water the beds");
-  room = (name) => !name.startsWith(SENDING) || !kept.has(`clawtrate.draft.engine:${engine}|t1`);
+  room = (name) =>
+    !name.startsWith(SENDING) || !kept.has(`clawtrate.draft-entry.engine:${engine}|t1`);
   await at.press();
   expect(sendings()).toMatchObject([{ text: "Water the beds" }]);
   await at.close();
@@ -486,7 +520,7 @@ it.each([
     await at.close();
     const later = await box(engine, () => ({}));
     expect(later.words()).toBe("Water the beds");
-    expect(kept.get(`clawtrate.draft.engine:${engine}|t1`)).toBe("Water the beds");
+    expect(keptDraft(`engine:${engine}|t1`)).toBe("Water the beds");
     await later.press();
     expect(later.sent).toMatchObject([{ type: "sendMessage", text: "Water the beds" }]);
     await later.close();
@@ -507,7 +541,7 @@ it.each(["refused", "asked for"])(
     }
     expect(at.words()).toBe("Water the beds");
     const removed = writes.findLastIndex((each) => each.startsWith(`remove ${SENDING}`));
-    const draft = writes.lastIndexOf(`set clawtrate.draft.engine:${engine}|t1`);
+    const draft = writes.lastIndexOf(`set clawtrate.draft-entry.engine:${engine}|t1`);
     expect(draft).toBeGreaterThan(-1);
     expect(draft).toBeLessThan(removed);
     await at.close();
@@ -516,11 +550,11 @@ it.each(["refused", "asked for"])(
 
 it("#5864: a storage with no room for the words twice has them as a draft once they are kept no more", async () => {
   const engine = engineId();
-  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  const draft = `clawtrate.draft-entry.engine:${engine}|t1`;
   left(engine, { emptied: true });
   room = (name) => name !== draft || sendings().length === 0;
   const at = await box(engine, () => ({ found: "not-sent" }));
-  expect(kept.get(draft)).toBe("Water the beds");
+  expect(keptDraft(`engine:${engine}|t1`)).toBe("Water the beds");
   expect(sendings()).toEqual([]);
   await at.close();
 });
@@ -712,6 +746,90 @@ it("#5864: a second Enter before the emptied box is drawn sends nothing again", 
   await at.type("Water the beds");
   await at.press();
   expect(sends(at.sent)).toHaveLength(2);
+  await at.close();
+});
+
+it.each(["same", "edited", "retyped", "left", "back", "unsupported"])(
+  "#7155: a late /theme acts only on its own draft (%s)",
+  async (change) => {
+    const engine = engineId();
+    const home = `engine:${engine}|t1`;
+    const read = Promise.withResolvers<unknown>();
+    const first = await box(engine, none, QUIET, true, undefined, read.promise);
+    await first.type("/theme");
+    await first.press();
+    expect(first.opened).not.toHaveBeenCalled();
+    const left = change === "left" || change === "back";
+    if (left) await first.close();
+    const current = left ? await box(change === "back" ? engine : engineId(), none) : first;
+    if (change !== "same") await current.type("Bring tea.");
+    if (change === "retyped") await current.type("/theme");
+    await act(async () => read.resolve(change === "unsupported" ? null : { subscriptions: [] }));
+    expect(first.opened).toHaveBeenCalledTimes(change === "same" ? 1 : 0);
+    if (change === "same") expect(first.opened).toHaveBeenCalledWith("appearance");
+    expect(sends(first.sent)).toEqual([]);
+    const expected = change === "same" ? "" : change === "retyped" ? "/theme" : "Bring tea.";
+    expect(current.value()).toBe(expected);
+    expect(current.words()).toBe(expected);
+    expect(keptDraft(home)).toBe(change === "left" ? "/theme" : expected);
+    await current.close();
+  },
+);
+
+it("#7155: a late theme failure still says why beside the new words in the same chat", async () => {
+  const answer = Promise.withResolvers<theme.ThemeCommandEnd>();
+  const run = vi.fn(() => answer.promise);
+  const useCommand = theme.useThemeCommand;
+  const hook = vi.spyOn(theme, "useThemeCommand").mockImplementation(function useWaitingCommand() {
+    return { ...useCommand(), run };
+  });
+  try {
+    const read = Promise.resolve({ subscriptions: [] });
+    const at = await box(engineId(), none, QUIET, true, undefined, read);
+    await at.type("/theme blue skies");
+    await at.press();
+    expect(run).toHaveBeenCalledOnce();
+    await at.type("Bring tea.");
+    await act(async () => answer.resolve({ failure: "No model available." }));
+    expect(at.said).toEqual([{ title: "No model available.", reason: null }]);
+    expect(at.value()).toBe("Bring tea.");
+    expect(at.words()).toBe("Bring tea.");
+    expect(at.opened).not.toHaveBeenCalled();
+    await at.close();
+  } finally {
+    hook.mockRestore();
+  }
+});
+
+it("#7155: words placed in the draft as Appearance opens survive the command finishing", async () => {
+  const engine = engineId();
+  const home = `engine:${engine}|t1`;
+  const read = Promise.withResolvers<unknown>();
+  const at = await box(engine, none, QUIET, true, undefined, read.promise);
+  at.opened.mockImplementation(() => at.change("Bring tea."));
+  await at.type("/theme");
+  await at.press();
+  await act(async () => read.resolve({ subscriptions: [] }));
+  expect(at.opened).toHaveBeenCalledWith("appearance");
+  expect(at.value()).toBe("Bring tea.");
+  expect(at.words()).toBe("Bring tea.");
+  expect(keptDraft(home)).toBe("Bring tea.");
+  await at.close();
+});
+
+it("#7155: a late command list cannot send a command after its words were replaced", async () => {
+  const engine = engineId();
+  kept.set(`clawtrate.draft-tasks.engine:${engine}|t1`, JSON.stringify(["t9"]));
+  const read = Promise.withResolvers<void>();
+  const at = await box(engine, none);
+  await at.type("/water the beds");
+  listing = read.promise;
+  await at.press();
+  await at.type("Bring tea.");
+  await act(async () => read.resolve());
+  expect(sends(at.sent)).toEqual([]);
+  expect(at.value()).toBe("Bring tea.");
+  expect(keptDraft(`engine:${engine}|t1`)).toBe("Bring tea.");
   await at.close();
 });
 
@@ -920,7 +1038,7 @@ it.each([
     await act(async () => read.reject(new Error("Not now.")));
     await looked();
     expect(sends(at.sent)).toEqual([]);
-    const reason = "Its tasks couldn't be read. Send it again.";
+    const reason = "Its linked chats couldn't be read. Send it again.";
     expect(at.said).toEqual([{ title: "Couldn't send this message.", reason }]);
     if (!handTo) {
       expect(at.words()).toBe("First\nSecond");
@@ -1406,7 +1524,7 @@ it("#5884: an Edit the engine refuses says so, and leaves nothing on this device
 
 it("#5884: a device with room for the words only once has them in the draft after Edit", async () => {
   const engine = engineId();
-  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  const draft = `clawtrate.draft-entry.engine:${engine}|t1`;
   const at = await box(
     engine,
     editing(() => BACK),
@@ -1414,7 +1532,7 @@ it("#5884: a device with room for the words only once has them in the draft afte
   );
   room = (name) => name !== draft || sendings().length === 0;
   await at.edit();
-  expect([kept.get(draft), sendings()]).toEqual([BACK.text, []]);
+  expect([keptDraft(`engine:${engine}|t1`), sendings()]).toEqual([BACK.text, []]);
   await at.close();
 });
 
@@ -1434,22 +1552,26 @@ it("#5884: a device with room for the quotes only once has them in the draft aft
   await at.close();
 });
 
-it("#5884: with no room for a copy, Edit still works, and says when it couldn't", async () => {
+it("#7144: without room for a copy, Edit only looks and the whole message can be edited once there is room", async () => {
   const engine = engineId();
   room = (name) => !name.startsWith(SENDING);
-  const answers = [Promise.reject(unanswered()), Promise.resolve(BACK)];
-  answers[0]!.catch(none);
   const at = await box(
     engine,
-    editing(() => answers.shift()),
+    editing(() => BACK),
     WAITS,
   );
   await at.edit();
-  expect(at.said).toEqual([
-    { title: "Couldn't take this message back.", reason: "The engine didn't confirm it." },
+  expect(at.sent).toEqual([
+    { type: "takeBackMessage", key: "t1", messageId: "m2", replyQuotes: true, look: true },
   ]);
+  expect(at.said).toEqual([
+    { title: "Couldn't take this message back.", reason: NO_ROOM_TO_SETTLE },
+  ]);
+  expect([inBox(engine), sendings()]).toEqual([EMPTY, []]);
+  room = () => true;
   await at.edit();
   expect(inBox(engine)).toEqual(WHOLE);
+  expect(sendings()).toEqual([]);
   await at.close();
 });
 
@@ -1504,10 +1626,10 @@ it("#5883: a message Stop and settle can't take back leaves no copy on this devi
 
 it("#5883: a device with room for the words only once has them in the draft after Stop and settle", async () => {
   const engine = engineId();
-  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  const draft = `clawtrate.draft-entry.engine:${engine}|t1`;
   room = (name) => name !== draft || sendings().length === 0;
   await settling(engine, async () => ({ ...BACK, quotes: [REPLY] })).done;
-  expect([kept.get(draft), sendings()]).toEqual([BACK.text, []]);
+  expect([keptDraft(`engine:${engine}|t1`), sendings()]).toEqual([BACK.text, []]);
   expect(inBox(engine)).toMatchObject({ words: BACK.text, files: [PLAN], links: ["t9"] });
   // Where the box looks: a chat on the engine names no session.
   const [quote] = quotesAt({ gatewayId: engine, taskKey: "t1" });

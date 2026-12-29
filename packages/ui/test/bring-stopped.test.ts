@@ -276,7 +276,7 @@ describe("a run that ended before it finished every bot", () => {
     );
     expect(sheet.title()).toBe("From Hermes");
     expect(sheet.ticked()).toEqual([false, true]);
-    expect(sheet.says()).toContain("Already here · nothing new");
+    expect(sheet.says()).toContain("Already here · Check for new messages");
     expect(sheet.says()).toContain("Already here · not complete yet");
     expect(sheet.calls).toEqual(["clear", "look again"]);
     await sheet.press("Bring over what's new");
@@ -355,7 +355,12 @@ describe("Finish that can't bring the rest", () => {
 
 describe("what came of a bot already here", () => {
   const before = (name: string) =>
-    listed(name, { before: true, botId: `${name.toLowerCase()}-1`, chats: 9 });
+    listed(name, {
+      before: true,
+      botId: `${name.toLowerCase()}-1`,
+      chats: 9,
+      new: { chats: 1, skills: 0, schedules: 0, files: 0 },
+    });
   const lines = async (came: Result["came"][]) => {
     const bots = came.map((_, at) => before(["Coral", "Dahlia", "Fern", "Moss"][at]!));
     const results = bots.map((bot, at) => landed(bot, { came: came[at]!, paused: 0 }));

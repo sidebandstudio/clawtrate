@@ -5,6 +5,9 @@
 import type { RoutineKeep, RoutineRestore, RoutineWrite, WeekLimitRefused } from "@clawtrate/core";
 import { ofBot, ROUTINE_SAID } from "./words.ts";
 
+/** The engine's refusal when a routine changed after it was shown. */
+export const CHANGED_SINCE = "the routine has changed since.";
+
 export type NotSentReason = "admin" | "offline" | "gateway" | "changed";
 
 /** The words after "Couldn't pause: " and the like, in a row's note. */
@@ -26,7 +29,7 @@ export function notSentDelete(reason: NotSentReason): string {
  * "Not confirmed", never "Couldn't": it may have landed.
  */
 export function switchNote(
-  word: "pause" | "resume" | "confirm the team",
+  word: "pause" | "resume" | "confirm the team" | "skip this run" | "undo the skip",
   result: RoutineWrite,
   subject?: string,
 ): string | null {
@@ -68,16 +71,17 @@ export type RunNote =
   | { status: "starting" }
   | { status: "already" }
   /** `week`: refused at its bot's weekly limit. */
-  | { status: "failed"; error: string; week?: WeekLimitRefused }
+  | { status: "failed"; error: string; week?: WeekLimitRefused; runGuard?: string }
   /** Sent and never settled: whether a run started isn't known. */
   | { status: "unknown"; error: string };
 
-export function runNoteWords(note: RunNote, paused: boolean): string {
+export function runNoteWords(note: RunNote, paused: boolean, wait?: string): string {
   switch (note.status) {
     case "starting":
       return paused ? "Starting a run. It stays paused." : "Starting…";
     case "already":
-      return "Already running";
+      // The engine also refuses a second start while the first is still queued.
+      return wait ?? "Already running";
     case "failed":
       return `Couldn't start a run: ${note.error}`;
     case "unknown":

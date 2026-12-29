@@ -72,6 +72,15 @@ describe("#3783: a row of what needs you", () => {
     });
   });
 
+  it("#5794: Needs you keeps the exact tool name with the readable one", () => {
+    const action = { kind: "tool", server: "notes__two", tool: "add_note" };
+    expect(needsYouWords(row(asking("a", "approval", "Save it?", { action })))).toMatchObject({
+      decision: "Save it? notes__two: add_note",
+      change: "Allowing lets Fern use notes__two: add note.",
+      whole: true,
+    });
+  });
+
   it("says what allowing an approval does, from what the engine says it would do, and nothing more", () => {
     const change = (action?: TaskAsking["action"]) =>
       needsYouWords(row(asking("a", "approval", "Go ahead?", action ? { action } : {}))).change;
@@ -87,7 +96,7 @@ describe("#3783: a row of what needs you", () => {
     // Many files: the engine carries none of their paths, and no number is made up.
     expect(change({ kind: "file_change" })).toBe("Allowing lets Fern change files.");
     expect(change({ kind: "tool", tool: "mcp__mail__send_draft" })).toBe(
-      "Allowing lets Fern use mail's send draft.",
+      "Allowing lets Fern use mail: send draft.",
     );
     // #4315: a built-in tool by what it does.
     expect(change({ kind: "tool", tool: "WebSearch" })).toBe("Allowing lets Fern search the web.");
@@ -317,6 +326,14 @@ describe("#3783: a row of what needs you", () => {
       );
     };
     const face = (html: string) => /<p class="request-asked"[^>]*>(.*?)<\/p>/u.exec(html)?.[1];
+
+    it("#5794: a connected tool has its full name under the heading and in Details", () => {
+      const tool = "mcp__notes__add_note";
+      const html = drawn("Keep it?", tool);
+      expect(html).toContain(">Fern wants to use notes: add note</h2>");
+      expect(face(html)).toBe("<code>" + tool + "</code>");
+      expect(html.split(tool)).toHaveLength(3);
+    });
 
     it("#4904: names the site, with the whole address under it, as text that opens nothing", () => {
       const html = drawn("WebFetch: https://example.com/beds?row=2", "WebFetch");
@@ -696,5 +713,60 @@ describe("#3783: a plan's limit, apart from the runs counted", () => {
     for (const by of ["bot", "routine", "source"] as const)
       expect(groupRuns(rows, by, names).reduce((sum, each) => sum + each.runs, 0)).toBe(7);
     expect(RUNS_NOTE).toContain("never how much of a plan a bot used");
+  });
+
+  it("#5833: a read leads the Mac's row with its file and where it is, so two of one name read apart", () => {
+    const words = (action: Partial<ApprovalAction>, settled = false) =>
+      needsYouWords(
+        row(asking("a", "approval", "Read: /x/june.pdf", { action: { kind: "tool", ...action } })),
+        settled,
+      );
+    const reads = (folder: string) => ({ tool: "Read", place: { name: "june.pdf", folder } });
+    expect(words(reads("~/Documents")).place).toEqual({
+      ...{ whole: true, decision: "Read june.pdf" },
+      change: "In ~/Documents. Allowing lets Fern read it.",
+      label:
+        "Approval: Read june.pdf In ~/Documents. Allowing lets Fern read it. From Fern · Water the beds. Opens the task to answer.",
+    });
+    expect(words(reads("~/Desktop")).place?.label).not.toBe(
+      words(reads("~/Documents")).place?.label,
+    );
+    const place = { name: "Invoices", folder: "~", search: true } as const;
+    expect(words({ tool: "Grep", place }).place).toMatchObject({
+      decision: "Search in Invoices",
+      change: "In ~. Allowing lets Fern search it.",
+    });
+    expect(words(reads("~/Desktop"), true)).not.toHaveProperty("place");
+  });
+
+  it("#5833: the shared words, which the iPhone's row shows, are those without the place, which has its own", () => {
+    // A search, and a read whose path is a link to another file.
+    for (const [tool, prompt, place, named] of [
+      [
+        ...(["Grep", "Grep"] as const),
+        { name: "Invoices", folder: "~/Documents", search: true },
+        "Search in Invoices",
+      ],
+      [
+        ...(["Read", "Read: /x/june.pdf"] as const),
+        { name: "secret.txt", folder: "~/keys" },
+        "Read secret.txt",
+      ],
+    ] as const) {
+      const words = (more: Pick<ApprovalAction, "place">, settled: boolean) =>
+        needsYouWords(
+          row(asking("a", "approval", prompt, { action: { kind: "tool", tool, ...more } })),
+          settled,
+        );
+      const change = `Allowing lets Fern use ${tool}.`;
+      const { place: own, ...shared } = words({ place }, false);
+      expect(shared).toEqual({
+        ...{ kind: "Approval", decision: prompt, change, from: "Fern · Water the beds" },
+        label: `Approval: ${prompt} ${change} From Fern · Water the beds. Opens the task to answer.`,
+      });
+      expect(shared).toEqual(words({}, false));
+      expect(own?.decision).toBe(named);
+      expect(words({ place }, true)).toEqual(words({}, true));
+    }
   });
 });

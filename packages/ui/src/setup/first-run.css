@@ -69,6 +69,12 @@
   line-height: 1.45;
 }
 
+.fr-hero .fr-answer {
+  max-width: 56ch;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
 /* A lead that ends in an "i" wraps balanced, the "i" kept with its last word. */
 .fr-hero p.fr-tipped {
   text-wrap: balance;
@@ -320,6 +326,26 @@
 
 .fr-sp {
   flex: 1;
+}
+
+/* Sign-ins that wait, or that the person cancelled, over Get started on home. */
+.fr-home {
+  display: grid;
+  flex-basis: 100%;
+  justify-items: center;
+}
+
+.fr-home:empty {
+  display: none;
+}
+
+.fr-home .fr-acts {
+  justify-content: center;
+  margin: 0 0 var(--space-2);
+}
+
+.fr-home .fr-state {
+  white-space: normal;
 }
 
 /* Other ways, under a step's button: its words level with the step's. */

@@ -28,9 +28,11 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { listenForShortcuts } from "../window-keys.ts";
 import { markJump } from "../folds.ts";
 import { keepShown, scrollToMessage } from "../reading-line.ts";
 import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
+import { modalOver } from "../bots/on-top.ts";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
 import {
   CardEnvContext,
@@ -50,6 +52,7 @@ import {
   takeArrival,
   takeReturnPoint,
 } from "./MessagedCard.tsx";
+import { waitingMachine } from "../bots/works-on-words.ts";
 import { mayDispatch, routineMessage, sentToTask } from "./model.ts";
 import { Announcer } from "./parts.tsx";
 import { cardDomId, placeCards, refKey, type CardRef } from "./placement.ts";
@@ -176,6 +179,14 @@ export function CardScope({
   // In another person's chat an approval is still given by those who may; what is said there is theirs.
   const othersChat = task?.cantWrite === true;
   const whose = othersChat ? task?.whose : undefined;
+  const awayMachine = waitingMachine(state.workMachines, task?.waitsFor)?.name;
+  // As words, so a list read again with the same times draws no card again.
+  const duesNow = JSON.stringify(
+    state.routines.routines.flatMap(({ waitsTurn, waitsDue }) =>
+      waitsTurn === undefined || waitsDue === undefined ? [] : [[waitsTurn, waitsDue]],
+    ),
+  );
+  const dues = useMemo(() => new Map(JSON.parse(duesNow) as [string, number][]), [duesNow]);
   const connection = useMemo(
     () =>
       othersChat ? { ...state.connection, canOperate: false, canAnswer: false } : state.connection,
@@ -190,6 +201,8 @@ export function CardScope({
       connection,
       othersChat,
       whose,
+      awayMachine,
+      dues,
       connected: connection.status === "connected",
       // The one place cards send commands: a decision or an answer this connection may not give never leaves.
       invoke: (command) =>
@@ -212,6 +225,8 @@ export function CardScope({
       connection,
       othersChat,
       whose,
+      awayMachine,
+      dues,
       state.transcripts,
       bridge,
       runOf,
@@ -239,13 +254,13 @@ export function CardScope({
         `details[data-target="from"][data-run-id="${CSS.escape(pending.runId)}"]`,
       );
       if (!element) return false;
-      // Once this commit is over, when React can draw the opened message before it is centred.
+      // Once this commit is over, when React can draw the opened message before it is placed.
       queueMicrotask(() => {
         element.open = true;
         flushSync(() => element.dispatchEvent(new Event("toggle")));
         // A transcript that follows its end leaves the view here.
         markJump(element);
-        scrollToMessage(element, "center");
+        scrollToMessage(element, "fit");
         element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
       });
       return true;
@@ -274,13 +289,18 @@ export function CardScope({
         return;
       }
       const card = element.closest("details");
-      if (card) card.open = true;
+      if (card) {
+        card.open = true;
+        // Left from its end, the chat is back at the very place it follows: what the card opened to
+        // would push the line away (#6626).
+        markJump(card);
+      }
       const scroller = element.closest<HTMLElement>('[data-testid="transcript"]');
       if (scroller && back.scrollTop !== null) {
         scroller.scrollTop = back.scrollTop;
         keepShown(element);
         scroller.dispatchEvent(new Event("scroll"));
-      } else scrollToMessage(element, "center");
+      } else scrollToMessage(element, "fit");
       const button =
         card !== element
           ? element
@@ -298,12 +318,11 @@ export function CardScope({
     const onKey = (event: KeyboardEvent) => {
       // Back through the places opened (F-625) may have taken the key first.
       if (event.defaultPrevented) return;
-      if ((event.metaKey || event.ctrlKey) && event.key === "[" && openTask) {
+      if ((event.metaKey || event.ctrlKey) && event.key === "[" && openTask && !modalOver()) {
         if (goBack(taskKey, openTask)) event.preventDefault();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [taskKey, openTask]);
 
   const scope = useMemo(

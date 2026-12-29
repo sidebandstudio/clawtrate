@@ -148,7 +148,7 @@ function world() {
         createElement(ChatCovered.Provider, {
           value: covered,
           children: createElement(OpenTaskContext.Provider, {
-            value: open,
+            value: (botId: string, key: string) => open(botId, key),
             children: createElement(TeamSwitched, { chat: shown.teamChat!, lead: bots[0]! }),
           }),
         }),
@@ -323,7 +323,7 @@ it("#6514: a delayed empty row cannot put a team change into a chat that already
   expect(view.opened).toEqual([]);
   await view.publish(chosen, row);
   expect(view.opened).toEqual([]);
-  expect(view.find({ role: "alert" }).props.children).toContain("Couldn't confirm a new chat");
+  expect(view.find({ role: "alert" }).props.children).toContain("A new chat with Pip was made");
   expect(view.commands).toEqual([{ type: "newTask", botId: "pip", label: null }]);
 });
 
@@ -340,6 +340,39 @@ it("#6514: a changed team cancels its pending change even if the empty chat arri
   } as Task);
   expect(view.opened).toEqual([]);
   expect(view.commands).toEqual([{ type: "newTask", botId: "pip", label: null }]);
+});
+
+it("#7307: a team change that ends after its new chat was asked for says that the chat may be there, and before that that nothing was sent", async () => {
+  const look = "A new chat may be there already, so look in Pip's chats before trying again.";
+  const said = (view: ReturnType<typeof world>) => view.find({ role: "alert" }).props.children;
+  const changed = { ...chosen, revision: chosen.revision + 1 };
+
+  // The team changed while the chat was being made.
+  const during = world();
+  await during.settings();
+  await during.click(during.byId("ask-team-new-chat"));
+  await during.publish(changed);
+  expect(during.commands).toHaveLength(1);
+  expect(said(during)).toBe(`The computer, bot or team changed. ${look}`);
+
+  // The chat the answer named came with a message in it: it was made, and isn't used.
+  const filled = world();
+  await filled.settings();
+  await filled.click(filled.byId("ask-team-new-chat"));
+  await filled.publish(chosen, { key: "proposal", botId: "pip", status: "idle" } as Task);
+  expect(said(filled)).toBe(
+    "A new chat with Pip was made, but this request couldn't be put in it. Look in Pip's chats before trying again.",
+  );
+  expect(filled.opened).toEqual([]);
+
+  // The team changed before the press was taken: no chat was asked for.
+  const before = world();
+  await before.settings();
+  const press = before.byId("ask-team-new-chat").props.onClick as (event: unknown) => void;
+  await before.publish(changed);
+  await act(async () => press({ detail: 1 }));
+  expect(before.commands).toEqual([]);
+  expect(said(before)).toContain("Nothing was sent.");
 });
 
 /** The message box of a task of Pip's, by its key, and what is typed in it. */
@@ -454,10 +487,10 @@ it("#6517 #4322 #6490: the first Team chat sends to the chosen helper and keeps 
 });
 
 /** What is typed in the earlier chat and in the current one, `team`'s, across the way from one to the other. */
-async function keepsBothDrafts(team: BotTeam) {
+async function keepsBothDrafts(team: BotTeam, before = chosen) {
   const view = world();
   const { compose, field, type } = messageBox(view);
-  const earlier = task({ ...chosen, chatKey: "earlier" });
+  const earlier = task({ ...before, chatKey: "earlier" });
   const current = { ...team, chatKey: "current" };
   await view.publish(current, task(current), undefined, undefined, [earlier]);
   await compose("current");
@@ -465,20 +498,32 @@ async function keepsBothDrafts(team: BotTeam) {
   await type("Already typed here.");
   await compose("earlier");
   await type("How many are left?");
-  expect(textOf(view.byId("team-receives"))).toBe(
-    "Messages here go to Pip, or the bot you name with @. June and Otto may still see them.",
-  );
+  const prompt =
+    before.route === "open"
+      ? "Messages here go to Pip, or the bot you name with @. June and Otto may still see them."
+      : "Messages here go to Pip, who may still ask June and Otto.";
+  expect(textOf(view.byId("team-receives"))).toBe(prompt);
   await view.banner(false, earlier);
   await view.pressBanner();
   // Only the way there, with no words to put in its box.
   expect(view.opened).toEqual([["pip", "current"]]);
   await compose("current");
   expect(field().value).toBe("Already typed here.");
+  expect(view.all({ "data-testid": "team-receives" })).toEqual([]);
   await compose("earlier");
   expect(field().value).toBe("How many are left?");
+  expect(textOf(view.byId("team-receives"))).toBe(prompt);
   expect(view.commands).toEqual([]);
 }
 
 it("#6676: going on from a chat with a bot taken off the team sends nothing and keeps the draft of each chat", async () => {
   await keepsBothDrafts({ ...chosen, members: chosen.members.slice(0, 2) });
+});
+
+it("#6677: going on to the chat through the lead sends nothing and keeps the draft of each chat", async () => {
+  await keepsBothDrafts({ ...chosen, route: "lead" });
+});
+
+it("#6677: switching from Through the lead to Team chat keeps each draft and restores the earlier prompt", async () => {
+  await keepsBothDrafts(chosen, old);
 });

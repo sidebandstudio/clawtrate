@@ -50,6 +50,7 @@ import {
   type NeedsYouRow,
 } from "../../../packages/ui/src/needs-you/words.ts";
 import { macControlTitle } from "../../../packages/ui/src/cards/mac-control-words.ts";
+import { secretOver } from "../../../packages/ui/src/cards/placement.ts";
 import { waitTitle } from "../../../packages/ui/src/cards/service-card-words.ts";
 import { allowedOn, engineMachine } from "../../../packages/ui/src/format.ts";
 
@@ -394,7 +395,14 @@ export function homeWork(
       if (!current || !["waiting", "running", "queued"].includes(task.status)) continue;
       const cards = [
         ...(transcript?.questions ?? [])
-          .filter((card) => card.status === "pending")
+          .filter(
+            (card) =>
+              card.status === "pending" &&
+              !secretOver(
+                card,
+                transcript?.runs.find((run) => run.id === card.runId),
+              ),
+          )
           .map((card) => ({
             card: card.id,
             badge: "Question" as const,

@@ -1,4 +1,4 @@
-import type { UsageCount } from "@clawtrate/agents";
+import type { RequestAnswer, UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
 import type { KeptModel } from "./agents/models.ts";
 import type { AppView } from "./apps/apps.ts";
@@ -25,6 +25,7 @@ import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
 import type { KeptReaction } from "./tasks/marks.ts";
+import type { SaidIn } from "./tasks/said-after.ts";
 import type { Retry } from "./turns/retry.ts";
 import type { From, SaidThere, Speaker } from "./turns/speaker.ts";
 import type {
@@ -83,6 +84,8 @@ export interface Command {
    * server. Absent for the engine's own commands.
    */
   isTheirs?: (device: string | null) => boolean;
+  /** The device is an iPhone as far as the engine can tell (`Devices.phone`), said by the server. */
+  iPhone?: boolean;
   id: string;
   kind: string;
   payload: Payload;
@@ -99,6 +102,8 @@ export interface NewEvent {
 }
 
 export interface NewEffect {
+  /** An answer for the running turn alone, handed to it once this is written: never in `payload`. */
+  privateAnswer?: RequestAnswer;
   kind: string;
   taskId?: string;
   payload: Payload;
@@ -222,7 +227,16 @@ export interface StateView
   chain(taskId: string): TaskChain;
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;
+  /** The bot's tasks with a model or an effort of their own, archived ones too. */
+  tasksOnTheirOwn(botId: string): string[];
   messages(taskId: string): Message[];
+  /**
+   * Whether the message is a person's own and something below it in its task is part of a turn
+   * already: a reply, or a message that has begun a turn or gone into one. As its own turn begins, or
+   * as it is told to the running one, it takes the task's next place. Never when another message
+   * would then stand first that says something else of what the task is, such as a routine's.
+   */
+  overtaken(messageId: string): boolean;
   /**
    * The task's messages from here on: in one holding a conversation brought over, only what came
    * after the last line saying so.
@@ -241,7 +255,9 @@ export interface StateView
   /** The lines that say an add or a removal of a computer goes on (`computer-adds.ts`), in no order. */
   computersGoingOn(): { id: string; taskId: string; text: string }[];
   /** The receipt kept for the command `commandId`, if one came. */
-  receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made" | "acceptedAt"> | undefined;
+  receipt(
+    commandId: string,
+  ): Pick<Receipt, "kind" | "status" | "made" | "acceptedAt" | "resultSequence"> | undefined;
   /**
    * The ids an accepted `task.start` made, `[task, message, first turn]`, for the message it sent:
    * the one record of a started task's brief from before handoffs were kept.
@@ -381,6 +397,8 @@ export interface StateView
   newsAfter(taskId: string, sequence: number): boolean;
   /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
   atRest(taskIds: readonly string[], now: number): string[];
+  /** Whether a person or a bot said something there after `sequence` (`tasks/said-after.ts`). */
+  saidAfter(sequence: number, where: SaidIn): boolean;
   /** Everyone's reactions on each of these messages that has any, by its id, in the order given. */
   reactionsOn(messageIds: readonly string[]): ReadonlyMap<string, readonly KeptReaction[]>;
   /** Who started each chat, by its id, of those that keep someone (`chatFrom`). */
@@ -407,6 +425,8 @@ export interface StateView
       moved?: KeptWriter;
     }
   >;
+  /** The message that sent `messageId` again, while it is there. */
+  sentAgain(messageId: string): string | undefined;
   /**
    * The product a chat was brought over from, and whether its bot goes on from what came over: it
    * does where the person is known to have written in it, but for a line that says otherwise.
@@ -601,7 +621,10 @@ export interface StateView
   answeredBy(turnId: string, id: string): string | null;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
-  /** Every chat's open requests, one of a running turn before others, then oldest first. */
+  /**
+   * Every chat's open requests that still take an answer (`STILL_ASKS`), one of a running turn
+   * before others, then oldest first.
+   */
   everyOpenRequest(): AgentRequest[];
   /**
    * The questions still open that other runs of the turn's routine asked and no longer wait on: each
@@ -642,6 +665,11 @@ export interface StateView
     messageId?: string;
     requestId?: string;
   }[];
+  /**
+   * The private answers the last process took and never wrote the end of, read at a start, before the
+   * worker runs. `maybe`: their handoff had begun, so the program may have them.
+   */
+  privateAtStop(): { taskId: string; turnId: string; requestId: string; maybe: boolean }[];
   /** The turn's first attempt that began: its time limit counts from then, on what it began on. */
   firstAttempt(turnId: string): TurnAttempt | undefined;
   /**
@@ -691,12 +719,12 @@ export interface StateView
   macYes(botId: string): MacYes;
   /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;
-  /** The first file the task's bot handed over in it with these bytes, by their hash. */
-  handedFile(taskId: string, hash: string): string | undefined;
-  /** The files the task's bot handed over in the turn, in order, each with the hash of its bytes. */
-  filesHandedIn(taskId: string, turnId: string): (HandedFile & { hash: string })[];
-  /** The delivery most recently handed or linked at this path in the task. */
-  handedAtPath(taskId: string, pathHash: string): string | undefined;
+  /** The file last handed over in the task from this path with these bytes, by their hash. */
+  handedFile(taskId: string, path: string, hash: string): string | undefined;
+  /** The files the task's bot handed over in the turn, in order, each with its time and the hash of its bytes. */
+  filesHandedIn(taskId: string, turnId: string): (HandedFile & { hash: string; at: number })[];
+  /** The delivery of the file at this path most recently handed or linked in the task. */
+  handedAtPath(taskId: string, path: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
   storedFile(id: string): StoredFile | undefined;
   /** The SHA-256 of that file's bytes, by which the engine keeps them. */
@@ -820,6 +848,8 @@ export interface Snapshot {
   requests: AgentRequest[];
   /** True when older messages were left out: `task.history` reads them. */
   earlier: boolean;
+  /** Of those left out, the person's own that still wait for their turn, in their order. */
+  waits?: Message[];
   /** The calls of its messages, those started among them, and any call on (`pageCalls`). */
   calls: Call[];
 }
@@ -837,7 +867,7 @@ export type Reader = (
   db: DatabaseSync,
   payload: Payload,
   state: StateView,
-) => { value: unknown } | { refused: string };
+) => { value: unknown } | { refused: string; oldest?: string };
 
 export type FollowResult =
   | { mode: "events"; events: StoredEvent[] }

@@ -4,7 +4,7 @@
 // was typed for a bot goes with it when it is deleted. The engine is this file's own (gaps-engine.ts).
 
 import { expect, test, type Page } from "@playwright/test";
-import { answeredAs } from "./answers.ts";
+import { answeredAs, answerRow } from "./answers.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
 import { startGapsEngine, type GapsEngine } from "./gaps-engine.ts";
 import { seedBot } from "./seed.ts";
@@ -166,6 +166,53 @@ test("#4124: the answer to a question marked secret is never in the browser's st
   await page.reload();
   await expect(ownAnswer(page)).toHaveValue("");
   await expect(box).toHaveValue("");
+});
+
+test("#5890: a question that takes only its choices has no field for own words, and what is typed in the message box is a message that waits for the choice", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Sorrel");
+  await page.goto(own.url);
+  await asks(page, "Sorrel", "Please pick a listed trail");
+  await expect(card(page).getByRole("radio")).toHaveText([/Lake loop/, /Ridge trail/]);
+  await expect(ownAnswer(page)).toHaveCount(0);
+  const box = page.getByTestId("composer-input");
+  await expect(box).toHaveAttribute("placeholder", "Pick an answer above");
+  await box.fill("Coast path");
+  await box.press("Enter");
+  // It waits as a message: the question is still there, with nothing said to it.
+  await expect(box).toHaveValue("");
+  await expect(card(page)).toHaveAttribute("data-state", "pending");
+  await card(page)
+    .getByRole("radio", { name: /Ridge trail/ })
+    .click();
+  await answeredAs(page, "Which listed trail is next?", "Ridge trail");
+  await expect(page.getByText("Mapped the listed trail.").first()).toBeVisible();
+  // It is said on its own, under no question.
+  await expect(answerRow(page, "Coast path")).toHaveCount(1);
+  await expect(answerRow(page, "Coast path").getByTestId("question-quote")).toHaveCount(0);
+});
+
+test("#6447: an answer to a question marked secret shows who answered and when, and its words are neither on the page nor in its storage", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Hazel");
+  await page.goto(own.url);
+  await asks(page, "Hazel", "Please ask for the gate key");
+  await ownAnswer(page).fill("made-up-gate-key");
+  await ownAnswer(page).press("Enter");
+  const answered = async () => {
+    await expect(card(page)).toHaveAttribute("data-state", "answered");
+    await expect(card(page)).toContainText("You answered");
+    await expect(card(page).locator("time")).toHaveCount(1);
+    await expect(page.locator("body")).not.toContainText("made-up-gate-key");
+    expect(await kept(page)).not.toContain("made-up-gate-key");
+  };
+  await expect(page.getByText("The gate is open.").first()).toBeVisible();
+  await answered();
+  await page.reload();
+  await openBot(page, "Hazel");
+  await answered();
 });
 
 test("#4124: a change typed over a bot's own skill is there after Undo, and never in a later skill of its name", async ({

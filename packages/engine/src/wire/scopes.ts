@@ -80,6 +80,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "app.access.set": "manage",
   "import.start": "manage",
   "import.stop": "manage",
+  "import.undo.bot": "manage",
   "import.undo.task": "manage",
   "subscription.add": "manage",
   "subscription.rename": "manage",
@@ -94,11 +95,13 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.enable": "manage",
   "checkin.confirmTeam": "manage",
   "checkin.disable": "manage",
+  "checkin.skip": "manage",
   "checkin.keep": "manage",
   "checkin.remove": "manage",
   "checkin.restore": "manage",
   "checkin.line.undo": "manage",
   "checkin.run": "operate",
+  "checkin.run.reviewed": "operate",
   // A call is the task's messages, said instead of typed: what sends a message starts and ends one.
   "call.start": "operate",
   "call.settle": "operate",
@@ -172,6 +175,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.list": "read",
   "checkin.get": "read",
   "checkin.created": "manage",
+  "checkin.files": "manage",
   // What became of a bot.create or a bot.duplicate, by its command's exact id.
   "bot.created": "manage",
   "checkin.removed": "read",
@@ -334,6 +338,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // A skill of the bot's own made, or archived, from its settings.
   "bot.skill.add": "manage",
   "bot.skill.remove": "manage",
+  "bot.skill.remove-checked": "manage",
   // A skill a bot made or changed in a turn, archived, or put back as it was; or one removed, put back.
   "bot.skill.undo": "manage",
   // A skill shared and switched on for bots, edited, renamed, switched, deleted or brought back: what
@@ -343,6 +348,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "library.rename": "manage",
   "library.switch": "manage",
   "library.delete": "manage",
+  "library.delete-checked": "manage",
   "library.restore": "manage",
   "library.undo": "manage",
   // A change a bot made to its own job, instructions or Ask before changes, put back as it was.

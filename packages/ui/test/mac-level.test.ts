@@ -11,7 +11,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
-import { createElement } from "react";
+import { createElement, type ContextType } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NO_SUCH_DECISION, TASK_COMMANDS } from "../../engine-client/src/commands/tasks.ts";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
@@ -25,6 +25,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { macControlWords } from "../src/cards/mac-control-words.ts";
+import { OpenSettings } from "../src/settings-close.ts";
 import { ComputerUsePage, computerUseWords } from "../src/settings/ComputerUsePage.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
 
@@ -68,11 +69,21 @@ const textOf = (node: Instance | string): string =>
 async function show(
   bots: Bot[],
   page: (state: ClawtrateState, said: string[]) => unknown,
-  { scopes = OWNER, refuses = false, holds = false, stops = true } = {},
+  {
+    scopes = OWNER,
+    refuses = false,
+    holds = false,
+    stops = true,
+    tasks = [] as Task[],
+    tells = true,
+  } = {},
 ) {
   let state = {
     ...initialState,
     bots,
+    tasksByBot: Object.fromEntries(
+      bots.map(({ id }) => [id, tasks.filter((each) => each.botId === id)]),
+    ),
     connection: {
       ...initialState.connection,
       status: "connected",
@@ -84,7 +95,7 @@ async function show(
       scopes,
       canOperate: scopes.includes("operate"),
       canManage: scopes.includes("manage"),
-      macTaskAccess: scopes.includes("manage"),
+      macTaskAccess: tells && scopes.includes("manage"),
     },
   } as ClawtrateState;
   const said: string[] = [];
@@ -231,6 +242,9 @@ describe("#4657: Settings › Computer use's choice", () => {
 });
 
 describe("#4657: the choice in a bot's own settings", () => {
+  /** What opens Settings from the chat, where a test has one. */
+  let settingsOpener: ContextType<typeof OpenSettings> = null;
+  afterEach(() => void (settingsOpener = null));
   const settings = (state: ClawtrateState, said: string[]) =>
     createElement(BotSettingsWithUsage, {
       bot: state.bots[0]!,
@@ -256,10 +270,13 @@ describe("#4657: the choice in a bot's own settings", () => {
       [{ ...PIP, ...more } as Bot],
       (state, said) => {
         const reading = { gatewayId: "engine-1", target: 1, connectedAt: 1 };
-        return settings(
-          { ...state, accounts: foldAccounts(state, SHELL, reading, 1).accounts },
-          said,
-        );
+        return createElement(OpenSettings.Provider, {
+          value: settingsOpener,
+          children: settings(
+            { ...state, accounts: foldAccounts(state, SHELL, reading, 1).accounts },
+            said,
+          ),
+        });
       },
       options,
     );
@@ -280,6 +297,54 @@ describe("#4657: the choice in a bot's own settings", () => {
     expect(shown.sent).toMatchObject([{ type: "setBotMacLevel", botId: "pip", level: "view" }]);
     expect(shown.text()).toContain(W.failed);
     expect(shown.said).toEqual([W.failed]);
+  });
+
+  describe("#7046: a task with a yes of its own to this Mac, while the switch is off", () => {
+    const opened: unknown[][] = [];
+    beforeEach(() => void (opened.length = 0));
+    const task = (key: string, more: Partial<Task> = { mayUseMac: true }) =>
+      ({ key, botId: "pip", title: key, ...more }) as Task;
+    const settledMac = [{ key: "Old", title: "Old", createdAt: 1_000 }];
+    const off = (more: Partial<Bot>, options = {}) => drawn({ canUseMac: false, ...more }, options);
+    const line = (shown: Awaited<ReturnType<typeof off>>) =>
+      shown
+        .find((node) => node.props["data-testid"] === "bot-computer-line")
+        .filter((node) => typeof node.type === "string")
+        .map(textOf);
+    const way = (shown: Awaited<ReturnType<typeof off>>) =>
+      shown.find((node) => node.type === "button" && node.props["data-bs"] === "mac-tasks");
+
+    it("#7046: the bot's settings say so in Computer use's words, also of a settled one, with the way to the list", async () => {
+      settingsOpener = (...given) => void opened.push(given);
+      const one = await off({}, { tasks: [task("Trip"), task("Plan", {})] });
+      expect(line(one)).toEqual(["Asks, except in 1 task"]);
+      expect(way(one).map(textOf)).toEqual(["Tasks allowed without asking"]);
+      await one.press(way(one)[0]);
+      expect(opened).toEqual([["computer-use", false, "computer-use-tasks"]]);
+      expect(one.sent).toEqual([]);
+      await act(() => tree!.unmount());
+      expect(line(await off({ settledMac }, { tasks: [task("Trip")] }))).toEqual([
+        "Asks, except in 2 tasks",
+      ]);
+    });
+
+    it("#7046: with none, or with the switch on, there is no exception and no way to one", async () => {
+      settingsOpener = (...given) => void opened.push(given);
+      const none = await off({}, { tasks: [task("Plan", {})] });
+      expect(line(none)).toEqual(["Ask every time"]);
+      expect(way(none)).toEqual([]);
+      await act(() => tree!.unmount());
+      const on = await drawn({ settledMac }, { tasks: [task("Trip")] });
+      expect(line(on)).toEqual([]);
+      expect(way(on)).toEqual([]);
+    });
+
+    it("#7046: an engine that says nothing of tasks leaves the switch without a line, as before", async () => {
+      settingsOpener = (...given) => void opened.push(given);
+      const untold = await off({}, { tells: false });
+      expect(line(untold)).toEqual([]);
+      expect(way(untold)).toEqual([]);
+    });
   });
 
   it("#4657: an engine that names no level gets no choice there", async () => {
@@ -471,6 +536,44 @@ describe("#4657: the card of a View only bot", () => {
   });
 });
 
+describe("#6668: the card for a macOS permission a View only bot's look waits for", () => {
+  const needs = (computer: "accessibility" | "recording") =>
+    request({
+      prompt: `Allow ${computer === "recording" ? "Screen Recording" : "Accessibility"} for Clawtrate`,
+      options: [{ id: "allow_once", label: "Open System Settings" }],
+      action: { kind: "access", computer },
+    });
+  // An engine that names no level sends a bot without the field.
+  const ada = (macLevel?: "view" | "control") => {
+    const { macLevel: _level, ...unnamed } = bot("ada", "Ada");
+    return { bot: macLevel ? { ...unnamed, macLevel } : unnamed };
+  };
+  const WHY = (mac: string) =>
+    `Clawtrate needs this from macOS before Ada can see ${mac}’s screen. Ada stays on View only and can’t click or type.`;
+
+  it.each([
+    ["this Mac", OWNER, false],
+    ["studio", OWNER.slice(0, 3), true],
+  ])(
+    "#6668: for Accessibility on %s it says why, and that the bot still can't click or type",
+    async (mac, scopes, shares) => {
+      const shown = await card(needs("accessibility"), scopes, shares, ada("view"));
+      expect(shown.lines).toContain(WHY(mac));
+      expect(shown.levels).toEqual([]);
+      expect(shown.decisions).toEqual([]);
+    },
+  );
+
+  it("#6668: it says nothing of it to a bot that may click, for Screen Recording, or where the engine names no level", async () => {
+    for (const [permission, level] of [
+      ["accessibility", "control"],
+      ["accessibility", undefined],
+      ["recording", "view"],
+    ] as const)
+      expect((await card(needs(permission), OWNER, false, ada(level))).lines).toEqual([]);
+  });
+});
+
 describe("#4657: the card with which a View only bot asks for control", () => {
   const { requestId: id, ...made } = macControlRequest("t1", "r1", "Ada");
   const asked = (more: Partial<AgentRequest> = {}) =>
@@ -497,7 +600,7 @@ describe("#4657: the card with which a View only bot asks for control", () => {
   it.each([
     [
       "Allowed",
-      "Ada may control this Mac, once you allow its next use.",
+      "Ada was allowed to control this Mac. It still had to ask before its next use.",
       { status: "answered", answer: { optionId: "give_control" } },
       "given",
     ],
@@ -520,6 +623,22 @@ describe("#4657: the card with which a View only bot asks for control", () => {
     expect(shown.text.startsWith(tag)).toBe(true);
     expect(shown.text).toContain(says);
     expect(shown.buttons).toEqual([]);
+  });
+
+  it("#6487: allowed, it says what was agreed then, also once the bot is back on View only", async () => {
+    const given = asked({
+      status: "answered",
+      answer: { optionId: "give_control" },
+      action: { kind: "access", macControl: "given" },
+    });
+    for (const level of ["control", "view"] as const) {
+      const ada = { id: "ada", name: "Ada", macLevel: level } as Bot;
+      const shown = await card(given, OWNER, false, { bot: ada });
+      expect(shown.text).toContain(
+        "Ada was allowed to control this Mac. It still had to ask before its next use.",
+      );
+      expect(shown.text).not.toMatch(/Ada (may|can) /);
+    }
   });
 });
 

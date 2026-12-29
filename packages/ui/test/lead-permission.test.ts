@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { forgetSheets } from "../src/kept-sheets.ts";
 import { BotTeamsSection } from "../src/settings/BotTeams.tsx";
 
 vi.mock("react-dom", async (original) => ({
@@ -62,6 +63,8 @@ beforeEach(() => {
 afterEach(async () => {
   if (tree) await act(() => tree!.unmount());
   tree = null;
+  // A sheet a check left open with changes would open again on them.
+  forgetSheets("engine-1");
   vi.unstubAllGlobals();
 });
 
@@ -211,6 +214,26 @@ it("#6490: a lead that works on its own is set to ask first, after its question"
 });
 
 it.each([
+  ["opencode", "runs a command."],
+  ["codex", "runs a command that changes something, unless that was already allowed."],
+  ["claude", "runs a command that changes something, unless that was already allowed."],
+  // Not known yet: only what every agent asks about.
+  [null, "runs a command that changes something."],
+])(
+  "#7001: the question whether a lead asks first says which commands it asks about on %s",
+  async (provider, commands) => {
+    const bindings = provider === null ? [] : [{ botId: "pip", provider, account: null }];
+    const page = await show([bot("pip", "Pip", { permissions: "full" }), JUNE], {
+      more: { accounts: { ...initialState.accounts, bindings } } as never,
+    });
+    await page.press(page.option(ASK));
+    expect(textOf(page.question()!)).toContain(
+      `Pip asks before it messages a bot, edits a file or ${commands}`,
+    );
+  },
+);
+
+it.each([
   [OWN, "ask", "full", ASK],
   [ASK, "full", "ask", OWN],
 ] as const)(
@@ -243,6 +266,7 @@ it.each([
 
     await page.button("Back");
     await page.button("Cancel");
+    await page.answer("Discard");
     expect(page.byId("bot-team-sheet")).toHaveLength(0);
     expect(page.control()).toBeUndefined();
     expect(page.sent).toEqual([change]);

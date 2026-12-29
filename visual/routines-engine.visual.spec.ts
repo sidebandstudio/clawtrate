@@ -14,6 +14,8 @@ type RunScene =
   | "spring"
   | "no-brief"
   | "confirm"
+  | "unread"
+  | "helper"
   | "held"
   | "waiting"
   | "file"
@@ -32,8 +34,13 @@ async function onEngine(page: Page, scene?: RunScene) {
     };
     // A run as the engine's client gives it: when, how it went and why, and nothing more.
     const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+    let unread = scene === "unread";
     clawtrateFixture.invoke = (async (command: { type: string }) => {
-      if (command.type === "readRoutineTeam" && scene === "confirm")
+      if (command.type === "readRoutineTeam" && unread) {
+        unread = false;
+        throw new Error("The engine didn't answer in time.");
+      }
+      if (command.type === "readRoutineTeam" && (scene === "confirm" || scene === "unread"))
         return {
           status: "read",
           hold: {
@@ -47,6 +54,16 @@ async function onEngine(page: Page, scene?: RunScene) {
           confirmation: { chat: "Garden plans", lead: "Pip", proof: "reviewed" },
         };
       const answer = await invoke(command as never);
+      if (command.type === "readRunConversation" && scene === "helper") {
+        return {
+          status: "kept",
+          message: "Check the orders with Pip.",
+          messageCut: false,
+          waiting: false,
+          items: [],
+          omitted: 0,
+        };
+      }
       if (command.type === "readRunConversation" && (scene === "waiting" || scene === "file")) {
         const waiting = scene === "waiting";
         const item = { role: "assistant", timestamp: null, model: null };
@@ -126,6 +143,12 @@ async function onEngine(page: Page, scene?: RunScene) {
               ? { turn: "running", waiting: true }
               : { turn: "done" }
             : {}),
+          ...(scene === "helper" &&
+            index === 0 && {
+              turn: "running",
+              waiting: true,
+              waitingSessionKey: "agent:pip:birthday",
+            }),
           completion: null,
           error: run.status === "error" || run.status === "skipped" ? reasons[run.status] : null,
           summary: null,
@@ -187,6 +210,12 @@ async function onEngine(page: Page, scene?: RunScene) {
                   }
                 : {}),
               ...(!paused && scene === "held" ? { lastStatus: "skipped" as const } : {}),
+              ...(!paused &&
+                scene === "helper" && {
+                  lastTurn: "running" as const,
+                  waitingSessionKey: "agent:pip:birthday",
+                  waitingOnHelper: true as const,
+                }),
               ...(!paused && (scene === "waiting" || scene === "held")
                 ? { lastTurn: "running" as const, waitingSessionKey: "notes" }
                 : {}),
@@ -200,7 +229,7 @@ async function onEngine(page: Page, scene?: RunScene) {
                 lastStatus: null,
               }),
               ...(paused &&
-                scene === "confirm" && {
+                (scene === "confirm" || scene === "unread") && {
                   pausedReason: "team-lost" as const,
                   lastStatus: "error" as const,
                   lastFailure: "not-started" as const,
@@ -341,6 +370,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `routine-confirm-team-dark-${size.name}.png`);
     });
 
+    test("#6658: a held routine whose team couldn't be checked says why, and Try again brings its way back", async ({
+      page,
+    }) => {
+      await routines(page, phone, "unread");
+      await view(page).getByRole("button", { name: "Runs and details for Plan the week" }).click();
+      const failed = view(page).getByTestId("read-error");
+      const keep = view(page).getByRole("button", { name: "Keep using this team" });
+      await expect(failed).toContainText(
+        "Couldn't check the original team chat. The engine didn't answer in time.",
+      );
+      await expect(failed.getByRole("button", { name: "Try again" })).toBeInViewport();
+      await expect(view(page).getByTestId("routine-state")).toContainText("Paused.");
+      await expect(keep).toHaveCount(0);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`routine-team-unread-dark-${size.name}.png`);
+      await failed.getByRole("button", { name: "Try again" }).click();
+      await expect(keep).toBeEnabled();
+      await expect(failed).toHaveCount(0);
+    });
+
     test("the list: one on, one paused, each with its switch", async ({ page }) => {
       await routines(page, phone);
       const switches = view(page).getByRole("switch");
@@ -397,6 +447,34 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .click();
       await expect(view(page).getByTestId("run-row").first()).toBeVisible();
       await picture(page, `routines-engine-page-dark-${size.name}.png`);
+    });
+
+    test("#6493: a helper's approval opens its own chat from the schedule, runs and run detail", async ({
+      page,
+    }) => {
+      const open = view(page).getByRole("button", { name: "Open Pip's chat" });
+      for (const from of ["schedule", "runs", "detail"]) {
+        await routines(page, phone, "helper");
+        if (from !== "schedule") {
+          await view(page)
+            .getByRole("button", { name: /^Morning digest,/ })
+            .click();
+          await page
+            .getByTestId("routine-editor")
+            .getByRole("button", { name: "Runs and details" })
+            .click();
+        }
+        if (from === "detail") {
+          await view(page).getByTestId("run-row").first().click();
+          await expect(view(page).getByText("Check the orders with Pip.")).toBeVisible();
+        }
+        await expect(open).toBeEnabled();
+        if (from === "schedule") await picture(page, `routines-helper-dark-${size.name}.png`);
+        await open.click();
+        await expect(
+          page.getByRole("button", { name: "Pip, Birthday dinner. Show details." }),
+        ).toBeVisible();
+      }
     });
 
     test("F-190: the routine list shows a run waiting for you", async ({ page }) => {

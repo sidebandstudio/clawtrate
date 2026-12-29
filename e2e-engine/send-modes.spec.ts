@@ -467,6 +467,29 @@ test("F-468 F-097: a message queued behind a turn that is stopped runs once the 
   await expect(page.getByRole("button", { name: "Stop Bergamot" })).toHaveCount(0);
 });
 
+test("#7429: holding Stop leaves the next run alone when the queued message starts", async ({
+  page,
+}) => {
+  await newBot(page, "Salvia");
+  await send(page, "Please wait");
+  await expect(said(page, "Working on it.")).toBeVisible();
+  await send(page, "Ask for approval", "Alt+Enter");
+  await expect(shelf(page)).toContainText("Ask for approval");
+
+  await page.keyboard.down("ControlOrMeta");
+  await page.keyboard.down(".");
+  const card = page.getByTestId("approval-card");
+  await expect(card).toContainText("Turn on the hose?");
+  await expect(page.getByTestId("stop")).toBeVisible();
+  // The key is still down when the second run asks.
+  await page.keyboard.down(".");
+  await page.keyboard.up(".");
+  await page.keyboard.up("ControlOrMeta");
+  await allow(card);
+  await expect(said(page, HOSE)).toHaveCount(1);
+  await expect(transcript(page).getByText(/^Stopped after/)).toHaveCount(1);
+});
+
 test("F-468: a queued message cancelled never runs", async ({ page }) => {
   await newBot(page, "Calendula");
   const card = await approvalTurn(page);
@@ -506,6 +529,43 @@ test("F-282: Start as new task runs the message in a new task under the same bot
   await expect(transcript(page).locator('.msg[data-role="user"]')).toHaveText([
     "Plan the next restore test.",
   ]);
+});
+
+test("#5888: a new task opened before Start as new task is answered stays open, and takes the next message", async ({
+  page,
+}) => {
+  // The host's answer to the new task waits; everything else it says to the page comes.
+  let asked: string | undefined;
+  let release: (() => void) | undefined;
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const request = JSON.parse(String(message)) as { id: string; command?: { type: string } };
+      if (request.command?.type === "createTask") asked = request.id;
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const { id } = JSON.parse(String(message)) as { id?: string };
+      if (asked !== undefined && id === asked) release = () => ws.send(message);
+      else ws.send(message);
+    });
+  });
+  await newBot(page, "Dittander");
+  await field(page).fill("Check the greenhouse door.");
+  await field(page).press("ControlOrMeta+Shift+Enter");
+  const made = tasksOf(page, "Dittander").getByTestId("task");
+  await expect(made).toHaveCount(1);
+  await made.click();
+  await expect(made).toHaveAttribute("aria-current", "true");
+  const mine = transcript(page).locator('.msg[data-role="user"]');
+  await expect(mine).toHaveText(["Check the greenhouse door."]);
+  await expect.poll(() => release !== undefined).toBe(true);
+  release!();
+  await expect(page.getByTestId("announcer")).toHaveText("Started as a new task");
+  // A chat this window no longer holds would refuse it.
+  await send(page, "And the window.");
+  await expect(mine).toHaveText(["Check the greenhouse door.", "And the window."]);
+  await expect(said(page, HELLO)).toHaveCount(2);
 });
 
 test("F-058: two tasks of one bot run at the same time", async ({ page }) => {

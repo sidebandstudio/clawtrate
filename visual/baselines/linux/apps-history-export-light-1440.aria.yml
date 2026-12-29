@@ -71,9 +71,9 @@
   - dialog "Export":
     - heading "Export" [level=2]
     - button "Close"
-    - strong: Workouts
-    - text: Whole app and entries
-    - button "Save JSON"
-    - strong: Sets
-    - button "Save CSV"
+    - strong: Whole app and entries
+    - text: Workouts
+    - button "Save JSON Whole app and entries Workouts": Save JSON
+    - strong: Entries in Sets
+    - button "Save CSV Entries in Sets": Save CSV
 - status
