@@ -416,6 +416,19 @@ describe("the window of a dictation for a speech service", () => {
       }
   });
 
+  it("#7367: deleting another task's recording while the Mac listens lets the next recording start", async () => {
+    const { say, dictate, last, choose, sends } = windowCheck();
+    await dictate(1, { problem: "failed" });
+    choose("device");
+    say("listen", 2);
+    say("drop", 3);
+    say("cancel", 2);
+    choose("openai");
+    say("again", 4);
+    expect(last()).toEqual(GONE);
+    expect(sends).toHaveLength(1);
+  });
+
   it("#4658: a second press never takes the place of a recording that waits, and one on the Mac leaves it alone", async () => {
     const { say, dictate, helpers, sends, last, choose } = windowCheck();
     await dictate(1, { problem: "failed" });

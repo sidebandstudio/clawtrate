@@ -197,6 +197,7 @@ import { draftScopeOf } from "./legacy-drafts.ts";
 import { chatOn, forgetLastRead } from "./return-place.ts";
 import { dropQuotes } from "./quotes.ts";
 import { taskDeleted } from "./unsent-here.ts";
+import { recordingIn } from "./Composer.tsx";
 import { forgetWords } from "./kept-drafts.ts";
 import { dragThread } from "./thread-links.ts";
 import { useComputerQuestion } from "./joining/ComputerQuestion.tsx";
@@ -1913,13 +1914,16 @@ export const Rail = memo(function Rail({
     // The row focus moves to: a task listed under the bot, never its main conversation, which has
     // no row (the bot's own row takes focus then).
     const next = neighbour(tasksBeside(tasks, task.key), task.key);
+    const apps = await unsavedApps(task.key, shown);
+    const discardRecording = recordingIn(shown.gatewayId, task.key);
     const question = deleteQuestion(
       title,
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
       engineMachine(connection),
-      await unsavedApps(task.key, shown),
+      apps,
       task.cantWrite === true,
+      !!discardRecording,
     );
     if (asking.current !== nth) return;
     setDialog(
@@ -1935,6 +1939,7 @@ export const Rail = memo(function Rail({
             stamp: await screenStamp(bridge, shown),
           });
           // Its passages quoted with "Ask about this" go with it, and what was typed in it.
+          discardRecording?.();
           dropQuotes(shown.gatewayId, task.key);
           forgetWords(shown.gatewayId, task.key);
           taskDeleted(shown.gatewayId, task.key);
