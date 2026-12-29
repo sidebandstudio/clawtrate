@@ -19,6 +19,7 @@ import {
   NOTE_OPEN,
   OTHER_BOT_MAX_BYTES,
   OTHERS_SHOWN,
+  SESSION_IDLE_MS,
   SITUATION_MAX_BYTES,
   startEngine,
   VALUE_MAX_BYTES,
@@ -36,6 +37,7 @@ import {
   OPEN_CHAT_TEXT,
   SKILL_TEXT,
   TEAM_MAX_BYTES,
+  TOOL_SERVER_TEXT,
   TRASH_TEXT,
 } from "../src/situation.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
@@ -140,6 +142,15 @@ describe("the text a bot's session starts with", () => {
     const held = buildSituation({ ...FACTS, writesSkills: false });
     expect(held).toContain(LEARN_TEXT);
     expect(held).not.toContain("skills/<name>");
+  });
+
+  it("#7435: tells a bot that may run commands when a tool server it adds works, by when its session really ends", () => {
+    expect(SESSION_IDLE_MS).toBe(10 * 60_000);
+    expect(TOOL_SERVER_TEXT).toBe(
+      "Tell the person new tool servers work in new chats at once and here after ten quiet minutes.",
+    );
+    expect(count(buildSituation(FACTS), TOOL_SERVER_TEXT)).toBe(1);
+    expect(buildSituation({ ...FACTS, runsCommands: false })).not.toContain(TOOL_SERVER_TEXT);
   });
 
   it("#4730: tells a bot once to say in a sentence when longer work has moved on or waits, after its own words", () => {

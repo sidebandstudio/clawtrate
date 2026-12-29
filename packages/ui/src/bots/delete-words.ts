@@ -552,6 +552,8 @@ export function changedLine(name: string, outcome: BotDeleteOutcome, on?: string
       return `${sharedLine(outcome.read) ?? "Another bot now uses this folder"}, so Clawtrate won't ask to remove its workspace folder. Nothing was sent. Check what goes, then delete again.`;
     case "changed":
       return `${name} has changed on ${at} since you looked. Nothing was sent. Check what goes, then delete again.`;
+    case "messages":
+      return "This bot has new messages.";
     case "files":
       return `Clawtrate can't remove ${name}'s folder now. Nothing was sent. Check what goes, then delete again.`;
   }
