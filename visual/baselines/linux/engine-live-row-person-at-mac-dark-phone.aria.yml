@@ -20,7 +20,7 @@
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - 'group "Otto, thinking: Waiting while you use the Mac."': Waiting while you use the Mac
-    - group: Routine Check the free space on every disk and say which ones are under 20%. Queued
+    - group: Routine Check the free space on every disk and say which ones are under 20%. Waiting for earlier work
     - group: Message from Pip · When the disks are clear, start the nightly backup again. Queued
     - status
   - button "Attach files"

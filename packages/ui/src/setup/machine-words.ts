@@ -618,13 +618,21 @@ export const MACHINES_WORDS = {
   botsHere: "Bots that work here",
   /**
    * Under a bot that works there: whether it asks, or that its agent `decides`, and how many of its
-   * routines are on, if any.
+   * routines are on, if any. `ruled`: it has a rule to ask, which holds with asking off too.
    */
-  botLine: (permissions: "full" | "ask" | undefined, routines = 0, decides?: string) =>
+  botLine: (
+    permissions: "full" | "ask" | undefined,
+    routines = 0,
+    decides?: string,
+    ruled = false,
+  ) =>
     [
       decides !== undefined
         ? `${decides} decides by itself when it asks`
-        : permissions && (permissions === "ask" ? "Asks before changes" : "Works without asking"),
+        : permissions &&
+          (permissions === "ask"
+            ? "Asks before changes"
+            : `Works without asking${ruled ? ", but a rule can still make it ask" : ""}`),
       routines > 0 && `${routines} ${routines === 1 ? "routine" : "routines"} on`,
     ]
       .filter(Boolean)

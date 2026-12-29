@@ -44,6 +44,16 @@ export function holdWords(key: string, holds: boolean): void {
   tellAll();
 }
 
+/** The messages on their way that the browser's storage didn't take, by id, each with its draft. */
+const sends = new Map<string, string>();
+/** The message `id` of the draft `key` is lost by a restart; null once it is kept, or over. */
+export function holdSend(id: string, key: string | null): void {
+  if ((sends.get(id) ?? null) === key) return;
+  if (key === null) sends.delete(id);
+  else sends.set(id, key);
+  tellAll();
+}
+
 /** A dictation under way, or a recording that waits: on screen, or for a draft that isn't. */
 export function holdRecording(holds: string | boolean): void {
   if (recording === holds) return;
@@ -154,23 +164,44 @@ export function useUnsentHere(): { files: number; passages: number } {
   return { files: count!, passages: passages! };
 }
 
+/** Of `words`: a sheet's, until they are saved or discarded, and a bot's instructions with no room. */
+const hasPlace = (key: string) => /^(?:sheet |suggested-bot$|engine:)/.test(key);
+
+/**
+ * The keys of the words and passages a restart loses: those the browser's storage didn't take, and
+ * those in a sheet that only this window keeps. A secret answer, never kept on purpose, isn't
+ * among them.
+ */
+const lostHere = (): string[] => {
+  const drafts = [...unkeptDrafts()].flatMap(([key, at]) => (at === Infinity ? [key] : []));
+  const passages = quotePlaces().map(({ gatewayId, taskKey }) => engineKey(gatewayId, taskKey));
+  return [
+    ...new Set([...drafts, ...passages, ...sends.values(), ...[...words.keys()].filter(hasPlace)]),
+  ].filter(reachable);
+};
+
 const HOUR_MS = 60 * 60_000;
 /**
  * Tells what a restart would lose now, then each change: `true` while files, passages, a recording
  * or words the browser's storage didn't take wait to be sent; else the hour words were last typed
- * in a field of the page `doc` that keeps them nowhere, in epoch ms; else false.
+ * in a field of the page `doc` that keeps them nowhere, in epoch ms; else false. With it, the keys
+ * of the words that couldn't be kept (`lostHere`): a quit asks about those (#6988).
  */
 export function followUnsent(
-  tell: (unsent: boolean | number) => void,
+  tell: (unsent: boolean | number, lost: readonly string[]) => void,
   doc: Document | undefined = globalThis.document,
 ): () => void {
   let told: boolean | number | undefined;
+  let toldLost = "";
   const typed = doc && followTyped(doc, () => look());
   const look = () => {
     const unkept = [...unkeptDrafts()].flatMap(([key, at]) => (reachable(key) ? [at] : []));
     const since = Math.max(typed?.since() ?? 0, ...words.values(), ...unkept);
+    const lost = lostHere();
     const unsent = holdsAny() || since === Infinity || (since > 0 && since - (since % HOUR_MS));
-    if (unsent !== told) tell((told = unsent));
+    if (unsent === told && toldLost === lost.join("\n")) return;
+    toldLost = lost.join("\n");
+    tell((told = unsent), lost);
   };
   look();
   const stop = subscribe(look);

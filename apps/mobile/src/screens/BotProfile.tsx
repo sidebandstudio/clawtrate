@@ -1153,7 +1153,7 @@ export function BotProfile({
                         line={
                           notYet ??
                           ((on) => {
-                            if (on) return askFirstLine(name);
+                            if (on) return askFirstLine(name, agent);
                             return hasAskRule(bot) ? ruleAsksLine(name) : neverAsksLine(name);
                           })
                         }

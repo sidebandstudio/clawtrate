@@ -140,9 +140,6 @@ export function botToAsk(
   );
 }
 
-/** The last description this page put in a message box, for the next one to take its place. */
-let described: string | null = null;
-
 /** `keptAs`: what the sheet is kept under when something else closes it (`kept-sheets.ts`). */
 type Sheet = { team: BotTeam | null; step: Step; keptAs: string };
 type Step = "bots" | "roles";
@@ -189,7 +186,7 @@ function useProposalChat(
     };
   }, [bridge, describing, editing, team?.id, onOpenTask]);
 
-  const open = async (bot: Bot, words: string) => {
+  const open = async (bot: Bot, words: string, onOpened?: () => void) => {
     if (!onOpenTask || pending.current || editing) return;
     const current = () => {
       const live = bridge.getState();
@@ -290,6 +287,7 @@ function useProposalChat(
         return;
       }
       onOpenTask(bot.id, key, words);
+      onOpened?.();
     } catch {
       if (pending.current === stop) setError(unconfirmed);
     } finally {
@@ -446,21 +444,20 @@ export function BotTeamsSection({
   /**
    * That bot's chat, with words to finish in a message box that holds nothing, or only such words
    * of this page, unchanged: they may name another team. A description the person gave goes after
-   * a draft, and only another one takes its place, so neither is lost. Nothing is sent.
+   * what is there, another description too, so neither is lost; the same one goes in once. Nothing
+   * is sent.
    */
   const ask = (botId: string, text: string, typed = false) => {
     const taskKey = botMainConversationKey(botId, tasksByBot[botId]);
     const over = [
       TEAM_PAGE_WORDS.describe,
       ...(botTeams ?? []).map(({ name }) => TEAM_PAGE_WORDS.change(name)),
-      ...(typed && described !== null ? [described] : []),
     ];
-    if (typed) described = text;
     addLinkWords({
       gatewayId: gatewayId!,
       taskKey,
       text,
-      ...(!typed && { onlyEmpty: true }),
+      ...(typed ? { once: true } : { onlyEmpty: true }),
       over,
     });
     onOpenBot!(botId);
@@ -708,16 +705,18 @@ export function BotTeamsSection({
       {describing && proposals && (
         <DescribeTeam
           key={JSON.stringify([gatewayId, connection.target, state.botHomeId])}
+          keptAs={sheetKey(gatewayId ?? "", null, "describe-team")}
           bots={available}
           asked={asked?.id ?? ""}
           opening={fresh.opening}
           problem={fresh.error}
           onFresh={
             canCreate
-              ? (bot, goal) =>
+              ? (bot, goal, onOpened) =>
                   void fresh.open(
                     bot,
                     goal === "" ? TEAM_PAGE_WORDS.describe : TEAM_PAGE_WORDS.described(goal),
+                    onOpened,
                   )
               : null
           }
