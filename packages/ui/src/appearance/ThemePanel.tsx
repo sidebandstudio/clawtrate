@@ -515,6 +515,7 @@ function Editor({
                 autoComplete="off"
                 placeholder="My theme"
                 value={name}
+                readOnly={busy}
                 onChange={(event) => {
                   setName(event.target.value);
                   setError("");
@@ -527,6 +528,7 @@ function Editor({
                   key={each}
                   type="button"
                   aria-pressed={each === side}
+                  disabled={busy}
                   onClick={() => setSide(each)}
                 >
                   <span className="ap-pearl" data-side={each} aria-hidden="true">
@@ -546,6 +548,7 @@ function Editor({
               </div>
             )}
             <ThemeColors
+              disabled={busy}
               mode={side}
               palette={palettes[side]}
               underlying={underlying[side]}
@@ -560,6 +563,8 @@ function Editor({
               filter={filter}
               setFilter={setFilter}
               onChange={(palette, base) => {
+                // A native color picker can still have a change on its way when Save starts.
+                if (pending.current) return;
                 if (base) setUnderlying((was) => ({ ...was, [side]: base }));
                 setError("");
                 setPalettes((was) => ({ ...was, [side]: palette }));
