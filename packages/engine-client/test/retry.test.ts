@@ -589,14 +589,18 @@ describe("#5276: a message sent again when the plan resets", () => {
     const at = clock.now() + HOUR;
     await me.apply({ type: "sendAtReset", key, runId });
     await until(me.client, () => run().atReset?.state === "waiting");
+    const there = () =>
+      other.client.state.transcripts[key]?.runs.find((each) => each.id === runId)?.atReset;
+    // Both devices have the scheduled message before sleep. Advancing the engine's
+    // clock during the second device's handshake would expire its hello deadline.
+    await until(other.client, () => there()?.state === "waiting");
     // Asleep for eight hours: the next time anything runs, the reset is long past.
     clock.advance(8 * HOUR);
     const sent = { at, state: "sent", triedAt: clock.now() };
     await until(me.client, () => run().atReset?.state === "sent" && persons(me, key).length === 3);
     expect(run().atReset).toEqual(sent);
-    const there = () =>
-      other.client.state.transcripts[key]?.runs.find((each) => each.id === runId)?.atReset;
-    await until(other.client, () => there()?.state === "sent");
+    // The retry and the message it queued arrive in separate frames.
+    await until(other.client, () => there()?.state === "sent" && persons(other, key).length >= 3);
     expect(there()).toEqual(sent);
     expect(persons(other, key)).toHaveLength(3);
     const again = await peer(address);
@@ -605,6 +609,7 @@ describe("#5276: a message sent again when the plan resets", () => {
       again.client.state.transcripts[key]?.runs.find((each) => each.id === runId),
     );
     expect(read.atReset).toEqual(sent);
+    expect(persons(again, key)).toHaveLength(3);
   });
 
   it("#5276: Cancel and a message of the person's end the wait, and it can be asked for again", async () => {

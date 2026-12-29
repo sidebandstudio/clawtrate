@@ -1200,7 +1200,8 @@ function RunEndingCard({
                     ? WEEK_LIMIT_WORDS.hadReached(bot.name)
                     : `${bot.name} couldn't run`,
             );
-  const againWord = gaveUp ? RUNS_ON_WORDS.tryNow : "Try again";
+  const againWord = withoutApp ? "Send without app" : gaveUp ? RUNS_ON_WORDS.tryNow : "Try again";
+  const pressAgain = () => tryAgain(false, withoutApp);
   // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
   // like, and how the gateway ended this run, with the same repairs.
   const askHelp = openHelp && (
@@ -1376,7 +1377,7 @@ function RunEndingCard({
           resend
             ? {
                 word: againWord,
-                send: () => tryAgain(),
+                send: pressAgain,
                 busy: retrying,
                 error: retryError,
                 atLimit: refusedAtLimit,
@@ -1734,9 +1735,9 @@ function RunEndingCard({
                 behind ||
                 (Boolean(notRun) && (connection?.status !== "connected" || !connection.gatewayId))
               }
-              onClick={() => tryAgain(false, withoutApp)}
+              onClick={pressAgain}
             >
-              {withoutApp ? "Send without app" : againWord}
+              {againWord}
             </button>
           )}
           {retryIsFirst ? runNow?.button : runNow?.plain}

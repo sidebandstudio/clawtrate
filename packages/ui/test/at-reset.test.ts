@@ -100,6 +100,7 @@ async function drawn(given: Given = {}) {
     ...initialState,
     connection: here,
     bots: [mine],
+    ...(here.apps && { apps: [] }),
     accounts: {
       ...initialState.accounts,
       accounts: [{ ...account, ...(!back && { out: { until: RESET } }) }, ...(other ? [work] : [])],
@@ -231,6 +232,14 @@ describe("a message sent again at its plan's reset", () => {
     const moved = await drawn({ other: "moved" });
     expect(moved.status()).toEqual([]);
     expect(moved.names()).toEqual(["Try again"]);
+  });
+
+  it("#7387: after a plan change the used-up card asks before sending without a removed app", async () => {
+    const moved = await drawn({ other: "moved", on: { apps: true }, item: { app: "lifts" } });
+    expect(moved.names()).toEqual(["Send without app"]);
+    expect(moved.sent).toEqual([]);
+    await moved.press("Send without app");
+    expect(moved.sent).toMatchObject([{ key: "chat-1", withoutApp: "lifts" }]);
   });
 
   it.each([
