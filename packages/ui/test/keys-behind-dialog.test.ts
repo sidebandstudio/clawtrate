@@ -11,6 +11,7 @@ import {
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Dialog, DialogsWait } from "../src/bots/Dialog.tsx";
 import { opened } from "../src/bots/on-top.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ClosedChat } from "../src/ClosedChat.tsx";
@@ -250,4 +251,52 @@ it("#7075: of several dialogs the one on top counts, and what it holds is reache
   expect(reachable(element)).toBe(true);
   opened.reverse();
   expect(reachable(element)).toBe(false);
+});
+
+it("#7075: a sheet that waited behind Settings holds the message box while it shows, and no longer once closed", async () => {
+  /** The browser's own dialog: modal from `showModal()` until `close()`. */
+  const sheet = {
+    ...{ open: false, dataset: {}, tabIndex: 0, hasAttribute: () => false },
+    ...{ getClientRects: () => [{}], querySelectorAll: () => [], contains: () => false },
+    showModal() {
+      sheet.open = true;
+      page.modals.push(sheet as unknown as HTMLDialogElement);
+    },
+    close() {
+      sheet.open = false;
+      page.modals = [];
+    },
+  };
+  vi.stubGlobal("requestAnimationFrame", (work: () => void) => work());
+  const there = { isConnected: true, closest: () => null, checkVisibility: () => true };
+  const box = there as unknown as Element;
+  const draw = (waits: boolean, shown = true) =>
+    createElement(
+      DialogsWait.Provider,
+      { value: waits },
+      shown &&
+        createElement(Dialog, {
+          ...{ kind: "create" as const, labelledBy: "title", onClose() {}, children: null },
+        }),
+    );
+  await act(() => {
+    tree = create(draw(false), { createNodeMock: () => sheet });
+  });
+  expect(reachable(box)).toBe(false);
+  // Settings opens over it, and closes.
+  await act(() => tree!.update(draw(true)));
+  expect(sheet.open).toBe(false);
+  expect(reachable(box)).toBe(true);
+  await act(() => tree!.update(draw(false)));
+  expect(sheet.open).toBe(true);
+  expect(reachable(box)).toBe(false);
+  await act(() => tree!.update(draw(false, false)));
+  expect(opened).toEqual([]);
+  expect(reachable(box)).toBe(true);
+  // Closed while it still waited.
+  await act(() => tree!.update(draw(false)));
+  await act(() => tree!.update(draw(true)));
+  await act(() => tree!.update(draw(true, false)));
+  expect(opened).toEqual([]);
+  expect(reachable(box)).toBe(true);
 });
