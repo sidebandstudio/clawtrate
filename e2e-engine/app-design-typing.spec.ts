@@ -36,6 +36,26 @@ app.subscribe(draw);
 draw();
 </script></body></html>`;
 
+const makeJobs = {
+  type: "tool",
+  id: "make-jobs",
+  tool: "make_app",
+  input: {
+    name: "Jobs",
+    icon: "leaf",
+    tint: "green",
+    collections: [
+      {
+        key: "jobs",
+        label: "Jobs",
+        one: "job",
+        fields: [{ key: "text", label: "Job", type: "text", required: true }],
+      },
+    ],
+    html: html("Add job"),
+  },
+} as const;
+
 test("#7316: words typed in an app stay when another device chooses its new design, which opens once they are saved", async ({
   page,
 }) => {
@@ -43,28 +63,7 @@ test("#7316: words typed in an app stay when another device chooses its new desi
   const engine = await startScriptEngine({
     answer: ({ text }) =>
       text === "Make a job list"
-        ? [
-            {
-              type: "tool",
-              id: "make-jobs",
-              tool: "make_app",
-              input: {
-                name: "Jobs",
-                icon: "leaf",
-                tint: "green",
-                collections: [
-                  {
-                    key: "jobs",
-                    label: "Jobs",
-                    one: "job",
-                    fields: [{ key: "text", label: "Job", type: "text", required: true }],
-                  },
-                ],
-                html: html("Add job"),
-              },
-            },
-            { type: "say", pieces: ["Here’s your list."] },
-          ]
+        ? [makeJobs, { type: "say", pieces: ["Here’s your list."] }]
         : text === "Call it Keep job"
           ? [
               {
@@ -137,6 +136,57 @@ test("#7316: words typed in an app stay when another device chooses its new desi
     await expect(offer).toHaveCount(0);
     await expect(inside.getByText("Water the beans", { exact: true })).toBeVisible();
     expect(await kept()).toEqual({ version: 2, proposed: null, jobs: ["Water the beans"] });
+  } finally {
+    await engine.stop();
+  }
+});
+
+test("#7855: Open in Apps protects the form in the chat and leaves a different unfinished entry in Apps alone", async ({
+  page,
+}) => {
+  const engine = await startScriptEngine({
+    answer: () => [makeJobs, { type: "say", pieces: ["Here’s your list."] }],
+  });
+  try {
+    const { url } = engine;
+    const bot = await seedBot(url, "Pip", "full");
+    await seedTask(url, bot, "Garden");
+    await openTask(page, url, "Pip", "Garden");
+    const composer = page.getByTestId("composer-input");
+    await composer.fill("Make a job list");
+    await composer.press("Enter");
+    const card = page.getByTestId("app-card");
+    await card.getByRole("button", { name: "Save to Apps" }).click({ timeout: 15_000 });
+    const open = card.getByRole("button", { name: "Open in Apps" });
+    const chat = card.frameLocator("iframe").getByLabel("Job");
+    const view = page.getByTestId("apps-view");
+    const apps = view.frameLocator("iframe").getByLabel("Job");
+    const ask = page.getByRole("alertdialog", { name: "Open in Apps?" });
+    await chat.fill("Water the beans");
+    await open.click();
+    await expect(ask.getByRole("button", { name: "Keep editing" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(chat).toHaveValue("Water the beans");
+    await chat.fill("");
+    await open.click();
+    await apps.fill("Prune roses");
+    await view.getByRole("button", { name: "Back to apps" }).click();
+    await view.getByRole("button", { name: "Back to conversation" }).click();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await chat.fill("Buy seeds");
+    await open.click();
+    await ask.getByRole("button", { name: "Keep editing" }).click();
+    await expect(chat).toHaveValue("Buy seeds");
+    await open.click();
+    await ask.getByRole("button", { name: "Open in Apps" }).click();
+    await expect(apps).toHaveValue("Prune roses");
+    const { records } = await seedCommand<AppRecordsPage>(url, (stamp, state) => ({
+      type: "readAppRecords",
+      appId: state.apps![0]!.id,
+      stamp,
+    }));
+    expect(records).toEqual([]);
   } finally {
     await engine.stop();
   }
