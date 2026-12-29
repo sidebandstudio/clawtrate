@@ -107,6 +107,39 @@ async function decided(
   return "allowed";
 }
 
+it("#7415: declining one question keeps the other answer in Claude Code's reply", async () => {
+  const questions = [
+    { question: "Which day?", options: [{ label: "Monday" }, { label: "Tuesday" }] },
+    { question: "Where?", options: [{ label: "Home" }, { label: "Office" }] },
+  ];
+  const skip = { optionId: "decline" };
+  for (const which of ["first", "last", "both", "cancel"]) {
+    const asks = new Asks(() => {}, true);
+    const controller = new AbortController();
+    const result = asks.decide(
+      "turn-1",
+      "AskUserQuestion",
+      { questions },
+      { ...options(1), signal: controller.signal },
+    );
+    asks.answer("tool-1/1", which === "first" || which === "both" ? skip : { optionId: "2" });
+    if (which === "cancel") controller.abort();
+    else asks.answer("tool-1/2", which === "first" ? { text: "Park" } : skip);
+    if (which === "both" || which === "cancel") {
+      expect(await result).toMatchObject({ behavior: "deny" });
+    } else {
+      const answers =
+        which === "first"
+          ? { "Which day?": "User skipped this question.", "Where?": "Park" }
+          : { "Which day?": "Tuesday", "Where?": "User skipped this question." };
+      expect(await result).toMatchObject({
+        behavior: "allow",
+        updatedInput: { questions, answers },
+      });
+    }
+  }
+});
+
 describe("a file sent with a message", () => {
   for (const asking of [true, false]) {
     it(`is read without a request ${asking ? "in the asking mode" : "with full access"}`, async () => {

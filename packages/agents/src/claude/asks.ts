@@ -1350,11 +1350,13 @@ export class Asks {
           return this.#wait(event, true, options.signal);
         }),
       );
-      if (answers.length === 0 || answers.some((answer) => answer === null || declined(answer))) {
+      // Cancelling withdraws the whole call. Decline belongs to just the question it answered.
+      if (!answers.every((answer) => answer !== null) || answers.every(declined)) {
         return { behavior: "deny", message: "User declined to answer.", toolUseID };
       }
       const given = questions.map((question, index) => {
         const answer = answers[index]!;
+        if (declined(answer)) return [question.question, "User skipped this question."];
         const label = "text" in answer ? answer.text : question.labels[Number(answer.optionId) - 1];
         return [question.question, label ?? ""];
       });
