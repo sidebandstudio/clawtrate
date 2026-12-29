@@ -6,6 +6,7 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Markdown } from "../src/Markdown.tsx";
+import { typedMarkup } from "../src/reply-markup.ts";
 import { htmlOfMarkdown } from "../src/rich-copy.ts";
 import { PersonText } from "../src/whole-text.tsx";
 
@@ -85,7 +86,9 @@ describe("tags in a person's own message", () => {
   });
 
   it("#5887: Copy carries a message's tags as text in its form too", () => {
-    expect(htmlOfMarkdown("<div>\n  <p>Hi</p>\n</div>\n\nUse **<Button>** here", true)).toBe(
+    expect(
+      htmlOfMarkdown("<div>\n  <p>Hi</p>\n</div>\n\nUse **<Button>** here", typedMarkup()),
+    ).toBe(
       "<pre><code>&lt;div&gt;\n  &lt;p&gt;Hi&lt;/p&gt;\n&lt;/div&gt;</code></pre>" +
         "<p>Use <strong>&lt;Button&gt;</strong> here</p>",
     );

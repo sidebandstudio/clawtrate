@@ -1,8 +1,40 @@
 // When a used-up card ends: at the earlier reset still ahead, the turn's or its subscription's
 // own mark's, waited for in steps no timer overflows, never before it, and never after it was
 // stopped (the card gone, or its reset changed).
-import { describe, expect, it } from "vitest";
-import { MAX_WAIT_MS, nextReset, wakeAt, type WakeClock } from "../src/bots/UsedUp.tsx";
+import { createElement } from "react";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  MAX_WAIT_MS,
+  nextReset,
+  useNowUntil,
+  wakeAt,
+  type WakeClock,
+} from "../src/bots/UsedUp.tsx";
+import { act, create, type Renderer } from "./rail-harness.ts";
+
+it("#6513: a skipped run offers Undo again after the clock moves back across its time", async () => {
+  const slot = 100_000;
+  vi.useFakeTimers({ now: slot - 1000 });
+  onTestFinished(() => void vi.useRealTimers());
+  let tree!: Renderer;
+  let now = 0;
+  function Clock() {
+    now = useNowUntil([slot]);
+    return null;
+  }
+  await act(() => {
+    tree = create(createElement(Clock));
+  });
+  onTestFinished(() => act(() => tree.unmount()));
+  const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+  await advance(1000);
+  expect(now).toBe(slot);
+  vi.setSystemTime(slot - 60_000);
+  await advance(30_000);
+  expect(now).toBeLessThan(slot);
+  await advance(30_000);
+  expect(now).toBe(slot);
+});
 
 /** A clock the test moves; `early` ends each wait at that share of what it was asked for. */
 function clock(early = 1) {

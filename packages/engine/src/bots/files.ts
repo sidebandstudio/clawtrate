@@ -75,6 +75,10 @@ export class BotError extends Error {
 
 export const codeOf = (error: unknown): unknown => (error as { code?: unknown }).code;
 
+/** Whether the bot's file could not be read or written now, which says nothing of what it holds. */
+export const isUnavailable = (error: unknown): boolean =>
+  error instanceof BotError && (error.code === "unavailable" || error.code === "disk-full");
+
 const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
 /** Whether Windows takes this name for a device, with or without an extension. */
 export const isDeviceName = (name: string): boolean => DEVICE_NAME.test(name);

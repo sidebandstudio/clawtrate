@@ -2,9 +2,10 @@
 // stand right over Create in first setup and on New bot's last step, in the part of the sheet that
 // never scrolls, each only while its choice is on. Every name is made up.
 import { initialState, type ClawtrateBridge, type ClawtrateState } from "@clawtrate/core";
-import { createElement } from "react";
+import { createElement, StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
+import * as forms from "../src/bots/bot-forms.ts";
 import { firstDraft } from "../src/bots/first-request.ts";
 import { remember } from "../src/bots/memory.ts";
 import { ModelPair } from "../src/bots/ModelPair.tsx";
@@ -23,6 +24,7 @@ afterEach(async () => {
   await act(() => {
     for (const tree of trees.splice(0)) tree.unmount();
   });
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -30,6 +32,9 @@ const [FREE, PAID] = ["opencode/demo-free", "studio/standard"] as const;
 const MAKER = "Free. Its maker may use your chats.";
 const WORKS = (computer: string) =>
   `It can change or delete files and run commands on ${computer} without checking with you.`;
+const FIRST_WORKS = "This bot can change or delete files and run commands without asking.";
+
+const FIRST_ASKS = "This bot asks before it changes files or runs commands.";
 
 /** First setup, or New bot on Runs on, with OpenCode's paid model chosen. */
 async function form(first: boolean, computer: string) {
@@ -86,10 +91,14 @@ async function form(first: boolean, computer: string) {
   let tree!: ReturnType<typeof create>;
   await act(async () => {
     tree = create(
-      createElement(BridgeProvider, {
-        bridge,
-        children: createElement(NewBot, props as unknown as Parameters<typeof NewBot>[0]),
-      }),
+      createElement(
+        StrictMode,
+        null,
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(NewBot, props as unknown as Parameters<typeof NewBot>[0]),
+        }),
+      ),
     );
   });
   trees.push(tree);
@@ -115,9 +124,13 @@ async function form(first: boolean, computer: string) {
         const row = accounts.models.find((each) => each.id === id);
         (pair!.props.onModel as (id: string, row: unknown) => void)(id, row);
       }),
+    shortcut: () =>
+      all((node) => node.type === "button" && !node.props.role && textOf(node) === "Ask me first"),
+    selected: () =>
+      all((node) => node.props.role === "radio" && node.props["aria-checked"] === true).map(textOf),
     asks: (name: "Ask me first" | "Let it work without asking") =>
       act(async () => {
-        const [choice] = all((node) => node.type === "button" && textOf(node) === name);
+        const [choice] = all((node) => node.props.role === "radio" && textOf(node) === name);
         (choice!.props.onClick as () => void)();
       }),
     /** What describes the model's select, and the ids of what the form says under them. */
@@ -133,7 +146,7 @@ for (const first of [true, false])
   it(`#6798: ${first ? "first setup" : "New bot's last step"} says right over Create what a bot does without asking and that a free model's maker may use the chats, once each, only while each is chosen`, async () => {
     for (const computer of ["this Mac", "Studio"]) {
       const at = await form(first, computer);
-      const works = WORKS(computer);
+      const works = first ? FIRST_WORKS : WORKS(computer);
       const shows = async (lines: string[]) => {
         expect(at.over()).toEqual(lines);
         expect([at.said(MAKER), at.said(works)]).toEqual([
@@ -148,10 +161,30 @@ for (const first of [true, false])
       await shows([MAKER, works]);
       expect(at.described()).toEqual([MAKER]);
       await at.asks("Ask me first");
-      await shows([MAKER]);
+      await shows(first ? [MAKER, FIRST_ASKS] : [MAKER]);
       await at.model(PAID);
-      await shows([]);
+      await shows(first ? [FIRST_ASKS] : []);
       await at.asks("Let it work without asking");
       await shows([works]);
     }
   });
+
+it("#7459: Ask me first over Create saves one choice, selects it and follows the switch back", async () => {
+  const at = await form(true, "Studio");
+  expect(at.shortcut()).toHaveLength(1);
+  const writes = vi.spyOn(forms, "saveForm");
+  await act(async () => {
+    (at.shortcut()[0]!.props.onClick as () => void)();
+  });
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(writes.mock.calls[0]![1]).toMatchObject({ permissions: "ask" });
+  expect(at.selected()).toContain("Ask me first");
+  expect(at.over()).toEqual([FIRST_ASKS]);
+  expect(at.shortcut()).toHaveLength(0);
+  await at.asks("Let it work without asking");
+  expect(writes).toHaveBeenCalledTimes(2);
+  expect(writes.mock.calls[1]![1]).toMatchObject({ permissions: "full" });
+  expect(at.over()).toEqual([FIRST_WORKS]);
+  expect(at.shortcut()).toHaveLength(1);
+  expect((await form(false, "Studio")).shortcut()).toHaveLength(0);
+});

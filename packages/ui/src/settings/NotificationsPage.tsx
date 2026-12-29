@@ -8,6 +8,7 @@ import {
   OFF_FOR_A_WHILE,
   type Bot,
   type ConnectionState,
+  type ListedDevice,
   type OffFor,
   type PairedDevicesRead,
   type QuietHours,
@@ -49,8 +50,11 @@ import {
 import { NOTIFICATIONS_PAGE_WORDS } from "./notifications-words.ts";
 import "./NotificationsPage.css";
 
-/** A phone pairs by its model's name, such as "iPhone 17 Pro" or "iPhone"; a computer by its own. */
-const isPhone = (name: string) => /iphone/i.test(name);
+/**
+ * An iPhone, as the engine says, whatever it is called. Where it doesn't say, by its name: a phone
+ * pairs by its model's, such as "iPhone 17 Pro" or "iPhone"; a computer by its own.
+ */
+const isPhone = ({ iphone, name }: ListedDevice) => iphone === true || /iphone/i.test(name);
 
 /**
  * Whether the engine in use has an iPhone paired, as its paired devices list says, read each time
@@ -69,7 +73,7 @@ function usePairedPhone(connection: ConnectionState): boolean | null {
     bridge.invoke({ type: "pairedDevices" }).then(
       (answer: PairedDevicesRead) => {
         if (!live || answer.kind !== "listed") return;
-        setRead({ bound, paired: answer.devices.some((device) => isPhone(device.name)) });
+        setRead({ bound, paired: answer.devices.some(isPhone) });
       },
       () => {},
     );
