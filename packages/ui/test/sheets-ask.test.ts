@@ -11,17 +11,20 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
   type EngineLine,
+  type GatewayAccount,
   type Routine,
 } from "@clawtrate/core";
-import { createElement } from "react";
+import { createElement, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openedDraft, openSuggested } from "../src/bots/first-request-window.ts";
 import { recall, remember } from "../src/bots/memory.ts";
+import { ModelPair } from "../src/bots/ModelPair.tsx";
 import { NewBot } from "../src/bots/NewBot.tsx";
 import { TeamProposal } from "../src/bots/TeamProposal.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext } from "../src/cards/context.tsx";
 import { forgetRemovedSheets, forgetSheets } from "../src/kept-sheets.ts";
+import { newDraft } from "../src/routines/draft.ts";
 import { Editor, type EditorTarget } from "../src/routines/Editor.tsx";
 import { BotTeamsSection } from "../src/settings/BotTeams.tsx";
 import { followUnsent } from "../src/unsent-here.ts";
@@ -141,6 +144,7 @@ async function show(
     ).at(-1);
   return {
     ...{ sent, byId, button },
+    drawn: (component: unknown) => tree.root.findAll(({ type }) => type === component)[0]!,
     press: (name: string) => call(button(name), "onClick"),
     /** Escape in the dialog on top. */
     escape: () => {
@@ -172,19 +176,21 @@ const editor = (
   answer?: (command: BridgeCommand) => Promise<unknown>,
 ) => {
   const gone = { closed: 0, details: 0, saved: 0 };
-  const page = show(
-    (now) =>
-      gone.closed + gone.details + gone.saved > 0
-        ? null
-        : createElement(Editor, {
-            ...{ state: now, target },
-            onClose: () => void gone.closed++,
-            onSaved: () => void gone.saved++,
-            onDetails: () => void gone.details++,
-          }),
-    state,
-    answer,
-  );
+  // As Routines and a chat do: whatever way it goes, the sheet isn't drawn again.
+  const Sheet = ({ state: now }: { state: ClawtrateState }) => {
+    const [open, setOpen] = useState(true);
+    const go = (how: keyof typeof gone) => () => {
+      gone[how]++;
+      setOpen(false);
+    };
+    return open
+      ? createElement(Editor, {
+          ...{ state: now, target },
+          ...{ onClose: go("closed"), onSaved: go("saved"), onDetails: go("details") },
+        })
+      : null;
+  };
+  const page = show((now) => createElement(Sheet, { state: now }), state, answer);
   return page.then((shown) => ({ ...shown, gone }));
 };
 const EDIT: EditorTarget = { mode: "edit", routine: ROUTINE };
@@ -322,6 +328,37 @@ describe("a routine's sheet", () => {
     await act(async () => answer({ status: "saved", routine: ROUTINE }));
     expect((await editor(EDIT)).value("e-text")).toBe(ROUTINE.text);
   });
+
+  for (const [what, change] of [
+    ["a new routine", true],
+    ["one filled in and left as it was", false],
+  ] as const)
+    it(`#5912: a create still out as something else closes the sheet comes back in doubt, and isn't made twice: ${what}`, async () => {
+      const filled = { ...newDraft("pip", [], Date.now(), true), name: "Beds", text: "Water." };
+      const from: EditorTarget = change ? NEW : { mode: "new", botId: "pip", from: filled };
+      const made = { ...ROUTINE, id: "r9" };
+      const page = await editor(from);
+      if (change) await page.type("e-name", "Beds");
+      if (change) await page.type("e-text", "Water.");
+      await page.press("Create routine");
+      const creates = (shown: Shown) => shown.sent.filter(({ type }) => type === "createRoutine");
+      expect(creates(page)).toHaveLength(1);
+      await leaveAll();
+      const back = await editor(from, stateOf(), ({ type }) =>
+        type === "checkRoutineCreate"
+          ? Promise.resolve({ status: "matches", routine: made })
+          : new Promise(() => {}),
+      );
+      expect(back.value("e-text")).toBe("Water.");
+      expect(back.byId("editor-unknown")).toHaveLength(1);
+      expect(back.text()).toContain("Not confirmed. No answer before this closed.");
+      expect(back.button("Create routine")).toBeUndefined();
+      await back.press("Check now");
+      expect(back.gone.saved).toBe(1);
+      expect(creates(back)).toEqual([]);
+      await leaveAll();
+      expect((await editor(from)).byId("editor-unknown")).toHaveLength(0);
+    });
 });
 
 const NAME = "e.g. Real estate";
@@ -446,15 +483,33 @@ const suggestion = (name: string, proposalId: string) => ({
   ...{ name, job: "Plans the week.", on: "e1", proposal: { messageId: "m1", proposalId } },
 });
 const MAPLE = suggestion("Maple", "p1");
-const suggested = async (from: typeof MAPLE | null = MAPLE) => {
+const suggested = async (from: typeof MAPLE | null = MAPLE, start = stateOf()) => {
   if (from) openSuggested(from);
   const onClose = vi.fn();
-  const page = await show((state) =>
-    createElement(NewBot, {
-      ...{ state, first: false, canSetUp: true, onClose, onCreated: () => {} },
-    } as never),
+  const page = await show(
+    (state) =>
+      createElement(NewBot, {
+        ...{ state, first: false, canSetUp: true, onClose, onCreated: () => {} },
+      } as never),
+    start,
   );
   return { ...page, onClose };
+};
+/** Two subscriptions that can answer, on an agent that lists two models with efforts. */
+const plans = () => {
+  const plan = (id: string, title: string): GatewayAccount => ({
+    ...{ id, title, provider: "codex", label: title, type: null, status: "ok", expiresAt: null },
+    ...{ kind: "subscription", made: null, keptBy: null, logoutSupported: false },
+    ...{ subscription: id.split(":")[1]!, ownSignIn: "ready" },
+  });
+  const model = (id: string) => ({
+    ...{ provider: "codex", id, name: id, available: true, levels: ["low", "high"] },
+    defaultLevel: "high",
+  });
+  const start = stateOf();
+  const accounts = [plan("codex:codex", "Codex"), plan("codex:w1", "Work")];
+  const models = [model("default"), model("gpt-a")];
+  return { ...start, accounts: { ...start.accounts, labels: true, accounts, models } };
 };
 
 describe("a suggested bot's sheet", () => {
@@ -484,6 +539,46 @@ describe("a suggested bot's sheet", () => {
       expect(page.onClose).toHaveBeenCalledTimes(1);
     });
   }
+
+  const row = (page: Shown, id: string) =>
+    page
+      .drawn(NewBot)
+      .findAll(({ type, props }) => type === "button" && props["data-value"] === id);
+  type Pair = {
+    onModel(model: string, row: object | undefined): void;
+    onEffort(effort: string): void;
+  };
+  const pair = (page: Shown) => page.drawn(ModelPair).props as unknown as Pair;
+  for (const [what, pick] of [
+    ["subscription", (page) => (row(page, "codex:w1")[0]!.props.onClick as () => void)()],
+    ["model", (page) => pair(page).onModel("gpt-a", { id: "gpt-a", levels: ["low", "high"] })],
+    ["typed model id", (page) => pair(page).onModel("gpt-made-up", undefined)],
+    ["changed effort", (page) => pair(page).onEffort("low")],
+  ] as [string, (page: Shown) => void][])
+    it(`#5912: a chosen ${what} on a suggested bot asks before it goes, and is there after something else closed it`, async () => {
+      const page = await suggested(MAPLE, plans());
+      await page.press("Next");
+      await act(async () => pick(page));
+      const chosen = (recall("new-bot") as { draft: object }).draft;
+      await leaveAll();
+      const back = await suggested(MAPLE, plans());
+      expect((recall("new-bot") as { draft: object }).draft).toMatchObject(chosen);
+      await back.escape();
+      expect(back.asks()).toBe(true);
+      await back.press("Discard");
+      expect(back.onClose).toHaveBeenCalledTimes(1);
+      expect(recall("new-bot")).toBeNull();
+    });
+
+  it("#5912: the subscription a suggested bot starts on by itself is no change: it closes at once", async () => {
+    const page = await suggested(MAPLE, plans());
+    await page.press("Next");
+    expect(row(page, "codex:codex")[0]!.props["aria-checked"]).toBe(true);
+    expect(recall("new-bot")).toMatchObject({ draft: { account: "codex:codex", preset: true } });
+    await page.escape();
+    expect(page.asks()).toBe(false);
+    expect(page.onClose).toHaveBeenCalledTimes(1);
+  });
 
   it("#5912: a changed suggestion waits for its own card while another card, or New bot, is opened", async () => {
     await (await suggested()).type("b-job", "Plans only Mondays.");

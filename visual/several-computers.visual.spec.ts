@@ -2061,6 +2061,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card(page)).toHaveCount(0);
 
       await editor.getByRole("button", { name: "Close", exact: true }).click();
+      // The words aren't saved: it asks first, also with the computer gone.
+      await expect(editor.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await editor.getByRole("button", { name: "Discard" }).click();
       await expect(editor).toHaveCount(0);
       await expect(card(page)).toBeInViewport({ ratio: 1 });
       expect(await calls(page)).toEqual([]);

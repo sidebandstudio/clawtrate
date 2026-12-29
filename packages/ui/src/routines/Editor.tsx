@@ -74,15 +74,20 @@ type Check =
 
 type Save =
   | { status: "idle" }
-  | { status: "saving" }
+  | ({ status: "saving" } & Sent)
   | { status: "refused"; error: string }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   /**
-   * `sent` is what this save asked for, and `asked` how: a create by its draft's
-   * key, or an edit from `original` held to `expected`. A check compares with both.
+   * A check compares what the engine has with what this save asked for.
    */
-  | { status: "unknown"; error: string; sent: RoutineFields; asked: Asked; check: Check }
+  | ({ status: "unknown"; error: string; check: Check } & Sent)
   | { status: "conflict"; current: Routine };
+
+/**
+ * What a save asked for, and how: a create, whose key only tells it from an edit here, or an edit
+ * from `original` held to `expected`.
+ */
+type Sent = { sent: RoutineFields; asked: Asked };
 
 /** The editor as something else closed it, with changes that aren't saved (`kept-sheets.ts`). */
 type Left = {
@@ -93,9 +98,7 @@ type Left = {
   opening: Draft;
   draft: Draft;
   mine: Mine | null;
-  /** The key of its create: one whose answer never came isn't made twice. */
-  key: string;
-  /** A save in doubt, to check. */
+  /** A save in doubt, to check: one without an answer yet is, so it isn't made twice. */
   save: Save;
 };
 type Mine = { draft: Draft; base: RoutineFields };
@@ -240,10 +243,9 @@ export function Editor({
   );
   // And always the bot the draft is for, whichever way the editor was opened.
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
-  // The gateway treats a second add with the same key as an edit of the first, so a
-  // retry after a check that found nothing gets a new key: that save may still land,
-  // and its key must not overwrite what it became since.
-  const key = useRef(left?.key ?? randomId());
+  // The engine keeps no draft's key: a create sent twice makes two routines, whatever its key. One
+  // in doubt is found by its fields. Another try is still another create, with a key of its own.
+  const key = useRef(randomId());
   const [save, setSave] = useState<Save>(left?.save ?? { status: "idle" });
   /** The gateway said it has no such routine. */
   const [gone, setGone] = useState(false);
@@ -369,7 +371,7 @@ export function Editor({
         : { key: key.current };
     const id = (attempt.current += 1);
     const sentOn = connection.gatewayId;
-    setSave({ status: "saving" });
+    setSave({ status: "saving", sent: fields, asked });
     const settle = (result: RoutineWrite) => {
       // Also once something else closed the editor: what it kept is saved.
       if (result.status === "saved") over();
@@ -914,19 +916,30 @@ export function Editor({
   useEffect(() => {
     if (gateway === null || (connection.gatewayId !== null && connection.gatewayId !== gateway))
       return;
-    const doubt: Save = save.status === "unknown" ? save : { status: "idle" };
+    const inDoubt = save.status === "saving" || save.status === "unknown";
     const left: Left = {
       ...{ mode, original, accepted, opening, draft, mine },
-      ...{ key: key.current, save: doubt },
+      save: inDoubt
+        ? {
+            status: "unknown",
+            error: save.status === "unknown" ? save.error : "No answer before this closed.",
+            sent: save.sent,
+            asked: save.asked,
+            check: { status: "idle" },
+          }
+        : { status: "idle" },
     };
-    keepSheet(keptAs(gateway, target), dirty && !deleted ? left : null);
+    keepSheet(keptAs(gateway, target), (dirty || inDoubt) && !deleted ? left : null);
   });
   // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
   const leave = (then: () => void) => {
     if (saving) return;
     if (asking) setAsking(null);
     else if (unsaved) setAsking(() => then);
-    else then();
+    else {
+      over();
+      then();
+    }
   };
   const close = () => leave(onClose);
   const title = mode.mode === "new" ? "New routine" : readOnly ? "Routine" : "Edit routine";

@@ -62,9 +62,13 @@ export const isSuggested = (kept: unknown): boolean =>
 export function suggestionChanged(kept: unknown): boolean {
   const draft = (kept as { draft?: FormDraft & { suggested?: SuggestedBot } } | null)?.draft;
   if (draft?.suggested === undefined) return false;
-  const { suggested, picture = null, name, job } = draft;
+  const { suggested, picture = null, name, job, account = null, preset, picked } = draft;
   return (
     picture !== null ||
+    // `picked` is the person's own model or effort. A subscription is their own too, unless New bot
+    // chose it (`preset`).
+    picked !== undefined ||
+    (account !== null && preset !== true) ||
     name !== suggested.name ||
     job !== suggested.job ||
     !isBlank({ ...draft, name: "", job: "" })
