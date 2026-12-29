@@ -60,7 +60,12 @@ import { ROUTINE_FILES } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
-  | { mode: "new"; botId: string | null; from?: Draft }
+  | {
+      mode: "new";
+      botId: string | null;
+      from?: Draft;
+      source?: { chat: string } | { routine: string };
+    }
   | { mode: "edit"; routine: Routine };
 
 /** How long Save waits before saying the answer hasn't come; a later answer still counts. */
@@ -112,6 +117,11 @@ const keptAs = (engineId: string, target: EditorTarget): string => {
   if (target.mode === "edit")
     return sheetKey(engineId, target.routine.botId, "routine", target.routine.id);
   const { name = "", text = "", when, date = "" } = target.from ?? {};
+  if (target.source) {
+    return "chat" in target.source
+      ? sheetKey(engineId, target.botId, "message-routine", target.source.chat, text)
+      : sheetKey(engineId, target.botId, "duplicate-routine", target.source.routine);
+  }
   const day = when === "once" ? date : "";
   return sheetKey(engineId, target.botId, "new-routine", name, text, day);
 };
@@ -300,10 +310,18 @@ export function Editor({
   const botName = bot?.name ?? draft.botId;
   // The files its runs are given: named in the open chat, or in the bot's own when that is another's.
   // Never one of someone else's, whose files the engine gives no routine but theirs.
-  const main = state.tasksByBot[draft.botId]?.find((each) => each.isMain === true);
-  const chat =
-    openChat?.botId === draft.botId && !openChat.channel && !openChat.cantWrite
+  const tasks = state.tasksByBot[draft.botId];
+  // Make routine has no fallback. A namesake in the bot's main chat can be a different file.
+  const source = target.mode === "new" ? target.source : undefined;
+  const fromMessage = source && "chat" in source ? source.chat : null;
+  const main = fromMessage === null ? tasks?.find((each) => each.isMain === true) : undefined;
+  const candidate =
+    fromMessage === null
       ? openChat
+      : tasks?.find((each) => each.key === fromMessage && !each.teamChat);
+  const chat =
+    candidate?.botId === draft.botId && !candidate.channel && !candidate.cantWrite
+      ? candidate
       : main?.cantWrite
         ? undefined
         : main;
@@ -1170,6 +1188,11 @@ export function Editor({
                 </p>
               )}
             </Field>
+            {fromMessage !== null && admin && fileChat === null && (
+              <p className="r-hint" role="status">
+                Couldn&apos;t look for files in the original chat.
+              </p>
+            )}
             {(fileChat !== null || files.files.length > 0) && (
               <Files
                 draft={draft}

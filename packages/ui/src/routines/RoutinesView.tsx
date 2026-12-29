@@ -1235,6 +1235,7 @@ export function RoutinesView({
     edit({
       mode: "new",
       botId: routine.botId,
+      source: { routine: routine.id },
       from: { ...opened, name: `${routine.name} copy`.slice(0, MAX_NAME_CHARS), from: null },
     });
   };
