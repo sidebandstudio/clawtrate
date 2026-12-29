@@ -45,6 +45,7 @@ An invite gives no one the subscription's sign-in or keys.
 
 - **It asks, and only when both marks changed** (#7319; `packages/engine/src/copied.ts`). A copy with its bots at work beside the first one does everything twice, and nobody sees why. But a person whose Mac came back from a repair should never be asked where their bots live. So the folder and the Mac must both be others, and where one of them can't be told the engine doesn't ask.
 - **The copy is the one that changes.** The old Mac can't be told of it, may be off, and may be the one the phone talks to. So it keeps its id, its key and its devices, and the copy takes new ones as soon as it is found, before the question: no app ever meets two engines by one id.
+- **The question is a card above the chats, not a page in their place** (`CopiedCard.tsx`). A person who isn't sure can look into a chat first. The strip that stands there otherwise gives way, so one thing asks at a time, and what is typed stays while Send waits for the answer.
 - **What waited isn't run after a yes either.** The first engine may have done it since. The person sees that in the chat and can send it again.
 
 ## Versions

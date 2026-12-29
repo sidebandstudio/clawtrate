@@ -94,6 +94,7 @@ import { useComputerName } from "./ComputerName.tsx";
 import { BACKGROUND_WORDS, backgroundShown, botsInApp, notYetOf } from "../background-engine.ts";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { LaptopIcon, ServerIcon } from "./machine-icons.tsx";
+import { CopiedRow } from "../CopiedCard.tsx";
 import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
 import { RemoveAllDevices } from "./RemoveAllDevices.tsx";
 import { KEY_FOUND, MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
@@ -917,11 +918,14 @@ export function MachinePage({
     connections,
     joining,
     workMachines = [],
+    engineCopied,
   } = useClawtrateState();
   const homeId = machine.homeId ?? (machine.current ? botHomeId : undefined);
   const live =
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
+  /** Its engine was copied from another Mac, and its bots don't work there. */
+  const copied = live && engineCopied?.state !== undefined && connection.canManage;
   const asked = { ask: phoneAsk, onAsked: onPhoneAsked };
   // On this Mac's background bots: what only the engine's own computer can do.
   const { phones, letIn } = notYetOf(connection, botHomes);
@@ -1023,11 +1027,14 @@ export function MachinePage({
           <span className="settings-card-title other-wrap">
             {machine.beside
               ? `${hereOffOf(machine, connection)}.`
-              : W.hereOn(here, botsInApp(connection))}
+              : copied
+                ? W.copiedHere
+                : W.hereOn(here, botsInApp(connection))}
           </span>
         </span>
         {hereState}
       </div>
+      {copied && <CopiedRow connection={connection} />}
       {live && <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />}
       {live && <BringOverRow name={here} onClose={onClose} />}
       {live && <MoveBotsRow here={here} />}
@@ -1068,6 +1075,7 @@ export function MachinePage({
         </State>
       </div>
       {nameRow}
+      {copied && <CopiedRow connection={connection} />}
       {live && <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />}
       {live && <BringOverRow name={homeInside(machine)} onClose={onClose} />}
       {live && <AllowMovesRow here={homeInside(machine)} />}

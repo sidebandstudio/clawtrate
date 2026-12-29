@@ -2642,6 +2642,8 @@ export function Conversation({
   onLateFiles,
   toggleRef,
   strip,
+  asks = null,
+  holds = null,
   refreshNote,
   interactive: operates,
   connection,
@@ -2726,6 +2728,10 @@ export function Conversation({
   /** Says what became of files picked for a chat once its box was gone. */
   onLateFiles?: (said: LateFiles) => void;
   toggleRef?: RefObject<HTMLButtonElement | null>;
+  /** A card over the chat that asks something first, in the strip's place. */
+  asks?: ReactNode;
+  /** Why nothing can be sent on this engine whatever the chat: what is typed stays. */
+  holds?: string | null;
   /** The status strip, rendered first so it is centred on the conversation. */
   strip: ReactNode;
   /** The open task failed to refresh, and that is the conversation's news, not the strip's. */
@@ -2961,7 +2967,7 @@ export function Conversation({
   // Why Send waits while the engine is away, also in a chat not confirmed: the composer holds Send
   // by it, and the line over the box says it.
   const away = awayReason(connection, restarting);
-  const held = task ? (syncHold(connection, task.key, transcript) ?? reconnecting) : null;
+  const held = task ? (syncHold(connection, task.key, transcript) ?? reconnecting ?? holds) : null;
   // On the engine, while it is tried: a chat with nothing kept shows its bot at work.
   const { stage } = useWait(connection);
   const engineWait =
@@ -3765,6 +3771,7 @@ export function Conversation({
       onKeyDown={beside?.over ? keepTabInside : undefined}
       inert={inert}
       data-strip={strip ? "true" : undefined}
+      data-asks={asks ? "true" : undefined}
       onDragEnter={onDragOver}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -3772,6 +3779,7 @@ export function Conversation({
     >
       <ConversationWallpaper sceneAllowed={!!bot && !!task && !firstRun} />
       {strip}
+      {asks}
       <header className="conversation-header">
         <div className="header-side">
           <button
