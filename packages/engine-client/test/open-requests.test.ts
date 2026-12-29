@@ -35,6 +35,15 @@ const open = (count: number, turnId = "turn-1") =>
   Array.from({ length: count }, (_, at) => ({ requestId: `q${at}`, turnId }));
 
 describe("open requests", () => {
+  it("#7081: the task keeps the engine's hidden question flag and assumes nothing from an older engine", () => {
+    const task = taskOf(row({ liveHiddenQuestion: true, openRequests: open(2) }), undefined);
+    const state = enforceState({ ...initialState, tasksByBot: { ada: [task] } });
+    expect(state.tasksByBot.ada![0]).toHaveProperty("liveHiddenQuestion", true);
+    expect(taskOf(row({ openRequests: open(2) }), undefined)).not.toHaveProperty(
+      "liveHiddenQuestion",
+    );
+  });
+
   it("#3923: names each open request as the task's asking names it, and an empty list as none open", () => {
     const asking = {
       requestId: "q0",

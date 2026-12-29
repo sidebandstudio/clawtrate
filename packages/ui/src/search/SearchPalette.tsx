@@ -33,6 +33,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { composing } from "../held-keys.ts";
 import { appearanceStore, useAppearance } from "../appearance/store.ts";
 import { THEMES } from "../appearance/themes.ts";
 import { THEME_DOTS } from "../appearance/theme-choice.ts";
@@ -40,6 +41,7 @@ import { Avatar } from "../Avatar.tsx";
 import { isMembers, letsPhonesIn } from "../access.ts";
 import { notYetOf } from "../background-engine.ts";
 import { useBridge } from "../bridge.tsx";
+import { modalOver } from "../bots/on-top.ts";
 import { useSpokenReplies } from "../call-offered.ts";
 import { findHistory, searchEarlier } from "../find-history.ts";
 import { gatewayLabel, rowTime } from "../format.ts";
@@ -125,6 +127,8 @@ export type SearchTarget =
   | { kind: "file"; botId: string; path: string }
   | { kind: "theme"; id: string }
   | { kind: "setting"; section: SettingsSection; row?: string }
+  /** A bot's own model, in its settings. */
+  | { kind: "bot-model"; botId: string }
   /** Bring your bots over, on the machine searched. */
   | { kind: "bring-over" };
 
@@ -456,6 +460,7 @@ const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>
 export function SearchPalette({
   state,
   kept = null,
+  bot: inView = null,
   themesFirst = false,
   term = "",
   mac,
@@ -467,6 +472,8 @@ export function SearchPalette({
   term?: string;
   /** The gateway's own bot the person keeps open: listed, as in the sidebar (F-562). */
   kept?: string | null;
+  /** The bot in view: whose model "model" finds. */
+  bot?: string | null;
   themesFirst?: boolean;
   /** ⌘ on a Mac, Ctrl elsewhere. */
   mac: boolean;
@@ -478,6 +485,7 @@ export function SearchPalette({
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const modelBot = state.bots.find((each) => each.id === inView) ?? state.bots[0];
   const replies = useSpokenReplies(state.connection);
   const services = useSpeechServices(bridge.speech?.services);
   const speechServices = !!services?.offered.length;
@@ -1642,6 +1650,22 @@ export function SearchPalette({
         hint: "Open",
         open: () => onOpen({ kind: "bring-over" }),
       });
+    // A bot's model is in that bot's settings, not a page of these (#6567): of the bot in view.
+    if (engineHere && modelBot && query.length >= 2 && findIn("Models", query)?.[0] === 0)
+      settingRows.unshift({
+        key: "setting:bot-model",
+        kind: "setting",
+        name: `Setting Model, ${modelBot.name}`,
+        lead: (
+          <span className="s-icon">
+            <SettingsIcon />
+          </span>
+        ),
+        first: <Marked text="Model" query={query} />,
+        second: `${modelBot.name}’s settings`,
+        hint: "Open",
+        open: () => onOpen({ kind: "bot-model", botId: modelBot.id }),
+      });
     out.push({
       id: "settings",
       name: "Settings",
@@ -2258,11 +2282,12 @@ export function SearchPalette({
     const changeTheme = (event: globalThis.KeyboardEvent) => {
       if (
         event.defaultPrevented ||
-        event.isComposing ||
+        composing(event) ||
         event.altKey ||
         !event.shiftKey ||
         !(mac ? event.metaKey : event.ctrlKey) ||
-        event.key.toLowerCase() !== "y"
+        event.key.toLowerCase() !== "y" ||
+        modalOver() !== dialogRef.current
       )
         return;
       event.preventDefault();
@@ -2277,6 +2302,7 @@ export function SearchPalette({
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
     // The window's own shortcuts stay behind the palette while it is open.
     event.stopPropagation();
+    if (composing(event)) return;
     const command = mac ? event.metaKey : event.ctrlKey;
     if (command && event.key.toLowerCase() === "k") {
       event.preventDefault();
@@ -2284,7 +2310,7 @@ export function SearchPalette({
       return;
     }
     // An input method's keys, and Cancel's own, are left alone: only the field moves the list.
-    if (event.nativeEvent.isComposing || event.target !== fieldRef.current) return;
+    if (event.target !== fieldRef.current) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       move(index + 1);

@@ -807,6 +807,27 @@ describe("New bot on the engine", () => {
     expect(createLine(html)).toBeNull();
   });
 
+  it("#6567: first setup and New bot name the model, and today's where the agent picks", () => {
+    const models = [{ ...model("codex", "Codex picks"), today: "Loam" }];
+    for (const first of [true, false]) {
+      const html = draw({ engine: true, first, chosen: "codex:codex" }, [CODEX], {
+        accounts: { models },
+      });
+      expect(html).toContain(
+        '<p class="b-model-plain" data-testid="model-plain">Codex picks · Loam today</p>',
+      );
+    }
+    const listed = [...models, { ...model("codex", "Loam"), id: "loam" }];
+    const more = { accounts: { models: listed } };
+    const picks = draw({ engine: true, chosen: "codex:codex" }, [CODEX], more);
+    expect(picks).toContain('data-testid="model-today">Loam today</p>');
+    const chosen = draw({ engine: true, chosen: "codex:codex" }, [CODEX], {
+      ...more,
+      model: "loam",
+    });
+    expect(chosen).not.toContain('data-testid="model-today"');
+  });
+
   it("#4656: each row's second line is its plan, seen and heard, and none where its agent reported none", () => {
     const list = [
       { ...CODEX, plan: "plus" },

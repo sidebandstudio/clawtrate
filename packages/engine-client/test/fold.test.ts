@@ -27,6 +27,7 @@ import {
   type Message,
   type ServerFrame,
   type StoredEvent,
+  type Turn,
   type WorkItem,
 } from "@clawtrate/engine/wire";
 import {
@@ -44,6 +45,7 @@ import { refusal, welcomed } from "../src/fold/connection.ts";
 import {
   applyEvents,
   applyLive,
+  earlierFrom,
   fromSnapshot,
   shownRecord,
   withoutOwn,
@@ -175,6 +177,82 @@ describe("the task record", () => {
       model: null,
       reportedEffort: "low",
     });
+  });
+
+  it("#6788: a run keeps the model it asked for beside the one reported, and says so where none was recorded", () => {
+    const started = (model?: string) =>
+      applyEvents(empty, [
+        event("message.sent", {
+          ...{ messageId: "m1", role: "person", ordinal: 1, text: "Go", startsTurn: "u1" },
+        }),
+        event("turn.began", { turnId: "u1", ...(model !== undefined && { model }), handed: true }),
+      ]);
+    const ended = (model: string | undefined, end: Record<string, unknown>) =>
+      applyEvents(started(model), [
+        event("turn.ended", { turnId: "u1", status: "finished", handed: true, ...end }),
+      ]);
+    const run = (record: ReturnType<typeof started>) => {
+      const { model, asked } = transcriptOf("t1", record, 1).runs[0]!;
+      return { model, asked };
+    };
+    const model = "opencode/fern-1:free";
+    // Until it ends, only what it asked for is known.
+    expect(run(started(model))).toEqual({ model: null, asked: { model } });
+    expect(run(ended(model, {}))).toEqual({ model: null, asked: { model, unrecorded: true } });
+    // The same one reported needs no second name; another stands beside it.
+    expect(run(ended("fern-1", { ranModel: "fern-1" }))).toEqual({
+      model: "fern-1",
+      asked: undefined,
+    });
+    expect(run(ended("fern-1", { ranModel: "moss-2" }))).toEqual({
+      ...{ model: "moss-2", asked: { model: "fern-1" } },
+    });
+    // One with its maker, which the engine keeps only from the list of the run's subscription.
+    const on = { subscriptionId: "opencode" };
+    expect(run(ended(model, { ...on, ranModel: model }))).toEqual({ model, asked: undefined });
+    expect(run(ended("fern-1", { ...on, ranModel: model }))).toEqual({
+      ...{ model, asked: { model: "fern-1" } },
+    });
+    // From a run whose subscription isn't known, and what no list could have, count as none.
+    for (const end of [
+      { ranModel: model },
+      ...["https://private.invalid/m", "/folder/name", "a/../b", "private.invalid/m", "a b/c"].map(
+        (ranModel) => ({ ...on, ranModel }),
+      ),
+    ])
+      expect(run(ended("fern-1", end)), JSON.stringify(end)).toEqual({
+        ...{ model: null, asked: { model: "fern-1", unrecorded: true } },
+      });
+    // One that asked for the program's own pick names none, and none is taken from elsewhere.
+    expect(run(ended(undefined, {}))).toEqual({ model: null, asked: undefined });
+    // A model it refused, and a run its program never had, used none. What was typed as a model with
+    // a slash may be a folder: it is one only once a program took it.
+    for (const end of [
+      { status: "failed", failureKind: "model-refused", failureChoice: model },
+      { status: "stopped", handed: false },
+    ]) {
+      expect(run(ended("fern-1", end))).toEqual({ model: null, asked: { model: "fern-1" } });
+      expect(run(ended(model, end))).toEqual({ model: null, asked: undefined });
+    }
+    // Put back to wait, its next attempt may ask for another.
+    const waits = applyEvents(started(model), [event("turn.requeued", { turnId: "u1" })]);
+    expect(run(waits).asked).toBeUndefined();
+    // As the agents' lists have them.
+    for (const id of ["gpt-5.4", "opus[1m]", "a/b-3.5", "a/b/c-3.5:free", "a/c:8b", "a/@b/c/d"])
+      expect(run(ended(id, {})).asked, id).toEqual({ model: id, unrecorded: true });
+    // Neither an address, a place on a disk nor free text is a model's name.
+    const host = "private.invalid";
+    const number = [192, 0, 2, 1].join(".");
+    for (const odd of [
+      ...[`https://${host}/m`, host, `${host}/m`, "localhost:8080/v1"],
+      ...[number, `${number}:80`, `${number}/m`, `a/${number}/m`, "me@private/m"],
+      ...["a/me:pw@private/m", "a/private:8080/m", `a/${host}/m`, `me@${host}`],
+      ...["/folder/name", "~/m", "C:\\m", "C:/m", "./m", "../m", "a/../b", "a/./b", "a//b", "a/"],
+      ...["src/index.ts", "folder/name/m.gguf", "a/b/c/d/e", ".env", "a\nb", "a b", "a/b c"],
+      "x".repeat(101),
+      `a/${"x".repeat(99)}`,
+    ])
+      expect(run(ended(odd, {})).asked, odd).toBeUndefined();
   });
 
   it("#6491: a new attempt replaces its request and an end replaces the whole report", () => {
@@ -3281,6 +3359,55 @@ describe("a task a bot started with start_task", () => {
       ]);
       expect(whose(live)).toEqual(theirs);
       expect(whose(record(live.messages as Message[]))).toEqual(theirs);
+    });
+
+    it("#5980: the line for messages too large to show stays when the message below it is taken back", () => {
+      const all = record([message("m1", 5), message("m2", 6), message("m3", 7)]);
+      const gone = (messageId: string) => event("turn.cancelled", { turnId: "u9", messageId });
+      const shown = (now: TaskRecord) =>
+        transcriptOf("a1", now, 5, undefined, bots).items.map(({ id }) => id);
+      const above = { below: "m1", from: "large", tooLarge: true as const };
+      const held = { ...all, skipped: [above] };
+      expect(shown(held)).toEqual(["too-large-messages:large", "m1", "m2", "m3"]);
+      const once = applyEvents(held, [gone("m1")]);
+      expect(shown(once)).toEqual(["too-large-messages:large", "m2", "m3"]);
+      // The page before is still read from what was passed over, not from the message now below it.
+      expect(earlierFrom(once)).toBe("large");
+      expect(shown(applyEvents(once, [gone("m2")]))).toEqual(["too-large-messages:large", "m3"]);
+
+      // Two such places that meet have one line, whichever of them was too large.
+      const line = { below: "m2", from: "line" };
+      const both = { ...all, skipped: [above, line] };
+      expect(shown(applyEvents(both, [gone("m1")]))).toEqual([
+        "too-large-messages:large",
+        "m2",
+        "m3",
+      ]);
+      const other = { ...line, tooLarge: true as const };
+      const hidden = { ...all, skipped: [{ below: "m1", from: "hidden" }, other] };
+      const met = applyEvents(hidden, [gone("m1")]);
+      expect(shown(met)).toEqual(["too-large-messages:hidden", "m2", "m3"]);
+      expect(earlierFrom(met)).toBe("hidden");
+      // A message with nothing passed over above it takes no line with it.
+      expect(applyEvents(both, [gone("m3")]).skipped).toBe(both.skipped);
+    });
+
+    it("#6307: a waiting message that moves to where it ran leaves the line for messages too large to show in its place", () => {
+      const all = record([message("m1", 5), message("m2", 6), message("m3", 7)]);
+      const waits = { id: "u9", messageId: "m1", status: "queued" } as Turn;
+      const skipped = [{ below: "m1", from: "large", tooLarge: true as const }];
+      const held = { ...all, turns: [waits], skipped };
+      const moves = [
+        event("turn.began", { turnId: "u9", handed: true, ordinal: 8 }),
+        event("message.steered", { messageId: "m1", turnId: "u1", queuedTurnId: "u9", ordinal: 8 }),
+      ];
+      for (const moved of moves) {
+        const now = applyEvents(held, [moved]);
+        expect(now.messages.map(({ id }) => id)).toEqual(["m2", "m3", "m1"]);
+        expect(now.skipped).toEqual([{ ...skipped[0], below: "m2" }]);
+        // The page before is still read from what was passed over.
+        expect(earlierFrom(now)).toBe("large");
+      }
     });
 
     it("F-565: never waits in the person's outbox while its turn is queued", () => {
