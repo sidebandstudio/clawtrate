@@ -1,8 +1,9 @@
-// The days Routines names, for a person and a routine that aren't in the same time zone.
+// The days Routines, a brief and a plan's reset name: across time zones, when the clocks change, and a week away.
 import { createElement } from "react";
 import type { RoutineRun } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { resetWords } from "../src/bots/runs-on-words.ts";
 import { pastDayWords } from "../src/brief/Repeat.tsx";
 import { draftOf, newDraft, nextRunLine, schedulePreview } from "../src/routines/draft.ts";
 import { ROUTINES_HOME, RoutinesView } from "../src/routines/RoutinesView.tsx";
@@ -195,4 +196,17 @@ describe("Tomorrow and Yesterday when the clocks change", () => {
     );
     expect(plain(resetWhen(at("2027-03-14T04:45:00Z"), saturdayNight))).toBe("today at 11:45 PM");
   });
+});
+
+it("#7241: a plan that resets in almost a week says the date, not today's weekday alone", () => {
+  livesIn("America/New_York");
+  // Tuesday, December 29, 2026, 9:00 AM.
+  const tuesday = at("2026-12-29T14:00:00Z");
+  expect(resetWords(at("2027-01-05T13:00:00Z"), tuesday)).toBe("resets Tue Jan 5");
+  expect(resetWords(at("2027-01-05T04:59:00Z"), tuesday)).toBe("resets Monday");
+  expect(resetWords(at("2027-01-20T14:00:00Z"), tuesday)).toBe("resets Wed Jan 20");
+  // Late on the Saturday before the clocks go forward, a week of hours ends eight days on.
+  const saturdayNight = at("2027-03-14T04:30:00Z");
+  expect(resetWords(at("2027-03-21T04:15:00Z"), saturdayNight)).toBe("resets Sun Mar 21");
+  expect(resetWords(at("2027-03-20T03:30:00Z"), saturdayNight)).toBe("resets Friday");
 });
