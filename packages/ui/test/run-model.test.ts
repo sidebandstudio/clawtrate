@@ -489,7 +489,9 @@ describe("a run whose agent was missing or signed out on another computer", () =
     const here = onCodex();
     const original = { worksOn: "m1", subscription: "claude" };
     const missing = await card({ ...original, kind: "not-found" }, here);
-    expect(missing.said()).toContain("Claude Code was missing on Spare laptop.");
+    expect(missing.said()).toContain(
+      "Claude Code was missing on Spare laptop when this run started.",
+    );
     const out = await card({ ...original, kind: "not-signed-in" }, here);
     expect(out.said()).toContain("Claude Code isn't signed in on Spare laptop.");
     expect(out.buttons()).not.toContain("Sign in");
