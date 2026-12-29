@@ -441,11 +441,20 @@ vi.mock("../src/screens/Search.tsx", () => ({
   },
 }));
 vi.mock("../src/screens/Apps.tsx", () => ({
-  Apps: ({ pane, openId, actions, onBack, onOpen, onNew }: ComponentProps<typeof Apps>) =>
+  Apps: ({
+    pane,
+    openId,
+    actions,
+    onBack,
+    onOpen,
+    onNew,
+    onDeleted,
+  }: ComponentProps<typeof Apps>) =>
     createElement("Apps", {
       pane,
       openId,
       deleted: actions.deleted,
+      onDeleted,
       onBack,
       onNew,
       onPress: () => onOpen("workouts"),
@@ -462,18 +471,20 @@ vi.mock("../src/screens/AppPage.tsx", async () => {
       onBack,
       onEdit,
       onAccess,
+      onHistory,
       barActions,
     }: ComponentProps<typeof AppPage>) => {
       // The page's own state, as its WebView holds what is half typed.
       const [page] = useState(() => ({}));
       return createElement(
         "AppPage",
-        { id: app.id, page, pane, onBack, onPress: onEdit, onAccess },
+        { id: app.id, page, pane, onBack, onPress: onEdit, onAccess, onHistory },
         barActions && createElement(VerticalBar, { actions: barActions }),
       );
     },
   };
 });
+vi.mock("../src/screens/AppHistory.tsx", () => ({ AppHistory: "AppHistory" }));
 vi.mock("../src/screens/AppAccess.tsx", () => ({ AppAccess: "AppAccess" }));
 vi.mock("../src/screens/Routines.tsx", async () => {
   const { VerticalBar } = await import("../src/components/VerticalBar.tsx");
@@ -2074,6 +2085,18 @@ it("#6634: Edit tags the original chat or a new task with the app", async () => 
   });
 });
 
+it("#7033: a device that only reads can browse Apps but cannot start one", async () => {
+  const renderer = await engineHome([]);
+  const state = client.store.get();
+  client.store.set({
+    ...state,
+    connection: { ...state.connection, onlyReads: true, canManage: false },
+  });
+  await act(async () => renderer.update(createElement(App, {})));
+  await act(async () => shown(renderer.root, "Home").props.apps.onAll());
+  expect(shown(renderer.root, "Apps").props.onNew).toBeUndefined();
+});
+
 it("#6634: New app asks a bot in a new task", async () => {
   const { root } = await engineHome([]);
   await act(async () => shown(root, "Home").props.apps.onAll());
@@ -2218,6 +2241,23 @@ it("#6634: folding and unfolding keeps the same page of the open app, opened eit
   await to(openDuo);
   expect(shown(root, "AppPage").props).toMatchObject({ page: pinned, pane: "detail" });
   expect(host(front(root, "left"), "Apps")[0]!.props.openId).toBe("workouts");
+});
+
+it("#7033: history opens over the right app and leaves with it, Recently deleted stays on the empty list", async () => {
+  const renderer = await engineHome([workouts]);
+  const { root } = renderer;
+  await act(async () => shown(root, "Home").props.apps.onAll());
+  await press(shown(root, "Apps"));
+  await act(async () => shown(root, "AppPage").props.onHistory("What changed", false));
+  expect(shown(root, "AppHistory").props).toMatchObject({
+    page: "What changed",
+    appId: workouts.id,
+  });
+  client.store.set({ ...client.store.get(), apps: [] });
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(host(root, "AppHistory")).toHaveLength(0);
+  await press(shown(root, "Apps"), "onDeleted");
+  expect(shown(root, "AppHistory").props).toMatchObject({ page: "Recently deleted", appId: null });
 });
 
 it("#6634: an app removed elsewhere leaves the screen, and its list stays", async () => {

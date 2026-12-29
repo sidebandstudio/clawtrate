@@ -89,6 +89,13 @@ export function notificationEffect(
       if (ours(turnId) && !willRetry) turn.lastError = error;
       return null;
     }
+    case "model/rerouted": {
+      // The vendored protocol has no type for it. It names no effort, so none is confirmed.
+      const { turnId, toModel } = params as { turnId: string; toModel?: unknown };
+      if (!ours(turnId)) return null;
+      const model = typeof toModel === "string" && toModel.trim() !== "" ? { model: toModel } : {};
+      return { events: [{ type: "turn_settings", turnId: turn.id, ...model }] };
+    }
     case "item/started":
     case "item/completed": {
       const { item, turnId } = params as ItemCompletedNotification;
