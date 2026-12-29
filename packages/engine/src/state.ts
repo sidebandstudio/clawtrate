@@ -49,7 +49,8 @@ import {
 import { askingFrom, noBriefSql, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
-import { forgetAgain, keepAgain, sentAgain } from "./turns/again-kept.ts";
+import { forgetAgain, keepAgain, keepInstruction, sentAgain } from "./turns/again-kept.ts";
+import { repeatsAnswer } from "./turns/repeats-answer.ts";
 import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
@@ -892,6 +893,7 @@ export function stateView(
       );
     },
     sentAgain: (messageId) => sentAgain(db, messageId),
+    repeatsAnswer: (messageIds) => repeatsAnswer(db, messageIds),
     broughtFrom: (taskId) => broughtFrom(db, taskId),
     anewFrom: (taskId) => anewFrom(db, taskId),
     membersIn: (taskId) =>
@@ -1207,6 +1209,8 @@ export const PROJECTORS: Record<string, Projector> = {
     if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);
     if (typeof event.payload.again === "string")
       keepAgain(db, text(event, "messageId"), event.payload.again);
+    if (typeof event.payload.instruction === "boolean")
+      keepInstruction(db, text(event, "messageId"), event.payload.instruction);
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);

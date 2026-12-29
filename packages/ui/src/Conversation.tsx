@@ -396,7 +396,8 @@ const Turn = memo(function Turn({
                   role: "user",
                   text: itemText(item),
                   cut: userCut(item),
-                  routine: routineWords(item) ?? undefined,
+                  routine: routineWords(item, true) ?? undefined,
+                  routineFiles: !!item.attachments?.length,
                   from: item.from,
                   via: item.via,
                   writerUnknown: item.writerUnknown,
@@ -758,6 +759,7 @@ const TranscriptView = memo(function TranscriptView({
   );
   const starter = useMemo(() => starterOf(task, bots, tasksByBot), [task, bots, tasksByBot]);
   const routineBot = useClawtrateSelector((s) => routineBotOf(s, task));
+  const keepsFiles = connection.routineFiles === true;
   // The gateway's update notice is drawn as a line only in the main bot's main conversation (F-590).
   const noticeScope = useMemo(
     () =>
@@ -823,9 +825,11 @@ const TranscriptView = memo(function TranscriptView({
       openThread,
       announce: onAnnounce,
       routineBot,
+      keepsFiles,
+      task,
     }),
     [
-      task.key,
+      task,
       transcript,
       bot.name,
       liveOptions.interactive,
@@ -834,6 +838,7 @@ const TranscriptView = memo(function TranscriptView({
       openThread,
       onAnnounce,
       routineBot,
+      keepsFiles,
     ],
   );
   // Without commands shown, the status line says the kind of work; with thinking shown, what the

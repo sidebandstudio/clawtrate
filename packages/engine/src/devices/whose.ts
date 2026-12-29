@@ -483,6 +483,9 @@ export function whoseMessages(
 ): ReadonlyMap<string, Pick<Message, "from" | "cantChange" | "directInstruction">> {
   if (messageIds.length === 0) return new Map();
   const writers = state.writersOf(messageIds);
+  const again = state.repeatsAnswer(
+    messageIds.filter((id) => writers.get(id)?.directInstruction === true),
+  );
   const team = state.team();
   const senders = new Set(team ? [...writers.values()].map(({ sender }) => sender) : []);
   const names = new Map<string | null | undefined, PersonShown | undefined>();
@@ -501,7 +504,8 @@ export function whoseMessages(
         team &&
         (isNobodys(viewer) ||
           (viewer.standing === "member" && (person === null || person !== viewer.person)));
-      const direct = directInstruction && (viewer.owner ? owners : person === viewer.person);
+      const direct =
+        directInstruction && !again.has(id) && (viewer.owner ? owners : person === viewer.person);
       return [
         id,
         {

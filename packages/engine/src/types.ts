@@ -411,6 +411,8 @@ export interface StateView
   >;
   /** The message that sent `messageId` again, while it is there. */
   sentAgain(messageId: string): string | undefined;
+  /** Those of these messages that a person sent again and that repeat an answer (`turns/repeats-answer.ts`). */
+  repeatsAnswer(messageIds: readonly string[]): ReadonlySet<string>;
   /**
    * The product a chat was brought over from, and whether its bot goes on from what came over: it
    * does where the person is known to have written in it, but for a line that says otherwise.

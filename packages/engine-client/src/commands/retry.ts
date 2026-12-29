@@ -127,7 +127,8 @@ function sendCopy(
       const payload = {
         taskId: key,
         text: message.text,
-        // The engine takes one copy of it, whichever device sends one and under whatever id.
+        // The engine takes one copy of it, whichever device sends one and under whatever id. It also
+        // keeps whether that one was an instruction: a copy of an answer doesn't say so itself.
         again: message.id,
         ...(message.app && { app: message.app }),
         ...(message.quotes?.length && { quotes: message.quotes }),

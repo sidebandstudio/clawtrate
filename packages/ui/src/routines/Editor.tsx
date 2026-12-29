@@ -111,9 +111,11 @@ type Mine = { draft: Draft; base: RoutineFields };
 const keptAs = (engineId: string, target: EditorTarget): string => {
   if (target.mode === "edit")
     return sheetKey(engineId, target.routine.botId, "routine", target.routine.id);
-  const { name = "", text = "", when, date = "" } = target.from ?? {};
+  const { name = "", text = "", when, date = "", files = [] } = target.from ?? {};
   const day = when === "once" ? date : "";
-  return sheetKey(engineId, target.botId, "new-routine", name, text, day);
+  // The same words with other files are another routine.
+  const own = files.map((file) => file.id);
+  return sheetKey(engineId, target.botId, "new-routine", name, text, day, ...own);
 };
 
 type Asked = { key: string } | { id: string; original: RoutineFields; expected: RoutineFields };

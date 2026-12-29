@@ -8,17 +8,20 @@
 import {
   DRAFT_DISCARD_EMOJI,
   drawsDraftCard,
+  gatewayStamp,
   HostReplyLost,
   MAX_OUTBOX,
   namesOutgoing,
   newSendId,
   refusedWeekLimit,
   saidErrorRows,
+  sameStamp,
   takenBackSend,
   unansweredSend,
   unsureSend,
   type MessageReaction,
   type OutgoingMessage,
+  type Task,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
@@ -64,6 +67,7 @@ import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { keepSend, recoverSends, type Became, type KeptSend } from "./kept-sends.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
+import { SentLinkActionsContext } from "./ThreadLink.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import { MessageWords } from "./MessageBoundary.tsx";
 import { NewerNote } from "./search/found.tsx";
@@ -120,15 +124,22 @@ type MessageEnv = {
   announce: (text: string) => void;
   /** The bot a routine made from this person's message is for, where they may (`routineBotOf`). */
   routineBot?: string | null | undefined;
+  /** The engine keeps the files a routine is given. */
+  keepsFiles?: boolean | undefined;
+  /** The chat it is, also while no list has it: whose files such a routine's words may name. */
+  task?: Task | undefined;
 };
 
 const MessageContext = createContext<MessageEnv | null>(null);
 // The toolbar and the speaker's name do not depend on the stream of text in this chat.
 // Only quotes and the open thread need the whole transcript.
-type MessageControls = Omit<MessageEnv, "transcript" | "connected" | "routineBot"> & {
+type MessageControls = Omit<MessageEnv, "transcript" | "connected" | "routineBot" | "task"> & {
   reactions: Transcript["reactions"];
-  /** Opens the routine editor with these words (#5961); absent where no routine can be made. */
-  makeRoutine?: ((words: string) => void) | undefined;
+  /**
+   * Opens the routine editor with these words and the files of the message `filesOf` (#5961); absent
+   * where no routine can be made.
+   */
+  makeRoutine?: ((words: string, filesOf?: string) => void) | undefined;
 };
 const ControlsContext = createContext<MessageControls | null>(null);
 const RepliesContext = createContext<ReadonlyMap<string, Replies> | null>(null);
@@ -142,26 +153,54 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
     openThread,
     announce,
     routineBot,
+    keepsFiles,
     transcript: { reactions },
   } = env;
   const bridge = useBridge();
   const [routine, setRoutine] = useState<Draft | null>(null);
+  const press = useRef(0);
+  const notice = useContext(SentLinkActionsContext)?.notice;
   const makeRoutine = useMemo(
     () =>
       routineBot
-        ? (text: string) => {
-            const { routines } = bridge.getState();
+        ? (text: string, filesOf?: string) => {
+            const { routines, connection } = bridge.getState();
+            const stamp = gatewayStamp(connection);
             const blank = newDraft(
               routineBot,
               routines.routines,
               Date.now(),
               routines.omitted === 0,
             );
-            setRoutine({ ...blank, text });
+            const mine = ++press.current;
+            if (filesOf === undefined) return setRoutine({ ...blank, text });
+            const failed = (reason: string) => {
+              const title = "Couldn't make a routine.";
+              if (notice) notice({ title, reason });
+              else announce(`${title} ${reason}`);
+            };
+            bridge
+              .invoke({ type: "readMessageFiles", key: taskKey, messageId: filesOf, stamp })
+              .then(
+                (files) => {
+                  if (press.current !== mine) return;
+                  // The files are those of the engine that was asked, as it was connected then.
+                  const now = bridge.getState().connection;
+                  if (!sameStamp(gatewayStamp(now), stamp) || now.hello !== connection.hello)
+                    return failed("The connection changed meanwhile. Try again.");
+                  setRoutine({ ...blank, text, files });
+                },
+                (error: unknown) => {
+                  if (press.current === mine)
+                    failed(error instanceof Error ? error.message : String(error));
+                },
+              );
           }
         : undefined,
-    [routineBot, bridge],
+    [routineBot, bridge, taskKey, announce, notice],
   );
+  // Another chat, or none: a press that still waits for its files opens nothing.
+  useEffect(() => () => void press.current++, [makeRoutine]);
   const closeRoutine = useCallback(() => setRoutine(null), []);
   const controls = useMemo(
     () => ({
@@ -173,8 +212,19 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
       announce,
       reactions,
       makeRoutine,
+      keepsFiles,
     }),
-    [taskKey, botName, canOperate, canReact, openThread, announce, reactions, makeRoutine],
+    [
+      taskKey,
+      botName,
+      canOperate,
+      canReact,
+      openThread,
+      announce,
+      reactions,
+      makeRoutine,
+      keepsFiles,
+    ],
   );
   // Most chats have no threads. Leave their links asleep as each token arrives.
   const threads = threadsOf(env.transcript);
@@ -185,7 +235,14 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
           {children}
         </RepliesContext.Provider>
       </ControlsContext.Provider>
-      {routine && <RoutineFromMessage draft={routine} onClose={closeRoutine} announce={announce} />}
+      {routine && (
+        <RoutineFromMessage
+          draft={routine}
+          chat={env.task}
+          onClose={closeRoutine}
+          announce={announce}
+        />
+      )}
     </MessageContext.Provider>
   );
 }
@@ -196,10 +253,13 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
  */
 function RoutineFromMessage({
   draft,
+  chat,
   onClose,
   announce,
 }: {
   draft: Draft;
+  /** The message's chat, whose files the words may name. */
+  chat: Task | undefined;
   onClose: () => void;
   announce: (text: string) => void;
 }) {
@@ -208,6 +268,7 @@ function RoutineFromMessage({
     <Editor
       state={state}
       target={{ mode: "new", botId: draft.botId, from: draft }}
+      openChat={chat ?? null}
       onClose={onClose}
       onSaved={() => {
         onClose();
@@ -1001,7 +1062,8 @@ export function MessageActions({
     typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
   const givers = message && touch ? badgesOf(message, env).filter(({ others }) => others) : [];
   const { makeRoutine } = env;
-  const forRoutine = message?.routine;
+  const filesOf = message?.routineFiles ? messageId : undefined;
+  const forRoutine = filesOf === undefined || env.keepsFiles ? message?.routine : undefined;
   const moreEntries: MenuEntry[] = [
     ...givers.map((each) => ({ kind: "line" as const, text: reactionName(each, false) })),
     ...(givers.length > 0 ? [{ kind: "rule" as const }] : []),
@@ -1009,7 +1071,7 @@ export function MessageActions({
       ? [
           more("Copy text", () => void copyWhole(message)),
           ...(forRoutine !== undefined && makeRoutine
-            ? [more(MAKE_ROUTINE, () => makeRoutine(forRoutine))]
+            ? [more(MAKE_ROUTINE, () => makeRoutine(forRoutine, filesOf))]
             : []),
           more("Copy message ID", () => void copy(messageId, "message ID")),
         ]
