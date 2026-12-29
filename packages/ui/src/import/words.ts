@@ -357,7 +357,7 @@ export const LEFT_GROUPS: readonly {
   },
   {
     title: "Skills with a name already used",
-    line: "Your bot has a skill whose name differs only in capitals.",
+    line: "Your bot already has a different skill with this name.",
     codes: ["skillNameTaken"],
   },
   {
