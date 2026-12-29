@@ -1664,11 +1664,84 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Get help",
       ]);
       await picture(page, `used-up-dark-${size.name}.png`);
-      await keepCommands(page);
+      // The engine keeps the person's message under its own id, even after a failed turn.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => {
+          const key = "agent:otto:disk-space";
+          const chat = state.transcripts[key]!;
+          const question = {
+            id: "question",
+            role: "user" as const,
+            timestamp: Date.now(),
+            blocks: [{ kind: "text" as const, text: "Check the log." }],
+            model: null,
+          };
+          return {
+            ...state,
+            connection: { ...state.connection, retryTargets: true },
+            workMachines: [],
+            transcripts: {
+              ...state.transcripts,
+              [key]: {
+                ...chat,
+                items: [...chat.items, question],
+                outbox: [],
+                runs: chat.runs.map((run) => ({
+                  ...run,
+                  anchorItemId: question.id,
+                  anchorKeyed: true as const,
+                  reportedStartAt: run.startedAt,
+                })),
+              },
+            },
+          };
+        });
+      });
+      await holdCommands(page);
       await card.getByRole("button", { name: "Use Codex instead" }).click();
       const sheet = page.getByTestId("runs-on");
-      await expect(sheet.getByRole("radio", { name: /^Codex/ }).first()).toBeEnabled();
-      expect((await commands(page)).map(({ type }) => type)).not.toContain("changeBotAccount");
+      const current = sheet.getByRole("radio", { checked: true });
+      await expect(current).toContainText("Used up, resets at 7:20 PM");
+      await expect(current).not.toContainText("% left");
+      await expect(sheet).toContainText(
+        "When you change plans, Clawtrate resends your unanswered message once.",
+      );
+      await picture(page, `used-up-choice-dark-${size.name}.png`);
+      if (size.phone) {
+        await page.setViewportSize({ width: 320, height: size.height });
+        const detail = current.locator(".b-choice-sub");
+        expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+      await sheet
+        .getByRole("radio", { name: /^Codex/ })
+        .first()
+        .click();
+      const change = page.getByRole("alertdialog", { name: "Change to Codex?" });
+      await expect(change).toContainText("resends your unanswered message once on Codex");
+      expect(await commands(page)).toEqual([]);
+      await change.getByRole("button", { name: "Change", exact: true }).click();
+      await expect.poll(() => commands(page)).toMatchObject([{ type: "changeBotAccount" }]);
+      await refuseHeld(page, 0, "The plan changed.");
+      await expect(sheet.getByRole("alert")).toContainText("The plan changed.");
+      expect(await commands(page)).toHaveLength(1);
+      await keepCommands(page);
+      await sheet.getByRole("radio", { name: /Side project/ }).click();
+      await page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Change", exact: true })
+        .click();
+      await expect(sheet).toHaveCount(0);
+      expect(await commands(page)).toMatchObject([
+        { type: "changeBotAccount", account: "codex:side" },
+        {
+          type: "sendAgain",
+          messageId: "question",
+          retryOn: { subscription: "side", worksOn: null },
+        },
+      ]);
     });
 
     test("#6730: the move and its chat notice follow the same replacement subscription", async ({

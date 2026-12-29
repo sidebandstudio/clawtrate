@@ -44,6 +44,10 @@ export const RUNS_ON_WORDS = {
     kept
       ? `${bot} moves from your next message.${everyChat ? " In each chat, the conversation so far goes along." : ""} Messages you already sent finish where they started.`
       : `${bot} moves from its next run. A run that's going finishes where it started.`,
+  retryOnMove: "When you change plans, Clawtrate resends your unanswered message once.",
+  retrySeparately: "After you change plans, choose Try again to resend this message.",
+  retryHere: (name: string) =>
+    `Clawtrate resends your unanswered message once on ${name}. The conversation so far goes along.`,
   /** Before a switch, in a chat with something said in it. */
   nextHere: (name: string) =>
     `Your next message in this chat uses ${name}. The conversation so far goes along.`,
@@ -557,6 +561,11 @@ export function limitLine(
   limits: readonly ProviderLimit[] | undefined,
   now: number,
 ): { text: string; low: boolean } | null {
+  // A turn can hit the limit after the last percentage was read.
+  const out = account.out;
+  if (out?.until === null) return { text: R.usedUpForNow, low: true };
+  if (out && out.until > now)
+    return { text: `Used up, resets at ${untilWords(out.until, now)}`, low: true };
   const found = tightest(account, limits, now);
   if (found === null) return null;
   const reset = found.resetAt === null ? null : resetWords(found.resetAt, now);

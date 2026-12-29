@@ -2,7 +2,7 @@
 // subscription is used up and until when, from the record. Two presses, each one write: Move to
 // another of the agent's that isn't used up, then, once moved, the not-run card's own Try again.
 // With no other of the agent's but another program ready, "Use … instead" opens the Runs on sheet,
-// where the person chooses.
+// where the person chooses whether to move and retry the unanswered message.
 // Past the reset the not-run card shows as it is, with its Try again. Nothing moves or runs by
 // itself, but for the message the person asks to go again at the reset (`atReset`), which waits here
 // with Cancel. While it says the subscription is used up, View in Providers opens that
@@ -17,7 +17,7 @@ import { useWeekOutlasts } from "../usage/WeekRetry.tsx";
 import type { RunNowParts } from "../routines/RunNow.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
 import { changedSince, leftOut, movedEffort, reviewedStart } from "./reviewed-start.ts";
-import { RunsOnSheet } from "./RunsOnSubscription.tsx";
+import { RunsOnSheet, type MoveRetry } from "./RunsOnSubscription.tsx";
 import {
   agentName,
   carryOnElsewhere,
@@ -164,6 +164,7 @@ export function UsedUp({
   connection,
   help,
   retry,
+  retryAfterMove,
   atReset = null,
   runNow,
   announce = () => {},
@@ -181,6 +182,7 @@ export function UsedUp({
   /** The card's Get help, while the subscription it names is still the bot's. */
   help?: ReactNode;
   retry: Retry | null;
+  retryAfterMove?: MoveRetry | undefined;
   atReset?: AtReset | null;
   /** On a routine's run: Run now, where a person's message is sent again. */
   runNow?: RunNowParts | undefined;
@@ -400,6 +402,7 @@ export function UsedUp({
           onClose={() => setAsking(null)}
           chat={chat}
           to={asking}
+          retryAfterMove={retryAfterMove}
         />
       )}
     </div>

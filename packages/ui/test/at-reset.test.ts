@@ -57,6 +57,8 @@ type Given = {
   refuse?: string | Error;
   /** Another plan the bot can move to, and whether it has. */
   other?: "there" | "moved";
+  /** Moved to another program after the limit. */
+  instead?: true;
   /** The bot's weekly limit, and its week as the engine counts it; null for one not read. */
   limit?: WeekLimit | null;
   /** The plan isn't marked used up any more. */
@@ -97,6 +99,12 @@ async function drawn(given: Given = {}) {
   const account = { id: `${agent}:${agent}`, subscription: agent, provider: agent, label: null };
   const work = {
     ...{ ...account, id: "claude:work", subscription: "work", label: "Work" },
+    ...(given.instead && {
+      id: "codex:codex",
+      provider: "codex",
+      subscription: "codex",
+      label: null,
+    }),
     status: "ok" as const,
   };
   let state = {
@@ -109,7 +117,11 @@ async function drawn(given: Given = {}) {
       accounts: [{ ...account, ...(!back && { out: { until: RESET } }) }, ...(other ? [work] : [])],
       bindings: [
         {
-          ...{ botId: "ada", provider: agent, model: openCode?.model ?? "default" },
+          ...{
+            botId: "ada",
+            provider: other === "moved" ? work.provider : account.provider,
+            model: openCode?.model ?? "default",
+          },
           account: other === "moved" ? work.id : account.id,
         },
       ],
@@ -228,6 +240,18 @@ describe("a message sent again at its plan's reset", () => {
     await card.press(CLOSE);
     expect(card.sent).toEqual([]);
     expect(card.names()).toEqual([expect.stringMatching(/. · Trying again at 7:20 PM$/)]);
+  });
+
+  it("#7417: after Use Codex instead, Try again names Codex, and an older engine gets none", async () => {
+    const moved = { other: "moved", instead: true } as const;
+    const card = await drawn(moved);
+    expect(card.words()).toContain("Ada now runs on Codex.");
+    expect(card.sent).toEqual([]);
+    await card.press("Try again");
+    expect(card.sent).toMatchObject([{ retryOn: { subscription: "codex", worksOn: null } }]);
+    const old = await drawn({ ...moved, on: { retryTargets: false } });
+    expect(old.words()).toContain("Ada now runs on Codex.");
+    expect(old.names()).not.toContain("Try again");
   });
 
   it("#7395: Try again names the bot's plan and computer, and isn't there on an engine that can't check them", async () => {

@@ -88,7 +88,7 @@
       - button "Keep this model"
       - button "Back"
       - button "Move" [disabled]
-      - paragraph: Otto moves from your next message. Messages you already sent finish where they started.
+      - paragraph: When you change plans, Clawtrate resends your unanswered message once.
     - status
   - button "Attach files"
   - textbox "Message Otto"
