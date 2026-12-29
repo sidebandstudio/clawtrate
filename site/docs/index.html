@@ -247,6 +247,7 @@
                 <li><a href="#agent-tools">Agent tools</a></li>
                 <li><a href="#t3-code">Hand work to T3 Code</a></li>
                 <li><a href="#daily-work">Tasks, files and routines</a></li>
+                <li><a href="#apps">Apps</a></li>
                 <li><a href="#bot-teams">Bot teams</a></li>
                 <li><a href="#other-machines">Use another machine</a></li>
                 <li><a href="#mark-as-yours">Mark this Mac as yours</a></li>
@@ -1187,10 +1188,11 @@
               it brings the window back. To quit, press
               <span class="keys"><kbd>⌘</kbd><kbd>Q</kbd></span
               >. The bots under <b>This Mac</b> run in the app, so they stop too. If one of them is
-              still working, Clawtrate asks first. Choose <b>Quit and stop</b> to quit anyway, or
-              <b>Keep working</b> to close the window without quitting. Bots on another computer
-              keep working, and so do bots in an engine that runs in the background on this Mac.
-              Notifications on this Mac stop until you open Clawtrate again.
+              still working or waiting for approval, Clawtrate asks first. Choose
+              <b>Quit and stop</b> to quit anyway, or <b>Keep working</b> to close the window
+              without quitting. Bots on another computer keep working, and so do bots in an engine
+              that runs in the background on this Mac. Notifications on this Mac stop until you open
+              Clawtrate again.
             </p>
             <!-- windows-installer -->
             <p>
@@ -1252,9 +1254,9 @@
               >
             </h3>
             <p>
-              Choose <b>Start</b> and give your first bot a name. If Clawtrate found bots to bring
-              over, the button is <b>Make a new bot</b>. Open the <b>Write my own</b> menu beside
-              <b>What is it for?</b> Choose a job to try. Pick <b>Inbox triage</b>,
+              Choose <b>Set up your first bot</b> and give it a name. If Clawtrate found bots to
+              bring over, the button is <b>Make a new bot</b>. Open the <b>Write my own</b> menu
+              beside <b>What is it for?</b> Choose a job to try. Pick <b>Inbox triage</b>,
               <b>Meeting prep</b>, <b>Research</b> or <b>Daily brief</b>.
             </p>
             <p>
@@ -1272,12 +1274,13 @@
             <p>
               You can also type a <b>First request</b> for the bot to start on, or choose
               <b>Fill in an example</b> and edit it. <b>Create and ask</b> makes the bot and sends
-              that request once. <b>Create bot</b> makes the bot and opens its chat with anything
-              you typed waiting in the message box, unsent. Under <b>Add starter bots too</b>, you
-              can check <b>Scout</b>, <b>Sol</b>, <b>Patch</b> or <b>Keeper</b> to create them on
-              the same subscription and <b>Ask before changes</b> setting; only your first bot gets
-              the <b>First request</b>. The bot gets only the job you selected. Choosing a job
-              doesn’t connect your email or calendar, and doesn’t schedule a routine.
+              that request once. <b>Create only</b> makes the bot and leaves your request in the
+              message box, unsent. If you don’t type a request, the button is <b>Create bot</b>.
+              Under <b>Add starter bots too</b>, you can check <b>Scout</b>, <b>Sol</b>,
+              <b>Patch</b> or <b>Keeper</b> to create them on the same subscription and
+              <b>Ask before changes</b> setting; only your first bot gets the <b>First request</b>.
+              The bot gets only the job you selected. Choosing a job doesn’t connect your email or
+              calendar, and doesn’t schedule a routine.
             </p>
             <p>
               Try a <a href="../#jobs">sample prompt</a>. For <b>Meeting prep</b>, paste a meeting
@@ -1288,8 +1291,9 @@
               keep the suggested name or type your own. Choose <b>Next</b>, pick a subscription,
               leave <b>Let it work without asking</b> or choose <b>Ask me first</b>, and choose
               <b>Create</b>. Or type a <b>First request</b> and choose <b>Create and ask</b> to send
-              it to the new bot once. To have bots work together, ask one to message another with a
-              specific task or put them in a <a href="#bot-teams">bot team</a>.
+              it to the new bot once, or <b>Create only</b> to leave it in the message box. To have
+              bots work together, ask one to message another with a specific task or put them in a
+              <a href="#bot-teams">bot team</a>.
             </p>
           </section>
           <section class="sec" id="import-bot-file" aria-labelledby="import-bot-file-title">
@@ -1348,11 +1352,18 @@
               />
             </figure>
             <p>
-              Clawtrate leaves the originals alone. The main chat becomes a conversation and other
-              chats arrive as finished tasks. Check the summary for anything left behind. The
-              sign-ins and keys that OpenClaw or Hermes keeps stay behind. A key saved in a chat,
-              note, routine or skill can come along. Imported routines arrive paused so you can
-              check their instructions before turning them on.
+              Clawtrate leaves the originals alone. A bot’s instructions, picture, memory and skills
+              come with it. Its other files, such as a CSV or PDF, stay where they are, so copy the
+              ones it needs by hand. The main chat becomes a conversation and other chats arrive as
+              finished tasks. Check the summary for anything left behind. The sign-ins and keys that
+              OpenClaw or Hermes keeps stay behind. A key saved in a chat, note, routine or skill
+              can come along. Imported routines arrive paused so you can check their instructions
+              before turning them on.
+            </p>
+            <p>
+              If an import stops partway, check the same source again to bring over the rest.
+              Nothing already here is copied twice. A bot with the same name as one you have stays
+              separate and gets a label.
             </p>
             <p>
               A bot you bring over doesn’t ask before changes. To change that, turn on
@@ -1472,11 +1483,17 @@
               the whole file in another app.
             </p>
             <p>
-              To compare two CSV or TSV reports sent in a task, open one in the Work pane, choose
-              <b>Compare with…</b> and pick the other file. Both tables must have the same column
-              names. Under <b>Match rows by</b>, choose a column with unique values in both files.
-              Clawtrate lists added, removed and edited rows. Choose <b>Swap</b> to switch their
-              order, or <b>Close comparison</b> to return to the file.
+              To save several files from one message, choose <b>More</b> under it, then the button
+              with the count, such as <b>Save 3 files</b>. Pick a folder.
+            </p>
+            <p>
+              To compare two text files, open one in the Work pane, choose <b>Compare with…</b> and
+              pick the other file. For a file you opened from <b>Workspace</b>, you can pick another
+              from its folder or one sent in this chat. For a file sent in the chat, pick another
+              one sent there. Clawtrate compares notes and code line by line. Two CSV or TSV tables
+              must have the same column names. Under <b>Match rows by</b>, choose a column with
+              unique values in both files. Clawtrate lists added, removed and edited rows. Choose
+              <b>Swap</b> to switch their order, or <b>Close comparison</b> to return to the file.
             </p>
             <p>
               When a chat has two or more draft cards, the last one has a <b>Compare</b> button.
@@ -1553,7 +1570,9 @@
                   <tr>
                     <td><b>Answer</b></td>
                     <td>
-                      Your words answer the open question. To send a separate message instead, click
+                      Your words answer the open question. Words that were already in the message
+                      box when the question came go as a message instead. If they’re your answer,
+                      choose <b>Send as the answer</b>. To send a separate message instead, click
                       <b>Answer</b> and choose <b>Send when it's done</b>, if it's offered. Press
                       <span class="keys"><kbd>↵</kbd></span
                       >. Only that message waits for the next turn. The question stays open, and the
@@ -1564,10 +1583,27 @@
               </table>
             </div>
             <p>
+              If you see <b>Sends when reconnected</b>, Clawtrate waits up to 10 minutes after you
+              send the message. After that, the message comes back to the message box. If Clawtrate
+              can’t confirm delivery, it says “It may have arrived. Look in the chat before you send
+              it again.”
+            </p>
+            <p>
               For a recurring task, open <b>Routines</b>, choose <b>New routine</b>, pick a bot and
               set the instruction and schedule. The computer running it needs to be available. In
               <b>Calendar</b>, past runs appear at their planned time with how they went; choose one
               to open it and read its result.
+            </p>
+            <p>
+              You can also start from a text message you sent to a bot. Under it, choose
+              <b>More</b> → <b>Make routine</b>. The form opens with its words, and nothing is saved
+              until you create the routine. A message with files or a quote doesn’t offer this.
+            </p>
+            <p>
+              A routine can keep up to 10 files to use in each run. Choose <b>Add a file</b> when
+              you set it up, or name a file from your chat with that bot in the instruction. If a
+              file goes missing, the routine doesn’t run until you choose the file again or remove
+              it. A bot team’s routine can’t keep files.
             </p>
             <p>
               If a routine asks you a question and its next run is due before you answer, that run
@@ -1601,14 +1637,86 @@
               To delete a bot, choose <b>Delete bot…</b> under <b>Manage</b> on the bot’s page. The
               dialog says what goes, what stays and whether you can undo it. If you can, leave
               <b>Also remove this bot's folder</b> off. <b>Routines that will stop</b> lists active
-              routines with their next planned times. Type the bot’s name to confirm. The Mac app
-              then shows <b>Undo</b> for a few seconds. <b>Undo</b> brings back the bot, its tasks
-              and its routines. Active ones resume on schedule and skip missed runs. The app names
-              the next routine and due time. Paused ones stay paused; one-time routines whose time
-              passed stay off. <b>Undo</b>
-              doesn’t restore the bot’s access to your accounts, a Slack or Discord link or work
-              that was running or waiting.
+              routines with their next planned times. The apps the bot made go too, with everything
+              in them. Type the bot’s name to confirm. The Mac app then shows <b>Undo</b> for a few
+              seconds. <b>Undo</b> brings back the bot, its tasks, its routines and its apps. Active
+              ones resume on schedule and skip missed runs. The app names the next routine and due
+              time. Paused ones stay paused; one-time routines whose time passed stay off.
+              <b>Undo</b>
+              doesn’t restore the bot’s access to your accounts or work that was running or waiting.
             </p>
+          </section>
+          <section class="sec" id="apps" aria-labelledby="apps-title">
+            <h3 id="apps-title">
+              Apps<a class="mark" href="#apps" aria-label="Link to Apps">#</a>
+            </h3>
+            <p>
+              A bot can make you a small app, such as a workout log, a grocery list or a budget. Ask
+              for one in a chat, for example “Make me an app to log my workouts.” Or choose
+              <b>Apps</b> in the sidebar, then <b>New app</b>. Say what you want under
+              <b>What should it do?</b> or pick an example, and choose <b>Start</b>. If you have
+              more than one bot, choose which one makes it. The bot starts on it in a new chat.
+            </p>
+            <p>
+              Clawtrate tries the app before it shows it to you. If the bot’s computer has no
+              browser for that, you get the app untested, so try it yourself and tell the bot what
+              to fix.
+            </p>
+            <p>
+              You can use the app right in the chat. Choose <b>Save to Apps</b> to keep it. If you
+              delete the chat before you save the app, the app goes too, with everything in it. A
+              saved app stays when its chat is deleted. The sidebar shows up to five apps: the ones
+              you pin, then the ones you opened last.
+            </p>
+            <p>
+              Each entry you add is saved on the computer the bot lives on. The bot can add and read
+              entries too. Tell it “Log 3 sets of 8 squats at 60 kg,” or ask “How much have I spent
+              this week?” It can change entries in its apps without asking, even with
+              <b>Ask before changes</b> on. To see what changed or undo it, open the app from
+              <b>Apps</b> and choose <b>More</b> → <b>What changed…</b>. Clawtrate keeps an app’s
+              last 2,000 changes, for up to 30 days.
+            </p>
+            <p>
+              Text you’ve typed but not added isn’t an entry yet. It doesn’t show on your other
+              devices. It can be gone when you leave the app, and it’s gone when you quit Clawtrate.
+              Add the entry before you go.
+            </p>
+            <p>
+              If you lose the connection to the bot’s computer, you can still add entries in an app
+              you have open. They wait on your device, even if you quit Clawtrate, and the app says
+              how many, such as <b>1 entry waiting</b>. They’re saved when you’re connected again.
+              <b>Discard</b> drops them. If an entry can’t be saved, the app says
+              <b>1 entry not saved</b> and offers <b>Try again</b> and <b>Discard</b>.
+            </p>
+            <p>
+              Clawtrate on another computer connected to the bot’s computer shows the same apps and
+              entries. If two devices change the same part of an entry, the first change stays and
+              the second device says its change wasn’t saved. The iPhone app doesn’t show apps yet.
+            </p>
+            <p>
+              To change how an app looks or works, open it from <b>Apps</b> and choose
+              <b>Edit with bot</b>, or ask in the chat where it was made. Only the bot that made the
+              app can change it. When a saved app has a new design, it says <b>New design ready</b>.
+              Choose <b>Preview</b> to try it on a copy, then <b>Use it</b> or <b>Discard</b>. Your
+              entries stay either way. To go back to an earlier design, choose <b>More</b> →
+              <b>Designs…</b>.
+            </p>
+            <p>An open app’s <b>More</b> menu also has:</p>
+            <ul>
+              <li>
+                <b>Export…</b> saves the whole app with its entries as a JSON file, or one list as a
+                CSV file.
+              </li>
+              <li><b>Rename…</b> changes its name, color and icon.</li>
+              <li>
+                <b>Who can use it…</b> lets your other bots read its entries or change them. They
+                can’t do either until you allow it.
+              </li>
+              <li>
+                <b>Delete…</b> deletes the app. Choose <b>Undo</b> right after, or restore it from
+                <b>Recently deleted</b> in <b>Apps</b> within 30 days.
+              </li>
+            </ul>
           </section>
           <section class="sec" id="bot-teams" aria-labelledby="bot-teams-title">
             <h3 id="bot-teams-title">
@@ -2125,8 +2233,9 @@
             </ol>
             <p>
               The first time, Clawtrate needs two macOS permissions: <b>Accessibility</b> and
-              <b>Screen &amp; System Audio Recording</b>. Someone has to be at the bot’s Mac to give
-              them. A bot can’t, and neither can you from another device.
+              <b>Screen &amp; System Audio Recording</b>. It needs both, even for a bot on
+              <b>View only</b>. Someone has to be at the bot’s Mac to give them. A bot can’t, and
+              neither can you from another device.
             </p>
             <ol>
               <li>
@@ -2163,10 +2272,11 @@
             </h3>
             <p>
               The bot uses the same keyboard and mouse as you, so it makes way for you. It stops
-              when you type, click or move the mouse, and goes on once you’ve stopped. What you type
-              just as it stops can land in the app the bot is using. When the bot notices a macOS
-              Screen Sharing session start or end, it pauses for about 10 seconds, longer if it
-              keeps happening.
+              when you type, click or move the mouse, and goes on a few seconds after you’ve
+              stopped. If you want to work in another window meanwhile, choose
+              <b>Take control</b> first. What you type just as it stops can land in the app the bot
+              is using. When the bot notices a macOS Screen Sharing session start or end, it pauses
+              for about 10 seconds, longer if it keeps happening.
             </p>
             <p>
               If you keep using the Mac, the bot ends its run and asks you to tell it when it can go
@@ -2182,7 +2292,8 @@
             <p>
               <b>Settings</b> → <b>Computer use</b> also lists each task you allowed under
               <b>Tasks allowed without asking</b>. Choose <b>Remove</b> beside one to make the bot
-              ask again in that task. Its other tasks stay as they are.
+              ask again in that task. Its other tasks stay as they are. Settled tasks are in the
+              list too.
             </p>
             <p>
               While a bot uses This Mac, <b>Settings</b> → <b>Computer use</b> shows which one and
@@ -2193,7 +2304,8 @@
             <p>
               For bots on This Mac only, open <b>Computer</b> in the right panel and select the
               thumbnail to watch. Choose <b>Take control</b> to pause input from every bot on this
-              Mac, then <b>Watching</b> to let them continue.
+              Mac, then <b>Watching</b> to let them continue. While a bot uses This Mac, both are
+              also in the menu of the Clawtrate icon in the menu bar.
             </p>
             <figure class="fig">
               <div class="fig-stage">
@@ -2907,9 +3019,10 @@
               <b>Settings</b> → <b>Usage</b>.
             </p>
             <p>
-              The limit counts the tokens the bot reads and writes in Clawtrate runs. Your plan’s
-              limit is separate and still applies. A run counts when it ends, so a bot can go a
-              little over. The week starts on Monday at midnight on the computer the bot lives on.
+              The limit counts the tokens the bot reads and writes in Clawtrate runs, across all its
+              subscriptions. Your plan’s limit is separate and still applies. A run counts when it
+              ends, so a bot can go a little over. The week starts on Monday at midnight on the
+              computer the bot lives on.
             </p>
             <p>
               With <b>Warn me</b>, nothing stops and the bot’s main chat says it reached the limit.
@@ -3161,7 +3274,7 @@
             <p>
               Choose <b>Search</b> in the sidebar or press
               <span class="keys"><kbd>⌘</kbd><kbd>K</kbd></span
-              >. Search looks through your bots, tasks, messages, files, links and settings.
+              >. Search looks through your bots, apps, tasks, messages, files, links and settings.
             </p>
             <p>
               Move through the results with the arrow keys, Page Up or Page Down, and press
@@ -3671,6 +3784,23 @@
                   <tr>
                     <td>A computer says <b>Offline</b></td>
                     <td>Check that it’s on and online, then choose <b>Retry</b>.</td>
+                  </tr>
+                  <tr>
+                    <td>A computer says <b>No key</b></td>
+                    <td>
+                      Update and restart Clawtrate on that computer first. If that doesn’t help,
+                      make a new key there in <b>Settings</b> → <b>Computers</b>. Then choose
+                      <b>Connect again</b> here. If you added the computer with a setup code, make a
+                      new code there and paste it here instead.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>A computer says <b>Key changed</b></td>
+                    <td>
+                      If you didn’t expect a new key, don’t connect. If you know a new key was made
+                      there, choose <b>Connect again</b>. If you added the computer with a setup
+                      code, make a new code there and paste it here instead.
+                    </td>
                   </tr>
                   <tr>
                     <td>“Clawtrate’s engine stopped responding”</td>
